@@ -1,6 +1,7 @@
 import 'package:ardrive/arns/presentation/names/arns_names_cubit.dart';
 import 'package:ardrive/blocs/drives/drives_cubit.dart';
 import 'package:ardrive/components/details_panel.dart';
+import 'package:ardrive/components/private_drive_marks.dart';
 import 'package:ardrive/components/drive_picker/drive_picker_dialog.dart';
 import 'package:ardrive/core/activity_tracker.dart';
 import 'package:ardrive/components/list_page/list_table.dart';
@@ -412,6 +413,54 @@ void main() {
       expect(iconOf(tester, 'Websites'), ArDriveIcons.drive().icon);
       expect(iconOf(tester, 'Campaigns'), ArDriveIcons.folderOutline().icon);
     });
+  });
+
+  testWidgets('a private app has the lock beside its name and a site icon',
+      (tester) async {
+    final app = WebPage(
+      kind: WebPageKind.app,
+      publication: const Publication([]),
+      id: 'tool',
+      title: 'Team tool',
+      driveId: 'd',
+      driveName: 'Vault',
+      folderName: 'Team tool',
+      openFolderId: 'f',
+      dataTxId: 'tool-tx',
+      updatedAt: DateTime(2026, 3),
+      isPrivate: true,
+    );
+    final page = WebPage(
+      kind: WebPageKind.publication,
+      publication: const Publication([]),
+      id: 'wiki',
+      title: 'Wiki',
+      driveId: 'd',
+      driveName: 'Vault',
+      folderName: 'Wiki',
+      openFolderId: 'f',
+      dataTxId: 'wiki-tx',
+      updatedAt: DateTime(2026, 2),
+    );
+    pagesAre([app, page]);
+    await pump(tester);
+
+    Finder rowOf(String title) => find.ancestor(
+          of: find.text(title),
+          matching: find.byType(WebPageRow),
+        );
+    expect(
+        find.descendant(
+            of: rowOf('Team tool'), matching: find.byType(PrivateDriveLock)),
+        findsOneWidget);
+    expect(
+        find.descendant(
+            of: rowOf('Wiki'), matching: find.byType(PrivateDriveLock)),
+        findsNothing);
+    expect(
+        find.descendant(
+            of: rowOf('Team tool'), matching: find.byIcon(Icons.web_outlined)),
+        findsOneWidget);
   });
 
   /// The icon says it is a deployment; a tag beside the name said it again.

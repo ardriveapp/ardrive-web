@@ -35,7 +35,6 @@ import 'package:ardrive/components/drive_picker/drive_picker_cubit.dart'
 import 'package:ardrive/components/drive_picker/drive_picker_dialog.dart';
 import 'package:ardrive/publication/domain/publication_config.dart'
     show PublicationFolderScope;
-import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:ardrive/publication/presentation/publications_cubit.dart';
 import 'package:ardrive/publication/presentation/publish/publish_app_step.dart';
 import 'package:ardrive/publication/presentation/publish/publish_cubit.dart';

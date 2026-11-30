@@ -29,6 +29,7 @@ Publication _publication(
   String? folderId,
   String? fileId,
   required DateTime at,
+  bool isApp = false,
 }) =>
     Publication([
       PublishedVersion(
@@ -41,6 +42,7 @@ Publication _publication(
                 ? const PublicationDriveScope()
                 : PublicationFolderScope(folderId),
         publishedAt: at,
+        isApp: isApp,
       ),
     ]);
 
@@ -241,6 +243,43 @@ void main() {
     expect(lake.isPrivate, isFalse);
     expect(pages[1].isPrivate, isTrue);
     expect(pages[1].folderName, isNull);
+  });
+
+  test('a private app is its own kind, and private, by its Publication-Kind',
+      () async {
+    await drive('secret', public: false);
+    await folder('site', 'secret', 'Site');
+    await folder('wiki', 'secret', 'Wiki');
+    whenListen(
+      publications,
+      const Stream<PublicationsState>.empty(),
+      initialState: PublicationsState({
+        'secret': DrivePublications(publications: [
+          _publication('p-app',
+              driveId: 'secret',
+              folderId: 'site',
+              at: DateTime(2026, 5),
+              isApp: true),
+          _publication('p-page',
+              driveId: 'secret', folderId: 'wiki', at: DateTime(2026, 4)),
+        ]),
+      }),
+    );
+    final cubit = WebPagesCubit(
+      driveDao: db.driveDao,
+      publicationsCubit: publications,
+      profileCubit: profileCubit,
+    );
+    addTearDown(cubit.close);
+    final pages = (await loaded(cubit)).pages;
+
+    expect(pages.map((p) => p.id), ['p-app', 'p-page']);
+    expect(pages[0].kind, WebPageKind.app);
+    expect(pages[0].isApp, isTrue);
+    expect(pages[0].isPrivate, isTrue);
+    expect(pages[0].title, 'Site');
+    expect(pages[1].kind, WebPageKind.publication);
+    expect(pages[1].isApp, isFalse);
   });
 
   test('waits for publications before it says what is published', () async {

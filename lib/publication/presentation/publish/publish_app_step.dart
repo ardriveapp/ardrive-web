@@ -3,6 +3,9 @@ import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog_cubit.dar
 import 'package:ardrive/arns/domain/arns_nameable_item.dart' show arnsHostFor;
 import 'package:ardrive/publication/domain/private_app.dart';
 import 'package:ardrive/publication/domain/private_app_review.dart';
+import 'package:ardrive/publication/domain/sealed/seal_codec.dart'
+    show maxAppPaths;
+import 'package:ardrive/theme/theme.dart';
 import 'package:ardrive/publication/presentation/publish/publish_cubit.dart';
 import 'package:ardrive/publication/presentation/publish/publish_look_step.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
@@ -170,6 +173,20 @@ class PublishAppBlocked extends StatelessWidget {
     };
   }
 
+  /// A fallback that is the index says nothing more than a missing index.
+  static List<AppBlocker> _distinct(List<AppBlocker> blockers) {
+    final noIndex = {
+      for (final b in blockers)
+        if (b.kind == AppBlockerKind.noIndex) ...b.paths,
+    };
+    return [
+      for (final b in blockers)
+        if (!(b.kind == AppBlockerKind.fallbackMissing &&
+            b.paths.every(noIndex.contains)))
+          b,
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = appLocalizationsOf(context);
@@ -178,7 +195,7 @@ class PublishAppBlocked extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        for (final blocker in review.report.blockers)
+        for (final blocker in _distinct(review.report.blockers))
           Padding(
             padding: const EdgeInsets.only(bottom: ArDriveSpacing.sm),
             child: Column(

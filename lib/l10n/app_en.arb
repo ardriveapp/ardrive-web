@@ -6903,7 +6903,7 @@
   "publishAppBlockIndexPending": "{path} isn’t confirmed on Arweave yet. Try again shortly.",
   "@publishAppBlockIndexPending": {"description": "Blocker: the index file is not confirmed on Arweave yet.", "placeholders": {"path": {"type": "String"}}},
   "publishAppBlockTooMany": "An app can have up to {max} files. This folder has {count}.",
-  "@publishAppBlockTooMany": {"description": "Blocker: the folder has more files than an app can have.", "placeholders": {"max": {"type": "int", "format": "decimalPattern"}, "count": {"type": "int"}}},
+  "@publishAppBlockTooMany": {"description": "Blocker: the folder has more files than an app can have.", "placeholders": {"max": {"type": "int", "format": "decimalPattern"}, "count": {"type": "int", "format": "decimalPattern"}}},
   "publishAppBlockCollision": "These files would share one path. Rename one of each:",
   "@publishAppBlockCollision": {"description": "Blocker: files would share one path. A list of paths follows."},
   "publishAppBlockUnservable": "An app can’t serve these names. Rename them:",

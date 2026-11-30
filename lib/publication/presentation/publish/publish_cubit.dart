@@ -957,7 +957,6 @@ class PublishCubit extends Cubit<PublishState> {
   Future<PublicationJob?> _buildAppJob(ProfileLoggedIn profile) async {
     final publicationId =
         previous?.id ?? (_publicationId ??= const Uuid().v4());
-    _publicationKey ??= secureRandomBytes(32);
     final ring = await _deps.fileKeys
         .forDrive(drive.id, cipherKey: profile.user.cipherKey);
     if (ring == null) throw const _DriveLocked();
@@ -980,7 +979,9 @@ class PublishCubit extends Cubit<PublishState> {
         driveKey: _driveKey!,
         index: index,
         fallback: state.appSinglePage ? index : null,
-        publicationKey: _publicationKey,
+        // An update keeps its key and slots, both or neither: a new app gets
+        // a key of its own.
+        publicationKey: _previousSlots == null ? null : _publicationKey,
         previousSlots: _previousSlots,
         password: password.isEmpty ? null : password,
       );
