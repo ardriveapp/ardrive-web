@@ -275,7 +275,7 @@ void main() {
         'a size over the cap is refused before anything is fetched, by '
         'downloadFile and downloadToMemory', () async {
       final harness = build(gcmStored);
-      final tooBig = maxStoredGzipBytes + 1;
+      const tooBig = maxStoredGzipBytes + 1;
 
       await expectLater(
         download(
