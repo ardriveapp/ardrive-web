@@ -260,6 +260,7 @@ class _ProfileCardState extends State<ProfileCard> {
       width: 281,
       height: isMobile ? double.infinity : null,
       borderRadius: isMobile ? 0 : null,
+      border: isMobile ? null : ArDriveCard.menuEdge(context),
       boxShadow: BoxShadowCard.shadow80,
       content: Container(
         color: ArDriveTheme.of(context).themeData.dropdownTheme.backgroundColor,
