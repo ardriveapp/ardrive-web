@@ -14,6 +14,7 @@ import 'package:ardrive/publication/domain/publication_mode.dart';
 import 'package:ardrive/publication/presentation/publish_to_web.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/stored_encoding.dart';
 import 'package:ardrive/drive_explorer/thumbnail/repository/thumbnail_repository.dart';
 import 'package:ardrive/drive_explorer/thumbnail/thumbnail_bloc.dart';
 import 'package:ardrive/models/models.dart';
@@ -620,6 +621,17 @@ bool isMobile(BuildContext context) {
   return isPortrait;
 }
 
+/// A decrypted note as the text the editor opens: gunzipped when its metadata
+/// says it was stored gzipped. Throws [StoredEncodingException] when it
+/// cannot be told, and the editor does not open on the stored bytes.
+@visibleForTesting
+Uint8List decodeNoteBytes(Uint8List decrypted, FileDataTableItem fileItem) =>
+    decodeStoredData(
+      decrypted,
+      declared: fileItem.dataContentEncoding,
+      size: fileItem.size ?? -1,
+    );
+
 /// Downloads markdown file content and shows edit dialog
 /// Supports both public and private files
 Future<void> handleMarkdownFileEdit(
@@ -704,8 +716,14 @@ Future<void> handleMarkdownFileEdit(
           dataBytes,
           fileKey,
         );
-        bytesToDecode = decryptedBytes;
+        // A note stored gzipped is edited as the text it is.
+        bytesToDecode = decodeNoteBytes(decryptedBytes, fileItem);
         logger.d('Successfully decrypted private file');
+      } on StoredEncodingException {
+        // Not a decryption failure: the note is not what its metadata says.
+        // Said as what it is, and as the same "could not open the note" the
+        // reader gets for any other file that cannot be opened.
+        rethrow;
       } catch (e) {
         logger.e('Decryption failed', e);
         throw Exception(
