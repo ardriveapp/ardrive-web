@@ -1,49 +1,141 @@
+import 'dart:async';
+
 import 'package:ardrive/components/signing_out_cover.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_gen/gen_l10n/app_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  Widget app(List<Page<void>> pages, GlobalKey<NavigatorState> key) =>
-      ArDriveApp(
+  final navigatorKey = GlobalKey<NavigatorState>();
+
+  /// As production: one page, with a constant key, whatever it shows.
+  Widget app(Widget page) => ArDriveApp(
         builder: (context) => MaterialApp(
-          home: Navigator(
-            key: key,
-            pages: pages,
-            onPopPage: (route, result) => route.didPop(result),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: SigningOutCoverHost(
+            navigatorKey: navigatorKey,
+            child: Navigator(
+              key: navigatorKey,
+              pages: [
+                MaterialPage<void>(
+                  key: const ValueKey('AppShell'),
+                  child: Scaffold(body: page),
+                ),
+              ],
+              onPopPage: (route, result) => route.didPop(result),
+            ),
           ),
         ),
       );
 
-  MaterialPage<void> page(String text) => MaterialPage<void>(
-        key: ValueKey(text),
-        child: Scaffold(body: Text(text)),
-      );
-
-  testWidgets(
-      'covers the signed-in shell and goes with it when the sign-in page '
-      'replaces it', (tester) async {
-    final key = GlobalKey<NavigatorState>();
-    await tester.pumpWidget(app([page('drives')], key));
-    expect(find.text('drives'), findsOneWidget);
-
-    final remove = showSigningOutCover(key.currentState!);
+  /// Not pumpAndSettle: it would run the fake clock past the timeout.
+  Future<void> frames(WidgetTester tester) async {
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+  }
 
-    // Opaque: the page below is not built, so nothing of it can draw blank.
+  tearDown(() {
+    SigningOutCoverHost.timeout = const Duration(seconds: 20);
+  });
+
+  testWidgets('covers the screen for the whole sign-out and goes with it',
+      (tester) async {
+    await tester.pumpWidget(app(const Text('drives')));
+    final signOut = Completer<void>();
+
+    final done = SignOutProgress.track(() => signOut.future);
+    await frames(tester);
+
     expect(find.byType(SigningOutCover), findsOneWidget);
-    expect(find.text('drives', skipOffstage: true), findsNothing);
+    expect(find.text('drives'), findsNothing, reason: 'opaque');
 
-    // The shell is replaced by the sign-in page: the cover goes with the
-    // page it was pushed over, in the same frame, so nothing is blank.
-    await tester.pumpWidget(app([page('sign in')], key));
-    await tester.pumpAndSettle();
-    expect(find.text('sign in'), findsOneWidget);
+    // The shell is replaced underneath; the one page keeps its key, so only
+    // the sign-out ending takes the cover away.
+    await tester.pumpWidget(app(const Text('sign in')));
+    await frames(tester);
+    expect(find.byType(SigningOutCover), findsOneWidget);
+    expect(find.text('sign in'), findsNothing);
+
+    signOut.complete();
+    await done;
+    await frames(tester);
+
     expect(find.byType(SigningOutCover), findsNothing);
-
-    // Taking it away after that is harmless.
-    remove();
-    await tester.pump();
     expect(find.text('sign in'), findsOneWidget);
+  });
+
+  testWidgets('Back cannot pop it during the wipe', (tester) async {
+    await tester.pumpWidget(app(const Text('drives')));
+    final signOut = Completer<void>();
+    final done = SignOutProgress.track(() => signOut.future);
+    await frames(tester);
+
+    await navigatorKey.currentState!.maybePop();
+    await frames(tester);
+
+    expect(find.byType(SigningOutCover), findsOneWidget);
+
+    signOut.complete();
+    await done;
+    await frames(tester);
+    expect(find.byType(SigningOutCover), findsNothing);
+  });
+
+  testWidgets('a failed sign-out removes the cover and says so',
+      (tester) async {
+    await tester.pumpWidget(app(const Text('drives')));
+
+    final failing = SignOutProgress.track<void>(
+      () async => throw StateError('could not clear'),
+    );
+    await expectLater(failing, throwsStateError);
+    await frames(tester);
+
+    expect(find.byType(SigningOutCover), findsNothing);
+    expect(find.text("Couldn't sign out. Try again."), findsOneWidget);
+  });
+
+  testWidgets('a sign-out that hangs is uncovered after the timeout',
+      (tester) async {
+    SigningOutCoverHost.timeout = const Duration(seconds: 2);
+    await tester.pumpWidget(app(const Text('drives')));
+    final signOut = Completer<void>();
+    final done = SignOutProgress.track(() => signOut.future);
+    await frames(tester);
+    expect(find.byType(SigningOutCover), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 3));
+    await frames(tester);
+
+    expect(find.byType(SigningOutCover), findsNothing);
+    expect(find.text("Couldn't sign out. Try again."), findsOneWidget);
+
+    signOut.complete();
+    await done;
+    await frames(tester);
+  });
+
+  testWidgets('two sign-outs at once remove the cover once, when both end',
+      (tester) async {
+    await tester.pumpWidget(app(const Text('drives')));
+    final first = Completer<void>();
+    final second = Completer<void>();
+    final a = SignOutProgress.track(() => first.future);
+    final b = SignOutProgress.track(() => second.future);
+    await frames(tester);
+    expect(find.byType(SigningOutCover), findsOneWidget);
+
+    first.complete();
+    await a;
+    await frames(tester);
+    expect(find.byType(SigningOutCover), findsOneWidget);
+
+    second.complete();
+    await b;
+    await frames(tester);
+    expect(find.byType(SigningOutCover), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 }

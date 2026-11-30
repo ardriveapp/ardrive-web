@@ -1,28 +1,158 @@
+import 'dart:async';
+
+import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 
-/// Covers the screen while signing out clears the device.
+/// Whether a sign-out is clearing this device, and how it ended.
 ///
-/// Signing out empties the tables first and only then tells the profile, so
-/// for about a second the signed-in screen sat on tables with nothing in them
-/// and drew blank. This is drawn over it, as a route above the app's pages so
-/// it outlives the signed-in shell, and is taken away in the frame the
-/// sign-in screen replaces that shell.
-///
-/// Returns what removes the cover. Safe to call more than once.
-VoidCallback showSigningOutCover(NavigatorState navigator) {
-  final route = PageRouteBuilder<void>(
-    opaque: true,
-    maintainState: false,
-    transitionDuration: Duration.zero,
-    reverseTransitionDuration: Duration.zero,
-    pageBuilder: (context, _, __) => const SigningOutCover(),
-  );
-  navigator.push(route);
+/// Signing out empties the tables before the profile says it is logging out,
+/// so for about a second the signed-in screen sat on tables with nothing in
+/// them and drew blank. `ArDriveAuthImpl.logout` is the one door every
+/// sign-out goes through (the profile menu, a Wander switch, another tab,
+/// the sign-in flow), so it reports here, and [SigningOutCoverHost] covers
+/// the screen for as long as one runs. What is cleared, and in what order, is
+/// not touched.
+class SignOutProgress {
+  SignOutProgress._();
 
-  return () {
-    if (route.isActive) navigator.removeRoute(route);
-  };
+  /// True while a sign-out runs.
+  static final ValueNotifier<bool> active = ValueNotifier(false);
+
+  /// Counts the sign-outs that failed, so a listener can say so once each.
+  static final ValueNotifier<int> failures = ValueNotifier(0);
+
+  static int _running = 0;
+
+  /// Runs [signOut], reporting it as active until it ends. A failure is
+  /// counted and then thrown again, as it always was.
+  static Future<T> track<T>(Future<T> Function() signOut) async {
+    _running++;
+    active.value = true;
+    try {
+      return await signOut();
+    } catch (_) {
+      failures.value++;
+      rethrow;
+    } finally {
+      if (--_running == 0) active.value = false;
+    }
+  }
+}
+
+/// Covers the app while a sign-out runs, and says so when one fails or hangs.
+///
+/// The cover is a route above the app's pages, so it outlives the signed-in
+/// shell, and it cannot be popped: Back and Escape do nothing until the
+/// sign-out ends. It goes the moment the sign-out ends, in the same frame the
+/// profile swaps the shell for the sign-in page.
+///
+/// A sign-out that has not ended after [timeout] stops being covered and the
+/// person is told it did not finish; it carries on in the background.
+class SigningOutCoverHost extends StatefulWidget {
+  const SigningOutCoverHost({
+    super.key,
+    required this.navigatorKey,
+    required this.child,
+  });
+
+  final GlobalKey<NavigatorState> navigatorKey;
+  final Widget child;
+
+  /// Generous: a sign-out waits on Wander for a few seconds at most.
+  @visibleForTesting
+  static Duration timeout = const Duration(seconds: 20);
+
+  @override
+  State<SigningOutCoverHost> createState() => _SigningOutCoverHostState();
+}
+
+class _SigningOutCoverHostState extends State<SigningOutCoverHost> {
+  Route<void>? _route;
+  Timer? _timer;
+  int _failuresSeen = SignOutProgress.failures.value;
+
+  @override
+  void initState() {
+    super.initState();
+    SignOutProgress.active.addListener(_onActive);
+    SignOutProgress.failures.addListener(_onFailure);
+    if (SignOutProgress.active.value) _onActive();
+  }
+
+  @override
+  void dispose() {
+    SignOutProgress.active.removeListener(_onActive);
+    SignOutProgress.failures.removeListener(_onFailure);
+    _timer?.cancel();
+    _remove();
+    super.dispose();
+  }
+
+  void _onActive() {
+    if (SignOutProgress.active.value) {
+      _show();
+      _timer?.cancel();
+      _timer = Timer(SigningOutCoverHost.timeout, _onTimeout);
+    } else {
+      _timer?.cancel();
+      _remove();
+    }
+  }
+
+  void _onFailure() {
+    // The cover goes with the sign-out; this says why.
+    if (SignOutProgress.failures.value == _failuresSeen) return;
+    _failuresSeen = SignOutProgress.failures.value;
+    _tell();
+  }
+
+  void _onTimeout() {
+    _remove();
+    _tell();
+  }
+
+  void _show() {
+    final navigator = widget.navigatorKey.currentState;
+    if (_route != null || navigator == null) return;
+
+    final route = PageRouteBuilder<void>(
+      opaque: true,
+      maintainState: false,
+      transitionDuration: Duration.zero,
+      reverseTransitionDuration: Duration.zero,
+      pageBuilder: (context, _, __) => const PopScope(
+        canPop: false,
+        child: SigningOutCover(),
+      ),
+    );
+    _route = route;
+    unawaited(navigator.push(route));
+  }
+
+  void _remove() {
+    final route = _route;
+    _route = null;
+    if (route != null && route.isActive) {
+      route.navigator?.removeRoute(route);
+    }
+  }
+
+  void _tell() {
+    final context = widget.navigatorKey.currentContext;
+    if (context == null || !context.mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+
+    showArDriveToast(
+      messenger,
+      text: appLocalizationsOf(context).signOutFailed,
+      type: ArDriveStatusType.error,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 class SigningOutCover extends StatelessWidget {

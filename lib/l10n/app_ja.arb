@@ -8597,5 +8597,6 @@
   "beingStoredPermanently": "永久保存中",
   "usuallyWithinAnHour": "通常は1時間以内",
   "viewTransaction": "トランザクションを表示",
-  "amountSelectBy": "選択方法"
+  "amountSelectBy": "選択方法",
+  "signOutFailed": "サインアウトできませんでした。もう一度お試しください。"
 }

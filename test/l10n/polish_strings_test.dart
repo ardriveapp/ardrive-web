@@ -17,9 +17,28 @@ void main() {
   test('the new strings are in every language, with no em dash', () {
     for (final locale in locales) {
       final strings = arb(locale);
-      for (final key in ['amountSelectBy', 'webPagesNothingYetBody']) {
+      for (final key in [
+        'amountSelectBy',
+        'webPagesNothingYetBody',
+        'signOutFailed',
+      ]) {
         expect(strings[key], isA<String>(), reason: '$locale lacks $key');
         expect(strings[key], isNot(contains('—')), reason: '$locale $key');
+      }
+    }
+  });
+
+  test('the new strings are translated, not copied from English', () {
+    final english = arb('en');
+    for (final locale in locales.where((l) => l != 'en')) {
+      final strings = arb(locale);
+      for (final key in [
+        'amountSelectBy',
+        'webPagesNothingYetBody',
+        'signOutFailed',
+      ]) {
+        expect(strings[key], isNot(english[key]),
+            reason: '$locale $key is still English');
       }
     }
   });

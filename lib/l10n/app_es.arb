@@ -8597,5 +8597,6 @@
   "beingStoredPermanently": "Almacenándose de forma permanente",
   "usuallyWithinAnHour": "Normalmente en menos de una hora",
   "viewTransaction": "Ver transacción",
-  "amountSelectBy": "Seleccionar por"
+  "amountSelectBy": "Seleccionar por",
+  "signOutFailed": "No se pudo cerrar la sesión. Inténtalo de nuevo."
 }

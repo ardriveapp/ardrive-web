@@ -8597,5 +8597,6 @@
   "beingStoredPermanently": "正在永久存储",
   "usuallyWithinAnHour": "通常在一小时内完成",
   "viewTransaction": "查看交易",
-  "amountSelectBy": "选择方式"
+  "amountSelectBy": "选择方式",
+  "signOutFailed": "无法退出登录。请重试。"
 }

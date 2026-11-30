@@ -6849,5 +6849,7 @@
   "viewTransaction": "View transaction",
   "@viewTransaction": {"description": "Opens the file's data transaction in a block explorer"},
   "amountSelectBy": "Select by",
-  "@amountSelectBy": {"description": "Label above the Storage or currency switch in the Add credits dialog."}
+  "@amountSelectBy": {"description": "Label above the Storage or currency switch in the Add credits dialog."},
+  "signOutFailed": "Couldn't sign out. Try again.",
+  "@signOutFailed": {"description": "Toast when signing out failed or did not finish."}
 }
