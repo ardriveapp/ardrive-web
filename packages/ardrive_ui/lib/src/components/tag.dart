@@ -47,27 +47,39 @@ class ArDriveTag extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
     final typography = ArDriveTypographyNew.of(context);
-    final (fg, fill) = switch (type) {
-      ArDriveTagType.neutral => (colorTokens.textMid, colorTokens.containerL3),
+    // Info and success tags are outlined, as their notices are: their fill
+    // is the raised surface, which is also the colour of the cards they sit
+    // on, so the edge is what shows the tag.
+    final (fg, fill, stroke) = switch (type) {
+      ArDriveTagType.neutral => (
+          colorTokens.textMid,
+          colorTokens.containerL3,
+          null,
+        ),
       ArDriveTagType.info => (
-          colorTokens.statusInfoFg,
+          colorTokens.textMid,
           colorTokens.statusInfoContainer,
+          colorTokens.statusInfoStroke,
         ),
       ArDriveTagType.success => (
           colorTokens.statusSuccessFg,
           colorTokens.statusSuccessContainer,
+          colorTokens.statusSuccessStroke,
         ),
     };
+    final edge = backgroundColor == null ? stroke : null;
     final color = foregroundColor ?? fg;
     final text = this.text;
 
     return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: ArDriveSpacing.xs,
-        vertical: 2,
+      // The edge takes a pixel of the padding, so every tag is one size.
+      padding: EdgeInsets.symmetric(
+        horizontal: ArDriveSpacing.xs - (edge == null ? 0 : 1),
+        vertical: edge == null ? 2 : 1,
       ),
       decoration: BoxDecoration(
         color: backgroundColor ?? fill,
+        border: edge == null ? null : Border.all(color: edge),
         borderRadius: BorderRadius.circular(ArDriveRadius.sm),
       ),
       child: Row(
@@ -152,7 +164,7 @@ class ArDriveStatusText extends StatelessWidget {
     final fg = color ??
         switch (type) {
           ArDriveStatusType.neutral => colorTokens.textMid,
-          ArDriveStatusType.info => colorTokens.statusInfoFg,
+          ArDriveStatusType.info => colorTokens.textMid,
           ArDriveStatusType.warning => colorTokens.textMid,
           ArDriveStatusType.error => colorTokens.statusErrorFg,
           ArDriveStatusType.success => colorTokens.statusSuccessFg,

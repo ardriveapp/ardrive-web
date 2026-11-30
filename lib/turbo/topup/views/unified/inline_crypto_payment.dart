@@ -364,7 +364,7 @@ class _WalletConnectionSection extends StatelessWidget {
               type: ArDriveNoticeType.info,
               content: Row(
                 children: [
-                  ArDriveSpinner(color: colors.statusInfoFg),
+                  ArDriveSpinner(color: colors.iconMid),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(

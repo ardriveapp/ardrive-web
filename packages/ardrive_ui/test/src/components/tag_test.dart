@@ -31,20 +31,35 @@ void main() {
       expect(textColour(tester, 'Deployment'), tokens.textMid);
     });
 
-    testWidgets('info and success take the brand status colours',
+    testWidgets('info and success are outlined, so they show on a raised card',
         (tester) async {
       final expected = {
-        ArDriveTagType.info: (tokens.statusInfoContainer, tokens.statusInfoFg),
+        ArDriveTagType.info: (tokens.textMid, tokens.statusInfoStroke),
         ArDriveTagType.success: (
-          tokens.statusSuccessContainer,
           tokens.statusSuccessFg,
+          tokens.statusSuccessStroke,
         ),
       };
-      for (final MapEntry(key: type, value: (fill, fg)) in expected.entries) {
+      for (final MapEntry(key: type, value: (fg, edge)) in expected.entries) {
         await tester.pumpWidget(wrap(ArDriveTag(text: 'x', type: type)));
-        expect(decorationOf(tester).color, fill, reason: '$type');
+        final decoration = decorationOf(tester);
+        expect((decoration.border! as Border).top.color, edge, reason: '$type');
         expect(textColour(tester, 'x'), fg, reason: '$type');
+        expect(
+            decoration.color != tokens.containerRaised ||
+                decoration.border != null,
+            isTrue,
+            reason: '$type would vanish on a raised card');
       }
+    });
+
+    testWidgets('an outlined tag is the same size as a neutral one',
+        (tester) async {
+      await tester.pumpWidget(wrap(const ArDriveTag(text: 'Same')));
+      final neutral = tester.getSize(find.byType(ArDriveTag));
+      await tester.pumpWidget(
+          wrap(const ArDriveTag(text: 'Same', type: ArDriveTagType.success)));
+      expect(tester.getSize(find.byType(ArDriveTag)), neutral);
     });
 
     testWidgets('one size: caption, semi-bold', (tester) async {
@@ -112,7 +127,7 @@ void main() {
 
     testWidgets('info and success take the brand hues', (tester) async {
       for (final (type, fg, glyph) in [
-        (ArDriveStatusType.info, tokens.statusInfoFg, ArDriveIconsData.info),
+        (ArDriveStatusType.info, tokens.textMid, ArDriveIconsData.info),
         (
           ArDriveStatusType.success,
           tokens.statusSuccessFg,

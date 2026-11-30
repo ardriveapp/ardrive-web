@@ -68,7 +68,9 @@ primitives). Info, warning and success notices are neutral: a raised surface,
 its edge and the normal text colour, with the type's icon carrying the
 meaning. Success keeps the brand Success green (`#18A957`, darker in light)
 for its icon and small accents, such as a copy button's tick or a strong
-password. Don't add a blue, yellow, orange or pink.
+password. Info and success tags are outlined, since their fill matches a
+raised card. Don't add another coloured box: no blue, yellow, orange or pink,
+and no green fill.
 
 ### Monospace
 
