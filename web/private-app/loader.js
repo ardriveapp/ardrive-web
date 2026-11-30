@@ -26,24 +26,76 @@
   const el = (id) => document.getElementById(id);
   const SESSION_KEY = '__pa_k';
 
+  // Every word the page shows. English only for 3.0; the shape is one table so
+  // the other five locales (hi, ja, es, zh, zh-HK) are a lookup later.
   const STRINGS = {
-    heading: { password: 'This app is private', 'new-password': 'This app has a new password', unsupported: 'Open this in a regular browser window', network: "Can't reach the network. Try again.", starting: '', opening: '' },
+    heading: { password: 'This app is private', 'new-password': 'This app has a new password', unsupported: 'Open this in a regular browser window', network: "Can't reach the network", starting: '', opening: '' },
     detail: { password: 'Enter the password to open it.', 'new-password': 'Ask the person who shared it for the new one.', unsupported: "Private apps don't work in private windows or inside some apps.", network: '', starting: '', opening: '' },
+    busy: { starting: 'Loading', opening: 'Opening' },
     wrong: "That didn't open this app.",
     network: "Can't reach the network. Try again.",
     footer: 'Private on ArDrive',
+    password: 'Password',
+    remember: 'Remember on this device',
+    open: 'Open',
+    retry: 'Try again',
+    copy: 'Copy link',
+    copied: 'Copied',
   };
 
+  const text = (id, value) => {
+    el(id).textContent = value;
+  };
   function setState(state, reason) {
     root.dataset.paState = state;
     if (reason) root.dataset.paReason = reason;
     else delete root.dataset.paReason;
-    el('pa-heading').textContent = STRINGS.heading[state] || '';
-    el('pa-detail').textContent = STRINGS.detail[state] || '';
-    el('pa-footer').textContent = state === 'starting' || state === 'opening' ? '' : STRINGS.footer;
+    text('pa-heading', STRINGS.heading[state] || '');
+    text('pa-detail', STRINGS.detail[state] || '');
+    text('pa-footer-link', STRINGS.footer);
+    el('pa-footer').hidden = state === 'starting' || state === 'opening';
     el('pa-form').hidden = !(state === 'password' || state === 'new-password');
     el('pa-network').hidden = state !== 'network';
     el('pa-unsupported').hidden = state !== 'unsupported';
+    const busy = state === 'starting' || state === 'opening';
+    el('pa-busy').hidden = !busy;
+    text('pa-busy-label', busy ? STRINGS.busy[state] : '');
+  }
+  function labels() {
+    text('pa-password-label', STRINGS.password);
+    text('pa-remember-label', STRINGS.remember);
+    text('pa-submit', STRINGS.open);
+    text('pa-retry', STRINGS.retry);
+    text('pa-copy', STRINGS.copy);
+  }
+  /** The owner's title and cover, from the head the publisher wrote. Text only
+   * through textContent; the cover only when it is an http(s) URL, and hidden
+   * again if it does not load. */
+  function decorate(title) {
+    const t = typeof title === 'string' && title ? title : document.title;
+    if (t && t !== 'Private app') {
+      text('pa-title', t);
+      el('pa-title').hidden = false;
+    }
+    const meta = document.querySelector('meta[property="og:image"]');
+    const src = meta && meta.getAttribute('content');
+    if (!src) return;
+    let url;
+    try {
+      url = new URL(src, location.href);
+    } catch (e) {
+      return;
+    }
+    if (url.protocol !== 'https:' && url.origin !== location.origin) return;
+    const img = el('pa-cover');
+    if (img.getAttribute('src')) return; // once: a second load would go through the worker
+    img.onload = () => {
+      img.hidden = false;
+    };
+    img.onerror = () => {
+      img.hidden = true;
+    };
+    img.src = url.href;
   }
   const message = (text) => {
     el('pa-message').textContent = text || '';
@@ -103,6 +155,8 @@
   }
 
   async function main() {
+    labels();
+    decorate();
     setState('starting');
     if (!('serviceWorker' in navigator)) return unsupported('no-service-worker');
     if (!(self.crypto && self.crypto.subtle) || typeof Worker === 'undefined' || !core) return unsupported('no-crypto');
@@ -168,20 +222,30 @@
       return setState('network');
     }
     if (typeof config.title === 'string' && config.title) document.title = config.title;
+    decorate(config.title);
     el('pa-retry').onclick = () => location.reload();
     setState(st.changed ? 'new-password' : 'password');
     el('pa-password').focus();
 
+    el('pa-password').addEventListener('input', () => {
+      el('pa-password').removeAttribute('aria-invalid');
+    });
     el('pa-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       message('');
+      el('pa-password').removeAttribute('aria-invalid');
       const input = el('pa-password').value;
       const remember = el('pa-remember').checked;
       el('pa-submit').disabled = true;
       try {
         const { result, key } = await open(input, remember);
         if (result === 'network') return message(STRINGS.network);
-        if (result !== 'ok') return message(STRINGS.wrong);
+        if (result !== 'ok') {
+          el('pa-password').setAttribute('aria-invalid', 'true');
+          el('pa-password').focus();
+          el('pa-password').select();
+          return message(STRINGS.wrong);
+        }
         sset(remember ? null : key);
         go();
       } finally {
@@ -223,7 +287,27 @@
     setState('unsupported', reason);
     el('pa-copy').onclick = () => {
       const link = location.origin + location.pathname;
-      if (navigator.clipboard) navigator.clipboard.writeText(link).catch(() => {});
+      const done = () => {
+        text('pa-copy', STRINGS.copied);
+        setTimeout(() => text('pa-copy', STRINGS.copy), 2000);
+      };
+      const fallback = () => {
+        const t = document.createElement('textarea');
+        t.value = link;
+        t.setAttribute('readonly', '');
+        t.style.position = 'fixed';
+        t.style.opacity = '0';
+        document.body.appendChild(t);
+        t.select();
+        try {
+          if (document.execCommand('copy')) done();
+        } catch (e) {
+          /* nothing more to try */
+        }
+        t.remove();
+      };
+      if (navigator.clipboard) navigator.clipboard.writeText(link).then(done, fallback);
+      else fallback();
     };
   }
 
