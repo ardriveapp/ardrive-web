@@ -401,7 +401,9 @@ There is no `snapshot`, `files.html` or `sitemap.xml`. `sealed` and `catalog` ar
 | `_pa/loader.js`, `_pa/kdf-worker.js`, `_pa/unlock.css`, `_pa/argon2.umd.min.js` | The rest of the loader. Possibly the same transactions for every app |
 | `icon-32.png`, `icon-180.png`, `icon-512.png`, `cover.jpg`, `social.jpg` | Only the images the owner set |
 
-The paths `sw.js` and `publication.json`, and everything under `_pa/`, are reserved for the loader. An app file at one of them is not served: the loader's own is. A writer may still list such a path in the sealed block, and says so to the owner. The loader's files are not uploaded for each app: they are the files of one release of the ArDrive web app, referenced by transaction ID, so a new publication gets the loader of the release current when it was made and keeps it for ever. Which release that is, and whether it has the loader at all, is the `privateApps` capability of the release (see [PUBLICATIONS.md](PUBLICATIONS.md), "Private apps"). *Decided 2026-11-30 and easy to change: referencing the loader from the pinned release, rather than uploading it with every publication.*
+The paths `sw.js`, `publication.json` and `sealed`, and everything under `_pa/`, are reserved for the loader (`isReservedPath` in `tool/publication/seal.mjs`). An app file at one of them is shadowed: it is not served, and the loader's own (or, for `sealed` and `publication.json`, the manifest's) is. A writer may still list such a path in the sealed block, and says so to the owner.
+
+`index.html` is **not** reserved, but the manifest's `index.html` is the unlock page, so it is the page everyone gets until the app is unlocked. After unlock the loader never serves the unlock page again. The app gets its own entries: `/` is the block's `index` entry, and `/index.html` is the app's own `index.html` entry if it lists one, otherwise it is not found (it is not the unlock page and not the `index`). An app whose `index` is `index.html` gets one file at both. The loader's files are not uploaded for each app: they are the files of one release of the ArDrive web app, referenced by transaction ID, so a new publication gets the loader of the release current when it was made and keeps it for ever. Which release that is, and whether it has the loader at all, is the `privateApps` capability of the release (see [PUBLICATIONS.md](PUBLICATIONS.md), "Private apps"). *Decided 2026-11-30 and easy to change: referencing the loader from the pinned release, rather than uploading it with every publication.*
 
 #### publication.json, version 3
 
@@ -486,8 +488,8 @@ An entry:
 |---|---|---|---|
 | `dataTxId` | string | yes | The file's data transaction: 43 base64url characters |
 | `size` | integer | yes | At least 0. The length of the content as the app receives it: the decoded length when `encoding` is set (then at most 8 MiB, or the entry is refused). With no `encoding`, the length of the plaintext: the length of the stored data, minus 16 for `AES256-GCM`. A loader checks that against the data transaction's length and refuses a mismatch |
-| `type` | string | yes | A media type, served as `Content-Type`. Not empty, no control character |
-| `cipher` | string | yes | `AES256-GCM` or `AES256-CTR`. An entry with another cipher is refused: the loader makes no tag lookups. An `AES256-CTR` entry whose `type` is one a browser would run or render as a document is refused (see Which entries may be CTR) |
+| `type` | string | yes | A media type: a strict `type/subtype` of two HTTP tokens, optionally followed by `;` parameters, at most 255 characters, no control character. A type that does not parse (`x`, `text/html,foo`, `text/ html`) is refused. Served as `Content-Type`, as the type essence (below) |
+| `cipher` | string | yes | `AES256-GCM` or `AES256-CTR`. An entry with another cipher is refused: the loader makes no tag lookups. An `AES256-CTR` entry whose `type` is not on the short list of data types is refused (see Which entries may be CTR) |
 | `iv` | string | yes | The data transaction's `Cipher-IV` tag: 12 bytes, for both ciphers, in **canonical base64url** (no padding, URL alphabet). The tag itself may be written as standard Base64 (ardrive-core-js does): a writer converts it, and a loader refuses an `iv` that is not canonical |
 | `key` | string | yes | The file's ArFS key: 32 bytes |
 | `encoding` | string | no | `gzip`: the stored data is gzip, encrypted after compression (File, above). It requires `AES256-GCM` and a `size` of at most 8 MiB; an entry that breaks either is refused. No other value is defined: a reader ignores one it does not know and serves the bytes as they are. A value that is not a string is refused |
@@ -499,7 +501,18 @@ The block is bound to the page by the same associated data as any other, with `s
 
 **Compression.** As under File: a reader decodes an entry only when `encoding` is `gzip` **and** the decrypted data starts with `1f 8b` **and** the decoded length equals `size`, with the gzip framing checks (one member, nothing after it, CRC32 and ISIZE verified) and the 8 MiB limit. If `encoding` is `gzip` and any of the others fails, the request fails; the stored bytes are never served as the file. A gzip entry is never streamed, and a range is applied to the decoded bytes.
 
-**Which entries may be CTR.** `AES256-CTR` has no tag, so nothing checks that its bytes are the ones the owner uploaded: whoever serves them can change any bit. So a loader serves HTML (`text/html`, `application/xhtml+xml`), XML (`text/xml`, `application/xml`, any `+xml` type), JavaScript, CSS, WebAssembly, SVG, and any other type it would execute or render as a document, **only from an `AES256-GCM` entry**, and a block with a CTR entry of such a type is refused. The type is compared without its parameters and without regard to case. A CTR entry with `encoding` `gzip` is refused. An `AES256-GCM` entry is streamed to the page before its tag is checked only when its type is `audio/*` or `video/*` (and it has no `encoding`); every other GCM entry is held back until the tag has been checked over the whole of it.
+**Which entries may be CTR.** `AES256-CTR` has no tag, so nothing checks that its bytes are the ones the owner uploaded: whoever serves them can change any bit. So CTR is an allowlist, not a list of what is forbidden. Compare the entry's type essence (the part before any `;`, trimmed and lowercased, which must be a strict `type/subtype` of two HTTP tokens), and allow a CTR entry only for:
+
+- `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif`, `image/bmp`;
+- `audio/*`, `video/*`, `font/*`;
+- `application/pdf`, `application/octet-stream`, `application/zip`, `application/json`;
+- `text/plain`.
+
+Every other type, including every `+xml` type (SVG, XHTML, Atom...), HTML, XML, XSL, any spelling of JavaScript (`application/x-javascript`, `text/jscript`...), CSS, WebAssembly, `text/x-component`, and any type nobody listed, is treated as one a browser may run or render as a document, and must be an `AES256-GCM` entry, served only after the tag has been checked over the whole of it. A CTR entry with `encoding` `gzip` is refused.
+
+**These refusals apply when the block is read.** A block with a CTR entry of a type off the list, a CTR entry with `encoding` `gzip`, a gzip entry over 8 MiB, or a type that does not parse, is refused when it is opened, with the whole app, and not request by request. An `AES256-GCM` entry is streamed to the page before its tag is checked only when its type is `audio/*` or `video/*` **and it has no `encoding` field at all**; an entry with any `encoding`, including one the loader does not know, is served whole, after the tag, and every other GCM entry likewise.
+
+**What a response carries.** A loader serves every response with `X-Content-Type-Options: nosniff` and `Content-Type` set to the entry's type essence, with `; charset=utf-8` added for `text/*`: never the type string as written, and never a type the loader did not validate. A type that does not parse is never served as anything but `application/octet-stream` with `Content-Disposition: attachment`; a block with such a type is refused at open, so this is a second wall.
 
 #### From a request to a `paths` key
 
@@ -508,7 +521,7 @@ A loader finds an entry for a request by these steps, in this order. The input i
 1. Cut at the first `#`, then at the first `?`. What was cut is not used.
 2. Percent-decode **once**, as UTF-8. A `%` that is not followed by two hexadecimal digits, or a result that is not valid UTF-8, is refused. A `%` produced by the decoding is a character of the name and is not decoded again (`/a%2520b` is the name `a%20b`).
 3. The path must now start with `/`, which is dropped; otherwise refuse.
-4. If nothing is left, the key is the block's `index`. If what is left ends in `/`, append `index.html`: `docs/` is `docs/index.html`. `index` applies to `/` only.
+4. If nothing is left, the key is the block's `index`. If what is left ends in `/`, append `index.html`: `docs/` is `docs/index.html`. `index` applies to `/` only: a trailing-slash path other than the root never returns the `index` entry, it is `<dir>/index.html` or not found.
 5. Normalise to Unicode NFC.
 6. Refuse the key unless it is a valid `paths` key (the rules for a `paths` key above). So `..`, `.` and empty segments, `\`, `?`, `#` and control characters, written raw or percent-encoded, are refused (`/%2e%2e/x`, `/a%5Cb`, `//a`, `/a%3Fb`, `/a%00`).
 7. Look the key up as an **own property** of `paths` (a `Map`, or `Object.hasOwn`), never through the prototype: `/constructor`, `/__proto__` and `/toString` are not found unless the block lists them.

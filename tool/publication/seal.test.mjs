@@ -10,7 +10,11 @@ import {
   MAX_STORED_GZIP_BYTES,
   checkStoredLength,
   decodeStoredGzip,
+  isCtrType,
+  isReservedPath,
   isExecutableType,
+  responseHeaders,
+  typeEssence,
   mayStreamUnauthenticated,
   requestKey,
   resolveRequest,
@@ -566,23 +570,53 @@ test('the gzip limit is 8 MiB, the same as the writer', () => {
   assert.equal(appVectors.limits.maxGzipBytes, 8 * 1024 * 1024);
 });
 
-test('CTR is unauthenticated: only audio, video and other non-document types come from it', () => {
+test('CTR is unauthenticated: an allowlist of data types may be CTR, everything else needs GCM', () => {
   // Written by hand, not read back from the vectors.
-  const executable = ['text/html', 'TEXT/HTML; charset=utf-8', 'application/xhtml+xml', 'text/javascript', 'Application/JavaScript',
-    'application/x-javascript', 'text/css', 'application/wasm', 'image/svg+xml', 'application/xml', 'text/xml', 'application/rss+xml'];
-  const plain = ['image/png', 'application/json', 'application/zip', 'application/octet-stream', 'audio/mpeg', 'video/mp4', 'application/pdf'];
-  for (const t of executable) assert.ok(isExecutableType(t), t);
-  for (const t of plain) assert.ok(!isExecutableType(t), t);
+  const ctr = ['image/png', 'IMAGE/JPEG', 'image/gif', 'image/webp', 'image/avif', 'image/bmp', 'audio/mpeg', 'audio/x-whatever', 'video/mp4',
+    'Video/WebM; codecs=vp9', 'font/woff2', 'application/pdf', 'application/octet-stream', 'application/zip', 'application/json',
+    'text/plain', 'text/plain; charset=iso-8859-1'];
+  const gcmOnly = ['text/html', 'TEXT/HTML; charset=utf-8', 'application/xhtml+xml', 'text/javascript', 'Application/JavaScript',
+    'application/x-javascript', 'application/x-ecmascript', 'text/jscript', 'text/livescript', 'text/xsl', 'text/x-component',
+    'application/xml-dtd', 'text/css', 'application/wasm', 'image/svg+xml', 'application/xml', 'text/xml', 'application/rss+xml',
+    'application/atom+xml', 'image/foo+xml', 'text/htmlx', 'image/tiff', 'image/x-icon', 'application/x-shockwave-flash', 'audio', 'font', 'audiobook/x', 'fonts/x', 'videos/x', 'application/audio'];
+  const unparseable = ['x', 'text/html,foo', 'text/ html', 'text/', '/plain', 'text/html/x', '', 'text//plain', 'a b/c', 7, null];
+  for (const t of ctr) assert.ok(isCtrType(t) && !isExecutableType(t), t);
+  for (const t of ['audio', 'font']) assert.ok(!isCtrType(t), t);
+  for (const t of gcmOnly.filter((x) => typeEssence(x))) assert.ok(!isCtrType(t) && isExecutableType(t), t);
+  for (const t of unparseable) assert.ok(typeEssence(t) === null && !isCtrType(t) && !isExecutableType(t), String(t));
+  assert.equal(typeEssence('Text/HTML ; charset=utf-8'), 'text/html');
   for (const v of appVectors.serving) {
+    assert.equal(v.essence, typeEssence(v.type), v.type);
+    assert.equal(v.ctrAllowed, isCtrType(v.type), v.type);
     assert.equal(v.executable, isExecutableType(v.type), v.type);
     assert.equal(v.streamUnauthenticatedCtr, false, 'a CTR entry is never "authenticated while streaming"');
     assert.equal(v.streamUnauthenticatedGcmGzip, false, v.type);
+    assert.equal(v.streamUnauthenticatedGcmUnknownEncoding, false, v.type);
   }
-  const stream = (type) => appVectors.serving.find((v) => v.type === type).streamUnauthenticatedGcm;
-  assert.equal(stream('audio/mpeg'), true);
-  assert.equal(stream('Video/WebM; codecs=vp9'), true);
-  for (const t of ['image/png', 'application/zip', 'text/html', 'application/octet-stream']) assert.equal(stream(t), false, t);
+  const row = (type) => appVectors.serving.find((v) => v.type === type);
+  assert.equal(row('audio/mpeg').streamUnauthenticatedGcm, true);
+  assert.equal(row('Video/WebM; codecs=vp9').streamUnauthenticatedGcm, true);
+  for (const t of ['image/png', 'application/zip', 'text/html', 'application/octet-stream', 'x', 'font/woff2']) assert.equal(row(t).streamUnauthenticatedGcm, false, t);
   assert.equal(mayStreamUnauthenticated({ cipher: 'AES256-CTR', type: 'video/mp4' }), false);
+  assert.equal(mayStreamUnauthenticated({ cipher: 'AES256-GCM', type: 'video/mp4' }), true);
+  assert.equal(mayStreamUnauthenticated({ cipher: 'AES256-GCM', type: 'video/mp4', encoding: 'br' }), false);
+  assert.equal(mayStreamUnauthenticated({ cipher: 'AES256-GCM', type: 'video/mp4', encoding: '' }), false);
+});
+
+test('every response is nosniff, with the validated type; an unparseable type is an attachment', () => {
+  assert.deepEqual(responseHeaders('Text/HTML; charset=iso-8859-1'),
+    { 'X-Content-Type-Options': 'nosniff', 'Content-Type': 'text/html; charset=utf-8' });
+  assert.deepEqual(responseHeaders('image/PNG'), { 'X-Content-Type-Options': 'nosniff', 'Content-Type': 'image/png' });
+  assert.deepEqual(responseHeaders('application/javascript'), { 'X-Content-Type-Options': 'nosniff', 'Content-Type': 'application/javascript' });
+  for (const bad of ['x', 'text/html,foo']) {
+    assert.deepEqual(responseHeaders(bad), {
+      'X-Content-Type-Options': 'nosniff', 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment',
+    }, bad);
+  }
+  for (const v of appVectors.serving) {
+    assert.equal(responseHeaders(v.type)['Content-Type'], v.contentType, v.type);
+    assert.equal(responseHeaders(v.type)['X-Content-Type-Options'], 'nosniff');
+  }
 });
 
 test('size is the plaintext length: a loader refuses a mismatch', () => {
@@ -593,4 +627,22 @@ test('size is the plaintext length: a loader refuses a mismatch', () => {
   }
   // A gzip entry's size is the decoded length: not comparable.
   checkStoredLength({ cipher: 'AES256-GCM', size: 5000, encoding: 'gzip' }, 300);
+});
+
+test('reserved paths: sw.js, publication.json, sealed and _pa/ are the loader\'s, index.html is not', () => {
+  assert.ok(appVectors.reserved.length >= 12);
+  for (const v of appVectors.reserved) assert.equal(isReservedPath(v.path), v.reserved, v.path);
+  // Written by hand, too.
+  for (const path of ['sw.js', 'publication.json', 'sealed', '_pa/loader.js', '_pa/a/b']) assert.ok(isReservedPath(path), path);
+  for (const path of ['index.html', 'app/sw.js', 'sealed.json', 'sealed/x', '_pa', '_pax/y', 'Sw.js', 'publication.json/x', '_pa_/x']) assert.ok(!isReservedPath(path), path);
+});
+
+test('after unlock, / is the index entry and /index.html is the app\'s own entry or not found', () => {
+  const entry = {};
+  const both = { index: 'index.html', paths: { 'index.html': entry, 'home.html': entry } };
+  assert.deepEqual(resolveRequest(both, '/', { navigate: true }), { kind: 'file', key: 'index.html' });
+  assert.deepEqual(resolveRequest(both, '/index.html', { navigate: true }), { kind: 'file', key: 'index.html' });
+  const other = { index: 'home.html', paths: { 'home.html': entry } };
+  assert.deepEqual(resolveRequest(other, '/', { navigate: true }), { kind: 'file', key: 'home.html' });
+  assert.deepEqual(resolveRequest(other, '/index.html', { navigate: false }), { kind: 'notfound' });
 });
