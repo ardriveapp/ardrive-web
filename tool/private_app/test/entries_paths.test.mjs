@@ -120,25 +120,7 @@ test('isAppPath matches the spec', () => {
   assert.ok(!core.isAppPath('é'.repeat(513)), 'counted in bytes, not characters');
 });
 
-// ---- requests ---------------------------------------------------------
-
-test('requestPath: below the scope, decoded, NFC', () => {
-  assert.equal(core.requestPath('/'), '');
-  assert.equal(core.requestPath('/index.html'), 'index.html');
-  assert.equal(core.requestPath('/a/b/'), 'a/b/');
-  assert.equal(core.requestPath('/caf%C3%A9.html'), 'café.html');
-  assert.equal(core.requestPath('/cafe%CC%81.html'), 'café.html', 'NFD in the URL finds the NFC key');
-  assert.equal(core.requestPath('/a%20b.txt'), 'a b.txt');
-  assert.equal(core.requestPath('/%E6%97%A5%E6%9C%AC%E8%AA%9E/%F0%9F%98%80.txt'), '日本語/😀.txt');
-  assert.equal(core.requestPath('/x/y.js', '/x/'), 'y.js');
-  assert.equal(core.requestPath('/x/', '/x/'), '');
-  assert.equal(core.requestPath('/y/z.js', '/x/'), null, 'outside the scope');
-  assert.equal(core.requestPath('/%E0%A4%A'), null, 'undecodable');
-  assert.equal(core.requestPath('/%FF'), null, 'not UTF-8');
-  assert.equal(core.requestPath('/a/%2e%2e/b'), null, 'a dot segment');
-  assert.equal(core.requestPath('/a/%2E/b'), null);
-  assert.equal(core.requestPath('..'), null);
-});
+// ---- requests (the full vector set is in vectors.test.mjs) -------------
 
 test('isReservedPath: sw.js, publication.json at the root, and everything under _pa/', () => {
   for (const p of ['sw.js', 'publication.json', '_pa/loader.js', '_pa/x/y', '_pa/']) assert.ok(core.isReservedPath(p), p);
@@ -150,48 +132,47 @@ test('isReservedPath: sw.js, publication.json at the root, and everything under 
 const block = {
   index: 'index.html',
   fallback: 'app.html',
-  paths: {
-    'index.html': { id: 'index' },
-    'app.html': { id: 'app' },
-    'docs/index.html': { id: 'docs' },
-    'a/b.js': { id: 'b' },
-    'sw.js': { id: 'their sw' },
-    '_pa/loader.js': { id: 'their loader' },
-    'x.js': { id: 'x' },
-  },
+  paths: { 'index.html': {}, 'app.html': {}, 'docs/index.html': {}, 'a/b.js': {}, 'sw.js': {}, '_pa/loader.js': {} },
 };
-const noFallback = { ...block, fallback: undefined };
-const id = (r) => r && (r.reserved ? 'reserved' : r.entry.id);
 
-test('resolveRequest: the root, a path, a directory', () => {
-  assert.equal(id(core.resolveRequest(block, '')), 'index');
-  assert.equal(id(core.resolveRequest(block, 'a/b.js')), 'b');
-  assert.equal(id(core.resolveRequest(block, 'docs/')), 'docs', 'a directory with an index.html of its own');
-  assert.equal(id(core.resolveRequest(block, 'a/')), 'index', 'a directory without: the block index');
-  assert.equal(core.resolveRequest(block, 'a/').via, 'index');
+test('resolveRequest: index is the root only; a directory is its index.html or not found', () => {
+  const noFallback = { ...block, fallback: undefined };
+  assert.deepEqual(core.resolveRequest(block, '/', { navigate: false }), { kind: 'file', key: 'index.html' });
+  assert.deepEqual(core.resolveRequest(block, '/docs/', { navigate: false }), { kind: 'file', key: 'docs/index.html' });
+  assert.deepEqual(core.resolveRequest(noFallback, '/a/', { navigate: true }), { kind: 'notfound' }, 'not the block index');
+  assert.deepEqual(core.resolveRequest(noFallback, '/a/', { navigate: false }), { kind: 'notfound' });
+  assert.deepEqual(core.resolveRequest(block, '/a/', { navigate: true }), { kind: 'fallback', key: 'app.html' });
 });
 
-test('resolveRequest: a miss is a 404, a navigation miss is the fallback', () => {
-  assert.equal(core.resolveRequest(block, 'nope.js'), null);
-  assert.equal(core.resolveRequest(block, 'nope.js', { navigate: false }), null);
-  assert.equal(id(core.resolveRequest(block, 'nope', { navigate: true })), 'app');
-  assert.equal(core.resolveRequest(block, 'nope', { navigate: true }).via, 'fallback');
-  assert.equal(core.resolveRequest(noFallback, 'nope', { navigate: true }), null);
-  assert.equal(id(core.resolveRequest(block, 'a/b.js', { navigate: true })), 'b', 'a hit is a hit');
-});
-
-test('resolveRequest: reserved paths are the loader\'s even when the app lists them', () => {
-  for (const rel of ['sw.js', 'publication.json', '_pa/loader.js', '_pa/anything']) {
-    assert.deepEqual(core.resolveRequest(block, rel), { reserved: true }, rel);
-    assert.deepEqual(core.resolveRequest(block, rel, { navigate: true }), { reserved: true }, rel);
-  }
-  assert.equal(id(core.resolveRequest({ ...block, paths: { ...block.paths, 'a/sw.js': { id: 'nested' } } }, 'a/sw.js')), 'nested');
+test('resolveRequest: the fallback is for a navigation to a valid key, never for a refused path', () => {
+  assert.deepEqual(core.resolveRequest(block, '/nope', { navigate: true }), { kind: 'fallback', key: 'app.html' });
+  assert.deepEqual(core.resolveRequest(block, '/nope', { navigate: false }), { kind: 'notfound' });
+  assert.deepEqual(core.resolveRequest(block, '/a/../b', { navigate: true }), { kind: 'notfound' });
+  assert.deepEqual(core.resolveRequest(block, '/%ff', { navigate: true }), { kind: 'notfound' });
+  assert.deepEqual(core.resolveRequest(block, 'a/b.js', { navigate: true }), { kind: 'notfound' });
 });
 
 test('resolveRequest: names on Object.prototype are not paths', () => {
   for (const rel of ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'valueOf']) {
-    assert.equal(core.resolveRequest(block, rel), null, rel);
-    assert.equal(id(core.resolveRequest(block, rel, { navigate: true })), 'app', `${rel} navigation`);
+    assert.deepEqual(core.resolveRequest(block, '/' + rel, { navigate: false }), { kind: 'notfound' }, rel);
+    assert.deepEqual(core.resolveRequest(block, '/' + rel, { navigate: true }), { kind: 'fallback', key: 'app.html' }, rel);
+  }
+});
+
+test('requestKey: cut at # then ?, decoded once, NFC, an isAppPath or nothing', () => {
+  const key = (raw) => core.requestKey(raw, { index: 'home.html' });
+  assert.equal(key('/'), 'home.html');
+  assert.equal(key('/?a#b'), 'home.html');
+  assert.equal(key('/a/b.js?v=1'), 'a/b.js');
+  assert.equal(key('/a/b.js#top?x'), 'a/b.js');
+  assert.equal(key('/a/b.js?x=%3F#y'), 'a/b.js');
+  assert.equal(key('/a%2520b'), 'a%20b');
+  assert.equal(key('/a%2Fb.js'), 'a/b.js');
+  assert.equal(key('/docs/'), 'docs/index.html');
+  assert.equal(key('/cafe%CC%81'), 'caf\u00e9');
+  for (const bad of ['/a%3Fb', '/a%23b', '/a%5Cb', '/a%00b', '/a%C2%85b', '/a//b', '//', '/%2e%2e/x', '/%ED%A0%80', '/%C3%28',
+    '/' + 'a'.repeat(1025), 'a', '', '/%', '/%4', '/%zz', 5, null, undefined]) {
+    assert.equal(key(bad), null, String(bad));
   }
 });
 
@@ -207,6 +188,8 @@ test('linkKeyFromHash: #k=, #/?k=, and nothing for a malformed key', () => {
   assert.equal(core.linkKeyFromHash(`#k=${key}x`), null, '44 characters');
   assert.equal(core.linkKeyFromHash('#k=short'), null);
   assert.equal(core.linkKeyFromHash(`#k=${'B'.repeat(43)}`), null, 'not canonical');
+  assert.equal(core.linkKeyFromHash(`#k=${'B'.repeat(43)}&k=${key}`), key, 'the last k wins');
+  assert.equal(core.linkKeyFromHash(`#k=${key}&k=bad`), null, 'and a bad last k is none');
   assert.equal(core.linkKeyFromHash(`#key=${key}`), null);
   assert.equal(core.linkKeyFromHash(`#xk=${key}`), null);
   assert.equal(core.linkKeyFromHash(''), null);

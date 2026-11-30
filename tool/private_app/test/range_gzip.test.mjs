@@ -62,7 +62,7 @@ test('parseRange', () => {
 
 const text = new TextEncoder().encode('console.log("hello");\n'.repeat(200));
 const gz = new Uint8Array(zlib.gzipSync(text, { level: 9 }));
-const entry = (over) => ({ size: text.length, encoding: 'gzip', ...over });
+const entry = (over) => ({ size: text.length, encoding: 'gzip', cipher: 'AES256-GCM', ...over });
 
 test('gzip rule: the field and the magic agree: decode', async () => {
   assert.equal(gz[0], 0x1f);
@@ -106,7 +106,7 @@ test('gzip rule: decoding stops at size + 1 bytes', async () => {
   assert.ok(bomb.length < 1024 * 1024);
   const t0 = Date.now();
   // Stopped at the bound, not unpacked whole and then found too long.
-  await assert.rejects(core.unpackEntry({ size: 10, encoding: 'gzip' }, bomb), /more than its size/);
+  await assert.rejects(core.unpackEntry({ size: 10, encoding: 'gzip', cipher: 'AES256-GCM' }, bomb), /more than its size/);
   assert.ok(Date.now() - t0 < 5000, 'stopped early');
 });
 
@@ -121,7 +121,7 @@ test('gzip rule: a broken stream is an error', async () => {
 
 test('an empty file compressed', async () => {
   const empty = new Uint8Array(zlib.gzipSync(Buffer.alloc(0)));
-  assert.deepEqual(await core.unpackEntry({ size: 0, encoding: 'gzip' }, empty), new Uint8Array(0));
+  assert.deepEqual(await core.unpackEntry({ size: 0, encoding: 'gzip', cipher: 'AES256-GCM' }, empty), new Uint8Array(0));
 });
 
 test('without gzip the bytes must be size long', async () => {
@@ -138,34 +138,38 @@ test('a range is cut from the decoded bytes', async () => {
 
 // ---- how an entry is served -------------------------------------------
 
-test('servePlan: gzip is never streamed, whatever its type or size', () => {
+test('servePlan: gzip is never streamed, whatever its type or size; CTR gzip is refused', () => {
   for (const type of ['video/mp4', 'audio/mpeg', 'image/svg+xml', 'application/octet-stream', 'text/css', 'image/png']) {
-    for (const cipher of ['AES256-GCM', 'AES256-CTR']) {
-      assert.equal(core.servePlan({ type, cipher, size: 500 * 1024 * 1024, encoding: 'gzip' }), 'whole', `${type} ${cipher}`);
-    }
+    assert.equal(core.servePlan({ type, cipher: 'AES256-GCM', size: 4 * 1024 * 1024, encoding: 'gzip' }), 'whole', type);
+    assert.throws(() => core.servePlan({ type, cipher: 'AES256-CTR', size: 100, encoding: 'gzip' }), (e) => e.code === 'refused', type);
   }
 });
 
-test('servePlan: an unknown encoding does not change how a file is served', () => {
-  assert.equal(core.servePlan({ type: 'video/mp4', cipher: 'AES256-CTR', size: 100, encoding: 'br' }), 'stream');
+test('servePlan: GCM media with any encoding, even an unknown one, is whole', () => {
+  const e = { type: 'video/mp4', cipher: 'AES256-GCM', size: 5 * 1024 * 1024 };
+  assert.equal(core.servePlan(e), 'stream');
+  for (const encoding of ['br', 'deflate', '', 'identity', 'GZIP']) assert.equal(core.servePlan({ ...e, encoding }), 'whole', encoding);
+  assert.equal(core.mayStreamUnauthenticated({ ...e, encoding: 'br' }), false);
 });
 
-test('servePlan: pages and code are whole; media streams; a big CTR file streams', () => {
+test('servePlan refuses by itself: no caller can skip refuseEntry', () => {
+  const MiB = 1024 * 1024;
+  for (const type of ['application/x-javascript', 'text/html', 'image/svg+xml', 'application/xhtml+xml', 'application/rss+xml', 'text/css', 'text/html,x', 'nonsense', '', undefined]) {
+    assert.throws(() => core.servePlan({ type, cipher: 'AES256-CTR', size: 5 * MiB }), (e) => e.code === 'refused', String(type));
+    assert.throws(() => core.servePlan({ type, cipher: 'AES256-CTR', size: 10 }), (e) => e.code === 'refused', String(type));
+  }
+});
+
+test('servePlan: pages and code come whole from GCM; media streams; a big CTR file streams', () => {
   const MiB = 1024 * 1024;
   const plan = (type, cipher, size) => core.servePlan({ type, cipher, size });
-  assert.equal(plan('text/html', 'AES256-CTR', 200 * MiB), 'whole');
-  assert.equal(plan('application/javascript', 'AES256-CTR', 20 * MiB), 'whole');
-  assert.equal(plan('application/wasm', 'AES256-GCM', 20 * MiB), 'whole');
+  assert.equal(plan('text/html', 'AES256-GCM', 200 * MiB), 'whole');
+  assert.equal(plan('application/javascript', 'AES256-GCM', 20 * MiB), 'whole');
   assert.equal(plan('video/mp4', 'AES256-CTR', 1), 'stream');
   assert.equal(plan('audio/mpeg', 'AES256-GCM', 3 * MiB), 'stream');
   assert.equal(plan('video/mp4', 'AES256-CTR', 0), 'whole', 'nothing to stream');
   assert.equal(plan('image/png', 'AES256-CTR', 2 * MiB), 'whole');
   assert.equal(plan('image/png', 'AES256-CTR', 2 * MiB + 1), 'stream');
-});
-
-test('servePlan: GCM has a tag, so only media is served before it is checked', () => {
-  const MiB = 1024 * 1024;
-  assert.equal(core.servePlan({ type: 'application/pdf', cipher: 'AES256-GCM', size: 50 * MiB }), 'whole');
-  assert.equal(core.servePlan({ type: 'image/png', cipher: 'AES256-GCM', size: 50 * MiB }), 'whole');
-  assert.equal(core.servePlan({ type: 'video/mp4', cipher: 'AES256-GCM', size: 50 * MiB }), 'stream');
+  assert.equal(plan('application/pdf', 'AES256-GCM', 50 * MiB), 'whole');
+  assert.equal(plan('application/zip', 'AES256-CTR', 50 * MiB), 'stream');
 });
