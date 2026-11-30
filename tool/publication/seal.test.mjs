@@ -2,10 +2,18 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import zlib from 'node:zlib';
 import { test } from 'node:test';
 import {
   ARGON2_BOUNDS,
   KNOWN_ENCODINGS,
+  MAX_STORED_GZIP_BYTES,
+  checkStoredLength,
+  decodeStoredGzip,
+  isExecutableType,
+  mayStreamUnauthenticated,
+  requestKey,
+  resolveRequest,
   MAX_APP_PATHS,
   MAX_APP_PATH_BYTES,
   isAppPath,
@@ -472,4 +480,114 @@ test('the sealed associated data of an app names its scope, so the same bytes do
   const asFolder = JSON.parse(appPage0.publicationJson);
   asFolder.scope.type = 'folder';
   assert.notEqual(sealedAad(asFolder), sealedAad(appConfig));
+});
+
+test('request to key: every vector, with and without a fallback', () => {
+  const v = appVectors.requests;
+  assert.ok(v.cases.length >= 40);
+  const paths = Object.fromEntries(v.paths.map((k) => [k, {}]));
+  const text = (r) => (r.kind === 'notfound' ? 'notfound' : `${r.kind}:${r.key}`);
+  for (const c of v.cases) {
+    const withFallback = resolveRequest({ index: v.index, fallback: v.fallback, paths }, c.request, { navigate: c.navigate });
+    assert.equal(text(withFallback), c.expect, c.name);
+    const without = resolveRequest({ index: v.index, paths }, c.request, { navigate: c.navigate });
+    assert.equal(text(without), c.expectWithoutFallback, c.name);
+  }
+});
+
+test('request to key: the steps', () => {
+  const index = 'index.html';
+  const key = (raw) => requestKey(raw, { index });
+  assert.equal(key('/'), 'index.html');
+  assert.equal(key('/?a=b#c'), 'index.html');
+  assert.equal(key('/a/b?x#y'), 'a/b');
+  assert.equal(key('/a%20b'), 'a b');
+  assert.equal(key('/a%2520b'), 'a%20b', 'decoded once');
+  assert.equal(key('/dir/'), 'dir/index.html');
+  assert.equal(key('/cafe%CC%81'), 'caf\u00e9', 'NFC after decoding');
+  for (const raw of ['/%2e%2e', '/a/%2E%2E/b', '/%5c', '/a//b', '//a', '/a%3Fb', '/a%23b', '/%00', '/%ff', '/%c3', '/%', '/%4', '/a\\b', 'a', '', '/a/./b', 7, null]) {
+    assert.equal(key(raw), null, JSON.stringify(raw));
+  }
+});
+
+test('a path is looked up as an own property, never through the prototype', () => {
+  const block = { index: 'i.html', fallback: 'i.html', paths: { 'i.html': {} } };
+  for (const name of ['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf', '__defineGetter__']) {
+    assert.deepEqual(resolveRequest(block, `/${name}`, { navigate: false }), { kind: 'notfound' }, name);
+    assert.deepEqual(resolveRequest(block, `/${name}`, { navigate: true }), { kind: 'fallback', key: 'i.html' }, name);
+  }
+  // And when a block really does have such a key, it is served.
+  const real = { index: 'i.html', paths: JSON.parse('{"i.html":{},"constructor":{},"__proto__":{}}') };
+  assert.equal(resolveRequest(real, '/constructor', { navigate: false }).kind, 'file');
+  assert.equal(resolveRequest(real, '/__proto__', { navigate: false }).kind, 'file');
+});
+
+test('the index serves the root only; a directory is its index.html or not found', () => {
+  const block = { index: 'home.html', paths: { 'home.html': {}, 'docs/index.html': {} } };
+  assert.deepEqual(resolveRequest(block, '/', { navigate: true }), { kind: 'file', key: 'home.html' });
+  assert.deepEqual(resolveRequest(block, '/docs/', { navigate: true }), { kind: 'file', key: 'docs/index.html' });
+  assert.deepEqual(resolveRequest(block, '/other/', { navigate: true }), { kind: 'notfound' });
+});
+
+test('a path that names no valid key is not found, even for a navigation with a fallback', () => {
+  const block = { index: 'i.html', fallback: 'i.html', paths: { 'i.html': {} } };
+  assert.deepEqual(resolveRequest(block, '/%2e%2e/x', { navigate: true }), { kind: 'notfound' });
+});
+
+test('gzip vectors: exactly one member, CRC32 and ISIZE verified, size capped', () => {
+  assert.ok(appVectors.gzip.length >= 15);
+  for (const v of appVectors.gzip) {
+    const stored = bytes(v.stored);
+    if (v.error) {
+      assert.throws(() => decodeStoredGzip(stored, { size: v.size }), (e) => e instanceof SealError && e.code === v.error, v.name);
+    } else {
+      assert.deepEqual(decodeStoredGzip(stored, { size: v.size }), bytes(v.plaintext), v.name);
+    }
+  }
+});
+
+test('a real zlib gzip decodes, and one with trailing garbage does not', () => {
+  const data = Buffer.from('hello '.repeat(100));
+  const gz = zlib.gzipSync(data, { level: 9 });
+  assert.deepEqual(decodeStoredGzip(gz, { size: data.length }), data);
+  assert.throws(() => decodeStoredGzip(Buffer.concat([gz, gz]), { size: data.length * 2 }), SealError);
+  assert.throws(() => decodeStoredGzip(Buffer.concat([gz, Buffer.from([0])]), { size: data.length }), SealError);
+  // A bomb: 8 MiB of zeros in a few KiB, recorded as 100 bytes.
+  const bomb = zlib.gzipSync(Buffer.alloc(MAX_STORED_GZIP_BYTES), { level: 9 });
+  assert.throws(() => decodeStoredGzip(bomb, { size: 100 }), SealError);
+  assert.equal(decodeStoredGzip(bomb, { size: MAX_STORED_GZIP_BYTES }).length, MAX_STORED_GZIP_BYTES);
+});
+
+test('the gzip limit is 8 MiB, the same as the writer', () => {
+  assert.equal(MAX_STORED_GZIP_BYTES, 8 * 1024 * 1024);
+  assert.equal(appVectors.limits.maxGzipBytes, 8 * 1024 * 1024);
+});
+
+test('CTR is unauthenticated: only audio, video and other non-document types come from it', () => {
+  // Written by hand, not read back from the vectors.
+  const executable = ['text/html', 'TEXT/HTML; charset=utf-8', 'application/xhtml+xml', 'text/javascript', 'Application/JavaScript',
+    'application/x-javascript', 'text/css', 'application/wasm', 'image/svg+xml', 'application/xml', 'text/xml', 'application/rss+xml'];
+  const plain = ['image/png', 'application/json', 'application/zip', 'application/octet-stream', 'audio/mpeg', 'video/mp4', 'application/pdf'];
+  for (const t of executable) assert.ok(isExecutableType(t), t);
+  for (const t of plain) assert.ok(!isExecutableType(t), t);
+  for (const v of appVectors.serving) {
+    assert.equal(v.executable, isExecutableType(v.type), v.type);
+    assert.equal(v.streamUnauthenticatedCtr, false, 'a CTR entry is never "authenticated while streaming"');
+    assert.equal(v.streamUnauthenticatedGcmGzip, false, v.type);
+  }
+  const stream = (type) => appVectors.serving.find((v) => v.type === type).streamUnauthenticatedGcm;
+  assert.equal(stream('audio/mpeg'), true);
+  assert.equal(stream('Video/WebM; codecs=vp9'), true);
+  for (const t of ['image/png', 'application/zip', 'text/html', 'application/octet-stream']) assert.equal(stream(t), false, t);
+  assert.equal(mayStreamUnauthenticated({ cipher: 'AES256-CTR', type: 'video/mp4' }), false);
+});
+
+test('size is the plaintext length: a loader refuses a mismatch', () => {
+  for (const v of appVectors.storedLengths) {
+    const entry = { cipher: v.cipher, size: v.size };
+    if (v.ok) checkStoredLength(entry, v.storedLength);
+    else assert.throws(() => checkStoredLength(entry, v.storedLength), invalid, v.name);
+  }
+  // A gzip entry's size is the decoded length: not comparable.
+  checkStoredLength({ cipher: 'AES256-GCM', size: 5000, encoding: 'gzip' }, 300);
 });

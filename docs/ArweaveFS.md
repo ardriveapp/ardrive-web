@@ -164,7 +164,7 @@ A file whose stored data is gzip says so in its metadata with the optional `data
 
 A public file's data transaction MAY also carry `Content-Encoding: gzip`, written together with the field. A gateway sends the data with the same `Content-Encoding` header and a client decodes it, so a reader that goes through a gateway never has to know. A reader that fetches the bytes some other way (directly from a node, or from a bundle) does not get that decoding for free and must decode the data itself when `dataContentEncoding` is `gzip`. A reader that asks for a byte range of such a file is asking for ranges of the stored (gzipped) bytes, which cannot be resumed from a count of decoded bytes.
 
-A private file MAY be stored gzipped. The writer compresses the plaintext, then encrypts it (gzip first: ciphertext does not compress). The data transaction MUST NOT carry `Content-Encoding`: the tag is readable by anyone, and a gateway cannot decode what it cannot decrypt. `dataContentEncoding: "gzip"` in the encrypted metadata is the only signal. `size` is the length of the decoded content, so the length of the stored data is **not** `size` plus the 16-byte tag, and a reader must not derive it from `size`: it takes the length from the data transaction (the response's content length, or the transaction's `data_size`). A reader decrypts (for AES256-GCM, checking the tag over the whole stored data first), then decodes, and only when `dataContentEncoding` is `gzip` **and** the decrypted data starts with `1f 8b` **and** the decoded length equals `size`. If the field says `gzip` and any of the other two fails, the reader fails: it never hands the stored bytes over as the file. A reader stops inflating at `size` plus one byte, since a gzip stream's own length is chosen by whoever wrote it. A file stored this way is never streamed and cannot be resumed from a count of decoded bytes.
+A private file MAY be stored gzipped. The writer compresses the plaintext, then encrypts it (gzip first: ciphertext does not compress). The data transaction MUST NOT carry `Content-Encoding`: the tag is readable by anyone, and a gateway cannot decode what it cannot decrypt. `dataContentEncoding: "gzip"` in the encrypted metadata is the only signal. `size` is the length of the decoded content, so the length of the stored data is **not** `size` plus the 16-byte tag, and a reader must not derive it from `size`: it takes the length from the data transaction (the response's content length, or the transaction's `data_size`). A reader decrypts (for AES256-GCM, checking the tag over the whole stored data first), then decodes, and only when `dataContentEncoding` is `gzip` **and** the decrypted data starts with `1f 8b` **and** the decoded length equals `size`. If the field says `gzip` and any of the other two fails, the reader fails: it never hands the stored bytes over as the file. The gzip must be exactly one member (RFC 1952) with nothing after it, and its CRC32 and ISIZE must match the decoded bytes: a reader that cannot check the trailer itself (some gzip libraries skip it, and ignore trailing bytes and further members) checks it separately. A file stored gzipped is at most 8 MiB, so **a reader MUST refuse `gzip` when `size` is over 8 MiB (8,388,608 bytes)**, before inflating: `size` is written by the file's author, and without the limit a record of 4 GiB would be inflated until the reader runs out of memory. A reader stops inflating at `size` plus one byte, since a gzip stream's own length is chosen by whoever wrote it. A file stored this way is never streamed and cannot be resumed from a count of decoded bytes.
 
 ArDrive writes a private file this way only for the upload review's **Compress text and code** option on a private drive, only for files at most 8 MiB, and only when the gzip is smaller. The ArDrive writer and readers are built in that order, because **a reader that does not know the field decrypts the data and saves the gzip bytes under the file's original name**, and nothing in the data warns it: the data carries no tag. Readers outside the ArDrive web app (ardrive-desktop, ardrive-core-js and the CLI) are not changed yet. See `docs/DEPLOYMENT_COMPRESSION.md`. *Decided 2026-11-30: whether the option is offered on a private drive, and that it is off until the uploader turns it on, is easy to change; the rule above is the format.*
 
@@ -354,7 +354,7 @@ A private publication is a page of a private drive. Three forms exist:
 
 The `privacy: private` form of `snapshot` above is reserved. A writer must not produce one, and a reader may refuse one. Version 3 replaces it.
 
-Version 3 stays at 3 for an app: `scope.type` gains `app`. A reader that does not know `app` refuses the page ("needs a newer client"), which is right for the page viewer, since the loader and not the viewer opens an app.
+Version 3 stays at 3 for an app: `scope.type` gains `app`. A reader that does not know `app` refuses the page, which is right for the page viewer, since the loader and not the viewer opens an app. (The phase 1 viewer refuses it with its generic invalid-page error; a message that says the page is an app arrives with the reader that knows apps.)
 
 #### Keys
 
@@ -451,7 +451,7 @@ Its associated data binds it to the page: `ArDrive publication sealed v1|` follo
 {"description":"<description, or empty>","driveId":"…","owner":"…","publicationId":"…","scope":{…},"title":"…"}
 ```
 
-`scope` holds only `type` and, for a folder or an app, `folderId`. A sealed part copied under another drive, owner, scope, title or description does not open. Images and the manifest's other paths are not covered.
+`scope` holds only `type` and, for a folder or an app, `folderId`. A sealed part copied under another publication, drive, owner, scope, title or description does not open. Images and the manifest's other paths are not covered.
 
 A reader refuses a sealed block that breaks these rules. `rootFolderId`, `catalog`, `files` and `ciphers` are for `drive` and `folder` scopes; the block of an `app` scope is described after the table.
 
@@ -475,8 +475,8 @@ For `scope.type` `app` the block has no `rootFolderId`, `catalog` or `files`, an
 |---|---|---|
 | `v` | integer | 1 |
 | `scope` | object | Equal to `publication.json`'s `scope`, `type` `app` |
-| `index` | string | A key of `paths`. The file served at `/`, and at any path ending in `/` that has no `index.html` of its own |
-| `fallback` | string | Optional. A key of `paths`. Served, with status 200, for a navigation to a path that is not in `paths`. Absent: such a navigation is a 404 |
+| `index` | string | A key of `paths`. The file served at `/` and only there: a directory is served from its own `<directory>/index.html`, as below |
+| `fallback` | string | Optional. A key of `paths`. Served, with status 200, for a navigation (a request whose `Request.mode` is `navigate`) to a path that is not in `paths`. A request for a subresource (a script, a stylesheet, an image, `fetch`) never gets it. Absent: such a navigation is a 404 |
 | `paths` | object | At most 20,000 entries; a writer warns above 5,000. A key is a relative path: well-formed UTF-8 in Unicode NFC, no leading `/`, no empty, `.` or `..` segment, no `\`, `?`, `#` or control character (C0, DEL, C1), at most 1,024 bytes. A key that is not NFC is refused rather than normalised, so no two keys can be one path. A value is an entry, below |
 | `pad` | string | As above |
 
@@ -485,19 +485,35 @@ An entry:
 | Key | Type | Required | Rule |
 |---|---|---|---|
 | `dataTxId` | string | yes | The file's data transaction: 43 base64url characters |
-| `size` | integer | yes | At least 0. The length of the content as the app receives it: the decoded length when `encoding` is set |
+| `size` | integer | yes | At least 0. The length of the content as the app receives it: the decoded length when `encoding` is set (then at most 8 MiB, or the entry is refused). With no `encoding`, the length of the plaintext: the length of the stored data, minus 16 for `AES256-GCM`. A loader checks that against the data transaction's length and refuses a mismatch |
 | `type` | string | yes | A media type, served as `Content-Type`. Not empty, no control character |
-| `cipher` | string | yes | `AES256-GCM` or `AES256-CTR`. An entry with another cipher is refused: the loader makes no tag lookups |
-| `iv` | string | yes | The data transaction's `Cipher-IV` tag: 12 bytes, canonical base64url, for both ciphers |
+| `cipher` | string | yes | `AES256-GCM` or `AES256-CTR`. An entry with another cipher is refused: the loader makes no tag lookups. An `AES256-CTR` entry whose `type` is one a browser would run or render as a document is refused (see Which entries may be CTR) |
+| `iv` | string | yes | The data transaction's `Cipher-IV` tag: 12 bytes, for both ciphers, in **canonical base64url** (no padding, URL alphabet). The tag itself may be written as standard Base64 (ardrive-core-js does): a writer converts it, and a loader refuses an `iv` that is not canonical |
 | `key` | string | yes | The file's ArFS key: 32 bytes |
-| `encoding` | string | no | `gzip`: the stored data is gzip, encrypted after compression (File, above). No other value is defined: a reader ignores one it does not know and serves the bytes as they are. A value that is not a string is refused |
+| `encoding` | string | no | `gzip`: the stored data is gzip, encrypted after compression (File, above). It requires `AES256-GCM` and a `size` of at most 8 MiB; an entry that breaks either is refused. No other value is defined: a reader ignores one it does not know and serves the bytes as they are. A value that is not a string is refused |
 | `fileId` | string | no | The ArFS file ID, lowercase. For the owner's client; the loader ignores it |
 
 The block is bound to the page by the same associated data as any other, with `scope` `{"folderId":"…","type":"app"}`.
 
 **Counters.** A reader can start at any byte of both ciphers. An ArFS `Cipher-IV` is 12 bytes, and the 16-byte counter block of block `n` is the IV followed by `n` as a 32-bit big-endian integer. For `AES256-CTR`, `n` starts at 0 at the first byte of the data. `AES256-GCM` data is the same stream with `n` starting at 2 (blocks 0 and 1 belong to the tag), followed by the 16-byte tag. A reader checks a GCM file's tag over the whole file before serving it, except a media file, which it may stream before the tag can be checked. It never serves a file that fails the check.
 
-**Compression.** As under File: a reader decodes an entry only when `encoding` is `gzip` **and** the decrypted data starts with `1f 8b` **and** the decoded length equals `size`. If `encoding` is `gzip` and either of the others fails, the request fails; the stored bytes are never served as the file. A gzip entry is never streamed, and a range is applied to the decoded bytes.
+**Compression.** As under File: a reader decodes an entry only when `encoding` is `gzip` **and** the decrypted data starts with `1f 8b` **and** the decoded length equals `size`, with the gzip framing checks (one member, nothing after it, CRC32 and ISIZE verified) and the 8 MiB limit. If `encoding` is `gzip` and any of the others fails, the request fails; the stored bytes are never served as the file. A gzip entry is never streamed, and a range is applied to the decoded bytes.
+
+**Which entries may be CTR.** `AES256-CTR` has no tag, so nothing checks that its bytes are the ones the owner uploaded: whoever serves them can change any bit. So a loader serves HTML (`text/html`, `application/xhtml+xml`), XML (`text/xml`, `application/xml`, any `+xml` type), JavaScript, CSS, WebAssembly, SVG, and any other type it would execute or render as a document, **only from an `AES256-GCM` entry**, and a block with a CTR entry of such a type is refused. The type is compared without its parameters and without regard to case. A CTR entry with `encoding` `gzip` is refused. An `AES256-GCM` entry is streamed to the page before its tag is checked only when its type is `audio/*` or `video/*` (and it has no `encoding`); every other GCM entry is held back until the tag has been checked over the whole of it.
+
+#### From a request to a `paths` key
+
+A loader finds an entry for a request by these steps, in this order. The input is the request URL's path with its query and fragment, as `new URL(request.url)` gives them (`pathname + search + hash`).
+
+1. Cut at the first `#`, then at the first `?`. What was cut is not used.
+2. Percent-decode **once**, as UTF-8. A `%` that is not followed by two hexadecimal digits, or a result that is not valid UTF-8, is refused. A `%` produced by the decoding is a character of the name and is not decoded again (`/a%2520b` is the name `a%20b`).
+3. The path must now start with `/`, which is dropped; otherwise refuse.
+4. If nothing is left, the key is the block's `index`. If what is left ends in `/`, append `index.html`: `docs/` is `docs/index.html`. `index` applies to `/` only.
+5. Normalise to Unicode NFC.
+6. Refuse the key unless it is a valid `paths` key (the rules for a `paths` key above). So `..`, `.` and empty segments, `\`, `?`, `#` and control characters, written raw or percent-encoded, are refused (`/%2e%2e/x`, `/a%5Cb`, `//a`, `/a%3Fb`, `/a%00`).
+7. Look the key up as an **own property** of `paths` (a `Map`, or `Object.hasOwn`), never through the prototype: `/constructor`, `/__proto__` and `/toString` are not found unless the block lists them.
+
+A key found is served. A path that is refused, or whose key is not found, is a 404, except that a **navigation** (a request whose `Request.mode` is `navigate`) to a key that was *not found* gets the `fallback` entry if the block has one. A refused path never gets the fallback. The request vectors (`requests` in `vectors-app.json`) hold these steps, including double-encoded, encoded-dot, encoded-backslash, doubled-slash, query, fragment, prototype-name and trailing-slash requests, for a block with and without a `fallback`. Hold the loader to them.
 
 **What the loader needs from the owner's client**, because it looks nothing up: the `cipher` and `iv` of every entry, which the drive does not store, so the writer reads each data transaction's `Cipher` and `Cipher-IV` tags. A transaction the gateway has not indexed yet (a Turbo upload in the last hour can be one) has no tags to read; the writer waits and does not write an entry the loader cannot open.
 
