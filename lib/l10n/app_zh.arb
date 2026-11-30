@@ -829,7 +829,7 @@
   "@downloadCannotOpen": {
     "description": "Title of the download failure dialog shown when a file stored gzipped does not unpack to the file it describes"
   },
-  "downloadCannotOpenDescription": "未保存任何内容。文件的存储数据与其声明不符，无法解压。重试也无济于事。",
+  "downloadCannotOpenDescription": "未保存任何内容。此文件的数据与其详情不符。",
   "@downloadCannotOpenDescription": {
     "description": "Says that nothing was saved because the file's stored data cannot be unpacked, and that retrying cannot help"
   },

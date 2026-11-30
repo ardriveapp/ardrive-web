@@ -1365,7 +1365,7 @@
   "@downloadCannotOpen": {
     "description": "Title of the download failure dialog shown when a file stored gzipped does not unpack to the file it describes"
   },
-  "downloadCannotOpenDescription": "Nothing was saved. The file's stored data doesn't match what it says it is, so it can't be unpacked. Trying again won't help.",
+  "downloadCannotOpenDescription": "Nothing was saved. This file's data doesn't match its details.",
   "@downloadCannotOpenDescription": {
     "description": "Says that nothing was saved because the file's stored data cannot be unpacked, and that retrying cannot help"
   },
