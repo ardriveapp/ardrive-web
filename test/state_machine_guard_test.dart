@@ -200,7 +200,6 @@ const _legacyCasts = <String, int>{
   'lib/pages/drive_detail/components/drive_detail_folder_empty_card.dart': 1,
   'lib/pages/drive_detail/components/drive_explorer_item_tile.dart': 1,
   'lib/pages/drive_detail/components/fs_entry_preview_widget.dart': 11,
-  'lib/pages/drive_detail/drive_detail_page.dart': 1,
   'lib/shared/blocs/private_drive_migration/private_drive_migration_bloc.dart':
       1,
   'lib/sync/domain/cubit/sync_cubit.dart': 1,

@@ -29,7 +29,11 @@ String selectionZipName(
   if (selected.length == 1 && selected[0] is FolderDataTableItem) {
     return selected[0].name;
   }
-  final driveDetail = cubit.state as DriveDetailLoadSuccess;
+  final state = cubit.state;
+  // Nothing is chosen outside a loaded folder; a fallback name, not a throw,
+  // if the folder has moved on.
+  if (state is! DriveDetailLoadSuccess) return 'download';
+  final driveDetail = state;
   final currentFolder = driveDetail.folderInView.folder;
   final publication = publicationConfigOf(context);
   return publication != null &&
