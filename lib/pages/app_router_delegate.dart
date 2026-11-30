@@ -1635,8 +1635,41 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
     }
   }
 
+  /// Called when the browser's Back (or any route from outside) asks to leave
+  /// the folder, while it is registered. The phone explorer registers one while
+  /// items are chosen, to end the selection instead: it returns after clearing,
+  /// and the delegate keeps the current route.
+  ///
+  /// On the web Back arrives here, not as a Navigator pop, so a `PopScope`
+  /// never hears it. A deep link or typed address while selecting is treated
+  /// the same, which is rare and costs the visitor one extra step.
+  VoidCallback? backInterceptor;
+
+  /// Whether [configuration] is the folder (or drive root) already shown.
+  bool _isCurrentFolder(AppRoutePath configuration) =>
+      configuration.driveId == driveId &&
+      configuration.driveFolderId == driveFolderId &&
+      !configuration.drivesList &&
+      !configuration.names &&
+      !configuration.webPages &&
+      !configuration.account &&
+      !configuration.billing &&
+      !configuration.settings &&
+      !configuration.signingIn &&
+      !configuration.getStarted;
+
   @override
   Future<void> setNewRoutePath(AppRoutePath configuration) async {
+    final interceptor = backInterceptor;
+    if (interceptor != null &&
+        !PublicationMode.isOn &&
+        !_isCurrentFolder(configuration)) {
+      interceptor();
+      // The router reports the current route again, so the address goes back
+      // to the folder.
+      notifyListeners();
+      return;
+    }
     _routeKnown = true;
     if (PublicationMode.isOn) {
       _publicationFolderRequest = configuration.publicationFolderId;

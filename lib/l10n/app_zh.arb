@@ -3177,6 +3177,7 @@
       }
     }
   },
+  "explorerSelectedCount": "{count, plural, =1{已选择 1 项} other{已选择 {count} 项}}",
   "driveListSelectedCount": "{count, plural, =1{已选择 1 个网盘} other{已选择 {count} 个网盘}}",
   "@driveListSelectedCount": {
     "description": "How many drives the reader has ticked on the drives list",

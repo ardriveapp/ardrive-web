@@ -3177,6 +3177,7 @@
       }
     }
   },
+  "explorerSelectedCount": "{count, plural, =1{1件を選択中} other{{count}件を選択中}}",
   "driveListSelectedCount": "{count, plural, =1{1個のドライブを選択中} other{{count}個のドライブを選択中}}",
   "@driveListSelectedCount": {
     "description": "How many drives the reader has ticked on the drives list",
