@@ -674,6 +674,8 @@ A private app is a private folder served as a website: the folder's files stay t
 | Remember on this device | An app asks "Remember on this device", checked, because the service worker has to find the key in any tab and after the browser closes. A page of the viewer remembers for the tab only, off by default (D6) | A default on the unlock page |
 | No "Change who can open it" | Not in this version. A published app can't have access taken back (Keys), and a new publication with a new key needs the files re-uploaded under new IDs | A later feature, not a format change |
 
+**What the phase 1 viewer does with one.** It refuses an app page with its generic invalid-page error, because it does not know the `app` scope. A message that says the page is an app (and where to open it) arrives with the reader that knows apps.
+
 **What a visitor gets.** The link is `https://<gateway>/<manifest>/#/?k=<key>`, or the same without a key and a password to type. It opens an unlock page, which is static HTML and CSS with no Flutter; the loader registers a service worker for the origin, and from then on answers every request of the app from the data transactions the sealed list names, decrypting as it goes, with byte ranges for audio and video. A browser with no service worker (a private window in some browsers, some in-app browsers) gets an "Open this in a regular browser window" screen with a Copy link.
 
 **A name gives the app a stable origin.** A name resolves to the manifest and the origin becomes `<name>.<gateway>`, so a remembered key and the app's own storage survive an update. A link by transaction ID is a new origin for each version.
