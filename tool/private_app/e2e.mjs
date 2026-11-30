@@ -615,7 +615,7 @@ await guard('11 gateway faults', async () => {
   const msDown = Date.now() - tDown;
   r = s === 'app' ? await report(page) : null;
   // The page, its script and style come from the local copy at once; only the media, which is never kept, has nothing to read.
-  row('11e gateway data fully down: the app itself opens from the encrypted local copy, in time, and the media step ends (an error, or the browser's own media cache, never a hang)', s === 'app' && good(r, 'v1') && msDown < 40000 && typeof r.audio === 'string', `${s} ${msDown} ms; audio: ${r && r.audio}`);
+  row('11e gateway data fully down: the app itself opens from the encrypted local copy, in time, and the media step ends (an error, or the browser media cache, never a hang)', s === 'app' && good(r, 'v1') && msDown < 40000 && typeof r.audio === 'string', `${s} ${msDown} ms; audio: ${r && r.audio}`);
   if (name === 'chromium') {
     const cdp = await ctx.newCDPSession(page);
     await cdp.send('ServiceWorker.enable');
@@ -692,6 +692,11 @@ await guard('S1 shared origin', async () => {
   const dump = JSON.stringify(st);
   row('S1b two publications on one origin both open', sa === 'app' && sb === 'app', `${sa} ${sb}`);
   row('S1c nothing of either publication\'s key is in sessionStorage, IndexedDB or the Cache names (nothing is stored)', !dump.includes(keys.basic.publicationKey) && !dump.includes(keys.cra.publicationKey) && !st.idb.some((r) => String(r.key).startsWith('key|')) && !('__pa_k' in st.session), dump.slice(0, 300));
+  await a.reload();
+  const again = await settle(a);
+  await a.reload();
+  const again2 = await settle(a);
+  row('S1d on a shared origin the app keeps opening on later navigations while the worker lives (the key is in its memory)', again === 'app' && again2 === 'app', `${again} ${again2}`);
   await ctx.close();
 });
 
@@ -710,6 +715,14 @@ await guard('S2 remembered key', async () => {
     try { await crypto.subtle.exportKey('raw', r.k); return 'exported'; } catch (e) { return 'refused'; }
   });
   row('S2b a script of the app cannot read the key out of the store', exp === 'refused', exp);
+  const bad = await fetchIn(page, 'tampered.js');
+  const kept = await page.evaluate(async (id) => {
+    for (const n of await caches.keys()) { if (await (await caches.open(n)).match(location.origin + '/_pa/ct/' + id)) return true; }
+    return false;
+  }, app.basic.paths['tampered.js'].dataTxId);
+  row('S5c a file that fails its tag is not served and not kept on the device', bad.status >= 400 && kept === false, `${bad.status} kept ${kept}`);
+  const htmlRange = await fetchIn(page, 'index.html', { headers: { Range: 'bytes=0-9' } });
+  row('S12 a page is always answered whole (the shim changes its length), with a 200 and no Accept-Ranges', htmlRange.status === 200 && /id="h"/.test(buf(htmlRange).toString()) && /pa-need-key/.test(buf(htmlRange).toString()), String(htmlRange.status));
   // forged messages
   const forged = await page.evaluate(async (key) => {
     const send = (msg) => new Promise((res) => { const ch = new MessageChannel(); const t = setTimeout(() => res('no reply'), 1500); ch.port1.onmessage = (e) => { clearTimeout(t); res(e.data); }; navigator.serviceWorker.controller.postMessage(msg, [ch.port2]); });
