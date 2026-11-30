@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -10,14 +11,24 @@ import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
 import 'package:ardrive/services/config/selected_gateway.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:arweave/utils.dart' show decodeBase64ToBytes;
+import 'package:ardrive/models/models.dart';
+import 'package:ardrive_utils/ardrive_utils.dart' show DrivePrivacyTag;
 import 'package:cryptography/cryptography.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:mocktail/mocktail.dart';
 
 import '../../test_utils/utils.dart';
 import 'fs_entry_preview_cubit_test.dart'
-    show MockDataGatewayFallback, driveId, fileId, dataTxId, gatewayUrl;
+    show
+        MockDataGatewayFallback,
+        MockDrive,
+        MockSelectable,
+        driveId,
+        fileId,
+        dataTxId,
+        gatewayUrl;
 
 /// A private file stored gzipped, through the preview, with the real
 /// decryptors and bytes the real uploader wrote
@@ -239,6 +250,194 @@ void main() {
       );
 
       expect(cubit.state, isA<FsEntryPreviewText>());
+    });
+  });
+
+  group('a declared size over the cap', () {
+    test('is refused before anything inflates', () async {
+      // `size` is what the metadata claims, and a hostile one claims enough to
+      // inflate in the tab. Past the cap the file is refused outright, on the
+      // image path (which has no smaller size gate of its own).
+      final cubit = await preview(
+        item(
+          name: 'photo.png',
+          contentType: 'image/png',
+          size: 9 * 1024 * 1024,
+          encoding: 'gzip',
+        ),
+        gcmGzip,
+      );
+
+      // The share page's image path says "not available" for any image it
+      // cannot show; what matters is that nothing was shown.
+      expect(cubit.state, isNot(isA<FsEntryPreviewImage>()));
+      expect(FsEntryPreviewCubit.imagePreviewNotifier.value, isNull);
+    });
+  });
+
+  group('the drive explorer image path', () {
+    late StreamController<FileEntry> rows;
+
+    setUp(() => rows = StreamController<FileEntry>());
+    tearDown(() => rows.close());
+
+    FileEntry row({String? customJson}) => createMockFileEntry(
+          id: fileId,
+          driveId: driveId,
+          name: 'photo.png',
+          dataTxId: dataTxId,
+          dataContentType: 'image/png',
+          size: gcmGzip['size'] as int,
+        ).copyWith(customJsonMetadata: Value(customJson));
+
+    /// A cubit on a drive of [privacy] whose file row is [rows].
+    Future<FsEntryPreviewCubit> explorer({
+      required String privacy,
+      String? cipher,
+      String? cipherIv,
+      String? customJson,
+      bool throwDrive = false,
+    }) async {
+      final drive = MockDrive();
+      final driveSelectable = MockSelectable<Drive>();
+      final fileSelectable = MockSelectable<FileEntry>();
+      when(() => drive.privacy).thenReturn(privacy);
+      when(() => driveDao.driveById(driveId: driveId))
+          .thenReturn(driveSelectable);
+      when(() => driveSelectable.getSingleOrNull())
+          .thenAnswer((_) async => drive);
+      // The listener reads the drive first and the image load second; it is
+      // the second read that fails.
+      var reads = 0;
+      when(() => driveSelectable.getSingle()).thenAnswer((_) async {
+        if (throwDrive && ++reads == 2) throw Exception('database');
+        return drive;
+      });
+      when(() => driveDao.fileById(fileId: fileId)).thenReturn(fileSelectable);
+      when(() => fileSelectable.watchSingle()).thenAnswer((_) => rows.stream);
+
+      final cubit = FsEntryPreviewCubit(
+        driveId: driveId,
+        maybeSelectedItem: item(
+          name: 'photo.png',
+          contentType: 'image/png',
+          size: gcmGzip['size'] as int,
+        ),
+        driveDao: driveDao,
+        fileKeys: FileKeys(driveDao: driveDao),
+        configService: configService,
+        arweave: arweave,
+        profileCubit: profileCubit,
+        crypto: ArDriveCrypto(),
+        fileKey: fileKey,
+        cipher: cipher,
+        cipherIv: cipherIv,
+      );
+      addTearDown(cubit.close);
+      rows.add(row(customJson: customJson));
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+
+      return cubit;
+    }
+
+    void gatewayAnswers(Map<String, dynamic> c) {
+      when(() => gateway.fetchData(any(), any(),
+          onProgress: any(named: 'onProgress'),
+          cancelWhen: any(named: 'cancelWhen'))).thenAnswer(
+        (_) async => http.Response.bytes(bytes(c['ciphertext'] as String), 200),
+      );
+    }
+
+    const gzipJson = '{"dataContentEncoding":"gzip"}';
+
+    test('a private compressed file shows decoded', () async {
+      gatewayAnswers(gcmGzip);
+      await explorer(
+        privacy: DrivePrivacyTag.private,
+        cipher: gcmGzip['cipher'] as String,
+        cipherIv: gcmGzip['iv'] as String,
+        customJson: gzipJson,
+      );
+
+      final shown = FsEntryPreviewCubit.imagePreviewNotifier.value;
+      expect(shown, isNotNull);
+      expect(utf8.decode(shown!.dataBytes!), gcmDecoded);
+    });
+
+    test('a cipher lookup that fails says so, and can be asked again',
+        () async {
+      gatewayAnswers(gcmGzip);
+      when(() => arweave.getTransactionDetails(any()))
+          .thenAnswer((_) async => null);
+
+      final cubit = await explorer(
+        privacy: DrivePrivacyTag.private,
+        customJson: gzipJson,
+      );
+
+      expect(cubit.state, isA<FsEntryPreviewFailed>());
+      expect((cubit.state as FsEntryPreviewFailed).canRetry, isTrue);
+      expect(FsEntryPreviewCubit.imagePreviewNotifier.value, isNull);
+    });
+
+    test('bytes that do not arrive say so, and can be asked again', () async {
+      when(() => gateway.fetchData(any(), any(),
+          onProgress: any(named: 'onProgress'),
+          cancelWhen: any(named: 'cancelWhen'))).thenThrow(Exception('down'));
+
+      final cubit = await explorer(
+        privacy: DrivePrivacyTag.private,
+        cipher: gcmGzip['cipher'] as String,
+        cipherIv: gcmGzip['iv'] as String,
+        customJson: gzipJson,
+      );
+
+      expect(cubit.state, isA<FsEntryPreviewFailed>());
+      expect((cubit.state as FsEntryPreviewFailed).canRetry, isTrue);
+    });
+
+    test('a decode that fails is refused for good, not shown', () async {
+      gatewayAnswers(ctr);
+
+      final cubit = await explorer(
+        privacy: DrivePrivacyTag.private,
+        cipher: ctr['cipher'] as String,
+        cipherIv: ctr['iv'] as String,
+        customJson: gzipJson,
+      );
+
+      expect(cubit.state, isA<FsEntryPreviewFailed>());
+      expect((cubit.state as FsEntryPreviewFailed).canRetry, isFalse);
+      expect(FsEntryPreviewCubit.imagePreviewNotifier.value, isNull);
+    });
+
+    test('a drive that cannot be read never falls back to the gateway URL',
+        () async {
+      gatewayAnswers(gcmGzip);
+
+      final cubit = await explorer(
+        privacy: DrivePrivacyTag.private,
+        throwDrive: true,
+        customJson: gzipJson,
+      );
+
+      expect(cubit.state, isA<FsEntryPreviewFailed>());
+      expect(FsEntryPreviewCubit.imagePreviewNotifier.value?.dataBytes, isNull);
+    });
+
+    test('a public file keeps its gateway URL when its bytes do not come',
+        () async {
+      when(() => gateway.fetchData(any(), any(),
+          onProgress: any(named: 'onProgress'),
+          cancelWhen: any(named: 'cancelWhen'))).thenThrow(Exception('down'));
+
+      final cubit = await explorer(privacy: DrivePrivacyTag.public);
+
+      expect(cubit.state, isA<FsEntryPreviewImage>());
+      expect(
+        (cubit.state as FsEntryPreviewImage).previewUrl,
+        '$gatewayUrl/$dataTxId',
+      );
     });
   });
 

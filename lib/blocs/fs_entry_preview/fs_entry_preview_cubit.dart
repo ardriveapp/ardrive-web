@@ -62,7 +62,11 @@ class FsEntryPreviewCubit extends Cubit<FsEntryPreviewState> {
   /// that then turns out to be gzip is refused rather than shown as it is, and
   /// [_onRefusedWithoutMetadata] tells the page so it can try again with the
   /// metadata.
-  final bool _storedEncodingKnown;
+  bool _storedEncodingKnown;
+
+  /// What the file's metadata said, once [learnStoredEncoding] was told. It
+  /// replaces what the item the cubit was built with says.
+  _Stored? _learnedStored;
   final void Function()? _onRefusedWithoutMetadata;
 
   /// Whether the page has reason to doubt that this file is public.
@@ -1062,6 +1066,8 @@ class FsEntryPreviewCubit extends Cubit<FsEntryPreviewState> {
 
     emit(FsEntryPreviewImage(previewUrl: dataUrl));
 
+    _retryLoad = () => _previewImageDriveExplorer(file, dataUrl);
+
     // The thumbnail meanwhile, unless the original is already here.
     final originalHeld = await _driveDao.getPreviewDataFromMemory(txId) != null;
     // Taken over while it looked: the newer load owns the preview, and this
@@ -1084,9 +1090,15 @@ class FsEntryPreviewCubit extends Cubit<FsEntryPreviewState> {
       return;
     }
 
+    // Not known until the drive is read. Only a drive known to be public may
+    // fall back to the gateway URL: for a private file that is ciphertext.
+    var knownPublic = false;
+
     try {
       final driveId = file.driveId;
       final drive = await _driveDao.driveById(driveId: driveId).getSingle();
+      knownPublic = drive.privacy == DrivePrivacyTag.public ||
+          file.pinnedDataOwnerAddress != null;
       final isPinFile = file.pinnedDataOwnerAddress != null;
 
       if (!_isCurrent(kind, txId)) {
@@ -1109,7 +1121,8 @@ class FsEntryPreviewCubit extends Cubit<FsEntryPreviewState> {
             // No ciphertext means no plaintext. Said plainly rather than
             // emitted as a preview holding a null, which only looked right
             // because the widget happens to render bytes and never [dataUrl].
-            _failImageLoad(txId);
+            // The gateway not answering is worth asking again.
+            _failImageLoad(txId, failure: FsEntryPreviewFailure.download);
             break;
           }
 
@@ -1137,17 +1150,24 @@ class FsEntryPreviewCubit extends Cubit<FsEntryPreviewState> {
             break;
           }
 
-          final decodedBytes = await _decodePrivateData(
+          final decrypted = await _decryptForPreview(
             dataBytes,
             fileKey,
             file.dataTxId,
             stored: _storedOfEntry(file),
           );
 
+          if (!_isCurrent(kind, txId)) {
+            return;
+          }
+
           // Never the gateway URL in its place: for a private file that is the
-          // ciphertext, or stored gzip, and either is a broken image.
+          // ciphertext, or stored gzip, and either is a broken image. A failed
+          // lookup of the cipher is the network and can be asked again; bytes
+          // that will not decrypt or decode will not the second time either.
+          final decodedBytes = decrypted.bytes;
           if (decodedBytes == null) {
-            _failImageLoad(txId);
+            _failImageLoad(txId, failure: decrypted.failure);
             break;
           }
 
@@ -1159,7 +1179,13 @@ class FsEntryPreviewCubit extends Cubit<FsEntryPreviewState> {
           _emitImagePreview(file, dataUrl, dataBytes: dataBytes);
       }
     } catch (_) {
-      _emitImagePreview(file, dataUrl);
+      if (knownPublic) {
+        _emitImagePreview(file, dataUrl);
+      } else {
+        // The drive could not be read, or something threw on the private path:
+        // the gateway URL is ciphertext there, and never what is shown.
+        _failImageLoad(txId, failure: FsEntryPreviewFailure.download);
+      }
     }
   }
 
@@ -1516,13 +1542,13 @@ class FsEntryPreviewCubit extends Cubit<FsEntryPreviewState> {
   /// [_failLoad] for an image, which also takes down the shared
   /// [imagePreviewNotifier]'s spinner - but only while this load still owns
   /// it. A load that was taken over leaves it to the one that took over.
-  void _failImageLoad(String dataTxId) {
+  void _failImageLoad(String dataTxId, {FsEntryPreviewFailure? failure}) {
     if (!_isCurrent(_imageLoad, dataTxId)) {
       return;
     }
 
     imagePreviewNotifier.value = null;
-    _failLoad(_imageLoad, dataTxId);
+    _failLoad(_imageLoad, dataTxId, failure: failure);
   }
 
   void _emitUnavailable() {
@@ -1981,7 +2007,8 @@ class FsEntryPreviewCubit extends Cubit<FsEntryPreviewState> {
   /// metadata being unknown (a share page that has not read it yet, no [file])
   /// with a gzip stream on the other side of the decryption, or it being
   /// known and the bytes disagreeing with it.
-  Uint8List _decodeStored(Uint8List decrypted, _Stored? stored) {
+  Uint8List _decodeStored(Uint8List decrypted, _Stored? itemStored) {
+    final stored = _learnedStored ?? itemStored;
     final known = _storedEncodingKnown && stored != null;
 
     if (!known && isStoredGzip(storedEncodingGzip, decrypted)) {
@@ -1997,6 +2024,15 @@ class FsEntryPreviewCubit extends Cubit<FsEntryPreviewState> {
       declared: stored?.encoding,
       size: stored?.size ?? -1,
     );
+  }
+
+  /// Tells a preview that began without the file's metadata what the metadata
+  /// says. A download still in flight is then decoded when it lands, not
+  /// refused: the page learns the metadata at any moment, including while the
+  /// bytes are on their way.
+  void learnStoredEncoding({required String? encoding, required int size}) {
+    _learnedStored = (encoding: encoding, size: size);
+    _storedEncodingKnown = true;
   }
 
   _Stored _storedOf(FileDataTableItem file) =>

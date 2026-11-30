@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ardrive/blocs/blocs.dart';
+import 'package:ardrive/blocs/fs_entry_preview/fs_entry_preview_cubit.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/shared_file/shared_file_page.dart';
@@ -69,7 +70,10 @@ void main() {
 
   /// [metadata] is what the page has read of the file's own record: nothing
   /// yet (a revision painted from the link), or the record with its field.
-  SharedFileLoadSuccess state({required bool metadata}) =>
+  SharedFileLoadSuccess state({
+    required bool metadata,
+    String contentType = 'text/plain',
+  }) =>
       SharedFileLoadSuccess(
         fileRevisions: [
           FileRevision(
@@ -79,7 +83,7 @@ void main() {
             parentFolderId: 'parent',
             size: size,
             lastModifiedDate: DateTime.utc(2024),
-            dataContentType: 'text/plain',
+            dataContentType: contentType,
             metadataTxId: metadata ? 'metadata-tx' : '',
             dataTxId: dataTxId,
             dateCreated: DateTime.utc(2024),
@@ -203,6 +207,10 @@ void main() {
     }
   }
 
+  int fetches() => verify(() => gateway.fetchData(any(), any(),
+      onProgress: any(named: 'onProgress'),
+      cancelWhen: any(named: 'cancelWhen'))).callCount;
+
   final decryptFailed = find.textContaining("couldn't be decrypted");
   final shown = find.textContaining('private app', findRichText: true);
 
@@ -229,6 +237,49 @@ void main() {
 
     expect(shown, findsWidgets);
     expect(decryptFailed, findsNothing);
+    // One fetch for the refused preview and one for the preview made again:
+    // not a loop.
+    expect(fetches(), 2);
+  });
+
+  testWidgets(
+      'metadata that arrives while the bytes are still coming decodes them: '
+      'one fetch, no refusal', (tester) async {
+    final slow = Completer<http.Response>();
+    when(() => gateway.fetchData(any(), any(),
+        onProgress: any(named: 'onProgress'),
+        cancelWhen: any(named: 'cancelWhen'))).thenAnswer((_) => slow.future);
+
+    await pumpPage(tester, state(metadata: false));
+    await settle(tester);
+
+    states.add(state(metadata: true));
+    await settle(tester);
+
+    slow.complete(http.Response.bytes(
+      Uint8List.fromList(decodeBase64ToBytes(gzipCase['ciphertext'] as String)),
+      200,
+    ));
+    await settle(tester);
+
+    expect(shown, findsWidgets);
+    expect(decryptFailed, findsNothing);
+    expect(fetches(), 1);
+  });
+
+  testWidgets('a compressed file on the image path is decoded too',
+      (tester) async {
+    await pumpPage(tester, state(metadata: true, contentType: 'image/png'));
+    await settle(tester);
+
+    // The fixture's bytes are HTML, not a picture, so drawing them is
+    // reported; what is checked is what the image path was handed.
+    tester.takeException();
+
+    final notified = FsEntryPreviewCubit.imagePreviewNotifier.value;
+    expect(notified, isNotNull);
+    expect(utf8.decode(notified!.dataBytes!), contains('private app'));
+    expect(fetches(), 1);
   });
 
   testWidgets('a page that never gets the metadata keeps refusing',

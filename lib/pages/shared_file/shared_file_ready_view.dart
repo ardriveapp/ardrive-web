@@ -627,30 +627,42 @@ class _SharedFileReadyViewState extends State<SharedFileReadyView> {
             cipherIv: linkDescribesTarget ? payload.cipherIv : null,
             publicIsUnconfirmed: publicIsUnconfirmed,
             storedEncodingKnown: storedEncodingKnown,
-            onRefusedWithoutMetadata: () =>
-                _refusedWithoutMetadata = revision.dataTxId,
+            onRefusedWithoutMetadata: () {
+              _refusedWithoutMetadata = revision.dataTxId;
+              // Refused although the metadata is in: ask for the preview again
+              // with it. Not reachable while the cubit is told the metadata as
+              // it arrives; this is the way out if that ever fails.
+              if (mounted && widget.state.detailsAreResolved) {
+                setState(() {});
+              }
+            },
             maybeSelectedItem: item,
             driveDao: context.read<DriveDao>(),
             profileCubit: context.read<ProfileCubit>(),
             arweave: context.read<ArweaveService>(),
             configService: context.read<ConfigService>(),
           ),
-          child: BlocBuilder<FsEntryPreviewCubit, FsEntryPreviewState>(
-            builder: (context, previewState) {
-              final preview = _buildPreviewBody(context, previewState, item);
+          child: _StoredEncodingSync(
+            known: storedEncodingKnown,
+            encoding: item.dataContentEncoding,
+            size: item.size ?? -1,
+            child: BlocBuilder<FsEntryPreviewCubit, FsEntryPreviewState>(
+              builder: (context, previewState) {
+                final preview = _buildPreviewBody(context, previewState, item);
 
-              if (!isInline) {
-                return preview;
-              }
+                if (!isInline) {
+                  return preview;
+                }
 
-              // On a phone the preview is part of a scrolling column, so a state
-              // whose content is one sentence gets the height of one sentence. A
-              // fixed 360 band around it left dead space above and below it and
-              // pushed the drawers under it off the screen.
-              return _previewFillsItsBox(previewState)
-                  ? SizedBox(height: _inlinePreviewHeight, child: preview)
-                  : preview;
-            },
+                // On a phone the preview is part of a scrolling column, so a state
+                // whose content is one sentence gets the height of one sentence. A
+                // fixed 360 band around it left dead space above and below it and
+                // pushed the drawers under it off the screen.
+                return _previewFillsItsBox(previewState)
+                    ? SizedBox(height: _inlinePreviewHeight, child: preview)
+                    : preview;
+              },
+            ),
           ),
         ),
       ),
@@ -1660,4 +1672,51 @@ class _SharedFileCopyButton extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Hands the preview cubit the file's metadata the moment the page has it.
+///
+/// The cubit is made once per preview and the metadata can arrive at any time
+/// after, including while the bytes are still downloading. Without this the
+/// cubit would decide on what it knew when it began.
+class _StoredEncodingSync extends StatefulWidget {
+  const _StoredEncodingSync({
+    required this.known,
+    required this.encoding,
+    required this.size,
+    required this.child,
+  });
+
+  final bool known;
+  final String? encoding;
+  final int size;
+  final Widget child;
+
+  @override
+  State<_StoredEncodingSync> createState() => _StoredEncodingSyncState();
+}
+
+class _StoredEncodingSyncState extends State<_StoredEncodingSync> {
+  @override
+  void initState() {
+    super.initState();
+    _tell();
+  }
+
+  @override
+  void didUpdateWidget(_StoredEncodingSync oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _tell();
+  }
+
+  void _tell() {
+    if (!widget.known) return;
+
+    context
+        .read<FsEntryPreviewCubit>()
+        .learnStoredEncoding(encoding: widget.encoding, size: widget.size);
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
