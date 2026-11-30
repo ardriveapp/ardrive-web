@@ -27,6 +27,7 @@ const repo = path.resolve(here, '../..');
 const fixture = path.resolve(process.argv[2] || process.env.PA_FIXTURE || '');
 const PORT = Number(process.argv[3] || process.env.PA_PORT || 8200);
 const TX = 'A'.repeat(43);
+const TX2 = 'B'.repeat(43);
 const APEX = 'gw.localhost';
 
 const LOADER = {
@@ -49,9 +50,11 @@ const sites = {
   'refuse-type': { variant: 'refuse-type', base: '/' },
   'slot-bounds': { variant: 'slot-bounds', base: '/' },
   moves: { variant: 'basic', base: '/' }, // an ArNS name that can be pointed at another version
-  pathform: { variant: 'basic', base: `/${TX}/` },
+  // Two publications under one host: a shared origin, as on a gateway's own host.
+  pathform: { variant: 'basic', base: `/${TX}/`, extra: [{ variant: 'cra', base: `/${TX2}/` }] },
+  keyshaped: { variant: 'keyshaped', base: '/' },
 };
-const flags = { slow: 0, drop: 0, fail: 0, failStatus: 503, down: 0, gzip: 0, swSuffix: '', infoDown: 0 };
+const flags = { noKdf: 0, noLoader: 0, configDown: 0, configDelay: 0, junk: 0, slow: 0, drop: 0, fail: 0, failStatus: 503, down: 0, gzip: 0, swSuffix: '', infoDown: 0 };
 let hits = [];
 
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': '*', 'Access-Control-Allow-Headers': '*' };
@@ -87,6 +90,11 @@ function raw(req, res, id) {
   if (range && Number(range[1]) >= size) {
     res.writeHead(416, { ...CORS, 'Content-Range': `bytes */${size}` });
     return res.end();
+  }
+  if (flags.junk > 0) {
+    flags.junk--; // a wrong 200 where the data should be
+    res.writeHead(200, { ...CORS, 'Content-Type': 'application/octet-stream' });
+    return res.end(Buffer.alloc(80, 7));
   }
   if (flags.down) {
     res.writeHead(503, CORS);
@@ -148,12 +156,14 @@ function control(url, res) {
 }
 
 function site(req, res, label, url) {
-  const s = sites[label];
-  if (!s) {
+  const top = sites[label];
+  if (!top) {
     res.writeHead(404);
     return res.end('no such site');
   }
   const p = url.pathname;
+  const s = [top, ...(top.extra || [])].find((x) => p.startsWith(x.base)) || top;
+  if (!/^\/(_pa\/|sw\.js$|publication\.json$)/.test(p.slice(s.base.length - 1))) hits.push({ site: label, path: p + url.search }); // what reaches the gateway beyond the loader's own files
   if (p === '/ar-io/info') return json(res, 200, { site: label }, { 'Cache-Control': 'no-store' });
   if (p === '/graphql') return json(res, 200, { data: { site: label } }, { 'Cache-Control': 'no-store' });
   if (!p.startsWith(s.base)) {
@@ -161,6 +171,21 @@ function site(req, res, label, url) {
     return res.end('not found');
   }
   const rel = p.slice(s.base.length);
+  if (flags.noKdf && rel === '_pa/kdf-worker.js') {
+    res.writeHead(404);
+    return res.end('gone');
+  }
+  if (flags.noLoader && rel === '_pa/loader.js') {
+    res.writeHead(404);
+    return res.end('gone');
+  }
+  if (rel === 'publication.json' && flags.configDown) {
+    res.writeHead(503);
+    return res.end('down');
+  }
+  if (rel === 'publication.json' && flags.configDelay) {
+    return void setTimeout(() => sendFile(req, res, path.join(fixture, 'sites', s.variant, 'publication.json'), { type: 'application/json', cache: 'no-store' }), flags.configDelay);
+  }
   if (rel === 'publication.json') return sendFile(req, res, path.join(fixture, 'sites', s.variant, 'publication.json'), { type: 'application/json', cache: 'no-store' });
   if (rel === 'sw.js') {
     hits.push({ sw: label });

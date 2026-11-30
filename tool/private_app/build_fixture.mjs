@@ -255,6 +255,8 @@ export function buildFixture(out, { clip } = {}) {
   keys['basic-v2'] = buildApp(out, 'basic-v2', { marker: 'v2', password: 'a different password', clip });
   keys.cra = buildApp(out, 'cra', { marker: 'cra', config: { unregisterAll: true }, password: 'pw', clip });
   keys.pwa = buildApp(out, 'pwa', { marker: 'pwa', config: { ownSw: true }, password: 'pw', clip });
+  // A password that is itself shaped like a key: it must never be sent as one while a slot exists.
+  keys.keyshaped = buildApp(out, 'keyshaped', { marker: 'ks', password: b64u(rand(32)), clip });
   // publication.json with a changed title: the sealed block must not open (it is bound to the title).
   keys.tamper = buildApp(out, 'tamper', { marker: 'tamper', password: 'pw', clip });
   const tp = path.join(out, 'sites/tamper/publication.json');

@@ -3,17 +3,23 @@
 // worker) and hands only that key to the worker, then reloads into the app.
 //
 // Messages (every one is a request with a reply on the MessageChannel port
-// transferred with it):
+// transferred with it; a reply that does not come in 8 s is a "network" end
+// with a retry, never a hang):
 //
 //   page -> service worker
 //     { t: 'status' }                         -> { unlocked, changed, nav }
-//     { t: 'unlock', key, remember, page }    -> { ok: true }
-//                                              | { ok: false, reason: 'wrong' | 'invalid' | 'network' }
+//     { t: 'unlock', key, remember, page }    -> { ok: true, remembered }
+//                                              | { ok: false, reason: 'wrong' | 'invalid' | 'network' | 'unlocked' }
 //         key: the publication key, base64url. The password never goes here.
-//     { t: 'forget' }                         -> { ok: true }
+//         The worker ignores an `unlock` while it holds a key.
 //   service worker -> page (any open tab, to find a key held for the tab only)
-//     { t: 'pa-need-key' } + port             -> { k: <key in sessionStorage '__pa_k'> | null }
+//     { t: 'pa-need-key', pid } + port        -> { pid, k }  k: the key kept in sessionStorage['__pa_k']
+//                                                for this publication id, or null. Never answered on a shared origin.
 //   page -> KDF worker (_pa/kdf-worker.js)    see kdf-worker.js
+//
+// A shared origin is a path-form link (/<txid>/, the gateway's own origin):
+// other publications run next to this one, so nothing is remembered, the
+// "remember" box is hidden, and no key is kept in sessionStorage.
 //
 // The DOM is the hooks in unlock.html; the strings are in STRINGS (PR4c
 // replaces them with the table keyed for the app's locales).
@@ -22,15 +28,23 @@
 
   const core = self.PrivateAppCore;
   const base = window.__paBase || '/';
+  const shared = !!window.__paShared;
   const root = document.documentElement;
   const el = (id) => document.getElementById(id);
   const SESSION_KEY = '__pa_k';
+  const ASK_MS = 8000;
+  const KDF_MS = 120000;
 
   const STRINGS = {
-    heading: { password: 'This app is private', 'new-password': 'This app has a new password', unsupported: 'Open this in a regular browser window', network: "Can't reach the network. Try again.", starting: '', opening: '' },
-    detail: { password: 'Enter the password to open it.', 'new-password': 'Ask the person who shared it for the new one.', unsupported: "Private apps don't work in private windows or inside some apps.", network: '', starting: '', opening: '' },
+    heading: { password: 'This app is private', link: 'This app is private', 'new-password': 'This app has a new password', unsupported: 'Open this in a regular browser window', network: "Can't reach the network. Try again.", starting: '', opening: '' },
+    detail: { password: 'Enter the password to open it.', link: '', 'new-password': 'Ask the person who shared it for the new one.', unsupported: "Private apps don't work in private windows or inside some apps.", network: '', starting: '', opening: '' },
     wrong: "That didn't open this app.",
     network: "Can't reach the network. Try again.",
+    kdf: {
+      load: "Couldn't check the password here. Try again.",
+      timeout: 'Checking the password took too long. Try again.',
+      memory: "This device doesn't have enough memory to check the password.",
+    },
     footer: 'Private on ArDrive',
   };
 
@@ -41,39 +55,63 @@
     el('pa-heading').textContent = STRINGS.heading[state] || '';
     el('pa-detail').textContent = STRINGS.detail[state] || '';
     el('pa-footer').textContent = state === 'starting' || state === 'opening' ? '' : STRINGS.footer;
-    el('pa-form').hidden = !(state === 'password' || state === 'new-password');
+    el('pa-form').hidden = !(state === 'password' || state === 'new-password' || state === 'link');
+    // A link that carries the key needs no password, only the choice to remember.
+    el('pa-password').hidden = el('pa-password-label').hidden = state === 'link';
+    el('pa-password').required = state !== 'link';
     el('pa-network').hidden = state !== 'network';
     el('pa-unsupported').hidden = state !== 'unsupported';
   }
-  const message = (text) => {
+  const message = (text, reason) => {
     el('pa-message').textContent = text || '';
+    if (reason) el('pa-message').dataset.reason = reason;
+    else delete el('pa-message').dataset.reason;
   };
-  const sget = () => {
+  // The tab's key, for "remember off": JSON { pid, k }, for one publication. Never on a shared origin, where any app on the origin could read it.
+  const sget = (pid) => {
+    if (shared) return null;
     try {
-      return sessionStorage.getItem(SESSION_KEY);
+      const j = JSON.parse(sessionStorage.getItem(SESSION_KEY));
+      return j && j.pid === pid && typeof j.k === 'string' ? j.k : null;
     } catch (e) {
       return null;
     }
   };
-  const sset = (k) => {
+  const sset = (pid, k) => {
+    if (shared) return;
     try {
-      if (k) sessionStorage.setItem(SESSION_KEY, k);
+      if (k) sessionStorage.setItem(SESSION_KEY, JSON.stringify({ pid, k }));
       else sessionStorage.removeItem(SESSION_KEY);
     } catch (e) {
       /* storage blocked: the tab cannot hold a key, and the worker will ask again */
     }
   };
+  /** The key leaves the address bar once it has been used or refused for good, never before. */
+  const stripFragment = () => {
+    if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  };
 
-  // Argon2id in a dedicated worker, one derivation at a time, ended when done.
+  /** Argon2id in a dedicated worker, one derivation at a time, ended when done. Rejects with an Error whose `kind` is load, timeout or memory. */
   function deriveInWorker(params) {
     return new Promise((resolve, reject) => {
-      const worker = new Worker(base + '_pa/kdf-worker.js');
+      let worker;
       const done = (fn, v) => {
-        worker.terminate();
+        clearTimeout(timer);
+        if (worker) worker.terminate();
         fn(v);
       };
-      worker.onmessage = (e) => (e.data && e.data.ok ? done(resolve, e.data.key) : done(reject, new Error((e.data && e.data.error) || 'kdf failed')));
-      worker.onerror = (e) => done(reject, new Error(e.message || 'kdf worker failed'));
+      const timer = setTimeout(() => done(reject, Object.assign(new Error('kdf timeout'), { kind: 'timeout' })), KDF_MS);
+      try {
+        worker = new Worker(base + '_pa/kdf-worker.js');
+      } catch (e) {
+        return done(reject, Object.assign(e, { kind: 'load' }));
+      }
+      worker.onmessage = (e) => {
+        if (e.data && e.data.ok) return done(resolve, e.data.key);
+        const msg = String((e.data && e.data.error) || 'kdf failed');
+        done(reject, Object.assign(new Error(msg), { kind: /memory|alloc|RangeError|WebAssembly/i.test(msg) ? 'memory' : 'load' }));
+      };
+      worker.onerror = (e) => done(reject, Object.assign(new Error(e.message || 'kdf worker failed'), { kind: 'load' })); // a missing file, a blocked script
       worker.postMessage({ id: 1, password: params.password, salt: params.salt, m: params.m, t: params.t, p: params.p });
     });
   }
@@ -104,6 +142,8 @@
 
   async function main() {
     setState('starting');
+    // The link's key stays in memory, and in the address, until it has been used or refused for good.
+    const linkKey = core.linkKeyFromHash(location.hash);
     if (!('serviceWorker' in navigator)) return unsupported('no-service-worker');
     if (!(self.crypto && self.crypto.subtle) || typeof Worker === 'undefined' || !core) return unsupported('no-crypto');
 
@@ -117,45 +157,16 @@
     if (!active) return unsupported('never-active');
     const ask = (msg) =>
       new Promise((res) => {
+        const timer = setTimeout(() => res({ ok: false, reason: 'network', timeout: true }), ASK_MS);
         const ch = new MessageChannel();
-        ch.port1.onmessage = (e) => res(e.data);
+        ch.port1.onmessage = (e) => {
+          clearTimeout(timer);
+          res(e.data);
+        };
         (reg.active || active).postMessage(msg, [ch.port2]);
       });
 
-    // Guard against a reload loop: only count a reload the worker did not serve.
-    const pre = await ask({ t: 'status' });
-    const goAt = +sessionStorage.getItem('pa_go') || 0;
-    const missed = goAt && (pre.nav || 0) < goAt ? (+sessionStorage.getItem('pa_missed') || 0) + 1 : 0;
-    sessionStorage.setItem('pa_missed', String(missed));
-    const go = () => {
-      if (missed >= 2) return unsupported('not-controlled');
-      setState('opening');
-      sessionStorage.setItem('pa_go', String(Date.now()));
-      location.reload();
-    };
-
-    navigator.serviceWorker.addEventListener('message', (e) => {
-      if (e.data && e.data.t === 'pa-need-key' && e.ports[0]) e.ports[0].postMessage({ k: sget() });
-    });
-    navigator.serviceWorker.startMessages();
-
-    // The link's key, then removed from the address.
-    const linkKey = core.linkKeyFromHash(location.hash);
-    if (location.hash) history.replaceState(null, '', location.pathname + location.search);
-    if (linkKey) {
-      const r = await ask({ t: 'unlock', page: true, key: linkKey, remember: true });
-      if (r.ok) return go();
-    }
-    if (!pre.unlocked && sget()) {
-      // This tab unlocked earlier without "remember".
-      const r = await ask({ t: 'unlock', page: true, key: sget(), remember: false });
-      if (r.ok) return go();
-      if (r.reason === 'wrong') sset(null);
-    }
-    const st = await ask({ t: 'status' });
-    if (st.unlocked) return go();
-
-    // The page's own settings: the title and the password slot.
+    // The page's own settings: the title, the publication id and the password slot.
     let config;
     let parts;
     try {
@@ -165,61 +176,142 @@
       parts = core.readPublication(config);
       if (config.scope.type !== 'app') throw new Error('not an app');
     } catch (e) {
-      return setState('network');
+      return networkEnd('config');
     }
+    const pid = config.publicationId;
     if (typeof config.title === 'string' && config.title) document.title = config.title;
+
+    // Guard against a reload loop: only count a reload the worker did not serve.
+    const pre = await ask({ t: 'status' });
+    if (pre.timeout) return networkEnd('worker');
+    const goAt = +sessionStorage.getItem('pa_go') || 0;
+    const missed = goAt && (pre.nav || 0) < goAt ? (+sessionStorage.getItem('pa_missed') || 0) + 1 : 0;
+    sessionStorage.setItem('pa_missed', String(missed));
+    const go = () => {
+      if (missed >= 2) return unsupported('not-controlled');
+      stripFragment();
+      setState('opening');
+      sessionStorage.setItem('pa_go', String(Date.now()));
+      location.reload();
+    };
+
+    navigator.serviceWorker.addEventListener('message', (e) => {
+      if (e.data && e.data.t === 'pa-need-key' && e.ports[0]) e.ports[0].postMessage({ pid, k: e.data.pid === pid ? sget(pid) : null });
+    });
+    navigator.serviceWorker.startMessages();
+
+    if (pre.unlocked) return go();
+    const tabKey = sget(pid);
+    if (tabKey) {
+      // This tab unlocked earlier without "remember".
+      const r = await ask({ t: 'unlock', page: true, key: tabKey, remember: false });
+      if (r.ok || r.reason === 'unlocked') return go();
+      if (r.reason === 'wrong') sset(pid, null);
+    }
+    const st = await ask({ t: 'status' });
+    if (st.timeout) return networkEnd('worker');
+    if (st.unlocked) return go();
+
+    // The checkbox: on by default, and not there at all on a shared origin.
+    const rememberBox = el('pa-remember');
+    const rememberRow = rememberBox.closest('label') || rememberBox;
+    rememberRow.hidden = shared;
+    if (shared) rememberBox.checked = false;
     el('pa-retry').onclick = () => location.reload();
-    setState(st.changed ? 'new-password' : 'password');
-    el('pa-password').focus();
+
+    let pendingLink = linkKey;
+    /** What the worker made of a key: 'ok', 'wrong' or 'network'. */
+    const sendKey = async (key, remember) => {
+      const r = await ask({ t: 'unlock', page: true, key, remember });
+      if (r.ok || r.reason === 'unlocked') return 'ok';
+      return r.reason === 'network' ? 'network' : 'wrong';
+    };
+    const finishOk = (key, remember) => {
+      sset(pid, remember ? null : key); // "remember off": the tab keeps it
+      go();
+    };
+
+    /** Password first when there is a slot; the input is a raw key only if the slot did not open it (or there is no slot). */
+    async function openByInput(input, remember) {
+      let net = false;
+      if (parts.passwordSlot && input.length > 0) {
+        try {
+          const slot = parts.passwordSlot;
+          const kek = await core.passwordKek(input, slot, deriveInWorker);
+          const key = core.b64uEncode(await core.unwrapKey(kek, slot.iv, slot.wrapped, pid));
+          const r = await sendKey(key, remember);
+          if (r === 'ok') return { result: 'ok', key };
+          if (r === 'network') net = true;
+        } catch (e) {
+          // A slot that did not open is a wrong password; a worker that could not run is not.
+          if (e && e.kind) return { result: 'kdf', kind: e.kind };
+          if (!(e instanceof core.CoreError)) return { result: 'kdf', kind: 'load' };
+        }
+      }
+      if (core.looksLikeKey(input)) {
+        try {
+          core.b64uDecode(input, { bytes: core.KEY_BYTES, what: 'a key' });
+          const r = await sendKey(input, remember);
+          if (r === 'ok') return { result: 'ok', key: input };
+          if (r === 'network') net = true;
+        } catch (e) {
+          /* not the canonical spelling of 32 bytes: it was only a password */
+        }
+      }
+      return { result: net ? 'network' : 'wrong' };
+    }
 
     el('pa-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       message('');
-      const input = el('pa-password').value;
-      const remember = el('pa-remember').checked;
+      const remember = rememberBox.checked && !shared;
       el('pa-submit').disabled = true;
       try {
-        const { result, key } = await open(input, remember);
-        if (result === 'network') return message(STRINGS.network);
-        if (result !== 'ok') return message(STRINGS.wrong);
-        sset(remember ? null : key);
-        go();
+        if (pendingLink && root.dataset.paState === 'link') {
+          const r = await sendKey(pendingLink, remember);
+          if (r === 'ok') return finishOk(pendingLink, remember);
+          if (r === 'network') return networkEnd('link');
+          pendingLink = null; // refused for good: out of the address, on to the password
+          stripFragment();
+          setState(st.changed ? 'new-password' : 'password');
+          return message(STRINGS.wrong);
+        }
+        const { result, key, kind } = await openByInput(el('pa-password').value, remember);
+        if (result === 'ok') return finishOk(key, remember);
+        if (result === 'network') return message(STRINGS.network, 'network');
+        if (result === 'kdf') return message(STRINGS.kdf[kind] || STRINGS.kdf.load, 'kdf-' + kind);
+        message(STRINGS.wrong, 'wrong');
       } finally {
         el('pa-submit').disabled = false;
       }
     });
 
-    /** { result: 'ok' | 'wrong' | 'network', key }. A typed key first, then the password slot; the worker checks each candidate against the sealed block. */
-    async function open(input, remember) {
-      const tryKey = (keyText) => ask({ t: 'unlock', page: true, key: keyText, remember });
-      let net = false;
-      if (core.looksLikeKey(input)) {
-        try {
-          core.b64uDecode(input, { bytes: core.KEY_BYTES, what: 'a key' });
-          const r = await tryKey(input);
-          if (r.ok) return { result: 'ok', key: input };
-          if (r.reason === 'network') net = true;
-        } catch (e) {
-          /* not the canonical spelling of 32 bytes: a password, then */
-        }
+    if (pendingLink) {
+      if (shared) {
+        // Nothing to choose on a shared origin: open.
+        const r = await sendKey(pendingLink, false);
+        if (r === 'ok') return finishOk(pendingLink, false);
+        if (r === 'network') return networkEnd('link');
+        pendingLink = null;
+        stripFragment();
+      } else {
+        setState('link');
+        el('pa-submit').focus();
+        return;
       }
-      if (parts.passwordSlot && input.length > 0) {
-        try {
-          const slot = parts.passwordSlot;
-          const kek = await core.passwordKek(input, slot, deriveInWorker);
-          const key = core.b64uEncode(await core.unwrapKey(kek, slot.iv, slot.wrapped, config.publicationId));
-          const r = await tryKey(key);
-          if (r.ok) return { result: 'ok', key };
-          if (r.reason === 'network') net = true;
-        } catch (e) {
-          /* the slot did not open: wrong password */
-        }
-      }
-      return { result: net ? 'network' : 'wrong' };
     }
+    setState(st.changed ? 'new-password' : 'password');
+    el('pa-password').focus();
+  }
+
+  /** The network or the worker did not answer: a retry that keeps the page (and a link's key) as it is. */
+  function networkEnd(reason) {
+    setState('network', reason);
+    el('pa-retry').onclick = () => location.reload();
   }
 
   function unsupported(reason) {
+    stripFragment();
     setState('unsupported', reason);
     el('pa-copy').onclick = () => {
       const link = location.origin + location.pathname;
@@ -227,6 +319,7 @@
     };
   }
 
+  window.__paLoaded = true;
   main().catch((e) => {
     unsupported('error-' + (e && e.name));
   });
