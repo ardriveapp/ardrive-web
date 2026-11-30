@@ -30,7 +30,8 @@ void main() {
     expect(body, isNot(contains('public drive')));
     expect(body.toLowerCase(), contains('private'));
     expect(body.toLowerCase(), contains('public'));
-    expect(body, isNot(contains('Anyone with the link can view it')));
+    expect(body, isNot(contains('\u2014')));
+    expect(body, isNot(contains('access key')));
   });
 
   testWidgets('Select by follows the language', (tester) async {

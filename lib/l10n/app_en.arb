@@ -5443,7 +5443,7 @@
   "@webPagesCouldNotBeRead": {"description": "Notice on the Web pages page when the published pages could not be read; deployments may still be listed."},
   "webPagesNothingYet": "Nothing published yet",
   "@webPagesNothingYet": {"description": "Web pages empty state title."},
-  "webPagesNothingYetBody": "Publish a drive or folder as a web page. Public pages open with the link. Private pages also need their access key.",
+  "webPagesNothingYetBody": "Publish a drive or folder as a web page, public or private.",
   "@webPagesNothingYetBody": {"description": "Web pages empty state body."},
   "webPagesGoToDrives": "Go to your drives",
   "@webPagesGoToDrives": {"description": "Web pages empty state button: opens the public drives."},

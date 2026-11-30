@@ -6599,7 +6599,7 @@
   "@webPagesNothingYet": {
     "description": "Web pages empty state title."
   },
-  "webPagesNothingYetBody": "將檔案盤或資料夾發佈為網頁。公開網頁透過連結即可開啟。私密網頁還需要存取金鑰。",
+  "webPagesNothingYetBody": "將檔案盤或資料夾發佈為網頁，公開或私密均可。",
   "@webPagesNothingYetBody": {
     "description": "Web pages empty state body."
   },

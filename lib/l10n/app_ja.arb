@@ -6599,7 +6599,7 @@
   "@webPagesNothingYet": {
     "description": "Web pages empty state title."
   },
-  "webPagesNothingYetBody": "ドライブまたはフォルダをウェブページとして公開します。公開ページはリンクで開けます。非公開ページにはアクセスキーも必要です。",
+  "webPagesNothingYetBody": "ドライブまたはフォルダをウェブページとして公開します。公開も非公開も選べます。",
   "@webPagesNothingYetBody": {
     "description": "Web pages empty state body."
   },

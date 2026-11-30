@@ -6599,7 +6599,7 @@
   "@webPagesNothingYet": {
     "description": "Web pages empty state title."
   },
-  "webPagesNothingYetBody": "将网盘或文件夹发布为网页。公开网页通过链接即可打开。私密网页还需要访问密钥。",
+  "webPagesNothingYetBody": "将网盘或文件夹发布为网页，公开或私密均可。",
   "@webPagesNothingYetBody": {
     "description": "Web pages empty state body."
   },
