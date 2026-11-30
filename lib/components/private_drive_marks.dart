@@ -79,7 +79,8 @@ class EncryptedUploadNote extends StatelessWidget {
 }
 
 /// Beside the folder's name in a private drive, in the gallery and the list
-/// alike: a lock and "Encrypted. Only people with the key can see these".
+/// alike: "Encrypted. Only people with the key can see these". No lock of its
+/// own: the drive's name beside it already carries one.
 ///
 /// Caption text in the mid tone, not a box: it is a fact about the drive, not
 /// a warning. Anyone given the drive's key can see its contents too, which is
@@ -95,21 +96,12 @@ class PrivateDriveCaption extends StatelessWidget {
     if (!isPrivate) return const SizedBox.shrink();
     final typography = ArDriveTypographyNew.of(context);
     final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
-    return Row(
+    return Text(
+      appLocalizationsOf(context).privateDriveCaption,
       key: const ValueKey('private-drive-caption'),
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ArDriveIcons.privateDrive(size: 14, color: colorTokens.iconMid),
-        const SizedBox(width: ArDriveSpacing.xxs),
-        Flexible(
-          child: Text(
-            appLocalizationsOf(context).privateDriveCaption,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: typography.caption(color: colorTokens.textMid),
-          ),
-        ),
-      ],
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: typography.caption(color: colorTokens.textMid),
     );
   }
 }

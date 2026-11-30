@@ -196,7 +196,6 @@ void main() {
       WidgetTester tester, {
       bool locked = false,
       void Function(_Row row)? onRowOpen,
-      bool Function(_Row row)? onRowQuickLook,
     }) async {
       selections = [];
       tester.view.physicalSize = const Size(1200, 900);
@@ -216,7 +215,6 @@ void main() {
               rowsPerPageText: 'Rows per page',
               onChangeMultiSelecting: (_) {},
               onRowOpen: onRowOpen ?? (_) {},
-              onRowQuickLook: onRowQuickLook,
               lockMultiSelect: locked,
               onSelectedRows: (boxes) => selections.add([
                 for (final box in boxes)
@@ -299,36 +297,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(selections.last, isEmpty);
       expect(FocusManager.instance.primaryFocus, same(focused));
-    });
-
-    testWidgets('Space gives a chosen row a quick look instead of ticking it',
-        (tester) async {
-      final looked = <String>[];
-      var allow = true;
-      await pumpTable(tester, onRowQuickLook: (row) {
-        looked.add(row.id);
-        return allow;
-      });
-      await chooseRow(tester, 'two');
-
-      await tester.sendKeyEvent(LogicalKeyboardKey.space);
-      await tester.pumpAndSettle();
-      expect(looked, ['two']);
-      expect(selections, isEmpty, reason: 'a quick look ticks nothing');
-
-      // A row with no quick look is ticked, as it always was.
-      allow = false;
-      await tester.sendKeyEvent(LogicalKeyboardKey.space);
-      await tester.pumpAndSettle();
-      expect(looked, ['two', 'two']);
-      expect(selections.last, [1]);
-
-      // And once ticking, Space unticks: no quick look is offered.
-      allow = true;
-      await tester.sendKeyEvent(LogicalKeyboardKey.space);
-      await tester.pumpAndSettle();
-      expect(looked, ['two', 'two']);
-      expect(selections.last, isEmpty);
     });
 
     testWidgets('no box shows while multi-select is locked', (tester) async {

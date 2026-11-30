@@ -103,12 +103,6 @@ class ArDriveDataTable<T extends IndexedItem> extends StatefulWidget {
   /// dialogs that draw one to pick a row are unaffected.
   final void Function(T row)? onRowOpen;
 
-  /// A quick look at the selected row on Space, as Finder's does: return true
-  /// when the row was previewed. Heard only while the table has focus and
-  /// nothing is being ticked; when it is absent, or returns false, Space
-  /// ticks the row's box as it always has.
-  final bool Function(T row)? onRowQuickLook;
-
   /// Whether a mouse click opens a row, as a tap on a touch screen does,
   /// rather than only selecting it. For a page people browse rather than a
   /// file manager. Needs [onRowOpen].
@@ -199,7 +193,6 @@ class ArDriveDataTable<T extends IndexedItem> extends StatefulWidget {
     this.onSelectedRows,
     this.onRowTap,
     this.onRowOpen,
-    this.onRowQuickLook,
     this.clickOpens = false,
     this.onChangeMultiSelecting,
     this.forceDisableMultiSelect = false,
@@ -395,19 +388,6 @@ class _ArDriveDataTableState<T extends IndexedItem>
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     final onRowOpen = widget.onRowOpen;
     final selected = _selectedItem;
-
-    // Space first offers the chosen row for a quick look, when it has one.
-    final quickLook = widget.onRowQuickLook;
-    if (quickLook != null &&
-        event is KeyDownEvent &&
-        event.logicalKey == LogicalKeyboardKey.space &&
-        node.hasPrimaryFocus &&
-        selected != null &&
-        !_isMultiSelecting &&
-        _currentPage.contains(selected) &&
-        quickLook(selected)) {
-      return KeyEventResult.handled;
-    }
 
     // Space ticks the chosen row's box, as a file manager's does: the table is
     // the Tab stop, not a box per row. Only when the table itself has focus,
