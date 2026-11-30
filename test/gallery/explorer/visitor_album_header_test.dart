@@ -8,7 +8,9 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'gallery_test_items.dart';
 
-Widget _host(Widget child, {bool dark = false}) => ArDriveTheme(
+Widget _host(Widget child,
+        {bool dark = false, Locale locale = const Locale('en', '')}) =>
+    ArDriveTheme(
       themeData: dark ? null : lightTheme(),
       child: MaterialApp(
         localizationsDelegates: const [
@@ -17,7 +19,8 @@ Widget _host(Widget child, {bool dark = false}) => ArDriveTheme(
           GlobalWidgetsLocalizations.delegate,
           GlobalCupertinoLocalizations.delegate,
         ],
-        supportedLocales: const [Locale('en', '')],
+        locale: locale,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
             body: Padding(padding: const EdgeInsets.all(16), child: child)),
       ),
@@ -50,27 +53,14 @@ void main() {
   });
 
   group('visitorAlbumCount', () {
-    test('counts the photos of a mostly-photo folder', () {
+    test('counts every visible item, folders and videos included', () {
       final items = [
         for (var i = 0; i < 6; i++) fileItem('p$i'),
         fileItem('v', contentType: 'video/mp4'),
         fileItem('d', contentType: 'application/pdf'),
-      ];
-      final album = visitorAlbumCount(items);
-      expect(album.photos, isTrue);
-      expect(album.count, 7);
-    });
-
-    test('counts the files of a folder that is not mostly photos', () {
-      final items = [
-        fileItem('a', contentType: 'application/pdf'),
-        fileItem('b', contentType: 'application/pdf'),
-        fileItem('c'),
         folderItem('f'),
       ];
-      final album = visitorAlbumCount(items);
-      expect(album.photos, isFalse);
-      expect(album.count, 3);
+      expect(visitorAlbumCount(items), 9);
     });
 
     test('leaves out hidden items', () {
@@ -78,7 +68,7 @@ void main() {
         for (var i = 0; i < 5; i++) fileItem('p$i'),
         fileItem('h', isHidden: true),
       ];
-      expect(visitorAlbumCount(items).count, 5);
+      expect(visitorAlbumCount(items), 5);
     });
   });
 
@@ -88,7 +78,8 @@ void main() {
       double width = 1000,
       bool dark = false,
       int count = 48,
-      bool photos = true,
+      String title = 'Lisbon, autumn',
+      Locale locale = const Locale('en', ''),
       VoidCallback? onDownloadAll,
       VoidCallback? onSignIn,
     }) async {
@@ -97,13 +88,13 @@ void main() {
       addTearDown(tester.view.reset);
       await tester.pumpWidget(_host(
         VisitorAlbumHeader(
-          title: 'Lisbon, autumn',
+          title: title,
           count: count,
-          photos: photos,
           onDownloadAll: onDownloadAll ?? () {},
           onSignIn: onSignIn ?? () {},
         ),
         dark: dark,
+        locale: locale,
       ));
     }
 
@@ -117,7 +108,7 @@ void main() {
 
           expect(find.text('Lisbon, autumn'), findsOneWidget);
           expect(
-              find.text('48 photos · shared by a public link'), findsOneWidget);
+              find.text('48 items · shared by a public link'), findsOneWidget);
           expect(find.text('Download all'), findsOneWidget);
           expect(find.text('Sign in'), findsOneWidget);
           expect(tester.takeException(), isNull);
@@ -151,11 +142,38 @@ void main() {
       expect(signIns, 1);
     });
 
-    testWidgets('says files for a folder that is not mostly photos',
-        (tester) async {
-      await pump(tester, count: 1, photos: false);
+    testWidgets('says item for a folder of one', (tester) async {
+      await pump(tester, count: 1);
 
-      expect(find.text('1 file · shared by a public link'), findsOneWidget);
+      expect(find.text('1 item · shared by a public link'), findsOneWidget);
+    });
+
+    testWidgets('at 320 px a long drive name is cut, not overflowed',
+        (tester) async {
+      await pump(
+        tester,
+        width: 320,
+        title: 'A very long drive name that goes on and on ' * 4,
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Download all'), findsOneWidget);
+      expect(find.text('Sign in'), findsOneWidget);
+      final title =
+          tester.getSize(find.byKey(const ValueKey('visitor-album-title')));
+      expect(title.width, lessThanOrEqualTo(320));
+      // One line, cut with an ellipsis, not a tall wrapped name.
+      expect(title.height, lessThan(48));
+    });
+
+    testWidgets('speaks the reader\'s language', (tester) async {
+      await pump(tester, locale: const Locale('es'));
+
+      expect(find.text('48 elementos · compartido con un enlace público'),
+          findsOneWidget);
+      expect(find.text('Descargar todo'), findsOneWidget);
+      expect(find.text('Iniciar sesión'), findsOneWidget);
+      expect(find.text('Sign in'), findsNothing);
     });
 
     testWidgets('leaves the count out for a folder of only folders',

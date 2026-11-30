@@ -8598,8 +8598,8 @@
   "usuallyWithinAnHour": "通常在一小时内完成",
   "viewTransaction": "查看交易",
   "publishVisitorsSee": "访客看到",
-  "visitorAlbumPhotos": "{count, plural, other{{count} 张照片}} · 通过公开链接分享",
-  "visitorAlbumFiles": "{count, plural, other{{count} 个文件}} · 通过公开链接分享",
+  "visitorAlbumItems": "{count, plural, other{{count} 项}} · 通过公开链接分享",
   "visitorAlbumDownloadAll": "全部下载",
-  "visitorAlbumSignIn": "登录"
+  "visitorAlbumSignIn": "登录",
+  "publishPrivateViewHint": "所有人都能看到这个选择。"
 }

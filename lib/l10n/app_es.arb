@@ -8598,8 +8598,8 @@
   "usuallyWithinAnHour": "Normalmente en menos de una hora",
   "viewTransaction": "Ver transacción",
   "publishVisitorsSee": "Los visitantes ven",
-  "visitorAlbumPhotos": "{count, plural, one{1 foto} other{{count} fotos}} · compartido con un enlace público",
-  "visitorAlbumFiles": "{count, plural, one{1 archivo} other{{count} archivos}} · compartido con un enlace público",
+  "visitorAlbumItems": "{count, plural, one{1 elemento} other{{count} elementos}} · compartido con un enlace público",
   "visitorAlbumDownloadAll": "Descargar todo",
-  "visitorAlbumSignIn": "Iniciar sesión"
+  "visitorAlbumSignIn": "Iniciar sesión",
+  "publishPrivateViewHint": "Todos pueden ver esta elección."
 }

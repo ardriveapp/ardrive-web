@@ -144,8 +144,11 @@ class _Form extends StatelessWidget {
         ),
         const SizedBox(height: ArDriveSpacing.lg),
         // After the pictures, which stay in view without a scroll.
-        const _VisitorsSee(),
-        const SizedBox(height: ArDriveSpacing.lg),
+        // A file page opens as the file does: nothing to choose.
+        if (!cubit.isFile) ...[
+          const _VisitorsSee(),
+          const SizedBox(height: ArDriveSpacing.lg),
+        ],
         _MoreOptions(
           initiallyOpen: state.ownerName.trim().isNotEmpty ||
               state.keywords.isNotEmpty ||
@@ -196,35 +199,52 @@ class _VisitorsSee extends StatelessWidget {
     final colors = ArDriveTheme.of(context).themeData.colorTokens;
     return BlocBuilder<PublishCubit, PublishState>(
       buildWhen: (a, b) => a.defaultView != b.defaultView,
-      builder: (context, state) => Row(
+      builder: (context, state) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: Text(
-              strings.publishVisitorsSee,
-              style: typography.paragraphNormal(
-                fontWeight: ArFontWeight.semiBold,
-                color: colors.textHigh,
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  strings.publishVisitorsSee,
+                  style: typography.paragraphNormal(
+                    fontWeight: ArFontWeight.semiBold,
+                    color: colors.textHigh,
+                  ),
+                ),
               ),
-            ),
-          ),
-          const SizedBox(width: ArDriveSpacing.md),
-          ArDriveIconSegmentedControl<ExplorerViewMode>(
-            key: const ValueKey('publish-default-view'),
-            selected: state.defaultView,
-            onSelected: cubit.setDefaultView,
-            segments: [
-              ArDriveIconSegment(
-                value: ExplorerViewMode.list,
-                icon: ArDriveIcons.listView().icon,
-                label: strings.explorerViewList,
-              ),
-              ArDriveIconSegment(
-                value: ExplorerViewMode.gallery,
-                icon: ArDriveIcons.galleryGrid().icon,
-                label: strings.explorerViewGallery,
+              const SizedBox(width: ArDriveSpacing.md),
+              ArDriveIconSegmentedControl<ExplorerViewMode>(
+                key: const ValueKey('publish-default-view'),
+                selected: state.defaultView,
+                onSelected: cubit.setDefaultView,
+                segments: [
+                  ArDriveIconSegment(
+                    value: ExplorerViewMode.list,
+                    icon: ArDriveIcons.listView().icon,
+                    label: strings.explorerViewList,
+                  ),
+                  ArDriveIconSegment(
+                    value: ExplorerViewMode.gallery,
+                    icon: ArDriveIcons.galleryGrid().icon,
+                    label: strings.explorerViewGallery,
+                  ),
+                ],
               ),
             ],
           ),
+          // A private page's settings are in the clear: this choice says
+          // something about what is inside.
+          if (state.isPrivatePage &&
+              state.defaultView == ExplorerViewMode.gallery)
+            Padding(
+              padding: const EdgeInsets.only(top: ArDriveSpacing.xs),
+              child: Text(
+                strings.publishPrivateViewHint,
+                key: const ValueKey('publish-private-view-hint'),
+                style: typography.paragraphNormal(color: colors.textMid),
+              ),
+            ),
         ],
       ),
     );

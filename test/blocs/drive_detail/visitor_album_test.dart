@@ -50,7 +50,9 @@ void main() {
   late StreamController<SyncState> syncStates;
 
   Future<void> insertDrive(String driveId,
-      {String privacy = DrivePrivacyTag.public}) async {
+      {String privacy = DrivePrivacyTag.public,
+      int blockHeight = 10,
+      bool withChild = true}) async {
     final root = 'root-$driveId';
     await db.into(db.drives).insert(
           DrivesCompanion.insert(
@@ -59,7 +61,7 @@ void main() {
             ownerAddress: 'owner-address',
             rootFolderId: root,
             privacy: privacy,
-            lastBlockHeight: const Value(10),
+            lastBlockHeight: Value(blockHeight),
           ),
         );
     await db.into(db.folderEntries).insert(
@@ -79,15 +81,17 @@ void main() {
         action: RevisionAction.create,
       ),
     );
-    await db.into(db.folderEntries).insert(
-          FolderEntriesCompanion.insert(
-            id: 'child-$driveId',
-            driveId: driveId,
-            parentFolderId: Value(root),
-            name: 'child',
-            path: '',
-          ),
-        );
+    if (withChild) {
+      await db.into(db.folderEntries).insert(
+            FolderEntriesCompanion.insert(
+              id: 'child-$driveId',
+              driveId: driveId,
+              parentFolderId: Value(root),
+              name: 'child',
+              path: '',
+            ),
+          );
+    }
   }
 
   /// [count] files of [contentType] in the drive's root folder.
@@ -362,6 +366,116 @@ void main() {
     addTearDown(cubit.close);
 
     expect((await loaded(cubit)).viewMode, ExplorerViewMode.list);
+  });
+
+  group('while a first sync is still filling the folder', () {
+    ExplorerViewMode? shown(DriveDetailCubit c) =>
+        (c.state is DriveDetailLoadSuccess)
+            ? (c.state as DriveDetailLoadSuccess).viewMode
+            : null;
+
+    Future<void> until(bool Function() done, [String why = '']) async {
+      for (var i = 0; i < 200 && !done(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(done(), isTrue, reason: why);
+    }
+
+    int items(DriveDetailCubit c) => (c.state is DriveDetailLoadSuccess)
+        ? (c.state as DriveDetailLoadSuccess).currentFolderContents.length
+        : 0;
+
+    setUp(() {
+      when(() => syncCubit.syncingDriveId).thenReturn('album');
+      when(() => syncCubit.syncingDriveIds).thenReturn(null);
+      whenListen(syncCubit, syncStates.stream, initialState: SyncInProgress());
+    });
+
+    test('decides once, when the contents stop arriving, and never flips',
+        () async {
+      await insertDrive('album', blockHeight: 0, withChild: false);
+      // The root as a sync read it from the network.
+      await (db.update(db.networkTransactions)
+            ..where((t) => t.id.equals('metadata-album')))
+          .write(const NetworkTransactionsCompanion(
+              status: Value(TransactionStatus.confirmed)));
+      final cubit = buildCubit('album');
+      addTearDown(cubit.close);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+
+      // Five photos arrive (the rule would say gallery), then forty-eight
+      // more.
+      await addFiles('album', 5, 'image/jpeg');
+      await until(() => items(cubit) >= 5, 'first photos');
+      expect(shown(cubit), ExplorerViewMode.list,
+          reason: 'undecided while the sync is still reading it');
+
+      await addFiles('album', 48, 'image/png');
+      await until(() => items(cubit) >= 53, 'more photos');
+      expect(shown(cubit), ExplorerViewMode.list);
+
+      // The sync ends: the rule decides, once.
+      when(() => syncCubit.state).thenReturn(SyncIdle());
+      syncStates.add(SyncIdle());
+      await until(() => shown(cubit) == ExplorerViewMode.gallery, 'settle');
+
+      // Later changes never flip it, even to a folder of documents.
+      await addFiles('album', 60, 'application/pdf');
+      await until(() => items(cubit) >= 113, 'docs');
+      expect(shown(cubit), ExplorerViewMode.gallery);
+    });
+
+    test('a folder that is not arriving is decided on the first tick',
+        () async {
+      await insertDrive('album');
+      await addFiles('album', 5, 'image/jpeg');
+      final cubit = buildCubit('album');
+      addTearDown(cubit.close);
+
+      expect((await loaded(cubit)).viewMode, ExplorerViewMode.gallery);
+    });
+  });
+
+  group('someone who signs in while the drive is open', () {
+    test('leaves the visitor rule: the view is theirs, the list', () async {
+      final profiles = StreamController<ProfileState>.broadcast();
+      addTearDown(profiles.close);
+      whenListen(profileCubit, profiles.stream,
+          initialState: ProfileCheckingAvailability());
+      await insertDrive('album');
+      await addFiles('album', 6, 'image/jpeg');
+      final cubit = buildCubit('album');
+      addTearDown(cubit.close);
+      expect((await loaded(cubit)).viewMode, ExplorerViewMode.gallery);
+
+      profiles.add(ProfileLoggedIn(
+        user: User(
+          password: 'password',
+          wallet: getTestWallet(),
+          walletAddress: 'someone-else',
+          walletBalance: BigInt.one,
+          cipherKey: SecretKey(List.filled(32, 7)),
+          profileType: ProfileType.json,
+          errorFetchingIOTokens: false,
+        ),
+        useTurbo: false,
+      ));
+      for (var i = 0;
+          i < 100 &&
+              (cubit.state as DriveDetailLoadSuccess).viewMode !=
+                  ExplorerViewMode.list;
+          i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect((cubit.state as DriveDetailLoadSuccess).viewMode,
+          ExplorerViewMode.list);
+
+      // A choice now is an owner's: the list is forgotten, not stored.
+      await cubit.setViewMode(ExplorerViewMode.gallery);
+      await cubit.setViewMode(ExplorerViewMode.list);
+      final store = await LocalKeyValueStore.getInstance();
+      expect(store.getString(ExplorerViewModeStore.keyFor('album')), isNull);
+    });
   });
 
   group('a publication', () {

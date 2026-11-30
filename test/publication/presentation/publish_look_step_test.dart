@@ -149,6 +149,45 @@ void main() {
     verify(() => cubit.setDefaultView(ExplorerViewMode.list)).called(1);
   });
 
+  testWidgets('a private page says a gallery choice is visible to everyone',
+      (tester) async {
+    when(() => cubit.state).thenReturn(const PublishState(
+      stage: PublishStage.look,
+      title: 'A',
+      isPrivatePage: true,
+      defaultView: ExplorerViewMode.gallery,
+    ));
+    await pump(tester, const Size(1280, 900));
+
+    expect(find.byKey(const ValueKey('publish-private-view-hint')),
+        findsOneWidget);
+    expect(find.text('Everyone can see this choice.'), findsOneWidget);
+  });
+
+  testWidgets('a private page that stays a list says nothing', (tester) async {
+    when(() => cubit.state).thenReturn(const PublishState(
+      stage: PublishStage.look,
+      title: 'A',
+      isPrivatePage: true,
+    ));
+    await pump(tester, const Size(1280, 900));
+
+    expect(
+        find.byKey(const ValueKey('publish-private-view-hint')), findsNothing);
+  });
+
+  testWidgets('a public page never shows that line', (tester) async {
+    when(() => cubit.state).thenReturn(const PublishState(
+      stage: PublishStage.look,
+      title: 'A',
+      defaultView: ExplorerViewMode.gallery,
+    ));
+    await pump(tester, const Size(1280, 900));
+
+    expect(
+        find.byKey(const ValueKey('publish-private-view-hint')), findsNothing);
+  });
+
   testWidgets(
       'display name, keywords, social card and license wait behind '
       'More options', (tester) async {
@@ -265,6 +304,17 @@ void main() {
       expect(find.text('Lake.jpg', skipOffstage: false), findsOneWidget);
       expect(find.text('Download', skipOffstage: false), findsOneWidget);
       expect(find.textContaining('files', skipOffstage: false), findsNothing);
+    });
+
+    testWidgets('has no Visitors see: the file page has no view to choose',
+        (tester) async {
+      await pump(tester, const Size(1400, 1000));
+
+      expect(find.text('Visitors see', skipOffstage: false), findsNothing);
+      expect(
+          find.byKey(const ValueKey('publish-default-view'),
+              skipOffstage: false),
+          findsNothing);
     });
 
     testWidgets("a private file's name stays out of the preview",

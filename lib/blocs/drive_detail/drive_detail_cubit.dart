@@ -63,6 +63,7 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
 
   StreamSubscription? _folderSubscription;
   StreamSubscription? _syncSubscription;
+  StreamSubscription? _profileSubscription;
   bool _initialLoadComplete = false;
 
   /// When this folder last redrew while a sync was writing its drive.
@@ -181,6 +182,11 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
   /// a choice of the list has to be remembered as a choice.
   bool _viewHasRuleDefault = false;
 
+  /// The folder whose view the rule has decided. The rule decides once the
+  /// folder's contents have stopped arriving, and again on a folder change;
+  /// never in between, so the view does not flip as a first sync fills in.
+  String? _viewRuleSettledFolderId;
+
   DriveDetailCubit({
     required String driveId,
     String? initialFolderId,
@@ -213,6 +219,7 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
         _driveId = driveId,
         super(DriveDetailLoadInProgress()) {
     _listenForSyncCompletion();
+    _profileSubscription = _profileCubit.stream.listen(_endVisitorRuleOnSignIn);
 
     if (driveId.isEmpty) {
       // No drive to open, but this cubit still shows the drive-list screens -
@@ -466,8 +473,19 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
       if (current is DriveDetailLoadSuccess) {
         final stillArriving = contentsMayStillArrive(current.currentDrive);
 
-        if (stillArriving != current.contentsStillArriving) {
-          emit(current.copyWith(contentsStillArriving: stillArriving));
+        // The contents have stopped arriving: the view rule decides now.
+        final settled = _settledView(
+          current.currentDrive,
+          current.folderInView.folder.id,
+          current.currentFolderContents,
+        );
+
+        if (stillArriving != current.contentsStillArriving ||
+            (settled != null && settled != current.viewMode)) {
+          emit(current.copyWith(
+            contentsStillArriving: stillArriving,
+            viewMode: settled,
+          ));
         }
       }
 
@@ -1310,9 +1328,11 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
                 driveHasLicensedFiles: driveHasLicensedFiles,
                 showSelectedItemDetails: _showsDetails,
                 revealSelectedItem: _revealSelectedItem,
-                viewMode: _viewFollowsFolder
-                    ? _viewForFolder(currentFolderContents)
-                    : null,
+                viewMode: _settledView(
+                  drive,
+                  folderContents.folder.id,
+                  currentFolderContents,
+                ),
                 // The table is kept when the folder is unchanged, so one
                 // already on screen has to be rebuilt to go to the item.
                 forceRebuildKey: revealSelectedItem ? UniqueKey() : null,
@@ -1331,12 +1351,15 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
                 !drive.isPrivate;
             final visitorAlbum = saved == null && visitorDrive;
             _viewFollowsFolder = visitorAlbum;
+            _viewRuleSettledFolderId = null;
             _viewHasRuleDefault = PublicationMode.isOn || visitorDrive;
             final viewMode = saved ??
                 (PublicationMode.isOn
                     ? publicationDefaultView ?? ExplorerViewMode.list
                     : visitorAlbum
-                        ? _viewForFolder(currentFolderContents)
+                        ? _settledView(drive, folderContents.folder.id,
+                                currentFolderContents) ??
+                            ExplorerViewMode.list
                         : ExplorerViewMode.list);
 
             if (isClosed ||
@@ -1556,6 +1579,41 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
     } else {
       await store.write(driveId, mode);
     }
+  }
+
+  /// Someone who signs in while a shared drive is open is no longer a
+  /// visitor (the explorer outlives the trip to the sign-in page): the rule
+  /// ends and the view is the list, their default. Listened for on its own
+  /// because a profile change with nothing new in the folder is a tick the
+  /// folder stream drops.
+  void _endVisitorRuleOnSignIn(ProfileState profile) {
+    if (profile is! ProfileLoggedIn || isClosed) return;
+    final wasVisitor = _viewHasRuleDefault && !PublicationMode.isOn;
+    if (!wasVisitor) return;
+    _viewFollowsFolder = false;
+    _viewHasRuleDefault = false;
+    final current = state;
+    if (current is DriveDetailLoadSuccess &&
+        current.viewMode != ExplorerViewMode.list) {
+      emit(current.copyWith(viewMode: ExplorerViewMode.list));
+    }
+  }
+
+  /// What the visitor rule decides for [folderId], once, when its contents
+  /// are no longer arriving; null while they are, after it has decided, and
+  /// when the rule does not apply.
+  ExplorerViewMode? _settledView(
+    Drive drive,
+    String folderId,
+    List<ArDriveDataTableItem> contents,
+  ) {
+    if (!_viewFollowsFolder ||
+        _viewRuleSettledFolderId == folderId ||
+        contentsMayStillArrive(drive)) {
+      return null;
+    }
+    _viewRuleSettledFolderId = folderId;
+    return _viewForFolder(contents);
   }
 
   /// The view a public drive opened without signing in takes for a folder:
@@ -2174,6 +2232,7 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
     _folderSubscription?.cancel();
     _forgetLinkedFolder();
     _syncSubscription?.cancel();
+    _profileSubscription?.cancel();
     _trailingRedraw?.cancel();
     return super.close();
   }

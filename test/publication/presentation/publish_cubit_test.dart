@@ -1651,6 +1651,68 @@ void main() {
       await c.close();
     });
 
+    test(
+        'a private page opens as a list however many photos it holds, and '
+        'writes the gallery only when the owner chose it', () async {
+      when(() => repository.readRelease(any()))
+          .thenAnswer((_) async => release(3));
+      final drive = await privateDrive();
+      for (var i = 0; i < 8; i++) {
+        await insertPublicationFile(db,
+            driveId: drive.id,
+            id: 'photo-$i',
+            name: 'p$i.jpg',
+            parentFolderId: 'eeeeeeee-0000-4000-8000-00000000000b',
+            contentType: 'image/jpeg');
+      }
+      await db.driveDao.keepDriveKeyForSession(
+        driveId: drive.id,
+        driveKey: DriveKey(SecretKey(List.filled(32, 7)), true),
+      );
+      when(() => creation.prepare(
+                driveId: any(named: 'driveId'),
+                driveKey: any(named: 'driveKey'),
+                wallet: any(named: 'wallet'),
+                isCancelled: any(named: 'isCancelled'),
+                pageScope: any(named: 'pageScope'),
+                catalogKey: any(named: 'catalogKey'),
+              ))
+          .thenAnswer((_) async =>
+              DriveStateCreationResult.prepared(PreparedDriveStateArtifact(
+                entity: DriveStateEntity(
+                    id: 'x',
+                    driveId: drive.id,
+                    blockEnd: 1,
+                    dataStart: 0,
+                    dataEnd: 1,
+                    entityCount: 2),
+                driveId: drive.id,
+                driveName: '',
+                entityCount: 2,
+                sizeInBytes: 900,
+              )));
+      final priced = <PublicationJob>[];
+      when(() => publisher.sizeOf(any())).thenAnswer((i) {
+        priced.add(i.positionalArguments.first as PublicationJob);
+        return 5000;
+      });
+      final c = cubit(onDrive: drive);
+      await c.load();
+      expect(c.state.stage, isNot(PublishStage.blocked),
+          reason: c.state.blockedReason);
+      expect(c.state.defaultView, ExplorerViewMode.list);
+
+      await c.review();
+      expect(priced.last.defaultViewField, isNull);
+
+      c.back();
+      c.setDefaultView(ExplorerViewMode.gallery);
+      await c.review();
+      expect(c.state.stage, PublishStage.review, reason: c.state.failure);
+      expect(priced.last.defaultViewField, 'gallery');
+      await c.close();
+    });
+
     test('each pricing makes the catalog again from the drive as it is',
         () async {
       when(() => repository.readRelease(any()))

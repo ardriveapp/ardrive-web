@@ -723,15 +723,14 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
       return null;
     }
 
-    final album = visitorAlbumCount(state.currentFolderContents);
+    final count = visitorAlbumCount(state.currentFolderContents);
     final folder = state.folderInView.folder;
     final title =
         folder.parentFolderId == null ? state.currentDrive.name : folder.name;
 
     return VisitorAlbumHeader(
       title: title,
-      count: album.count,
-      photos: album.photos,
+      count: count,
       onDownloadAll: () => promptToDownloadMultipleFiles(
         context,
         selectedItems: [

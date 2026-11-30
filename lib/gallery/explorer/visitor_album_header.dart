@@ -1,25 +1,14 @@
-import 'package:ardrive/gallery/explorer/media_share.dart';
 import 'package:ardrive/misc/resources.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 
-/// What the header counts for the visible [items] of a folder: its photos and
-/// videos when it is mostly those, otherwise its files. From rows already
-/// loaded; nothing is fetched to count.
-({int count, bool photos}) visitorAlbumCount(
-  Iterable<ArDriveDataTableItem> items,
-) {
-  final shown = items.where((i) => !i.isHidden).toList();
-  final photos = isMostlyMediaItems(shown);
-  return (
-    count: photos
-        ? mediaItemCount(shown)
-        : shown.whereType<FileDataTableItem>().length,
-    photos: photos,
-  );
-}
+/// What the header counts for the visible [items] of a folder: every item in
+/// it, folders included, as the list does. From rows already loaded; nothing
+/// is fetched to count.
+int visitorAlbumCount(Iterable<ArDriveDataTableItem> items) =>
+    items.where((i) => !i.isHidden).length;
 
 /// The header of a shared public folder opened by someone who is not signed
 /// in: its name, what is in it, Download all and Sign in.
@@ -32,7 +21,6 @@ class VisitorAlbumHeader extends StatelessWidget {
     super.key,
     required this.title,
     required this.count,
-    required this.photos,
     required this.onDownloadAll,
     required this.onSignIn,
   });
@@ -40,9 +28,8 @@ class VisitorAlbumHeader extends StatelessWidget {
   /// The drive's name at its root, the folder's name below it.
   final String title;
 
-  /// Photos and videos in the folder when [photos], otherwise its files.
+  /// The items in the folder; nothing is said when it is 0.
   final int count;
-  final bool photos;
   final VoidCallback onDownloadAll;
   final VoidCallback onSignIn;
 
@@ -85,9 +72,7 @@ class VisitorAlbumHeader extends StatelessWidget {
                 // A folder of only folders has nothing to count.
                 if (count > 0)
                   Text(
-                    photos
-                        ? strings.visitorAlbumPhotos(count)
-                        : strings.visitorAlbumFiles(count),
+                    strings.visitorAlbumItems(count),
                     key: const ValueKey('visitor-album-count'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,

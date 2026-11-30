@@ -238,8 +238,10 @@ class PublishCubit extends Cubit<PublishState> {
         title: isPrivatePage ? '' : _clip(scopeName, publicationTitleMax),
         ownerName: await _rememberedOwnerName() ?? '',
         // Photos open as a gallery; anything else as the list. The owner
-        // changes it in the first step.
-        defaultView: _contents!.opensMostlyMedia()
+        // changes it in the first step. A private page's settings are in
+        // the clear, so what is inside never picks its default: the owner
+        // chooses the gallery, knowing it shows.
+        defaultView: !isPrivatePage && _contents!.opensMostlyMedia()
             ? ExplorerViewMode.gallery
             : ExplorerViewMode.list,
         isUpdate: previous != null,
@@ -839,6 +841,7 @@ class PublishCubit extends Cubit<PublishState> {
       // one.
       social: state.social?.image,
       privatePage: plan,
+      defaultView: state.defaultView,
       snapshot: const NoSnapshot(),
       release: _release!,
       files: const [],
