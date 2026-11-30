@@ -107,6 +107,7 @@ async function scenario(file, want, { prep, setup, sizes = ['phone360', 'desktop
 
 const noInfoLoss = async (page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
 
+const seen = {};
 await ctl('swDelay=0&cover=0&title=');
 await scenario('1-starting', 'starting', {
   setup: async (page) => {
@@ -117,6 +118,21 @@ await scenario('1-starting', 'starting', {
 await ctl('swDelay=0');
 
 await scenario('2-password', 'password', { setup: (p) => p.goto(site('basic')) });
+
+// No owner title: the heading says the app is private.
+await ctl('title=%20');
+await scenario('2b-password-untitled', 'password', {
+  setup: async (p) => {
+    await p.goto(site('basic'));
+    await until(p, 'password');
+    if (!seen.un) {
+      seen.un = true;
+      const h = await p.evaluate(() => [document.getElementById('pa-heading').textContent, document.getElementById('pa-kicker').hidden]);
+      row('no owner title: heading stays "This app is private", no caption', h[0] === 'This app is private' && h[1] === true, JSON.stringify(h));
+    }
+  },
+});
+await ctl('title=');
 
 await scenario('3-password-wrong', 'password', {
   setup: async (page) => {
@@ -138,6 +154,12 @@ await scenario('4-new-password', 'new-password', {
     await page.waitForFunction(() => window.__done, null, { timeout: 40000 });
     await point('moves', 'basic-v2');
     await page.reload();
+    await until(page, 'new-password');
+    const t = await page.evaluate(() => [document.getElementById('pa-heading').textContent, document.getElementById('pa-detail').textContent]);
+    if (!seen.np) {
+      seen.np = true;
+      row('new password: heading is the title, detail has both sentences', t[0] === 'Secret app' && t[1] === 'This app has a new password. Ask the person who shared it for the new one.', JSON.stringify(t));
+    }
   },
 });
 await point('moves', 'basic');
@@ -191,11 +213,12 @@ await scenario('8-title-cover', 'password', { setup: (p) => p.goto(site('basic')
   await sleep(500);
   const r = await page.evaluate(() => ({
     pwn: window.__pwn === 1,
-    title: document.getElementById('pa-title').textContent,
-    imgs: document.querySelectorAll('.pa-body img, #pa-title img').length,
+    title: document.getElementById('pa-heading').textContent,
+    imgs: document.querySelectorAll('.pa-body img, #pa-heading img').length,
     cover: document.getElementById('pa-cover').hidden === false && document.getElementById('pa-cover').naturalWidth > 0,
     overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
   }));
+  row('footer link goes to ardrive.io in a new tab, noopener noreferrer', await page.evaluate(() => { const a = document.getElementById('pa-footer-link'); return a.href === 'https://ardrive.io/' && a.target === '_blank' && a.rel === 'noopener noreferrer'; }));
   row('title with markup stays text, never runs', !r.pwn && r.imgs === 0 && r.title.startsWith('Marta\'s <img'), JSON.stringify(r.title).slice(0, 60));
   row('same-origin cover image shows', r.cover);
   row('long title does not overflow at 360 px', !r.overflow);
@@ -215,7 +238,7 @@ await ctl('cover=0&title=');
   const ac = await page.getAttribute('#pa-password', 'autocomplete');
   row('password field has autocomplete=current-password', ac === 'current-password', ac);
   row('remember is checked by default', await page.isChecked('#pa-remember'));
-  row('the page has a title heading, a label for the field', (await page.textContent('#pa-heading')) === 'This app is private' && (await page.textContent('label[for=pa-password]')) === 'Password');
+  row('the owner title is the heading, under a "Private app" caption', (await page.textContent('#pa-heading')) === 'Secret app' && (await page.textContent('#pa-kicker')) === 'Private app' && (await page.textContent('#pa-detail')) === 'Enter the password to open it.' && (await page.textContent('label[for=pa-password]')) === 'Password');
   row('the error container is an alert', (await page.getAttribute('#pa-message', 'role')) === 'alert');
   // Focus order: the field is focused on arrival, then remember, Open, the footer link.
   const order = [];

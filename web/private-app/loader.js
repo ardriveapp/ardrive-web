@@ -31,6 +31,8 @@
   const STRINGS = {
     heading: { password: 'This app is private', 'new-password': 'This app has a new password', unsupported: 'Open this in a regular browser window', network: "Can't reach the network", starting: '', opening: '' },
     detail: { password: 'Enter the password to open it.', 'new-password': 'Ask the person who shared it for the new one.', unsupported: "Private apps don't work in private windows or inside some apps.", network: '', starting: '', opening: '' },
+    kicker: 'Private app',
+    newPasswordTitled: 'This app has a new password. Ask the person who shared it for the new one.',
     busy: { starting: 'Loading', opening: 'Opening' },
     wrong: "That didn't open this app.",
     network: "Can't reach the network. Try again.",
@@ -43,6 +45,7 @@
     copied: 'Copied',
   };
 
+  let ownerTitle = '';
   const text = (id, value) => {
     el(id).textContent = value;
   };
@@ -50,8 +53,13 @@
     root.dataset.paState = state;
     if (reason) root.dataset.paReason = reason;
     else delete root.dataset.paReason;
-    text('pa-heading', STRINGS.heading[state] || '');
-    text('pa-detail', STRINGS.detail[state] || '');
+    // With an owner title it is the heading, under a small "Private app" caption.
+    const titled = !!ownerTitle && (state === 'password' || state === 'new-password');
+    root.toggleAttribute('data-pa-titled', titled);
+    el('pa-kicker').hidden = !titled;
+    text('pa-kicker-label', titled ? STRINGS.kicker : '');
+    text('pa-heading', titled ? ownerTitle : STRINGS.heading[state] || '');
+    text('pa-detail', titled && state === 'new-password' ? STRINGS.newPasswordTitled : STRINGS.detail[state] || '');
     text('pa-footer-link', STRINGS.footer);
     el('pa-footer').hidden = state === 'starting' || state === 'opening';
     el('pa-form').hidden = !(state === 'password' || state === 'new-password');
@@ -73,10 +81,7 @@
    * again if it does not load. */
   function decorate(title) {
     const t = typeof title === 'string' && title ? title : document.title;
-    if (t && t !== 'Private app') {
-      text('pa-title', t);
-      el('pa-title').hidden = false;
-    }
+    ownerTitle = t && t.trim() && t !== 'Private app' ? t.trim() : '';
     const meta = document.querySelector('meta[property="og:image"]');
     const src = meta && meta.getAttribute('content');
     if (!src) return;
