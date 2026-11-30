@@ -238,6 +238,20 @@ void main() {
       expect(b64u(opened.publicationKey), plan.linkKey);
     });
 
+    test('only gzip is carried as an encoding', () async {
+      final tree = drive.app(files: [
+        drive.file('index.html'),
+        drive.file('a.js', metadata: '{"dataContentEncoding":"br"}'),
+        drive.file('b.js', metadata: '{"dataContentEncoding":7}'),
+        drive.file('c.js', metadata: 'not json'),
+        drive.file('d.js', metadata: '{"other":"gzip"}'),
+      ]);
+      final plan = (await _prepare(drive, tree)).plan!;
+      for (final path in ['a.js', 'b.js', 'c.js', 'd.js']) {
+        expect(plan.paths[path]!.encoding, isNull, reason: path);
+      }
+    });
+
     test('an update keeps its publication key and slots', () async {
       final tree = drive.app(files: [drive.file('index.html')]);
       final first = (await _prepare(drive, tree)).plan!;
