@@ -5,6 +5,10 @@ import fs from 'node:fs';
 import { test } from 'node:test';
 import {
   ARGON2_BOUNDS,
+  KNOWN_ENCODINGS,
+  MAX_APP_PATHS,
+  MAX_APP_PATH_BYTES,
+  isAppPath,
   SEALED_PAD_UNIT,
   SealError,
   checkArgon2Params,
@@ -25,7 +29,16 @@ import {
   sealedAad,
   unwrapKey,
 } from './seal.mjs';
-import { DART_VECTORS_PATH, VECTORS_PATH, buildVectors, dartVectors } from './vectors.mjs';
+import {
+  APP_VECTORS_PATH,
+  DART_APP_VECTORS_PATH,
+  DART_VECTORS_PATH,
+  VECTORS_PATH,
+  buildAppVectors,
+  buildVectors,
+  dartAppVectors,
+  dartVectors,
+} from './vectors.mjs';
 
 const vectors = JSON.parse(fs.readFileSync(VECTORS_PATH, 'utf8'));
 const bytes = (text) => Buffer.from(text, 'base64url');
@@ -279,4 +292,179 @@ test('a reader ignores pad, whatever it is, and accepts a block without one', ()
   readSealedBlock({ ...plain, pad: 'not spaces' }, config);
   readSealedBlock({ ...plain, pad: 5 }, config);
   readSealedBlock({ ...plain, pad: null }, config);
+});
+
+// ---- private app pages (scope.type "app") ------------------------------
+
+const appVectors = JSON.parse(fs.readFileSync(APP_VECTORS_PATH, 'utf8'));
+
+test('the app vectors file is current, and so is its Dart copy', () => {
+  assert.deepEqual(appVectors, JSON.parse(JSON.stringify(buildAppVectors())), 'run node tool/publication/vectors.mjs');
+  assert.equal(fs.readFileSync(DART_APP_VECTORS_PATH, 'utf8'), dartAppVectors(fs.readFileSync(APP_VECTORS_PATH, 'utf8')),
+    'run node tool/publication/vectors.mjs');
+});
+
+test('app vectors keep drive and folder vectors apart: no app page in vectors.json', () => {
+  assert.ok(vectors.pages.every((v) => JSON.parse(v.publicationJson).scope.type !== 'app'));
+  assert.ok(appVectors.pages.every((v) => JSON.parse(v.publicationJson).scope.type === 'app'));
+});
+
+test('app sealed associated data vectors', () => {
+  for (const v of appVectors.sealedAad) {
+    assert.equal(Buffer.from(sealedAad(JSON.parse(v.publicationJson)), 'utf8').toString('hex'), v.aadUtf8Hex, v.name);
+    assert.match(Buffer.from(v.aadUtf8Hex, 'hex').toString('utf8'), /"scope":\{"folderId":"[0-9a-f-]{36}","type":"app"\}/);
+  }
+});
+
+test('each app page opens by link, typed key, password and owner, to the same block', () => {
+  assert.ok(appVectors.pages.length >= 10);
+  for (const v of appVectors.pages) {
+    const config = JSON.parse(v.publicationJson);
+    const sealedBytes = bytes(v.sealed);
+    const expected = JSON.parse(v.sealedPlaintext);
+    const ways = [
+      ['link', { linkKey: v.linkKey }],
+      ['key', { input: v.linkKey }],
+      ['owner', { driveKey: bytes(v.driveKey) }],
+      ...(v.password != null ? [['password', { input: v.password }]] : []),
+    ];
+    for (const [via, given] of ways) {
+      const opened = openPage({ config, sealedBytes, ...given });
+      assert.equal(opened.via, via, `${v.name} via ${via}`);
+      assert.deepEqual(opened.block, expected, `${v.name} via ${via}`);
+    }
+    assert.equal(canonicalJson(expected), v.sealedPlaintext);
+  }
+});
+
+test('app refusals', () => {
+  assert.ok(appVectors.refusals.length >= 35);
+  for (const v of appVectors.refusals) {
+    assert.throws(
+      () => openPage({
+        config: JSON.parse(v.publicationJson),
+        sealedBytes: bytes(v.sealed),
+        linkKey: v.linkKey,
+        input: v.input,
+        driveKey: v.driveKey ? bytes(v.driveKey) : undefined,
+      }),
+      (e) => e instanceof SealError && e.code === v.error,
+      v.name,
+    );
+  }
+});
+
+test('an app page is held to the app rules whatever else its sealed part says', () => {
+  const good = appVectors.pages[0];
+  const config = JSON.parse(good.publicationJson);
+  const block = JSON.parse(good.sealedPlaintext);
+  // The sealed block of a folder page's shape, under an app page's scope.
+  const folderShaped = { ...JSON.parse(vectors.pages[0].sealedPlaintext), scope: block.scope };
+  assert.throws(() => readSealedBlock(folderShaped, config), (e) => e instanceof SealError && e.code === 'invalid');
+  // And an app block under a folder page's config.
+  assert.throws(() => readSealedBlock(block, { scope: { type: 'folder', folderId: block.scope.folderId } }),
+    (e) => e instanceof SealError && e.code === 'invalid');
+});
+
+test('app path rules', () => {
+  const ok = ['index.html', 'a/b/c.js', '.well-known/x', 'caf\u00e9.html', '\u65e5\u672c\u8a9e/\ud83d\ude00.txt', 'a b.txt', '..x', 'x..', '.hidden'];
+  for (const path of ok) assert.ok(isAppPath(path), path);
+  const bad = ['', '/', '/x', 'x/', 'a//b', '.', '..', 'a/./b', 'a/../b', 'a\\b', 'a?b', 'a#b', 'a\u0000b', 'a\u001fb', 'a\u007fb',
+    'a\u0085b', 'caf\u0065\u0301', 'a\ud800b', '\udc00', 7, null, undefined, {}];
+  for (const path of bad) assert.ok(!isAppPath(path), JSON.stringify(path));
+});
+
+test('app path length is counted in UTF-8 bytes', () => {
+  assert.ok(isAppPath('a'.repeat(MAX_APP_PATH_BYTES)));
+  assert.ok(!isAppPath('a'.repeat(MAX_APP_PATH_BYTES + 1)));
+  // 512 two-byte characters fit; 513 do not, though 513 is far under 1,024 characters.
+  assert.ok(isAppPath('\u00e9'.repeat(MAX_APP_PATH_BYTES / 2)));
+  assert.ok(!isAppPath('\u00e9'.repeat(MAX_APP_PATH_BYTES / 2 + 1)));
+});
+
+const appPage0 = appVectors.pages[0];
+const appConfig = JSON.parse(appPage0.publicationJson);
+const appBlockWith = (change) => {
+  const block = JSON.parse(appPage0.sealedPlaintext);
+  change(block);
+  return block;
+};
+const invalid = (e) => e instanceof SealError && e.code === 'invalid';
+
+test('an app lists at most 20,000 paths', () => {
+  const entry = JSON.parse(appPage0.sealedPlaintext).paths['assets/logo.png'];
+  const many = (n) => appBlockWith((b) => {
+    b.paths = {};
+    for (let i = 0; i < n; i++) b.paths[`f/${i}.bin`] = entry;
+    b.index = 'f/0.bin';
+    delete b.fallback;
+  });
+  readSealedBlock(many(MAX_APP_PATHS), appConfig);
+  assert.throws(() => readSealedBlock(many(MAX_APP_PATHS + 1), appConfig), invalid);
+});
+
+test('an app block has no catalog, files or rootFolderId, and needs a non-empty index in paths', () => {
+  const rootFolderId = '5a1e8d0c-1b6f-4f43-9a63-0c6a4b6f2e11';
+  for (const change of [
+    (b) => { b.catalog = {}; },
+    (b) => { b.files = {}; },
+    (b) => { b.rootFolderId = rootFolderId; },
+    (b) => { b.paths = {}; },
+    (b) => { b.index = 'nope'; },
+    (b) => { b.index = '__proto__'; },
+    (b) => { b.fallback = 'toString'; },
+  ]) {
+    assert.throws(() => readSealedBlock(appBlockWith(change), appConfig), invalid, change.toString());
+  }
+  readSealedBlock(appBlockWith((b) => { delete b.fallback; delete b.pad; }), appConfig);
+});
+
+test('two keys that are one path after NFC cannot both be listed', () => {
+  const entry = JSON.parse(appPage0.sealedPlaintext).paths['assets/logo.png'];
+  const block = appBlockWith((b) => { b.paths['caf\u00e9.html'] = entry; b.paths['caf\u0065\u0301.html'] = entry; });
+  assert.throws(() => readSealedBlock(block, appConfig), invalid);
+  // Either one alone: only the NFC spelling.
+  readSealedBlock(appBlockWith((b) => { b.paths['caf\u00e9.html'] = entry; }), appConfig);
+  assert.throws(() => readSealedBlock(appBlockWith((b) => { b.paths['caf\u0065\u0301.html'] = entry; }), appConfig), invalid);
+});
+
+test('an entry needs a 12-byte iv for both ciphers, a 32-byte key and a known cipher', () => {
+  const entryOf = (b) => b.paths['assets/logo.png'];
+  const ctr = (b) => b.paths['media/intro.mp4'];
+  for (const change of [
+    (b) => { entryOf(b).iv = Buffer.alloc(16, 1).toString('base64url'); },
+    (b) => { ctr(b).iv = Buffer.alloc(16, 1).toString('base64url'); },
+    (b) => { ctr(b).iv = Buffer.alloc(11, 1).toString('base64url'); },
+    (b) => { entryOf(b).key = Buffer.alloc(31, 1).toString('base64url'); },
+    (b) => { entryOf(b).cipher = 'aes256-gcm'; },
+    (b) => { entryOf(b).cipher = undefined; },
+    (b) => { entryOf(b).size = '5'; },
+    (b) => { entryOf(b).size = Number.MAX_SAFE_INTEGER + 1; },
+  ]) {
+    assert.throws(() => readSealedBlock(appBlockWith(change), appConfig), invalid, change.toString());
+  }
+});
+
+test('an unknown encoding is passed through for the reader to ignore; gzip is the one defined', () => {
+  const block = readSealedBlock(appBlockWith((b) => { b.paths['assets/logo.png'].encoding = 'br'; }), appConfig);
+  assert.equal(block.paths['assets/logo.png'].encoding, 'br');
+  assert.deepEqual(KNOWN_ENCODINGS, ['gzip']);
+});
+
+test('the reserved paths are not refused in the block: the loader shadows them', () => {
+  const entry = JSON.parse(appPage0.sealedPlaintext).paths['assets/logo.png'];
+  readSealedBlock(appBlockWith((b) => { b.paths['sw.js'] = entry; b.paths['publication.json'] = entry; b.paths['_pa/x.js'] = entry; }), appConfig);
+});
+
+test('publication.json: an app scope needs a folder id; a folder id on drive scope is unchanged', () => {
+  const edit = (change) => { const c = JSON.parse(appPage0.publicationJson); change(c); return c; };
+  assert.throws(() => openPage({ config: edit((c) => { delete c.scope.folderId; }), sealedBytes: bytes(appPage0.sealed), linkKey: appPage0.linkKey }), invalid);
+  assert.throws(() => openPage({ config: edit((c) => { c.scope.type = 'site'; }), sealedBytes: bytes(appPage0.sealed), linkKey: appPage0.linkKey }), invalid);
+  assert.throws(() => openPage({ config: edit((c) => { c.fileCount = 3; }), sealedBytes: bytes(appPage0.sealed), linkKey: appPage0.linkKey }), invalid);
+});
+
+test('the sealed associated data of an app names its scope, so the same bytes do not open as a folder page', () => {
+  const asFolder = JSON.parse(appPage0.publicationJson);
+  asFolder.scope.type = 'folder';
+  assert.notEqual(sealedAad(asFolder), sealedAad(appConfig));
 });

@@ -1,6 +1,7 @@
-// Private drive and folder pages, publication.json version 3
+// Private drive, folder and app pages, publication.json version 3
 // (docs/ArweaveFS.md, "Private publications"): the publication key, its
-// slots, and the sealed block that holds the page's file keys.
+// slots, and the sealed block that holds the page's file keys (or, for an
+// app, the sealed list of paths).
 //
 // Pure functions on node:crypto alone, no packages, no network. This is the
 // reference the app's Dart code, the phase 2 app loader and core-js are held
@@ -193,6 +194,7 @@ export function buildPrivatePublicationJson({
   owner,
   sealed,
   slots,
+  appFolderId,
   title = '',
   description,
   ownerName,
@@ -207,7 +209,9 @@ export function buildPrivatePublicationJson({
     version: PRIVATE_PUBLICATION_VERSION,
     publicationId,
     driveId,
-    scope: folderId ? { type: 'folder', folderId } : { type: 'drive' },
+    scope: appFolderId
+      ? { type: 'app', folderId: appFolderId }
+      : folderId ? { type: 'folder', folderId } : { type: 'drive' },
     privacy: 'private',
     owner,
     ...(ownerName ? { ownerName } : {}),
@@ -243,7 +247,9 @@ export function parsePublicationText(text) {
 
 /** The page's scope with only the keys the spec defines. */
 const scopeOf = (scope) =>
-  scope.type === 'folder' ? { type: 'folder', folderId: scope.folderId } : { type: 'drive' };
+  scope.type === 'folder' || scope.type === 'app'
+    ? { type: scope.type, folderId: scope.folderId }
+    : { type: 'drive' };
 
 /**
  * What the sealed block is bound to, as its associated data: the page's
@@ -303,10 +309,10 @@ export function readPrivatePublication(config) {
   need(isUuid(config.publicationId), 'publicationId must be a lowercase UUID');
   need(isUuid(config.driveId), 'driveId must be a lowercase UUID');
   need(isObject(config.scope), 'scope must be an object');
-  if (config.scope.type === 'folder') {
+  if (config.scope.type === 'folder' || config.scope.type === 'app') {
     need(isUuid(config.scope.folderId), 'scope.folderId must be a lowercase UUID');
   } else {
-    need(config.scope.type === 'drive', 'scope.type must be drive or folder');
+    need(config.scope.type === 'drive', 'scope.type must be drive, folder or app');
   }
   need(typeof config.owner === 'string' && TX_ID.test(config.owner), 'owner must be an Arweave address');
   need(typeof config.title === 'string', 'title must be a string, and may be empty');
@@ -375,15 +381,84 @@ export const KNOWN_DATA_CIPHERS = Object.freeze(['AES256-GCM', 'AES256-CTR']);
  */
 const sameScope = (a, b) => {
   const type = a.type;
-  if ((type !== 'drive' && type !== 'folder') || type !== b.type) return false;
+  if ((type !== 'drive' && type !== 'folder' && type !== 'app') || type !== b.type) return false;
   return type === 'drive' || (isUuid(a.folderId) && a.folderId === b.folderId);
 };
+
+/** An app lists at most this many paths. */
+export const MAX_APP_PATHS = 20000;
+
+/** A path in an app's `paths`, in UTF-8 bytes. */
+export const MAX_APP_PATH_BYTES = 1024;
+
+/** The data encodings an app entry can name. Any other value is ignored. */
+export const KNOWN_ENCODINGS = Object.freeze(['gzip']);
+
+// Control characters: C0, DEL and C1.
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+
+/**
+ * Whether [key] is a valid key of an app's `paths`: well-formed UTF-8, NFC,
+ * relative, no empty, `.` or `..` segment, no `\`, `?`, `#` or control
+ * character, at most 1,024 bytes. One path has one spelling, so a key that
+ * is not NFC is refused rather than normalised, and no two keys can collide.
+ */
+export function isAppPath(key) {
+  if (typeof key !== 'string' || key.length === 0) return false;
+  if (!key.isWellFormed()) return false;
+  if (key.normalize('NFC') !== key) return false;
+  if (Buffer.byteLength(key, 'utf8') > MAX_APP_PATH_BYTES) return false;
+  if (/[\\?#]/.test(key) || CONTROL.test(key)) return false;
+  return key.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..');
+}
+
+// A media type is served as Content-Type, so no control characters can get through.
+const isMediaType = (v) => typeof v === 'string' && v.length > 0 && v.length <= 255 && !CONTROL.test(v);
+
+/** The checks on one entry of an app's `paths`. */
+function readAppEntry(path, entry) {
+  const what = `paths[${JSON.stringify(path)}]`;
+  need(isObject(entry), `${what} must be an object`);
+  need(typeof entry.dataTxId === 'string' && TX_ID.test(entry.dataTxId), `${what}.dataTxId must be a transaction ID`);
+  need(Number.isSafeInteger(entry.size) && entry.size >= 0, `${what}.size must be an integer, 0 or more`);
+  need(isMediaType(entry.type), `${what}.type must be a media type`);
+  need(KNOWN_DATA_CIPHERS.includes(entry.cipher), `${what}.cipher must be AES256-GCM or AES256-CTR`);
+  // 12 bytes for both ciphers: an ArFS Cipher-IV is 12 bytes, and the
+  // counter block is iv || 4-byte big-endian counter.
+  fromB64u(entry.iv, { bytes: IV_BYTES, what: `${what}.iv` });
+  fromB64u(entry.key, { bytes: KEY_BYTES, what: `${what}.key` });
+  // An encoding this reader does not know is not an error: the bytes are
+  // served as they are. A value that is not a string is no encoding at all.
+  need(entry.encoding === undefined || typeof entry.encoding === 'string', `${what}.encoding must be a string`);
+  need(entry.fileId === undefined || isUuid(entry.fileId), `${what}.fileId must be a lowercase UUID`);
+}
+
+/** The checks on the sealed block of an app page. It has `paths`, not a catalog. */
+function readAppBlock(block) {
+  for (const key of ['rootFolderId', 'catalog', 'files']) {
+    need(block[key] === undefined, `an app block has no ${key}`);
+  }
+  need(isObject(block.paths), 'paths must be an object');
+  const keys = Object.keys(block.paths);
+  need(keys.length <= MAX_APP_PATHS, `paths has more than ${MAX_APP_PATHS} entries`);
+  for (const key of keys) {
+    need(isAppPath(key), `paths has an invalid path: ${JSON.stringify(key.slice(0, 80))}`);
+    readAppEntry(key, block.paths[key]);
+  }
+  need(typeof block.index === 'string' && Object.hasOwn(block.paths, block.index), 'index must be a key of paths');
+  need(
+    block.fallback === undefined || (typeof block.fallback === 'string' && Object.hasOwn(block.paths, block.fallback)),
+    'fallback must be a key of paths',
+  );
+  return block;
+}
 
 /** The checks on the decrypted sealed block. It must describe the page it came with. */
 export function readSealedBlock(block, config) {
   need(isObject(block), 'the sealed block must be an object');
   need(block.v === SEALED_VERSION, 'sealed v must be 1');
   need(isObject(block.scope) && sameScope(block.scope, config.scope), "the sealed scope must be the page's scope");
+  if (config.scope.type === 'app') return readAppBlock(block);
   need(isUuid(block.rootFolderId), 'rootFolderId must be a lowercase UUID');
 
   const c = block.catalog;

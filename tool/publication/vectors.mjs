@@ -23,6 +23,8 @@ import {
   passwordKek,
   passwordSlot,
   passwordBytes,
+  MAX_APP_PATHS,
+  MAX_APP_PATH_BYTES,
   padSealedBlock,
   sealBlock,
   sealPlaintext,
@@ -41,12 +43,21 @@ export const VECTORS_PATH = path.resolve(
  */
 export const DART_VECTORS_PATH = VECTORS_PATH.replace(/\.json$/, '.dart');
 
-export function dartVectors(json) {
+export function dartVectors(json, { file = 'vectors.json', constant = 'sealedVectorsJson' } = {}) {
   if (json.includes("'''")) throw new Error("the vectors can't hold ''' in a Dart raw string");
-  return `// Written by tool/publication/vectors.mjs: vectors.json as a constant, for\n` +
+  return `// Written by tool/publication/vectors.mjs: ${file} as a constant, for\n` +
     `// tests that run in a browser. Don't edit; run the script.\n\n` +
-    `const sealedVectorsJson = r'''\n${json}''';\n`;
+    `const ${constant} = r'''\n${json}''';\n`;
 }
+
+/**
+ * The vectors of private app pages (scope.type "app"). A separate file, so
+ * the Dart reader's tests, which know only drive and folder pages until the
+ * app codec lands, keep reading vectors.json untouched.
+ */
+export const APP_VECTORS_PATH = VECTORS_PATH.replace(/vectors\.json$/, 'vectors-app.json');
+export const DART_APP_VECTORS_PATH = APP_VECTORS_PATH.replace(/\.json$/, '.dart');
+export const dartAppVectors = (json) => dartVectors(json, { file: 'vectors-app.json', constant: 'sealedAppVectorsJson' });
 
 /** n bytes (at most 32) named by a label: SHA-256 of "ardrive-vector|<label>". */
 const fixed = (label, n = 32) =>
@@ -392,10 +403,218 @@ export function buildVectors() {
   };
 }
 
+// ---- private app pages ------------------------------------------------
+
+const APP_FOLDER_ID = '0b9a8c7d-6e5f-4a3b-9c2d-1e0f9a8b7c6d';
+const APP_PUBLICATION_ID = '5c4d3e2f-1a0b-4c9d-8e7f-6a5b4c3d2e1f';
+const FILE_C = '71c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5e';
+
+const appEntry = (label, extra = {}) => ({
+  dataTxId: txId(`${label}|data`),
+  size: 1234,
+  type: 'text/html',
+  cipher: 'AES256-GCM',
+  iv: b64u(fixed(`${label}|iv`, 12)),
+  key: b64u(fixed(`${label}|key`)),
+  ...extra,
+});
+
+/** The sealed block of the app vectors' main page: a small site with every entry field. */
+function appBlock(label, { padded = true } = {}) {
+  const block = {
+    v: 1,
+    scope: { type: 'app', folderId: APP_FOLDER_ID },
+    index: 'index.html',
+    fallback: 'index.html',
+    paths: {
+      'index.html': appEntry(`${label}|index`, { fileId: FILE_A, encoding: 'gzip', size: 2048 }),
+      'assets/app.js': appEntry(`${label}|js`, { fileId: FILE_B, encoding: 'gzip', size: 90210, type: 'text/javascript' }),
+      'assets/logo.png': appEntry(`${label}|logo`, { type: 'image/png', size: 4096 }),
+      'media/intro.mp4': appEntry(`${label}|video`, { cipher: 'AES256-CTR', type: 'video/mp4', size: 1048576, fileId: FILE_C }),
+    },
+  };
+  return padded ? padSealedBlock(block) : block;
+}
+
+/** An app page around [block]: sealed under the key, slots, publication.json. */
+function appPage({ label, block, password, title = 'Field notes', description }) {
+  const publicationKey = fixed(`${label}|publication key`);
+  const driveKey = fixed(`${label}|drive key`);
+  const sealedIv = fixed(`${label}|sealed iv`, 12);
+  const scope = { type: 'app', folderId: APP_FOLDER_ID };
+  const header = { publicationId: APP_PUBLICATION_ID, driveId: DRIVE_ID, owner: OWNER, scope, title,
+    ...(description != null ? { description } : {}) };
+  const sealedBytes = sealBlock(publicationKey, sealedIv, block, header);
+  const slots = [];
+  if (password != null) {
+    slots.push(passwordSlot({ password, salt: fixed(`${label}|password salt`, 16),
+      iv: fixed(`${label}|password slot iv`, 12), ...FAST, publicationKey, publicationId: APP_PUBLICATION_ID }));
+  }
+  slots.push(ownerSlot({ driveKey, iv: fixed(`${label}|owner slot iv`, 12), publicationKey, publicationId: APP_PUBLICATION_ID }));
+  const publicationJson = buildPrivatePublicationJson({
+    publicationId: APP_PUBLICATION_ID,
+    driveId: DRIVE_ID,
+    appFolderId: APP_FOLDER_ID,
+    owner: OWNER,
+    sealed: { txId: txId(`${label}|sealed`), iv: b64u(sealedIv) },
+    slots,
+    title,
+    description,
+    publishedAt: '2026-11-30T12:00:00.000Z',
+  });
+  return {
+    name: label,
+    publicationJson,
+    sealed: b64u(sealedBytes),
+    sealedPlaintext: canonicalJson(block),
+    linkKey: b64u(publicationKey),
+    ...(password != null ? { password } : {}),
+    driveKey: b64u(driveKey),
+  };
+}
+
+/** A path of exactly [bytes] UTF-8 bytes. */
+const pathOfBytes = (bytes) => `${'a/'.repeat(Math.floor((bytes - 4) / 2))}x`.padEnd(bytes - 3, 'x') + '.js';
+
+/**
+ * The refusals of an app block. Each is the good page's block with one
+ * change, sealed under the page's key as only a key holder (or a broken
+ * writer) could.
+ */
+function appRefusals(good) {
+  const config = JSON.parse(good.publicationJson);
+  const base = () => JSON.parse(good.sealedPlaintext);
+  const sealed = (text) => b64u(sealPlaintext(
+    Buffer.from(good.linkKey, 'base64url'), Buffer.from(config.sealed.iv, 'base64url'), Buffer.from(text, 'utf8'), config,
+  ));
+  const withBlock = (change) => {
+    const b = base();
+    change(b);
+    return sealed(canonicalJson(b));
+  };
+  const refuse = (name, change) => ({ name, publicationJson: good.publicationJson, linkKey: good.linkKey,
+    sealed: withBlock(change), error: 'invalid' });
+  const entry = (b) => b.paths['assets/logo.png'];
+  const setPath = (b, key) => { b.paths[key] = b.paths['assets/logo.png']; };
+  const bad = [
+    refuse('an app block with a catalog', (b) => { b.catalog = { path: 'catalog' }; }),
+    refuse('an app block with files', (b) => { b.files = {}; }),
+    refuse('an app block with a rootFolderId', (b) => { b.rootFolderId = ROOT_FOLDER_ID; }),
+    refuse('an app block without paths', (b) => { delete b.paths; }),
+    refuse('paths is an array', (b) => { b.paths = [entry(b)]; }),
+    refuse('index is not a key of paths', (b) => { b.index = 'missing.html'; }),
+    refuse('index is missing', (b) => { delete b.index; }),
+    refuse('fallback is not a key of paths', (b) => { b.fallback = 'missing.html'; }),
+    refuse('fallback is not a string', (b) => { b.fallback = 7; }),
+    refuse('an entry with a cipher the loader cannot read', (b) => { entry(b).cipher = 'AES256-CBC'; }),
+    refuse('an entry with no cipher', (b) => { delete entry(b).cipher; }),
+    refuse('an entry whose iv is 16 bytes', (b) => { entry(b).iv = b64u(fixed('long iv', 16)); }),
+    refuse('a CTR entry whose iv is 16 bytes', (b) => { b.paths['media/intro.mp4'].iv = b64u(fixed('long ctr iv', 16)); }),
+    refuse('an entry whose iv is padded', (b) => { entry(b).iv = `${entry(b).iv}=`; }),
+    refuse('an entry whose key is not canonical', (b) => { entry(b).key = looseSpelling(entry(b).key); }),
+    refuse('an entry whose key is 16 bytes', (b) => { entry(b).key = b64u(fixed('short key', 16)); }),
+    refuse('an entry with a bad dataTxId', (b) => { entry(b).dataTxId = 'not-a-tx-id'; }),
+    refuse('an entry with a negative size', (b) => { entry(b).size = -1; }),
+    refuse('an entry with a fractional size', (b) => { entry(b).size = 1.5; }),
+    refuse('an entry with no type', (b) => { delete entry(b).type; }),
+    refuse('an entry with a control character in its type', (b) => { entry(b).type = 'text/html\r\nSet-Cookie: x=1'; }),
+    refuse('an entry whose encoding is not a string', (b) => { entry(b).encoding = true; }),
+    refuse('an entry with an uppercase fileId', (b) => { entry(b).fileId = FILE_A.toUpperCase(); }),
+    refuse('a path with a .. segment', (b) => setPath(b, 'assets/../secret.txt')),
+    refuse('a path with a . segment', (b) => setPath(b, './index.js')),
+    refuse('a path with an empty segment', (b) => setPath(b, 'assets//x.js')),
+    refuse('a path with a leading slash', (b) => setPath(b, '/index.js')),
+    refuse('a path with a trailing slash', (b) => setPath(b, 'assets/')),
+    refuse('a path with a backslash', (b) => setPath(b, 'assets\\x.js')),
+    refuse('a path with a question mark', (b) => setPath(b, 'x.js?v=1')),
+    refuse('a path with a hash', (b) => setPath(b, 'x.js#top')),
+    refuse('a path with a control character', (b) => setPath(b, 'x\u0007.js')),
+    refuse('a path with a C1 control character', (b) => setPath(b, 'x\u0085.js')),
+    refuse('an empty path', (b) => setPath(b, '')),
+    refuse(`a path of ${MAX_APP_PATH_BYTES + 1} bytes`, (b) => setPath(b, pathOfBytes(MAX_APP_PATH_BYTES + 1))),
+    // The same name twice, once composed and once decomposed: the decomposed
+    // spelling is not NFC, so it is refused, and no two keys can collide.
+    refuse('a path that is not NFC', (b) => setPath(b, 'caf\u0065\u0301.html')),
+    refuse('two paths that are one after NFC', (b) => { setPath(b, 'caf\u00e9.html'); setPath(b, 'caf\u0065\u0301.html'); }),
+    refuse('a path with a lone surrogate', (b) => setPath(b, 'x\ud800.js')),
+  ];
+  // The block must also be the page's: another folder, and a drive page's block.
+  const otherFolder = base();
+  otherFolder.scope.folderId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+  const asFolder = base();
+  asFolder.scope = { type: 'folder', folderId: APP_FOLDER_ID };
+  return [
+    ...bad,
+    { name: 'sealed block describes another folder', publicationJson: good.publicationJson, linkKey: good.linkKey,
+      sealed: sealed(canonicalJson(otherFolder)), error: 'invalid' },
+    { name: 'sealed block says folder where the page says app', publicationJson: good.publicationJson, linkKey: good.linkKey,
+      sealed: sealed(canonicalJson(asFolder)), error: 'invalid' },
+    { name: 'scope type changed to folder: the sealed part is bound to the scope', sealed: good.sealed, linkKey: good.linkKey,
+      error: 'no-match', publicationJson: (() => {
+        const c = JSON.parse(good.publicationJson);
+        c.scope.type = 'folder';
+        return `${JSON.stringify(c, null, 2)}\n`;
+      })() },
+    { name: 'title changed', sealed: good.sealed, linkKey: good.linkKey, error: 'no-match',
+      publicationJson: (() => {
+        const c = JSON.parse(good.publicationJson);
+        c.title = 'Tax records';
+        return `${JSON.stringify(c, null, 2)}\n`;
+      })() },
+    { name: 'wrong password', publicationJson: good.publicationJson, sealed: good.sealed,
+      input: 'correct horse battery stapler', error: 'no-match' },
+    { name: 'one sealed byte changed', publicationJson: good.publicationJson, linkKey: good.linkKey, error: 'no-match',
+      sealed: (() => { const t = Buffer.from(good.sealed, 'base64url'); t[0] ^= 1; return b64u(t); })() },
+  ];
+}
+
+/** App pages that must open: the edges of the rules. */
+function appEdgePages(good) {
+  const variant = (label, change) => {
+    const block = JSON.parse(good.sealedPlaintext);
+    change(block);
+    delete block.pad;
+    return appPage({ label: `app page, ${label}`, block: padSealedBlock(block) });
+  };
+  const logo = (b) => b.paths['assets/logo.png'];
+  return [
+    variant('no fallback', (b) => { delete b.fallback; }),
+    variant('an unknown encoding is ignored', (b) => { logo(b).encoding = 'br'; }),
+    variant('a reserved path is allowed in the block', (b) => { b.paths['sw.js'] = logo(b); b.paths['_pa/loader.js'] = logo(b); }),
+    variant('NFC and non-ASCII paths', (b) => { b.paths['caf\u00e9/\u65e5\u672c\u8a9e.html'] = logo(b); b.paths['emoji/\ud83d\ude00.txt'] = logo(b); }),
+    variant(`a path of exactly ${MAX_APP_PATH_BYTES} bytes`, (b) => { b.paths[pathOfBytes(MAX_APP_PATH_BYTES)] = logo(b); }),
+    variant('a size of zero', (b) => { logo(b).size = 0; }),
+    variant('index in a folder, a path that looks like a dot file', (b) => { b.paths['docs/.well-known/index.html'] = logo(b); b.index = 'docs/.well-known/index.html'; }),
+    variant('unknown keys are ignored', (b) => { b.extra = { anything: 1 }; logo(b).extra = true; }),
+  ];
+}
+
+export function buildAppVectors() {
+  const main = appPage({ label: 'app page with a password', block: appBlock('app page with a password'), password: 'correct horse battery staple', description: 'A small site' });
+  const linkOnly = appPage({ label: 'app page, link only', block: appBlock('app page, link only') });
+  const unpadded = appPage({ label: 'app page, sealed block without pad', block: appBlock('app page, sealed block without pad', { padded: false }) });
+  return {
+    about:
+      'Private app pages (publication.json version 3, scope.type "app"). Written by tool/publication/vectors.mjs; ' +
+      'see docs/ArweaveFS.md, "Private publications". Same shape as vectors.json: pages open by link, key, owner and ' +
+      'password; refusals must not. Bytes are base64url without padding.',
+    limits: { maxPaths: MAX_APP_PATHS, maxPathBytes: MAX_APP_PATH_BYTES },
+    sealedAad: [main].map((p) => {
+      const c = JSON.parse(p.publicationJson);
+      return { name: p.name, publicationJson: p.publicationJson, aadUtf8Hex: hex(Buffer.from(sealedAad(c), 'utf8')) };
+    }),
+    pages: [main, linkOnly, unpadded, ...appEdgePages(main)],
+    refusals: appRefusals(main),
+  };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   fs.mkdirSync(path.dirname(VECTORS_PATH), { recursive: true });
   const json = `${JSON.stringify(buildVectors(), null, 2)}\n`;
   fs.writeFileSync(VECTORS_PATH, json);
   fs.writeFileSync(DART_VECTORS_PATH, dartVectors(json));
-  console.log(`wrote ${path.relative(process.cwd(), VECTORS_PATH)} and its .dart`);
+  const appJson = `${JSON.stringify(buildAppVectors(), null, 2)}\n`;
+  fs.writeFileSync(APP_VECTORS_PATH, appJson);
+  fs.writeFileSync(DART_APP_VECTORS_PATH, dartAppVectors(appJson));
+  console.log(`wrote ${path.relative(process.cwd(), VECTORS_PATH)}, ${path.relative(process.cwd(), APP_VECTORS_PATH)} and their .dart`);
 }
