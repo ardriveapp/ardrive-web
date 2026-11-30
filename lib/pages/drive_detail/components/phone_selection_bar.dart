@@ -1,5 +1,6 @@
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/gallery/explorer/explorer_view_mode.dart';
+import 'package:ardrive/pages/app_router_delegate.dart';
 import 'package:ardrive/pages/drive_detail/components/dropdown_item.dart';
 import 'package:ardrive/pages/drive_detail/components/hover_widget.dart';
 import 'package:ardrive/pages/drive_detail/components/selection_actions.dart';
@@ -59,7 +60,11 @@ class PhoneExplorerBottomBar extends StatelessWidget {
 }
 
 /// Back ends a selection before it leaves the folder.
-class PhoneSelectionBackGuard extends StatelessWidget {
+///
+/// Two paths: the system's back reaches a [PopScope]; the browser's reaches
+/// the router, so while selecting the app's [AppRouterDelegate] is given a
+/// [AppRouterDelegate.backInterceptor] too.
+class PhoneSelectionBackGuard extends StatefulWidget {
   const PhoneSelectionBackGuard({
     super.key,
     required this.selecting,
@@ -72,12 +77,58 @@ class PhoneSelectionBackGuard extends StatelessWidget {
   final Widget child;
 
   @override
+  State<PhoneSelectionBackGuard> createState() =>
+      _PhoneSelectionBackGuardState();
+}
+
+class _PhoneSelectionBackGuardState extends State<PhoneSelectionBackGuard> {
+  AppRouterDelegate? _delegate;
+
+  void _clear() => widget.onClear();
+
+  void _sync() {
+    final delegate = _delegate;
+    if (delegate == null) return;
+    if (widget.selecting) {
+      delegate.backInterceptor = _clear;
+    } else if (delegate.backInterceptor == _clear) {
+      delegate.backInterceptor = null;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    try {
+      _delegate = context.read<AppRouterDelegate>();
+    } on ProviderNotFoundException {
+      _delegate = null;
+    }
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(PhoneSelectionBackGuard old) {
+    super.didUpdateWidget(old);
+    _sync();
+  }
+
+  @override
+  void dispose() {
+    final delegate = _delegate;
+    if (delegate != null && delegate.backInterceptor == _clear) {
+      delegate.backInterceptor = null;
+    }
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) => PopScope(
-        canPop: !selecting,
+        canPop: !widget.selecting,
         onPopInvoked: (didPop) {
-          if (!didPop && selecting) onClear();
+          if (!didPop && widget.selecting) widget.onClear();
         },
-        child: child,
+        child: widget.child,
       );
 }
 

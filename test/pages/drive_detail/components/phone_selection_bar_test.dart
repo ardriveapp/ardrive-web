@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/gallery/explorer/explorer_view_mode.dart';
 import 'package:ardrive/models/models.dart';
+import 'package:ardrive/pages/app_router_delegate.dart';
 import 'package:ardrive/pages/drive_detail/components/phone_selection_bar.dart';
 import 'package:ardrive/pages/drive_detail/components/selection_actions.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
@@ -15,6 +16,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_portal/flutter_portal.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:provider/provider.dart';
 
 import '../../../test_utils/utils.dart';
 
@@ -340,6 +342,31 @@ void main() {
 
       expect(cleared, 1);
       expect(find.text('folder'), findsOneWidget);
+    });
+
+    testWidgets('registers the browser Back hook only while selecting',
+        (tester) async {
+      final delegate = AppRouterDelegate();
+      addTearDown(delegate.clearState);
+      Widget app(bool selecting) =>
+          ChangeNotifierProvider<AppRouterDelegate>.value(
+            value: delegate,
+            child: PhoneSelectionBackGuard(
+              selecting: selecting,
+              onClear: () {},
+              child: const SizedBox(),
+            ),
+          );
+
+      await tester.pumpWidget(app(false));
+      expect(delegate.backInterceptor, isNull);
+      await tester.pumpWidget(app(true));
+      expect(delegate.backInterceptor, isNotNull);
+      await tester.pumpWidget(app(false));
+      expect(delegate.backInterceptor, isNull);
+      await tester.pumpWidget(app(true));
+      await tester.pumpWidget(const SizedBox());
+      expect(delegate.backInterceptor, isNull);
     });
 
     testWidgets('leaves the folder when nothing is chosen', (tester) async {
