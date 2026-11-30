@@ -51,7 +51,7 @@ Old entities stay valid. Readers must accept entities tagged `ArFS: 0.10` to `Ar
 Three additions are not tied to a version bump. They were written under `ArFS: 0.15` and no later version exists:
 
 - Drive State and Publication entities (Drive State from August 2026, Publication from October 2026 in the ArDrive web repository).
-- The optional `dataContentEncoding` field in File metadata JSON (`"gzip"` when the stored data is gzip; November 2026 in the ArDrive web repository), the metadata side of the `Content-Encoding: gzip` data tag of a public file. A reader that does not know it ignores it.
+- The optional `dataContentEncoding` field in File metadata JSON (`"gzip"` when the stored data is gzip; November 2026 in the ArDrive web repository), the metadata side of the `Content-Encoding: gzip` data tag of a public file, and, for a private file, the only signal that its data is gzip (see File). A reader that does not know it ignores it, and for a private file that means it hands over the gzip bytes: see File.
 - The optional `assignedNames` field in File metadata JSON, a list of ArNS names that point at the file. It is a hint: a reader checks a name against ArNS before showing it. It dates from September 2024, under `ArFS: 0.14`.
 
 These dates and fields come from the history of the ArDrive web code. The ArFS version number was bumped there at the commits that added the hide flag (0.14, December 2023) and the signature type (0.15, April 2025). The 0.13 bump (August 2023) came with the pin feature. This repository does not hold the original 0.13 and 0.14 specification texts, so the exact boundary of the earlier versions is taken from the code.
@@ -164,9 +164,11 @@ A file whose stored data is gzip says so in its metadata with the optional `data
 
 A public file's data transaction MAY also carry `Content-Encoding: gzip`, written together with the field. A gateway sends the data with the same `Content-Encoding` header and a client decodes it, so a reader that goes through a gateway never has to know. A reader that fetches the bytes some other way (directly from a node, or from a bundle) does not get that decoding for free and must decode the data itself when `dataContentEncoding` is `gzip`. A reader that asks for a byte range of such a file is asking for ranges of the stored (gzipped) bytes, which cannot be resumed from a count of decoded bytes.
 
-The intended convention for private data, which ArDrive does not write yet: the file carries only the field and never the `Content-Encoding` tag, because the tag is readable by anyone and a gateway cannot decode what it cannot decrypt. The field sits in the encrypted metadata, so the reader decrypts, then decodes. Only unencrypted data is written compressed today, for compressed text and code (public drives; see `docs/DEPLOYMENT_COMPRESSION.md`).
+A private file MAY be stored gzipped. The writer compresses the plaintext, then encrypts it (gzip first: ciphertext does not compress). The data transaction MUST NOT carry `Content-Encoding`: the tag is readable by anyone, and a gateway cannot decode what it cannot decrypt. `dataContentEncoding: "gzip"` in the encrypted metadata is the only signal. `size` is the length of the decoded content, so the length of the stored data is **not** `size` plus the 16-byte tag, and a reader must not derive it from `size`: it takes the length from the data transaction (the response's content length, or the transaction's `data_size`). A reader decrypts (for AES256-GCM, checking the tag over the whole stored data first), then decodes, and only when `dataContentEncoding` is `gzip` **and** the decrypted data starts with `1f 8b` **and** the decoded length equals `size`. If the field says `gzip` and any of the other two fails, the reader fails: it never hands the stored bytes over as the file. A reader stops inflating at `size` plus one byte, since a gzip stream's own length is chosen by whoever wrote it. A file stored this way is never streamed and cannot be resumed from a count of decoded bytes.
 
-A reader that acts on the field should cross-check it against the response header, the data item's tag or the gzip magic bytes (`1f 8b`), and not trust the JSON alone.
+ArDrive writes a private file this way only for the upload review's **Compress text and code** option on a private drive, only for files at most 8 MiB, and only when the gzip is smaller. The ArDrive writer and readers are built in that order, because **a reader that does not know the field decrypts the data and saves the gzip bytes under the file's original name**, and nothing in the data warns it: the data carries no tag. Readers outside the ArDrive web app (ardrive-desktop, ardrive-core-js and the CLI) are not changed yet. See `docs/DEPLOYMENT_COMPRESSION.md`. *Decided 2026-11-30: whether the option is offered on a private drive, and that it is off until the uploader turns it on, is easy to change; the rule above is the format.*
+
+For a public file, a reader that acts on the field should cross-check it against the response header, the data item's tag or the gzip magic bytes (`1f 8b`), and not trust the JSON alone.
 
 ## Snapshot
 
@@ -252,13 +254,16 @@ Entity-Type: publication
 Publication-Id: <uuid, kept by every version of this publication>
 Publication-Scope: <drive | folder uuid | file>
 Publication-File-Id?: <file uuid, on a file page only; never File-Id, which file lookups match alone>
-Publication-Version: <1 for a public drive or folder, 2 for a file, 3 for a private drive or folder>
+Publication-Kind?: app   (a private app page only)
+Publication-Version: <1 for a public drive or folder, 2 for a file, 3 for a private drive, folder or app>
 Content-Type: application/x.arweave-manifest+json
 Unix-Time: <seconds since unix epoch>
 Keyword?: <a word the owner chose>   (repeated)
 
 { arweave/paths manifest }
 ```
+
+`Publication-Kind: app` is written on the Publication transaction of a private app page (see Private publications) and on no other. Its `Publication-Scope` is the app's folder ID. The tag lets a list tell an app from a folder page from the tags alone, without fetching `publication.json`. It is optional, no reader may depend on it, and a reader ignores tags it does not know. *Proposed 2026-11-30 and easy to change: without the tag a list reads each `publication.json` to find the scope.*
 
 `Publication-Version` is written to the same number as the `publication.json` `version`. No reader reads the tag and nothing checks it against the JSON. It exists for future compatibility. The `version` in `publication.json` is what a reader acts on. Neither is related to the ArFS version.
 
@@ -341,12 +346,15 @@ A file page (`Publication-Scope: file`) shows one file. Its manifest has no `sna
 
 ### Private publications
 
-A private publication is a page of a private drive. Two forms exist:
+A private publication is a page of a private drive. Three forms exist:
 
 - **Private file pages** (`version` 2, above). They need the file key, which is not in the manifest or `publication.json`. It travels in the page link's fragment, as `#/?k=<file key>`, or the visitor pastes it.
 - **Private drive and folder pages** (`version` 3, below). They have a key of their own, the publication key. The drive key never leaves the owner's device, so a folder page cannot open anything outside its folder.
+- **Private app pages** (`version` 3, `scope.type` `app`). A private folder served as a website. It has a publication key like a drive or folder page. Instead of a catalog it carries a sealed list of paths, each naming a file's data transaction and its cipher, IV and key. A small loader runs in the visitor's browser and decrypts each request. The files are the drive's own ArFS ciphertext, referenced by transaction ID and not uploaded again.
 
 The `privacy: private` form of `snapshot` above is reserved. A writer must not produce one, and a reader may refuse one. Version 3 replaces it.
+
+Version 3 stays at 3 for an app: `scope.type` gains `app`. A reader that does not know `app` refuses the page ("needs a newer client"), which is right for the page viewer, since the loader and not the viewer opens an app.
 
 #### Keys
 
@@ -382,6 +390,19 @@ Keys, salts, IVs and ciphertexts are base64url without padding. A reader refuses
 
 There is no `snapshot`, `files.html` or `sitemap.xml`. `sealed` and `catalog` are plain data items carrying `Publication-Id`, no `Entity-Type` and `Content-Type: application/octet-stream`. The catalog is never tagged as a Drive State, so sync never finds it.
 
+**The manifest of an app page** has these paths instead, and no `catalog`:
+
+| Path | Points at |
+|---|---|
+| `index.html` | The unlock page. It is also the manifest's index and its fallback, so any path shows it until the app is unlocked. It carries `<meta name="robots" content="noindex">` |
+| `publication.json` | The settings |
+| `sealed` | The sealed block |
+| `sw.js` | The loader's service worker. At the root so that it can control the whole origin: a gateway cannot add `Service-Worker-Allowed` |
+| `_pa/loader.js`, `_pa/kdf-worker.js`, `_pa/unlock.css`, `_pa/argon2.umd.min.js` | The rest of the loader. Possibly the same transactions for every app |
+| `icon-32.png`, `icon-180.png`, `icon-512.png`, `cover.jpg`, `social.jpg` | Only the images the owner set |
+
+The paths `sw.js` and `publication.json`, and everything under `_pa/`, are reserved for the loader. An app file at one of them is not served: the loader's own is. A writer may still list such a path in the sealed block, and says so to the owner. The loader's files are not uploaded for each app: they are the files of one release of the ArDrive web app, referenced by transaction ID, so a new publication gets the loader of the release current when it was made and keeps it for ever. Which release that is, and whether it has the loader at all, is the `privateApps` capability of the release (see [PUBLICATIONS.md](PUBLICATIONS.md), "Private apps"). *Decided 2026-11-30 and easy to change: referencing the loader from the pinned release, rather than uploading it with every publication.*
+
 #### publication.json, version 3
 
 | Key | Type | Required | Rule |
@@ -389,7 +410,7 @@ There is no `snapshot`, `files.html` or `sitemap.xml`. `sealed` and `catalog` ar
 | `version` | integer | yes | 3 |
 | `publicationId` | string | yes | The `Publication-Id` tag's value: a lowercase UUID. Slots and the sealed block are bound to it |
 | `driveId` | string | yes | A lowercase UUID |
-| `scope` | object | yes | `{"type":"drive"}` or `{"type":"folder","folderId":"<uuid>"}`. The folder ID is already public in `Publication-Scope` |
+| `scope` | object | yes | `{"type":"drive"}`, `{"type":"folder","folderId":"<uuid>"}` or `{"type":"app","folderId":"<uuid>"}`. The folder ID is already public in `Publication-Scope` |
 | `privacy` | string | yes | `private`. A version 3 page is always private |
 | `owner` | string | yes | As in version 1 |
 | `sealed` | object | yes | `path` (a plain relative path), `txId` (the sealed block's transaction ID), `cipher` (`AES256-GCM`) and `iv` |
@@ -397,7 +418,7 @@ There is no `snapshot`, `files.html` or `sitemap.xml`. `sealed` and `catalog` ar
 | `title` | string | yes | May be empty. A reader shows "Private page" for an empty title |
 | `description`, `ownerName`, `keywords`, `license`, `images`, `publishedAt`, `names`, `viewer` | | no | As in version 1 |
 
-A version 3 `publication.json` must not have `rootFolderId`, `snapshot`, `file` or `fileCount`. A reader refuses one that does, and one larger than 64 KiB. Nothing in it is secret: it holds no drive, folder or file name, no count of files and no key except wrapped ones. What stays visible: whether the page has a password, and the sizes of `sealed` and `catalog`. The sealed block is padded to a multiple of 4096 bytes, so `sealed` shows the file count only roughly. `catalog` isn't padded: its size still shows roughly how much the page holds.
+A version 3 `publication.json` must not have `rootFolderId`, `snapshot`, `file` or `fileCount`. This holds for an app too, whose sealed list of paths does not show its length except roughly (the sealed block is padded as below). A reader refuses one that does, and one larger than 64 KiB. Nothing in it is secret: it holds no drive, folder or file name, no count of files and no key except wrapped ones. What stays visible: whether the page has a password, and the sizes of `sealed` and `catalog`. The sealed block is padded to a multiple of 4096 bytes, so `sealed` shows the file count only roughly. `catalog` isn't padded: its size still shows roughly how much the page holds.
 
 **Password slot:**
 
@@ -430,9 +451,9 @@ Its associated data binds it to the page: `ArDrive publication sealed v1|` follo
 {"description":"<description, or empty>","driveId":"…","owner":"…","publicationId":"…","scope":{…},"title":"…"}
 ```
 
-`scope` holds only `type` and, for a folder, `folderId`. A sealed part copied under another drive, owner, scope, title or description does not open. Images and the manifest's other paths are not covered.
+`scope` holds only `type` and, for a folder or an app, `folderId`. A sealed part copied under another drive, owner, scope, title or description does not open. Images and the manifest's other paths are not covered.
 
-A reader refuses a sealed block that breaks these rules:
+A reader refuses a sealed block that breaks these rules. `rootFolderId`, `catalog`, `files` and `ciphers` are for `drive` and `folder` scopes; the block of an `app` scope is described after the table.
 
 | Key | Type | Rule |
 |---|---|---|
@@ -446,15 +467,51 @@ A reader refuses a sealed block that breaks these rules:
 
 A reader ignores keys it does not know.
 
+#### The sealed block of an app
+
+For `scope.type` `app` the block has no `rootFolderId`, `catalog` or `files`, and a reader refuses one that has any of them. It has:
+
+| Key | Type | Rule |
+|---|---|---|
+| `v` | integer | 1 |
+| `scope` | object | Equal to `publication.json`'s `scope`, `type` `app` |
+| `index` | string | A key of `paths`. The file served at `/`, and at any path ending in `/` that has no `index.html` of its own |
+| `fallback` | string | Optional. A key of `paths`. Served, with status 200, for a navigation to a path that is not in `paths`. Absent: such a navigation is a 404 |
+| `paths` | object | At most 20,000 entries; a writer warns above 5,000. A key is a relative path: well-formed UTF-8 in Unicode NFC, no leading `/`, no empty, `.` or `..` segment, no `\`, `?`, `#` or control character (C0, DEL, C1), at most 1,024 bytes. A key that is not NFC is refused rather than normalised, so no two keys can be one path. A value is an entry, below |
+| `pad` | string | As above |
+
+An entry:
+
+| Key | Type | Required | Rule |
+|---|---|---|---|
+| `dataTxId` | string | yes | The file's data transaction: 43 base64url characters |
+| `size` | integer | yes | At least 0. The length of the content as the app receives it: the decoded length when `encoding` is set |
+| `type` | string | yes | A media type, served as `Content-Type`. Not empty, no control character |
+| `cipher` | string | yes | `AES256-GCM` or `AES256-CTR`. An entry with another cipher is refused: the loader makes no tag lookups |
+| `iv` | string | yes | The data transaction's `Cipher-IV` tag: 12 bytes, canonical base64url, for both ciphers |
+| `key` | string | yes | The file's ArFS key: 32 bytes |
+| `encoding` | string | no | `gzip`: the stored data is gzip, encrypted after compression (File, above). No other value is defined: a reader ignores one it does not know and serves the bytes as they are. A value that is not a string is refused |
+| `fileId` | string | no | The ArFS file ID, lowercase. For the owner's client; the loader ignores it |
+
+The block is bound to the page by the same associated data as any other, with `scope` `{"folderId":"…","type":"app"}`.
+
+**Counters.** A reader can start at any byte of both ciphers. An ArFS `Cipher-IV` is 12 bytes, and the 16-byte counter block of block `n` is the IV followed by `n` as a 32-bit big-endian integer. For `AES256-CTR`, `n` starts at 0 at the first byte of the data. `AES256-GCM` data is the same stream with `n` starting at 2 (blocks 0 and 1 belong to the tag), followed by the 16-byte tag. A reader checks a GCM file's tag over the whole file before serving it, except a media file, which it may stream before the tag can be checked. It never serves a file that fails the check.
+
+**Compression.** As under File: a reader decodes an entry only when `encoding` is `gzip` **and** the decrypted data starts with `1f 8b` **and** the decoded length equals `size`. If `encoding` is `gzip` and either of the others fails, the request fails; the stored bytes are never served as the file. A gzip entry is never streamed, and a range is applied to the decoded bytes.
+
+**What the loader needs from the owner's client**, because it looks nothing up: the `cipher` and `iv` of every entry, which the drive does not store, so the writer reads each data transaction's `Cipher` and `Cipher-IV` tags. A transaction the gateway has not indexed yet (a Turbo upload in the last hour can be one) has no tags to read; the writer waits and does not write an entry the loader cannot open.
+
 #### The catalog
 
 The catalog is a Drive State artifact ([DRIVE_STATE_ARTIFACT.md](DRIVE_STATE_ARTIFACT.md)) holding only the publication's scope: the folder and everything under it, or the whole drive, each at its current version. Hidden items are left out completely, with everything under a hidden folder. The drive row is always there, since a reader imports into it; in a folder page's catalog it carries no name and no custom metadata, which describe the drive around the folder. It is serialised, gzipped and encrypted with AES-256-GCM under the catalog key, like a private Drive State under its drive key, and read by the same importer with the catalog key in place of the drive key.
 
 #### Opening a version 3 page
 
+For an app, the loader runs these steps in the visitor's browser and the link is `https://<gateway>/<manifest>/#/?k=<publication key>` as for any page; the loader also accepts `#k=`, and removes the fragment from the address after reading it. *Decided 2026-11-30 and easy to change: an app remembers the key **on this device**, on by default, so it opens again in any tab and after the browser closes. A page of the viewer remembers it for the tab, off by default. A service worker has to be able to read the key from any tab.* There is no "Change who can open it" for an app in this version: access to a published app cannot be taken back (see Keys), and a new publication with a new key, which also needs the files re-uploaded under new IDs, is a design of its own. *Easy to change.*
+
 A reader tries, in order: the link's `k`; what the visitor typed, as a publication key if it is the canonical spelling of 32 bytes, then as a password against the password slot; and, for the owner, the owner slot. A password of 43 base64url characters is therefore still tried as a password. A malformed `k` is passed over, not an error. A key opens the page when the sealed block decrypts and passes the checks above. A failed attempt is not an error the visitor sees, only "That didn't open this page."
 
-The test vectors in `test/publication/fixtures/sealed/vectors.json`, written by `tool/publication/vectors.mjs`, hold every step above, a page of each scope, and pages a reader must refuse. A client must pass them.
+The test vectors in `test/publication/fixtures/sealed/vectors.json`, written by `tool/publication/vectors.mjs`, hold every step above, a page of each scope, and pages a reader must refuse. A client must pass them. Private app pages have their own, in `vectors-app.json` beside it: the same shapes, with the path and entry rules as refusals. The bytes of real private files, written by the ArDrive uploader's pipeline with the layout above and a fixed key, are in `test/publication/fixtures/uploader/uploader-bytes.json` (written by `packages/ardrive_crypto/test/uploader_byte_fixtures_test.dart`); a loader must open them.
 
 ### Owner
 
