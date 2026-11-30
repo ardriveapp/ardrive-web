@@ -363,6 +363,12 @@ class PrivateAppPlan {
     Sealing? sealing,
     Argon2Settings argon2 = argon2Defaults,
   }) async {
+    // An update's key and slots go together: slots wrapped under another
+    // key would be carried into an app they do not open.
+    if ((previousSlots == null) != (publicationKey == null)) {
+      throw ArgumentError(
+          'previousSlots and publicationKey are given together or not at all');
+    }
     final walk = walkAppFolder(tree, statuses);
     final indexPath = nfcOf(index);
     final fallbackPath = fallback == null ? null : nfcOf(fallback);

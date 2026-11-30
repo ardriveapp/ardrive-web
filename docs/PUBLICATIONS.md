@@ -684,7 +684,7 @@ A private app is a private folder served as a website: the folder's files stay t
 
 **What is public** is what a private page makes public: the title, the description, the images the owner set, and that the app exists, plus the size of the sealed list. No file name, folder name or file count appears in the manifest, `publication.json`, `index.html` or a tag.
 
-**Trust.** A gateway serves the unlock page and the loader, so a hostile gateway could serve a changed loader and read the key. This is the same trust as a private file page. The loader's transactions are listed in the manifest, so anyone can compare them on another gateway.
+**Trust.** A gateway serves the unlock page and the loader, so a hostile gateway could serve a changed loader and read the key. This is the same trust as a private file page. The loader's transactions are listed in the manifest, so anyone can compare them on another gateway. The loader's transaction IDs and the unlock page are read from the gateway when you publish, so a hostile gateway at that moment could pin a changed loader into that version permanently; that is the same trust as pages and as ArDrive itself.
 
 **Files stored gzipped.** A private app's files may be stored gzipped (File in `docs/ArweaveFS.md`); the entry's `encoding` says so and the loader decodes. See `docs/DEPLOYMENT_COMPRESSION.md`.
 
