@@ -96,10 +96,16 @@ void main() {
       }
     });
 
-    test('a negative size is refused', () {
+    test('a negative size is refused for what it is', () {
       expect(
         () => decodeStoredData(stored, declared: 'gzip', size: -1),
-        _throwsStoredEncoding,
+        throwsA(
+          isA<StoredEncodingException>().having(
+            (e) => e.message,
+            'message',
+            contains('no valid size'),
+          ),
+        ),
       );
     });
 

@@ -56,7 +56,8 @@ export function dartVectors(json, { file = 'vectors.json', constant = 'sealedVec
  * app codec lands, keep reading vectors.json untouched.
  */
 export const APP_VECTORS_PATH = VECTORS_PATH.replace(/vectors\.json$/, 'vectors-app.json');
-export const DART_APP_VECTORS_PATH = APP_VECTORS_PATH.replace(/\.json$/, '.dart');
+// A Dart file name can't have a dash.
+export const DART_APP_VECTORS_PATH = APP_VECTORS_PATH.replace(/vectors-app\.json$/, 'vectors_app.dart');
 export const dartAppVectors = (json) => dartVectors(json, { file: 'vectors-app.json', constant: 'sealedAppVectorsJson' });
 
 /** n bytes (at most 32) named by a label: SHA-256 of "ardrive-vector|<label>". */

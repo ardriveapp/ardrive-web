@@ -4,7 +4,6 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ardrive_crypto/ardrive_crypto.dart';
-import 'package:ardrive_crypto/src/streams.dart';
 import 'package:arweave/utils.dart' as utils;
 import 'package:cryptography/cryptography.dart' hide Cipher;
 import 'package:cryptography/dart.dart';

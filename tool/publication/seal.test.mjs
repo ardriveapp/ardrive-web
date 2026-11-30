@@ -241,6 +241,11 @@ test('a sealed scope with no type, or one unknown, is refused', () => {
   const folder = { type: 'folder', folderId };
   assert.equal(scopeError({}, drive), rule);
   assert.equal(scopeError({ type: 'unknown' }, drive), rule);
+  assert.equal(scopeError({}, {}), rule);
+  assert.equal(scopeError({ type: 'unknown' }, { type: 'unknown' }), rule);
+  assert.equal(scopeError({ type: 'site', folderId }, { type: 'site', folderId }), rule);
+  assert.equal(scopeError({ type: 'app', folderId }, { type: 'app', folderId: `c${folderId}` }), rule);
+  assert.equal(scopeError({ type: 'app', folderId }, folder), rule);
   assert.equal(scopeError(folder, drive), rule);
   assert.equal(scopeError(drive, folder), rule);
   assert.equal(scopeError({ type: 'folder', folderId: `c${folderId}` }, folder), rule);
