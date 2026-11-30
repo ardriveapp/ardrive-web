@@ -119,6 +119,31 @@ void main() {
       expect(GalleryPhotoColours.read('missing'), isNull);
     });
 
+    testWidgets('is written when the app is hidden, not left to the timer',
+        (tester) async {
+      final store = GalleryPhotoColours.store as MemoryKeyValueStore;
+      GalleryPhotoColours.write('a', const Color(0xFF102030));
+      expect(store.values.containsKey(GalleryPhotoColours.key), isFalse);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      expect(store.values.containsKey(GalleryPhotoColours.key), isTrue);
+    });
+
+    testWidgets('keeps saving while colours keep arriving', (tester) async {
+      final store = GalleryPhotoColours.store as MemoryKeyValueStore;
+      // A colour every 1.5 s never lets the 2 s debounce rest.
+      var saved = false;
+      for (var i = 0; i < 20 && !saved; i++) {
+        GalleryPhotoColours.write('f$i', const Color(0xFF102030));
+        await tester.pump(const Duration(milliseconds: 1500));
+        saved = store.values.containsKey(GalleryPhotoColours.key);
+        if (saved) {
+          expect(i * 1.5, lessThanOrEqualTo(10));
+        }
+      }
+      expect(saved, isTrue);
+    });
+
     test('is bounded: the oldest go first', () {
       for (var i = 0; i < GalleryPhotoColours.maxEntries + 25; i++) {
         GalleryPhotoColours.write('f$i', const Color(0xFF102030));

@@ -5,7 +5,10 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:ardrive/utils/key_value_store.dart';
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/widgets.dart'
+    show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 import 'package:flutter/painting.dart';
 
 /// The average colour of [image], from a grid of at most [grid] x [grid]
@@ -146,16 +149,42 @@ class GalleryPhotoColours {
     return _colours.length;
   }
 
+  /// However long colours keep arriving, the memory is written at least this
+  /// often.
+  static const maxSaveWait = Duration(seconds: 10);
+
+  static DateTime? _pendingSince;
+  static bool _observing = false;
+  static final _flusher = _LifecycleFlusher();
+
   static void _scheduleSave() {
     if (store == null) return;
+    _observe();
+    final now = clock.now();
+    final since = _pendingSince ??= now;
+    final left = maxSaveWait - now.difference(since);
+    final wait = left < saveDelay ? left : saveDelay;
     _saveTimer?.cancel();
-    _saveTimer = Timer(saveDelay, flush);
+    _saveTimer = Timer(wait.isNegative ? Duration.zero : wait, flush);
+  }
+
+  /// Writes the memory when the app is hidden or paused, so what a scroll
+  /// learned is not lost with the tab.
+  static void _observe() {
+    if (_observing) return;
+    try {
+      WidgetsBinding.instance.addObserver(_flusher);
+      _observing = true;
+    } catch (_) {
+      // No binding (a plain unit test): the timer alone saves.
+    }
   }
 
   /// Writes the memory now.
   static void flush() {
     _saveTimer?.cancel();
     _saveTimer = null;
+    _pendingSince = null;
     final s = store;
     if (s == null) return;
     unawaited(() async {
@@ -173,6 +202,7 @@ class GalleryPhotoColours {
   static void forgetMemory() {
     _saveTimer?.cancel();
     _saveTimer = null;
+    _pendingSince = null;
     _colours.clear();
     _loaded = false;
   }
@@ -182,9 +212,22 @@ class GalleryPhotoColours {
   static void reset() {
     _saveTimer?.cancel();
     _saveTimer = null;
+    _pendingSince = null;
     _colours.clear();
     _loaded = false;
     final s = store;
     if (s != null) unawaited(s.remove(key));
+  }
+}
+
+class _LifecycleFlusher with WidgetsBindingObserver {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if ((state == AppLifecycleState.hidden ||
+            state == AppLifecycleState.paused ||
+            state == AppLifecycleState.detached) &&
+        GalleryPhotoColours._pendingSince != null) {
+      GalleryPhotoColours.flush();
+    }
   }
 }
