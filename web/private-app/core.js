@@ -34,6 +34,8 @@
   const ARGON2_BOUNDS = Object.freeze({ m: [8192, 131072], t: [1, 6], p: [1, 4], saltBytes: [16, 64] });
   const KNOWN_DATA_CIPHERS = Object.freeze(['AES256-GCM', 'AES256-CTR']);
   const KNOWN_ENCODINGS = Object.freeze(['gzip']);
+  /** A file stored gzipped is at most this many bytes decoded; a reader refuses a larger `size` with `encoding: gzip`. */
+  const MAX_GZIP_BYTES = 8 * 1024 * 1024;
 
   const SLOT_AAD = 'ArDrive publication slot v1|';
   const SEALED_AAD = 'ArDrive publication sealed v1|';
@@ -457,21 +459,28 @@
   const isReservedPath = (rel) => rel === 'sw.js' || rel === 'publication.json' || rel.startsWith('_pa/');
 
   /**
-   * The path a request asks of the app: the URL's pathname below the worker's
-   * scope, percent-decoded, in NFC, no leading slash ('' is the root). Null
-   * when it cannot name a file: undecodable, outside the scope, a dot segment.
+   * The key a request asks of the app, from its URL's path: cut at any `?` or
+   * `#`, the worker's scope removed, percent-decoded exactly once as UTF-8
+   * (invalid is refused), NFC, no leading slash. '' is the root; a trailing
+   * '/' is kept, and resolveRequest maps it to the directory's index.html or
+   * the block's index. Null when it cannot name a file: undecodable, outside
+   * the scope, or not an isAppPath once any trailing '/' is taken off (a dot
+   * or empty segment, a backslash, a control character, a decoded ? or #).
    */
   function requestPath(pathname, scopePath) {
     const scope = scopePath || '/';
-    if (typeof pathname !== 'string' || !pathname.startsWith(scope)) return null;
+    if (typeof pathname !== 'string') return null;
+    const cut = pathname.search(/[?#]/);
+    const raw = cut < 0 ? pathname : pathname.slice(0, cut);
+    if (!raw.startsWith(scope)) return null;
     let rel;
     try {
-      rel = decodeURIComponent(pathname.slice(scope.length));
+      rel = decodeURIComponent(raw.slice(scope.length));
     } catch (e) {
       return null;
     }
     rel = rel.normalize('NFC');
-    if (rel.split('/').some((s) => s === '.' || s === '..')) return null;
+    if (rel !== '' && !isAppPath(rel.endsWith('/') ? rel.slice(0, -1) : rel)) return null;
     return rel;
   }
 
@@ -579,11 +588,79 @@
     }
   }
 
-  async function gunzipBounded(bytes, limit) {
+  const EXECUTABLE = /^(text\/(html|css|javascript|ecmascript|xml)|application\/(xhtml\+xml|javascript|ecmascript|wasm|xml)|image\/svg\+xml)\s*(;|$)/i;
+
+  /**
+   * Whether a media type is rendered or run by the browser: pages, scripts,
+   * styles, WebAssembly, SVG. Such a file is only served after its GCM tag
+   * has been checked, so a CTR entry (no tag) is refused for them.
+   */
+  const isExecutableType = (type) => typeof type === 'string' && EXECUTABLE.test(type.trim());
+
+  /**
+   * Refusals that depend on the entry alone, made before a byte is fetched
+   * (code 'refused'): `gzip` with a `size` over 8 MiB; AES256-CTR with `gzip`
+   * (no tag, so nothing says the bytes were not altered before they are
+   * unpacked); AES256-CTR for a page, script, style, WebAssembly or SVG.
+   */
+  function refuseEntry(entry) {
+    if (entry.encoding === 'gzip' && entry.size > MAX_GZIP_BYTES) throw new CoreError('refused', 'a compressed file is at most 8 MiB');
+    if (entry.cipher === 'AES256-CTR') {
+      if (entry.encoding === 'gzip') throw new CoreError('refused', 'a compressed file must be AES256-GCM');
+      if (isExecutableType(entry.type)) throw new CoreError('refused', 'a page, script or style must be AES256-GCM');
+    }
+  }
+
+  const CRC_TABLE = (() => {
+    const t = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      t[n] = c >>> 0;
+    }
+    return t;
+  })();
+  function crc32(bytes) {
+    let c = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 255] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  }
+
+  /** Where the deflate data of a gzip member starts, or -1 for a header that is not RFC 1952's. */
+  function gzipHeaderEnd(b) {
+    if (b.length < 18 || b[0] !== 0x1f || b[1] !== 0x8b || b[2] !== 8) return -1;
+    const flags = b[3];
+    if (flags & 0xe0) return -1; // reserved bits
+    let at = 10;
+    if (flags & 4) { // FEXTRA
+      if (at + 2 > b.length) return -1;
+      at += 2 + (b[at] | (b[at + 1] << 8));
+    }
+    for (const bit of [8, 16]) { // FNAME, FCOMMENT: zero-terminated
+      if (flags & bit) {
+        while (at < b.length && b[at] !== 0) at++;
+        at++;
+      }
+    }
+    if (flags & 2) at += 2; // FHCRC
+    return at <= b.length - 8 ? at : -1;
+  }
+
+  /**
+   * Exactly one gzip member and nothing after it, unpacked to at most
+   * [limit] bytes, with its CRC-32 and ISIZE checked. The header is read
+   * here; the deflate data between it and the 8-byte trailer is unpacked by
+   * the browser's raw deflate, which refuses a stream that ends early or has
+   * bytes after its end, so a second member or trailing junk is an error.
+   */
+  async function gunzipStrict(bytes, limit) {
     if (typeof DecompressionStream === 'undefined') throw new CoreError('unsupported', 'this browser cannot unpack compressed files');
-    const ds = new DecompressionStream('gzip');
+    const start = gzipHeaderEnd(bytes);
+    if (start < 0) throw new CoreError('encoding', 'the file is not one gzip member');
+    const body = bytes.subarray(start, bytes.length - 8);
+    const ds = new DecompressionStream('deflate-raw');
     const writer = ds.writable.getWriter();
-    writer.write(bytes).then(() => writer.close()).catch(() => {});
+    writer.write(body).then(() => writer.close()).catch(() => {});
     const reader = ds.readable.getReader();
     const chunks = [];
     let total = 0;
@@ -603,6 +680,9 @@
     const out = new Uint8Array(total);
     let at = 0;
     for (const c of chunks) { out.set(c, at); at += c.length; }
+    const trailer = new DataView(bytes.buffer, bytes.byteOffset + bytes.length - 8, 8);
+    if (trailer.getUint32(0, true) !== crc32(out)) throw new CoreError('encoding', 'the file does not match its CRC-32');
+    if (trailer.getUint32(4, true) !== (total >>> 0)) throw new CoreError('encoding', 'the file does not match its ISIZE');
     return out;
   }
 
@@ -617,11 +697,12 @@
    * response is built on.
    */
   async function unpackEntry(entry, decrypted) {
+    refuseEntry(entry);
     if (entry.encoding === 'gzip') {
       if (decrypted.length < 2 || decrypted[0] !== 0x1f || decrypted[1] !== 0x8b) {
         throw new CoreError('encoding', 'the file says gzip and is not');
       }
-      const out = await gunzipBounded(decrypted, entry.size);
+      const out = await gunzipStrict(decrypted, entry.size);
       if (out.length !== entry.size) throw new CoreError('encoding', 'the file unpacks to the wrong length');
       return out;
     }
@@ -650,13 +731,13 @@
 
   return {
     PRIVATE_PUBLICATION_VERSION, SEALED_VERSION, CIPHER, KEY_BYTES, IV_BYTES, TAG_BYTES,
-    MAX_PUBLICATION_JSON_BYTES, MAX_SEALED_BYTES, MAX_APP_PATHS, MAX_APP_PATH_BYTES,
+    MAX_PUBLICATION_JSON_BYTES, MAX_SEALED_BYTES, MAX_APP_PATHS, MAX_APP_PATH_BYTES, MAX_GZIP_BYTES,
     ARGON2_BOUNDS, KNOWN_DATA_CIPHERS, KNOWN_ENCODINGS,
     CoreError, b64uEncode, b64uDecode, canonicalJson,
     passwordBytes, checkArgon2Params, argon2idWith, passwordKek, ownerKek, unwrapKey,
     parsePublicationText, readPublication, sealedAad, isAppPath, readSealedBlock,
     looksLikeKey, linkKeyFromHash, openSealed, openPublication,
     isReservedPath, requestPath, resolveRequest, parseRange,
-    counterBlock, decryptAt, decryptWhole, unpackEntry, servePlan,
+    counterBlock, decryptAt, decryptWhole, refuseEntry, isExecutableType, crc32, unpackEntry, servePlan,
   };
 });

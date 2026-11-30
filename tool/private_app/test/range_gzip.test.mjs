@@ -96,8 +96,8 @@ test('gzip rule: an unknown encoding is ignored, with or without the magic', asy
 });
 
 test('gzip rule: the decoded length must be size', async () => {
-  await rejectsWith(core.unpackEntry(entry({ size: text.length + 1 }), gz), 'encoding', 'size too big');
-  await rejectsWith(core.unpackEntry(entry({ size: text.length - 1 }), gz), 'encoding', 'size too small');
+  await assert.rejects(core.unpackEntry(entry({ size: text.length + 1 }), gz), /wrong length/, 'size too big');
+  await assert.rejects(core.unpackEntry(entry({ size: text.length - 1 }), gz), /more than its size/, 'size too small');
   await rejectsWith(core.unpackEntry(entry({ size: 0 }), gz), 'encoding', 'size zero');
 });
 
@@ -105,7 +105,8 @@ test('gzip rule: decoding stops at size + 1 bytes', async () => {
   const bomb = new Uint8Array(zlib.gzipSync(Buffer.alloc(256 * 1024 * 1024), { level: 9 }));
   assert.ok(bomb.length < 1024 * 1024);
   const t0 = Date.now();
-  await rejectsWith(core.unpackEntry({ size: 10, encoding: 'gzip' }, bomb), 'encoding');
+  // Stopped at the bound, not unpacked whole and then found too long.
+  await assert.rejects(core.unpackEntry({ size: 10, encoding: 'gzip' }, bomb), /more than its size/);
   assert.ok(Date.now() - t0 < 5000, 'stopped early');
 });
 
