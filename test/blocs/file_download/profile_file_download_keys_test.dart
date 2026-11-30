@@ -70,13 +70,15 @@ void main() {
           fileKey: any(named: 'fileKey'),
           cipher: any(named: 'cipher'),
           cipherIvString: any(named: 'cipherIvString'),
+          dataContentEncoding: any(named: 'dataContentEncoding'),
           verifyDownload: any(named: 'verifyDownload'),
           verifyIntegrity: any(named: 'verifyIntegrity'),
         )).thenAnswer((_) async => const Stream.empty());
   });
 
-  ProfileFileDownloadCubit cubit() => ProfileFileDownloadCubit(
-        file: file,
+  ProfileFileDownloadCubit cubit({ARFSFileEntity? forFile}) =>
+      ProfileFileDownloadCubit(
+        file: forFile ?? file,
         arweave: arweave,
         downloader: MockArDriveDownloader(),
         arDriveDownloader: downloader,
@@ -86,7 +88,7 @@ void main() {
       );
 
   /// What the download was started with.
-  ({SecretKey? key, String? cipher, String? iv}) started() {
+  ({SecretKey? key, String? cipher, String? iv, String? encoding}) started() {
     final call = verify(() => downloader.downloadFile(
           txId: 'data',
           fileSize: any(named: 'fileSize'),
@@ -98,6 +100,7 @@ void main() {
           fileKey: captureAny(named: 'fileKey'),
           cipher: captureAny(named: 'cipher'),
           cipherIvString: captureAny(named: 'cipherIvString'),
+          dataContentEncoding: captureAny(named: 'dataContentEncoding'),
           verifyDownload: any(named: 'verifyDownload'),
           verifyIntegrity: any(named: 'verifyIntegrity'),
         ))
@@ -106,7 +109,8 @@ void main() {
     return (
       key: c[0] as SecretKey?,
       cipher: c[1] as String?,
-      iv: c[2] as String?
+      iv: c[2] as String?,
+      encoding: c[3] as String?,
     );
   }
 
@@ -122,6 +126,33 @@ void main() {
     expect(s.cipher, 'AES256-GCM');
     expect(s.iv, 'the-iv');
     verifyNever(() => driveDao.getDriveKeyFromMemory(any()));
+  });
+
+  test(
+      'a file stored gzipped is downloaded with its encoding, so the '
+      'downloader decodes it', () async {
+    when(() => driveDao.getDriveKey('drive', cipherKey))
+        .thenAnswer((_) async => driveKey);
+
+    await cubit(
+      forFile: createMockFile(
+        driveId: 'drive',
+        id: 'file',
+        txId: 'data',
+        dataContentEncoding: 'gzip',
+      ),
+    ).download(cipherKey);
+
+    expect(started().encoding, 'gzip');
+  });
+
+  test('a plain file is downloaded with no encoding', () async {
+    when(() => driveDao.getDriveKey('drive', cipherKey))
+        .thenAnswer((_) async => driveKey);
+
+    await cubit().download(cipherKey);
+
+    expect(started().encoding, isNull);
   });
 
   test('a visitor downloads with the drive key held in memory', () async {

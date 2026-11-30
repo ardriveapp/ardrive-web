@@ -223,6 +223,7 @@ class SharedFileDownloadCubit extends FileDownloadCubit {
           revision.contentType ?? lookupMimeTypeWithDefaultType(revision.name),
       cipher: cipherTag,
       cipherIvString: cipherIvTag,
+      dataContentEncoding: revision.dataContentEncoding,
       fileKey: fileKey,
       isManifest: revision.contentType == ContentType.manifest,
       verifyDownload: verifyDownload,

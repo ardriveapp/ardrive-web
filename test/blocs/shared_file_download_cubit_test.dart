@@ -20,7 +20,7 @@ import '../test_utils/mocks.dart';
 
 /// A revision with a data transaction, which [MockARFSFile] cannot express.
 class _Revision extends ARFSFileEntity {
-  _Revision()
+  _Revision({super.dataContentEncoding})
       : super(
           appName: 'ArDrive-App',
           appVersion: '2.86.0',
@@ -101,6 +101,9 @@ class _RecordingDownloader implements ArDriveDownloader {
   /// GraphQL again is visible from the test that cares.
   bool? lastVerifyIntegrity;
 
+  /// The stored encoding the cubit passed on from the file's metadata.
+  String? lastDataContentEncoding;
+
   @override
   Future<Stream<double>> downloadFile({
     required String txId,
@@ -113,11 +116,13 @@ class _RecordingDownloader implements ArDriveDownloader {
     SecretKey? fileKey,
     String? cipher,
     String? cipherIvString,
+    String? dataContentEncoding,
     bool verifyDownload = false,
     bool verifyIntegrity = false,
   }) async {
     downloadFileCalls++;
     lastVerifyIntegrity = verifyIntegrity;
+    lastDataContentEncoding = dataContentEncoding;
 
     return _logged();
   }
@@ -139,6 +144,7 @@ class _RecordingDownloader implements ArDriveDownloader {
     SecretKey? fileKey,
     String? cipher,
     String? cipherIvString,
+    String? dataContentEncoding,
     bool verifyDownload = false,
   }) =>
       throw UnimplementedError();
@@ -187,9 +193,10 @@ void main() {
     String? cipher,
     String? cipherIv,
     DownloadPolicy policy = const _UnavailablePolicy(),
+    String? dataContentEncoding,
   }) {
     return SharedFileDownloadCubit(
-      revision: _Revision(),
+      revision: _Revision(dataContentEncoding: dataContentEncoding),
       arweave: arweave ?? MockArweaveService(),
       crypto: MockArDriveCrypto(),
       arDriveDownloader: downloader,
@@ -222,6 +229,24 @@ void main() {
     await cubit.stream.firstWhere((s) => s is! FileDownloadStarting);
 
     verifyNever(() => arweave.getTransactionDetails(any()));
+  });
+
+  test(
+      'the file\'s stored encoding goes to the downloader, so a private file '
+      'stored gzipped is decoded', () async {
+    final downloader = _RecordingDownloader();
+
+    final cubit = cubitFor(
+      downloader,
+      fileKey: SecretKey(List.filled(32, 1)),
+      cipher: 'AES256-GCM',
+      cipherIv: 'an-iv',
+      dataContentEncoding: 'gzip',
+    );
+
+    await cubit.stream.firstWhere((s) => s is! FileDownloadStarting);
+
+    expect(downloader.lastDataContentEncoding, 'gzip');
   });
 
   /// Collects everything the cubit says, from before it says anything.

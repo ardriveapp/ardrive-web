@@ -207,6 +207,7 @@ class ProfileFileDownloadCubit extends FileDownloadCubit {
           _file.contentType ?? lookupMimeTypeWithDefaultType(_file.name),
       cipher: cipher,
       cipherIvString: cipherIvTag,
+      dataContentEncoding: _file.dataContentEncoding,
       fileKey: fileKey,
       verifyDownload: verifyDownload,
     );
