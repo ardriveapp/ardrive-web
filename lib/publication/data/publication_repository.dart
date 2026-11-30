@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart' show GZipDecoder;
+import 'package:ardrive/publication/domain/private_app.dart'
+    show DataCipherTags;
 import 'package:ardrive/publication/domain/publication_config.dart';
 import 'package:ardrive/services/arweave/graphql/graphql_api.graphql.dart';
 import 'package:ardrive/utils/graphql_retry.dart';
@@ -10,6 +12,10 @@ import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive_utils/ardrive_utils.dart' show EntityTag, EntityTypeTag;
 import 'package:equatable/equatable.dart';
 import 'package:http/http.dart' as http;
+
+/// IDs in one `transactions(ids:)` query of a data cipher lookup. Gateways
+/// take more (turbo-gateway 250), but 100 is what the app already asks for.
+const dataCipherChunkSize = 100;
 
 /// One version of a publication: a Publication entity (docs/ArweaveFS.md,
 /// "Publication"), which is the manifest a link opens.
@@ -337,6 +343,65 @@ class PublicationRepository {
       version: version,
       publicationVersion: publicationVersion,
     );
+  }
+
+  /// The `Cipher` and `Cipher-IV` tags of each of [txIds] (data
+  /// transactions), for a private app's sealed list, which the loader cannot
+  /// look up. By transaction ID; an ID the gateway has no node for is absent,
+  /// which is a transaction not indexed yet (a Turbo upload of the last hour
+  /// can be one), not a failure. A node that is there without the tags is
+  /// present with null fields.
+  ///
+  /// [chunkSize] IDs go in each `transactions(ids:)` query. A query that
+  /// fails fails the call, since "not indexed yet" must not be claimed of
+  /// IDs that were never asked about. Throws [PublicationReadException].
+  Future<Map<String, DataCipherTags>> readDataCiphers(
+    Iterable<String> txIds, {
+    int chunkSize = dataCipherChunkSize,
+  }) async {
+    assert(chunkSize > 0);
+    final wanted = txIds.toSet().toList();
+    final found = <String, DataCipherTags>{};
+    for (var i = 0; i < wanted.length; i += chunkSize) {
+      final chunk = wanted.sublist(
+          i, i + chunkSize > wanted.length ? wanted.length : i + chunkSize);
+      final TransactionTagsByIds$Query$TransactionConnection transactions;
+      try {
+        final response = await _graphQLRetry.execute(
+          TransactionTagsByIdsQuery(
+            variables: TransactionTagsByIdsArguments(
+              ids: chunk,
+              first: chunk.length,
+            ),
+          ),
+        );
+        final data = response.data;
+        if (data == null) {
+          throw const PublicationReadException('GraphQL returned no data');
+        }
+        transactions = data.transactions;
+      } on PublicationReadException {
+        rethrow;
+      } catch (e) {
+        throw PublicationReadException('GraphQL failed: $e');
+      }
+      final asked = chunk.toSet();
+      for (final edge in transactions.edges) {
+        // The query asked for these; the indexer is not trusted to have
+        // obeyed, and the first node for an ID is the one used.
+        final id = edge.node.id;
+        if (!asked.contains(id) || found.containsKey(id)) continue;
+        final tags = <String, String>{};
+        for (final tag in edge.node.tags) {
+          tags.putIfAbsent(tag.name, () => tag.value);
+        }
+        found[id] = DataCipherTags(
+          cipher: tags[EntityTag.cipher],
+          iv: tags[EntityTag.cipherIv],
+        );
+      }
+    }
+    return found;
   }
 
   /// Bytes of a file in [driveId] or anywhere else, by its data transaction:

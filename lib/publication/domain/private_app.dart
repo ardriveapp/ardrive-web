@@ -1,0 +1,495 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:ardrive/core/arfs/repository/file_repository.dart';
+import 'package:ardrive/core/crypto/file_keys.dart';
+import 'package:ardrive/entities/file_entity.dart';
+import 'package:ardrive/models/models.dart';
+import 'package:ardrive/publication/domain/private_page.dart';
+import 'package:ardrive/publication/domain/sealed/seal_codec.dart';
+import 'package:ardrive/publication/domain/sealed/sealing.dart';
+import 'package:ardrive/utils/mime_lookup.dart';
+
+/// A private app: a private folder served as a website, from its own
+/// encrypted files (docs/PUBLICATIONS.md, "Private apps"; the sealed block is
+/// in docs/ArweaveFS.md). This builds what the publisher seals, and says what
+/// stands in its way. Nothing here uploads, and nothing in the report is
+/// secret from its owner: it names the owner's own files.
+
+/// The file served at `/`, unless the owner names another.
+const defaultAppIndex = 'index.html';
+
+/// Written into the block's entries when a file has no type and its name
+/// gives none.
+const unknownAppType = 'application/octet-stream';
+
+/// How many files' keys are derived before the plan yields to the UI.
+const appKeyBatch = 200;
+
+/// The `Cipher` and `Cipher-IV` tags of a data transaction, as the gateway
+/// has them. Either is null when the transaction is indexed without it.
+class DataCipherTags {
+  const DataCipherTags({this.cipher, this.iv});
+
+  final String? cipher;
+  final String? iv;
+}
+
+/// The tags of [txIds]: an ID the gateway has no node for is absent, which
+/// is "not indexed yet". Throws when the gateway can't answer.
+/// `PublicationRepository.readDataCiphers` is one.
+typedef DataCipherLookup = Future<Map<String, DataCipherTags>> Function(
+    List<String> txIds);
+
+/// Why a private app can't be published yet.
+enum AppBlockerKind {
+  /// No file at the index path (`index.html` unless another is named).
+  noIndex,
+
+  /// The fallback named is not a file of the app.
+  fallbackMissing,
+
+  /// More than [maxAppPaths] files. [AppBlocker.count] says how many.
+  tooManyFiles,
+
+  /// Two files are one path once their names are in NFC.
+  pathCollision,
+
+  /// A name makes a path the loader can't serve: a `?`, `#`, `\` or control
+  /// character, a `.` or `..` or empty name, a `/` in a name, or a path over
+  /// [maxAppPathBytes]. The owner renames it.
+  unservablePath,
+
+  /// A data transaction the gateway has not indexed yet, so its cipher and IV
+  /// can't be read. Try again soon.
+  notIndexedYet,
+
+  /// The transaction is indexed, but its `Cipher` is neither AES256-GCM nor
+  /// AES256-CTR, or its `Cipher-IV` is not 12 bytes.
+  unsupportedCipher,
+
+  /// This device has no key for the file.
+  noKey,
+}
+
+class AppBlocker {
+  const AppBlocker(this.kind, {this.paths = const [], this.count});
+
+  final AppBlockerKind kind;
+
+  /// The files concerned, by path. A collision lists each path that more
+  /// than one file has once in NFC.
+  final List<String> paths;
+  final int? count;
+}
+
+/// Files the app leaves out, by path from the app folder, each list sorted.
+class AppLeftOut {
+  const AppLeftOut({
+    this.hidden = const [],
+    this.pending = const [],
+    this.failed = const [],
+  });
+
+  /// Hidden files, and every file under a hidden folder.
+  final List<String> hidden;
+
+  /// Files whose latest revision, metadata or data, is still pending.
+  final List<String> pending;
+
+  /// Files whose latest revision failed.
+  final List<String> failed;
+
+  bool get isEmpty => hidden.isEmpty && pending.isEmpty && failed.isEmpty;
+}
+
+/// What the owner is told before publishing: what blocks it, what is left
+/// out, and what will be shadowed.
+class PrivateAppReport {
+  const PrivateAppReport({
+    this.blockers = const [],
+    this.leftOut = const AppLeftOut(),
+    this.shadowed = const [],
+    this.fileCount = 0,
+  });
+
+  final List<AppBlocker> blockers;
+  final AppLeftOut leftOut;
+
+  /// Paths of files that are not served, because the loader's own files are
+  /// at them: `sw.js` and `publication.json` at the root, and anything under
+  /// `_pa/`. They stay in the sealed block, as the spec allows.
+  final List<String> shadowed;
+
+  /// The files the app lists.
+  final int fileCount;
+
+  bool get canPublish => blockers.isEmpty;
+
+  /// A writer warns above this many files, which the format allows.
+  bool get isLarge => fileCount > warnAppPaths;
+
+  AppBlocker? blocker(AppBlockerKind kind) =>
+      blockers.where((b) => b.kind == kind).firstOrNull;
+}
+
+/// Whether the loader's own file answers at [path].
+bool isReservedAppPath(String path) =>
+    path == 'sw.js' || path == 'publication.json' || path.startsWith('_pa/');
+
+/// A file of the app that the plan will list.
+class AppFile {
+  const AppFile(this.path, this.file);
+
+  /// Names from the app folder down, joined with `/`, in NFC.
+  final String path;
+  final FileEntry file;
+}
+
+/// The folder's files as the app lists them, and what was left out.
+class AppWalk {
+  const AppWalk({
+    required this.files,
+    required this.leftOut,
+    required this.blockers,
+  });
+
+  final List<AppFile> files;
+  final AppLeftOut leftOut;
+
+  /// Collisions and unservable paths.
+  final List<AppBlocker> blockers;
+}
+
+/// Walks [root], the app folder, for the files it serves.
+///
+/// Hidden files, hidden folders and everything under them are left out, and
+/// so are files whose latest revision is pending or failed. [statuses] is the
+/// [TransactionStatus] of each file's latest revision by file ID; a file
+/// with none counts as pending, so a gap never lets an unconfirmed file in.
+/// Names are put in NFC, and two files at one path are a collision.
+AppWalk walkAppFolder(FolderNode root, Map<String, String> statuses) {
+  final hidden = <String>[];
+  final pending = <String>[];
+  final failed = <String>[];
+  final unservable = <String>[];
+  final included = <AppFile>[];
+
+  String nameOf(String name) => nfcOf(name);
+  bool servable(String name) =>
+      name.isNotEmpty && name != '.' && name != '..' && !name.contains('/');
+
+  void visit(FolderNode node, List<String> above, {required bool underHidden}) {
+    for (final file in node.files.values) {
+      final names = [...above, nameOf(file.name)];
+      final path = names.join('/');
+      if (underHidden || file.isHidden) {
+        hidden.add(path);
+        continue;
+      }
+      final status = statuses[file.id] ?? TransactionStatus.pending;
+      if (status == TransactionStatus.failed) {
+        failed.add(path);
+        continue;
+      }
+      if (status != TransactionStatus.confirmed) {
+        pending.add(path);
+        continue;
+      }
+      if (!names.every(servable) || !isAppPath(path)) {
+        unservable.add(path);
+        continue;
+      }
+      included.add(AppFile(path, file));
+    }
+    for (final folder in node.subfolders) {
+      visit(
+        folder,
+        [...above, nameOf(folder.folder.name)],
+        underHidden: underHidden || folder.folder.isHidden,
+      );
+    }
+  }
+
+  visit(root, const [], underHidden: false);
+
+  final byPath = <String, List<AppFile>>{};
+  for (final f in included) {
+    byPath.putIfAbsent(f.path, () => []).add(f);
+  }
+  final collisions = [
+    for (final group in byPath.values)
+      if (group.length > 1) group,
+  ];
+  // None of a collision's files is listed until the owner renames one.
+  final collided = {for (final g in collisions) g.first.path};
+  return AppWalk(
+    files: [
+      for (final f in included)
+        if (!collided.contains(f.path)) f,
+    ]..sort((a, b) => a.path.compareTo(b.path)),
+    leftOut: AppLeftOut(
+      hidden: hidden..sort(),
+      pending: pending..sort(),
+      failed: failed..sort(),
+    ),
+    blockers: [
+      if (collisions.isNotEmpty)
+        AppBlocker(
+          AppBlockerKind.pathCollision,
+          paths: [for (final g in collisions) g.first.path]..sort(),
+          count: collisions.length,
+        ),
+      if (unservable.isNotEmpty)
+        AppBlocker(AppBlockerKind.unservablePath, paths: unservable..sort()),
+    ],
+  );
+}
+
+/// The [TransactionStatus] of each file's latest revision under [root], by
+/// file ID: the worst of its metadata and data transactions. Hidden folders
+/// are not read, since nothing under them is listed.
+Future<Map<String, String>> appFileStatuses(
+  FolderNode root,
+  FileRepository files,
+) async {
+  final statuses = <String, String>{};
+  Future<void> visit(FolderNode node) async {
+    final rows = await files.getFilesWithLicenseAndLatestRevisionTransactions(
+        node.folder.driveId, node.folder.id);
+    for (final row in rows) {
+      statuses[row.id] = fileStatusFromTransactions(row.metadataTx, row.dataTx);
+    }
+    for (final folder in node.subfolders) {
+      if (!folder.folder.isHidden) await visit(folder);
+    }
+  }
+
+  await visit(root);
+  return statuses;
+}
+
+/// The result of [PrivateAppPlan.prepare]: the plan when nothing blocks the
+/// publish, and the report always.
+class PrivateAppPlanResult {
+  const PrivateAppPlanResult(this.report, [this.plan]);
+
+  final PrivateAppReport report;
+  final PrivateAppPlan? plan;
+}
+
+/// What a private app publishes: the sealed list of its paths, and the keys
+/// that open it. Made once per publish dialog; secrets stay in memory.
+class PrivateAppPlan {
+  PrivateAppPlan._({
+    required this.folderId,
+    required this.publicationKey,
+    required this.slots,
+    required this.paths,
+    required this.index,
+    required this.fallback,
+    required this.report,
+  });
+
+  /// The app's folder: the page's `scope.folderId`.
+  final String folderId;
+
+  /// The same for every version of the app.
+  final Uint8List publicationKey;
+
+  /// As written into publication.json: an owner slot, and a password slot
+  /// when the app has one.
+  final List<Map<String, Object?>> slots;
+
+  /// Path to entry, every file the app lists.
+  final Map<String, SealedAppEntry> paths;
+  final String index;
+  final String? fallback;
+  final PrivateAppReport report;
+
+  bool get hasPassword => slots.any((s) => s['type'] == 'password');
+
+  /// The app link's key: `#/?k=<this>`.
+  String get linkKey => b64u(publicationKey);
+
+  /// The sealed block (docs/ArweaveFS.md, "The sealed block of an app"),
+  /// padded to a multiple of 4096 bytes so its size gives the file count
+  /// away only roughly.
+  Map<String, Object?> sealedBlock() => padSealedBlock({
+        'v': sealedVersion,
+        'scope': {'type': 'app', 'folderId': folderId},
+        'index': index,
+        if (fallback != null) 'fallback': fallback,
+        'paths': {
+          for (final MapEntry(:key, :value) in paths.entries)
+            key: value.toJson(),
+        },
+      });
+
+  /// Walks [tree], the app folder, reads each file's cipher and key, and
+  /// makes the plan, or says what blocks it.
+  ///
+  /// Nothing is looked up while the folder itself blocks the publish (too
+  /// many files, no index, a collision): those the owner fixes first, and the
+  /// next try asks the gateway. [lookup] gets the data transactions in one
+  /// call, and a gateway that can't answer throws, since "not indexed yet"
+  /// must not be said of what was never asked.
+  ///
+  /// [index] and [fallback] are paths from the app folder, as the report
+  /// shows them; [index] is `index.html` by default and [fallback] absent.
+  /// With no blocker, [publicationKey] (an update's, or a fresh one) and the
+  /// slots are made: [previousSlots] are carried forward, and [password] is
+  /// added when they have none.
+  static Future<PrivateAppPlanResult> prepare({
+    required FolderNode tree,
+    required Map<String, String> statuses,
+    required DataCipherLookup lookup,
+    required FileKeyRing keys,
+    required String publicationId,
+    required List<int> driveKey,
+    String index = defaultAppIndex,
+    String? fallback,
+    Uint8List? publicationKey,
+    List<Map<String, Object?>>? previousSlots,
+    String? password,
+    Sealing? sealing,
+    Argon2Settings argon2 = argon2Defaults,
+  }) async {
+    final walk = walkAppFolder(tree, statuses);
+    final indexPath = nfcOf(index);
+    final fallbackPath = fallback == null ? null : nfcOf(fallback);
+    final byPath = {for (final f in walk.files) f.path: f};
+    final shadowed = [
+      for (final f in walk.files)
+        if (isReservedAppPath(f.path)) f.path,
+    ];
+
+    PrivateAppPlanResult blocked(List<AppBlocker> blockers) =>
+        PrivateAppPlanResult(PrivateAppReport(
+          blockers: blockers,
+          leftOut: walk.leftOut,
+          shadowed: shadowed,
+          fileCount: walk.files.length,
+        ));
+
+    final structural = [
+      ...walk.blockers,
+      if (walk.files.length > maxAppPaths)
+        AppBlocker(AppBlockerKind.tooManyFiles, count: walk.files.length),
+      if (!byPath.containsKey(indexPath))
+        AppBlocker(AppBlockerKind.noIndex, paths: [indexPath]),
+      if (fallbackPath != null && !byPath.containsKey(fallbackPath))
+        AppBlocker(AppBlockerKind.fallbackMissing, paths: [fallbackPath]),
+    ];
+    if (structural.isNotEmpty) return blocked(structural);
+
+    final found = await lookup([for (final f in walk.files) f.file.dataTxId]);
+    final notIndexed = <String>[];
+    final unsupported = <String>[];
+    final noKey = <String>[];
+    final entries = <String, SealedAppEntry>{};
+    var sinceYield = 0;
+    for (final f in walk.files) {
+      final file = f.file;
+      final tags = found[file.dataTxId];
+      if (tags == null) {
+        notIndexed.add(f.path);
+        continue;
+      }
+      final iv = _ivOf(tags);
+      if (iv == null || !knownDataCiphers.contains(tags.cipher)) {
+        unsupported.add(f.path);
+        continue;
+      }
+      final key = await keys.keyFor(file.id);
+      if (key == null) {
+        noKey.add(f.path);
+        continue;
+      }
+      entries[f.path] = SealedAppEntry(
+        dataTxId: file.dataTxId,
+        size: file.size,
+        type: _typeOf(file),
+        cipher: tags.cipher!,
+        iv: iv,
+        key: Uint8List.fromList(await key.extractBytes()),
+        encoding: _encodingOf(file),
+        fileId: file.id,
+      );
+      if (++sinceYield >= appKeyBatch) {
+        sinceYield = 0;
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+    final blockers = [
+      if (notIndexed.isNotEmpty)
+        AppBlocker(AppBlockerKind.notIndexedYet,
+            paths: notIndexed..sort(), count: notIndexed.length),
+      if (unsupported.isNotEmpty)
+        AppBlocker(AppBlockerKind.unsupportedCipher,
+            paths: unsupported..sort()),
+      if (noKey.isNotEmpty)
+        AppBlocker(AppBlockerKind.noKey, paths: noKey..sort()),
+    ];
+    if (blockers.isNotEmpty) return blocked(blockers);
+
+    final key = publicationKey ?? secureRandomBytes(keyBytes);
+    return PrivateAppPlanResult(
+      PrivateAppReport(
+        leftOut: walk.leftOut,
+        shadowed: shadowed,
+        fileCount: entries.length,
+      ),
+      PrivateAppPlan._(
+        folderId: tree.folder.id,
+        publicationKey: key,
+        slots: await pageSlots(
+          publicationKey: key,
+          publicationId: publicationId,
+          driveKey: driveKey,
+          previous: previousSlots,
+          password: password,
+          sealing: sealing,
+          settings: argon2,
+        ),
+        paths: entries,
+        index: indexPath,
+        fallback: fallbackPath,
+        report: PrivateAppReport(
+          leftOut: walk.leftOut,
+          shadowed: shadowed,
+          fileCount: entries.length,
+        ),
+      ),
+    );
+  }
+}
+
+/// The `Cipher-IV` as 12 bytes, or null when it isn't a canonical one.
+Uint8List? _ivOf(DataCipherTags tags) {
+  try {
+    return fromB64u(tags.iv, bytes: ivBytes, what: 'Cipher-IV');
+  } on SealError {
+    return null;
+  }
+}
+
+String _typeOf(FileEntry file) {
+  final declared = file.dataContentType;
+  if (declared != null && declared.isNotEmpty) return declared;
+  return lookupMimeType(file.name) ?? unknownAppType;
+}
+
+/// `gzip` when the file's metadata says its data is stored gzipped; no other
+/// value is carried.
+String? _encodingOf(FileEntry file) {
+  final raw = file.customJsonMetadata;
+  if (raw == null || raw.isEmpty) return null;
+  try {
+    final json = jsonDecode(raw);
+    final value = json is Map ? json[FileEntity.dataContentEncodingKey] : null;
+    return value is String && knownEncodings.contains(value) ? value : null;
+  } on FormatException {
+    return null;
+  }
+}
