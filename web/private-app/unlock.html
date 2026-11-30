@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- The publisher writes the title and the optional card meta here, so a link preview works. -->
+<title>Private app</title>
+<!-- PR4c: link _pa/unlock.css and fill the string table in loader.js. This page is bare on purpose. -->
+</head>
+<body>
+<!--
+  DOM hooks (loader.js sets data-pa-state on <html>, and `hidden` on the parts):
+    data-pa-state  starting | password | new-password | network | unsupported | opening
+    data-pa-reason (unsupported) why: no-service-worker, no-crypto, register-<Error>, never-active, not-controlled
+-->
+<main id="pa-root">
+  <h1 id="pa-heading"></h1>
+  <p id="pa-detail"></p>
+
+  <form id="pa-form" hidden>
+    <label for="pa-password" id="pa-password-label">Password</label>
+    <input id="pa-password" type="password" autocomplete="current-password" required>
+    <label for="pa-remember"><input id="pa-remember" type="checkbox" checked> <span id="pa-remember-label">Remember on this device</span></label>
+    <p id="pa-message" role="alert"></p>
+    <button id="pa-submit" type="submit">Open</button>
+  </form>
+
+  <div id="pa-network" hidden><button id="pa-retry" type="button">Try again</button></div>
+  <div id="pa-unsupported" hidden><button id="pa-copy" type="button">Copy link</button></div>
+  <footer id="pa-footer"></footer>
+</main>
+<script>
+// Where the loader's files are: the page is served at any path of the manifest
+// (a deep link), and in a path-form link the manifest is under /<txid>/.
+(function () {
+  var m = location.pathname.match(/^\/([A-Za-z0-9_-]{43})\//);
+  window.__paBase = m ? '/' + m[1] + '/' : '/';
+  ['_pa/core.js', '_pa/loader.js'].forEach(function (src) {
+    var s = document.createElement('script');
+    s.src = window.__paBase + src;
+    s.async = false;
+    document.head.appendChild(s);
+  });
+})();
+</script>
+</body>
+</html>

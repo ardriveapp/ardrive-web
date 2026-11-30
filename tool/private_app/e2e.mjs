@@ -1,0 +1,648 @@
+// The browser harness for the private app loader: builds the sealed fixtures,
+// starts the stand-in gateway, and drives the unlock page, the service worker
+// and the app in a real browser through Playwright.
+//
+//   node tool/private_app/e2e.mjs [chromium|firefox] [normal|private]
+//
+// Environment (all optional):
+//   PA_PORT          the gateway's port (default 8200; use 8200-8399)
+//   PA_WORK          where the fixture and results go (default ~/work/private-apps)
+//   PA_PLAYWRIGHT    path to a node_modules containing playwright-core
+//   PA_CHROMIUM / PA_FIREFOX   browser executables (default: the Playwright cache)
+//   PA_CLIP          a .webm for the video rows (rows are skipped without one)
+//
+// "private" is Firefox with private browsing forced on: the loader must say it
+// cannot run there, not show a blank page.
+
+import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildFixture, ramp } from './build_fixture.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repo = path.resolve(here, '../..');
+const home = os.homedir();
+const resolvePlaywright = () => {
+  const candidates = [
+    process.env.PA_PLAYWRIGHT,
+    path.join(repo, 'tool/web_e2e/node_modules'),
+    path.join(home, 'src/ardrive-web/tool/web_e2e/node_modules'),
+  ].filter(Boolean);
+  for (const dir of candidates) {
+    try {
+      return createRequire(path.join(dir, 'x.js'))('playwright-core');
+    } catch (e) { /* next */ }
+  }
+  throw new Error('playwright-core not found; set PA_PLAYWRIGHT to a node_modules that has it');
+};
+const pw = resolvePlaywright();
+
+const name = process.argv[2] || 'chromium';
+const mode = process.argv[3] || 'normal';
+const PORT = Number(process.env.PA_PORT || 8200);
+if (PORT < 8200 || PORT > 8399) throw new Error('use ports 8200-8399');
+const WORK = process.env.PA_WORK || path.join(home, 'work/private-apps');
+const FIXTURE = path.join(WORK, `pa4b-fixture-${name}-${mode}`);
+const APEX = `http://gw.localhost:${PORT}`;
+const site = (label, p = '/') => `http://${label}.gw.localhost:${PORT}${p}`;
+const clipPath = [process.env.PA_CLIP, path.join(home, 'work/private-apps-spike/app/media/clip.webm')].filter(Boolean).find((p) => fs.existsSync(p));
+
+const WRONG = "That didn't open this app.";
+const rows = [];
+const row = (scenario, ok, detail = '') => {
+  rows.push({ scenario, ok, detail });
+  console.log((ok === true ? 'PASS' : ok === false ? 'FAIL' : 'NOTE') + '  ' + scenario + (detail ? '  - ' + detail : ''));
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
+
+// ---- the page's state ----
+const probe = async (page) => {
+  try {
+    return await page.evaluate(() => {
+      if (window.__done) return 'app';
+      const s = document.documentElement.dataset.paState;
+      if (s === 'unsupported') return 'fail:' + document.documentElement.dataset.paReason;
+      if (s === 'password' || s === 'new-password') return 'modal:' + document.getElementById('pa-message').textContent;
+      if (s === 'network') return 'network';
+      return '';
+    });
+  } catch (e) {
+    return '';
+  }
+};
+const settle = async (page, { not, ms = 25000 } = {}) => {
+  const t = Date.now();
+  while (Date.now() - t < ms) {
+    const s = await probe(page);
+    if (s && s !== not) return s;
+    await sleep(100);
+  }
+  return 'timeout';
+};
+const unlock = async (page, password, remember = true) => {
+  await page.fill('#pa-password', password);
+  await page.setChecked('#pa-remember', remember);
+  await page.click('#pa-submit');
+  const t = Date.now();
+  while (Date.now() - t < 30000) {
+    const s = await probe(page);
+    if (s === 'app' || s.startsWith('fail') || s === 'network' || (s.startsWith('modal:') && s.length > 6)) return s;
+    await sleep(100);
+  }
+  return 'timeout';
+};
+const report = (page) => page.evaluate(() => window.__report);
+const good = (r, marker) => r && r.config === marker && r.lazy === 'lazy-chunk-ok' && r.img === 48 && r.css === 'rgb(12, 34, 56) true' && r.controlled === true;
+const guard = async (scenario, fn) => {
+  try {
+    await fn();
+  } catch (e) {
+    row(scenario, false, 'threw: ' + String(e.stack || e.message).split('\n').slice(0, 3).join(' | '));
+  }
+};
+// Node cannot resolve *.localhost; the gateway answers its control routes on plain localhost too.
+const CTL = `http://localhost:${PORT}/_ctl`;
+const ctl = (q) => fetch(`${CTL}/set?` + q);
+const point = (label, variant) => fetch(`${CTL}/point?label=${label}&variant=${variant}`);
+const hitsNow = async () => (await fetch(`${CTL}/hits`)).json();
+const fetchIn = (page, url, init) =>
+  page.evaluate(async ([u, i]) => {
+    const r = await fetch(u, i || {});
+    const b = new Uint8Array(await r.arrayBuffer());
+    return { status: r.status, type: r.headers.get('content-type'), cr: r.headers.get('content-range'), serve: r.headers.get('x-private-app-serve'), ce: r.headers.get('content-encoding'), bytes: Array.from(b) };
+  }, [url, init]);
+const buf = (r) => Buffer.from(r.bytes);
+
+// ---- start the world ----
+fs.mkdirSync(WORK, { recursive: true });
+const keys = buildFixture(FIXTURE, { clip: clipPath });
+const gw = spawn(process.execPath, [path.join(here, 'gateway.mjs'), FIXTURE, String(PORT)], { stdio: ['ignore', 'inherit', 'inherit'] });
+const gwPid = gw.pid;
+console.log('gateway pid', gwPid, '| clip', clipPath || 'none (video rows skipped)');
+const stopGateway = () => {
+  try { process.kill(gwPid); } catch (e) { /* already gone */ }
+};
+process.on('exit', stopGateway);
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { stopGateway(); process.exit(1); });
+for (let i = 0; i < 50; i++) {
+  try { await fetch(`${APEX}/ar-io/info`); break; } catch (e) { await sleep(100); }
+}
+
+const app = JSON.parse(fs.readFileSync(path.join(FIXTURE, 'keys.json')));
+
+let browser;
+let mkContext;
+if (name === 'firefox') {
+  const exec = process.env.PA_FIREFOX || path.join(home, '.cache/ms-playwright/firefox-1465/firefox/firefox');
+  if (mode === 'private') {
+    mkContext = async () => pw.firefox.launchPersistentContext(fs.mkdtempSync(path.join(WORK, 'pa4b-ffpriv-')), { headless: true, executablePath: exec, firefoxUserPrefs: { 'browser.privatebrowsing.autostart': true } });
+  } else {
+    browser = await pw.firefox.launch({ headless: true, executablePath: exec });
+    mkContext = () => browser.newContext();
+  }
+} else {
+  const exec = process.env.PA_CHROMIUM || path.join(home, '.cache/ms-playwright/chromium-1254/chrome-linux-arm64/chrome');
+  browser = await pw.chromium.launch({ headless: true, executablePath: exec });
+  mkContext = () => browser.newContext();
+}
+console.log('==', name, mode, browser ? browser.version() : '');
+
+const SANDBOX = site('basic');
+
+if (mode === 'private') {
+  await guard('private window shows the regular-window screen', async () => {
+    const ctx = await mkContext();
+    const page = await ctx.newPage();
+    await page.goto(SANDBOX);
+    const s = await settle(page, { ms: 20000 });
+    const text = await page.evaluate(() => document.getElementById('pa-heading').textContent);
+    row('P1 private window: "Open this in a regular browser window", not a blank page', s.startsWith('fail:') && /regular browser window/.test(text), s + ' | ' + text);
+    await ctx.close();
+  });
+  await finish();
+}
+
+// ---------------------------------------------------------------------------
+await guard('1 first visit', async () => {
+  const ctx = await mkContext();
+  const page = await ctx.newPage();
+  await page.goto(SANDBOX);
+  let s = await settle(page);
+  if (!s.startsWith('modal')) {
+    row('1a first visit shows the unlock form', false, s);
+    return ctx.close();
+  }
+  row('1a first visit shows the unlock form', true);
+  row('1a2 the page title comes from publication.json', (await page.title()) === 'Secret app', await page.title());
+  row('1b wrong password is refused with the page\'s words', (await unlock(page, 'nope')) === 'modal:' + WRONG);
+  const t0 = Date.now();
+  s = await unlock(page, keys.basic.password);
+  const r = s === 'app' ? await report(page) : null;
+  row('1c right password (Argon2id m=64 MiB, t=3) runs the app (css, image, lazy import, fetch)', s === 'app' && good(r, 'v1'), s === 'app' ? `${Date.now() - t0} ms; ` + JSON.stringify(r) : s);
+  if (s !== 'app') return ctx.close();
+  row('1d the key left the address bar', !page.url().includes('k='));
+  row('1e audio: metadata + seek to 80% (AES256-CTR, real layout)', /^dur 60\.0 seeked 48\.0/.test(r.audio), String(r.audio));
+  row('1e2 audio in a GCM file: metadata + seek (streamed)', /^dur 34\.0 seeked 27\.2/.test(r.audio2), String(r.audio2));
+  if (clipPath) row('1e3 video: metadata + seek to 80%', /^dur \d+\.\d seeked \d+\.\d/.test(r.video) && Number(/seeked ([\d.]+)/.exec(r.video)[1]) > 0.7 * Number(/dur ([\d.]+)/.exec(r.video)[1]), String(r.video));
+  else row('1e3 video seek', null, 'skipped: no clip.webm (set PA_CLIP)');
+  const media = ['media/big.wav', 'media/long.wav', ...(clipPath ? ['media/clip.webm'] : [])];
+  const whole = await page.evaluate(async (fs) => {
+    const out = {};
+    for (const f of fs) {
+      const b = await (await fetch(f)).arrayBuffer();
+      out[f] = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', b))).map((x) => x.toString(16).padStart(2, '0')).join('');
+    }
+    return out;
+  }, media);
+  const want = { 'media/long.wav': sha(buildWav(60)), 'media/big.wav': sha(buildWav(34)), 'media/clip.webm': clipPath ? sha(fs.readFileSync(clipPath)) : null };
+  row('1e4 whole streamed files match the originals byte for byte', media.every((f) => whole[f] === want[f]), media.map((f) => f + ':' + (whole[f] === want[f])).join(' '));
+  const longWav = buildWav(60);
+  const OFF = 3000001;
+  const g = await fetchIn(page, 'media/long.wav', { headers: { Range: `bytes=${OFF}-${OFF + 99}` } });
+  row('1f byte range from the middle of a CTR file is exact', g.status === 206 && buf(g).equals(longWav.subarray(OFF, OFF + 100)) && g.serve === 'stream', `${g.status} ${g.cr} ${g.serve}`);
+  const bigWav = buildWav(34);
+  const g1 = await fetchIn(page, 'media/big.wav', { headers: { Range: 'bytes=1000003-1000102' } });
+  row('1e5 byte range from the middle of a streamed GCM file is exact', g1.status === 206 && buf(g1).equals(bigWav.subarray(1000003, 1000103)) && g1.serve === 'stream', `${g1.status} ${g1.serve}`);
+  const g2 = await fetchIn(page, 'assets/logo.png', { headers: { Range: 'bytes=10-19' } });
+  const logo = pngOf();
+  row('1g byte range of a GCM file (whole, tag checked) is exact', g2.status === 206 && buf(g2).equals(logo.subarray(10, 20)) && g2.serve === 'whole', `${g2.status} ${g2.serve}`);
+  const gh = await fetchIn(page, 'index.html');
+  row('1h html is verified whole, not streamed', gh.serve === 'whole', gh.serve);
+  const hits = await hitsNow();
+  row('1i gateway: ranged reads for the big files, only the data route (no tag lookups)', hits.every((h) => h.raw || h.sw), `ranged ${hits.filter((h) => h.range).length}, whole ${hits.filter((h) => h.raw && !h.range).length}`);
+
+  let t1 = Date.now();
+  await page.reload();
+  s = await settle(page);
+  row('2 reload opens the app with no form', s === 'app' && good(await report(page), 'v1'), `${s} ${Date.now() - t1} ms`);
+  await page.goto(SANDBOX + 'about');
+  s = await settle(page);
+  const rr = s === 'app' ? await report(page) : null;
+  row('3 deep link to a client route (the block\'s fallback)', s === 'app' && good(rr, 'v1') && rr.route.endsWith('/about'), s + ' ' + (rr ? rr.route : ''));
+  const p2 = await ctx.newPage();
+  await p2.goto(SANDBOX);
+  s = await settle(p2);
+  row('4 second tab opens with no form (remembered on this device)', s === 'app', s);
+  await p2.close();
+  row('4b app storage persists across loads', (await report(page)).storage >= 2, 'counter ' + (await report(page)).storage);
+  if (name === 'chromium') {
+    const cdp = await ctx.newCDPSession(page);
+    await cdp.send('Page.reload', { ignoreCache: true });
+    await sleep(300);
+    s = await settle(page);
+    row('6 hard reload (bypasses the worker) recovers', s === 'app' && good(await report(page), 'v1'), s);
+    await cdp.send('ServiceWorker.enable');
+    await cdp.send('ServiceWorker.stopAllWorkers');
+    await sleep(300);
+    const again = await page.evaluate(async () => (await (await fetch('config.json')).json()).marker).catch((e) => 'ERR ' + e.message);
+    row('7a worker killed while the tab is open: next request still decrypts', again === 'v1', String(again));
+    await cdp.send('ServiceWorker.stopAllWorkers');
+    await page.reload();
+    s = await settle(page);
+    row('7b worker killed, then reload: app, no form', s === 'app', s);
+  } else {
+    await page.keyboard.press('Control+Shift+R').catch(() => {});
+    await sleep(1500);
+    s = await settle(page);
+    row('6 hard reload key press', s === 'app' ? null : false, s + ' (may not be a real hard reload here)');
+  }
+
+  // ---- the new rows: what the loader serves ----
+  await page.goto(SANDBOX);
+  await settle(page);
+  const sw = await fetchIn(page, '/sw.js');
+  row('N6a /sw.js is the loader\'s, not the app\'s file of that name', /importScripts/.test(buf(sw).toString()) && !/app's own worker/.test(buf(sw).toString()), String(sw.status));
+  const pj = await fetchIn(page, '/publication.json');
+  let pubOk = false;
+  try { const j = JSON.parse(buf(pj).toString()); pubOk = j.version === 3 && j.scope.type === 'app'; } catch (e) { /* not json */ }
+  row('N6b /publication.json is the publication\'s, not the app\'s', pubOk, String(pj.status));
+  const pl = await fetchIn(page, '/_pa/loader.js');
+  row('N6c /_pa/loader.js is the loader\'s, not the app\'s', /Private app|unlock page/i.test(buf(pl).toString()) && !/not the loader/.test(buf(pl).toString()), String(pl.status));
+  const info = await fetchIn(page, '/ar-io/info');
+  const gq = await fetchIn(page, '/graphql');
+  row('N11 non-app same-origin requests (/ar-io/info, /graphql) go to the gateway', /"site":"basic"/.test(buf(info).toString()) && /"site":"basic"/.test(buf(gq).toString()), buf(info).toString() + ' ' + buf(gq).toString());
+  const gz = await fetchIn(page, 'notes.txt', { headers: { Range: 'bytes=17-33' } });
+  const notes = Buffer.from('compressed notes\n'.repeat(400));
+  const gzFull = await fetchIn(page, 'notes.txt');
+  row('N4a a gzip file is served decoded, whole, and not streamed', gzFull.status === 200 && buf(gzFull).equals(notes) && gzFull.serve === 'whole', `${gzFull.status} ${gzFull.serve} ${gzFull.bytes.length}`);
+  row('N4b a range of a gzip file is cut from the decoded bytes', gz.status === 206 && buf(gz).equals(notes.subarray(17, 34)) && gz.cr === `bytes 17-33/${notes.length}`, `${gz.status} ${gz.cr}`);
+  const svg = bigSvgOf();
+  const gs = await fetchIn(page, 'big.svg', { headers: { Range: 'bytes=1048576-1048675' } });
+  row('N4c a 3 MiB compressed SVG (not code by type) is decoded, whole, ranged exactly', gs.status === 206 && buf(gs).equals(svg.subarray(1048576, 1048676)) && gs.serve === 'whole', `${gs.status} ${gs.serve}`);
+  const bad = await fetchIn(page, 'bad-gzip.txt');
+  row('N4d "gzip" without the gzip magic fails and the stored bytes are never served', bad.status >= 400 && !/this says gzip/.test(buf(bad).toString()), String(bad.status));
+  const ctrPage = await fetchIn(page, 'ctr-page.html');
+  row('N4e an AES256-CTR page is refused (no tag)', ctrPage.status === 403 && !/unauthenticated/.test(buf(ctrPage).toString()), String(ctrPage.status));
+  const tampered = await fetchIn(page, 'tampered.js');
+  row('N4f a GCM file that fails its tag is not served', tampered.status >= 400 && !/__tampered/.test(buf(tampered).toString()), String(tampered.status));
+  const r416 = await fetchIn(page, 'assets/logo.png', { headers: { Range: 'bytes=99999999-' } });
+  row('N4g a range past the end answers 416 with Content-Range */size', r416.status === 416 && r416.cr === `bytes */${logo.length}`, `${r416.status} ${r416.cr}`);
+  const suffix = await fetchIn(page, 'assets/logo.png', { headers: { Range: 'bytes=-5' } });
+  row('N4h a suffix range', suffix.status === 206 && buf(suffix).equals(logo.subarray(logo.length - 5)), String(suffix.status));
+  const uni = await fetchIn(page, '/%C3%BCn%C3%AF/caf%C3%A9.txt');
+  const unid = await fetchIn(page, '/u%CC%88n%C3%AF/cafe%CC%81.txt');
+  row('N4i a non-ASCII path, in NFC and NFD spelling', buf(uni).toString() === 'café\n' && buf(unid).toString() === 'café\n', `${uni.status} ${unid.status}`);
+  const dir = await fetchIn(page, '/docs/');
+  row('N4j a path ending in / serves its index.html', /docs index/.test(buf(dir).toString()), String(dir.status));
+  // real uploader bytes
+  const upl = Object.keys(app.basic.paths).filter((p) => p.startsWith('uploader/'));
+  const results = [];
+  for (const p of upl) {
+    const e = app.basic.paths[p];
+    const got = await fetchIn(page, p);
+    const plain = p.includes('gzipped') ? null : ramp(e.size);
+    const mid = plain && e.size > 5000 ? await fetchIn(page, p, { headers: { Range: 'bytes=262140-262200' } }) : null;
+    const ok = got.status === 200 && (plain ? buf(got).equals(plain) : got.bytes.length === e.size && got.bytes[0] !== 0x1f) && (!mid || buf(mid).equals(plain.subarray(262140, 262201)));
+    results.push(p + ':' + (ok ? 'ok' : 'BAD ' + got.status));
+  }
+  row('N5 the real uploader\'s bytes (GCM, CTR, stored gzip, across a 256 KiB chunk) open and match', results.length >= 5 && results.every((x) => x.endsWith(':ok')), results.join(' '));
+  // Paths that must not resolve
+  const bads = ['/__proto__', '/constructor', '/toString', '/%252e%252e/config.json', '/config%252ejson', '/%252e%252e%252fconfig.json', '/a%00b', '/a%5Cb', '/..%2fconfig.json'];
+  const refusals = [];
+  for (const b of bads) {
+    const f = await fetchIn(page, b);
+    const text = buf(f).toString();
+    const leaked = f.serve != null || /lazy-chunk-ok|"marker"/.test(text);
+    refusals.push(b + ' -> ' + f.status + (leaked ? ' LEAK' : ''));
+  }
+  row('N8a /__proto__, /constructor and double- or mis-encoded paths never resolve to an app file', refusals.every((x) => !x.endsWith('LEAK')), refusals.join('; '));
+  const nav404 = await page.goto(SANDBOX + '__proto__').then((r) => r.status());
+  const nav404b = await page.goto(SANDBOX + 'config%252ejson').then((r) => r.status());
+  row('N8b navigations are served by the block\'s fallback (a client route), as the spec says', null, `__proto__ ${nav404}, double-encoded ${nav404b}`);
+  await page.goto(SANDBOX);
+  await settle(page);
+
+  // SW update through gzip
+  await hitsNow();
+  await ctl('gzip=1&swSuffix=updated-1');
+  const upd = await page.evaluate(async () => {
+    const reg = await navigator.serviceWorker.getRegistration();
+    let found = false;
+    reg.addEventListener('updatefound', () => { found = true; });
+    await reg.update();
+    await new Promise((r) => setTimeout(r, 1500));
+    const r = await fetch('/sw.js', { cache: 'no-store' });
+    return { found, enc: r.headers.get('content-encoding'), ok: r.ok };
+  });
+  const swHits = (await hitsNow()).filter((h) => h.sw).length;
+  row('N7 the worker script served with Content-Encoding: gzip still updates', upd.found === true, `updatefound ${upd.found}, content-encoding ${upd.enc}, gateway served sw.js ${swHits}x`);
+  await sleep(500);
+  await page.reload();
+  s = await settle(page);
+  row('N7b after the update the app still opens, no form', s === 'app', s);
+  await ctl('gzip=0&swSuffix=');
+  await ctx.close();
+});
+
+await guard('1x pathform', async () => {
+  const ctx = await mkContext();
+  const page = await ctx.newPage();
+  const TX = 'A'.repeat(43);
+  await page.goto(site('pathform', `/${TX}/`));
+  let s = await settle(page);
+  s = await unlock(page, keys.basic.password);
+  const r = s === 'app' ? await report(page) : null;
+  row('1x path-form link (/<txid>/): opens, scope under the txid', s === 'app' && good(r, 'v1'), s);
+  const abs = await page.evaluate(async () => { const t = await (await fetch('/config.json')).text(); try { return JSON.parse(t).marker; } catch (e) { return 'not json'; } });
+  row('1x2 an absolute path outside the folder reads from the app root', abs === 'v1', String(abs));
+  await ctx.close();
+});
+
+await guard('5 link that carries the key', async () => {
+  const ctx = await mkContext();
+  const page = await ctx.newPage();
+  await page.goto(SANDBOX + '#k=' + keys.basic.publicationKey);
+  const s = await settle(page);
+  row('5 link with #k= opens with no form, key removed from the address', s === 'app' && good(await report(page), 'v1') && !page.url().includes('k='), s + ' ' + page.url());
+  const again = await ctx.newPage();
+  await again.goto(SANDBOX + '#k=' + keys.basic.publicationKey);
+  const s1b = await settle(again);
+  await sleep(300);
+  row('5a2 a link with the key, opened where the app is already unlocked: the key is still taken out of the address', s1b === 'app' && !again.url().includes('k='), again.url());
+  await ctx.close();
+  const c2 = await mkContext();
+  const p2 = await c2.newPage();
+  await p2.goto(SANDBOX + '#/?k=' + keys.basic.publicationKey);
+  const s2 = await settle(p2);
+  row('5a the viewer\'s #/?k= form works too', s2 === 'app' && !p2.url().includes('k='), s2 + ' ' + p2.url());
+  await c2.close();
+  const c3 = await mkContext();
+  const p3 = await c3.newPage();
+  await p3.goto(`${APEX}/${'A'.repeat(43)}/#k=` + keys.basic.publicationKey);
+  const s3 = await settle(p3);
+  row('5b path-form link through the gateway\'s redirect keeps the key and opens', s3 === 'app' && !p3.url().includes('k='), s3 + ' ' + new URL(p3.url()).host);
+  await c3.close();
+  const c4 = await mkContext();
+  const p4 = await c4.newPage();
+  await p4.goto(SANDBOX + '#k=' + keys['basic-v2'].publicationKey); // another app's key
+  const s4 = await settle(p4);
+  row('5c a link with the wrong key falls back to the form', s4.startsWith('modal'), s4);
+  await c4.close();
+});
+
+await guard('8 remember off', async () => {
+  const ctx = await mkContext();
+  const page = await ctx.newPage();
+  await page.goto(SANDBOX);
+  await settle(page);
+  let s = await unlock(page, keys.basic.password, false);
+  row('8a remember off: app opens', s === 'app', s);
+  if (s !== 'app') return ctx.close();
+  await page.reload();
+  s = await settle(page);
+  row('8b remember off: reload in the same tab opens with no form', s === 'app', s);
+  if (s.startsWith('modal')) s = await unlock(page, keys.basic.password, false);
+  if (name === 'chromium') {
+    const cdp = await ctx.newCDPSession(page);
+    await cdp.send('ServiceWorker.enable');
+    await cdp.send('ServiceWorker.stopAllWorkers');
+    await sleep(300);
+    const again = await page.evaluate(async () => (await (await fetch('config.json')).json()).marker).catch((e) => 'ERR ' + e.message);
+    row('8c remember off: worker killed mid-session, the tab hands the key back', again === 'v1', String(again));
+  }
+  const ssk = await page.evaluate(() => sessionStorage.getItem('__pa_k'));
+  row('8c2 remember off keeps the key in the tab (sessionStorage), not on the device', typeof ssk === 'string' && ssk.length === 43);
+  await page.close();
+  await sleep(500);
+  const p2 = await ctx.newPage();
+  await p2.goto(SANDBOX);
+  s = await settle(p2);
+  row('8d remember off: all tabs closed, then reopened asks again', s.startsWith('modal'), s);
+  await ctx.close();
+});
+
+await guard('9 name moves to a new version', async () => {
+  await point('moves', 'basic');
+  const ctx = await mkContext();
+  const page = await ctx.newPage();
+  const ARNS = site('moves');
+  await page.goto(ARNS);
+  await settle(page);
+  let s = await unlock(page, keys.basic.password);
+  row('9a root-of-domain form (an ArNS name) opens', s === 'app' && good(await report(page), 'v1'), s);
+  await point('moves', 'basic-v3');
+  await page.reload();
+  s = await settle(page);
+  let r = s === 'app' ? await report(page) : null;
+  row('9b new version, same publication: updates with no form', s === 'app' && good(r, 'v3'), s + ' ' + (r ? r.config : ''));
+  await point('moves', 'basic-v2');
+  await page.reload();
+  s = await settle(page);
+  const head = await page.evaluate(() => document.getElementById('pa-heading') && document.getElementById('pa-heading').textContent).catch(() => '');
+  row('9c a different app behind the name: the form says it has a new password', s.startsWith('modal') && /new password/.test(head || ''), s + ' "' + head + '"');
+  if (s.startsWith('modal')) {
+    row('9d old password refused', (await unlock(page, keys.basic.password)) === 'modal:' + WRONG);
+    s = await unlock(page, keys['basic-v2'].password);
+    r = s === 'app' ? await report(page) : null;
+    row('9e new password opens the new app', s === 'app' && good(r, 'v2'), s);
+  }
+  await point('moves', 'basic');
+  await ctx.close();
+});
+
+await guard('N2 the seal', async () => {
+  // A tampered title: the sealed block is bound to it.
+  const ctx = await mkContext();
+  const page = await ctx.newPage();
+  await page.goto(site('tamper'));
+  await settle(page);
+  let s = await unlock(page, 'pw');
+  row('N3a a changed title (sealed AAD) is refused with the right password', s === 'modal:' + WRONG, s);
+  await page.close();
+  const p2 = await ctx.newPage();
+  await p2.goto(site('tamper', '#k=' + keys.tamper.publicationKey));
+  s = await settle(p2);
+  row('N3b ...and with the right key in the link', s.startsWith('modal'), s);
+  await ctx.close();
+  // A password slot outside the reader's bounds is never run.
+  const c2 = await mkContext();
+  const p3 = await c2.newPage();
+  await p3.goto(site('slot-bounds'));
+  await settle(p3);
+  const t0 = Date.now();
+  s = await unlock(p3, 'pw');
+  row('N3c a password slot with m above the bound is not run (refused at once), the page still works by key', s === 'modal:' + WRONG && Date.now() - t0 < 3000, `${s} ${Date.now() - t0} ms`);
+  await p3.close();
+  const p4 = await c2.newPage();
+  await p4.goto(site('slot-bounds', '#k=' + keys['slot-bounds'].publicationKey));
+  s = await settle(p4);
+  row('N3d ...and its link key opens it', s === 'app', s);
+  await c2.close();
+  // A key typed into the password box opens it, and a password of 43 characters is still a password.
+  const c3 = await mkContext();
+  const p5 = await c3.newPage();
+  await p5.goto(site('cra'));
+  await settle(p5);
+  s = await unlock(p5, keys.cra.publicationKey);
+  row('N3e a pasted publication key opens it', s === 'app', s);
+  await c3.close();
+});
+
+await guard('N1 kdf worker', async () => {
+  const ctx = await mkContext();
+  const page = await ctx.newPage();
+  await page.goto(site('cra'));
+  await settle(page);
+  const salt = Array.from({ length: 16 }, (_, i) => i + 7);
+  const got = await page.evaluate(async (salt) => {
+    const w = new Worker('/_pa/kdf-worker.js');
+    const out = await new Promise((res) => { w.onmessage = (e) => res(e.data); w.onerror = (e) => res({ ok: false, error: e.message }); w.postMessage({ id: 9, password: new TextEncoder().encode('pässword'.normalize('NFC')), salt: new Uint8Array(salt), m: 8192, t: 2, p: 1 }); });
+    const bad = await new Promise((res) => { const w2 = new Worker('/_pa/kdf-worker.js'); w2.onmessage = (e) => res(e.data); w2.postMessage({ id: 10, password: new Uint8Array([1]), salt: new Uint8Array(salt), m: 4194304, t: 1, p: 1 }); });
+    w.terminate();
+    return { out: out.ok ? Array.from(out.key) : out, bad };
+  }, salt);
+  const want = crypto.argon2Sync('argon2id', { message: Buffer.from('pässword'.normalize('NFC')), nonce: Buffer.from(salt), parallelism: 1, tagLength: 32, memory: 8192, passes: 2 });
+  row('N1a the KDF worker\'s Argon2id equals Node\'s (a second implementation)', Array.isArray(got.out) && Buffer.from(got.out).equals(want), Array.isArray(got.out) ? 'match' : JSON.stringify(got.out));
+  row('N1b the KDF worker refuses parameters outside the bounds', got.bad && got.bad.ok === false, JSON.stringify(got.bad));
+  await ctx.close();
+  const src = fs.readFileSync(path.join(repo, 'web/private-app/sw.js'), 'utf8');
+  row('N1c the service worker has no password path (no Argon2, no password handling)', !/argon2|hashwasm|passwordKek|unwrapKey/i.test(src), '');
+});
+
+for (const [label, what] of [['cra', 'app tries to unregister every service worker'], ['pwa', 'app tries to register its own service worker']]) {
+  await guard('10 ' + label, async () => {
+    const ctx = await mkContext();
+    const page = await ctx.newPage();
+    await page.goto(site(label));
+    await settle(page);
+    let s = await unlock(page, 'pw');
+    let r = s === 'app' ? await report(page) : null;
+    row(`10 ${label}: ${what}: first open`, s === 'app' && good(r, label), s + ' ' + (r ? r.unregisterAll || r.ownSw : ''));
+    const times = [];
+    let allApp = true;
+    let sawModal = false;
+    for (let i = 0; i < 3; i++) {
+      const t = Date.now();
+      await page.reload();
+      s = await settle(page);
+      times.push(Date.now() - t);
+      if (s !== 'app') allApp = false;
+      if (s.startsWith('modal')) sawModal = true;
+    }
+    r = s === 'app' ? await report(page) : null;
+    const c = await page.evaluate(() => navigator.serviceWorker.controller && new URL(navigator.serviceWorker.controller.scriptURL).pathname).catch(() => '?');
+    row(`10 ${label}: three reloads keep working, our worker stays in control`, allApp && good(r, label) && c === '/sw.js' && !sawModal, `${times.join('/')} ms, controller ${c}`);
+    await ctx.close();
+  });
+}
+
+await guard('11 gateway faults', async () => {
+  const ctx = await mkContext();
+  const page = await ctx.newPage();
+  await page.goto(SANDBOX);
+  await settle(page);
+  await unlock(page, keys.basic.password);
+  const firstByte = () => page.evaluate(async () => {
+    const t = performance.now();
+    const r = await fetch('media/long.wav?' + Math.random());
+    const rd = r.body.getReader();
+    await rd.read();
+    const ms = Math.round(performance.now() - t);
+    await rd.cancel();
+    return ms;
+  });
+  await ctl('slow=200');
+  const ms = await firstByte();
+  row('11a slow gateway (200 KB/s, 5 MB file): first bytes arrive at once', ms < 1500, ms + ' ms to first bytes; the whole file would take 26 s');
+  await page.reload();
+  let s = await settle(page, { ms: 60000 });
+  let r = s === 'app' ? await report(page) : null;
+  row('11b slow gateway: audio still loads and seeks', s === 'app' && /^dur 60/.test(r.audio) && /^dur 34/.test(r.audio2), r ? [r.audio, r.audio2, r.video].join(' | ') : s);
+  await ctl('slow=0');
+  const hash = () => page.evaluate(async () => {
+    const b = await (await fetch('media/long.wav')).arrayBuffer();
+    return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', b))).map((x) => x.toString(16).padStart(2, '0')).join('');
+  }).catch((e) => 'ERR ' + e.message);
+  const wantHash = sha(buildWav(60));
+  await hitsNow();
+  await ctl('drop=1000000');
+  row('11c connection cut after 1 MB: the download resumes and is still exact', (await hash()) === wantHash);
+  const resumed = (await hitsNow()).filter((h) => h.range && /^bytes=\d{6,}-/.test(h.range)).length;
+  row('11c2 ...by a ranged read from where it stopped', resumed >= 1, `${resumed} resume read(s)`);
+  await ctl('fail=2');
+  row('11d gateway answers 503 twice: retried, still exact', (await hash()) === wantHash);
+  await ctl('fail=2&failStatus=429');
+  row('11d2 gateway answers 429 twice: retried, still exact', (await hash()) === wantHash);
+  await ctl('failStatus=503');
+  await ctl('down=1');
+  await page.reload();
+  s = await settle(page, { ms: 90000 });
+  r = s === 'app' ? await report(page) : null;
+  row('11e gateway data fully down: the app itself opens from the encrypted local copy', s === 'app' && good(r, 'v1'), s + (r ? ' media: ' + r.audio : ''));
+  if (name === 'chromium') {
+    const cdp = await ctx.newCDPSession(page);
+    await cdp.send('ServiceWorker.enable');
+    await cdp.send('ServiceWorker.stopAllWorkers');
+    await page.reload();
+    s = await settle(page, { ms: 90000 });
+    r = s === 'app' ? await report(page) : null;
+    row('11f gateway data down and the worker restarted: still opens', s === 'app' && good(r, 'v1'), s);
+  }
+  await ctl('down=0');
+  await ctx.close();
+});
+
+await finish();
+
+// ---------------------------------------------------------------------------
+function buildWav(seconds) {
+  const rate = 44100;
+  const n = rate * seconds;
+  const d = Buffer.alloc(44 + n * 2);
+  d.write('RIFF', 0);
+  d.writeUInt32LE(36 + n * 2, 4);
+  d.write('WAVEfmt ', 8);
+  d.writeUInt32LE(16, 16);
+  d.writeUInt16LE(1, 20);
+  d.writeUInt16LE(1, 22);
+  d.writeUInt32LE(rate, 24);
+  d.writeUInt32LE(rate * 2, 28);
+  d.writeUInt16LE(2, 32);
+  d.writeUInt16LE(16, 34);
+  d.write('data', 36);
+  d.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) d.writeInt16LE(Math.round(8000 * Math.sin(i / 20) + ((i * 7919) % 1000)), 44 + i * 2);
+  return d;
+}
+function bigSvgOf() {
+  const head = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">';
+  const rect = '<rect x="1" y="1" width="2" height="2" fill="#0c2238"/>\n';
+  return Buffer.from(head + rect.repeat(Math.ceil((3 * 1024 * 1024) / rect.length)) + '</svg>');
+}
+function pngOf() {
+  // The fixture's logo, read back from the data route's source of truth: rebuilt the same way.
+  const zlib = createRequire(import.meta.url)('node:zlib');
+  const png = (w, h, rgb) => {
+    const chunk = (t, d) => {
+      const len = Buffer.alloc(4);
+      len.writeUInt32BE(d.length);
+      const td = Buffer.concat([Buffer.from(t), d]);
+      const crc = Buffer.alloc(4);
+      crc.writeUInt32BE(zlib.crc32(td));
+      return Buffer.concat([len, td, crc]);
+    };
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(w, 0);
+    ihdr.writeUInt32BE(h, 4);
+    ihdr[8] = 8;
+    ihdr[9] = 2;
+    const rw = Buffer.concat([Buffer.from([0]), Buffer.alloc(w * 3).map((_, i) => rgb[i % 3])]);
+    return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(Buffer.concat(Array(h).fill(rw)))), chunk('IEND', Buffer.alloc(0))]);
+  };
+  return png(48, 48, [200, 30, 60]);
+}
+
+async function finish() {
+  if (browser) await browser.close().catch(() => {});
+  stopGateway();
+  const out = path.join(WORK, `pa4b-results-${name}-${mode}.json`);
+  fs.writeFileSync(out, JSON.stringify({ browser: browser ? browser.version() : name, rows }, null, 1));
+  const n = (v) => rows.filter((r) => r.ok === v).length;
+  console.log(`== ${name} ${mode}: ${n(true)} pass, ${n(false)} fail, ${n(null)} notes -> ${out}`);
+  process.exit(n(false) ? 1 : 0);
+}
