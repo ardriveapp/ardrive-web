@@ -8597,5 +8597,6 @@
   "usuallyWithinAnHour": "通常在一小时内完成",
   "viewTransaction": "查看交易",
   "galleryHintMessage": "大多是照片？试试图库视图。",
-  "galleryHintTry": "试试"
+  "galleryHintTry": "试试",
+  "privateDriveCaption": "已加密。只有持有密钥的人才能查看"
 }

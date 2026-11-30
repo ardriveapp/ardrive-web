@@ -6846,5 +6846,7 @@
   "galleryHintMessage": "Mostly photos? Try gallery view.",
   "@galleryHintMessage": {"description": "A one-time hint in the list of a folder that is mostly photos"},
   "galleryHintTry": "Try it",
-  "@galleryHintTry": {"description": "The hint's action: switch the folder to gallery view"}
+  "@galleryHintTry": {"description": "The hint's action: switch the folder to gallery view"},
+  "privateDriveCaption": "Encrypted. Only people with the key can see these",
+  "@privateDriveCaption": {"description": "Beside the folder's name in a private drive: its contents are encrypted, and anyone given the drive's key can see them"}
 }

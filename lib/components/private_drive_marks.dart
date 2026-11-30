@@ -77,3 +77,39 @@ class EncryptedUploadNote extends StatelessWidget {
     );
   }
 }
+
+/// Beside the folder's name in a private drive, in the gallery and the list
+/// alike: a lock and "Encrypted. Only people with the key can see these".
+///
+/// Caption text in the mid tone, not a box: it is a fact about the drive, not
+/// a warning. Anyone given the drive's key can see its contents too, which is
+/// how sharing a private drive works, so it says "people with the key" and
+/// not "only you". Draws nothing for a public drive.
+class PrivateDriveCaption extends StatelessWidget {
+  const PrivateDriveCaption({super.key, required this.isPrivate});
+
+  final bool isPrivate;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!isPrivate) return const SizedBox.shrink();
+    final typography = ArDriveTypographyNew.of(context);
+    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
+    return Row(
+      key: const ValueKey('private-drive-caption'),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ArDriveIcons.privateDrive(size: 14, color: colorTokens.iconMid),
+        const SizedBox(width: ArDriveSpacing.xxs),
+        Flexible(
+          child: Text(
+            appLocalizationsOf(context).privateDriveCaption,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: typography.caption(color: colorTokens.textMid),
+          ),
+        ),
+      ],
+    );
+  }
+}

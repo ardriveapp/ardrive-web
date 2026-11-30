@@ -8597,5 +8597,6 @@
   "usuallyWithinAnHour": "通常は1時間以内",
   "viewTransaction": "トランザクションを表示",
   "galleryHintMessage": "写真が中心ですか？ギャラリー表示をお試しください。",
-  "galleryHintTry": "試す"
+  "galleryHintTry": "試す",
+  "privateDriveCaption": "暗号化済み。鍵を持つ人だけが見られます"
 }

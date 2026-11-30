@@ -8597,5 +8597,6 @@
   "usuallyWithinAnHour": "Normalmente en menos de una hora",
   "viewTransaction": "Ver transacción",
   "galleryHintMessage": "¿Sobre todo fotos? Prueba la vista de galería.",
-  "galleryHintTry": "Probar"
+  "galleryHintTry": "Probar",
+  "privateDriveCaption": "Cifrado. Solo quienes tienen la clave pueden verlos"
 }

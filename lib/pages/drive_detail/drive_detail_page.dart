@@ -918,7 +918,22 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
                                         isPrivate: driveDetailState
                                             .currentDrive.isPrivate,
                                       ),
-                                      const Spacer(),
+                                      // In a private drive the empty space
+                                      // beside the trail says so.
+                                      Expanded(
+                                        child: Padding(
+                                          padding: const EdgeInsets.only(
+                                              left: ArDriveSpacing.md),
+                                          child: Align(
+                                            alignment: AlignmentDirectional
+                                                .centerStart,
+                                            child: PrivateDriveCaption(
+                                              isPrivate: driveDetailState
+                                                  .currentDrive.isPrivate,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
                                       if (driveDetailState.multiselect &&
                                           context
                                               .read<DriveDetailCubit>()
@@ -1406,6 +1421,16 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
                   ),
                 ),
               ],
+            ),
+          ),
+        // A private drive says so under the folder's name.
+        if (state.currentDrive.isPrivate)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, ArDriveSpacing.xs),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child:
+                  PrivateDriveCaption(isPrivate: state.currentDrive.isPrivate),
             ),
           ),
         // The same warning the wide table carries. A phone reads a
