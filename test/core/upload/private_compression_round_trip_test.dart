@@ -7,10 +7,10 @@ import 'dart:typed_data';
 import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/core/crypto/stored_encoding.dart';
 import 'package:ardrive/models/daos/drive_dao/drive_dao.dart';
-import 'package:ardrive_crypto/ardrive_crypto.dart' hide deriveFileKey;
+import 'package:ardrive_crypto/ardrive_crypto.dart';
 import 'package:ardrive_io/ardrive_io.dart';
 import 'package:ardrive_uploader/ardrive_uploader.dart';
-import 'package:ardrive_uploader/src/data_bundler.dart';
+import 'package:ardrive_uploader/src/data_bundler.dart' hide deriveFileKey;
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:arweave/arweave.dart';
 import 'package:arweave/utils.dart';
@@ -81,8 +81,9 @@ void main() {
     expect(tagValue('Cipher'), 'AES256-GCM');
     expect(ciphertext.length, lessThan(original.length));
 
-    // The key the app gives a reader of this file.
-    final fileKey = await deriveFileKey(driveKey, metadata.id, keyByteLength);
+    // The key the app gives a reader of this file, derived by the app's own
+    // crypto package, not by the writer under test.
+    final fileKey = await deriveFileKey(driveKey, metadata.id);
     final keys = FileKeys(driveDao: _MockDriveDao())
       ..usePageKeys(
         'drive-id',

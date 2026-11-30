@@ -730,7 +730,16 @@ class DataResultWithContents<T> {
 }
 
 /// The gzip of [file], or null when it is to be uploaded as it is.
-Future<Uint8List?> _gzipForDeployment(IOFile file, int length) async {
+///
+/// [expectedSize] is the `size` the metadata records. When the bytes read are
+/// not that many (the file changed after the review), nothing is compressed:
+/// a gzip whose decoded length is not the recorded `size` is refused by every
+/// reader, so the file goes up plain, as it would without the option.
+Future<Uint8List?> _gzipForDeployment(
+  IOFile file,
+  int length,
+  int expectedSize,
+) async {
   if (!CompressionPolicy.isCompressible(
     fileName: file.name,
     contentType: file.contentType,
@@ -740,6 +749,11 @@ Future<Uint8List?> _gzipForDeployment(IOFile file, int length) async {
   }
 
   final raw = await file.readAsBytes();
+  if (raw.length != expectedSize) {
+    logger.w('Not compressing ${file.name}: it is ${raw.length} bytes now, '
+        'not the $expectedSize recorded');
+    return null;
+  }
   final gzipped = CompressionPolicy.compressIfSmaller(raw);
   if (gzipped == null) {
     logger.d('Not compressing ${file.name}: no smaller as gzip');
@@ -791,7 +805,7 @@ Future<UploadFilePreparation> prepareDataItems({
   // always encrypted below; a key and a public file never meet.
   final private = metadata.isPrivate;
   if (private == (key != null) && metadata.compressDeployment) {
-    final gzipped = await _gzipForDeployment(file, dataLength);
+    final gzipped = await _gzipForDeployment(file, dataLength, metadata.size);
     if (gzipped != null) {
       dataStream = ([start = 0, end]) => Stream.value(gzipped);
       dataLength = gzipped.length;
