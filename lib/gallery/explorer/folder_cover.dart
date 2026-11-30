@@ -61,26 +61,48 @@ class FolderCoverReader {
   final ({int column, TableSort order})? Function(String folderId)? sortOf;
   final String Function(ArDriveDataTableItem) typeLabel;
 
-  final _memo = <String, Future<List<FileDataTableItem>>>{};
+  /// At most this many folders are read from the database at once; the
+  /// rest wait their turn.
+  static const maxConcurrentReads = 2;
 
-  /// How many folders were read. For tests.
-  int get readCount => _memo.length;
+  int _running = 0;
+  final _waiting = <void Function()>[];
 
-  Future<List<FileDataTableItem>> coversOf(FolderDataTableItem folder) =>
-      _memo.putIfAbsent(folder.id, () async {
-        final sort = sortOf?.call(folder.id);
-        try {
-          return pickFolderCovers(
-            await readFiles(folder.driveId, folder.id),
-            sortColumn: sort?.column,
-            sortOrder: sort?.order,
-            typeLabel: typeLabel,
-          );
-        } catch (_) {
-          // A cover is a nicety: the plain folder mark stands in.
-          return const <FileDataTableItem>[];
-        }
-      });
+  /// Reads in flight, and the most there have been at once. For tests.
+  int get reading => _running;
+
+  /// The covers are never kept here: a folder gains images (Make thumbnails,
+  /// a sync) and its cover must follow, so each ask reads again. A failed
+  /// read is the plain mark for now, and is asked again next time.
+  Future<List<FileDataTableItem>> coversOf(FolderDataTableItem folder) async {
+    await _turn();
+    try {
+      final sort = sortOf?.call(folder.id);
+      return pickFolderCovers(
+        await readFiles(folder.driveId, folder.id),
+        sortColumn: sort?.column,
+        sortOrder: sort?.order,
+        typeLabel: typeLabel,
+      );
+    } catch (_) {
+      // A cover is a nicety: the plain folder mark stands in.
+      return const <FileDataTableItem>[];
+    } finally {
+      _running--;
+      if (_waiting.isNotEmpty) _waiting.removeAt(0)();
+    }
+  }
+
+  Future<void> _turn() {
+    if (_running < maxConcurrentReads) {
+      _running++;
+      return Future.value();
+    }
+    final turn = Completer<void>();
+    // The finishing read hands its place on, so the count stays as it is.
+    _waiting.add(turn.complete);
+    return turn.future;
+  }
 }
 
 /// A folder's 2x2 cover: its first images from their small thumbnails, in
@@ -118,6 +140,9 @@ class _FolderCoverMosaicState extends State<FolderCoverMosaic> {
   static const double _gap = 2;
 
   List<FileDataTableItem>? _covers;
+
+  /// Which ask is the latest, so a slow answer to an old one is dropped.
+  int _askId = 0;
   final _handles = <GalleryImageHandle>[];
   bool _asked = false;
   bool _onScreen = false;
@@ -143,6 +168,11 @@ class _FolderCoverMosaicState extends State<FolderCoverMosaic> {
   @override
   void didUpdateWidget(FolderCoverMosaic old) {
     super.didUpdateWidget(old);
+    // The folder's contents may have changed (the explorer's rows did): ask
+    // again, keeping what is shown until the answer comes.
+    if (old.reader != widget.reader || old.folder.id != widget.folder.id) {
+      _asked = false;
+    }
     _scheduleReport();
   }
 
@@ -197,8 +227,9 @@ class _FolderCoverMosaicState extends State<FolderCoverMosaic> {
     final reader = widget.reader;
     if (reader == null) return;
     _asked = true;
+    final id = ++_askId;
     unawaited(reader.coversOf(widget.folder).then((covers) {
-      if (!mounted) return;
+      if (!mounted || id != _askId) return;
       _acquire(covers);
       setState(() => _covers = covers);
       _scheduleReport();

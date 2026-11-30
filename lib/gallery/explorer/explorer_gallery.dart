@@ -174,6 +174,9 @@ class _ExplorerGalleryState extends State<ExplorerGallery> {
     }
     _modelKey = key;
     _modelItems = widget.items;
+    // The folder's rows changed (a sync, new thumbnails): folder covers read
+    // again.
+    _covers = null;
     // A drag's range is positions in the old order: it ends with it.
     _endDrag();
     final model = buildGalleryModel(

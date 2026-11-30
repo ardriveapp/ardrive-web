@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:ardrive/authentication/ardrive_auth.dart';
@@ -107,6 +108,69 @@ void main() {
 
     test('none at all is empty', () {
       expect(pickFolderCovers(const [], typeLabel: _label), isEmpty);
+    });
+  });
+
+  group('FolderCoverReader', () {
+    final folder = folderItem('f1');
+    FileDataTableItem img(String id) =>
+        fileItem(id, name: '$id.jpg', variants: [variant('t-$id', 100, 100)]);
+
+    test('reads again each time: a folder that gains images follows', () async {
+      var files = <FileDataTableItem>[];
+      final reader = FolderCoverReader(
+        readFiles: (_, __) async => files,
+        typeLabel: _label,
+      );
+      expect(await reader.coversOf(folder), isEmpty);
+      files = [img('a')];
+      expect((await reader.coversOf(folder)).map((e) => e.fileId), ['a']);
+    });
+
+    test('a failed read is not remembered', () async {
+      var fail = true;
+      final reader = FolderCoverReader(
+        readFiles: (_, __) async {
+          if (fail) throw StateError('db');
+          return [img('a')];
+        },
+        typeLabel: _label,
+      );
+      expect(await reader.coversOf(folder), isEmpty);
+      fail = false;
+      expect(await reader.coversOf(folder), hasLength(1));
+    });
+
+    test('no more than two reads are in flight, the rest queue', () async {
+      final gates = <Completer<void>>[];
+      var running = 0, most = 0, done = 0;
+      final reader = FolderCoverReader(
+        readFiles: (_, __) async {
+          running++;
+          most = most > running ? most : running;
+          final gate = Completer<void>();
+          gates.add(gate);
+          await gate.future;
+          running--;
+          return [img('a')];
+        },
+        typeLabel: _label,
+      );
+      final all = [
+        for (var i = 0; i < 6; i++)
+          reader.coversOf(folderItem('f$i')).then((_) => done++),
+      ];
+      await Future<void>.delayed(Duration.zero);
+      expect(gates.length, 2);
+      while (done < 6) {
+        for (final g in gates.where((g) => !g.isCompleted).toList()) {
+          g.complete();
+        }
+        await Future<void>.delayed(Duration.zero);
+      }
+      await Future.wait(all);
+      expect(most, 2);
+      expect(gates.length, 6);
     });
   });
 
@@ -252,6 +316,19 @@ void main() {
       expect(find.byKey(const ValueKey('gallery-folder-cover-skeleton')),
           findsNWidgets(2));
       expect(fetcher.fetched.toSet(), {'t-a', 't-b'});
+    });
+
+    testWidgets('a cover follows the folder when its rows change',
+        (tester) async {
+      final inside = <String, List<FileDataTableItem>>{'f1': const []};
+      final folder = folderItem('f1', name: 'Lisbon');
+      await pump(tester, app([folder], inside));
+      expect(cover, findsNothing);
+
+      inside['f1'] = [photo('a')];
+      // The explorer's rows change (a new list): the folder is read again.
+      await pump(tester, app([folder, folderItem('f2')], inside));
+      expect(cover, findsOneWidget);
     });
 
     testWidgets('no images keeps the plain folder mark', (tester) async {
