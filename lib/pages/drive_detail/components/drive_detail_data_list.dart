@@ -312,15 +312,18 @@ Widget _buildDataListContent(
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SyncingDriveNotice(driveId: folder.driveId),
               Expanded(
-                child: _buildGallery(
-                  context,
-                  items: filteredItems,
-                  folder: folder,
-                  selectedItem: selectedItem,
-                  drive: drive,
-                  lockMultiSelect: _multiSelectLocked(context, folder.driveId),
+                child: SyncingDriveNotice(
+                  driveId: folder.driveId,
+                  child: _buildGallery(
+                    context,
+                    items: filteredItems,
+                    folder: folder,
+                    selectedItem: selectedItem,
+                    drive: drive,
+                    lockMultiSelect:
+                        _multiSelectLocked(context, folder.driveId),
+                  ),
                 ),
               ),
             ],
@@ -481,9 +484,11 @@ Widget _buildDataListContent(
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Draws nothing unless a sync is holding multi-select shut.
-            SyncingDriveNotice(driveId: folder.driveId),
-            Expanded(child: table),
+            // Floats over the table, and only while a sync is holding
+            // multi-select shut.
+            Expanded(
+              child: SyncingDriveNotice(driveId: folder.driveId, child: table),
+            ),
           ],
         );
       },

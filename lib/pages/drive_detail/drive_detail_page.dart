@@ -1318,28 +1318,24 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
     if (state.viewMode != ExplorerViewMode.gallery &&
         _collapsesPublicationHeader(state, hasSubfolders || hasFiles) &&
         filteredItems.isNotEmpty) {
-      return ArDriveItemList(
-        controller: _scrollController,
-        drive: state.currentDrive,
-        items: filteredItems,
-        selectedItem: state.selectedItem,
-        leadingSlivers: [
-          _publicationHeaderSliver(
-            state,
-            compact: true,
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            below: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _phoneViewSwitchRow(state),
-                // The same warning the wide table carries, as below.
-                SyncingDriveNotice(driveId: state.currentDrive.id),
-              ],
+      return SyncingDriveNotice(
+        driveId: state.currentDrive.id,
+        child: ArDriveItemList(
+          controller: _scrollController,
+          drive: state.currentDrive,
+          items: filteredItems,
+          selectedItem: state.selectedItem,
+          leadingSlivers: [
+            _publicationHeaderSliver(
+              state,
+              compact: true,
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              below: _phoneViewSwitchRow(state),
             ),
-          ),
-        ],
-        leadingExtent: _publicationHeaderExtent,
-        pinnedInset: PublicationBar.height,
+          ],
+          leadingExtent: _publicationHeaderExtent,
+          pinnedInset: PublicationBar.height,
+        ),
       );
     }
 
@@ -1376,45 +1372,44 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
               ],
             ),
           ),
-        // The same warning the wide table carries. A phone reads a
-        // half-walked drive exactly as a desktop does, and this is the
-        // surface with the least room to work out for itself that a short
-        // list is short because a sync is still running.
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: SyncingDriveNotice(driveId: state.currentDrive.id),
-        ),
+        // The same warning the wide table carries, floating over the list. A
+        // phone reads a half-walked drive exactly as a desktop does, and this
+        // is the surface with the least room to work out for itself that a
+        // short list is short because a sync is still running.
         Expanded(
-          child: (hasSubfolders || hasFiles)
-              ? filteredItems.isEmpty
-                  ? _allItemsHidden(context)
-                  : state.viewMode == ExplorerViewMode.gallery
-                      ? _buildGallery(
-                          context,
-                          items: filteredItems,
-                          folder: state.folderInView.folder,
-                          selectedItem: state.selectedItem,
-                          drive: state.currentDrive,
-                          lockMultiSelect: _multiSelectLocked(
-                              context, state.folderInView.folder.driveId),
-                          scrollController: _scrollController,
-                        )
-                      : ArDriveItemList(
-                          controller: _scrollController,
-                          drive: state.currentDrive,
-                          items: filteredItems,
-                          selectedItem: state.selectedItem,
-                        )
-              : DriveDetailFolderEmptyCard(
-                  promptToAddFiles: state.hasWritePermissions,
-                  isPrivate: state.currentDrive.isPrivate,
-                  driveId: state.currentDrive.id,
-                  parentFolderId: state.folderInView.folder.id,
-                  folderName: state.folderInView.folder.name,
-                  contentsStillArriving: state.contentsStillArriving,
-                  isRootFolder:
-                      state.folderInView.folder.parentFolderId == null,
-                ),
+          child: SyncingDriveNotice(
+            driveId: state.currentDrive.id,
+            child: (hasSubfolders || hasFiles)
+                ? filteredItems.isEmpty
+                    ? _allItemsHidden(context)
+                    : state.viewMode == ExplorerViewMode.gallery
+                        ? _buildGallery(
+                            context,
+                            items: filteredItems,
+                            folder: state.folderInView.folder,
+                            selectedItem: state.selectedItem,
+                            drive: state.currentDrive,
+                            lockMultiSelect: _multiSelectLocked(
+                                context, state.folderInView.folder.driveId),
+                            scrollController: _scrollController,
+                          )
+                        : ArDriveItemList(
+                            controller: _scrollController,
+                            drive: state.currentDrive,
+                            items: filteredItems,
+                            selectedItem: state.selectedItem,
+                          )
+                : DriveDetailFolderEmptyCard(
+                    promptToAddFiles: state.hasWritePermissions,
+                    isPrivate: state.currentDrive.isPrivate,
+                    driveId: state.currentDrive.id,
+                    parentFolderId: state.folderInView.folder.id,
+                    folderName: state.folderInView.folder.name,
+                    contentsStillArriving: state.contentsStillArriving,
+                    isRootFolder:
+                        state.folderInView.folder.parentFolderId == null,
+                  ),
+          ),
         ),
       ],
     );

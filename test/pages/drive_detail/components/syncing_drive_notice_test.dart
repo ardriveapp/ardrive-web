@@ -37,7 +37,10 @@ void main() {
           home: Scaffold(
             body: BlocProvider<SyncCubit>.value(
               value: syncCubit,
-              child: const SyncingDriveNotice(driveId: 'drive-on-screen'),
+              child: const SyncingDriveNotice(
+                driveId: 'drive-on-screen',
+                child: SizedBox.expand(),
+              ),
             ),
           ),
         ),
@@ -78,39 +81,62 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text(line), findsNothing);
-    // And it leaves nothing behind in the layout it was sharing.
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(tester.getSize(find.byType(SyncingDriveNotice)).height, 0);
   });
 
-  testWidgets('it floats over the explorer and moves nothing under it',
-      (tester) async {
-    final table = GlobalKey();
-    await tester.pumpWidget(ArDriveTheme(
-      themeData: lightTheme(),
-      child: MaterialApp(
-        localizationsDelegates: const [
-          AppLocalizations.delegate,
-          GlobalMaterialLocalizations.delegate,
-          GlobalWidgetsLocalizations.delegate,
-          GlobalCupertinoLocalizations.delegate,
-        ],
-        supportedLocales: const [Locale('en', '')],
-        home: Scaffold(
-          body: BlocProvider<SyncCubit>.value(
-            value: syncCubit,
-            child: Column(
-              children: [
-                const SyncingDriveNotice(driveId: 'drive-on-screen'),
-                Expanded(child: SizedBox.expand(key: table)),
-              ],
+  Future<void> pumpExplorer(
+    WidgetTester tester, {
+    required GlobalKey table,
+    required GlobalKey bar,
+    required ValueNotifier<double> panel,
+  }) =>
+      tester.pumpWidget(ArDriveTheme(
+        themeData: lightTheme(),
+        child: MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          supportedLocales: const [Locale('en', '')],
+          home: Scaffold(
+            // The phone's bottom bar: outside the explorer.
+            bottomNavigationBar: SizedBox(key: bar, height: 80),
+            body: BlocProvider<SyncCubit>.value(
+              value: syncCubit,
+              child: ValueListenableBuilder<double>(
+                valueListenable: panel,
+                // The details panel opening narrows the explorer, with no
+                // change to the window.
+                builder: (context, width, _) => Row(
+                  children: [
+                    Expanded(
+                      child: SyncingDriveNotice(
+                        driveId: 'drive-on-screen',
+                        child: SizedBox.expand(key: table),
+                      ),
+                    ),
+                    SizedBox(width: width),
+                  ],
+                ),
+              ),
             ),
           ),
         ),
-      ),
-    ));
+      ));
+
+  testWidgets(
+      'it floats inside the explorer, above the bottom bar, and moves '
+      'nothing', (tester) async {
+    final table = GlobalKey();
+    final bar = GlobalKey();
+    await pumpExplorer(
+      tester,
+      table: table,
+      bar: bar,
+      panel: ValueNotifier(0),
+    );
     final before = tester.getRect(find.byKey(table));
-    expect(tester.getSize(find.byType(SyncingDriveNotice)).height, 0);
 
     stateController.add(SyncInProgress(trigger: SyncTrigger.background));
     await tester.pumpAndSettle();
@@ -118,10 +144,13 @@ void main() {
     expect(find.text(line), findsOneWidget);
     expect(tester.getRect(find.byKey(table)), before,
         reason: 'the table does not move when the notice appears');
-    expect(tester.getSize(find.byType(SyncingDriveNotice)).height, 0);
-    // Inside the explorer, at its bottom, not over its header.
     final notice = tester.getRect(find.byType(ArDriveNotice));
-    expect(notice.bottom, lessThanOrEqualTo(before.bottom));
+    expect(before.contains(notice.topLeft), isTrue);
+    expect(before.contains(notice.bottomRight - const Offset(1, 1)), isTrue,
+        reason: 'inside the explorer, not the window');
+    expect(
+        notice.bottom, lessThanOrEqualTo(tester.getRect(find.byKey(bar)).top),
+        reason: 'above the bottom bar, which it must not cover');
     expect(notice.top, greaterThan(before.top));
 
     stateController.add(SyncComplete(
@@ -133,6 +162,31 @@ void main() {
 
     expect(find.text(line), findsNothing);
     expect(tester.getRect(find.byKey(table)), before);
+  });
+
+  testWidgets('it follows the explorer when its width changes', (tester) async {
+    final table = GlobalKey();
+    final panel = ValueNotifier<double>(0);
+    await pumpExplorer(
+      tester,
+      table: table,
+      bar: GlobalKey(),
+      panel: panel,
+    );
+    stateController.add(SyncInProgress(trigger: SyncTrigger.background));
+    await tester.pumpAndSettle();
+    final wide = tester.getRect(find.byType(ArDriveNotice));
+
+    panel.value = 500;
+    await tester.pumpAndSettle();
+
+    final narrow = tester.getRect(find.byType(ArDriveNotice));
+    final explorer = tester.getRect(find.byKey(table));
+    expect(explorer.width, lessThan(400));
+    expect(narrow.center.dx, closeTo(explorer.center.dx, 0.5),
+        reason: 'centred on the explorer as it is now, not as it was');
+    expect(narrow.center.dx, lessThan(wide.center.dx));
+    expect(narrow.right, lessThanOrEqualTo(explorer.right));
   });
 
   test('the notice and the lock read the same condition', () {

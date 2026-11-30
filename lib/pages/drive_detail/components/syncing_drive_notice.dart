@@ -2,6 +2,7 @@ import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 /// Says that selecting several items is off while a sync is running, for as
@@ -29,7 +30,15 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 /// list that quietly understates itself is the worst thing this surface could
 /// do.
 class SyncingDriveNotice extends StatefulWidget {
-  const SyncingDriveNotice({super.key, required this.driveId});
+  const SyncingDriveNotice({
+    super.key,
+    required this.driveId,
+    required this.child,
+  });
+
+  /// The explorer's content (the table, the gallery or the list), which the
+  /// notice floats over without moving.
+  final Widget child;
 
   /// The drive on screen, so the notice appears only when the sync running is
   /// one that actually holds this drive's selection shut.
@@ -93,11 +102,10 @@ class SyncingDriveNotice extends StatefulWidget {
 /// Notices that ask for something (a form's error, a dialog's warning) stay in
 /// the flow of what they are about.
 ///
-/// The widget keeps its place in each caller's column as an empty, zero-height
-/// box, which also tells it where the explorer is.
+/// It is a [Stack] around the explorer's own content, not an entry in the
+/// app's overlay, so it follows the explorer's real bounds as the details
+/// panel opens or the sidebar collapses, and never reaches the bottom bar.
 class _SyncingDriveNoticeState extends State<SyncingDriveNotice> {
-  final _overlay = OverlayPortalController();
-
   /// Wide enough to read on one or two lines, no wider.
   static const double _maxWidth = 560;
 
@@ -111,55 +119,40 @@ class _SyncingDriveNoticeState extends State<SyncingDriveNotice> {
       driveId: widget.driveId,
     );
 
-    if (shown != _overlay.isShowing) {
-      // Not during build: the overlay is another widget's to rebuild.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        if (shown) {
-          if (!_overlay.isShowing) _overlay.show();
-        } else if (_overlay.isShowing) {
-          _overlay.hide();
-        }
-      });
-    }
-
-    // Read again on a resize, which moves the explorer.
-    MediaQuery.sizeOf(context);
-
-    return OverlayPortal(
-      controller: _overlay,
-      overlayChildBuilder: _buildNotice,
-      child: const SizedBox(width: double.infinity, height: 0),
-    );
-  }
-
-  Widget _buildNotice(BuildContext overlayContext) {
-    final box = context.findRenderObject();
-    var left = 0.0;
-    var width = MediaQuery.sizeOf(overlayContext).width;
-    if (box is RenderBox && box.hasSize && box.attached) {
-      left = box.localToGlobal(Offset.zero).dx;
-      width = box.size.width;
-    }
-
-    return Positioned(
-      left: left,
-      width: width,
-      bottom: 0,
-      child: IgnorePointer(
-        child: Padding(
-          padding: const EdgeInsets.all(ArDriveSpacing.md),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: _maxWidth),
-              child: ArDriveNotice(
-                type: ArDriveNoticeType.info,
-                message: appLocalizationsOf(context).syncStillReadingThisDrive,
+    // The content keeps one place in the tree whether or not the notice is
+    // there, so showing it rebuilds nothing under it.
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        widget.child,
+        if (shown)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            // Painted on top, but read first: a screen reader should hear that
+            // the list is still filling before it reads the list.
+            child: Semantics(
+              sortKey: const OrdinalSortKey(-1),
+              container: true,
+              child: IgnorePointer(
+                child: Padding(
+                  padding: const EdgeInsets.all(ArDriveSpacing.md),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: _maxWidth),
+                      child: ArDriveNotice(
+                        type: ArDriveNoticeType.info,
+                        message: appLocalizationsOf(context)
+                            .syncStillReadingThisDrive,
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
-        ),
-      ),
+      ],
     );
   }
 }
