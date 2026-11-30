@@ -7,6 +7,7 @@ import 'package:ardrive/device_unlock/data/device_tabs.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/models/daos/daos.dart';
 import 'package:ardrive/components/icon_theme_switcher.dart';
+import 'package:ardrive/components/signing_out_cover.dart';
 import 'package:ardrive/components/wallet_gradient_avatar.dart';
 import 'package:ardrive/entities/profile_types.dart';
 import 'package:ardrive/locked_drives/domain/drive_unlock_session.dart';
@@ -1032,6 +1033,9 @@ class __LogoutButtonState extends State<_LogoutButton> {
           final arDriveAuth = context.read<ArDriveAuth>();
           final profileCubit = context.read<ProfileCubit>();
 
+          // Held before the card goes: its context is gone with the shell.
+          final removeCover = showSigningOutCover(Navigator.of(context));
+
           widget.onLogout();
 
           arDriveAuth.logout().then(
@@ -1040,7 +1044,7 @@ class __LogoutButtonState extends State<_LogoutButton> {
               PlausibleEventTracker.trackPageview(
                   page: PlausiblePageView.logout);
             },
-          );
+          ).whenComplete(removeCover);
         },
         child: Container(
           color: _isHovering
