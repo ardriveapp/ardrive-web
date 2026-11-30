@@ -7,6 +7,7 @@ import 'package:ardrive/drive_state/domain/drive_state_creation_service.dart';
 import 'package:ardrive/drive_state/domain/drive_state_uploader.dart';
 import 'package:ardrive/publication/data/publication_repository.dart';
 import 'package:ardrive/publication/data/publication_uploader.dart';
+import 'package:ardrive/publication/domain/private_app.dart';
 import 'package:ardrive/publication/domain/private_page.dart';
 import 'package:ardrive/publication/domain/publication_files.dart';
 import 'package:ardrive/publication/domain/sealed/seal_codec.dart';
@@ -85,6 +86,7 @@ class PublicationJob {
     required this.cover,
     required this.social,
     this.privatePage,
+    this.privateApp,
     required this.snapshot,
     required this.release,
     required this.files,
@@ -92,7 +94,11 @@ class PublicationJob {
     this.generatedCard = false,
     required this.labels,
     required this.method,
-  });
+  })  : assert(
+            privateApp == null || privatePage == null, 'an app is not a page'),
+        assert(
+            privateApp == null || scope.folderIdOrNull == privateApp.folderId,
+            "an app's scope is its folder");
 
   final String publicationId;
   final String driveId;
@@ -124,6 +130,12 @@ class PublicationJob {
   final PrivatePagePlan? privatePage;
 
   bool get isPrivatePage => privatePage != null;
+
+  /// A private app's sealed list of paths, keys and slots; null for every
+  /// other publication. Its [scope] is the app's folder.
+  final PrivateAppPlan? privateApp;
+
+  bool get isPrivateApp => privateApp != null;
 
   /// Whether its parts are signed: from then on it is frozen, and a retry
   /// posts what is left of it rather than signing anew.
@@ -186,6 +198,7 @@ class PublicationJob {
       cover: cover,
       social: social,
       privatePage: privatePage,
+      privateApp: privateApp,
       snapshot: snapshot,
       release: release,
       files: files,
@@ -232,6 +245,7 @@ class PublicationLabels {
     required this.openPage,
     required this.moreFiles,
     this.privatePage = 'Private page',
+    this.privateApp = 'Private app',
   });
 
   final String filesPage;
@@ -239,6 +253,9 @@ class PublicationLabels {
 
   /// A private page's window title when its owner left the title empty.
   final String privatePage;
+
+  /// A private app's window title when its owner left the title empty.
+  final String privateApp;
 
   /// Holds `{count}`.
   final String moreFiles;
@@ -319,19 +336,21 @@ class PublicationPublisher {
   List<int> itemSizesOf(PublicationJob job) {
     const placeholderId = 'PLACEHOLDER_TRANSACTION_ID_0000000000000000';
     final hasSnapshot = job.snapshot is! NoSnapshot;
-    final items = job.isPrivatePage
-        ? _privateItemsForSize(job, placeholderId)
-        : _items(
-            job,
-            snapshotTxId: hasSnapshot ? placeholderId : null,
-            snapshotTags: job._snapshotTags ??
-                switch (job.snapshot) {
-                  ReusedSnapshot(:final tags) => tags,
-                  NewSnapshot() || NoSnapshot() => const {},
-                },
-            idOf: (_) => placeholderId,
-            publishedAt: publicationTimestamp(_now()),
-          );
+    final items = job.isPrivateApp
+        ? _appItemsForSize(job, placeholderId)
+        : job.isPrivatePage
+            ? _privateItemsForSize(job, placeholderId)
+            : _items(
+                job,
+                snapshotTxId: hasSnapshot ? placeholderId : null,
+                snapshotTags: job._snapshotTags ??
+                    switch (job.snapshot) {
+                      ReusedSnapshot(:final tags) => tags,
+                      NewSnapshot() || NoSnapshot() => const {},
+                    },
+                idOf: (_) => placeholderId,
+                publishedAt: publicationTimestamp(_now()),
+              );
     // Each data item's header: its signature, owner and tags.
     const header = 1100;
     return [
@@ -471,8 +490,11 @@ class PublicationPublisher {
     if (job.method == UploadMethod.turbo) {
       onStep?.call(PublicationStep.warmUp);
       await _warmUp(version.txId, parts: [
+        if (job.isPrivateApp) 'sealed',
         if (job.isPrivatePage) ...['sealed', 'catalog'],
-        if (!job.isPrivatePage && job.scope is! PublicationFileScope)
+        if (!job.isPrivatePage &&
+            !job.isPrivateApp &&
+            job.scope is! PublicationFileScope)
           'snapshot',
       ]);
     }
@@ -495,6 +517,7 @@ class PublicationPublisher {
   }
 
   Future<List<_Signed>> _sign(PublicationJob job, Wallet wallet) async {
+    if (job.isPrivateApp) return _signApp(job, wallet);
     if (job.isPrivatePage) return _signPrivate(job, wallet);
     job._publishedAt ??= publicationTimestamp(_now());
     final signed = <_Signed>[];
@@ -585,15 +608,163 @@ class PublicationPublisher {
     return signed;
   }
 
+  // A private app (docs/ArweaveFS.md, "The sealed block of an app"): the
+  // sealed list of its paths, then publication.json naming that, then the
+  // unlock page, then the manifest. The app's files are not uploaded, nor are
+  // the loader's: the manifest names the release's by transaction ID.
+
+  /// Stands for the sealed block's own ID while it is sealed: the block is
+  /// bound to publication.json's identity and text, not to that ID.
+  static const _unknownTxId = 'PLACEHOLDER_TRANSACTION_ID_0000000000000000';
+
+  Future<List<_Signed>> _signApp(PublicationJob job, Wallet wallet) async {
+    job._publishedAt ??= publicationTimestamp(_now());
+    // A new IV every time the block is encrypted, as for a private page: a
+    // signing that stopped partway is signed again from the start, and the
+    // block is then a new plaintext under the same key.
+    final sealedIv = secureRandomBytes(ivBytes);
+    final plan = job.privateApp!;
+    final signed = <_Signed>[];
+    final ids = <String, String>{
+      for (final image in [job.icon, job.cover, job.social])
+        if (image is ExistingPublicationImage) ...image.files,
+    };
+    Future<String> sign(PublicationItem item) async {
+      final dataItem = await _uploader.sign(item, wallet);
+      signed.add(_Signed(item.name, dataItem));
+      return ids[item.name] = dataItem.id;
+    }
+
+    for (final item in _imageItems(job)) {
+      await sign(item);
+    }
+    final draft = jsonDecode(_privatePublicationJson(
+      job,
+      sealedTxId: _unknownTxId,
+      sealedIv: sealedIv,
+      publishedAt: job._publishedAt!,
+    )) as Map;
+    final sealed = await Sealing()
+        .sealBlock(plan.publicationKey, sealedIv, plan.sealedBlock(), draft);
+    _refuseOversizedSealed(sealed.length, app: true);
+    final sealedTxId = await sign(_part(job, 'sealed', sealed));
+    for (final item in _appPageItems(
+      job,
+      sealedTxId: sealedTxId,
+      sealedIv: sealedIv,
+      socialId: ids['social.jpg'],
+      publishedAt: job._publishedAt!,
+    )) {
+      await sign(item);
+    }
+    signed.add(_Signed(
+        'manifest', await _uploader.sign(_manifestItem(job, ids), wallet)));
+    return signed;
+  }
+
+  /// [_signApp]'s items with placeholder IDs, for the cost: images, the
+  /// sealed block (measured, not encrypted: AES-GCM adds its tag),
+  /// publication.json, the unlock page and the manifest. Nothing of the
+  /// app's own files, so the cost does not depend on its size.
+  List<PublicationItem> _appItemsForSize(
+      PublicationJob job, String placeholderId) {
+    final plan = job.privateApp!;
+    final sealedSize =
+        utf8.encode(canonicalJson(plan.sealedBlock())).length + tagBytes;
+    _refuseOversizedSealed(sealedSize, app: true);
+    final ids = <String, String>{
+      for (final image in [job.icon, job.cover, job.social])
+        if (image is ExistingPublicationImage) ...image.files,
+      for (final item in _imageItems(job)) item.name: placeholderId,
+      'sealed': placeholderId,
+    };
+    final pages = _appPageItems(
+      job,
+      sealedTxId: placeholderId,
+      sealedIv: Uint8List(ivBytes),
+      socialId: ids['social.jpg'],
+      publishedAt: publicationTimestamp(_now()),
+    );
+    for (final item in pages) {
+      ids[item.name] = placeholderId;
+    }
+    return [
+      ..._imageItems(job),
+      _part(job, 'sealed', Uint8List(sealedSize)),
+      ...pages,
+      _manifestItem(job, ids),
+    ];
+  }
+
+  /// `publication.json` and the unlock page, which is the app's
+  /// `index.html`: the release's `unlock.html` with the title, description
+  /// and card the owner gave, so a link preview works. Nothing from the
+  /// drive: no name, no count.
+  List<PublicationItem> _appPageItems(
+    PublicationJob job, {
+    required String sealedTxId,
+    required Uint8List sealedIv,
+    required String? socialId,
+    required String publishedAt,
+  }) {
+    final unlock = job.release.unlockHtml;
+    if (unlock == null) {
+      throw const PublicationFailure(
+        PublicationStep.publication,
+        'The ArDrive release this app would run from has no private app '
+        'loader. Nothing was uploaded.',
+        canRetry: false,
+      );
+    }
+    final part = publicationPartTags(job.publicationId);
+    final settings = _privatePublicationJson(job,
+        sealedTxId: sealedTxId, sealedIv: sealedIv, publishedAt: publishedAt);
+    if (utf8.encode(settings).length > maxPublicationJsonBytes) {
+      throw const PublicationFailure(
+        PublicationStep.publication,
+        "This app's title, description or keywords are too long. Nothing was "
+        'uploaded. Shorten them and try again.',
+        canRetry: false,
+      );
+    }
+    PublicationItem text(String name, String content, String type) =>
+        PublicationItem(
+          name: name,
+          data: Uint8List.fromList(utf8.encode(content)),
+          contentType: type,
+          tags: part,
+        );
+    return [
+      text('publication.json', settings, 'application/json'),
+      text(
+        'index.html',
+        buildPublicationIndexHtml(
+          unlock,
+          title: job.title.isEmpty ? job.labels.privateApp : job.title,
+          description: job.description,
+          icons: job.icon != null
+              ? (small: 'icon-32.png', touch: 'icon-180.png')
+              : null,
+          socialImageUrl:
+              socialId == null ? null : '${_gatewayUrl()}/$socialId',
+          noindex: true,
+        ),
+        'text/html',
+      ),
+    ];
+  }
+
   /// A reader refuses a sealed part over [maxSealedBytes], so a page whose
   /// file list is that long would be paid for and never open. Thrown when
   /// pricing, before anything is uploaded.
-  void _refuseOversizedSealed(int bytes) {
+  void _refuseOversizedSealed(int bytes, {bool app = false}) {
     if (bytes <= maxSealedBytes) return;
-    throw const PublicationFailure(
+    throw PublicationFailure(
       PublicationStep.publication,
-      'This page has too many files to publish as one page. Nothing was '
-      'uploaded. Publish a folder of it instead.',
+      app
+          ? 'This app has too many files to publish. Nothing was uploaded.'
+          : 'This page has too many files to publish as one page. Nothing '
+              'was uploaded. Publish a folder of it instead.',
       canRetry: false,
     );
   }
@@ -659,11 +830,12 @@ class PublicationPublisher {
       buildPrivatePublicationJson(
         publicationId: job.publicationId,
         driveId: job.driveId,
-        folderId: job.scope.folderIdOrNull,
+        folderId: job.isPrivateApp ? null : job.scope.folderIdOrNull,
+        appFolderId: job.isPrivateApp ? job.privateApp!.folderId : null,
         owner: job.owner,
         sealedTxId: sealedTxId,
         sealedIv: b64u(sealedIv),
-        slots: job.privatePage!.slots,
+        slots: job.privateApp?.slots ?? job.privatePage!.slots,
         title: job.title,
         description: job.description,
         ownerName: job.ownerName,
@@ -859,7 +1031,9 @@ class PublicationPublisher {
       PublicationItem(
         name: 'manifest',
         data: Uint8List.fromList(
-          utf8.encode(buildPublicationManifest(job.release.manifest, ids)),
+          utf8.encode(job.isPrivateApp
+              ? buildPrivateAppManifest(job.release.manifest, ids)
+              : buildPublicationManifest(job.release.manifest, ids)),
         ),
         contentType: 'application/x.arweave-manifest+json',
         tags: [
@@ -868,8 +1042,10 @@ class PublicationPublisher {
             publicationId: job.publicationId,
             folderId: job.scope.folderIdOrNull,
             fileId: job.scope.fileIdOrNull,
-            version:
-                job.isPrivatePage ? PublicationConfig.privatePageVersion : null,
+            version: job.isPrivatePage || job.isPrivateApp
+                ? PublicationConfig.privatePageVersion
+                : null,
+            kind: job.isPrivateApp ? 'app' : null,
           ),
           for (final keyword in job.keywords) (name: 'Keyword', value: keyword),
         ],

@@ -26,6 +26,10 @@ class EntityTag {
   static const publicationFileId = 'Publication-File-Id';
   static const publicationVersion = 'Publication-Version';
 
+  /// `app` on a private app's Publication, and on no other. Optional: no
+  /// reader depends on it.
+  static const publicationKind = 'Publication-Kind';
+
   static const drivePrivacy = 'Drive-Privacy';
   static const driveAuthMode = 'Drive-Auth-Mode';
 

@@ -6,6 +6,10 @@ import 'package:archive/archive.dart' show GZipDecoder;
 import 'package:ardrive/publication/domain/private_app.dart'
     show DataCipherTags;
 import 'package:ardrive/publication/domain/publication_config.dart';
+import 'package:ardrive/publication/domain/sealed/seal_codec.dart'
+    show SealError, parsePublicationText, readPrivatePublication;
+import 'package:ardrive/publication/domain/publication_files.dart'
+    show privateAppLoaderPaths, privateAppUnlockPath;
 import 'package:ardrive/services/arweave/graphql/graphql_api.graphql.dart';
 import 'package:ardrive/utils/graphql_retry.dart';
 import 'package:ardrive/utils/logger.dart';
@@ -27,6 +31,7 @@ class PublishedVersion extends Equatable {
     required this.scope,
     required this.publishedAt,
     this.minedAtHeight,
+    this.isApp = false,
   });
 
   final String txId;
@@ -43,9 +48,13 @@ class PublishedVersion extends Equatable {
   /// Null while it is not in a block yet.
   final int? minedAtHeight;
 
+  /// Whether it carries `Publication-Kind: app`: a private app, whose scope
+  /// is its folder. The tag is optional, so false means "not known to be".
+  final bool isApp;
+
   @override
   List<Object?> get props =>
-      [txId, publicationId, driveId, scope, publishedAt, minedAtHeight];
+      [txId, publicationId, driveId, scope, publishedAt, minedAtHeight, isApp];
 }
 
 /// A publication and its versions, newest first.
@@ -90,6 +99,10 @@ class PublishedContent {
 /// Where a release says which publications it opens.
 const publicationCapabilitiesPath = 'publication-capabilities.json';
 
+/// The `privateApps` this build writes apps for, and the one a release's
+/// `publication-capabilities.json` must list for the option to be offered.
+const privateAppsCapability = 1;
+
 class PublicationRelease {
   const PublicationRelease({
     required this.manifestId,
@@ -97,6 +110,8 @@ class PublicationRelease {
     required this.indexHtml,
     required this.version,
     this.publicationVersion = 1,
+    this.privateApps = 0,
+    this.unlockHtml,
   });
 
   final String manifestId;
@@ -108,6 +123,19 @@ class PublicationRelease {
   /// `publication-capabilities.json`; 1 for a release built before it.
   final int publicationVersion;
 
+  /// The private app loader's version, from `privateApps` in the same file;
+  /// 0 for a release without the loader.
+  final int privateApps;
+
+  /// The release's `private-app/unlock.html`, which an app's `index.html` is
+  /// made from. Read only when the release declares the loader.
+  final String? unlockHtml;
+
+  /// Whether the release carries the private app loader, so that an app
+  /// published against it opens. Without it the option is not offered.
+  bool get opensPrivateApps =>
+      privateApps >= privateAppsCapability && unlockHtml != null;
+
   /// Whether the release opens file pages.
   bool get opensFilePages =>
       publicationVersion >= PublicationConfig.fileScopeVersion;
@@ -115,6 +143,32 @@ class PublicationRelease {
   /// Whether the release opens private drive and folder pages.
   bool get opensPrivatePages =>
       publicationVersion >= PublicationConfig.privatePageVersion;
+}
+
+/// What a private app's version holds, read back to publish an update.
+class PublishedApp {
+  const PublishedApp({
+    required this.settings,
+    required this.folderId,
+    required this.title,
+    required this.description,
+    this.keywords = const [],
+    this.paths = const {},
+  });
+
+  /// Its `publication.json` as it was read: [slotsOf] and
+  /// [ownerPublicationKey] (with `allowApp`) take the slots and the key from
+  /// it.
+  final Map<String, dynamic> settings;
+
+  /// The app's folder.
+  final String folderId;
+  final String title;
+  final String description;
+  final List<String> keywords;
+
+  /// The version's own paths by transaction ID: `sealed` and any images.
+  final Map<String, String> paths;
 }
 
 class PublicationReadException implements Exception {
@@ -256,6 +310,7 @@ class PublicationRepository {
       scope: scope,
       publishedAt: DateTime.fromMillisecondsSinceEpoch(unixTime * 1000),
       minedAtHeight: node.block?.height,
+      isApp: tags[EntityTag.publicationKind] == 'app',
     );
   }
 
@@ -291,6 +346,63 @@ class PublicationRepository {
     );
   }
 
+  /// Reads back a private app's version: its `publication.json` as it is, and
+  /// the transactions of its own paths. An update needs the settings for the
+  /// slots, which give back the publication key. Not [readContent]: that
+  /// parses a page, and a page's reader refuses an app.
+  /// Throws [PublicationReadException].
+  Future<PublishedApp> readAppContent(String manifestTxId) async {
+    final manifest = await _readJson(manifestTxId);
+    final paths = (manifest['paths'] as Map?)?.cast<String, dynamic>() ?? {};
+    String? idOf(String path) => (paths[path] as Map?)?['id'] as String?;
+    final configId = idOf('publication.json');
+    if (configId == null) {
+      throw const PublicationReadException('no publication.json');
+    }
+    final String text;
+    final Map<String, dynamic> settings;
+    try {
+      text = utf8.decode(await _read(configId));
+      final decoded = parsePublicationText(text);
+      if (decoded is! Map<String, dynamic>) {
+        throw const PublicationReadException('publication.json: not an object');
+      }
+      settings = decoded;
+      // The spec's checks, app scope allowed: a page that is not an app, or a
+      // slot out of bounds, is not one to update here.
+      readPrivatePublication(settings, allowApp: true);
+    } on SealError catch (e) {
+      throw PublicationReadException('publication.json: ${e.message}');
+    } on FormatException catch (e) {
+      throw PublicationReadException('publication.json: ${e.message}');
+    }
+    final scope = settings['scope'];
+    if (scope is! Map || scope['type'] != 'app') {
+      throw const PublicationReadException('not a private app');
+    }
+    final keywords = settings['keywords'];
+    return PublishedApp(
+      settings: settings,
+      folderId: scope['folderId'] as String,
+      title: settings['title'] as String,
+      description: settings['description'] as String? ?? '',
+      keywords: keywords is List ? [...keywords.whereType<String>()] : const [],
+      paths: {
+        for (final path in _appOwnPaths)
+          if (idOf(path) case final id?) path: id,
+      },
+    );
+  }
+
+  static const _appOwnPaths = [
+    'sealed',
+    'icon-32.png',
+    'icon-180.png',
+    'icon-512.png',
+    'cover.jpg',
+    'social.jpg',
+  ];
+
   static const _ownPaths = [
     'snapshot',
     'sealed',
@@ -325,15 +437,39 @@ class PublicationRepository {
       }
     }
     var publicationVersion = 1;
+    var privateApps = 0;
     final capabilitiesId =
         (paths[publicationCapabilitiesPath] as Map?)?['id'] as String?;
     if (capabilitiesId != null) {
       try {
-        final declared =
-            (await _readJson(capabilitiesId))['publicationVersion'];
+        final capabilities = await _readJson(capabilitiesId);
+        final declared = capabilities['publicationVersion'];
         if (declared is int && declared > 1) publicationVersion = declared;
+        final apps = capabilities['privateApps'];
+        if (apps is int && apps >= privateAppsCapability) privateApps = apps;
       } catch (e) {
         logger.w('[publication] the release has unreadable capabilities');
+      }
+    }
+    // A release that says it has the loader but lacks a file of it, or its
+    // unlock page, is not one an app can open from: it counts as having none.
+    String? unlockHtml;
+    if (privateApps > 0) {
+      final listed = privateAppLoaderPaths.values
+              .every((path) => (paths[path] as Map?)?['id'] is String) &&
+          (paths[privateAppUnlockPath] as Map?)?['id'] is String;
+      if (!listed) {
+        logger.w('[publication] the release declares private apps but lacks '
+            'a loader file');
+        privateApps = 0;
+      } else {
+        try {
+          unlockHtml = utf8.decode(await _read(
+              (paths[privateAppUnlockPath] as Map)['id'] as String));
+        } catch (e) {
+          logger.w('[publication] the release has an unreadable unlock page');
+          privateApps = 0;
+        }
       }
     }
     return PublicationRelease(
@@ -342,6 +478,8 @@ class PublicationRepository {
       indexHtml: utf8.decode(await _read(indexId)),
       version: version,
       publicationVersion: publicationVersion,
+      privateApps: privateApps,
+      unlockHtml: unlockHtml,
     );
   }
 

@@ -398,7 +398,7 @@ There is no `snapshot`, `files.html` or `sitemap.xml`. `sealed` and `catalog` ar
 | `publication.json` | The settings |
 | `sealed` | The sealed block |
 | `sw.js` | The loader's service worker. At the root so that it can control the whole origin: a gateway cannot add `Service-Worker-Allowed` |
-| `_pa/loader.js`, `_pa/kdf-worker.js`, `_pa/unlock.css`, `_pa/argon2.umd.min.js` | The rest of the loader. Possibly the same transactions for every app |
+| `_pa/core.js`, `_pa/loader.js`, `_pa/kdf-worker.js`, `_pa/argon2.umd.min.js`, and `_pa/unlock.css` when the release has it | The rest of the loader. The same transactions for every app made against one release |
 | `icon-32.png`, `icon-180.png`, `icon-512.png`, `cover.jpg`, `social.jpg` | Only the images the owner set |
 
 The paths `sw.js`, `publication.json` and `sealed`, and everything under `_pa/`, are reserved for the loader (`isReservedPath` in `tool/publication/seal.mjs`). An app file at one of them is shadowed: it is not served, and the loader's own (or, for `sealed` and `publication.json`, the manifest's) is. A writer may still list such a path in the sealed block, and says so to the owner.

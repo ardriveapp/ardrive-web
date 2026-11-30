@@ -40,6 +40,9 @@ List<PublicationTag> publicationEntityTags({
   String? folderId,
   String? fileId,
   int? version,
+
+  /// `app` for a private app's Publication (docs/ArweaveFS.md, "Publication").
+  String? kind,
 }) =>
     [
       (name: EntityTag.arFs, value: arfsVersion),
@@ -56,6 +59,7 @@ List<PublicationTag> publicationEntityTags({
         value:
             '${version ?? (fileId != null ? filePublicationVersion : publicationVersion)}',
       ),
+      if (kind != null) (name: EntityTag.publicationKind, value: kind),
     ];
 
 /// The tags of every other file a publication adds: none is an entity.
@@ -342,6 +346,79 @@ String buildPublicationManifest(
     'version': '0.2.0',
     'index': {'path': 'index.html'},
     'fallback': {'id': index['id']},
+    'paths': paths,
+  });
+}
+
+/// The files of the ArDrive release a private app's manifest points at
+/// instead of uploading, by the path they have in the app's manifest, then
+/// their path in the release's own manifest. `sw.js` is at the root so that
+/// it can control the origin; the rest are under `_pa/`, which is the
+/// loader's (docs/ArweaveFS.md, "Manifest of a version 3 page").
+///
+/// `_pa/core.js` is not in the spec's list, but `sw.js`, `kdf-worker.js` and
+/// the unlock page all load it.
+const privateAppLoaderPaths = {
+  'sw.js': 'private-app/sw.js',
+  '_pa/core.js': 'private-app/core.js',
+  '_pa/loader.js': 'private-app/loader.js',
+  '_pa/kdf-worker.js': 'private-app/kdf-worker.js',
+  '_pa/argon2.umd.min.js': 'js/hash-wasm/argon2.umd.min.js',
+};
+
+/// Referenced when the release has it. The unlock page's look arrives with
+/// it, and a release without it still opens apps.
+const privateAppOptionalLoaderPaths = {
+  '_pa/unlock.css': 'private-app/unlock.css',
+};
+
+/// The release's page the app's `index.html` is made from.
+const privateAppUnlockPath = 'private-app/unlock.html';
+
+/// A private app's manifest (docs/ArweaveFS.md, "Manifest of a version 3
+/// page"): exactly the app's own paths, [ownPaths] (`index.html`,
+/// `publication.json`, `sealed` and any images, by transaction ID), and the
+/// loader's files by the transactions the release already has. Not the whole
+/// release: an app is not the viewer. `index.html`, the unlock page, is the
+/// index and the fallback, so any path shows it until the app is unlocked.
+String buildPrivateAppManifest(
+  Map<String, dynamic> releaseManifest,
+  Map<String, String> ownPaths,
+) {
+  if (releaseManifest['manifest'] != 'arweave/paths') {
+    throw const FormatException('the release is not an arweave/paths manifest');
+  }
+  final releasePaths =
+      (releaseManifest['paths'] as Map? ?? const {}).cast<String, dynamic>();
+  String? releaseId(String path) =>
+      (releasePaths[path] as Map?)?['id'] as String?;
+  final loader = <String, String>{};
+  for (final MapEntry(key: path, value: source)
+      in privateAppLoaderPaths.entries) {
+    final id = releaseId(source);
+    if (id == null) {
+      throw FormatException('the release has no $source');
+    }
+    loader[path] = id;
+  }
+  for (final MapEntry(key: path, value: source)
+      in privateAppOptionalLoaderPaths.entries) {
+    if (releaseId(source) case final id?) loader[path] = id;
+  }
+  for (final path in ['index.html', 'publication.json', 'sealed']) {
+    if (!ownPaths.containsKey(path)) {
+      throw FormatException('the app has no $path');
+    }
+  }
+  final paths = _sorted<dynamic>({
+    for (final entry in loader.entries) entry.key: {'id': entry.value},
+    for (final entry in ownPaths.entries) entry.key: {'id': entry.value},
+  });
+  return _json({
+    'manifest': 'arweave/paths',
+    'version': '0.2.0',
+    'index': {'path': 'index.html'},
+    'fallback': {'id': ownPaths['index.html']},
     'paths': paths,
   });
 }

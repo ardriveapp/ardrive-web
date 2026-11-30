@@ -122,6 +122,48 @@ void main() {
       });
     });
 
+    test('an app is a folder publication with Publication-Kind: app', () async {
+      Map<String, dynamic> node(String id, Map<String, String> extra) => {
+            'cursor': id,
+            'node': {
+              'id': id,
+              'owner': {'address': 'OWNER'},
+              'bundledIn': null,
+              'block': null,
+              'tags': [
+                for (final MapEntry(:key, :value) in {
+                  'Entity-Type': 'publication',
+                  'Drive-Id': 'drive',
+                  'Publication-Id': 'pub-$id',
+                  'Publication-Scope': 'folder-1',
+                  'Unix-Time': '1792800000',
+                  ...extra,
+                }.entries)
+                  {'name': key, 'value': value},
+              ],
+            },
+          };
+      final found = await repository([
+        {
+          'transactions': {
+            'pageInfo': {'hasNextPage': false},
+            'edges': [
+              node('APP', {'Publication-Kind': 'app'}),
+              node('PAGE', {}),
+              // Any other kind is not known to be an app.
+              node('OTHER', {'Publication-Kind': 'wiki'}),
+            ],
+          },
+        },
+      ]).publicationsOfOwner('OWNER');
+      final isApp = {
+        for (final p in found['drive']!) p.id: p.latest.isApp,
+      };
+      expect(isApp, {'pub-APP': true, 'pub-PAGE': false, 'pub-OTHER': false});
+      expect(found['drive']!.first.scope,
+          const PublicationFolderScope('folder-1'));
+    });
+
     test('reads every page to the end', () async {
       final found = await repository([page(more: true), page(more: false)])
           .publicationsOfOwner('OWNER');
