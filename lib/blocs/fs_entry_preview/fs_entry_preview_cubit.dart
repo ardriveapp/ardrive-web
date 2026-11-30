@@ -5,6 +5,7 @@ import 'package:ardrive/blocs/fs_entry_preview/image_preview_notification.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
+import 'package:ardrive/core/crypto/stored_encoding.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
 import 'package:ardrive/services/arweave/data_gateway_fallback.dart'
@@ -24,6 +25,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 part 'fs_entry_preview_state.dart';
+
+/// What a file's metadata says about how its data is stored.
+typedef _Stored = ({String? encoding, int size});
 
 class FsEntryPreviewCubit extends Cubit<FsEntryPreviewState> {
   final String driveId;
@@ -49,6 +53,17 @@ class FsEntryPreviewCubit extends Cubit<FsEntryPreviewState> {
   final String? _cipherIv;
 
   final SecretKey? _fileKey;
+
+  /// Whether the file's own metadata is in hand, and so whether its
+  /// `dataContentEncoding` (absent included) can be believed.
+  ///
+  /// False on a share page that opened from a link and has not yet read the
+  /// metadata: the link does not say how the data is stored. A private file
+  /// that then turns out to be gzip is refused rather than shown as it is, and
+  /// [_onRefusedWithoutMetadata] tells the page so it can try again with the
+  /// metadata.
+  final bool _storedEncodingKnown;
+  final void Function()? _onRefusedWithoutMetadata;
 
   /// Whether the page has reason to doubt that this file is public.
   ///
@@ -380,6 +395,8 @@ class FsEntryPreviewCubit extends Cubit<FsEntryPreviewState> {
     String? cipher,
     String? cipherIv,
     bool publicIsUnconfirmed = false,
+    bool storedEncodingKnown = true,
+    void Function()? onRefusedWithoutMetadata,
     Future<Uint8List?> Function({required bool allowFetch})? placeholder,
   })  : _driveDao = driveDao,
         _placeholder = placeholder,
@@ -392,6 +409,8 @@ class FsEntryPreviewCubit extends Cubit<FsEntryPreviewState> {
         _cipher = cipher,
         _cipherIv = cipherIv,
         _publicIsUnconfirmed = publicIsUnconfirmed,
+        _storedEncodingKnown = storedEncodingKnown,
+        _onRefusedWithoutMetadata = onRefusedWithoutMetadata,
         _objectUrls = objectUrls ?? PreviewObjectUrls(),
         super(FsEntryPreviewInitial()) {
     // One cubit per file. Full screen draws whatever the notifier holds and
@@ -715,7 +734,12 @@ class FsEntryPreviewCubit extends Cubit<FsEntryPreviewState> {
     if (dataBytes != null && isEncrypted) {
       _reportDecrypting(kind, txId);
 
-      final decrypted = await _decryptForPreview(dataBytes, fileKey!, txId);
+      final decrypted = await _decryptForPreview(
+        dataBytes,
+        fileKey!,
+        txId,
+        stored: _storedOf(selectedItem),
+      );
       dataBytes = decrypted.bytes;
       failure = decrypted.failure;
     }
@@ -1117,7 +1141,15 @@ class FsEntryPreviewCubit extends Cubit<FsEntryPreviewState> {
             dataBytes,
             fileKey,
             file.dataTxId,
+            stored: _storedOfEntry(file),
           );
+
+          // Never the gateway URL in its place: for a private file that is the
+          // ciphertext, or stored gzip, and either is a broken image.
+          if (decodedBytes == null) {
+            _failImageLoad(txId);
+            break;
+          }
 
           _emitImagePreview(file, dataUrl, dataBytes: decodedBytes);
           break;
@@ -1211,6 +1243,7 @@ class FsEntryPreviewCubit extends Cubit<FsEntryPreviewState> {
         dataBytes,
         fileKey,
         file.dataTxId,
+        stored: _storedOf(file),
       );
 
       // Decryption failed. Said the way every other private path here says it,
@@ -1443,7 +1476,12 @@ class FsEntryPreviewCubit extends Cubit<FsEntryPreviewState> {
 
     _reportDecrypting(kind, txId, media: media);
 
-    final decrypted = await _decryptForPreview(dataBytes, fileKey, txId);
+    final decrypted = await _decryptForPreview(
+      dataBytes,
+      fileKey,
+      txId,
+      stored: _storedOf(selectedItem),
+    );
     final decryptedBytes = decrypted.bytes;
 
     if (decryptedBytes == null) {
@@ -1619,6 +1657,7 @@ class FsEntryPreviewCubit extends Cubit<FsEntryPreviewState> {
           dataBytes,
           decryptionKey,
           selectedItem.dataTxId,
+          stored: _storedOf(selectedItem),
         );
         final decryptedBytes = decrypted.bytes;
 
@@ -1727,6 +1766,7 @@ class FsEntryPreviewCubit extends Cubit<FsEntryPreviewState> {
           dataBytes,
           decryptionKey,
           selectedItem.dataTxId,
+          stored: _storedOf(selectedItem),
         );
         final decryptedBytes = decrypted.bytes;
 
@@ -1848,9 +1888,11 @@ class FsEntryPreviewCubit extends Cubit<FsEntryPreviewState> {
   Future<Uint8List?> _decodePrivateData(
     Uint8List dataBytes,
     SecretKey fileKey,
-    String dataTxId,
-  ) async =>
-      (await _decryptForPreview(dataBytes, fileKey, dataTxId)).bytes;
+    String dataTxId, {
+    _Stored? stored,
+  }) async =>
+      (await _decryptForPreview(dataBytes, fileKey, dataTxId, stored: stored))
+          .bytes;
 
   /// The plaintext, or why there is none.
   ///
@@ -1858,12 +1900,19 @@ class FsEntryPreviewCubit extends Cubit<FsEntryPreviewState> {
   /// Not being able to look up what the file is encrypted with is the network,
   /// and another try may well work; bytes that will not decrypt will not
   /// decrypt the second time either.
+  ///
+  /// [stored] is what says whether the plaintext is stored gzipped (private
+  /// files may be, see `decodeStoredData`). Without it, or while the metadata
+  /// is not known ([_storedEncodingKnown]), a plaintext that is a gzip stream
+  /// is refused: the encoding cannot be told from the bytes alone, and gzip is
+  /// never what a preview shows.
   Future<({Uint8List? bytes, FsEntryPreviewFailure? failure})>
       _decryptForPreview(
     Uint8List dataBytes,
     SecretKey fileKey,
-    String dataTxId,
-  ) async {
+    String dataTxId, {
+    _Stored? stored,
+  }) async {
     final cipher = _cipher;
     final cipherIv = _cipherIv;
 
@@ -1901,7 +1950,13 @@ class FsEntryPreviewCubit extends Cubit<FsEntryPreviewState> {
               fileKey,
             );
 
-      return (bytes: bytes, failure: null);
+      return (bytes: _decodeStored(bytes, stored), failure: null);
+    } on StoredEncodingException catch (e) {
+      // The file is not what its metadata says. Never the stored bytes in its
+      // place.
+      logger.e('Cannot decode $dataTxId for preview: $e');
+
+      return (bytes: null, failure: FsEntryPreviewFailure.decrypt);
     } catch (e, stacktrace) {
       // Said out loud. This used to return `null` in silence, and the only
       // thing downstream of it is "this file can't be previewed here" - so a
@@ -1918,6 +1973,39 @@ class FsEntryPreviewCubit extends Cubit<FsEntryPreviewState> {
       return (bytes: null, failure: FsEntryPreviewFailure.decrypt);
     }
   }
+
+  /// [decrypted] as the file it stores: gunzipped when [file]'s metadata says
+  /// it was stored gzipped.
+  ///
+  /// Throws [StoredEncodingException] when it cannot be told. That is the
+  /// metadata being unknown (a share page that has not read it yet, no [file])
+  /// with a gzip stream on the other side of the decryption, or it being
+  /// known and the bytes disagreeing with it.
+  Uint8List _decodeStored(Uint8List decrypted, _Stored? stored) {
+    final known = _storedEncodingKnown && stored != null;
+
+    if (!known && isStoredGzip(storedEncodingGzip, decrypted)) {
+      _onRefusedWithoutMetadata?.call();
+
+      throw const StoredEncodingException(
+        'the file may be stored gzipped and its metadata is not known yet',
+      );
+    }
+
+    return decodeStoredData(
+      decrypted,
+      declared: stored?.encoding,
+      size: stored?.size ?? -1,
+    );
+  }
+
+  _Stored _storedOf(FileDataTableItem file) =>
+      (encoding: file.dataContentEncoding, size: file.size ?? -1);
+
+  _Stored _storedOfEntry(FileEntry file) => (
+        encoding: dataContentEncodingOf(file.customJsonMetadata),
+        size: file.size,
+      );
 
   Future<TransactionCommonMixin?> _getDataTx(
     String fileDataTxId,

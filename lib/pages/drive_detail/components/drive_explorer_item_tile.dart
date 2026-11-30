@@ -14,6 +14,7 @@ import 'package:ardrive/publication/domain/publication_mode.dart';
 import 'package:ardrive/publication/presentation/publish_to_web.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/stored_encoding.dart';
 import 'package:ardrive/drive_explorer/thumbnail/repository/thumbnail_repository.dart';
 import 'package:ardrive/drive_explorer/thumbnail/thumbnail_bloc.dart';
 import 'package:ardrive/models/models.dart';
@@ -704,7 +705,12 @@ Future<void> handleMarkdownFileEdit(
           dataBytes,
           fileKey,
         );
-        bytesToDecode = decryptedBytes;
+        // A note stored gzipped is edited as the text it is.
+        bytesToDecode = decodeStoredData(
+          decryptedBytes,
+          declared: fileItem.dataContentEncoding,
+          size: fileItem.size ?? -1,
+        );
         logger.d('Successfully decrypted private file');
       } catch (e) {
         logger.e('Decryption failed', e);

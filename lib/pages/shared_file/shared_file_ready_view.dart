@@ -97,6 +97,11 @@ class _SharedFileReadyViewState extends State<SharedFileReadyView> {
   /// Whether the resolver is fetching the revision the recipient asked for.
   bool _isChangingRevision = false;
 
+  /// The data transaction whose preview was refused because the metadata that
+  /// says how it is stored had not arrived. Read when the page next builds,
+  /// which it does when the metadata does; no rebuild is asked for here.
+  String? _refusedWithoutMetadata;
+
   /// Whether there is enough in hand to show the file itself.
   ///
   /// Deliberately not [SharedFileLoadSuccess.detailsAreResolved]. That flag
@@ -574,6 +579,15 @@ class _SharedFileReadyViewState extends State<SharedFileReadyView> {
     // would put ciphertext on disk under the file's own name.
     final publicIsUnconfirmed = widget.state.detailsResolutionFailed;
 
+    // Whether this revision says how its data is stored. A link does not: the
+    // revision it opens on has no metadata until the read comes back, and a
+    // private file stored gzipped is then refused rather than shown as gzip.
+    // When that happened and the metadata has since arrived, the preview is
+    // built again, once, with it.
+    final storedEncodingKnown = widget.state.detailsAreResolved;
+    final retryWithMetadata =
+        storedEncodingKnown && _refusedWithoutMetadata == revision.dataTxId;
+
     return AnimatedSwitcher(
       // Short, and a fade rather than a slide: the pane is not moving, its
       // contents are being replaced. Long enough not to read as a flicker,
@@ -590,7 +604,9 @@ class _SharedFileReadyViewState extends State<SharedFileReadyView> {
       // re-fetches were the wrong bytes anyway. A public file resolves, so this
       // never changes and one cubit serves the life of the page.
       child: KeyedSubtree(
-        key: ValueKey('${revision.dataTxId}|$publicIsUnconfirmed'),
+        key: ValueKey(
+          '${revision.dataTxId}|$publicIsUnconfirmed|$retryWithMetadata',
+        ),
         child: BlocProvider<FsEntryPreviewCubit>(
           // Keyed on the bytes being previewed.
           //
@@ -610,6 +626,9 @@ class _SharedFileReadyViewState extends State<SharedFileReadyView> {
             cipher: linkDescribesTarget ? payload.cipher : null,
             cipherIv: linkDescribesTarget ? payload.cipherIv : null,
             publicIsUnconfirmed: publicIsUnconfirmed,
+            storedEncodingKnown: storedEncodingKnown,
+            onRefusedWithoutMetadata: () =>
+                _refusedWithoutMetadata = revision.dataTxId,
             maybeSelectedItem: item,
             driveDao: context.read<DriveDao>(),
             profileCubit: context.read<ProfileCubit>(),

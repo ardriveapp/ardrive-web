@@ -98,6 +98,11 @@ class FileDataTableItem extends ArDriveDataTableItem {
   final String? fallbackTxId;
   final String? originalOwner;
   final String? importSource;
+
+  /// How the file's stored bytes are encoded, from its metadata's
+  /// `dataContentEncoding` (`gzip`), or null. A private file with this set
+  /// must be decoded after it is decrypted; see `decodeStoredData`.
+  final String? dataContentEncoding;
   FileDataTableItem(
       {required super.driveId,
       required super.lastUpdated,
@@ -123,7 +128,8 @@ class FileDataTableItem extends ArDriveDataTableItem {
       this.licenseTxId,
       this.bundledIn,
       this.originalOwner,
-      this.importSource})
+      this.importSource,
+      this.dataContentEncoding})
       : super(id: fileId);
 
   @override
@@ -132,6 +138,19 @@ class FileDataTableItem extends ArDriveDataTableItem {
   @override
   String toString() {
     return 'FileDataTableItem(fileId: $fileId, name: $name, isHidden: $isHidden)';
+  }
+}
+
+/// The `dataContentEncoding` in a row's custom JSON metadata, or null when
+/// there is none, it is not a string, or the JSON does not parse.
+String? dataContentEncodingOf(String? customJsonMetadata) {
+  if (customJsonMetadata == null || customJsonMetadata.isEmpty) return null;
+  try {
+    final json = jsonDecode(customJsonMetadata);
+    final value = json is Map ? json[FileEntity.dataContentEncodingKey] : null;
+    return value is String && value.isNotEmpty ? value : null;
+  } catch (_) {
+    return null;
   }
 }
 
@@ -172,6 +191,7 @@ class DriveDataTableItemMapper {
       fallbackTxId: file.fallbackTxId,
       originalOwner: file.originalOwner,
       importSource: file.importSource,
+      dataContentEncoding: dataContentEncodingOf(file.customJsonMetadata),
     );
   }
 
@@ -205,6 +225,7 @@ class DriveDataTableItemMapper {
       fallbackTxId: fileEntry.fallbackTxId,
       originalOwner: fileEntry.originalOwner,
       importSource: fileEntry.importSource,
+      dataContentEncoding: dataContentEncodingOf(fileEntry.customJsonMetadata),
     );
   }
 
@@ -280,6 +301,7 @@ class DriveDataTableItemMapper {
       fallbackTxId: revision.fallbackTxId,
       originalOwner: revision.originalOwner,
       importSource: revision.importSource,
+      dataContentEncoding: dataContentEncodingOf(revision.customJsonMetadata),
     );
   }
 
