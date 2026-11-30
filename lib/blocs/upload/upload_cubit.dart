@@ -330,6 +330,9 @@ class UploadCubit extends Cubit<UploadState> {
   /// Whether the review shows the "Compress text and code" option.
   bool get compressionOffered => _compressionOffered;
 
+  /// Whether the files go to a private drive.
+  bool get targetDriveIsPrivate => _targetDrive.isPrivate;
+
   /// Whether this upload will be sent with its text and code compressed.
   bool get compressTextAndCode => _compressionOffered && _compressTextAndCode;
 
@@ -817,7 +820,6 @@ class UploadCubit extends Cubit<UploadState> {
 
     _compressionOffered = offersCompression(
       switchOn: _compressDeployments,
-      isPublic: !_targetDrive.isPrivate,
       files: _files,
       lengths: _fileLengthCache,
     );
@@ -935,7 +937,6 @@ class UploadCubit extends Cubit<UploadState> {
     // only for the files that will actually be sent.
     _compressionOffered = offersCompression(
       switchOn: _compressDeployments,
-      isPublic: !_targetDrive.isPrivate,
       files: _files,
       lengths: _fileLengthCache,
     );

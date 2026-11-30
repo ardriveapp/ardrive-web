@@ -2055,6 +2055,7 @@ class _UploadReadyWidget extends StatelessWidget {
           // opens.
           compress: cubit.compressionOffered ? cubit.compressTextAndCode : null,
           onCompressChanged: cubit.changeCompressTextAndCode,
+          compressIsPrivate: cubit.targetDriveIsPrivate,
           summary: optionsSummary,
           children: [
             Column(

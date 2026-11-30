@@ -2842,6 +2842,10 @@
   "@compressTextAndCodeHint": {
     "description": "Upload options: what compressing text and code means for the files"
   },
+  "compressTextAndCodePrivateHint": "Menos almacenamiento. ArDrive Desktop y la CLI aún no pueden abrir estos archivos.",
+  "@compressTextAndCodePrivateHint": {
+    "description": "Upload options, private drive: what compressing text and code means, and that ArDrive Desktop and the CLI cannot open the files yet"
+  },
   "totalUploadSize": "{size} en total",
   "@totalUploadSize": {
     "description": "Under the files of an upload: their combined size",

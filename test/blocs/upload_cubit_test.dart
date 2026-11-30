@@ -1866,11 +1866,13 @@ void main() {
       expect(cubit.compressTextAndCode, isFalse);
     });
 
-    test('is not offered on a private drive', () async {
+    test('is offered on a private drive, and off by default', () async {
       final cubit = await prepared(switchOn: true, isPrivate: true);
-      expect(cubit.compressionOffered, isFalse);
-      cubit.changeCompressTextAndCode(true);
+      expect(cubit.targetDriveIsPrivate, isTrue);
+      expect(cubit.compressionOffered, isTrue);
       expect(cubit.compressTextAndCode, isFalse);
+      cubit.changeCompressTextAndCode(true);
+      expect(cubit.compressTextAndCode, isTrue);
     });
 
     test('is not offered when nothing would compress', () async {

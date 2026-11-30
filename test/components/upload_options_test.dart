@@ -18,6 +18,7 @@ void main() {
     void Function(bool)? onThumbnailsChanged,
     bool? compress,
     void Function(bool)? onCompressChanged,
+    bool compressIsPrivate = false,
   }) async {
     await tester.pumpWidget(
       ArDriveTheme(
@@ -36,6 +37,7 @@ void main() {
               onThumbnailsChanged: onThumbnailsChanged ?? (_) {},
               compress: compress,
               onCompressChanged: onCompressChanged,
+              compressIsPrivate: compressIsPrivate,
               summary: summary,
               children: const [Text('license field')],
             ),
@@ -45,6 +47,22 @@ void main() {
     );
     await tester.pump();
   }
+
+  testWidgets('on a private drive the caption says what cannot open them yet',
+      (tester) async {
+    await pump(tester,
+        thumbnails: null, compress: false, compressIsPrivate: true);
+    await tester.tap(find.text('Options'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        "Smaller storage. ArDrive Desktop and the CLI can't open these files yet.",
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Smaller storage for websites and code.'), findsNothing);
+  });
 
   testWidgets('starts closed, with no summary of what is set', (tester) async {
     await pump(tester, compress: true);

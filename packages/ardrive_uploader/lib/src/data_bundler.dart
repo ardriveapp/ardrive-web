@@ -773,26 +773,33 @@ Future<UploadFilePreparation> prepareDataItems({
   Stream<Uint8List> Function([int, int?]) dataStream = file.openReadStream;
   var dataLength = await file.length;
 
-  // Text and code on a public drive travel gzipped when asked. The tag
-  // is added only when the gzip is what is signed, and the ArFS `size` of the
-  // metadata keeps the original length.
+  // Text and code travel gzipped when asked. On a public drive the tag
+  // is added only when the gzip is what is signed. On a private drive the
+  // gzip is made first and encrypted after, and there is never a tag: the
+  // encrypted metadata's `dataContentEncoding` is the only signal. The ArFS
+  // `size` of the metadata keeps the original length.
   // The metadata outlives a preparation (a retry prepares it again), so a tag
   // an earlier preparation added must not be signed onto bytes that are not
   // gzipped this time. The generator never writes this tag itself.
   // The same goes for the `dataContentEncoding` field of the metadata JSON,
   // which is written in step with the tag (and, unlike it, is the only signal
-  // there would be on private data, which is never compressed here).
+  // on private data).
   metadata.removeDataTag(EntityTag.contentEncoding);
   metadata.dataContentEncoding = null;
 
-  if (key == null && !metadata.isPrivate && metadata.compressDeployment) {
+  // A private file is compressed only with its key in hand, so the gzip is
+  // always encrypted below; a key and a public file never meet.
+  final private = metadata.isPrivate;
+  if (private == (key != null) && metadata.compressDeployment) {
     final gzipped = await _gzipForDeployment(file, dataLength);
     if (gzipped != null) {
       dataStream = ([start = 0, end]) => Stream.value(gzipped);
       dataLength = gzipped.length;
-      metadata.addDataTag(
-        Tag(EntityTag.contentEncoding, CompressionPolicy.contentEncodingGzip),
-      );
+      if (!private) {
+        metadata.addDataTag(
+          Tag(EntityTag.contentEncoding, CompressionPolicy.contentEncodingGzip),
+        );
+      }
       metadata.dataContentEncoding = CompressionPolicy.contentEncodingGzip;
     }
   }

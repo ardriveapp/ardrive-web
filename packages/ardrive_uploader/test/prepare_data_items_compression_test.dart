@@ -356,8 +356,27 @@ void main() {
   });
 
   group('prepareDataItems on a private drive', () {
-    test('never compresses, flag or not', () async {
-      final driveKey = SecretKey(List<int>.generate(32, (i) => i));
+    final driveKey = SecretKey(List<int>.generate(32, (i) => i));
+
+    test('without the flag, is what it was: no field, plain size', () async {
+      final (metadata, preparation, _) = await prepare(
+        'app.js',
+        script,
+        isPrivate: true,
+        driveKey: driveKey,
+        compress: false,
+      );
+
+      expect(tag(metadata, _contentEncoding), isNull);
+      expect(metadata.toJson().containsKey('dataContentEncoding'), isFalse);
+      expect(tag(metadata, 'Cipher'), isNotNull);
+      // GCM adds its 16-byte tag to the plaintext.
+      expect(
+          preparation.dataSignedDataItemResult!.dataSize, script.length + 16);
+    });
+
+    test('gzips before it encrypts: smaller ciphertext, the field, no tag',
+        () async {
       final (metadata, preparation, _) = await prepare(
         'app.js',
         script,
@@ -365,16 +384,107 @@ void main() {
         driveKey: driveKey,
       );
 
+      final gz = CompressionPolicy.gzipDeterministic(script);
+      final signed = preparation.dataSignedDataItemResult!;
+      // The ciphertext is the gzip plus the GCM tag, smaller than the file.
+      expect(signed.dataSize, gz.length + 16);
+      expect(signed.dataSize, lessThan(script.length));
+      expect(tag(metadata, 'Cipher'), 'AES256-GCM');
+
+      // Never a Content-Encoding tag on private data: not on the metadata's
+      // data tags, not on any signed item.
       expect(tag(metadata, _contentEncoding), isNull);
+      for (final f in preparation.dataItemFiles) {
+        expect(
+          f.tags.map((t) => decodeBase64ToString(t.name)),
+          isNot(contains(_contentEncoding)),
+        );
+      }
+
+      // The encrypted metadata says so, and keeps the original size.
+      expect(metadata.toJson()['dataContentEncoding'], 'gzip');
+      expect(metadata.toJson()['size'], script.length);
+      expect(
+        metadata
+            .getEntityMetadataTags()
+            .where((t) => t.name == _contentEncoding),
+        isEmpty,
+      );
+    });
+
+    test('the metadata item is encrypted: the field is not in the clear',
+        () async {
+      final (_, preparation, _) = await prepare(
+        'app.js',
+        script,
+        isPrivate: true,
+        driveKey: driveKey,
+      );
+      final bytes = await _bytesOf(preparation.metadataSignedDataItemResult!);
+      expect(utf8.decode(bytes, allowMalformed: true),
+          isNot(contains('dataContentEncoding')));
+    });
+
+    test('a retry that does not compress clears the field and signs plain',
+        () async {
+      final (metadata, _, _) = await prepare(
+        'app.js',
+        script,
+        isPrivate: true,
+        driveKey: driveKey,
+      );
+      final raw = await IOFile.fromData(
+        noise,
+        name: 'app.js',
+        lastModifiedDate: DateTime(2026, 11, 16),
+      );
+      final second = await prepareDataItems(
+        file: raw,
+        metadata: metadata,
+        wallet: wallet,
+        driveKey: driveKey,
+        addThumbnail: false,
+      );
       expect(metadata.toJson().containsKey('dataContentEncoding'), isFalse);
-      expect(tag(metadata, 'Cipher'), isNotNull);
-      expect(preparation.dataSignedDataItemResult!.dataSize,
-          greaterThanOrEqualTo(script.length));
+      expect(tag(metadata, _contentEncoding), isNull);
+      expect(second.dataSignedDataItemResult!.dataSize, noise.length + 16);
+    });
+
+    test('an image is left alone', () async {
+      final (metadata, preparation, _) = await prepare(
+        'logo.png',
+        noise,
+        isPrivate: true,
+        driveKey: driveKey,
+      );
+      expect(metadata.toJson().containsKey('dataContentEncoding'), isFalse);
+      expect(tag(metadata, _contentEncoding), isNull);
+      expect(preparation.dataSignedDataItemResult!.dataSize, noise.length + 16);
+    });
+
+    test('a file over 8 MiB is left alone', () async {
+      final big = Uint8List(CompressionPolicy.maxCompressibleBytes + 1);
+      final (metadata, preparation, _) = await prepare(
+        'big.json',
+        big,
+        isPrivate: true,
+        driveKey: driveKey,
+      );
+      expect(metadata.toJson().containsKey('dataContentEncoding'), isFalse);
+      expect(tag(metadata, _contentEncoding), isNull);
+      expect(preparation.dataSignedDataItemResult!.dataSize, big.length + 16);
     });
 
     test('the flag alone, with no key, is not enough on a private file',
         () async {
       final (metadata, _, _) = await prepare('app.js', script, isPrivate: true);
+      expect(tag(metadata, _contentEncoding), isNull);
+      expect(metadata.toJson().containsKey('dataContentEncoding'), isFalse);
+    });
+
+    test('a key on a public file does not compress either', () async {
+      final (metadata, _, _) =
+          await prepare('app.js', script, driveKey: driveKey);
       expect(tag(metadata, _contentEncoding), isNull);
       expect(metadata.toJson().containsKey('dataContentEncoding'), isFalse);
     });

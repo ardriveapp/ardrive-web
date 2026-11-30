@@ -888,11 +888,15 @@
   },
   "compressTextAndCode": "Compress text and code",
   "@compressTextAndCode": {
-    "description": "Upload options: switch that sends the text and code files gzipped (public drives only)"
+    "description": "Upload options: switch that sends the text and code files gzipped"
   },
   "compressTextAndCodeHint": "Smaller storage for websites and code.",
   "@compressTextAndCodeHint": {
     "description": "Upload options: what compressing text and code means for the files"
+  },
+  "compressTextAndCodePrivateHint": "Smaller storage. ArDrive Desktop and the CLI can't open these files yet.",
+  "@compressTextAndCodePrivateHint": {
+    "description": "Upload options, private drive: what compressing text and code means, and that ArDrive Desktop and the CLI cannot open the files yet"
   },
   "totalUploadSize": "{size} total",
   "@totalUploadSize": {
