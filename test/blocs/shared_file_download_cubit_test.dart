@@ -249,6 +249,24 @@ void main() {
     expect(downloader.lastDataContentEncoding, 'gzip');
   });
 
+  test(
+      'a private revision whose metadata has not resolved is refused, not '
+      'downloaded as it might be gzip', () async {
+    final downloader = _RecordingDownloader();
+
+    final cubit = cubitFor(
+      downloader,
+      fileKey: SecretKey(List.filled(32, 1)),
+      cipher: 'AES256-GCM',
+      cipherIv: 'an-iv',
+      publicIsUnconfirmed: true,
+    );
+
+    await cubit.stream.firstWhere((s) => s is FileDownloadFailure);
+
+    expect(downloader.downloadFileCalls, 0);
+  });
+
   /// Collects everything the cubit says, from before it says anything.
   Future<List<FileDownloadState>> observe(SharedFileDownloadCubit cubit) async {
     final seen = <FileDownloadState>[];

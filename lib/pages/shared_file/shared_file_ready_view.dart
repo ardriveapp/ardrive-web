@@ -229,8 +229,15 @@ class _SharedFileReadyViewState extends State<SharedFileReadyView> {
     // The download names the file it saves, so it waits for a name. On the
     // fast path with `n` embedded this is true immediately; with `hid=1` it
     // becomes true a moment later, when the metadata resolves.
-    final canDownload =
-        revision.name.isNotEmpty && revision.dataTxId.isNotEmpty;
+    //
+    // A private link also waits for the metadata. Only the file's own metadata
+    // says whether its data is stored gzipped (`dataContentEncoding`), and the
+    // link's payload does not carry it: downloading before it resolves would
+    // save the gzip bytes as the file, and the MAC would still pass. The page
+    // is already showing its loading state meanwhile.
+    final canDownload = revision.name.isNotEmpty &&
+        revision.dataTxId.isNotEmpty &&
+        (widget.state.fileKey == null || widget.state.detailsAreResolved);
 
     final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
 
