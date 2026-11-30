@@ -15,7 +15,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 /// were hard no-ops with nothing disabled and nothing said. That reads as the
 /// app being broken rather than as the app being busy.
 ///
-/// One quiet line above the list, and no dialog: nothing is wrong and nothing
+/// One quiet line floating over the list, and no dialog: nothing is wrong and nothing
 /// is being asked, the app is briefly not offering something it usually does.
 /// What is true of the file list while a sync is walking this drive.
 ///
@@ -28,7 +28,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 /// has no way to tell four from four-so-far unless this says so, and a file
 /// list that quietly understates itself is the worst thing this surface could
 /// do.
-class SyncingDriveNotice extends StatelessWidget {
+class SyncingDriveNotice extends StatefulWidget {
   const SyncingDriveNotice({super.key, required this.driveId});
 
   /// The drive on screen, so the notice appears only when the sync running is
@@ -80,32 +80,86 @@ class SyncingDriveNotice extends StatelessWidget {
   }
 
   @override
+  State<SyncingDriveNotice> createState() => _SyncingDriveNoticeState();
+}
+
+/// Drawn over the explorer, not in its flow.
+///
+/// It used to sit above the table and grow open, which moved the whole table
+/// down by a notice's height when a sync began and back up when it ended: a
+/// jump under the pointer, on a re-sync the person asked for. Nothing here
+/// takes an action, so it is a status on the surface, like a toast: a pill
+/// floating at the bottom of the explorer, taking no room and no clicks.
+/// Notices that ask for something (a form's error, a dialog's warning) stay in
+/// the flow of what they are about.
+///
+/// The widget keeps its place in each caller's column as an empty, zero-height
+/// box, which also tells it where the explorer is.
+class _SyncingDriveNoticeState extends State<SyncingDriveNotice> {
+  final _overlay = OverlayPortalController();
+
+  /// Wide enough to read on one or two lines, no wider.
+  static const double _maxWidth = 560;
+
+  @override
   Widget build(BuildContext context) {
-    final shown = locksMultiSelect(
-      context.watch<SyncCubit>().state,
-      syncingDriveId: context.watch<SyncCubit>().syncingDriveId,
-      syncingDriveIds: context.watch<SyncCubit>().syncingDriveIds,
-      driveId: driveId,
+    final sync = context.watch<SyncCubit>();
+    final shown = SyncingDriveNotice.locksMultiSelect(
+      sync.state,
+      syncingDriveId: sync.syncingDriveId,
+      syncingDriveIds: sync.syncingDriveIds,
+      driveId: widget.driveId,
     );
 
-    // Its height grows and shrinks rather than jumping, so the table under it
-    // glides instead of moving by a notice's height in one frame. Not at all
-    // for a reader who asked for less motion.
-    return AnimatedSize(
-      duration: MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : const Duration(milliseconds: 220),
-      curve: Curves.easeOutCubic,
-      alignment: Alignment.topCenter,
-      child: shown
-          ? Padding(
-              padding: const EdgeInsets.only(bottom: ArDriveSpacing.xs),
+    if (shown != _overlay.isShowing) {
+      // Not during build: the overlay is another widget's to rebuild.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (shown) {
+          if (!_overlay.isShowing) _overlay.show();
+        } else if (_overlay.isShowing) {
+          _overlay.hide();
+        }
+      });
+    }
+
+    // Read again on a resize, which moves the explorer.
+    MediaQuery.sizeOf(context);
+
+    return OverlayPortal(
+      controller: _overlay,
+      overlayChildBuilder: _buildNotice,
+      child: const SizedBox(width: double.infinity, height: 0),
+    );
+  }
+
+  Widget _buildNotice(BuildContext overlayContext) {
+    final box = context.findRenderObject();
+    var left = 0.0;
+    var width = MediaQuery.sizeOf(overlayContext).width;
+    if (box is RenderBox && box.hasSize && box.attached) {
+      left = box.localToGlobal(Offset.zero).dx;
+      width = box.size.width;
+    }
+
+    return Positioned(
+      left: left,
+      width: width,
+      bottom: 0,
+      child: IgnorePointer(
+        child: Padding(
+          padding: const EdgeInsets.all(ArDriveSpacing.md),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: _maxWidth),
               child: ArDriveNotice(
                 type: ArDriveNoticeType.info,
                 message: appLocalizationsOf(context).syncStillReadingThisDrive,
               ),
-            )
-          : const SizedBox(width: double.infinity),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
