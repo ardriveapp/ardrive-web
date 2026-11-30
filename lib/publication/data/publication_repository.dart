@@ -9,7 +9,7 @@ import 'package:ardrive/publication/domain/publication_config.dart';
 import 'package:ardrive/publication/domain/sealed/seal_codec.dart'
     show SealError, parsePublicationText, readPrivatePublication;
 import 'package:ardrive/publication/domain/publication_files.dart'
-    show privateAppLoaderPaths, privateAppUnlockPath;
+    show buildPublicationIndexHtml, privateAppLoaderPaths, privateAppUnlockPath;
 import 'package:ardrive/services/arweave/graphql/graphql_api.graphql.dart';
 import 'package:ardrive/utils/graphql_retry.dart';
 import 'package:ardrive/utils/logger.dart';
@@ -464,8 +464,12 @@ class PublicationRepository {
         privateApps = 0;
       } else {
         try {
-          unlockHtml = utf8.decode(await _read(
+          final html = utf8.decode(await _read(
               (paths[privateAppUnlockPath] as Map)['id'] as String));
+          // The same step the publisher takes: a page it can't write the
+          // head into is a release no app can be made from.
+          buildPublicationIndexHtml(html, title: '', description: '');
+          unlockHtml = html;
         } catch (e) {
           logger.w('[publication] the release has an unreadable unlock page');
           privateApps = 0;

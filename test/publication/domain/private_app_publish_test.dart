@@ -155,6 +155,20 @@ class _Keys implements FileKeyRing {
       SecretKey(List.filled(32, fileId.hashCode & 255));
 }
 
+class _Remembering extends PublicationRepository {
+  _Remembering()
+      : super(
+          graphQLRetry: MockGraphQLRetry(),
+          gatewayUrl: () => 'https://turbo-gateway.com',
+        );
+
+  final remembered = <PublishedVersion>[];
+
+  @override
+  void remember(PublishedVersion version, {required String owner}) =>
+      remembered.add(version);
+}
+
 class _NoSnapshots implements DriveStateUploader {
   @override
   Future<DriveStateUploadResult> publish(PreparedDriveStateArtifact artifact,
@@ -172,6 +186,25 @@ class _Recording extends PublicationUploader {
         );
 
   final posted = <DataItem>[];
+
+  /// The sealed IVs of every publication.json asked to be signed.
+  final sealedIvs = <String>[];
+
+  /// The wallet refuses the next publication.json, as it may mid-publish.
+  bool refuseNextSettings = false;
+
+  @override
+  Future<DataItem> sign(PublicationItem item, Wallet wallet) {
+    if (item.name == 'publication.json') {
+      sealedIvs.add((jsonDecode(utf8.decode(item.data))['sealed'] as Map)['iv']
+          as String);
+      if (refuseNextSettings) {
+        refuseNextSettings = false;
+        throw StateError('the wallet said no');
+      }
+    }
+    return super.sign(item, wallet);
+  }
 
   @override
   Future<void> postToTurbo(DataItem item, Wallet wallet) async =>
@@ -277,13 +310,16 @@ void main() {
         method: UploadMethod.turbo,
       );
 
-  PublicationPublisher publisher(_Recording uploader) => PublicationPublisher(
+  PublicationPublisher publisher(_Recording uploader,
+          [PublicationRepository? repository]) =>
+      PublicationPublisher(
         uploader: uploader,
         driveStateUploader: _NoSnapshots(),
-        repository: PublicationRepository(
-          graphQLRetry: MockGraphQLRetry(),
-          gatewayUrl: () => 'https://turbo-gateway.com',
-        ),
+        repository: repository ??
+            PublicationRepository(
+              graphQLRetry: MockGraphQLRetry(),
+              gatewayUrl: () => 'https://turbo-gateway.com',
+            ),
         gatewayUrl: () => 'https://turbo-gateway.com',
         client: MockClient((_) async => http.Response('', 200)),
         now: () => DateTime.utc(2026, 11, 30, 12),
@@ -595,6 +631,201 @@ void main() {
     });
   });
 
+  group('what the release and the owner can get wrong', () {
+    const noCharset = '<!doctype html>\n<html>\n<head>\n<title>x</title>\n'
+        '</head>\n<body></body>\n</html>\n';
+
+    test('an unlock page that can not take the head fails honestly', () async {
+      final p = await plan(_App(files));
+      final j = job(p, release: _release(unlock: noCharset));
+      for (final attempt in [
+        () => publisher(_Recording()).itemSizesOf(j),
+        () => publisher(_Recording()).publish(j, wallet),
+      ]) {
+        await expectLater(
+          Future.sync(attempt),
+          throwsA(isA<PublicationFailure>()
+              .having((e) => e.canRetry, 'canRetry', isFalse)
+              .having((e) => e.message, 'message', isNot(contains('wallet')))
+              .having((e) => e.message, 'message', contains('loader'))),
+        );
+      }
+    });
+
+    test('a release manifest without a loader file fails the same way',
+        () async {
+      final p = await plan(_App(files));
+      final broken = PublicationRelease(
+        manifestId: _tx('release-manifest'),
+        manifest: _releaseManifest(withLoader: false),
+        indexHtml: '<html></html>',
+        version: '3.1.0',
+        publicationVersion: 3,
+        privateApps: 1,
+        unlockHtml: _unlockHtml,
+      );
+      final uploader = _Recording();
+      await expectLater(
+        publisher(uploader).publish(job(p, release: broken), wallet),
+        throwsA(isA<PublicationFailure>()
+            .having((e) => e.canRetry, 'canRetry', isFalse)
+            .having((e) => e.message, 'message', isNot(contains('wallet')))),
+      );
+      expect(uploader.posted, isEmpty);
+    });
+
+    test('a title and description that are markup are escaped in index.html',
+        () async {
+      final p = await plan(_App(files));
+      const hostile = '"><script>alert(1)</script></title><img src=x onerror=1>'
+          '\' & "quoted"';
+      final j = PublicationJob(
+        publicationId: _publicationId,
+        driveId: _driveId,
+        rootFolderId: 'a0a0a0a0-0000-4000-8000-000000000001',
+        scope: const PublicationFolderScope(_appFolderId),
+        privacy: 'private',
+        owner: owner,
+        ownerName: null,
+        title: hostile,
+        description: hostile,
+        keywords: const [],
+        license: null,
+        icon: null,
+        cover: null,
+        social: null,
+        privateApp: p,
+        snapshot: const NoSnapshot(),
+        release: _release(),
+        files: const [],
+        fileCount: 0,
+        labels: const PublicationLabels(
+            filesPage: 'a', openPage: 'b', moreFiles: 'c'),
+        method: UploadMethod.turbo,
+      );
+      final html = utf8.decode(partsOf(await publish(j))['index.html']!);
+      expect(html, isNot(contains('<script>alert')));
+      expect(html, isNot(contains('<img src=x')));
+      expect(html, isNot(contains('"><script')));
+      expect(html, contains('&lt;script&gt;'));
+      expect(html, contains('&quot;'));
+      // Still one title element and one head.
+      expect('<title>'.allMatches(html), hasLength(1));
+      expect('</title>'.allMatches(html), hasLength(1));
+    });
+
+    test('a title too long for publication.json is refused when pricing',
+        () async {
+      final p = await plan(_App(files));
+      final j = job(p, title: 'x' * 70000);
+      expect(
+        () => publisher(_Recording()).itemSizesOf(j),
+        throwsA(isA<PublicationFailure>()
+            .having((e) => e.canRetry, 'canRetry', isFalse)
+            .having((e) => e.message, 'message', contains('too long'))),
+      );
+    });
+
+    test('a sealed list past 32 MiB is refused when pricing and signing',
+        () async {
+      // Each name is a thousand quotes, which JSON escapes to two bytes each:
+      // 20,000 of them are over the limit though each path is allowed.
+      final names = [
+        for (var i = 0; i < maxAppPaths; i++)
+          '${'"' * 1000}${i.toString().padLeft(6, '0')}',
+      ];
+      final app = _App({
+        'index.html': 'text/html',
+        for (final n in names.take(maxAppPaths - 1)) n: 'text/plain',
+      });
+      final result = await PrivateAppPlan.prepare(
+        tree: app.tree,
+        statuses: app.statuses,
+        lookup: (ids) async => app.indexed,
+        keys: _Keys(),
+        publicationId: _publicationId,
+        driveKey: _driveKey,
+      );
+      expect(result.report.blockers, isEmpty);
+      final j = job(result.plan!);
+      final failure = isA<PublicationFailure>()
+          .having((e) => e.canRetry, 'canRetry', isFalse)
+          .having((e) => e.message, 'message', contains('too many files'));
+      expect(() => publisher(_Recording()).itemSizesOf(j), throwsA(failure));
+      final uploader = _Recording();
+      await expectLater(
+          publisher(uploader).publish(j, wallet), throwsA(failure));
+      expect(uploader.posted, isEmpty);
+    }, timeout: const Timeout(Duration(minutes: 3)));
+
+    test('signing again after the wallet refused never reuses the sealed IV',
+        () async {
+      final p = await plan(_App(files));
+      final j = job(p);
+      final uploader = _Recording()..refuseNextSettings = true;
+      final pub = publisher(uploader);
+      await expectLater(
+          pub.publish(j, wallet), throwsA(isA<PublicationFailure>()));
+      await pub.publish(j, wallet);
+      expect(uploader.sealedIvs, hasLength(2));
+      expect(uploader.sealedIvs.toSet(), hasLength(2));
+      final parts = partsOf(uploader.posted);
+      final settings = jsonDecode(utf8.decode(parts['publication.json']!));
+      expect(settings['sealed']['iv'], uploader.sealedIvs.last);
+      final opened = await Sealing().openApp(
+          config: settings, sealedBytes: parts['sealed']!, linkKey: p.linkKey);
+      expect(opened.block.paths.keys.toSet(), p.paths.keys.toSet());
+    });
+
+    test('the version it remembers is marked an app', () async {
+      final p = await plan(_App(files));
+      final repository = _Remembering();
+      await publisher(_Recording(), repository).publish(job(p), wallet);
+      expect(repository.remembered.single.isApp, isTrue);
+      expect(repository.remembered.single.scope,
+          const PublicationFolderScope(_appFolderId));
+    });
+
+    test('an update needs its key and its slots together, or neither',
+        () async {
+      final app = _App(files);
+      final first = await plan(app);
+      for (final (key, slots) in [
+        (first.publicationKey, null),
+        (null, first.slots),
+      ]) {
+        await expectLater(
+          PrivateAppPlan.prepare(
+            tree: app.tree,
+            statuses: app.statuses,
+            lookup: (ids) async => app.indexed,
+            keys: _Keys(),
+            publicationId: _publicationId,
+            driveKey: _driveKey,
+            index: 'home/start.html',
+            publicationKey: key,
+            previousSlots: slots,
+            argon2: _fast,
+          ),
+          throwsArgumentError,
+        );
+      }
+    });
+
+    test('the unlock page the release really has takes the head', () {
+      final file = File('web/private-app/unlock.html');
+      if (!file.existsSync()) {
+        markTestSkipped('web/private-app/unlock.html is not on this branch '
+            'until pa-4b merges');
+        return;
+      }
+      final html = buildPublicationIndexHtml(file.readAsStringSync(),
+          title: 'Mine', description: 'd', noindex: true);
+      expect(html, contains('<title>Mine</title>'));
+      expect(html, contains('<meta name="robots" content="noindex">'));
+    });
+  });
+
   group('the cost', () {
     test(
         'is publication.json, the sealed block, the unlock page and the manifest',
@@ -732,6 +963,21 @@ void main() {
           capabilities: {'publicationVersion': 3, 'privateApps': 1},
           withUnlock: false);
       expect(noUnlock.opensPrivateApps, isFalse);
+    });
+
+    test('an unlock page without a charset hides the option', () async {
+      final manifest = _releaseManifest();
+      final release = await served({
+        _tx('release-manifest'): manifest,
+        _tx('release-index'): '<html></html>',
+        _tx('release-capabilities'): {
+          'publicationVersion': 3,
+          'privateApps': 1,
+        },
+        _tx('loader-unlock'): '<html><head></head><body></body></html>',
+      }).readRelease(_tx('release-manifest'));
+      expect(release.opensPrivateApps, isFalse);
+      expect(release.unlockHtml, isNull);
     });
 
     test('a capability that is not a number counts as none', () async {

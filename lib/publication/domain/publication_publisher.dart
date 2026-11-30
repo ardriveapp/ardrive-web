@@ -482,6 +482,7 @@ class PublicationPublisher {
       driveId: job.driveId,
       scope: job.scope,
       publishedAt: DateTime.parse(job._publishedAt!),
+      isApp: job.isPrivateApp,
     );
     _repository.remember(version, owner: job.owner);
 
@@ -617,6 +618,13 @@ class PublicationPublisher {
   /// bound to publication.json's identity and text, not to that ID.
   static const _unknownTxId = 'PLACEHOLDER_TRANSACTION_ID_0000000000000000';
 
+  static const _badRelease = PublicationFailure(
+    PublicationStep.publication,
+    'The ArDrive release this app would run from has a private app loader '
+    'ArDrive could not use. Nothing was uploaded.',
+    canRetry: false,
+  );
+
   Future<List<_Signed>> _signApp(PublicationJob job, Wallet wallet) async {
     job._publishedAt ??= publicationTimestamp(_now());
     // A new IV every time the block is encrypted, as for a private page: a
@@ -734,23 +742,24 @@ class PublicationPublisher {
           contentType: type,
           tags: part,
         );
+    final String indexHtml;
+    try {
+      indexHtml = buildPublicationIndexHtml(
+        unlock,
+        title: job.title.isEmpty ? job.labels.privateApp : job.title,
+        description: job.description,
+        icons: job.icon != null
+            ? (small: 'icon-32.png', touch: 'icon-180.png')
+            : null,
+        socialImageUrl: socialId == null ? null : '${_gatewayUrl()}/$socialId',
+        noindex: true,
+      );
+    } on FormatException {
+      throw _badRelease;
+    }
     return [
       text('publication.json', settings, 'application/json'),
-      text(
-        'index.html',
-        buildPublicationIndexHtml(
-          unlock,
-          title: job.title.isEmpty ? job.labels.privateApp : job.title,
-          description: job.description,
-          icons: job.icon != null
-              ? (small: 'icon-32.png', touch: 'icon-180.png')
-              : null,
-          socialImageUrl:
-              socialId == null ? null : '${_gatewayUrl()}/$socialId',
-          noindex: true,
-        ),
-        'text/html',
-      ),
+      text('index.html', indexHtml, 'text/html'),
     ];
   }
 
@@ -1027,12 +1036,20 @@ class PublicationPublisher {
     ];
   }
 
+  String _appManifest(PublicationJob job, Map<String, String> ids) {
+    try {
+      return buildPrivateAppManifest(job.release.manifest, ids);
+    } on FormatException {
+      throw _badRelease;
+    }
+  }
+
   PublicationItem _manifestItem(PublicationJob job, Map<String, String> ids) =>
       PublicationItem(
         name: 'manifest',
         data: Uint8List.fromList(
           utf8.encode(job.isPrivateApp
-              ? buildPrivateAppManifest(job.release.manifest, ids)
+              ? _appManifest(job, ids)
               : buildPublicationManifest(job.release.manifest, ids)),
         ),
         contentType: 'application/x.arweave-manifest+json',
