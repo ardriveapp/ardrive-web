@@ -8596,5 +8596,10 @@
   "storedPermanentlySince": "{date} से स्थायी रूप से संग्रहीत",
   "beingStoredPermanently": "स्थायी रूप से संग्रहीत हो रहा है",
   "usuallyWithinAnHour": "आमतौर पर एक घंटे के भीतर",
-  "viewTransaction": "लेन-देन देखें"
+  "viewTransaction": "लेन-देन देखें",
+  "publishVisitorsSee": "आगंतुक देखते हैं",
+  "visitorAlbumPhotos": "{count, plural, one{1 फ़ोटो} other{{count} फ़ोटो}} · सार्वजनिक लिंक से साझा किया गया",
+  "visitorAlbumFiles": "{count, plural, one{1 फ़ाइल} other{{count} फ़ाइलें}} · सार्वजनिक लिंक से साझा किया गया",
+  "visitorAlbumDownloadAll": "सभी डाउनलोड करें",
+  "visitorAlbumSignIn": "साइन इन करें"
 }

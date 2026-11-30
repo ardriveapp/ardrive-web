@@ -8596,5 +8596,10 @@
   "storedPermanentlySince": "Almacenado de forma permanente desde el {date}",
   "beingStoredPermanently": "Almacenándose de forma permanente",
   "usuallyWithinAnHour": "Normalmente en menos de una hora",
-  "viewTransaction": "Ver transacción"
+  "viewTransaction": "Ver transacción",
+  "publishVisitorsSee": "Los visitantes ven",
+  "visitorAlbumPhotos": "{count, plural, one{1 foto} other{{count} fotos}} · compartido con un enlace público",
+  "visitorAlbumFiles": "{count, plural, one{1 archivo} other{{count} archivos}} · compartido con un enlace público",
+  "visitorAlbumDownloadAll": "Descargar todo",
+  "visitorAlbumSignIn": "Iniciar sesión"
 }

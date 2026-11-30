@@ -1140,6 +1140,7 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
       ),
       syncCubit: context.read<SyncCubit>(),
       publicationScopeRootFolderId: publication?.scopeRootFolderId,
+      publicationDefaultView: publication?.defaultView,
     );
   }
 

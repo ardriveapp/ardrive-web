@@ -515,6 +515,55 @@ void main() {
     });
   });
 
+  // A visitor's album opens from the links people already hold. None of them
+  // gains a parameter, and none loses one: docs/SHARE_LINKS.md is permanent.
+  group('public links a visitor opens as an album', () {
+    test('a public drive link names a drive and nothing else', () async {
+      final routePath = await parse('/drives/$driveId');
+
+      expect(routePath.driveId, driveId);
+      expect(routePath.driveFolderId, isNull);
+      expect(routePath.sharedDriveKey, isNull);
+      expect(routePath.sharedRawDriveKey, isNull);
+    });
+
+    test('a public drive link with its name keeps it', () async {
+      final routePath = await parse('/drives/$driveId?name=Lisbon');
+
+      expect(routePath.driveId, driveId);
+      expect(routePath.driveName, 'Lisbon');
+    });
+
+    test('a public folder link names its drive and folder', () async {
+      final routePath =
+          await parse('/drives/$driveId/folders/$folderId?name=Lisbon');
+
+      expect(routePath.driveId, driveId);
+      expect(routePath.driveFolderId, folderId);
+      expect(routePath.driveName, 'Lisbon');
+    });
+
+    test('a parameter this build does not know is ignored', () async {
+      final routePath =
+          await parse('/drives/$driveId/folders/$folderId?view=gallery&x=1');
+
+      expect(routePath.driveId, driveId);
+      expect(routePath.driveFolderId, folderId);
+    });
+
+    test('restoring a public link adds no parameter', () async {
+      final folder = parser.restoreRouteInformation(
+        await parse('/drives/$driveId/folders/$folderId'),
+      );
+      final drive = parser.restoreRouteInformation(
+        await parse('/drives/$driveId'),
+      );
+
+      expect(folder.uri.toString(), '/drives/$driveId/folders/$folderId');
+      expect(drive.uri.toString(), '/drives/$driveId');
+    });
+  });
+
   group('raw transaction routes', () {
     test('parses a bare transaction link', () async {
       final routePath = await parse('/view/$dataTxId');
@@ -687,8 +736,8 @@ void main() {
           expect(routePath.sharedFileLinkPayload?.dataTxId, dataTxId);
           expect(routePath.sharedFileLinkPayload?.name, 'Q3 Report.pdf');
           expect(routePath.sharedFileLinkPayload?.size, 4821133);
-          expect(routePath.sharedFileLinkPayload?.contentType,
-              'application/pdf');
+          expect(
+              routePath.sharedFileLinkPayload?.contentType, 'application/pdf');
           expect(routePath.sharedRawFileKey, validFileKey);
         });
 
@@ -814,11 +863,11 @@ void main() {
         pathParser.restoreRouteInformation(routePath).uri.toString();
 
     setUp(() {
-      pathParser =
-          AppRouteInformationParser(urlStrategy: AppUrlStrategy.path);
+      pathParser = AppRouteInformationParser(urlStrategy: AppUrlStrategy.path);
     });
 
-    test('a legacy link is written back as /share with the key in the '
+    test(
+        'a legacy link is written back as /share with the key in the '
         'fragment', () async {
       final routePath = await parse(
         '/file/$fileId/view?$fileKeyQueryParamName=$validFileKey',
@@ -863,7 +912,8 @@ void main() {
     });
 
     test('a raw transaction link restores with its hints', () async {
-      final routePath = await parse('/view/$dataTxId?n=talk.mp4&ct=video%2Fmp4');
+      final routePath =
+          await parse('/view/$dataTxId?n=talk.mp4&ct=video%2Fmp4');
 
       expect(
         restore(routePath),

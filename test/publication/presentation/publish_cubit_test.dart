@@ -17,6 +17,7 @@ import 'package:ardrive/drive_state_sqlite/drive_state_artifact_export.dart'
     show ArtifactScope;
 import 'package:ardrive/drive_state/domain/drive_state_publish_cost.dart';
 import 'package:ardrive/drive_state/domain/drive_state_sync_skip_status.dart';
+import 'package:ardrive/gallery/explorer/explorer_view_mode.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/publication/domain/sealed/seal_codec.dart' show b64u;
 import 'package:ardrive/publication/data/publication_repository.dart';
@@ -1051,6 +1052,96 @@ void main() {
   void publishes() =>
       when(() => publisher.publish(any(), any(), onStep: any(named: 'onStep')))
           .thenAnswer((_) async => latest());
+
+  group('the view visitors see', () {
+    Future<FolderEntry> photoFolder(int photos,
+        {String type = 'image/jpeg'}) async {
+      for (var i = 0; i < photos; i++) {
+        await insertPublicationFile(db,
+            driveId: _drive,
+            id: 'photo$i$type',
+            name: 'photo$i.jpg',
+            parentFolderId: _folder,
+            contentType: type);
+      }
+      return db.driveDao.folderById(folderId: _folder).getSingle();
+    }
+
+    test('starts as the list for a drive of text files', () async {
+      final c = cubit();
+      await c.load();
+
+      expect(c.state.stage, PublishStage.look);
+      expect(c.state.defaultView, ExplorerViewMode.list);
+    });
+
+    test('starts as the gallery for a folder that is mostly photos', () async {
+      final folderEntry = await photoFolder(8);
+      final c = cubit(folderEntry: folderEntry);
+      await c.load();
+
+      expect(c.state.defaultView, ExplorerViewMode.gallery);
+    });
+
+    test('starts as the list for a folder that is mostly documents', () async {
+      final folderEntry = await photoFolder(8, type: 'application/pdf');
+      final c = cubit(folderEntry: folderEntry);
+      await c.load();
+
+      expect(c.state.defaultView, ExplorerViewMode.list);
+    });
+
+    test('the owner can change it, and the page is published as chosen',
+        () async {
+      discovery.candidates = [freshSnapshot()];
+      publishes();
+      final c = cubit();
+      await c.load();
+      expect(c.state.defaultView, ExplorerViewMode.list);
+
+      c.setDefaultView(ExplorerViewMode.gallery);
+      expect(c.state.defaultView, ExplorerViewMode.gallery);
+      await c.review();
+      await c.publish();
+      var job = verify(() => publisher.publish(captureAny(), any(),
+          onStep: any(named: 'onStep'))).captured.single as PublicationJob;
+      expect(job.defaultView, ExplorerViewMode.gallery);
+      expect(job.defaultViewField, 'gallery');
+
+      final other = cubit();
+      await other.load();
+      await other.review();
+      await other.publish();
+      job = verify(() => publisher.publish(captureAny(), any(),
+          onStep: any(named: 'onStep'))).captured.single as PublicationJob;
+      expect(job.defaultView, ExplorerViewMode.list);
+      expect(job.defaultViewField, isNull);
+    });
+
+    test('an update starts from the published page, not from the rule',
+        () async {
+      discovery.candidates = [freshSnapshot()];
+      publishes();
+      // A drive of text files, published before the choice existed.
+      when(() => repository.readContent('LATEST'))
+          .thenAnswer((_) async => content(generatedCard: true));
+      var c = cubit(previous: Publication([latest()]));
+      await c.load();
+      expect(c.state.defaultView, ExplorerViewMode.list);
+
+      // Published as a gallery: the update opens on it.
+      when(() => repository.readContent('LATEST')).thenAnswer((_) async =>
+          content(generatedCard: true, license: ',"defaultView":"gallery"'));
+      c = cubit(previous: Publication([latest()]));
+      await c.load();
+      expect(c.state.defaultView, ExplorerViewMode.gallery);
+      await c.review();
+      await c.publish();
+      final job = verify(() => publisher.publish(captureAny(), any(),
+          onStep: any(named: 'onStep'))).captured.single as PublicationJob;
+      expect(job.defaultView, ExplorerViewMode.gallery);
+    });
+  });
 
   group('the leave-page guard', () {
     test('is held while publishing and released when done', () async {

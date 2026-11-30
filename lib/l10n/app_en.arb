@@ -6847,5 +6847,15 @@
   "usuallyWithinAnHour": "Usually within an hour",
   "@usuallyWithinAnHour": {"description": "Under the pending permanence notice"},
   "viewTransaction": "View transaction",
-  "@viewTransaction": {"description": "Opens the file's data transaction in a block explorer"}
+  "@viewTransaction": {"description": "Opens the file's data transaction in a block explorer"},
+  "publishVisitorsSee": "Visitors see",
+  "@publishVisitorsSee": {"description": "Label of the publish dialog's choice of the view a published page opens in: List or Gallery"},
+  "visitorAlbumPhotos": "{count, plural, one{1 photo} other{{count} photos}} · shared by a public link",
+  "@visitorAlbumPhotos": {"description": "Under the title of a shared album: how many photos and videos it holds", "placeholders": {"count": {"type": "int"}}},
+  "visitorAlbumFiles": "{count, plural, one{1 file} other{{count} files}} · shared by a public link",
+  "@visitorAlbumFiles": {"description": "Under the title of a shared folder that is not mostly photos: how many files it holds", "placeholders": {"count": {"type": "int"}}},
+  "visitorAlbumDownloadAll": "Download all",
+  "@visitorAlbumDownloadAll": {"description": "Downloads the shared folder in view as a zip"},
+  "visitorAlbumSignIn": "Sign in",
+  "@visitorAlbumSignIn": {"description": "Takes a visitor looking at a shared drive to sign in"}
 }

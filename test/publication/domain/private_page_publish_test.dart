@@ -13,6 +13,7 @@ import 'package:ardrive/pages/shared_file/shared_file_key_session.dart';
 import 'package:ardrive/publication/data/publication_repository.dart';
 import 'package:ardrive/publication/data/publication_source.dart';
 import 'package:ardrive/publication/data/publication_uploader.dart';
+import 'package:ardrive/gallery/explorer/explorer_view_mode.dart';
 import 'package:ardrive/publication/domain/private_page.dart';
 import 'package:ardrive/publication/domain/publication_config.dart';
 import 'package:ardrive/publication/domain/publication_publisher.dart';
@@ -268,6 +269,7 @@ void main() {
     required String scopeRoot,
     String? password,
     String title = '',
+    ExplorerViewMode defaultView = ExplorerViewMode.list,
     _Recording? recording,
   }) async {
     final catalogKey = secureRandomBytes(32);
@@ -332,6 +334,7 @@ void main() {
       cover: null,
       social: null,
       privatePage: plan,
+      defaultView: defaultView,
       snapshot: const NoSnapshot(),
       release: release,
       files: const [],
@@ -420,6 +423,44 @@ void main() {
           await fileKeys.keyFor(driveId: _drive, fileId: key, cipherKey: null);
       expect(b64u(await k!.extractBytes()), value);
     }
+    await cubit.close();
+    await db.close();
+  });
+
+  test('a page published as a gallery opens as one, and names nothing new',
+      () async {
+    final (:posted, :plan) =
+        await publish(scopeRoot: _root, defaultView: ExplorerViewMode.gallery);
+    final parts = partsOf(posted);
+    final settings = jsonDecode(utf8.decode(parts['publication.json']!))
+        as Map<String, dynamic>;
+    expect(settings['defaultView'], 'gallery');
+    expect(settings['version'], 3);
+    // The setting is not a name: nothing of the drive is in the clear.
+    final clear = utf8.decode(parts['publication.json']!);
+    for (final name in ['Diary Entry.txt', 'New Name.txt', 'budget-2026']) {
+      expect(clear, isNot(contains(name)));
+    }
+
+    final (cubit, db, _) = await open(parts, linkKey: plan.linkKey);
+    expect(cubit.state, isA<PublicationReady>(), reason: '${cubit.state}');
+    expect((cubit.state as PublicationReady).config.defaultView,
+        ExplorerViewMode.gallery);
+    await cubit.close();
+    await db.close();
+  });
+
+  test('a page published before the setting opens as a list', () async {
+    final (:posted, :plan) = await publish(scopeRoot: _root);
+    final parts = partsOf(posted);
+    expect(
+        (jsonDecode(utf8.decode(parts['publication.json']!)) as Map)
+            .containsKey('defaultView'),
+        isFalse);
+
+    final (cubit, db, _) = await open(parts, linkKey: plan.linkKey);
+    expect((cubit.state as PublicationReady).config.defaultView,
+        ExplorerViewMode.list);
     await cubit.close();
     await db.close();
   });

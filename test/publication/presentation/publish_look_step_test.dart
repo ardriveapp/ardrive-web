@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:ardrive/publication/data/publication_repository.dart';
 
+import 'package:ardrive/gallery/explorer/explorer_view_mode.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/publication/domain/publication_publisher.dart';
 import 'package:ardrive/publication/presentation/publish/publish_cubit.dart';
@@ -23,6 +24,8 @@ class _MockPublishCubit extends MockCubit<PublishState>
     implements PublishCubit {}
 
 void main() {
+  setUpAll(() => registerFallbackValue(ExplorerViewMode.list));
+
   late _MockPublishCubit cubit;
 
   setUp(() async {
@@ -119,6 +122,32 @@ void main() {
       expect(order(tester, everyLabel), everyLabel);
     });
   }
+
+  testWidgets('offers Visitors see: List or Gallery, as the cubit has it',
+      (tester) async {
+    when(() => cubit.setDefaultView(any())).thenReturn(null);
+    when(() => cubit.state).thenReturn(const PublishState(
+      stage: PublishStage.look,
+      title: 'A',
+      defaultView: ExplorerViewMode.gallery,
+    ));
+    await pump(tester, const Size(1280, 900));
+
+    expect(find.text('Visitors see'), findsOneWidget);
+    expect(find.byKey(const ValueKey('publish-default-view')), findsOneWidget);
+    final control =
+        tester.widget<ArDriveIconSegmentedControl<ExplorerViewMode>>(
+            find.byKey(const ValueKey('publish-default-view')));
+    expect(control.selected, ExplorerViewMode.gallery);
+
+    final list = find.descendant(
+        of: find.byKey(const ValueKey('publish-default-view')),
+        matching: find.byIcon(ArDriveIcons.listView().icon));
+    await tester.ensureVisible(list);
+    await tester.pump();
+    await tester.tap(list);
+    verify(() => cubit.setDefaultView(ExplorerViewMode.list)).called(1);
+  });
 
   testWidgets(
       'display name, keywords, social card and license wait behind '

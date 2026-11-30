@@ -27,6 +27,7 @@ import 'package:ardrive/core/activity_tracker.dart';
 import 'package:ardrive/dev_tools/app_dev_tools.dart';
 import 'package:ardrive/dev_tools/shortcut_handler.dart';
 import 'package:ardrive/download/multiple_file_download_modal.dart';
+import 'package:ardrive/gallery/explorer/visitor_album_header.dart';
 import 'package:ardrive/publication/domain/publication_mode.dart';
 import 'package:ardrive/publication/presentation/publication_chrome.dart';
 import 'package:ardrive/misc/resources.dart';
@@ -712,6 +713,45 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
     );
   }
 
+  /// The album header a visitor gets on a shared public drive or folder: not
+  /// signed in, not a publication, not a private drive. Null for everyone
+  /// else, so nothing else about the page changes.
+  Widget? _visitorAlbumHeader(DriveDetailLoadSuccess state) {
+    if (PublicationMode.isOn ||
+        state.currentDrive.isPrivate ||
+        context.read<ProfileCubit>().state is ProfileLoggedIn) {
+      return null;
+    }
+
+    final album = visitorAlbumCount(state.currentFolderContents);
+    final folder = state.folderInView.folder;
+    final title =
+        folder.parentFolderId == null ? state.currentDrive.name : folder.name;
+
+    return VisitorAlbumHeader(
+      title: title,
+      count: album.count,
+      photos: album.photos,
+      onDownloadAll: () => promptToDownloadMultipleFiles(
+        context,
+        selectedItems: [
+          DriveDataTableItemMapper.fromFolderEntry(folder, 0, false),
+        ],
+        zipName: title,
+      ),
+      onSignIn: () {
+        // The same way the top bar's Log in goes: a visitor looking at a
+        // drive keeps it, and lands back on it after signing in.
+        final router = context.read<AppRouterDelegate>();
+        if (router.tryingToViewDrive) {
+          router.signInKeepingDrive();
+          return;
+        }
+        context.read<ProfileCubit>().logoutProfile();
+      },
+    );
+  }
+
   /// Whether [state] is at a publication's root, where [PublicationHeader] takes the
   /// breadcrumb row's place.
   bool _atPublicationRoot(DriveDetailLoadSuccess state) =>
@@ -881,6 +921,11 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
+                              if (_visitorAlbumHeader(driveDetailState)
+                                  case final album?) ...[
+                                album,
+                                const SizedBox(height: ArDriveSpacing.md),
+                              ],
                               if (_collapsesPublicationHeader(
                                   driveDetailState, hasFiles || hasSubfolders))
                                 ...const <Widget>[]
@@ -1345,6 +1390,11 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
 
     return Column(
       children: [
+        if (_visitorAlbumHeader(state) case final album?)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: album,
+          ),
         if (_atPublicationRoot(state)) ...[
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),

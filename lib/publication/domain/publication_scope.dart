@@ -1,3 +1,4 @@
+import 'package:ardrive/gallery/explorer/media_share.dart';
 import 'package:ardrive/publication/domain/publication_config.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:equatable/equatable.dart';
@@ -311,6 +312,27 @@ extension PublicationContentsSummary on PublicationContents {
       pendingFiles: pending,
       failedFiles: failed,
     );
+  }
+
+  /// Whether the folder the page opens on is mostly photos and videos, by the
+  /// rule an album uses (`isMostlyMediaCount`): its subfolders and files, as
+  /// the page would list them. Decides which view publishing offers first.
+  bool opensMostlyMedia() {
+    var total = 0;
+    var media = 0;
+    for (final folder in _folders.values) {
+      if (folder.parentFolderId == _scopeRootFolderId &&
+          !folder.isGhost &&
+          showsFolder(folder.id)) {
+        total++;
+      }
+    }
+    for (final file in files) {
+      if (file.parentFolderId != _scopeRootFolderId) continue;
+      total++;
+      if (isMediaContentType(file.dataContentType)) media++;
+    }
+    return isMostlyMediaCount(media: media, total: total);
   }
 
   /// Every file the publication lists, with its path below the top folder,

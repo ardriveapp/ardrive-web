@@ -6,6 +6,7 @@ import 'package:ardrive/blocs/drive_detail/licensed_files_cache.dart';
 import 'package:ardrive/blocs/drive_detail/utils/breadcrumb_builder.dart';
 import 'package:ardrive/gallery/explorer/explorer_view_mode.dart';
 import 'package:ardrive/gallery/explorer/gallery_model.dart';
+import 'package:ardrive/gallery/explorer/media_share.dart';
 import 'package:ardrive/core/activity_tracker.dart';
 import 'package:ardrive/core/arfs/repository/drive_repository.dart';
 import 'package:ardrive/publication/domain/publication_mode.dart';
@@ -167,6 +168,19 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
   /// start there rather than at the drive's root (docs/PUBLICATIONS.md).
   final String? publicationScopeRootFolderId;
 
+  /// On a publication, the view its owner chose for it to open in; null
+  /// elsewhere. A view the visitor chose on this device wins over it.
+  final ExplorerViewMode? publicationDefaultView;
+
+  /// Whether the open drive is a public one opened without signing in, whose
+  /// view follows its folder (a mostly-photo folder opens as the gallery)
+  /// until the visitor chooses one.
+  bool _viewFollowsFolder = false;
+
+  /// Whether the view is set by a rule rather than by the list's default, so
+  /// a choice of the list has to be remembered as a choice.
+  bool _viewHasRuleDefault = false;
+
   DriveDetailCubit({
     required String driveId,
     String? initialFolderId,
@@ -187,6 +201,7 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
     required SyncCubit syncCubit,
     required DriveRepository driveRepository,
     this.publicationScopeRootFolderId,
+    this.publicationDefaultView,
   })  : _profileCubit = profileCubit,
         _activityTracker = activityTracker,
         _driveDao = driveDao,
@@ -1295,6 +1310,9 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
                 driveHasLicensedFiles: driveHasLicensedFiles,
                 showSelectedItemDetails: _showsDetails,
                 revealSelectedItem: _revealSelectedItem,
+                viewMode: _viewFollowsFolder
+                    ? _viewForFolder(currentFolderContents)
+                    : null,
                 // The table is kept when the folder is unchanged, so one
                 // already on screen has to be rebuilt to go to the item.
                 forceRebuildKey: revealSelectedItem ? UniqueKey() : null,
@@ -1303,8 +1321,23 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
           } else {
             final columnsVisibility = await getTableColumnVisibility();
             _rowsPerPage = await _storedRowsPerPage();
-            final viewMode =
-                await ExplorerViewModeStore(await _store()).read(driveId);
+            final saved =
+                await ExplorerViewModeStore(await _store()).readSaved(driveId);
+            // With no saved choice, a publication opens in the view its owner
+            // chose, and a public drive opened without signing in follows its
+            // folder; anything else is the list. A saved choice always wins.
+            final visitorDrive = !PublicationMode.isOn &&
+                profile is! ProfileLoggedIn &&
+                !drive.isPrivate;
+            final visitorAlbum = saved == null && visitorDrive;
+            _viewFollowsFolder = visitorAlbum;
+            _viewHasRuleDefault = PublicationMode.isOn || visitorDrive;
+            final viewMode = saved ??
+                (PublicationMode.isOn
+                    ? publicationDefaultView ?? ExplorerViewMode.list
+                    : visitorAlbum
+                        ? _viewForFolder(currentFolderContents)
+                        : ExplorerViewMode.list);
 
             if (isClosed ||
                 driveId != _driveId ||
@@ -1506,15 +1539,31 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
   /// choice for that drive on this device.
   Future<void> setViewMode(ExplorerViewMode mode) async {
     final current = state;
-    if (current is! DriveDetailLoadSuccess || current.viewMode == mode) {
-      return;
-    }
+    if (current is! DriveDetailLoadSuccess) return;
+
+    // A choice ends the rule: from here the view is the visitor's.
+    final followedRule = _viewFollowsFolder;
+    _viewFollowsFolder = false;
+    if (current.viewMode == mode && !followedRule) return;
 
     final driveId = current.currentDrive.id;
-    emit(current.copyWith(viewMode: mode));
+    if (current.viewMode != mode) emit(current.copyWith(viewMode: mode));
 
-    await ExplorerViewModeStore(await _store()).write(driveId, mode);
+    final store = ExplorerViewModeStore(await _store());
+    if (_viewHasRuleDefault) {
+      // The list is not the default here, so choosing it is remembered.
+      await store.writeChoice(driveId, mode);
+    } else {
+      await store.write(driveId, mode);
+    }
   }
+
+  /// The view a public drive opened without signing in takes for a folder:
+  /// the gallery when it is mostly photos and videos, otherwise the list.
+  ExplorerViewMode _viewForFolder(List<ArDriveDataTableItem> contents) =>
+      isMostlyMediaItems(contents.where((i) => !i.isHidden))
+          ? ExplorerViewMode.gallery
+          : ExplorerViewMode.list;
 
   /// A page size chosen in the file table, kept on this device.
   Future<void> setRowsPerPage(int rowsPerPage) async {
