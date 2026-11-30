@@ -402,32 +402,73 @@ export const KNOWN_ENCODINGS = Object.freeze(['gzip']);
  */
 export const MAX_STORED_GZIP_BYTES = 8 * 1024 * 1024;
 
-/** The media type without parameters, lowercased: `text/HTML; charset=utf-8` is `text/html`. */
-const baseType = (type) => String(type).split(';')[0].trim().toLowerCase();
-
-const EXECUTABLE_TYPES = new Set([
-  'text/html', 'application/xhtml+xml', 'text/xml', 'application/xml', 'text/xsl',
-  'text/javascript', 'application/javascript', 'application/x-javascript', 'text/ecmascript',
-  'application/ecmascript', 'text/jscript', 'text/livescript', 'application/wasm',
-  'text/css', 'image/svg+xml',
-]);
+const TCHARS = /^[a-z0-9!#$%&'*+.^_`|~-]+$/;
 
 /**
- * Whether a browser would run or render the data as a document: HTML, XML,
- * JavaScript, CSS, WebAssembly, SVG, and any `+xml` type. A loader serves
- * these only from an AES256-GCM entry, whose tag it has checked.
+ * The type essence of a media type: parameters dropped, lowercased, and a
+ * strict `type/subtype` of two HTTP tokens. `null` when it does not parse
+ * (`x`, `text/html,foo`, `text/ html`): a browser sniffs what it cannot
+ * parse, so such a type is never trusted.
  */
-export const isExecutableType = (type) => {
-  const t = baseType(type);
-  return EXECUTABLE_TYPES.has(t) || t.endsWith('+xml');
-};
+export function typeEssence(type) {
+  if (typeof type !== 'string') return null;
+  const essence = type.split(';')[0].trim().toLowerCase();
+  const parts = essence.split('/');
+  return parts.length === 2 && TCHARS.test(parts[0]) && TCHARS.test(parts[1]) ? essence : null;
+}
+
+// The only types an AES256-CTR entry may have. CTR is not authenticated:
+// whoever serves the bytes can change any bit, so it is limited to what a
+// browser shows as data and never runs or renders as a document.
+const CTR_TYPES = new Set([
+  'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp',
+  'application/pdf', 'application/octet-stream', 'application/zip', 'application/json',
+  'text/plain',
+]);
+
+/** Whether an AES256-CTR entry may have this type (an allowlist: `audio/*`, `video/*`, `font/*` and the set above). */
+export function isCtrType(type) {
+  const essence = typeEssence(type);
+  if (essence === null) return false;
+  return CTR_TYPES.has(essence) || /^(audio|video|font)\/[^/]+$/.test(essence);
+}
+
+/**
+ * Whether a type must come from an AES256-GCM entry, served only after the
+ * whole tag is checked: it parses, and is not one a CTR entry may have. That
+ * is HTML, XML, any `+xml`, JavaScript in any spelling, CSS, SVG, WebAssembly
+ * and every type nobody listed.
+ */
+export const isExecutableType = (type) => typeEssence(type) !== null && !isCtrType(type);
 
 /** Audio and video: the only entries a loader may stream before the tag can be checked. */
-export const isMediaStreamType = (type) => /^(audio|video)\//.test(baseType(type));
+export const isMediaStreamType = (type) => /^(audio|video)\//.test(typeEssence(type) ?? '');
 
-/** Whether a loader may stream [entry] to the page before the whole of it is authenticated. */
+/**
+ * Whether a loader may stream [entry] to the page before the whole of it is
+ * authenticated: AES256-GCM, audio or video, and no `encoding` at all. An
+ * entry with an unknown `encoding` is served whole, after the tag.
+ */
 export const mayStreamUnauthenticated = (entry) =>
-  entry.cipher === 'AES256-GCM' && entry.encoding !== 'gzip' && isMediaStreamType(entry.type);
+  entry.cipher === 'AES256-GCM' && entry.encoding === undefined && isMediaStreamType(entry.type);
+
+/**
+ * The headers a loader sets on a response for [type]: `X-Content-Type-Options:
+ * nosniff` always; `Content-Type` the validated essence, with `charset=utf-8`
+ * for `text/*`. A type that does not parse is only ever
+ * `application/octet-stream` with `Content-Disposition: attachment` (a block
+ * with such a type is refused when it is read, so this is a second wall).
+ */
+export function responseHeaders(type) {
+  const essence = typeEssence(type);
+  if (essence === null) {
+    return { 'X-Content-Type-Options': 'nosniff', 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment' };
+  }
+  return {
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Type': essence.startsWith('text/') ? `${essence}; charset=utf-8` : essence,
+  };
+}
 
 // Control characters: C0, DEL and C1.
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
@@ -448,7 +489,7 @@ export function isAppPath(key) {
 }
 
 // A media type is served as Content-Type, so no control characters can get through.
-const isMediaType = (v) => typeof v === 'string' && v.length > 0 && v.length <= 255 && !CONTROL.test(v);
+const isMediaType = (v) => typeof v === 'string' && v.length > 0 && v.length <= 255 && !CONTROL.test(v) && typeEssence(v) !== null;
 
 /** The checks on one entry of an app's `paths`. */
 function readAppEntry(path, entry) {
@@ -471,8 +512,8 @@ function readAppEntry(path, entry) {
     need(entry.size <= MAX_STORED_GZIP_BYTES, `${what}.size is over the ${MAX_STORED_GZIP_BYTES} byte limit of a gzip entry`);
     need(entry.cipher === 'AES256-GCM', `${what}: a gzip entry must be AES256-GCM`);
   }
-  // CTR data is not authenticated: it is never code or a document.
-  need(entry.cipher === 'AES256-GCM' || !isExecutableType(entry.type), `${what}: a ${baseType(entry.type)} entry must be AES256-GCM`);
+  // CTR data is not authenticated: only the allowlisted data types come from it.
+  need(entry.cipher === 'AES256-GCM' || isCtrType(entry.type), `${what}: a ${typeEssence(entry.type)} entry must be AES256-GCM`);
   need(entry.fileId === undefined || isUuid(entry.fileId), `${what}.fileId must be a lowercase UUID`);
 }
 
@@ -618,6 +659,16 @@ export function openPage({ config, sealedBytes, linkKey, input, driveKey }) {
 }
 
 // ---- serving an app: request to entry, length and gzip checks ----------
+
+/**
+ * Whether [path] (a `paths` key) is one the loader keeps for itself: `sw.js`,
+ * `publication.json`, `sealed` and everything under `_pa/`. A file of the app
+ * at one of them is shadowed (not served) and the writer tells the owner.
+ * `index.html` is not reserved: the manifest's is the unlock page, and after
+ * unlock the app has its own.
+ */
+export const isReservedPath = (path) =>
+  path === 'sw.js' || path === 'publication.json' || path === 'sealed' || path.startsWith('_pa/');
 
 /**
  * The key of `paths` a request asks for, or null when the request names no

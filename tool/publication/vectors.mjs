@@ -26,7 +26,11 @@ import {
   passwordBytes,
   MAX_APP_PATHS,
   MAX_STORED_GZIP_BYTES,
+  isCtrType,
+  isReservedPath,
   isExecutableType,
+  responseHeaders,
+  typeEssence,
   mayStreamUnauthenticated,
   requestKey,
   resolveRequest,
@@ -520,6 +524,22 @@ function appRefusals(good) {
     refuse('an entry whose iv is padded', (b) => { entry(b).iv = `${entry(b).iv}=`; }),
     refuse('an entry whose key is not canonical', (b) => { entry(b).key = looseSpelling(entry(b).key); }),
     refuse('an entry whose key is 16 bytes', (b) => { entry(b).key = b64u(fixed('short key', 16)); }),
+    refuse('a CTR x-javascript entry', (b) => { b.paths['media/intro.mp4'].type = 'application/x-javascript'; }),
+    refuse('a CTR x-ecmascript entry', (b) => { b.paths['media/intro.mp4'].type = 'application/x-ecmascript'; }),
+    refuse('a CTR jscript entry', (b) => { b.paths['media/intro.mp4'].type = 'text/jscript'; }),
+    refuse('a CTR xsl entry', (b) => { b.paths['media/intro.mp4'].type = 'text/xsl'; }),
+    refuse('a CTR HTML component entry', (b) => { b.paths['media/intro.mp4'].type = 'text/x-component'; }),
+    refuse('a CTR xml-dtd entry', (b) => { b.paths['media/intro.mp4'].type = 'application/xml-dtd'; }),
+    refuse('a CTR type nobody listed', (b) => { b.paths['media/intro.mp4'].type = 'text/htmlx'; }),
+    refuse('a CTR atom+xml entry', (b) => { b.paths['media/intro.mp4'].type = 'application/atom+xml'; }),
+    refuse('a CTR type that is only a +xml suffix', (b) => { b.paths['media/intro.mp4'].type = 'image/foo+xml'; }),
+    refuse('a CTR entry with an unparseable type', (b) => { b.paths['media/intro.mp4'].type = 'x'; }),
+    refuse('a CTR entry with a comma in its type', (b) => { b.paths['media/intro.mp4'].type = 'text/html,foo'; }),
+    refuse('a GCM entry with an unparseable type', (b) => { entry(b).type = 'x'; }),
+    refuse('a GCM entry with a comma in its type', (b) => { entry(b).type = 'text/html,foo'; }),
+    refuse('a GCM entry with a space in its type', (b) => { entry(b).type = 'text/ html'; }),
+    refuse('a GCM entry with three parts in its type', (b) => { entry(b).type = 'text/html/x'; }),
+    refuse('a GCM entry with an empty subtype', (b) => { entry(b).type = 'text/'; }),
     refuse('a CTR text/html entry', (b) => { b.paths['media/intro.mp4'].type = 'text/html'; }),
     refuse('a CTR JavaScript entry with parameters', (b) => { b.paths['media/intro.mp4'].type = 'Text/JavaScript; charset=utf-8'; }),
     refuse('a CTR WebAssembly entry', (b) => { b.paths['media/intro.mp4'].type = 'application/wasm'; }),
@@ -596,12 +616,23 @@ function appEdgePages(good) {
   return [
     variant('no fallback', (b) => { delete b.fallback; }),
     variant('an unknown encoding is ignored', (b) => { logo(b).encoding = 'br'; }),
-    variant('a reserved path is allowed in the block', (b) => { b.paths['sw.js'] = logo(b); b.paths['_pa/loader.js'] = logo(b); }),
+    variant('a reserved path is allowed in the block', (b) => { b.paths['sw.js'] = logo(b); b.paths['_pa/loader.js'] = logo(b); b.paths['sealed'] = logo(b); b.paths['publication.json'] = logo(b); }),
     variant('NFC and non-ASCII paths', (b) => { b.paths['caf\u00e9/\u65e5\u672c\u8a9e.html'] = logo(b); b.paths['emoji/\ud83d\ude00.txt'] = logo(b); }),
     variant(`a path of exactly ${MAX_APP_PATH_BYTES} bytes`, (b) => { b.paths[pathOfBytes(MAX_APP_PATH_BYTES)] = logo(b); }),
     variant('a gzip entry of exactly 8 MiB', (b) => { logo(b).encoding = 'gzip'; logo(b).size = MAX_STORED_GZIP_BYTES; }),
     variant('a CTR entry of a type that is not executable', (b) => { b.paths['media/intro.mp4'].type = 'application/zip'; b.paths['docs/big.zip'] = b.paths['media/intro.mp4']; }),
     variant('a GCM entry of an executable type', (b) => { logo(b).type = 'text/html; charset=utf-8'; }),
+    variant('CTR entries of every allowed kind', (b) => {
+      const ctr = (type) => ({ ...logo(b), cipher: 'AES256-CTR', type });
+      ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp', 'audio/ogg', 'video/webm', 'font/woff2',
+        'application/pdf', 'application/octet-stream', 'application/zip', 'application/json', 'text/plain; charset=utf-8', 'Image/PNG'].forEach((type, i) => {
+        b.paths[`ctr/${i}.bin`] = ctr(type);
+      });
+    }),
+    variant('GCM video with an unknown encoding', (b) => { b.paths['media/odd.mp4'] = { ...logo(b), type: 'video/mp4', encoding: 'br' }; }),
+    variant('GCM entries of types that need the tag first', (b) => {
+      ['text/html', 'application/x-javascript', 'application/atom+xml', 'text/htmlx', 'image/svg+xml'].forEach((type, i) => { b.paths[`gcm/${i}.bin`] = { ...logo(b), type }; });
+    }),
     variant('a size of zero', (b) => { logo(b).size = 0; }),
     variant('index in a folder, a path that looks like a dot file', (b) => { b.paths['docs/.well-known/index.html'] = logo(b); b.index = 'docs/.well-known/index.html'; }),
     variant('unknown keys are ignored', (b) => { b.extra = { anything: 1 }; logo(b).extra = true; }),
@@ -728,16 +759,38 @@ function requestVectors() {
 /** What a loader may do with an entry, by type and cipher. */
 function servingVectors() {
   const types = ['text/html', 'TEXT/HTML; charset=utf-8', 'application/xhtml+xml', 'text/javascript', 'application/javascript',
-    'text/css', 'application/wasm', 'image/svg+xml', 'application/xml', 'text/xml', 'application/rss+xml',
-    'image/png', 'application/json', 'application/zip', 'application/octet-stream', 'audio/mpeg', 'video/mp4', 'Video/WebM; codecs=vp9'];
-  return types.map((type) => ({
-    type,
-    executable: isExecutableType(type),
-    streamUnauthenticatedGcm: mayStreamUnauthenticated({ cipher: 'AES256-GCM', type }),
-    streamUnauthenticatedGcmGzip: mayStreamUnauthenticated({ cipher: 'AES256-GCM', type, encoding: 'gzip' }),
-    streamUnauthenticatedCtr: mayStreamUnauthenticated({ cipher: 'AES256-CTR', type }),
-  }));
+    'application/x-javascript', 'application/x-ecmascript', 'text/jscript', 'text/xsl', 'text/x-component', 'application/xml-dtd',
+    'text/css', 'application/wasm', 'image/svg+xml', 'application/xml', 'text/xml', 'application/rss+xml', 'image/foo+xml', 'text/htmlx',
+    'image/png', 'IMAGE/PNG', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp', 'application/json', 'application/zip',
+    'application/octet-stream', 'application/pdf', 'text/plain', 'text/plain; charset=iso-8859-1', 'font/woff2',
+    'audio/mpeg', 'video/mp4', 'Video/WebM; codecs=vp9',
+    'x', 'text/html,foo', 'text/ html', 'text/', '/plain', 'text/html/x'];
+  return types.map((type) => {
+    const headers = responseHeaders(type);
+    return {
+      type,
+      essence: typeEssence(type),
+      ctrAllowed: isCtrType(type),
+      executable: isExecutableType(type),
+      contentType: headers['Content-Type'],
+      disposition: headers['Content-Disposition'] ?? null,
+      streamUnauthenticatedGcm: mayStreamUnauthenticated({ cipher: 'AES256-GCM', type }),
+      streamUnauthenticatedGcmGzip: mayStreamUnauthenticated({ cipher: 'AES256-GCM', type, encoding: 'gzip' }),
+      streamUnauthenticatedGcmUnknownEncoding: mayStreamUnauthenticated({ cipher: 'AES256-GCM', type, encoding: 'br' }),
+      streamUnauthenticatedCtr: mayStreamUnauthenticated({ cipher: 'AES256-CTR', type }),
+    };
+  });
 }
+
+/** Which `paths` keys the loader keeps for itself (hand-written). */
+const reservedVectors = [
+  ['sw.js', true], ['publication.json', true], ['sealed', true], ['_pa/loader.js', true], ['_pa/kdf-worker.js', true], ['_pa/deep/x', true],
+  ['index.html', false], ['app/sw.js', false], ['sealed.json', false], ['sealed/x', false], ['_pa', false], ['_pax/y', false],
+  ['SW.js', false], ['publication.json/x', false],
+].map(([path, reserved]) => {
+  if (isReservedPath(path) !== reserved) throw new Error(`reserved vector ${path}`);
+  return { path, reserved };
+});
 
 /** size against the stored length: plaintext length, the stored length minus the tag for GCM. */
 const lengthVectors = [
@@ -770,6 +823,7 @@ export function buildAppVectors() {
     gzip: gzipVectors(),
     serving: servingVectors(),
     storedLengths: lengthVectors,
+    reserved: reservedVectors,
   };
 }
 
