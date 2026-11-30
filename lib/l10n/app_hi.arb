@@ -3177,6 +3177,7 @@
       }
     }
   },
+  "explorerSelectedCount": "{count, plural, =1{1 चुना गया} other{{count} चुने गए}}",
   "driveListSelectedCount": "{count, plural, =1{1 ड्राइव चुनी गई} other{{count} ड्राइव चुनी गईं}}",
   "@driveListSelectedCount": {
     "description": "How many drives the reader has ticked on the drives list",

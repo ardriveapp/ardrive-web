@@ -38,6 +38,63 @@ void main() {
   /// attach prompt cannot fire again, and the drive is then selected fresh.
   void attachCompletes() => delegate.driveId = null;
 
+  group('Back while the phone explorer is selecting', () {
+    Future<void> inFolder() async {
+      await delegate.setNewRoutePath(
+        AppRoutePath.folderDetail(driveId: driveId, driveFolderId: folderId),
+      );
+    }
+
+    test('clears the selection and stays in the folder', () async {
+      await inFolder();
+      var cleared = 0;
+      var notified = 0;
+      delegate.backInterceptor = () => cleared++;
+      delegate.addListener(() => notified++);
+
+      await delegate
+          .setNewRoutePath(AppRoutePath.driveDetail(driveId: driveId));
+
+      expect(cleared, 1);
+      expect(notified, 1);
+      expect(delegate.driveId, driveId);
+      expect(delegate.driveFolderId, folderId);
+      expect(delegate.currentConfiguration.driveFolderId, folderId);
+    });
+
+    test('leaves for the drives list too', () async {
+      await inFolder();
+      var cleared = 0;
+      delegate.backInterceptor = () => cleared++;
+
+      await delegate.setNewRoutePath(AppRoutePath.drivesList());
+
+      expect(cleared, 1);
+      expect(delegate.showingDrivesList, isFalse);
+      expect(delegate.driveFolderId, folderId);
+    });
+
+    test('the folder already shown is not a way out', () async {
+      await inFolder();
+      var cleared = 0;
+      delegate.backInterceptor = () => cleared++;
+
+      await inFolder();
+
+      expect(cleared, 0);
+    });
+
+    test('with no interceptor it navigates as before', () async {
+      await inFolder();
+
+      await delegate
+          .setNewRoutePath(AppRoutePath.driveDetail(driveId: driveId));
+
+      expect(delegate.driveId, driveId);
+      expect(delegate.driveFolderId, isNull);
+    });
+  });
+
   group('a folder link', () {
     test('opens its folder once the drive it names is selected', () async {
       await delegate.setNewRoutePath(

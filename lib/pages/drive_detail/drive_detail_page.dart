@@ -17,7 +17,6 @@ import 'package:ardrive/components/app_bottom_bar.dart';
 import 'package:ardrive/components/app_top_bar.dart';
 import 'package:ardrive/components/components.dart';
 import 'package:ardrive/components/details_panel.dart';
-import 'package:ardrive/components/fs_entry_license_form.dart';
 import 'package:ardrive/components/keyboard_handler.dart';
 import 'package:ardrive/components/new_button/new_button.dart';
 import 'package:ardrive/components/pin_file_dialog.dart';
@@ -37,6 +36,8 @@ import 'package:ardrive/pages/drive_detail/components/drive_explorer_item_tile.d
 import 'package:ardrive/pages/drive_detail/components/drive_detail_syncing_card.dart';
 import 'package:ardrive/pages/drive_detail/components/drive_file_drop_zone.dart';
 import 'package:ardrive/pages/drive_detail/components/dropdown_item.dart';
+import 'package:ardrive/pages/drive_detail/components/phone_selection_bar.dart';
+import 'package:ardrive/pages/drive_detail/components/selection_actions.dart';
 import 'package:ardrive/pages/drive_detail/components/syncing_drive_notice.dart';
 import 'package:ardrive/pages/drive_detail/components/hover_widget.dart';
 import 'package:ardrive/pages/drive_detail/components/item_menus.dart';
@@ -608,12 +609,10 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
                         driveDetailState.currentDrive.ownerAddress,
                       );
 
-                      final canDownloadMultipleFiles =
-                          driveDetailState.multiselect &&
-                              context
-                                  .read<DriveDetailCubit>()
-                                  .selectedItems
-                                  .isNotEmpty;
+                      final canDownloadMultipleFiles = canDownloadSelection(
+                        driveDetailState,
+                        context.read<DriveDetailCubit>(),
+                      );
 
                       return ArDriveDevToolsShortcuts(
                         customShortcuts: [
@@ -928,32 +927,22 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
                                           // TODO: Localize
                                           // tooltip: appLocalizationsOf(context).addLicense,
                                           icon: ArDriveIcons.license(),
-                                          onPressed: () {
-                                            promptToLicense(
-                                              context,
-                                              driveId: driveDetailState
-                                                  .currentDrive.id,
-                                              selectedItems: context
-                                                  .read<DriveDetailCubit>()
-                                                  .selectedItems,
-                                            );
-                                          },
+                                          onPressed: () => licenseSelection(
+                                            context,
+                                            driveId: driveDetailState
+                                                .currentDrive.id,
+                                          ),
                                         ),
                                         const SizedBox(width: 8),
                                         ArDriveIconButton(
                                           tooltip:
                                               appLocalizationsOf(context).move,
                                           icon: ArDriveIcons.move(),
-                                          onPressed: () {
-                                            promptToMove(
-                                              context,
-                                              driveId: driveDetailState
-                                                  .currentDrive.id,
-                                              selectedItems: context
-                                                  .read<DriveDetailCubit>()
-                                                  .selectedItems,
-                                            );
-                                          },
+                                          onPressed: () => moveSelection(
+                                            context,
+                                            driveId: driveDetailState
+                                                .currentDrive.id,
+                                          ),
                                         ),
                                       ],
                                       const SizedBox(width: 8),
@@ -961,46 +950,8 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
                                         ArDriveIconButton(
                                           tooltip: 'Download selected files',
                                           icon: ArDriveIcons.download(),
-                                          onPressed: () async {
-                                            final selectedItems = context
-                                                .read<DriveDetailCubit>()
-                                                .selectedItems;
-
-                                            String zipName;
-
-                                            if (selectedItems.length == 1 &&
-                                                selectedItems[0]
-                                                    is FolderDataTableItem) {
-                                              zipName = selectedItems[0].name;
-                                            } else {
-                                              final driveDetail = (context
-                                                      .read<DriveDetailCubit>()
-                                                      .state
-                                                  as DriveDetailLoadSuccess);
-
-                                              final currentFolder = driveDetail
-                                                  .folderInView.folder;
-                                              final publication =
-                                                  publicationConfigOf(context);
-                                              zipName = publication != null &&
-                                                      currentFolder.id ==
-                                                          publication
-                                                              .scopeRootFolderId
-                                                  ? publicationTitle(
-                                                      context, publication)
-                                                  : currentFolder
-                                                              .parentFolderId ==
-                                                          null
-                                                      ? driveDetail
-                                                          .currentDrive.name
-                                                      : currentFolder.name;
-                                            }
-
-                                            promptToDownloadMultipleFiles(
-                                                context,
-                                                selectedItems: selectedItems,
-                                                zipName: zipName);
-                                          },
+                                          onPressed: () =>
+                                              downloadSelection(context),
                                         ),
                                         const SizedBox(width: 8),
                                       ],
@@ -1281,44 +1232,63 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
       );
     }
 
-    return Scaffold(
-      drawer: PublicationMode.isOn ? null : const AppSideBar(),
-      appBar: MobileAppBar(
-        showSearch: true,
-        leading: (driveDetailLoadSuccessState.showSelectedItemDetails &&
-                context.read<DriveDetailCubit>().selectedItem != null)
-            ? ArDriveIconButton(
-                icon: ArDriveIcons.arrowLeft(),
-                onPressed: () {
-                  context.read<DriveDetailCubit>().toggleSelectedItemDetails();
-                },
-              )
-            : null,
-      ),
-      bottomNavigationBar: BlocBuilder<DriveDetailCubit, DriveDetailState>(
-        builder: (context, state) {
-          // A publication adds nothing to its drive: no New button. Not an
-          // empty Container: given the whole height, it fills it, which hid
-          // the file list for as long as it was there.
-          if (state is! DriveDetailLoadSuccess || PublicationMode.isOn) {
-            return const SizedBox.shrink();
-          }
+    final cubit = context.read<DriveDetailCubit>();
+    final isOwner = isDriveOwner(
+      context.read<ArDriveAuth>(),
+      driveDetailLoadSuccessState.currentDrive.ownerAddress,
+    );
 
-          return ResizableComponent(
-            scrollController: _scrollController,
-            child: CustomBottomNavigation(
-              currentFolder: state.folderInView,
-              drive: (state).currentDrive,
-            ),
-          );
-        },
-      ),
-      body: _mobileViewContent(
-        driveDetailLoadSuccessState,
-        hasSubfolders,
-        hasFiles,
-        items,
-        hideState,
+    // Back ends a selection before it leaves the folder.
+    return PhoneSelectionBackGuard(
+      selecting: phoneIsSelecting(driveDetailLoadSuccessState, cubit),
+      onClear: () => cubit.selectItems(const []),
+      child: Scaffold(
+        drawer: PublicationMode.isOn ? null : const AppSideBar(),
+        appBar: MobileAppBar(
+          showSearch: true,
+          leading: (driveDetailLoadSuccessState.showSelectedItemDetails &&
+                  context.read<DriveDetailCubit>().selectedItem != null)
+              ? ArDriveIconButton(
+                  icon: ArDriveIcons.arrowLeft(),
+                  onPressed: () {
+                    context
+                        .read<DriveDetailCubit>()
+                        .toggleSelectedItemDetails();
+                  },
+                )
+              : null,
+        ),
+        bottomNavigationBar: BlocBuilder<DriveDetailCubit, DriveDetailState>(
+          builder: (context, state) {
+            // A publication adds nothing to its drive: no New button. Not an
+            // empty Container: given the whole height, it fills it, which hid
+            // the file list for as long as it was there.
+            if (state is! DriveDetailLoadSuccess || PublicationMode.isOn) {
+              return const SizedBox.shrink();
+            }
+
+            // While items are chosen the count bar takes the + New button's
+            // place, so the two do not stack.
+            return PhoneExplorerBottomBar(
+              state: state,
+              isOwner: isOwner,
+              newButton: ResizableComponent(
+                scrollController: _scrollController,
+                child: CustomBottomNavigation(
+                  currentFolder: state.folderInView,
+                  drive: (state).currentDrive,
+                ),
+              ),
+            );
+          },
+        ),
+        body: _mobileViewContent(
+          driveDetailLoadSuccessState,
+          hasSubfolders,
+          hasFiles,
+          items,
+          hideState,
+        ),
       ),
     );
   }
