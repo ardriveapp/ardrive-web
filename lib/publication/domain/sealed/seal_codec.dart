@@ -1,6 +1,9 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'sealing_platform_vm.dart'
+    if (dart.library.html) 'sealing_platform_web.dart' as platform;
+
 /// The formats of a private drive or folder page (publication.json version
 /// 3): what is checked, bound and spelled, with no cryptography. The
 /// encryption is in `sealing.dart`.
@@ -176,6 +179,10 @@ String buildPrivatePublicationJson({
   required String publicationId,
   required String driveId,
   String? folderId,
+
+  /// Makes the page a private app's (scope `app`), for this folder. Not with
+  /// [folderId].
+  String? appFolderId,
   required String owner,
   required String sealedTxId,
   required String sealedIv,
@@ -190,13 +197,16 @@ String buildPrivatePublicationJson({
   List<Object?>? names,
   ({String release, String manifest})? viewer,
 }) {
+  assert(appFolderId == null || folderId == null);
   final config = <String, Object?>{
     'version': privatePublicationVersion,
     'publicationId': publicationId,
     'driveId': driveId,
-    'scope': folderId != null && folderId.isNotEmpty
-        ? {'type': 'folder', 'folderId': folderId}
-        : {'type': 'drive'},
+    'scope': appFolderId != null && appFolderId.isNotEmpty
+        ? {'type': 'app', 'folderId': appFolderId}
+        : folderId != null && folderId.isNotEmpty
+            ? {'type': 'folder', 'folderId': folderId}
+            : {'type': 'drive'},
     'privacy': 'private',
     'owner': owner,
     if (ownerName != null && ownerName.isNotEmpty) 'ownerName': ownerName,
@@ -236,9 +246,10 @@ Object? parsePublicationText(String text) {
 }
 
 /// The page's scope with only the keys the spec defines.
-Map<String, Object?> _scopeOf(Map scope) => scope['type'] == 'folder'
-    ? {'type': 'folder', 'folderId': scope['folderId']}
-    : {'type': 'drive'};
+Map<String, Object?> _scopeOf(Map scope) =>
+    scope['type'] == 'folder' || scope['type'] == 'app'
+        ? {'type': scope['type'], 'folderId': scope['folderId']}
+        : {'type': 'drive'};
 
 /// What the sealed block is bound to, as its associated data: the page's
 /// identity and the text everyone sees. A sealed part reused under another
@@ -300,7 +311,14 @@ class PrivatePublication {
 /// The reader's checks on a version 3 publication.json, beyond JSON
 /// parsing. Only the first slot of each type is read; a password slot that
 /// is malformed or outside the bounds is never run.
-PrivatePublication readPrivatePublication(Object? config) {
+///
+/// A page is a drive or folder page, or, with [allowApp], also a private
+/// app's. The viewer, which has no loader, never allows one, so it never
+/// takes an app for a page.
+PrivatePublication readPrivatePublication(
+  Object? config, {
+  bool allowApp = false,
+}) {
   _need(config is Map<String, dynamic>, 'publication.json must be an object');
   config as Map<String, dynamic>;
   _need(config['version'] == privatePublicationVersion, 'version must be 3');
@@ -311,11 +329,16 @@ PrivatePublication readPrivatePublication(Object? config) {
   final scope = config['scope'];
   _need(scope is Map, 'scope must be an object');
   scope as Map;
-  if (scope['type'] == 'folder') {
+  if (scope['type'] == 'folder' || (allowApp && scope['type'] == 'app')) {
     _need(
         _isUuid(scope['folderId']), 'scope.folderId must be a lowercase UUID');
   } else {
-    _need(scope['type'] == 'drive', 'scope.type must be drive or folder');
+    _need(
+      scope['type'] == 'drive',
+      allowApp
+          ? 'scope.type must be drive, folder or app'
+          : 'scope.type must be drive or folder',
+    );
   }
   _need(_isTxId(config['owner']), 'owner must be an Arweave address');
   _need(config['title'] is String, 'title must be a string, and may be empty');
@@ -445,7 +468,8 @@ class SealedBlock {
 /// say its type: a missing or unknown one is no scope at all.
 bool _sameScope(Map a, Map b) {
   final type = a['type'];
-  if ((type != 'drive' && type != 'folder') || type != b['type']) {
+  if ((type != 'drive' && type != 'folder' && type != 'app') ||
+      type != b['type']) {
     return false;
   }
   return type == 'drive' ||
@@ -465,6 +489,14 @@ Map<String, Object?> padSealedBlock(Map<String, Object?> block) {
 /// The checks on the decrypted sealed block. It must describe the page it
 /// came with.
 SealedBlock readSealedBlock(Object? block, Map config) {
+  final checked = _checkedBlock(block, config);
+  _need((config['scope'] as Map)['type'] != 'app',
+      "an app's sealed block is read with readSealedAppBlock");
+  return _readDriveBlock(checked, config);
+}
+
+/// The block as an object of version 1, for the page's own scope.
+Map<String, dynamic> _checkedBlock(Object? block, Map config) {
   _need(block is Map<String, dynamic>, 'the sealed block must be an object');
   block as Map<String, dynamic>;
   _need(block['v'] == sealedVersion, 'sealed v must be 1');
@@ -473,6 +505,10 @@ SealedBlock readSealedBlock(Object? block, Map config) {
     scope is Map && _sameScope(scope, config['scope'] as Map),
     "the sealed scope must be the page's scope",
   );
+  return block;
+}
+
+SealedBlock _readDriveBlock(Map<String, dynamic> block, Map config) {
   _need(
       _isUuid(block['rootFolderId']), 'rootFolderId must be a lowercase UUID');
 
@@ -545,3 +581,194 @@ Uint8List? keyFrom(String? text) {
     return null;
   }
 }
+
+// ---- private apps -----------------------------------------------------
+
+/// An app lists at most this many paths.
+const maxAppPaths = 20000;
+
+/// A writer warns above this many.
+const warnAppPaths = 5000;
+
+/// A path in an app's `paths`, in UTF-8 bytes.
+const maxAppPathBytes = 1024;
+
+/// The data encodings an app entry can name. Any other value is ignored.
+const knownEncodings = ['gzip'];
+
+// C0, DEL and C1.
+final _control = RegExp(r'[\u0000-\u001f\u007f-\u009f]');
+
+bool _hasLoneSurrogate(String text) {
+  final units = text.codeUnits;
+  for (var i = 0; i < units.length; i++) {
+    final u = units[i];
+    if (u >= 0xd800 && u <= 0xdbff) {
+      if (i + 1 < units.length &&
+          units[i + 1] >= 0xdc00 &&
+          units[i + 1] <= 0xdfff) {
+        i++;
+        continue;
+      }
+      return true;
+    }
+    if (u >= 0xdc00 && u <= 0xdfff) return true;
+  }
+  return false;
+}
+
+/// Whether [key] is a valid key of an app's `paths`: well-formed UTF-8, NFC,
+/// relative, no empty, `.` or `..` segment, no `\`, `?`, `#` or control
+/// character, at most 1,024 bytes. A key that is not NFC is refused rather
+/// than normalised, so no two keys can be one path.
+bool isAppPath(Object? key) {
+  if (key is! String || key.isEmpty) return false;
+  if (_hasLoneSurrogate(key)) return false;
+  if (platform.nfc(key) != key) return false;
+  if (utf8.encode(key).length > maxAppPathBytes) return false;
+  if (key.contains(RegExp(r'[\\?#]')) || _control.hasMatch(key)) return false;
+  return key.split('/').every((s) => s.isNotEmpty && s != '.' && s != '..');
+}
+
+bool _isMediaType(Object? v) =>
+    v is String && v.isNotEmpty && v.length <= 255 && !_control.hasMatch(v);
+
+/// One entry of an app's `paths`: how to fetch and open one file.
+class SealedAppEntry {
+  const SealedAppEntry({
+    required this.dataTxId,
+    required this.size,
+    required this.type,
+    required this.cipher,
+    required this.iv,
+    required this.key,
+    this.encoding,
+    this.fileId,
+  });
+
+  final String dataTxId;
+
+  /// The length as the app receives it: the decoded length when [encoding]
+  /// is set.
+  final int size;
+  final String type;
+
+  /// `AES256-GCM` or `AES256-CTR`.
+  final String cipher;
+
+  /// The data transaction's `Cipher-IV`, 12 bytes.
+  final Uint8List iv;
+
+  /// The file's ArFS key, 32 bytes.
+  final Uint8List key;
+
+  /// `gzip`, or null: absent, or a value this reader does not know.
+  final String? encoding;
+  final String? fileId;
+
+  /// The entry as the sealed block writes it.
+  Map<String, Object?> toJson() => {
+        'dataTxId': dataTxId,
+        'size': size,
+        'type': type,
+        'cipher': cipher,
+        'iv': b64u(iv),
+        'key': b64u(key),
+        if (encoding != null) 'encoding': encoding,
+        if (fileId != null) 'fileId': fileId,
+      };
+}
+
+SealedAppEntry _readAppEntry(String path, Object? entry) {
+  final what = 'paths[${jsonEncode(path)}]';
+  _need(entry is Map, '$what must be an object');
+  entry as Map;
+  _need(_isTxId(entry['dataTxId']), '$what.dataTxId must be a transaction ID');
+  final size = _wholeNumber(entry['size']);
+  _need(size != null && size >= 0 && size <= 9007199254740991,
+      '$what.size must be an integer, 0 or more');
+  _need(_isMediaType(entry['type']), '$what.type must be a media type');
+  final cipher = entry['cipher'];
+  _need(knownDataCiphers.contains(cipher),
+      '$what.cipher must be AES256-GCM or AES256-CTR');
+  // 12 bytes for both ciphers: the counter block is iv || 4-byte counter.
+  final iv = fromB64u(entry['iv'], bytes: ivBytes, what: '$what.iv');
+  final key = fromB64u(entry['key'], bytes: keyBytes, what: '$what.key');
+  // An encoding this reader does not know is not an error: the bytes are
+  // served as they are. A value that is not a string is no encoding at all.
+  final encoding = entry['encoding'];
+  _need(!entry.containsKey('encoding') || encoding is String,
+      '$what.encoding must be a string');
+  final fileId = entry['fileId'];
+  _need(!entry.containsKey('fileId') || _isUuid(fileId),
+      '$what.fileId must be a lowercase UUID');
+  return SealedAppEntry(
+    dataTxId: entry['dataTxId'] as String,
+    size: size!,
+    type: entry['type'] as String,
+    cipher: cipher as String,
+    iv: iv,
+    key: key,
+    encoding: knownEncodings.contains(encoding) ? encoding as String : null,
+    fileId: fileId as String?,
+  );
+}
+
+/// The decrypted sealed block of an app, checked against its page.
+class SealedAppBlock {
+  const SealedAppBlock({
+    required this.json,
+    required this.index,
+    required this.fallback,
+    required this.paths,
+  });
+
+  final Map<String, dynamic> json;
+
+  /// A key of [paths]: served at `/`.
+  final String index;
+
+  /// A key of [paths], or null.
+  final String? fallback;
+
+  /// Path to entry.
+  final Map<String, SealedAppEntry> paths;
+}
+
+/// The checks on the decrypted sealed block of an app page: it has `paths`,
+/// `index` and `fallback`, and no catalog, files or root folder.
+SealedAppBlock readSealedAppBlock(Object? block, Map config) {
+  final checked = _checkedBlock(block, config);
+  _need((config['scope'] as Map)['type'] == 'app',
+      'a page that is not an app has no list of paths');
+  for (final key in ['rootFolderId', 'catalog', 'files']) {
+    _need(!checked.containsKey(key), 'an app block has no $key');
+  }
+  final raw = checked['paths'];
+  _need(raw is Map, 'paths must be an object');
+  raw as Map;
+  _need(raw.length <= maxAppPaths, 'paths has more than $maxAppPaths entries');
+  final paths = <String, SealedAppEntry>{};
+  for (final MapEntry(:key, :value) in raw.entries) {
+    _need(isAppPath(key), 'paths has an invalid path');
+    paths[key as String] = _readAppEntry(key, value);
+  }
+  final index = checked['index'];
+  _need(index is String && paths.containsKey(index),
+      'index must be a key of paths');
+  final fallback = checked['fallback'];
+  _need(
+      !checked.containsKey('fallback') ||
+          (fallback is String && paths.containsKey(fallback)),
+      'fallback must be a key of paths');
+  return SealedAppBlock(
+    json: checked,
+    index: index as String,
+    fallback: fallback as String?,
+    paths: paths,
+  );
+}
+
+/// [text] in Unicode NFC, as this platform computes it (the browser's own in
+/// a browser). The form an app's paths are written in.
+String nfcOf(String text) => platform.nfc(text);
