@@ -1,11 +1,17 @@
+import 'package:ardrive/blocs/drive_detail/drive_detail_cubit.dart';
 import 'package:ardrive/gallery/explorer/media_share.dart';
+import 'package:ardrive/pages/drive_detail/drive_detail_page.dart'
+    show MobileFolderNavigation;
 import 'package:ardrive/gallery/explorer/visitor_album_header.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_gen/gen_l10n/app_localizations.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
 
+import '../../test_utils/utils.dart';
 import 'gallery_test_items.dart';
 
 Widget _host(Widget child,
@@ -72,16 +78,15 @@ void main() {
     });
   });
 
-  group('VisitorAlbumHeader', () {
+  group('VisitorAlbumHeader (wide screens)', () {
     Future<void> pump(
       WidgetTester tester, {
-      double width = 1000,
+      double width = 1280,
       bool dark = false,
       int count = 48,
       String title = 'Lisbon, autumn',
       Locale locale = const Locale('en', ''),
       VoidCallback? onDownloadAll,
-      VoidCallback? onSignIn,
     }) async {
       tester.view.physicalSize = Size(width, 800);
       tester.view.devicePixelRatio = 1;
@@ -91,7 +96,6 @@ void main() {
           title: title,
           count: count,
           onDownloadAll: onDownloadAll ?? () {},
-          onSignIn: onSignIn ?? () {},
         ),
         dark: dark,
         locale: locale,
@@ -99,81 +103,57 @@ void main() {
     }
 
     for (final dark in [false, true]) {
-      for (final width in [390.0, 1000.0]) {
-        testWidgets(
-            'shows the name, the count and both actions '
-            '(${dark ? 'dark' : 'light'}, ${width.toInt()} px)',
-            (tester) async {
-          await pump(tester, width: width, dark: dark);
+      testWidgets(
+          'shows the name, the count and Download all only '
+          '(${dark ? 'dark' : 'light'})', (tester) async {
+        await pump(tester, dark: dark);
 
-          expect(find.text('Lisbon, autumn'), findsOneWidget);
-          expect(
-              find.text('48 items · shared by a public link'), findsOneWidget);
-          expect(find.text('Download all'), findsOneWidget);
-          expect(find.text('Sign in'), findsOneWidget);
-          expect(tester.takeException(), isNull);
-        });
-      }
+        expect(find.text('Lisbon, autumn'), findsOneWidget);
+        expect(find.text('48 items • shared by a public link'), findsOneWidget);
+        expect(find.text('Download all'), findsOneWidget);
+        // One way in: the top bar's Log in.
+        expect(find.text('Sign in'), findsNothing);
+        expect(
+            find.byKey(const ValueKey('visitor-album-sign-in')), findsNothing);
+        expect(find.byType(Image), findsNothing, reason: 'no second logo');
+        expect(tester.takeException(), isNull);
+      });
     }
 
-    testWidgets('on a phone the buttons are at least 44 px tall',
-        (tester) async {
-      await pump(tester, width: 390);
-
-      for (final key in ['visitor-album-download', 'visitor-album-sign-in']) {
-        expect(tester.getSize(find.byKey(ValueKey(key))).height,
-            greaterThanOrEqualTo(44));
-      }
-    });
-
-    testWidgets('Download all and Sign in call what they were given',
-        (tester) async {
-      var downloads = 0, signIns = 0;
-      await pump(
-        tester,
-        onDownloadAll: () => downloads++,
-        onSignIn: () => signIns++,
-      );
+    testWidgets('Download all calls what it was given', (tester) async {
+      var downloads = 0;
+      await pump(tester, onDownloadAll: () => downloads++);
 
       await tester.tap(find.text('Download all'));
       expect(downloads, 1);
-      expect(signIns, 0);
-      await tester.tap(find.text('Sign in'));
-      expect(signIns, 1);
     });
 
-    testWidgets('says item for a folder of one', (tester) async {
+    testWidgets('says item for a folder of one, with a bullet not a period',
+        (tester) async {
       await pump(tester, count: 1);
 
-      expect(find.text('1 item · shared by a public link'), findsOneWidget);
+      expect(find.text('1 item • shared by a public link'), findsOneWidget);
     });
 
-    testWidgets('at 320 px a long drive name is cut, not overflowed',
-        (tester) async {
+    testWidgets('a long drive name is cut to one line', (tester) async {
       await pump(
         tester,
-        width: 320,
+        width: 600,
         title: 'A very long drive name that goes on and on ' * 4,
       );
 
       expect(tester.takeException(), isNull);
-      expect(find.text('Download all'), findsOneWidget);
-      expect(find.text('Sign in'), findsOneWidget);
       final title =
           tester.getSize(find.byKey(const ValueKey('visitor-album-title')));
-      expect(title.width, lessThanOrEqualTo(320));
-      // One line, cut with an ellipsis, not a tall wrapped name.
       expect(title.height, lessThan(48));
     });
 
     testWidgets('speaks the reader\'s language', (tester) async {
       await pump(tester, locale: const Locale('es'));
 
-      expect(find.text('48 elementos · compartido con un enlace público'),
+      expect(find.text('48 elementos • compartido con un enlace público'),
           findsOneWidget);
       expect(find.text('Descargar todo'), findsOneWidget);
-      expect(find.text('Iniciar sesión'), findsOneWidget);
-      expect(find.text('Sign in'), findsNothing);
     });
 
     testWidgets('leaves the count out for a folder of only folders',
@@ -183,5 +163,58 @@ void main() {
       expect(find.byKey(const ValueKey('visitor-album-count')), findsNothing);
       expect(find.text('Lisbon, autumn'), findsOneWidget);
     });
+  });
+
+  group('on a phone the title is said once', () {
+    for (final width in [320.0, 390.0]) {
+      for (final dark in [false, true]) {
+        testWidgets(
+            'the folder title row carries the count and Download all '
+            '(${width.toInt()} px, ${dark ? 'dark' : 'light'})',
+            (tester) async {
+          tester.view.physicalSize = Size(width, 800);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+          final cubit = MockDriveDetailCubit();
+          when(() => cubit.state).thenReturn(DriveDetailLoadInProgress());
+          var downloads = 0;
+          await tester.pumpWidget(_host(
+            BlocProvider<DriveDetailCubit>.value(
+              value: cubit,
+              child: MobileFolderNavigation(
+                path: const [],
+                driveName: 'Sample Pics with a rather long name indeed',
+                isShowingHiddenFiles: false,
+                isPrivate: false,
+                albumStrip: VisitorAlbumStrip(
+                  count: 77,
+                  onDownloadAll: () => downloads++,
+                ),
+              ),
+            ),
+            dark: dark,
+          ));
+
+          expect(find.textContaining('Sample Pics', findRichText: true),
+              findsOneWidget,
+              reason: 'one title');
+          expect(
+              find.byKey(const ValueKey('visitor-album-title')), findsNothing);
+          expect(find.byType(Image), findsNothing);
+          expect(
+              find.text('77 items • shared by a public link'), findsOneWidget);
+          expect(find.text('Sign in'), findsNothing);
+
+          final button = find.byKey(const ValueKey('visitor-album-download'));
+          expect(tester.getSize(button).height, greaterThanOrEqualTo(44));
+          expect(tester.getSize(button).width, width - 64,
+              reason:
+                  'full width inside the 16 px gutters and the test host padding');
+          await tester.tap(button);
+          expect(downloads, 1);
+          expect(tester.takeException(), isNull);
+        });
+      }
+    }
   });
 }

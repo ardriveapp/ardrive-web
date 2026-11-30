@@ -713,41 +713,32 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
     );
   }
 
-  /// The album header a visitor gets on a shared public drive or folder: not
+  /// What a visitor gets of the album on a shared public drive or folder: not
   /// signed in, not a publication, not a private drive. Null for everyone
   /// else, so nothing else about the page changes.
-  Widget? _visitorAlbumHeader(DriveDetailLoadSuccess state) {
+  ({String title, int count, VoidCallback onDownloadAll})? _visitorAlbum(
+    DriveDetailLoadSuccess state,
+  ) {
     if (PublicationMode.isOn ||
         state.currentDrive.isPrivate ||
         context.read<ProfileCubit>().state is ProfileLoggedIn) {
       return null;
     }
 
-    final count = visitorAlbumCount(state.currentFolderContents);
     final folder = state.folderInView.folder;
     final title =
         folder.parentFolderId == null ? state.currentDrive.name : folder.name;
 
-    return VisitorAlbumHeader(
+    return (
       title: title,
-      count: count,
+      count: visitorAlbumCount(state.currentFolderContents),
       onDownloadAll: () => promptToDownloadMultipleFiles(
-        context,
-        selectedItems: [
-          DriveDataTableItemMapper.fromFolderEntry(folder, 0, false),
-        ],
-        zipName: title,
-      ),
-      onSignIn: () {
-        // The same way the top bar's Log in goes: a visitor looking at a
-        // drive keeps it, and lands back on it after signing in.
-        final router = context.read<AppRouterDelegate>();
-        if (router.tryingToViewDrive) {
-          router.signInKeepingDrive();
-          return;
-        }
-        context.read<ProfileCubit>().logoutProfile();
-      },
+            context,
+            selectedItems: [
+              DriveDataTableItemMapper.fromFolderEntry(folder, 0, false),
+            ],
+            zipName: title,
+          ),
     );
   }
 
@@ -920,9 +911,13 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              if (_visitorAlbumHeader(driveDetailState)
+                              if (_visitorAlbum(driveDetailState)
                                   case final album?) ...[
-                                album,
+                                VisitorAlbumHeader(
+                                  title: album.title,
+                                  count: album.count,
+                                  onDownloadAll: album.onDownloadAll,
+                                ),
                                 const SizedBox(height: ArDriveSpacing.md),
                               ],
                               if (_collapsesPublicationHeader(
@@ -1389,11 +1384,6 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
 
     return Column(
       children: [
-        if (_visitorAlbumHeader(state) case final album?)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: album,
-          ),
         if (_atPublicationRoot(state)) ...[
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
@@ -1420,6 +1410,13 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
                     isPrivate: state.currentDrive.isPrivate,
                     path: state.pathSegments,
                     isShowingHiddenFiles: isShowingHiddenFiles,
+                    albumStrip: switch (_visitorAlbum(state)) {
+                      final album? => VisitorAlbumStrip(
+                          count: album.count,
+                          onDownloadAll: album.onDownloadAll,
+                        ),
+                      null => null,
+                    },
                   ),
                 ),
               ],
@@ -1709,19 +1706,23 @@ class MobileFolderNavigation extends StatelessWidget {
   final bool isShowingHiddenFiles;
   final bool isPrivate;
 
+  /// Under the title row: a visitor's count line and Download all.
+  final Widget? albumStrip;
+
   const MobileFolderNavigation({
     super.key,
     required this.path,
     required this.driveName,
     required this.isShowingHiddenFiles,
     required this.isPrivate,
+    this.albumStrip,
   });
 
   @override
   Widget build(BuildContext context) {
     // The list pages' title row height, so the title sits where Your
     // drives' does on a phone.
-    return SizedBox(
+    final titleRow = SizedBox(
       height: listPageTitleMinHeight,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -1895,6 +1896,14 @@ class MobileFolderNavigation extends StatelessWidget {
           ),
         ],
       ),
+    );
+
+    final strip = albumStrip;
+    if (strip == null) return titleRow;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [titleRow, strip],
     );
   }
 

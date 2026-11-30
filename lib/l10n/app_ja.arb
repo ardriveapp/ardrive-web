@@ -8598,7 +8598,7 @@
   "usuallyWithinAnHour": "通常は1時間以内",
   "viewTransaction": "トランザクションを表示",
   "publishVisitorsSee": "訪問者に見せる表示",
-  "visitorAlbumItems": "{count, plural, other{{count} 件}} · 公開リンクで共有",
+  "visitorAlbumItems": "{count, plural, other{{count} 件}} • 公開リンクで共有",
   "visitorAlbumDownloadAll": "すべてダウンロード",
   "visitorAlbumSignIn": "サインイン",
   "publishPrivateViewHint": "この選択は誰にでも見えます。"
