@@ -972,7 +972,7 @@ void main() {
 
     /// Two fingers from [focal], [from] apart, moved to [to] apart.
     Future<void> pinch(WidgetTester tester, Offset focal,
-        {required double from, required double to}) async {
+        {required double from, required double to, bool rest = true}) async {
       final one = await tester.startGesture(focal - Offset(from / 2, 0),
           pointer: 1, kind: PointerDeviceKind.touch);
       final two = await tester.startGesture(focal + Offset(from / 2, 0),
@@ -988,6 +988,7 @@ void main() {
       await one.up();
       await two.up();
       await tester.pump();
+      if (!rest) return;
       await tester.pump();
       // The loader's rest after the scroll a size change makes.
       await tester.pump(const Duration(seconds: 2));
@@ -1011,6 +1012,22 @@ void main() {
           from: 100, to: 200);
       expect(rowHeight(tester, 'Alfama.jpg'),
           closeTo(galleryPhoneRowHeights[2], 30));
+    });
+
+    testWidgets('a pinch glides the tiles to their new places, not a jump',
+        (tester) async {
+      await pump(tester, app([a, b, c, d]), size: phone);
+      final centre = tester.getCenter(tileOf('Alfama.jpg'));
+      final first = tester.getTopLeft(tileOf('Pier.jpg'));
+
+      await pinch(tester, centre, from: 100, to: 150, rest: false);
+      // Just changed size: the second photo has not reached its place yet.
+      final during = tester.getTopLeft(tileOf('Pier.jpg'));
+      await tester.pump(const Duration(seconds: 1));
+      final after = tester.getTopLeft(tileOf('Pier.jpg'));
+
+      expect(after, isNot(first));
+      expect(during, isNot(after));
     });
 
     testWidgets('pinching in makes them smaller, and the default is forgotten',
@@ -1206,8 +1223,12 @@ void main() {
       await two.moveTo(focal + const Offset(70, 0));
       // The very frame the size changes in.
       await tester.pump();
+      // The tile is laid out at its new size in this frame, and drawn from
+      // where it was (the glide's first frame), so the photo under the
+      // fingers has not moved and no frame shows a stale offset.
       final after = tester.getRect(tileOf(name));
-      expect(after.height, greaterThan(before.height * 1.4));
+      expect(tester.getSize(tileOf(name)).height,
+          greaterThan(before.height * 1.4));
       expect(after.center.dy, closeTo(focal.dy, 2));
       await one.up();
       await two.up();

@@ -599,6 +599,8 @@ class _ExplorerGalleryState extends State<ExplorerGallery> {
                 controller: _controller,
                 sections: sections,
                 isPhone: phone,
+                // A pinch between sizes glides the tiles to their new places.
+                animateReflow: phone,
                 targetRowHeight:
                     phone ? galleryPhoneRowHeights[_phoneSize] : null,
                 padding: EdgeInsets.only(

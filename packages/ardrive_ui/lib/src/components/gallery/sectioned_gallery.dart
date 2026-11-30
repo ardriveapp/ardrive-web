@@ -398,10 +398,18 @@ class ArDriveSectionedGallery extends StatefulWidget {
     this.layoutRevision = 0,
     this.targetRowHeight,
     this.isPhone,
+    this.animateReflow = false,
   });
 
   /// Defaults to the screen's width, see [galleryScreenIsPhone].
   final bool? isPhone;
+
+  /// Whether a change of [targetRowHeight] (a pinch between tile sizes)
+  /// glides the tiles into their new places, over [galleryReflowDuration],
+  /// instead of jumping. Only the tiles built are moved, and nothing moves
+  /// when the platform asks for reduced motion. A change of width, of what is
+  /// shown or of its order is never animated.
+  final bool animateReflow;
 
   final ArDriveSectionedGalleryController controller;
   final List<ArDriveGallerySection> sections;
@@ -421,14 +429,50 @@ class ArDriveSectionedGallery extends StatefulWidget {
       _ArDriveSectionedGalleryState();
 }
 
-class _ArDriveSectionedGalleryState extends State<ArDriveSectionedGallery> {
+/// How long the tiles take to glide to their new places when the size changes.
+const Duration galleryReflowDuration = Duration(milliseconds: 220);
+
+class _ArDriveSectionedGalleryState extends State<ArDriveSectionedGallery>
+    with SingleTickerProviderStateMixin {
   ArDriveGalleryGeometry? _geometry;
   Object? _key;
 
-  ArDriveGalleryGeometry _layout(double width, double target, double gap) {
-    final key = Object.hash(
-      width,
-      target,
+  late final AnimationController _reflowController = AnimationController(
+    vsync: this,
+    duration: galleryReflowDuration,
+  )..addStatusListener((status) {
+      if (status == AnimationStatus.completed) _from = null;
+    });
+  late final Animation<double> _reflow = CurvedAnimation(
+    parent: _reflowController,
+    curve: Curves.easeOut,
+  );
+
+  /// The layout the tiles are gliding away from, where the scroll was in it
+  /// and where it is in the new one; null when they are not.
+  ArDriveGalleryGeometry? _from;
+  double _fromScroll = 0;
+  double _toScroll = 0;
+
+  /// What the last layout was made from, to tell a change of size alone.
+  double? _lastTarget;
+  double? _lastWidth;
+  Object? _lastShape;
+
+  @override
+  void dispose() {
+    _reflowController.dispose();
+    super.dispose();
+  }
+
+  ArDriveGalleryGeometry _layout(
+    double width,
+    double target,
+    double gap, {
+    required bool reduceMotion,
+  }) {
+    // Everything but the size of the tiles.
+    final shape = Object.hash(
       gap,
       widget.layoutRevision,
       widget.padding.top,
@@ -438,8 +482,21 @@ class _ArDriveSectionedGalleryState extends State<ArDriveSectionedGallery> {
               s.key, s.itemCount, s.targetRowHeight, s.gap, s.header != null),
       ]),
     );
+    final key = Object.hash(width, target, shape);
     if (_key != key || _geometry == null) {
       _key = key;
+      final previous = _geometry;
+      final scroll = widget.controller.scroll;
+      final scrollBefore = scroll.hasClients ? scroll.position.pixels : 0.0;
+      final glide = widget.animateReflow &&
+          !reduceMotion &&
+          previous != null &&
+          _lastTarget != target &&
+          _lastWidth == width &&
+          _lastShape == shape;
+      _lastTarget = target;
+      _lastWidth = width;
+      _lastShape = shape;
       _geometry = ArDriveGalleryGeometry.compute(
         sections: widget.sections,
         aspectRatioOf: (i) => widget.aspectRatioOf(i) ?? 1,
@@ -450,7 +507,6 @@ class _ArDriveSectionedGalleryState extends State<ArDriveSectionedGallery> {
       );
       final geometry = _geometry!;
       final held = widget.controller._takeHold(geometry);
-      final scroll = widget.controller.scroll;
       if (held != null && scroll.hasClients) {
         // During layout, before the list is laid out at the new size:
         // corrected, not jumped, so nothing is told mid-layout. Kept inside
@@ -460,6 +516,21 @@ class _ArDriveSectionedGalleryState extends State<ArDriveSectionedGallery> {
             widget.padding.bottom -
             position.viewportDimension;
         position.correctPixels(held.clamp(0.0, math.max(0.0, end)));
+      }
+      if (glide) {
+        _from = previous;
+        _fromScroll = scrollBefore;
+        _toScroll = scroll.hasClients ? scroll.position.pixels : scrollBefore;
+        // Drawn where the tiles were for this frame, then let go.
+        _reflowController.value = 0;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && identical(_geometry, geometry)) {
+            _reflowController.forward();
+          }
+        });
+      } else {
+        _from = null;
+        _reflowController.value = 1;
       }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && identical(_geometry, geometry)) {
@@ -479,7 +550,14 @@ class _ArDriveSectionedGalleryState extends State<ArDriveSectionedGallery> {
       final width =
           math.max(1.0, constraints.maxWidth - widget.padding.horizontal);
       final gap = phone ? galleryPhoneGap : galleryDesktopGap;
-      final geometry = _layout(width, target, gap);
+      final geometry = _layout(
+        width,
+        target,
+        gap,
+        reduceMotion: MediaQuery.maybeDisableAnimationsOf(context) ?? false,
+      );
+      final from = _from;
+      final viewport = MediaQuery.sizeOf(context).height;
 
       return ListView.custom(
         controller: widget.controller.scroll,
@@ -527,13 +605,29 @@ class _ArDriveSectionedGalleryState extends State<ArDriveSectionedGallery> {
                       SizedBox(
                         width: g.items[k].width,
                         height: g.items[k].height,
-                        child: KeyedSubtree(
-                          key: widget.itemKeyOf?.call(g.items[k].index) ??
-                              ValueKey(g.items[k].index),
-                          child: widget.tileBuilder(
-                            context,
-                            g.items[k].index,
-                            Size(g.items[k].width, g.items[k].height),
+                        child: _ReflowTile(
+                          animation: _reflow,
+                          from: from == null
+                              ? null
+                              : _glideFrom(
+                                  from,
+                                  g.items[k].index,
+                                  Rect.fromLTWH(
+                                    g.lefts[k],
+                                    g.top,
+                                    g.items[k].width,
+                                    g.items[k].height,
+                                  ),
+                                  viewport,
+                                ),
+                          child: KeyedSubtree(
+                            key: widget.itemKeyOf?.call(g.items[k].index) ??
+                                ValueKey(g.items[k].index),
+                            child: widget.tileBuilder(
+                              context,
+                              g.items[k].index,
+                              Size(g.items[k].width, g.items[k].height),
+                            ),
                           ),
                         ),
                       ),
@@ -546,6 +640,79 @@ class _ArDriveSectionedGalleryState extends State<ArDriveSectionedGallery> {
         ),
       );
     });
+  }
+}
+
+extension on _ArDriveSectionedGalleryState {
+  /// Where the tile at [index], now at [to], was on screen before the size
+  /// changed, relative to where it is now; null when it was not near the
+  /// screen, so a tile never flies in from far away.
+  _Glide? _glideFrom(
+    ArDriveGalleryGeometry from,
+    int index,
+    Rect to,
+    double viewport,
+  ) {
+    final old = from.rectOf(index);
+    if (old == null) return null;
+    final oldTop = old.top - _fromScroll;
+    if (oldTop > viewport * 1.5 || oldTop + old.height < -viewport * 0.5) {
+      return null;
+    }
+    return _Glide(
+      offset: Offset(old.left - to.left, oldTop - (to.top - _toScroll)),
+      scale: Offset(old.width / to.width, old.height / to.height),
+    );
+  }
+}
+
+class _Glide {
+  const _Glide({required this.offset, required this.scale});
+
+  /// Where the tile was, from where it is now.
+  final Offset offset;
+
+  /// How big it was, as a multiple of what it is now.
+  final Offset scale;
+}
+
+/// A tile gliding from where it was to where it is: while [animation] runs it
+/// is drawn translated and scaled from its old place, and then is not.
+/// Layout is not touched, only painting, so it costs one transform per tile.
+class _ReflowTile extends StatelessWidget {
+  const _ReflowTile({
+    required this.animation,
+    required this.from,
+    required this.child,
+  });
+
+  final Animation<double> animation;
+  final _Glide? from;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final glide = from;
+    // The same widgets whether gliding or not, so a tile that is rebuilt
+    // when the glide ends is the same tile: it keeps its image and its state.
+    return AnimatedBuilder(
+      animation: glide == null ? kAlwaysCompleteAnimation : animation,
+      child: child,
+      builder: (context, child) {
+        final left = glide == null ? 0.0 : 1 - animation.value;
+        return Transform(
+          transform: glide == null || left <= 0
+              ? Matrix4.identity()
+              : (Matrix4.identity()
+                ..translate(glide.offset.dx * left, glide.offset.dy * left)
+                ..scale(
+                  1 + (glide.scale.dx - 1) * left,
+                  1 + (glide.scale.dy - 1) * left,
+                )),
+          child: child,
+        );
+      },
+    );
   }
 }
 
