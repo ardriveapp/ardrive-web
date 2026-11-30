@@ -6599,7 +6599,7 @@
   "@webPagesNothingYet": {
     "description": "Web pages empty state title."
   },
-  "webPagesNothingYetBody": "发布公开网盘或文件夹即可生成网页。任何拥有链接的人都可以查看。",
+  "webPagesNothingYetBody": "将网盘或文件夹发布为网页。公开网页通过链接即可打开。私密网页还需要访问密钥。",
   "@webPagesNothingYetBody": {
     "description": "Web pages empty state body."
   },
@@ -8596,5 +8596,6 @@
   "storedPermanentlySince": "自 {date} 起永久存储",
   "beingStoredPermanently": "正在永久存储",
   "usuallyWithinAnHour": "通常在一小时内完成",
-  "viewTransaction": "查看交易"
+  "viewTransaction": "查看交易",
+  "amountSelectBy": "选择方式"
 }

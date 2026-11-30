@@ -6599,7 +6599,7 @@
   "@webPagesNothingYet": {
     "description": "Web pages empty state title."
   },
-  "webPagesNothingYetBody": "Publica una unidad pública o una carpeta para crear una página web. Cualquiera que tenga el enlace puede verla.",
+  "webPagesNothingYetBody": "Publica una unidad o carpeta como página web. Las páginas públicas se abren con el enlace. Las privadas también necesitan su clave de acceso.",
   "@webPagesNothingYetBody": {
     "description": "Web pages empty state body."
   },
@@ -8596,5 +8596,6 @@
   "storedPermanentlySince": "Almacenado de forma permanente desde el {date}",
   "beingStoredPermanently": "Almacenándose de forma permanente",
   "usuallyWithinAnHour": "Normalmente en menos de una hora",
-  "viewTransaction": "Ver transacción"
+  "viewTransaction": "Ver transacción",
+  "amountSelectBy": "Seleccionar por"
 }

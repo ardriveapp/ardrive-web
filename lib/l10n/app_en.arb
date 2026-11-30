@@ -5443,7 +5443,7 @@
   "@webPagesCouldNotBeRead": {"description": "Notice on the Web pages page when the published pages could not be read; deployments may still be listed."},
   "webPagesNothingYet": "Nothing published yet",
   "@webPagesNothingYet": {"description": "Web pages empty state title."},
-  "webPagesNothingYetBody": "Publish a public drive or folder to make a web page. Anyone with the link can view it.",
+  "webPagesNothingYetBody": "Publish a drive or folder as a web page. Public pages open with the link. Private pages also need their access key.",
   "@webPagesNothingYetBody": {"description": "Web pages empty state body."},
   "webPagesGoToDrives": "Go to your drives",
   "@webPagesGoToDrives": {"description": "Web pages empty state button: opens the public drives."},
@@ -6847,5 +6847,7 @@
   "usuallyWithinAnHour": "Usually within an hour",
   "@usuallyWithinAnHour": {"description": "Under the pending permanence notice"},
   "viewTransaction": "View transaction",
-  "@viewTransaction": {"description": "Opens the file's data transaction in a block explorer"}
+  "@viewTransaction": {"description": "Opens the file's data transaction in a block explorer"},
+  "amountSelectBy": "Select by",
+  "@amountSelectBy": {"description": "Label above the Storage or currency switch in the Add credits dialog."}
 }

@@ -6599,7 +6599,7 @@
   "@webPagesNothingYet": {
     "description": "Web pages empty state title."
   },
-  "webPagesNothingYetBody": "公開ドライブまたはフォルダを公開すると、ウェブページになります。リンクを知っている人は誰でも閲覧できます。",
+  "webPagesNothingYetBody": "ドライブまたはフォルダをウェブページとして公開します。公開ページはリンクで開けます。非公開ページにはアクセスキーも必要です。",
   "@webPagesNothingYetBody": {
     "description": "Web pages empty state body."
   },
@@ -8596,5 +8596,6 @@
   "storedPermanentlySince": "{date} から永久に保存されています",
   "beingStoredPermanently": "永久保存中",
   "usuallyWithinAnHour": "通常は1時間以内",
-  "viewTransaction": "トランザクションを表示"
+  "viewTransaction": "トランザクションを表示",
+  "amountSelectBy": "選択方法"
 }
