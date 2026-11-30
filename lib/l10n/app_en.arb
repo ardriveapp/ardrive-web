@@ -1893,6 +1893,11 @@
       }
     }
   },
+  "explorerSelectedCount": "{count, plural, =1{1 selected} other{{count} selected}}",
+  "@explorerSelectedCount": {
+    "description": "How many files and folders are chosen, in the phone explorer's selection bar",
+    "placeholders": { "count": { "type": "num", "format": "compact" } }
+  },
   "driveListSelectedCount": "{count, plural, =1{1 drive selected} other{{count} drives selected}}",
   "@driveListSelectedCount": {
     "description": "How many drives the reader has ticked on the drives list",

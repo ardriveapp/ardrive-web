@@ -3177,6 +3177,7 @@
       }
     }
   },
+  "explorerSelectedCount": "{count, plural, =1{已選擇 1 項} other{已選擇 {count} 項}}",
   "driveListSelectedCount": "{count, plural, =1{已選擇 1 個檔案盤} other{已選擇 {count} 個檔案盤}}",
   "@driveListSelectedCount": {
     "description": "How many drives the reader has ticked on the drives list",

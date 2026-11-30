@@ -3177,6 +3177,7 @@
       }
     }
   },
+  "explorerSelectedCount": "{count, plural, =1{1 seleccionado} other{{count} seleccionados}}",
   "driveListSelectedCount": "{count, plural, =1{1 unidad seleccionada} other{{count} unidades seleccionadas}}",
   "@driveListSelectedCount": {
     "description": "How many drives the reader has ticked on the drives list",
