@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:ardrive/gallery/explorer/folder_cover.dart';
 import 'package:ardrive/gallery/explorer/gallery_selection.dart';
+import 'package:ardrive/gallery/explorer/photo_colour.dart';
 import 'package:ardrive/gallery/image_loader/gallery_image_loader.dart';
 import 'package:ardrive/gallery/image_loader/gallery_variant_picker.dart';
 import 'package:ardrive/models/models.dart';
@@ -126,6 +129,11 @@ class _GalleryItemTileState extends State<GalleryItemTile> {
 
   GalleryImageHandle? _handle;
   String? _handleKey;
+
+  /// The photo's dominant colour, from an earlier visit or from its own
+  /// thumbnail once loaded: what its skeleton is tinted with.
+  Color? _colour;
+  bool _colourAsked = false;
   bool _onScreen = false;
   bool _reportScheduled = false;
   ScrollPosition? _position;
@@ -187,6 +195,10 @@ class _GalleryItemTileState extends State<GalleryItemTile> {
     _release();
     _handleKey = key;
     final isPrivate = widget.drive.isPrivate;
+    // A private photo's colour is never kept: nothing decrypted outlives the
+    // session, a tint included.
+    _colour = isPrivate ? null : GalleryPhotoColours.read(item.fileId);
+    _colourAsked = false;
     final handle = widget.loader.acquire(
       GalleryImageRequest(
         fileId: item.fileId,
@@ -209,6 +221,7 @@ class _GalleryItemTileState extends State<GalleryItemTile> {
     );
     _handle = handle;
     handle.addListener(_onImageChanged);
+    _learnColour();
     _onScreen = false;
     WidgetsBinding.instance.addPostFrameCallback((_) => _report());
   }
@@ -216,6 +229,7 @@ class _GalleryItemTileState extends State<GalleryItemTile> {
   /// A variant that is not there is passed over: asking again gets the next
   /// best, which the loader now chooses without it.
   void _onImageChanged() {
+    _learnColour();
     final value = _handle?.value;
     if (value?.failure != GalleryFailureReason.notFound) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -228,6 +242,28 @@ class _GalleryItemTileState extends State<GalleryItemTile> {
         _acquire();
       });
     });
+  }
+
+  /// Once the photo's small thumbnail is here, works out its colour (from
+  /// the pixels already loaded, no request) and keeps it for the next visit.
+  /// Nothing happens for a photo whose colour is known, or a private one.
+  void _learnColour() {
+    final item = widget.item;
+    final image = _handle?.value.image;
+    if (image == null ||
+        _colour != null ||
+        _colourAsked ||
+        widget.drive.isPrivate ||
+        item is! FileDataTableItem) {
+      return;
+    }
+    _colourAsked = true;
+    final fileId = item.fileId;
+    unawaited(dominantColourOfProvider(image).then((colour) {
+      if (colour == null) return;
+      GalleryPhotoColours.write(fileId, colour);
+      if (mounted && item.fileId == fileId) _colour = colour;
+    }));
   }
 
   void _release() {
@@ -308,6 +344,11 @@ class _GalleryItemTileState extends State<GalleryItemTile> {
       },
     );
 
+    final tokens = ArDriveTheme.of(context).themeData.colorTokens;
+    final colour = _colour;
+    final tint =
+        colour == null ? null : tintedSkeleton(tokens.containerL2, colour);
+
     Widget tile({
       ImageProvider? image,
       bool failed = false,
@@ -317,6 +358,7 @@ class _GalleryItemTileState extends State<GalleryItemTile> {
           name: item.name,
           typeLabel: type,
           image: image,
+          placeholderColor: tint,
           failed: failed,
           content: content,
           pending: item is FileDataTableItem &&
