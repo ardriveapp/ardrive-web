@@ -8595,5 +8595,7 @@
   "storedPermanentlySince": "{date} から永久に保存されています",
   "beingStoredPermanently": "永久保存中",
   "usuallyWithinAnHour": "通常は1時間以内",
-  "viewTransaction": "トランザクションを表示"
+  "viewTransaction": "トランザクションを表示",
+  "galleryHintMessage": "写真が中心ですか？ギャラリー表示をお試しください。",
+  "galleryHintTry": "試す"
 }

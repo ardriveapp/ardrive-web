@@ -6842,5 +6842,9 @@
   "usuallyWithinAnHour": "Usually within an hour",
   "@usuallyWithinAnHour": {"description": "Under the pending permanence notice"},
   "viewTransaction": "View transaction",
-  "@viewTransaction": {"description": "Opens the file's data transaction in a block explorer"}
+  "@viewTransaction": {"description": "Opens the file's data transaction in a block explorer"},
+  "galleryHintMessage": "Mostly photos? Try gallery view.",
+  "@galleryHintMessage": {"description": "A one-time hint in the list of a folder that is mostly photos"},
+  "galleryHintTry": "Try it",
+  "@galleryHintTry": {"description": "The hint's action: switch the folder to gallery view"}
 }

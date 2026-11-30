@@ -509,6 +509,15 @@ Widget _buildDataListContent(
           children: [
             // Draws nothing unless a sync is holding multi-select shut.
             SyncingDriveNotice(driveId: folder.driveId),
+            // A one-time hint, for a folder that is mostly photos. A
+            // publication's list is the publisher's choice, and is left be.
+            if (collapsingHeader == null && !PublicationMode.isOn)
+              GalleryHint(
+                items: filteredItems,
+                onTry: () => context
+                    .read<DriveDetailCubit>()
+                    .setViewMode(ExplorerViewMode.gallery),
+              ),
             Expanded(child: table),
           ],
         );

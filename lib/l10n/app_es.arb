@@ -8595,5 +8595,7 @@
   "storedPermanentlySince": "Almacenado de forma permanente desde el {date}",
   "beingStoredPermanently": "Almacenándose de forma permanente",
   "usuallyWithinAnHour": "Normalmente en menos de una hora",
-  "viewTransaction": "Ver transacción"
+  "viewTransaction": "Ver transacción",
+  "galleryHintMessage": "¿Sobre todo fotos? Prueba la vista de galería.",
+  "galleryHintTry": "Probar"
 }

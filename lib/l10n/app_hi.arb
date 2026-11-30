@@ -8595,5 +8595,7 @@
   "storedPermanentlySince": "{date} से स्थायी रूप से संग्रहीत",
   "beingStoredPermanently": "स्थायी रूप से संग्रहीत हो रहा है",
   "usuallyWithinAnHour": "आमतौर पर एक घंटे के भीतर",
-  "viewTransaction": "लेन-देन देखें"
+  "viewTransaction": "लेन-देन देखें",
+  "galleryHintMessage": "ज़्यादातर फ़ोटो? गैलरी व्यू आज़माएँ।",
+  "galleryHintTry": "आज़माएँ"
 }
