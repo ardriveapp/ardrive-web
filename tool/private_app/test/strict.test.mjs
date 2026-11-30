@@ -3,11 +3,11 @@
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
 import { test } from 'node:test';
-import { core, rejectsWith } from './_load.mjs';
+import { core, readJson, rejectsWith } from './_load.mjs';
 
 const text = new TextEncoder().encode('body { color: red }\n'.repeat(300));
 const one = new Uint8Array(zlib.gzipSync(text, { level: 9 }));
-const entry = { size: text.length, encoding: 'gzip' };
+const entry = { size: text.length, encoding: 'gzip', cipher: 'AES256-GCM' };
 const cat = (...parts) => Uint8Array.from(Buffer.concat(parts.map((p) => Buffer.from(p))));
 
 test('strict gzip: one member decodes', async () => {
@@ -51,7 +51,7 @@ test('strict gzip: a header of RFC 1952 with a name, a comment, extra and a head
 });
 
 test('strict gzip: too short to be a member', async () => {
-  await rejectsWith(core.unpackEntry({ size: 0, encoding: 'gzip' }, Uint8Array.of(0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3)), 'encoding');
+  await rejectsWith(core.unpackEntry({ size: 0, encoding: 'gzip', cipher: 'AES256-GCM' }, Uint8Array.of(0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3)), 'encoding');
   await rejectsWith(core.unpackEntry(entry, one.subarray(0, one.length - 9)), 'encoding', 'cut inside the data');
 });
 
@@ -67,19 +67,64 @@ test('a compressed file over 8 MiB is refused, at 8 MiB it is not', () => {
   // the cap is about gzip: a big plain file is fine
   core.refuseEntry({ size: core.MAX_GZIP_BYTES * 10, cipher: 'AES256-GCM', type: 'image/png' });
   core.refuseEntry({ encoding: 'br', size: core.MAX_GZIP_BYTES * 10, cipher: 'AES256-GCM', type: 'image/png' });
-  return assert.rejects(core.unpackEntry({ encoding: 'gzip', size: core.MAX_GZIP_BYTES + 1 }, one), (e) => e.code === 'refused');
+  return assert.rejects(core.unpackEntry({ encoding: 'gzip', size: core.MAX_GZIP_BYTES + 1, cipher: 'AES256-GCM' }, one), (e) => e.code === 'refused');
 });
 
-test('a page, script, style, WebAssembly or SVG must be GCM; CTR is refused', () => {
-  for (const type of ['text/html', 'text/html; charset=utf-8', 'TEXT/HTML', 'text/css', 'text/javascript', 'application/javascript',
-    'text/ecmascript', 'application/wasm', 'image/svg+xml', 'application/xhtml+xml', 'text/xml', 'application/xml']) {
-    assert.ok(core.isExecutableType(type), type);
-    assert.throws(() => core.refuseEntry({ cipher: 'AES256-CTR', type, size: 1 }), (e) => e.code === 'refused', type);
+test('CTR is an allowlist: images, audio, video, fonts, a few data types; the rest must be GCM', () => {
+  const allowed = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp', 'audio/mpeg', 'audio/x-whatever', 'video/mp4',
+    'Video/WebM; codecs=vp9', 'font/woff2', 'font/ttf', 'application/pdf', 'application/octet-stream', 'application/zip', 'application/json',
+    'text/plain', 'TEXT/PLAIN; charset=utf-8', 'audio/x+xml'];  // the spec's list is by prefix: audio/* is audio/*
+  for (const type of allowed) {
+    assert.ok(core.ctrTypeAllowed(type), type);
+    core.refuseEntry({ cipher: 'AES256-CTR', type, size: 1 });
+  }
+  const refused = ['text/html', 'text/html; charset=utf-8', 'TEXT/HTML', 'text/css', 'text/javascript', 'application/javascript', 'application/x-javascript',
+    'text/ecmascript', 'application/wasm', 'image/svg+xml', 'application/xhtml+xml', 'text/xml', 'application/xml', 'application/rss+xml',
+    'application/atom+xml', 'text/html,x', 'text/html x', 'text', '/', 'text/', '/html', 'a/b/c', 'text/plain,html', 'image/x-icon',
+    'image/tiff', 'application/x-shockwave-flash', 'text/csv', 'text/markdown', '', ' ', undefined, null, 5, {}, 'text/ht\u0000ml'];
+  for (const type of refused) {
+    assert.ok(!core.ctrTypeAllowed(type), String(type));
+    assert.throws(() => core.refuseEntry({ cipher: 'AES256-CTR', type, size: 1 }), (e) => e.code === 'refused', String(type));
     core.refuseEntry({ cipher: 'AES256-GCM', type, size: 1 });
   }
-  for (const type of ['image/png', 'video/mp4', 'audio/mpeg', 'application/json', 'application/octet-stream', 'font/woff2', 'application/pdf', 'text/plain', undefined, 5]) {
-    assert.ok(!core.isExecutableType(type), String(type));
-    core.refuseEntry({ cipher: 'AES256-CTR', type, size: 1 });
+});
+
+test('isExecutableType (the GCM-side classification the vectors pin)', () => {
+  for (const type of ['text/html', 'text/html; charset=utf-8', 'TEXT/HTML', 'text/css', 'text/javascript', 'application/javascript', 'application/x-javascript',
+    'application/wasm', 'image/svg+xml', 'application/xhtml+xml', 'text/xml', 'application/xml', 'application/rss+xml']) {
+    assert.ok(core.isExecutableType(type), type);
+  }
+  for (const type of ['image/png', 'video/mp4', 'application/json', 'text/plain', 'font/woff2']) assert.ok(!core.isExecutableType(type), type);
+});
+
+test('readSealedBlock refuses, at open, a CTR page and a gzip over 8 MiB or in CTR', () => {
+  const vec = readJson('test/publication/fixtures/sealed/vectors-app.json').pages[0];
+  const config = JSON.parse(vec.publicationJson);
+  const mk = (patch) => {
+    const b = JSON.parse(vec.sealedPlaintext);
+    b.paths['assets/logo.png'] = { ...b.paths['assets/logo.png'], ...patch };
+    return b;
+  };
+  const bad = (patch) => assert.throws(() => core.readSealedBlock(mk(patch), config), (e) => e.code === 'invalid', JSON.stringify(patch));
+  bad({ cipher: 'AES256-CTR', type: 'text/html' });
+  bad({ cipher: 'AES256-CTR', type: 'application/x-javascript' });
+  bad({ cipher: 'AES256-CTR', type: 'image/svg+xml' });
+  bad({ cipher: 'AES256-CTR', type: 'nonsense' });
+  bad({ cipher: 'AES256-CTR', encoding: 'gzip', type: 'image/png' });
+  bad({ cipher: 'AES256-GCM', encoding: 'gzip', size: core.MAX_GZIP_BYTES + 1 });
+  assert.ok(core.readSealedBlock(mk({ cipher: 'AES256-GCM', encoding: 'gzip', size: core.MAX_GZIP_BYTES }), config));
+  assert.ok(core.readSealedBlock(mk({ cipher: 'AES256-CTR', type: 'image/png' }), config));
+});
+
+test('responseHeaders: the validated type, nosniff, and a download for what does not parse', () => {
+  const h = (type) => core.responseHeaders({ type });
+  assert.deepEqual(h('text/html'), { 'X-Content-Type-Options': 'nosniff', 'Content-Type': 'text/html; charset=utf-8' });
+  assert.equal(h('TEXT/HTML; charset=iso-8859-1')['Content-Type'], 'text/html; charset=utf-8', 'parameters dropped');
+  assert.equal(h('image/png')['Content-Type'], 'image/png');
+  assert.equal(h('application/json')['Content-Type'], 'application/json');
+  for (const bad of ['text/html,x', 'nonsense', '', 'text/html\r\nSet-Cookie: a=b', undefined, 5]) {
+    assert.deepEqual(h(bad), { 'X-Content-Type-Options': 'nosniff', 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment' }, String(bad));
+    assert.equal(core.responseHeaders({ type: bad })['X-Content-Type-Options'], 'nosniff');
   }
 });
 
@@ -93,25 +138,4 @@ test('only audio and video are served before the tag is checked', () => {
     assert.equal(core.servePlan({ type, cipher: 'AES256-GCM', size: 90 * 1024 * 1024 }), 'whole', type);
   }
   for (const type of ['video/mp4', 'audio/ogg']) assert.equal(core.servePlan({ type, cipher: 'AES256-GCM', size: 90 * 1024 * 1024 }), 'stream', type);
-});
-
-test('request key: cut at ? and #, decoded once, NFC, an isAppPath or nothing', () => {
-  assert.equal(core.requestPath('/a/b.js?v=1'), 'a/b.js');
-  assert.equal(core.requestPath('/a/b.js#top'), 'a/b.js');
-  assert.equal(core.requestPath('/a/b.js?x=%3F#y'), 'a/b.js');
-  assert.equal(core.requestPath('/?q=1'), '');
-  assert.equal(core.requestPath('/docs/?q=1'), 'docs/');
-  assert.equal(core.requestPath('/a%253Fb'), 'a%3Fb', 'decoded once: %25 gives %');
-  assert.equal(core.requestPath('/a%3Fb'), null, 'a decoded ? is no path');
-  assert.equal(core.requestPath('/a%23b'), null, 'a decoded # is no path');
-  assert.equal(core.requestPath('/a%5Cb'), null, 'a decoded backslash');
-  assert.equal(core.requestPath('/a%00b'), null, 'a control character');
-  assert.equal(core.requestPath('/a%C2%85b'), null, 'a C1 control character');
-  assert.equal(core.requestPath('/a//b'), null, 'an empty segment');
-  assert.equal(core.requestPath('//'), null);
-  assert.equal(core.requestPath('/a%2Fb.js'), 'a/b.js', 'an encoded slash is a slash, once');
-  assert.equal(core.requestPath('/%2e%2e/x'), null);
-  assert.equal(core.requestPath('/%ED%A0%80'), null, 'an encoded lone surrogate');
-  assert.equal(core.requestPath('/%C3%28'), null, 'invalid UTF-8');
-  assert.equal(core.requestPath('/' + 'a'.repeat(1025)), null, 'over 1,024 bytes');
 });

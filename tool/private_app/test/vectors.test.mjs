@@ -171,6 +171,8 @@ test('size caps and a sealed part bound to its page', async () => {
   const v = appVectors.pages[0];
   assert.throws(() => core.parsePublicationText(`"${'x'.repeat(core.MAX_PUBLICATION_JSON_BYTES)}"`), (e) => e.code === 'invalid');
   assert.throws(() => core.parsePublicationText('{'), (e) => e.code === 'invalid');
+  assert.throws(() => core.parsePublicationText(new Uint8Array(core.MAX_PUBLICATION_JSON_BYTES + 1).fill(32)), (e) => e.code === 'invalid');
+  assert.deepEqual(core.parsePublicationText(new TextEncoder().encode('{"a":1}')), { a: 1 });
   const config = core.parsePublicationText(v.publicationJson);
   await assert.rejects(
     core.openPublication({ config, sealedBytes: new Uint8Array(core.MAX_SEALED_BYTES + 1), linkKey: v.linkKey }),

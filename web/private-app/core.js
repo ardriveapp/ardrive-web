@@ -163,11 +163,17 @@
     typeof p === 'string' && /^[A-Za-z0-9._\/-]+$/.test(p) &&
     p.split('/').every((s) => s !== '' && s !== '.' && s !== '..');
 
-  /** publication.json's text, size-checked and parsed. */
-  function parsePublicationText(text) {
-    need(enc.encode(text).length <= MAX_PUBLICATION_JSON_BYTES, 'publication.json is too large');
+  /**
+   * publication.json, size-checked and parsed. Takes the bytes (a Uint8Array)
+   * so the size is checked before anything is decoded; a string is accepted
+   * for tests. The caller must also cap what it fetches (a streaming limit of
+   * MAX_PUBLICATION_JSON_BYTES): this check comes after the body is in memory.
+   */
+  function parsePublicationText(input) {
+    const size = typeof input === 'string' ? enc.encode(input).length : input.length;
+    need(size <= MAX_PUBLICATION_JSON_BYTES, 'publication.json is too large');
     try {
-      return JSON.parse(text);
+      return JSON.parse(typeof input === 'string' ? input : dec.decode(input));
     } catch (e) {
       throw new CoreError('invalid', 'publication.json is not JSON');
     }
@@ -289,7 +295,7 @@
     return key.split('/').every((s) => s !== '' && s !== '.' && s !== '..');
   }
 
-  const isMediaType = (v) => typeof v === 'string' && v.length > 0 && v.length <= 255 && !CONTROL.test(v);
+  const isMediaType = (v) => typeof v === 'string' && v.length > 0 && v.length <= 255 && !CONTROL.test(v) && essenceOf(v) !== null;
 
   function readAppEntry(path, entry) {
     const what = 'paths[' + JSON.stringify(path) + ']';
@@ -303,6 +309,8 @@
     b64uDecode(entry.key, { bytes: KEY_BYTES, what: what + '.key' });
     // An encoding this reader does not know is not an error: the bytes are served as they are.
     need(entry.encoding === undefined || typeof entry.encoding === 'string', what + '.encoding must be a string');
+    // gzip: capped and GCM; CTR: only the types it may carry (see refuseEntry).
+    need(entryRefusal(entry) === null, what + ': ' + entryRefusal(entry));
     need(entry.fileId === undefined || isUuid(entry.fileId), what + '.fileId must be a lowercase UUID');
   }
 
@@ -361,7 +369,8 @@
   /**
    * The key in a link's fragment: `#k=<key>` or `#/?k=<key>` (a page of the
    * viewer). Null when there is none or it is not the canonical spelling of
-   * 32 bytes: a malformed k is passed over, not an error.
+   * 32 bytes: a malformed k is passed over, not an error. With several `k=`
+   * the last one wins, and if that one is malformed there is none.
    */
   function linkKeyFromHash(hash) {
     if (typeof hash !== 'string') return null;
@@ -455,55 +464,66 @@
 
   // ---- paths and requests -----------------------------------------------
 
-  /** What the loader keeps: sw.js and publication.json at the root, and everything under _pa/. */
-  const isReservedPath = (rel) => rel === 'sw.js' || rel === 'publication.json' || rel.startsWith('_pa/');
+  /** What the loader keeps: sw.js, publication.json and sealed at the root, and everything under _pa/. */
+  const isReservedPath = (rel) => rel === 'sw.js' || rel === 'publication.json' || rel === 'sealed' || rel.startsWith('_pa/');
 
   /**
-   * The key a request asks of the app, from its URL's path: cut at any `?` or
-   * `#`, the worker's scope removed, percent-decoded exactly once as UTF-8
-   * (invalid is refused), NFC, no leading slash. '' is the root; a trailing
-   * '/' is kept, and resolveRequest maps it to the directory's index.html or
-   * the block's index. Null when it cannot name a file: undecodable, outside
-   * the scope, or not an isAppPath once any trailing '/' is taken off (a dot
-   * or empty segment, a backslash, a control character, a decoded ? or #).
+   * The key of `paths` a request asks for, or null when it names no valid
+   * path. [raw] is `pathname + search + hash` of `new URL(request.url)`.
+   * Steps, in order: cut at the first `#`, then the first `?`; percent-decode
+   * once as strict UTF-8 (a `%` without two hex digits, or invalid UTF-8, is
+   * refused); drop one leading `/` (none: refused); empty is [index]; a
+   * trailing `/` appends `index.html`; NFC; refuse what is not an isAppPath.
+   * seal.mjs requestKey is the reference.
    */
-  function requestPath(pathname, scopePath) {
-    const scope = scopePath || '/';
-    if (typeof pathname !== 'string') return null;
-    const cut = pathname.search(/[?#]/);
-    const raw = cut < 0 ? pathname : pathname.slice(0, cut);
-    if (!raw.startsWith(scope)) return null;
-    let rel;
+  function requestKey(raw, opts) {
+    if (typeof raw !== 'string') return null;
+    let path = raw;
+    for (const c of ['#', '?']) {
+      const at = path.indexOf(c);
+      if (at >= 0) path = path.slice(0, at);
+    }
+    const out = [];
+    for (let i = 0; i < path.length;) {
+      if (path[i] === '%') {
+        if (!/^[0-9A-Fa-f]{2}$/.test(path.slice(i + 1, i + 3))) return null;
+        out.push(parseInt(path.slice(i + 1, i + 3), 16));
+        i += 3;
+      } else {
+        const cp = path.codePointAt(i);
+        out.push.apply(out, enc.encode(String.fromCodePoint(cp)));
+        i += cp > 0xffff ? 2 : 1;
+      }
+    }
+    let decoded;
     try {
-      rel = decodeURIComponent(raw.slice(scope.length));
+      decoded = dec.decode(Uint8Array.from(out));
     } catch (e) {
       return null;
     }
-    rel = rel.normalize('NFC');
-    if (rel !== '' && !isAppPath(rel.endsWith('/') ? rel.slice(0, -1) : rel)) return null;
-    return rel;
+    if (!decoded.startsWith('/')) return null;
+    decoded = decoded.slice(1);
+    if (decoded === '') return opts.index;
+    if (decoded.endsWith('/')) decoded += 'index.html';
+    const key = decoded.normalize('NFC');
+    return isAppPath(key) ? key : null;
   }
 
   /**
-   * Which entry answers [rel] (from requestPath). Null: not part of the app
-   * (a 404, or the gateway's own route). { reserved: true }: a path the
-   * loader keeps, whatever the app lists. Otherwise { path, entry, via }.
-   * A path ending in '/', and the root, give the block's index unless the app
-   * has an index.html of its own there; a navigation to a path the app does
-   * not have gives the fallback, if there is one.
+   * What a request gets from an app's block: { kind: 'file', key }; for a
+   * navigation (`Request.mode === 'navigate'`) to a valid key that is not in
+   * `paths`, { kind: 'fallback', key } when the block has a `fallback`;
+   * otherwise { kind: 'notfound' }. A path that names no valid key is never
+   * given the fallback. `index` is the root only: a directory is
+   * `<dir>/index.html` or not found. Lookups are own-property only. A caller
+   * checks isReservedPath(key) before serving a 'file' or 'fallback'.
    */
-  function resolveRequest(block, rel, opts) {
-    const navigate = !!(opts && opts.navigate);
-    if (isReservedPath(rel)) return { reserved: true };
-    const paths = block.paths;
-    const hit = (path, via) => ({ path, entry: paths[path], via });
-    if (rel === '' || rel.endsWith('/')) {
-      const own = rel + 'index.html';
-      return rel !== '' && hasOwn(paths, own) ? hit(own, 'path') : hit(block.index, 'index');
-    }
-    if (hasOwn(paths, rel)) return hit(rel, 'path');
-    if (navigate && block.fallback !== undefined) return hit(block.fallback, 'fallback');
-    return null;
+  function resolveRequest(block, raw, opts) {
+    const key = requestKey(raw, { index: block.index });
+    if (key === null) return { kind: 'notfound' };
+    if (hasOwn(block.paths, key)) return { kind: 'file', key };
+    if (opts && opts.navigate && block.fallback !== undefined) return { kind: 'fallback', key: block.fallback };
+    return { kind: 'notfound' };
   }
 
   // ---- ranges -----------------------------------------------------------
@@ -588,27 +608,100 @@
     }
   }
 
-  const EXECUTABLE = /^(text\/(html|css|javascript|ecmascript|xml)|application\/(xhtml\+xml|javascript|ecmascript|wasm|xml)|image\/svg\+xml)\s*(;|$)/i;
-
   /**
-   * Whether a media type is rendered or run by the browser: pages, scripts,
-   * styles, WebAssembly, SVG. Such a file is only served after its GCM tag
-   * has been checked, so a CTR entry (no tag) is refused for them.
+   * Whether a type must come from an AES256-GCM entry, served only after the
+   * whole tag is checked: it parses and is not one a CTR entry may have
+   * (HTML, XML, `+xml`, JavaScript in any spelling, CSS, SVG, WebAssembly and
+   * every type nobody listed). As seal.mjs isExecutableType.
    */
-  const isExecutableType = (type) => typeof type === 'string' && EXECUTABLE.test(type.trim());
+  const isExecutableType = (type) => essenceOf(type) !== null && !ctrTypeAllowed(type);
+
+  /** Audio and video: the only entries that may be streamed before a tag can be checked. */
+  const isMediaStreamType = (type) => /^(audio|video)\//.test(essenceOf(type) || '');
+
+  /** Whether [entry] may be streamed before the whole of it is authenticated. */
+  const mayStreamUnauthenticated = (entry) =>
+    entry.cipher === 'AES256-GCM' && entry.encoding === undefined && isMediaStreamType(entry.type);
 
   /**
-   * Refusals that depend on the entry alone, made before a byte is fetched
-   * (code 'refused'): `gzip` with a `size` over 8 MiB; AES256-CTR with `gzip`
-   * (no tag, so nothing says the bytes were not altered before they are
-   * unpacked); AES256-CTR for a page, script, style, WebAssembly or SVG.
+   * The length a loader expects of [entry] given the stored data's length (the
+   * transaction's data size): `size` is the plaintext length, which is the
+   * stored length less the 16-byte tag for GCM. A mismatch is refused. A gzip
+   * entry's `size` is the decoded length: not comparable.
+   */
+  function checkStoredLength(entry, storedLength) {
+    if (entry.encoding === 'gzip') return;
+    const plain = entry.cipher === 'AES256-GCM' ? storedLength - TAG_BYTES : storedLength;
+    if (plain !== entry.size) throw new CoreError('refused', 'size ' + entry.size + ' is not the ' + plain + ' byte length of the data');
+  }
+
+  const TCHARS = /^[a-z0-9!#$%&'*+.^_`|~-]+$/;
+
+  /**
+   * The type essence of a media type: parameters dropped, lowercased, and a
+   * strict `type/subtype` of two HTTP tokens. Null when it does not parse
+   * (`x`, `text/html,foo`, `text/ html`): a browser sniffs what it cannot
+   * parse, so such a type is never trusted. As seal.mjs typeEssence.
+   */
+  function essenceOf(type) {
+    if (typeof type !== 'string') return null;
+    const essence = type.split(';')[0].trim().toLowerCase();
+    const parts = essence.split('/');
+    return parts.length === 2 && TCHARS.test(parts[0]) && TCHARS.test(parts[1]) ? essence : null;
+  }
+
+  const CTR_TYPES = [
+    'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp',
+    'application/pdf', 'application/octet-stream', 'application/zip', 'application/json', 'text/plain',
+  ];
+
+  /**
+   * The types a CTR entry may have, which has no tag to check: images that
+   * cannot run script, audio, video, fonts, and a few data types. Everything
+   * else, `+xml` and anything that does not parse included, must be GCM.
+   */
+  function ctrTypeAllowed(type) {
+    const t = essenceOf(type);
+    return t !== null && (CTR_TYPES.includes(t) || /^(audio|video|font)\/[^/]+$/.test(t));
+  }
+
+  /** Why [entry] cannot be served, or null. Depends on the entry alone. */
+  function entryRefusal(entry) {
+    if (entry.encoding === 'gzip') {
+      if (!(entry.size <= MAX_GZIP_BYTES)) return 'a compressed file is at most 8 MiB';
+      if (entry.cipher !== 'AES256-GCM') return 'a compressed file must be AES256-GCM';
+    }
+    if (entry.cipher === 'AES256-CTR' && !ctrTypeAllowed(entry.type)) return 'this type must be AES256-GCM';
+    return null;
+  }
+
+  /**
+   * Refusals made before a byte is fetched (code 'refused'): `gzip` with a
+   * `size` over 8 MiB; `gzip` that is not AES256-GCM; AES256-CTR for any type
+   * outside the allowlist (ctrTypeAllowed). readSealedBlock applies the same
+   * to every entry, and servePlan and unpackEntry call this themselves.
    */
   function refuseEntry(entry) {
-    if (entry.encoding === 'gzip' && entry.size > MAX_GZIP_BYTES) throw new CoreError('refused', 'a compressed file is at most 8 MiB');
-    if (entry.cipher === 'AES256-CTR') {
-      if (entry.encoding === 'gzip') throw new CoreError('refused', 'a compressed file must be AES256-GCM');
-      if (isExecutableType(entry.type)) throw new CoreError('refused', 'a page, script or style must be AES256-GCM');
+    const why = entryRefusal(entry);
+    if (why) throw new CoreError('refused', why);
+  }
+
+  /**
+   * The headers a served entry carries that the loader decides: the
+   * validated type (parameters dropped; `charset=utf-8` for text, which is
+   * what the files are), and nosniff. A type that does not parse is served as
+   * a download: octet-stream, attachment.
+   */
+  function responseHeaders(entryOrType) {
+    const t = essenceOf(entryOrType !== null && typeof entryOrType === 'object' ? entryOrType.type : entryOrType);
+    const headers = { 'X-Content-Type-Options': 'nosniff' };
+    if (t === null) {
+      headers['Content-Type'] = 'application/octet-stream';
+      headers['Content-Disposition'] = 'attachment';
+    } else {
+      headers['Content-Type'] = t.startsWith('text/') ? t + '; charset=utf-8' : t;
     }
+    return headers;
   }
 
   const CRC_TABLE = (() => {
@@ -626,63 +719,179 @@
     return (c ^ 0xffffffff) >>> 0;
   }
 
-  /** Where the deflate data of a gzip member starts, or -1 for a header that is not RFC 1952's. */
-  function gzipHeaderEnd(b) {
-    if (b.length < 18 || b[0] !== 0x1f || b[1] !== 0x8b || b[2] !== 8) return -1;
-    const flags = b[3];
-    if (flags & 0xe0) return -1; // reserved bits
-    let at = 10;
-    if (flags & 4) { // FEXTRA
-      if (at + 2 > b.length) return -1;
-      at += 2 + (b[at] | (b[at + 1] << 8));
+  // A small inflate (RFC 1951, after zlib's puff.c). DecompressionStream does
+  // not say where the deflate data ended, so it cannot tell a trailer from
+  // trailing bytes or a second member; this does. Returns where it stopped.
+  const LBASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+  const LEXT = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+  const DBASE = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
+  const DEXT = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+  const CLORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+
+  function huffman(lengths, n, fixed) {
+    const count = new Uint16Array(16);
+    for (let i = 0; i < n; i++) count[lengths[i]]++;
+    let left = 1;
+    for (let len = 1; len < 16; len++) {
+      left = (left << 1) - count[len];
+      if (left < 0) throw new CoreError('encoding', 'a bad deflate code');
     }
-    for (const bit of [8, 16]) { // FNAME, FCOMMENT: zero-terminated
-      if (flags & bit) {
-        while (at < b.length && b[at] !== 0) at++;
-        at++;
+    if (!fixed && left > 0 && n - count[0] !== 1) throw new CoreError('encoding', 'an incomplete deflate code');
+    const offs = new Uint16Array(16);
+    for (let len = 1; len < 15; len++) offs[len + 1] = offs[len] + count[len];
+    const symbol = new Uint16Array(n);
+    for (let i = 0; i < n; i++) if (lengths[i] !== 0) symbol[offs[lengths[i]]++] = i;
+    return { count, symbol };
+  }
+  let fixedCodes = null;
+
+  /** Inflates raw deflate data from [pos]; throws 'encoding' past [limit] output bytes. Returns { out, end }. */
+  function inflateRaw(src, pos, limit) {
+    let out = new Uint8Array(Math.min(limit + 1, 4096));
+    let n = 0;
+    let buf = 0;
+    let cnt = 0;
+    const bad = (m) => new CoreError('encoding', m || 'the file is not valid gzip');
+    const bits = (need_) => {
+      while (cnt < need_) {
+        if (pos >= src.length) throw bad('the file ends early');
+        buf |= src[pos++] << cnt;
+        cnt += 8;
       }
+      const v = buf & ((1 << need_) - 1);
+      buf >>>= need_;
+      cnt -= need_;
+      return v;
+    };
+    const decode = (h) => {
+      let code = 0, first = 0, index = 0;
+      for (let len = 1; len < 16; len++) {
+        code |= bits(1);
+        const c = h.count[len];
+        if (code - c < first) return h.symbol[index + (code - first)];
+        index += c;
+        first += c;
+        first <<= 1;
+        code <<= 1;
+      }
+      throw bad();
+    };
+    const room = (extra) => {
+      if (n + extra > limit) throw new CoreError('encoding', 'the file unpacks to more than its size');
+      if (n + extra > out.length) {
+        const bigger = new Uint8Array(Math.min(limit + 1, Math.max(out.length * 2, n + extra)));
+        bigger.set(out.subarray(0, n));
+        out = bigger;
+      }
+    };
+    for (let last = 0; !last;) {
+      last = bits(1);
+      const type = bits(2);
+      if (type === 0) {
+        buf = 0;
+        cnt = 0;
+        if (pos + 4 > src.length) throw bad('the file ends early');
+        const len = src[pos] | (src[pos + 1] << 8);
+        if ((len ^ 0xffff) !== (src[pos + 2] | (src[pos + 3] << 8))) throw bad();
+        pos += 4;
+        if (pos + len > src.length) throw bad('the file ends early');
+        room(len);
+        out.set(src.subarray(pos, pos + len), n);
+        n += len;
+        pos += len;
+      } else if (type === 1 || type === 2) {
+        let lencode, distcode;
+        if (type === 1) {
+          if (!fixedCodes) {
+            const l = new Uint8Array(288);
+            l.fill(8, 0, 144); l.fill(9, 144, 256); l.fill(7, 256, 280); l.fill(8, 280, 288);
+            fixedCodes = { l: huffman(l, 288, true), d: huffman(new Uint8Array(30).fill(5), 30, true) };
+          }
+          lencode = fixedCodes.l;
+          distcode = fixedCodes.d;
+        } else {
+          const nlen = bits(5) + 257, ndist = bits(5) + 1, ncode = bits(4) + 4;
+          if (nlen > 286 || ndist > 30) throw bad();
+          const lengths = new Uint8Array(320);
+          for (let i = 0; i < ncode; i++) lengths[CLORDER[i]] = bits(3);
+          const cl = huffman(lengths.subarray(0, 19), 19);
+          const all = new Uint8Array(nlen + ndist);
+          for (let i = 0; i < nlen + ndist;) {
+            const sym = decode(cl);
+            if (sym < 16) all[i++] = sym;
+            else {
+              let prev = 0, rep = 0;
+              if (sym === 16) {
+                if (i === 0) throw bad();
+                prev = all[i - 1];
+                rep = 3 + bits(2);
+              } else if (sym === 17) rep = 3 + bits(3);
+              else rep = 11 + bits(7);
+              if (i + rep > nlen + ndist) throw bad();
+              while (rep--) all[i++] = prev;
+            }
+          }
+          if (all[256] === 0) throw bad();
+          lencode = huffman(all.subarray(0, nlen), nlen);
+          distcode = huffman(all.subarray(nlen), ndist);
+        }
+        for (;;) {
+          const sym = decode(lencode);
+          if (sym < 256) {
+            room(1);
+            out[n++] = sym;
+          } else if (sym === 256) break;
+          else {
+            const li = sym - 257;
+            if (li >= 29) throw bad();
+            const len = LBASE[li] + bits(LEXT[li]);
+            const di = decode(distcode);
+            if (di >= 30) throw bad();
+            const dist = DBASE[di] + bits(DEXT[di]);
+            if (dist > n) throw bad();
+            room(len);
+            for (let k = 0; k < len; k++, n++) out[n] = out[n - dist];
+          }
+        }
+      } else throw bad();
     }
-    if (flags & 2) at += 2; // FHCRC
-    return at <= b.length - 8 ? at : -1;
+    return { out: out.subarray(0, n), end: pos };
   }
 
   /**
-   * Exactly one gzip member and nothing after it, unpacked to at most
-   * [limit] bytes, with its CRC-32 and ISIZE checked. The header is read
-   * here; the deflate data between it and the 8-byte trailer is unpacked by
-   * the browser's raw deflate, which refuses a stream that ends early or has
-   * bytes after its end, so a second member or trailing junk is an error.
+   * Exactly one gzip member and nothing after it, inflated to at most [size]
+   * bytes, with its CRC-32 and ISIZE checked and the output exactly [size]
+   * bytes. A reserved flag, a method other than deflate, a truncated trailer,
+   * bytes after the trailer (a second member, or anything else), a wrong CRC
+   * or ISIZE, or a wrong length throws 'encoding'.
    */
-  async function gunzipStrict(bytes, limit) {
-    if (typeof DecompressionStream === 'undefined') throw new CoreError('unsupported', 'this browser cannot unpack compressed files');
-    const start = gzipHeaderEnd(bytes);
-    if (start < 0) throw new CoreError('encoding', 'the file is not one gzip member');
-    const body = bytes.subarray(start, bytes.length - 8);
-    const ds = new DecompressionStream('deflate-raw');
-    const writer = ds.writable.getWriter();
-    writer.write(body).then(() => writer.close()).catch(() => {});
-    const reader = ds.readable.getReader();
-    const chunks = [];
-    let total = 0;
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        total += value.length;
-        if (total > limit) throw new CoreError('encoding', 'the file unpacks to more than its size');
-        chunks.push(value);
-      }
-    } catch (e) {
-      reader.cancel().catch(() => {});
-      if (e instanceof CoreError) throw e;
-      throw new CoreError('encoding', 'the file is not valid gzip');
+  async function gunzipStrict(stored, size) {
+    if (!Number.isSafeInteger(size) || size < 0 || size > MAX_GZIP_BYTES) throw new CoreError('refused', 'a compressed file is at most 8 MiB');
+    const bad = (m) => new CoreError('encoding', m);
+    if (stored.length < 18 || stored[0] !== 0x1f || stored[1] !== 0x8b) throw bad('the data is not a gzip stream');
+    if (stored[2] !== 8 || (stored[3] & 0xe0) !== 0) throw bad('an unsupported gzip header');
+    const flags = stored[3];
+    let at = 10;
+    const skipZ = () => {
+      while (at < stored.length && stored[at] !== 0) at++;
+      at++;
+    };
+    if (flags & 4) at += 2 + (stored[at] | (stored[at + 1] << 8));
+    if (flags & 8) skipZ();
+    if (flags & 16) skipZ();
+    if (flags & 2) {
+      if (at + 2 > stored.length) throw bad('a truncated gzip header');
+      if ((stored[at] | (stored[at + 1] << 8)) !== (crc32(stored.subarray(0, at)) & 0xffff)) throw bad('the gzip header CRC does not match');
+      at += 2;
     }
-    const out = new Uint8Array(total);
-    let at = 0;
-    for (const c of chunks) { out.set(c, at); at += c.length; }
-    const trailer = new DataView(bytes.buffer, bytes.byteOffset + bytes.length - 8, 8);
-    if (trailer.getUint32(0, true) !== crc32(out)) throw new CoreError('encoding', 'the file does not match its CRC-32');
-    if (trailer.getUint32(4, true) !== (total >>> 0)) throw new CoreError('encoding', 'the file does not match its ISIZE');
+    if (at >= stored.length) throw bad('a truncated gzip header');
+    const { out, end } = inflateRaw(stored, at, size);
+    if (stored.length < end + 8) throw bad('a truncated gzip trailer');
+    if (stored.length !== end + 8) throw bad('bytes after the first gzip member');
+    const trailer = new DataView(stored.buffer, stored.byteOffset + end, 8);
+    if (trailer.getUint32(0, true) !== crc32(out)) throw bad('the file does not match its CRC-32');
+    if (trailer.getUint32(4, true) !== (out.length >>> 0)) throw bad('the file does not match its ISIZE');
+    if (out.length !== size) throw bad('the file unpacks to the wrong length');
     return out;
   }
 
@@ -702,42 +911,40 @@
       if (decrypted.length < 2 || decrypted[0] !== 0x1f || decrypted[1] !== 0x8b) {
         throw new CoreError('encoding', 'the file says gzip and is not');
       }
-      const out = await gunzipStrict(decrypted, entry.size);
-      if (out.length !== entry.size) throw new CoreError('encoding', 'the file unpacks to the wrong length');
-      return out;
+      return gunzipStrict(decrypted, entry.size);
     }
     if (decrypted.length !== entry.size) throw new CoreError('encoding', 'the file is not the size it says');
     return decrypted;
   }
 
-  const MEDIA = /^(video|audio)\//i;
   const CODE = /^(text\/|application\/(javascript|json|wasm|xml|xhtml\+xml|manifest\+json))/i;
 
   /**
    * How an entry is served: 'whole' (fetched whole, and for GCM checked
    * against its tag before a byte goes out) or 'stream' (decrypted as it
-   * arrives). A gzip entry is always whole, and a range is cut from the
-   * decoded bytes. Streaming has no tag to check, so GCM streams only media,
-   * which the spec allows; CTR has no tag and streams anything large that is
-   * not code. Pages (text/html) and code are always whole.
+   * arrives). A gzip entry, a page, script or style, and an empty file are
+   * always whole (a GCM entry with any `encoding`, even an unknown one, too); a range is cut from the decoded bytes. GCM streams only
+   * audio and video (mayStreamUnauthenticated). CTR has no tag to wait for,
+   * so it streams media and anything over [verifyMax] that is not code.
    */
   function servePlan(entry, opts) {
+    refuseEntry(entry);
     const verifyMax = (opts && opts.verifyMax) || 2 * 1024 * 1024;
     if (entry.encoding === 'gzip' || entry.size === 0) return 'whole';
-    if (CODE.test(entry.type)) return 'whole';
-    if (MEDIA.test(entry.type)) return 'stream';
-    return entry.cipher === 'AES256-CTR' && entry.size > verifyMax ? 'stream' : 'whole';
+    if (mayStreamUnauthenticated(entry)) return 'stream';
+    if (entry.cipher !== 'AES256-CTR' || CODE.test(entry.type)) return 'whole';
+    return isMediaStreamType(entry.type) || entry.size > verifyMax ? 'stream' : 'whole';
   }
 
   return {
     PRIVATE_PUBLICATION_VERSION, SEALED_VERSION, CIPHER, KEY_BYTES, IV_BYTES, TAG_BYTES,
-    MAX_PUBLICATION_JSON_BYTES, MAX_SEALED_BYTES, MAX_APP_PATHS, MAX_APP_PATH_BYTES, MAX_GZIP_BYTES,
+    MAX_PUBLICATION_JSON_BYTES, MAX_SEALED_BYTES, MAX_APP_PATHS, MAX_APP_PATH_BYTES, MAX_GZIP_BYTES, MAX_STORED_GZIP_BYTES: MAX_GZIP_BYTES,
     ARGON2_BOUNDS, KNOWN_DATA_CIPHERS, KNOWN_ENCODINGS,
     CoreError, b64uEncode, b64uDecode, canonicalJson,
     passwordBytes, checkArgon2Params, argon2idWith, passwordKek, ownerKek, unwrapKey,
     parsePublicationText, readPublication, sealedAad, isAppPath, readSealedBlock,
     looksLikeKey, linkKeyFromHash, openSealed, openPublication,
-    isReservedPath, requestPath, resolveRequest, parseRange,
-    counterBlock, decryptAt, decryptWhole, refuseEntry, isExecutableType, crc32, unpackEntry, servePlan,
+    isReservedPath, requestKey, resolveRequest, parseRange, responseHeaders, ctrTypeAllowed,
+    counterBlock, decryptAt, decryptWhole, refuseEntry, isExecutableType, isMediaStreamType, mayStreamUnauthenticated, checkStoredLength, crc32, unpackEntry, servePlan,
   };
 });

@@ -1,9 +1,18 @@
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:ardrive_uploader/ardrive_uploader.dart' show CompressionPolicy;
 
 /// The only value of a file's `dataContentEncoding` that is defined.
 const storedEncodingGzip = 'gzip';
+
+/// The largest file stored gzipped: the writer's cap
+/// ([CompressionPolicy.maxCompressibleBytes], 8 MiB) and, as a reader's
+/// limit, the largest `size` it will inflate to. `size` comes from metadata
+/// the writer chose, so without this a file recording 4 GiB would be inflated
+/// until the tab ran out of memory. The same number is `MAX_STORED_GZIP_BYTES`
+/// in `tool/publication/seal.mjs`.
+const maxStoredGzipBytes = CompressionPolicy.maxCompressibleBytes;
 
 /// The first two bytes of every gzip stream (RFC 1952).
 const _gzipMagic = [0x1f, 0x8b];
@@ -41,10 +50,12 @@ bool isStoredGzip(String? declared, Uint8List head) =>
 /// - [declared] is `gzip` and the data starts with `1f 8b`: the data is
 ///   gunzipped. The result must be exactly [size] bytes, the decoded length
 ///   the metadata records.
-/// - [declared] is `gzip` and the magic is missing, the stream does not
-///   decode, or the decoded length is not [size]: throws
-///   [StoredEncodingException]. The stored bytes are never returned as the
-///   file.
+/// - [declared] is `gzip` and the magic is missing, [size] is over
+///   [maxStoredGzipBytes], the stream does not decode, it is not exactly one
+///   gzip member (nothing after it, no second member), its CRC32 or ISIZE
+///   trailer does not match the output, or the decoded length is not [size]:
+///   throws [StoredEncodingException]. The stored bytes are never returned as
+///   the file.
 ///
 /// [size] is also the bound on a decompression bomb: inflation stops at
 /// `size + 1` bytes, because the length a gzip trailer claims is chosen by
@@ -66,10 +77,37 @@ Uint8List decodeStoredData(
   if (size < 0) {
     throw const StoredEncodingException('the file has no valid size');
   }
+  if (size > maxStoredGzipBytes) {
+    throw StoredEncodingException(
+      'a file stored gzipped is at most $maxStoredGzipBytes bytes, '
+      'not the recorded $size',
+    );
+  }
 
+  // `archive`'s GZipDecoder.decodeStream skips the CRC32 and ISIZE trailer and
+  // ignores whatever follows the first member, so the framing is done here.
+  final input = InputStream(decrypted);
   final output = _BoundedOutputStream(size + 1);
+  List<int> bytes;
   try {
-    GZipDecoder().decodeStream(InputStream(decrypted), output);
+    _readGzipHeader(input);
+    Inflate.stream(input, output);
+    bytes = output.getBytes();
+    final crc = input.readUint32();
+    final isize = input.readUint32();
+    if (!input.isEOS) {
+      throw const StoredEncodingException(
+        'the gzip stream has bytes after its first member',
+      );
+    }
+    if (crc != getCrc32(bytes)) {
+      throw const StoredEncodingException('the gzip CRC32 does not match');
+    }
+    if (isize != (bytes.length & 0xffffffff)) {
+      throw const StoredEncodingException('the gzip ISIZE does not match');
+    }
+  } on StoredEncodingException {
+    rethrow;
   } on _LimitExceeded {
     throw StoredEncodingException(
       'the data expands past its recorded size of $size bytes',
@@ -78,13 +116,28 @@ Uint8List decodeStoredData(
     throw StoredEncodingException('the data is not a valid gzip stream: $e');
   }
 
-  final bytes = output.getBytes();
   if (bytes.length != size) {
     throw StoredEncodingException(
       'the data decodes to ${bytes.length} bytes, not the recorded $size',
     );
   }
   return bytes is Uint8List ? bytes : Uint8List.fromList(bytes);
+}
+
+/// RFC 1952 header: deflate only, no reserved flag bits. Optional fields are
+/// skipped.
+void _readGzipHeader(InputStream input) {
+  input.readUint16(); // the magic, already checked
+  if (input.readByte() != 8) throw const FormatException('not deflate');
+  final flags = input.readByte();
+  if (flags & 0xe0 != 0) throw const FormatException('reserved flag bits');
+  input.readUint32(); // modification time
+  input.readByte(); // extra flags
+  input.readByte(); // OS
+  if (flags & 0x04 != 0) input.readBytes(input.readUint16());
+  if (flags & 0x08 != 0) input.readString();
+  if (flags & 0x10 != 0) input.readString();
+  if (flags & 0x02 != 0) input.readUint16();
 }
 
 class _LimitExceeded implements Exception {

@@ -195,6 +195,20 @@ void main() {
       }
     });
 
+    test('the browser test constants are the fixture', () {
+      final file = jsonDecode(fixtureFile.readAsStringSync());
+      final c = (file['cases'] as List)
+          .firstWhere((c) => c['name'] == 'ctr, 5000 bytes');
+      final dart = File(
+        '../../test/publication/fixtures/uploader/uploader_ctr_case.dart',
+      ).readAsStringSync();
+
+      expect(dart, contains("uploaderFixtureKey = '${file['key']}'"));
+      expect(dart, contains("uploaderCtrCaseIv = '${c['iv']}'"));
+      expect(dart, contains("'${c['ciphertext']}'"));
+      expect(dart, contains('uploaderCtrCaseSize = ${c['size']}'));
+    });
+
     test('the counter layout is iv || be32(n), and GCM starts at 2', () async {
       // Stated without the pipeline above: AES-CTR from an explicit counter
       // block, at block offsets that matter to a ranged read.
