@@ -8625,17 +8625,17 @@
   "publishAppBlockNoIndex": "此資料夾中沒有 {path}。請新增，或選擇其他索引檔案。",
   "publishAppBlockIndexPending": "{path} 尚未在 Arweave 上確認。請稍後再試。",
   "publishAppBlockTooMany": "一個應用程式最多可有 {max} 個檔案。此資料夾有 {count} 個。",
-  "publishAppBlockCollision": "這些檔案會共用同一路徑。請為每組中的一個重新命名：",
+  "publishAppBlockCollision": "這些檔案會共用同一路徑。請為每一對中的一個檔案重新命名：",
   "publishAppBlockUnservable": "應用程式無法提供這些名稱。請重新命名：",
   "publishAppBlockNotIndexed": "{count, plural, =1{1 個檔案尚未被索引。} other{{count} 個檔案尚未被索引。}}請稍後再試。",
   "publishAppBlockCipher": "這些檔案使用了應用程式無法開啟的加密：",
   "publishAppBlockNoKey": "此裝置沒有這些檔案的金鑰。請解鎖雲端硬碟後重試：",
   "publishAppBlockCtrType": "這些大檔案的類型無法在應用程式中提供。請將它們移出資料夾：",
-  "publishAppBlockGzipCtr": "這些壓縮檔案太大，無法在應用程式中開啟：",
-  "publishAppBlockGzipLarge": "這些壓縮檔案超過 8 MiB：",
   "publishAppAndMore": "以及另外 {count} 個",
   "publishKindPage": "頁面",
   "publishKindPageHint": "人們瀏覽資料夾中的檔案。",
   "publishKindApp": "應用程式",
-  "publishKindAppHint": "人們將資料夾作為網站開啟。"
+  "publishKindAppHint": "人們將資料夾作為網站開啟。",
+  "publishAppBlockGzip": "這些壓縮檔案無法在應用程式中開啟。請不壓縮重新上傳：",
+  "publishAppEarlierLink": "擁有之前連結的人仍可不用密碼開啟。"
 }

@@ -6904,7 +6904,7 @@
   "@publishAppBlockIndexPending": {"description": "Blocker: the index file is not confirmed on Arweave yet.", "placeholders": {"path": {"type": "String"}}},
   "publishAppBlockTooMany": "An app can have up to {max} files. This folder has {count}.",
   "@publishAppBlockTooMany": {"description": "Blocker: the folder has more files than an app can have.", "placeholders": {"max": {"type": "int", "format": "decimalPattern"}, "count": {"type": "int", "format": "decimalPattern"}}},
-  "publishAppBlockCollision": "These files would share one path. Rename one of each:",
+  "publishAppBlockCollision": "These files would share one path. Rename one file in each pair:",
   "@publishAppBlockCollision": {"description": "Blocker: files would share one path. A list of paths follows."},
   "publishAppBlockUnservable": "An app can’t serve these names. Rename them:",
   "@publishAppBlockUnservable": {"description": "Blocker: file names an app can't serve. A list of paths follows."},
@@ -6916,10 +6916,6 @@
   "@publishAppBlockNoKey": {"description": "Blocker: this device has no key for these files. A list of paths follows."},
   "publishAppBlockCtrType": "These large files are of a type an app can’t serve. Move them out of the folder:",
   "@publishAppBlockCtrType": {"description": "Blocker: large files of a type an app can't serve. A list of paths follows."},
-  "publishAppBlockGzipCtr": "These compressed files are too large to open in an app:",
-  "@publishAppBlockGzipCtr": {"description": "Blocker: compressed files too large to open in an app. A list of paths follows."},
-  "publishAppBlockGzipLarge": "These compressed files are over 8 MiB:",
-  "@publishAppBlockGzipLarge": {"description": "Blocker: compressed files over 8 MiB. A list of paths follows."},
   "publishAppAndMore": "and {count} more",
   "@publishAppAndMore": {"description": "After a list of files, how many more there are.", "placeholders": {"count": {"type": "int"}}},
   "publishKindPage": "Page",
@@ -6929,5 +6925,9 @@
   "publishKindApp": "App",
   "@publishKindApp": {"description": "Choice when publishing a private folder: an app served as a website. Also the label of an app on Web pages."},
   "publishKindAppHint": "People open the folder as a website.",
-  "@publishKindAppHint": {"description": "Under the choice when App is chosen."}
+  "@publishKindAppHint": {"description": "Under the choice when App is chosen."},
+  "publishAppBlockGzip": "These compressed files can’t be opened in an app. Upload them again without compression:",
+  "@publishAppBlockGzip": {"description": "Blocker: compressed files an app can't open, whether too large or stored in a way it can't read. A list of paths follows."},
+  "publishAppEarlierLink": "People with the earlier link can still open it without the password.",
+  "@publishAppEarlierLink": {"description": "Review and done, when an app published with a link gets a password: the earlier link still opens it."}
 }

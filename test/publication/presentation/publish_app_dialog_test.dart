@@ -263,7 +263,7 @@ void main() {
         listed: false
       ),
       AppBlockerKind.pathCollision: (
-        text: 'These files would share one path. Rename one of each:',
+        text: 'These files would share one path. Rename one file in each pair:',
         listed: true
       ),
       AppBlockerKind.unservablePath: (
@@ -285,11 +285,11 @@ void main() {
         listed: true
       ),
       AppBlockerKind.gzipOnCtr: (
-        text: 'These compressed files are too large to open in an app:',
+        text: 'These compressed files can’t be opened in an app. Upload them again without compression:',
         listed: true
       ),
       AppBlockerKind.gzipTooLarge: (
-        text: 'These compressed files are over 8 MiB:',
+        text: 'These compressed files can’t be opened in an app. Upload them again without compression:',
         listed: true
       ),
     };
@@ -304,6 +304,28 @@ void main() {
             value.listed ? findsOneWidget : findsNothing);
       });
     }
+
+    testWidgets('both compressed-file blockers are one message, one list',
+        (tester) async {
+      await pumpDialog(
+        tester,
+        PublishState(
+          stage: PublishStage.blocked,
+          blocked: PublishBlock.appFiles,
+          isApp: true,
+          appReview: _review(blockers: const [
+            AppBlocker(AppBlockerKind.gzipOnCtr, paths: ['big.js']),
+            AppBlocker(AppBlockerKind.gzipTooLarge, paths: ['huge.css']),
+          ]),
+        ),
+      );
+      expect(
+          find.text('These compressed files can’t be opened in an app. '
+              'Upload them again without compression:'),
+          findsOneWidget);
+      expect(find.text('• big.js'), findsOneWidget);
+      expect(find.text('• huge.css'), findsOneWidget);
+    });
 
     testWidgets('a release without the loader', (tester) async {
       await pumpDialog(
@@ -407,6 +429,48 @@ void main() {
     });
   });
 
+  group('a password given to an app the link opened', () {
+    final adds = PublishState(
+      stage: PublishStage.review,
+      isPrivatePage: true,
+      isApp: true,
+      isUpdate: true,
+      appOpens: AppOpensWith.password,
+      password: 'a long password here',
+      cost: _cost,
+      appReview: _review(),
+    );
+    const line =
+        'People with the earlier link can still open it without the password.';
+
+    testWidgets('says the earlier link still opens it, in the review',
+        (tester) async {
+      await pumpDialog(tester, adds);
+      expect(find.text(line), findsOneWidget);
+    });
+
+    testWidgets('and when done, beside the new link', (tester) async {
+      await pumpDialog(
+        tester,
+        adds.copyWith(
+          stage: PublishStage.done,
+          link: 'https://g.example/M/',
+          ownerLink: 'https://g.example/M/#/?k=KEY',
+        ),
+      );
+      expect(find.textContaining(line), findsOneWidget);
+      expect(find.textContaining('Safe to post.'), findsOneWidget);
+    });
+
+    testWidgets('not for a first publish, or an app that had a password',
+        (tester) async {
+      await pumpDialog(tester, adds.copyWith(isUpdate: false));
+      expect(find.text(line), findsNothing);
+      await pumpDialog(tester, adds.copyWith(hasPassword: true));
+      expect(find.text(line), findsNothing);
+    });
+  });
+
   group('done', () {
     testWidgets('a link app: its link holds the key, and the note says so',
         (tester) async {
@@ -439,6 +503,18 @@ void main() {
       expect(find.textContaining('Safe to post.'), findsOneWidget);
       expect(find.textContaining('holds the app’s key'), findsNothing);
     });
+  });
+
+  testWidgets('the choice says which of the two is published already',
+      (tester) async {
+    await tester.pumpWidget(app(const Material(
+        child: PublishKindChoice(pageExists: true, appExists: false))));
+    expect(find.text('Published to web'), findsOneWidget,
+        reason: 'Page is published: Next opens it');
+    await tester.tap(find.text('App'));
+    await tester.pump();
+    expect(find.text('Published to web'), findsNothing);
+    expect(find.text('People open the folder as a website.'), findsOneWidget);
   });
 
   testWidgets('Page or App on a private folder', (tester) async {

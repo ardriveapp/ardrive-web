@@ -74,24 +74,47 @@ String publishToWebLabel(
 ArDriveIcon publishToWebIcon({double? size, Color? color}) =>
     ArDriveIcons.publishToWeb(size: size ?? 24, color: color);
 
+/// A test's stand-in for [openPublishToWeb], to see what a caller hands it.
+@visibleForTesting
+Future<void> Function(
+  BuildContext context, {
+  required Drive drive,
+  String? folderId,
+  String? fileId,
+  Publication? publication,
+})? standInForOpenPublishToWeb;
+
 /// Opens publishing for [drive], for its folder [folderId] or for its file
-/// [fileId].
+/// [fileId]. [publication] is the one to open when the caller has it, as a
+/// row of Web pages does: a private folder can hold a page and an app.
 Future<void> openPublishToWeb(
   BuildContext context, {
   required Drive drive,
   String? folderId,
   String? fileId,
+  Publication? publication,
 }) async {
+  final stand = standInForOpenPublishToWeb;
+  if (stand != null) {
+    return stand(context,
+        drive: drive,
+        folderId: folderId,
+        fileId: fileId,
+        publication: publication);
+  }
   if (fileId != null) {
     final file = await context
         .read<DriveDao>()
         .fileById(fileId: fileId)
         .getSingleOrNull();
     if (file == null || !context.mounted) return;
-    return promptToPublish(context, drive: drive, file: file);
+    return promptToPublish(context,
+        drive: drive, file: file, publication: publication);
   }
   FolderEntry? folder;
-  if (folderId != null && folderId != drive.rootFolderId) {
+  // An app is a folder's, the drive's root folder included.
+  final isApp = publication?.latest.isApp ?? false;
+  if (folderId != null && (folderId != drive.rootFolderId || isApp)) {
     folder = await context
         .read<DriveDao>()
         .folderById(folderId: folderId)
@@ -99,7 +122,8 @@ Future<void> openPublishToWeb(
     if (folder == null || !context.mounted) return;
   }
   if (!context.mounted) return;
-  await promptToPublish(context, drive: drive, folder: folder);
+  await promptToPublish(context,
+      drive: drive, folder: folder, publication: publication);
 }
 
 /// The drives Publish on the Web pages page offers: of the user's own

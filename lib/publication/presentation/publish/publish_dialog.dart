@@ -33,8 +33,6 @@ import 'package:ardrive/publication/domain/publication_scope.dart'
 import 'package:ardrive/components/drive_picker/drive_picker_cubit.dart'
     show DrivePickerPurpose;
 import 'package:ardrive/components/drive_picker/drive_picker_dialog.dart';
-import 'package:ardrive/publication/domain/publication_config.dart'
-    show PublicationFolderScope;
 import 'package:ardrive/publication/presentation/publications_cubit.dart';
 import 'package:ardrive/publication/presentation/publish/publish_app_step.dart';
 import 'package:ardrive/publication/presentation/publish/publish_cubit.dart';
@@ -69,6 +67,7 @@ Future<void> promptToPublish(
   required Drive drive,
   FolderEntry? folder,
   FileEntry? file,
+  Publication? publication,
 }) async {
   final publications = context.read<PublicationsCubit>();
   final known = await publications.publicationsOf(drive);
@@ -89,22 +88,18 @@ Future<void> promptToPublish(
       ),
     );
   }
-  // An app at a private drive's root folder is found there: the drive's own
-  // page is the one with no folder.
-  final publication = file != null
-      ? known.ofFile(file.id)
-      : known.of(folder?.id) ??
-          (folder == null && drive.isPrivate
-              ? known.ofScope(PublicationFolderScope(drive.rootFolderId))
-              : null);
-  if (publication != null) {
+  // A row of Web pages hands in its own publication: a private folder can
+  // hold a page and an app, and each row is its own.
+  var chosen = publication;
+  if (chosen == null && file != null) chosen = known.ofFile(file.id);
+  if (chosen == null && file == null && !drive.isPrivate) {
+    chosen = known.of(folder?.id);
+  }
+  if (chosen != null) {
     var shown = folder;
-    if (shown == null && publication.latest.isApp) {
+    if (shown == null && chosen.latest.isApp) {
       // An app's update needs its folder, the drive's root here.
-      shown = await context
-          .read<DriveDao>()
-          .folderById(folderId: drive.rootFolderId)
-          .getSingleOrNull();
+      shown = await _rootFolder(context, drive);
       if (!context.mounted) return;
     }
     return showPublishedView(
@@ -112,30 +107,92 @@ Future<void> promptToPublish(
       drive: drive,
       folder: shown,
       file: file,
-      publication: publication,
+      publication: chosen,
     );
   }
-  // A private folder is a page or an app: its owner says which.
-  if (file == null && folder != null && drive.isPrivate) {
-    final asApp = await showPublishKindChoice(context);
-    if (asApp == null || !context.mounted) return;
-    return showPublishDialog(context,
-        drive: drive, folder: folder, asApp: asApp);
+  // A private folder (or drive) is a page or an app, and may hold both: its
+  // owner says which.
+  if (file == null && drive.isPrivate) {
+    return openPrivatePublish(
+      context,
+      drive: drive,
+      folder: folder,
+      known: known,
+      choose: (page, app) =>
+          showPublishKindChoice(context, pageExists: page, appExists: app),
+      rootFolder: () => _rootFolder(context, drive),
+    );
   }
   return showPublishDialog(context, drive: drive, folder: folder, file: file);
+}
+
+Future<FolderEntry?> _rootFolder(BuildContext context, Drive drive) => context
+    .read<DriveDao>()
+    .folderById(folderId: drive.rootFolderId)
+    .getSingleOrNull();
+
+/// Publish to web on a private [folder] (the drive when null): the page and
+/// the app on it are two publications. [choose] shows both kinds that exist
+/// and answers true for the app. Whichever is chosen is opened as an update
+/// when it exists and made new when it does not, never made twice.
+@visibleForTesting
+Future<void> openPrivatePublish(
+  BuildContext context, {
+  required Drive drive,
+  required FolderEntry? folder,
+  required DrivePublications known,
+  required Future<bool?> Function(bool pageExists, bool appExists) choose,
+  required Future<FolderEntry?> Function() rootFolder,
+  @visibleForTesting
+  Future<void> Function(
+    BuildContext context, {
+    required FolderEntry? folder,
+    required Publication publication,
+  })? showView,
+  @visibleForTesting
+  Future<void> Function(
+    BuildContext context, {
+    required FolderEntry? folder,
+    required bool asApp,
+  })? showNew,
+}) async {
+  // A page is the drive's own, or the folder's. An app is always a folder's:
+  // the drive's root folder for a drive.
+  final page = known.of(folder?.id, app: false);
+  final app = known.of(folder?.id ?? drive.rootFolderId, app: true);
+  final asApp = await choose(page != null, app != null);
+  if (asApp == null || !context.mounted) return;
+  final entry = asApp ? (folder ?? await rootFolder()) : folder;
+  if (asApp && entry == null) return;
+  if (!context.mounted) return;
+  final existing = asApp ? app : page;
+  if (existing != null) {
+    return (showView ??
+        (context, {required folder, required publication}) => showPublishedView(
+            context,
+            drive: drive,
+            folder: folder,
+            publication: publication))(
+      context,
+      folder: entry,
+      publication: existing,
+    );
+  }
+  return (showNew ??
+      (context, {required folder, required asApp}) => showPublishDialog(context,
+          drive: drive,
+          folder: folder,
+          asApp: asApp))(context, folder: entry, asApp: asApp);
 }
 
 /// New deployment on a private drive: a folder of the drive, published as an
 /// app (docs/PUBLICATIONS.md, "Private apps"). A public drive's deployment is
 /// a manifest file, which a private drive can't have. [folderId] is where the
-/// choice opens.
+/// choice opens. An app already on the folder is updated, not made again.
 Future<void> promptToPublishApp(
   BuildContext context, {
   required Drive drive,
   String? folderId,
-  @visibleForTesting
-  Future<void> Function(BuildContext context, Drive drive, FolderEntry folder)?
-      publish,
 }) async {
   final strings = appLocalizationsOf(context);
   final driveDao = context.read<DriveDao>();
@@ -152,23 +209,61 @@ Future<void> promptToPublishApp(
           .folderById(folderId: choice.folder.id)
           .getSingleOrNull();
       if (folder == null || !context.mounted) return;
-      final open = publish ??
-          (context, drive, folder) async {
-            final known =
-                await context.read<PublicationsCubit>().publicationsOf(drive);
-            if (!context.mounted) return;
-            // An app already at this folder is updated rather than made again.
-            final existing = known?.of(folder.id);
-            if (existing != null && existing.latest.isApp) {
-              return showPublishedView(context,
-                  drive: drive, folder: folder, publication: existing);
-            }
-            return showPublishDialog(context,
-                drive: drive, folder: folder, asApp: true);
-          };
-      return open(context, drive, folder);
+      final known =
+          await context.read<PublicationsCubit>().publicationsOf(drive);
+      if (!context.mounted) return;
+      return openAppOnFolder(context,
+          drive: drive, folder: folder, known: known);
     },
   );
+}
+
+/// Opens the app on [folder]: its published view when it has one, the dialog
+/// for a new one when it has none. [known] null (the list could not be read)
+/// is a failure to say, never "none": a second app could be made.
+@visibleForTesting
+Future<void> openAppOnFolder(
+  BuildContext context, {
+  required Drive drive,
+  required FolderEntry folder,
+  required DrivePublications? known,
+  @visibleForTesting
+  Future<void> Function(BuildContext context, Publication publication)?
+      showView,
+  @visibleForTesting Future<void> Function(BuildContext context)? showNew,
+  @visibleForTesting Future<void> Function(BuildContext context)? showFailed,
+}) async {
+  if (known == null) {
+    return (showFailed ??
+        (context) {
+          final strings = appLocalizationsOf(context);
+          return showArDriveDialog(
+            context,
+            content: ArDriveStandardModalNew(
+              title: strings.publishToWeb,
+              description: strings.publishCheckFailed,
+              actions: [
+                ModalAction.close(
+                  title: strings.close,
+                  action: () => Navigator.of(context).pop(),
+                ),
+              ],
+            ),
+          );
+        })(context);
+  }
+  final existing = known.of(folder.id, app: true);
+  if (existing != null) {
+    return (showView ??
+        (context, publication) => showPublishedView(context,
+            drive: drive, folder: folder, publication: publication))(
+      context,
+      existing,
+    );
+  }
+  return (showNew ??
+      (context) => showPublishDialog(context,
+          drive: drive, folder: folder, asApp: true))(context);
 }
 
 /// The publish dialog. [previous] makes it an update of that publication,
@@ -584,6 +679,9 @@ class PublishDialog extends StatelessWidget {
                         state.isPrivatePage
                             ? strings.publishPageKeyInLink
                             : strings.publishFileKeyInLink,
+                      // A password added to an app the link opened: the link
+                      // it had still opens it.
+                      if (state.appAddsPassword) strings.publishAppEarlierLink,
                       state.method == UploadMethod.ar
                           ? strings.publishDoneArNote
                           : strings.publishDoneNote,

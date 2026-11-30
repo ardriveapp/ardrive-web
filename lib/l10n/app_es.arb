@@ -8625,17 +8625,17 @@
   "publishAppBlockNoIndex": "No hay {path} en esta carpeta. Añádelo o elige otro archivo de inicio.",
   "publishAppBlockIndexPending": "{path} aún no está confirmado en Arweave. Inténtalo de nuevo en breve.",
   "publishAppBlockTooMany": "Una aplicación puede tener hasta {max} archivos. Esta carpeta tiene {count}.",
-  "publishAppBlockCollision": "Estos archivos compartirían una misma ruta. Cambia el nombre de uno de cada par:",
+  "publishAppBlockCollision": "Estos archivos compartirían una misma ruta. Cambia el nombre de un archivo de cada par:",
   "publishAppBlockUnservable": "Una aplicación no puede servir estos nombres. Cámbiales el nombre:",
   "publishAppBlockNotIndexed": "{count, plural, =1{1 archivo aún no está indexado.} other{{count} archivos aún no están indexados.}} Inténtalo de nuevo en breve.",
   "publishAppBlockCipher": "Estos archivos usan un cifrado que una aplicación no puede abrir:",
   "publishAppBlockNoKey": "Este dispositivo no tiene la clave de estos archivos. Desbloquea la unidad e inténtalo de nuevo:",
   "publishAppBlockCtrType": "Estos archivos grandes son de un tipo que una aplicación no puede servir. Sácalos de la carpeta:",
-  "publishAppBlockGzipCtr": "Estos archivos comprimidos son demasiado grandes para abrirse en una aplicación:",
-  "publishAppBlockGzipLarge": "Estos archivos comprimidos superan los 8 MiB:",
   "publishAppAndMore": "y {count} más",
   "publishKindPage": "Página",
   "publishKindPageHint": "La gente explora los archivos de la carpeta.",
   "publishKindApp": "Aplicación",
-  "publishKindAppHint": "La gente abre la carpeta como un sitio web."
+  "publishKindAppHint": "La gente abre la carpeta como un sitio web.",
+  "publishAppBlockGzip": "Estos archivos comprimidos no se pueden abrir en una aplicación. Vuelve a subirlos sin compresión:",
+  "publishAppEarlierLink": "Quienes tengan el enlace anterior aún pueden abrirla sin la contraseña."
 }

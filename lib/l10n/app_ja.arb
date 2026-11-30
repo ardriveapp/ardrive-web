@@ -8625,17 +8625,17 @@
   "publishAppBlockNoIndex": "このフォルダに {path} がありません。追加するか、別のインデックスファイルを選んでください。",
   "publishAppBlockIndexPending": "{path} はまだ Arweave で確認されていません。しばらくしてからもう一度お試しください。",
   "publishAppBlockTooMany": "アプリのファイルは最大 {max} 件です。このフォルダには {count} 件あります。",
-  "publishAppBlockCollision": "これらのファイルは同じパスになります。それぞれ一方の名前を変更してください：",
+  "publishAppBlockCollision": "これらのファイルは同じパスになります。各組のどちらか一方の名前を変更してください：",
   "publishAppBlockUnservable": "アプリはこれらの名前を配信できません。名前を変更してください：",
   "publishAppBlockNotIndexed": "{count, plural, =1{1 件のファイルがまだインデックスされていません。} other{{count} 件のファイルがまだインデックスされていません。}}しばらくしてからもう一度お試しください。",
   "publishAppBlockCipher": "これらのファイルはアプリが開けない暗号化を使っています：",
   "publishAppBlockNoKey": "この端末にはこれらのファイルの鍵がありません。ドライブのロックを解除してもう一度お試しください：",
   "publishAppBlockCtrType": "これらの大きなファイルはアプリが配信できない種類です。フォルダから移動してください：",
-  "publishAppBlockGzipCtr": "これらの圧縮ファイルはアプリで開くには大きすぎます：",
-  "publishAppBlockGzipLarge": "これらの圧縮ファイルは 8 MiB を超えています：",
   "publishAppAndMore": "ほか {count} 件",
   "publishKindPage": "ページ",
   "publishKindPageHint": "フォルダのファイルを閲覧できます。",
   "publishKindApp": "アプリ",
-  "publishKindAppHint": "フォルダをウェブサイトとして開きます。"
+  "publishKindAppHint": "フォルダをウェブサイトとして開きます。",
+  "publishAppBlockGzip": "これらの圧縮ファイルはアプリで開けません。圧縮せずにもう一度アップロードしてください：",
+  "publishAppEarlierLink": "以前のリンクを持つ人は、パスワードなしで今も開けます。"
 }

@@ -202,6 +202,34 @@ void main() {
       expect(find.text('Open page'), findsOneWidget);
     });
 
+    testWidgets('a locked drive still has a password app\'s link to copy',
+        (tester) async {
+      when(() => driveDao.getDriveKey(any(), any()))
+          .thenAnswer((_) async => null);
+      final content = (await tester
+          .runAsync(() => read(password: 'a long password right here')))!;
+      when(() => repository.readAppContent('LATEST'))
+          .thenAnswer((_) async => content);
+      await pump(tester, of: app);
+
+      expect(find.text('Unlock the drive to copy its link.'), findsNothing);
+      expect(find.textContaining('Safe to post.'), findsOneWidget);
+      expect(find.textContaining('/LATEST/'), findsOneWidget);
+    });
+
+    testWidgets('a locked drive has no link to copy for a link app',
+        (tester) async {
+      when(() => driveDao.getDriveKey(any(), any()))
+          .thenAnswer((_) async => null);
+      final content = await read();
+      when(() => repository.readAppContent('LATEST'))
+          .thenAnswer((_) async => content);
+      await pump(tester, of: app);
+
+      expect(find.text('Unlock the drive to copy its link.'), findsOneWidget);
+      expect(find.textContaining('/LATEST/'), findsNothing);
+    });
+
     testWidgets('an app whose settings did not load offers a retry, no link',
         (tester) async {
       when(() => repository.readAppContent(any()))

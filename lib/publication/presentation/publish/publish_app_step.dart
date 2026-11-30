@@ -168,8 +168,8 @@ class PublishAppBlocked extends StatelessWidget {
       AppBlockerKind.unsupportedCipher => (strings.publishAppBlockCipher, true),
       AppBlockerKind.noKey => (strings.publishAppBlockNoKey, true),
       AppBlockerKind.ctrType => (strings.publishAppBlockCtrType, true),
-      AppBlockerKind.gzipOnCtr => (strings.publishAppBlockGzipCtr, true),
-      AppBlockerKind.gzipTooLarge => (strings.publishAppBlockGzipLarge, true),
+      AppBlockerKind.gzipOnCtr => (strings.publishAppBlockGzip, true),
+      AppBlockerKind.gzipTooLarge => (strings.publishAppBlockGzip, true),
     };
   }
 
@@ -179,11 +179,27 @@ class PublishAppBlocked extends StatelessWidget {
       for (final b in blockers)
         if (b.kind == AppBlockerKind.noIndex) ...b.paths,
     };
+    // Compressed files that can't be opened say one thing, whichever way
+    // they can't: upload them again without compression.
+    final gzip = [
+      for (final b in blockers)
+        if (b.kind == AppBlockerKind.gzipOnCtr ||
+            b.kind == AppBlockerKind.gzipTooLarge)
+          ...b.paths,
+    ];
     return [
       for (final b in blockers)
-        if (!(b.kind == AppBlockerKind.fallbackMissing &&
+        if (b.kind == AppBlockerKind.gzipTooLarge)
+          ...const <AppBlocker>[]
+        else if (b.kind == AppBlockerKind.gzipOnCtr)
+          AppBlocker(AppBlockerKind.gzipOnCtr, paths: [...gzip]..sort())
+        else if (!(b.kind == AppBlockerKind.fallbackMissing &&
             b.paths.every(noIndex.contains)))
           b,
+      // Only too-large ones: no ctr blocker carried them.
+      if (blockers.every((b) => b.kind != AppBlockerKind.gzipOnCtr) &&
+          gzip.isNotEmpty)
+        AppBlocker(AppBlockerKind.gzipTooLarge, paths: [...gzip]..sort()),
     ];
   }
 
@@ -330,6 +346,11 @@ class PublishAppReview extends StatelessWidget {
             ],
           ),
         ),
+        if (state.appAddsPassword) ...[
+          const SizedBox(height: ArDriveSpacing.md),
+          Text(strings.publishAppEarlierLink,
+              style: typography.paragraphNormal(color: colors.textMid)),
+        ],
         if (review != null && review.compressed > 0) ...[
           const SizedBox(height: ArDriveSpacing.md),
           Text(strings.publishAppCompressed(review.compressed),
@@ -362,15 +383,29 @@ class PublishAppReview extends StatelessWidget {
 }
 
 /// Publish to web on a private folder: a page that shows its files, or an
-/// app that serves it as a website. True for an app, null when cancelled.
-Future<bool?> showPublishKindChoice(BuildContext context) =>
+/// app that serves it as a website. A folder can hold both, and each that
+/// exists says so: choosing it opens it to update. True for an app, null when
+/// cancelled.
+Future<bool?> showPublishKindChoice(
+  BuildContext context, {
+  bool pageExists = false,
+  bool appExists = false,
+}) =>
     showArDriveDialogWithBuilder<bool>(
       context,
-      builder: (_) => const PublishKindChoice(),
+      builder: (_) =>
+          PublishKindChoice(pageExists: pageExists, appExists: appExists),
     );
 
 class PublishKindChoice extends StatefulWidget {
-  const PublishKindChoice({super.key});
+  const PublishKindChoice({
+    super.key,
+    this.pageExists = false,
+    this.appExists = false,
+  });
+
+  final bool pageExists;
+  final bool appExists;
 
   @override
   State<PublishKindChoice> createState() => _PublishKindChoiceState();
@@ -384,6 +419,7 @@ class _PublishKindChoiceState extends State<PublishKindChoice> {
     final strings = appLocalizationsOf(context);
     final typography = ArDriveTypographyNew.of(context);
     final colors = ArDriveTheme.of(context).themeData.colorTokens;
+    final exists = _app ? widget.appExists : widget.pageExists;
     return ArDriveStandardModalNew(
       title: strings.publishToWeb,
       width: kMediumDialogWidth,
@@ -402,7 +438,12 @@ class _PublishKindChoiceState extends State<PublishKindChoice> {
           ),
           const SizedBox(height: ArDriveSpacing.xs),
           Text(
-            _app ? strings.publishKindAppHint : strings.publishKindPageHint,
+            // What is published already is said, so Next reads as opening it.
+            exists
+                ? strings.publishedToWeb
+                : _app
+                    ? strings.publishKindAppHint
+                    : strings.publishKindPageHint,
             style: typography.paragraphNormal(color: colors.textMid),
           ),
         ],

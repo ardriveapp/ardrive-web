@@ -32,6 +32,7 @@ import 'package:ardrive/publication/domain/private_page.dart';
 import 'package:ardrive/publication/domain/publication_images.dart';
 import 'package:ardrive/publication/domain/sealed/seal_codec.dart'
     show SealError, b64u;
+import 'package:ardrive/publication/domain/sealed/sealing.dart' show Sealing;
 import 'package:ardrive/publication/domain/publication_publisher.dart';
 import 'package:ardrive/publication/domain/publication_scope.dart';
 import 'package:ardrive/publication/domain/publication_social_card.dart';
@@ -714,11 +715,31 @@ class PublishCubit extends Cubit<PublishState> {
     final social = await existing(['social.jpg'], 'social.jpg');
     final iconPreview = icon?.preview;
     final tint = iconPreview == null ? null : await averageColor(iconPreview);
+    // The index and the fallback are in the sealed list, which its owner can
+    // open: an update starts from them, not from the defaults.
+    var index = s.appIndex;
+    var singlePage = s.appSinglePage;
+    final sealedId = app.paths['sealed'];
+    if (sealedId != null && _driveKey != null) {
+      try {
+        final opened = await Sealing().openApp(
+          config: settings,
+          sealedBytes: await _deps.repository.readData(sealedId),
+          driveKey: _driveKey,
+        );
+        index = opened.block.index;
+        singlePage = opened.block.fallback != null;
+      } catch (e) {
+        logger.w('[publication] the earlier app list could not be read: $e');
+      }
+    }
     final license = settings['license'];
     final definition = license is Map ? license['definitionTxId'] : null;
     final params = license is Map ? license['params'] : null;
     final ownerName = settings['ownerName'];
     return s.copyWith(
+      appIndex: index,
+      appSinglePage: singlePage,
       title: app.title,
       description: app.description,
       ownerName: ownerName is String ? ownerName : s.ownerName,
@@ -930,6 +951,30 @@ class PublishCubit extends Cubit<PublishState> {
     );
   }
 
+  /// The `Cipher` and `Cipher-IV` of every data transaction the gateway has
+  /// answered for, for the life of the dialog: pricing again asks only for the
+  /// ones it has not, or that were not indexed yet.
+  final _ciphers = <String, DataCipherTags>{};
+
+  Future<Map<String, DataCipherTags>> _knownCiphers(List<String> ids) async {
+    final missing = [
+      for (final id in ids.toSet())
+        if (!_ciphers.containsKey(id)) id,
+    ];
+    if (missing.isNotEmpty) {
+      _ciphers.addAll(await _deps.repository.readDataCiphers(missing));
+    }
+    return {
+      for (final id in ids)
+        if (_ciphers[id] case final tags?) id: tags,
+    };
+  }
+
+  /// A new app's key and owner slot, from its first plan: pricing again for
+  /// the same dialog keeps the key instead of making another.
+  Uint8List? _newAppKey;
+  List<Map<String, Object?>>? _newAppOwnerSlots;
+
   /// What stops a private app before its files are read: the drive not read
   /// completely, a hidden folder, or nothing in it. Files not confirmed yet
   /// are not a block: the plan leaves them out and says so.
@@ -973,7 +1018,7 @@ class PublishCubit extends Cubit<PublishState> {
       result = await PrivateAppPlan.prepare(
         tree: tree,
         statuses: statuses,
-        lookup: _deps.repository.readDataCiphers,
+        lookup: _knownCiphers,
         keys: ring,
         publicationId: publicationId,
         driveKey: _driveKey!,
@@ -981,8 +1026,8 @@ class PublishCubit extends Cubit<PublishState> {
         fallback: state.appSinglePage ? index : null,
         // An update keeps its key and slots, both or neither: a new app gets
         // a key of its own.
-        publicationKey: _previousSlots == null ? null : _publicationKey,
-        previousSlots: _previousSlots,
+        publicationKey: _previousSlots == null ? _newAppKey : _publicationKey,
+        previousSlots: _previousSlots ?? _newAppOwnerSlots,
         password: password.isEmpty ? null : password,
       );
     } on PublicationReadException catch (e) {
@@ -997,6 +1042,14 @@ class PublishCubit extends Cubit<PublishState> {
         appReview: () => PrivateAppReview(report: result.report, index: index),
       ));
       return null;
+    }
+    if (previous == null) {
+      // The owner slot only: a password typed since is made again each time.
+      _newAppKey = plan.publicationKey;
+      _newAppOwnerSlots = [
+        for (final slot in plan.slots)
+          if (slot['type'] == 'owner') slot,
+      ];
     }
     emit(state.copyWith(appReview: () => PrivateAppReview.of(plan)));
     return PublicationJob(
@@ -1608,7 +1661,9 @@ class PublishCubit extends Cubit<PublishState> {
               ? withFileKey(page, run.privatePage!.linkKey)
               : await _withFileKey(page);
       if (isClosed) {
-        onSettledAfterClose?.call(link);
+        // The owner's link opens an app with a password; the one to share
+        // would show its unlock screen.
+        onSettledAfterClose?.call(ownerLink ?? link);
         return;
       }
       emit(state.copyWith(

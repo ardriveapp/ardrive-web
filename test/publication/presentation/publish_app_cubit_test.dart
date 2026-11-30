@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog_cubit.dart';
@@ -13,9 +15,12 @@ import 'package:ardrive/drive_state/domain/drive_state_sync_skip_status.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/publication/data/publication_repository.dart';
 import 'package:ardrive/publication/domain/private_app.dart';
+import 'package:ardrive/publication/domain/private_page.dart' show pageSlots;
 import 'package:ardrive/publication/domain/publication_config.dart';
 import 'package:ardrive/publication/domain/publication_publisher.dart';
-import 'package:ardrive/publication/domain/sealed/seal_codec.dart' show b64u;
+import 'package:ardrive/publication/domain/sealed/seal_codec.dart'
+    show SealedAppEntry, b64u, padSealedBlock;
+import 'package:ardrive/publication/domain/sealed/sealing.dart' show Sealing;
 import 'package:ardrive/publication/presentation/publish/publish_cubit.dart';
 import 'package:ardrive/turbo/models/free_upload_status.dart';
 import 'package:ardrive_utils/ardrive_utils.dart' show DrivePrivacyTag;
@@ -604,6 +609,244 @@ void main() {
       await c.review();
       expect(priced.last.privateApp!.hasPassword, isTrue);
       await c.close();
+    });
+  });
+
+  group('an update starts from what the app was', () {
+    Future<(Map<String, dynamic>, Uint8List)> earlier(
+        {required String index, String? fallback}) async {
+      final ring = await FileKeys(driveDao: db.driveDao)
+          .forDrive(_driveId, cipherKey: fakeUserJson.cipherKey);
+      final key = Uint8List.fromList(List.filled(32, 9));
+      final slots = await pageSlots(
+        publicationKey: key,
+        publicationId: _publicationId,
+        driveKey: List.filled(32, 7),
+      );
+      expect(ring, isNotNull);
+      final settings = <String, dynamic>{
+        'version': 3,
+        'privacy': 'private',
+        'publicationId': _publicationId,
+        'driveId': _driveId,
+        'scope': {'type': 'app', 'folderId': _appFolder},
+        'owner': 'O' * 43,
+        'title': 'Old title',
+        'description': '',
+        'sealed': {
+          'path': 'sealed',
+          'txId': 'S' * 43,
+          'cipher': 'AES256-GCM',
+          'iv': b64u(List.filled(12, 1)),
+        },
+        'slots': slots,
+      };
+      final entry = SealedAppEntry(
+        dataTxId: 'D' * 43,
+        size: 1,
+        type: 'text/html',
+        cipher: 'AES256-GCM',
+        iv: Uint8List.fromList(List.filled(12, 3)),
+        key: Uint8List.fromList(List.filled(32, 5)),
+      ).toJson();
+      final block = padSealedBlock({
+        'v': 1,
+        'scope': {'type': 'app', 'folderId': _appFolder},
+        'index': index,
+        if (fallback != null) 'fallback': fallback,
+        'paths': {index: entry, if (fallback != null) fallback: entry},
+      });
+      final sealed = await Sealing().sealBlock(
+          key, Uint8List.fromList(List.filled(12, 1)), block, settings);
+      return (settings, sealed);
+    }
+
+    Publication previousOf() => Publication([
+          PublishedVersion(
+            txId: 'OLD',
+            publicationId: _publicationId,
+            driveId: _driveId,
+            scope: const PublicationFolderScope(_appFolder),
+            publishedAt: DateTime.utc(2026, 11, 1),
+            isApp: true,
+          )
+        ]);
+
+    Future<PublishCubit> opened(Map<String, dynamic> settings,
+        {Uint8List? sealed}) async {
+      when(() => repository.readAppContent('OLD')).thenAnswer((_) async =>
+          PublishedApp(
+              settings: settings,
+              folderId: _appFolder,
+              title: 'Old title',
+              description: '',
+              paths: {'sealed': 'S' * 43}));
+      if (sealed == null) {
+        when(() => repository.readData('S' * 43))
+            .thenAnswer((_) async => throw Exception('gateway'));
+      } else {
+        when(() => repository.readData('S' * 43))
+            .thenAnswer((_) async => sealed);
+      }
+      final c = cubit(previous: previousOf());
+      await c.load();
+      return c;
+    }
+
+    test('its index and a single-page fallback come back', () async {
+      final (settings, sealed) =
+          await earlier(index: 'index.html', fallback: 'index.html');
+      final c = await opened(settings, sealed: sealed);
+      expect(c.state.stage, PublishStage.look, reason: c.state.blockedReason);
+      expect(c.state.appIndex, 'index.html');
+      expect(c.state.appSinglePage, isTrue);
+      await c.close();
+    });
+
+    test('another index and no fallback come back too', () async {
+      final (settings, sealed) = await earlier(index: 'docs/home.html');
+      final c = await opened(settings, sealed: sealed);
+      expect(c.state.appIndex, 'docs/home.html');
+      expect(c.state.appSinglePage, isFalse);
+      await c.close();
+    });
+
+    test('a list that cannot be read leaves the defaults, and still opens',
+        () async {
+      final (settings, _) = await earlier(index: 'other.html');
+      final c = await opened(settings);
+      expect(c.state.stage, PublishStage.look);
+      expect(c.state.appIndex, 'index.html');
+      expect(c.state.appSinglePage, isTrue);
+      await c.close();
+    });
+  });
+
+  group('the gateway is asked once for each file', () {
+    String ids(Invocation i) =>
+        ((i.positionalArguments.first as Iterable<String>).toList()..sort())
+            .join(',');
+
+    test('Back then Next asks nothing more, and the key stays', () async {
+      final asked = <String>[];
+      when(() => repository.readDataCiphers(any())).thenAnswer((i) async {
+        asked.add(ids(i));
+        return {
+          for (final id in i.positionalArguments.first as Iterable<String>)
+            if (cipherTags[id] != null) id: cipherTags[id]!,
+        };
+      });
+      final priced = capture();
+      final c = cubit();
+      await c.load();
+      await c.review();
+      expect(c.state.stage, PublishStage.review, reason: c.state.failure);
+      expect(asked, hasLength(1));
+
+      c.back();
+      await c.review();
+      expect(c.state.stage, PublishStage.review, reason: c.state.failure);
+      expect(asked, hasLength(1), reason: 'every file was known');
+      expect(priced.last.privateApp!.publicationKey,
+          priced.first.privateApp!.publicationKey,
+          reason: 'one key for the whole dialog');
+      expect(priced.last.privateApp!.slots.first,
+          priced.first.privateApp!.slots.first);
+
+      // A password typed since is added to the same key.
+      c.back();
+      c.setAppOpens(AppOpensWith.password);
+      c.setPassword('correct horse battery staple wobble');
+      await c.review();
+      expect(asked, hasLength(1));
+      expect(priced.last.privateApp!.publicationKey,
+          priced.first.privateApp!.publicationKey);
+      expect(priced.last.privateApp!.hasPassword, isTrue);
+      expect(priced.last.privateApp!.slots.first,
+          priced.first.privateApp!.slots.first);
+      await c.close();
+    });
+
+    test('Try again asks only for what is missing', () async {
+      const late = 'ffffffff-0000-4000-8000-000000000002Data';
+      final held = cipherTags.remove(late)!;
+      final asked = <String>[];
+      when(() => repository.readDataCiphers(any())).thenAnswer((i) async {
+        asked.add(ids(i));
+        return {
+          for (final id in i.positionalArguments.first as Iterable<String>)
+            if (cipherTags[id] != null) id: cipherTags[id]!,
+        };
+      });
+      final c = cubit();
+      await c.load();
+      await c.review();
+      expect(c.state.blocked, PublishBlock.appFiles);
+      expect(asked, hasLength(1));
+      expect(asked.single, contains('000000000001Data'));
+
+      cipherTags[late] = held;
+      await c.review();
+      expect(c.state.stage, PublishStage.review, reason: c.state.failure);
+      expect(asked, hasLength(2));
+      expect(asked.last, late, reason: 'only the one that was not indexed');
+      await c.close();
+    });
+  });
+
+  group('a dialog closed while publishing', () {
+    test('tells the owner the link that opens a password app', () async {
+      final gate = Completer<PublishedVersion>();
+      when(() => publisher.publish(any(), any(), onStep: any(named: 'onStep')))
+          .thenAnswer((_) => gate.future);
+      final told = <String?>[];
+      final priced = capture();
+      final c = PublishCubit(
+        drive: drive,
+        folder: appFolder,
+        asApp: true,
+        onSettledAfterClose: told.add,
+        holdGuard: (_) {},
+        releaseGuard: (_) {},
+        dependencies: PublishDependencies(
+          driveDao: db.driveDao,
+          fileKeys: FileKeys(driveDao: db.driveDao),
+          profileCubit: profile,
+          syncSkipSource: _Skip(),
+          repository: repository,
+          publisher: publisher,
+          creationService: _Creation(),
+          discovery: _Discovery(),
+          costEstimator: estimator,
+          viewer: 'ardrive',
+          labels: const PublicationLabels(
+              filesPage: 'a', openPage: 'b', moreFiles: 'c'),
+          cardMark: () async => throw UnimplementedError(),
+          fileCountLabel: (n) => '$n',
+        ),
+      );
+      await c.load();
+      c.setAppOpens(AppOpensWith.password);
+      c.setPassword('correct horse battery staple wobble');
+      await c.review();
+      final publishing = c.publish();
+      await pumpEventQueue();
+      await c.close();
+      gate.complete(PublishedVersion(
+        txId: 'MANIFEST',
+        publicationId: 'p',
+        driveId: _driveId,
+        scope: const PublicationFolderScope(_appFolder),
+        publishedAt: DateTime.utc(2026),
+        isApp: true,
+      ));
+      await publishing;
+      expect(
+          told,
+          [
+            'https://turbo-gateway.com/MANIFEST/#/?k=${priced.last.privateApp!.linkKey}'
+          ],
+          reason: 'the owner link, with the key: Open needs no password');
     });
   });
 

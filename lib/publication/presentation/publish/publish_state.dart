@@ -291,6 +291,15 @@ class PublishState extends Equatable {
       (!passwordIsWeak || weakPasswordAccepted) &&
       (!isApp || (appIndex.trim().isNotEmpty && appPasswordIsSet));
 
+  /// An update that gives an app published with a link a password: the link
+  /// it was published with still opens it, without the password.
+  bool get appAddsPassword =>
+      isApp &&
+      isUpdate &&
+      !hasPassword &&
+      appOpens == AppOpensWith.password &&
+      password.isNotEmpty;
+
   /// An app that opens with a password has one, or had one already.
   bool get appPasswordIsSet =>
       appOpens != AppOpensWith.password || hasPassword || password.isNotEmpty;

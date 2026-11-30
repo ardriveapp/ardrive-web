@@ -8625,17 +8625,17 @@
   "publishAppBlockNoIndex": "इस फ़ोल्डर में {path} नहीं है। उसे जोड़ें, या कोई और इंडेक्स फ़ाइल चुनें।",
   "publishAppBlockIndexPending": "{path} की Arweave पर अभी पुष्टि नहीं हुई है। थोड़ी देर में फिर कोशिश करें।",
   "publishAppBlockTooMany": "एक ऐप में अधिकतम {max} फ़ाइलें हो सकती हैं। इस फ़ोल्डर में {count} हैं।",
-  "publishAppBlockCollision": "ये फ़ाइलें एक ही पाथ साझा करेंगी। हर जोड़ी में से एक का नाम बदलें:",
+  "publishAppBlockCollision": "ये फ़ाइलें एक ही पाथ साझा करेंगी। हर जोड़ी की एक फ़ाइल का नाम बदलें:",
   "publishAppBlockUnservable": "ऐप इन नामों को परोस नहीं सकता। इनका नाम बदलें:",
   "publishAppBlockNotIndexed": "{count, plural, =1{1 फ़ाइल अभी इंडेक्स नहीं हुई।} other{{count} फ़ाइलें अभी इंडेक्स नहीं हुईं।}} थोड़ी देर में फिर कोशिश करें।",
   "publishAppBlockCipher": "ये फ़ाइलें ऐसी एन्क्रिप्शन का उपयोग करती हैं जिसे ऐप नहीं खोल सकता:",
   "publishAppBlockNoKey": "इस डिवाइस के पास इन फ़ाइलों की कुंजी नहीं है। ड्राइव अनलॉक करें और फिर कोशिश करें:",
   "publishAppBlockCtrType": "ये बड़ी फ़ाइलें ऐसे प्रकार की हैं जिन्हें ऐप नहीं परोस सकता। इन्हें फ़ोल्डर से हटाएँ:",
-  "publishAppBlockGzipCtr": "ये संकुचित फ़ाइलें ऐप में खुलने के लिए बहुत बड़ी हैं:",
-  "publishAppBlockGzipLarge": "ये संकुचित फ़ाइलें 8 MiB से बड़ी हैं:",
   "publishAppAndMore": "और {count} अन्य",
   "publishKindPage": "पेज",
   "publishKindPageHint": "लोग फ़ोल्डर की फ़ाइलें ब्राउज़ करते हैं।",
   "publishKindApp": "ऐप",
-  "publishKindAppHint": "लोग फ़ोल्डर को वेबसाइट की तरह खोलते हैं।"
+  "publishKindAppHint": "लोग फ़ोल्डर को वेबसाइट की तरह खोलते हैं।",
+  "publishAppBlockGzip": "ये संकुचित फ़ाइलें ऐप में नहीं खोली जा सकतीं। इन्हें संपीड़न के बिना फिर अपलोड करें:",
+  "publishAppEarlierLink": "पुराने लिंक वाले लोग अब भी पासवर्ड के बिना इसे खोल सकते हैं।"
 }

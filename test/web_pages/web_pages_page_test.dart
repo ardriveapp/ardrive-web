@@ -8,7 +8,14 @@ import 'package:ardrive/components/list_page/list_table.dart';
 import 'package:ardrive/drives_list/domain/drive_scope.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/components/hover_widget.dart';
+import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/publication/data/publication_repository.dart';
+import 'package:ardrive/publication/domain/publication_config.dart'
+    show PublicationFolderScope;
+import 'package:ardrive/publication/domain/private_page.dart' show pageSlots;
+import 'package:ardrive/publication/domain/sealed/seal_codec.dart' show b64u;
+import 'package:ardrive/publication/presentation/publish_to_web.dart'
+    show standInForOpenPublishToWeb;
 import 'package:ardrive/pages/app_router_delegate.dart';
 import 'package:ardrive/services/config/config.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
@@ -19,6 +26,7 @@ import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_gen/gen_l10n/app_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -38,6 +46,9 @@ class _MockActivityTracker extends Mock implements ActivityTracker {}
 
 class _MockWebPagesCubit extends MockCubit<WebPagesState>
     implements WebPagesCubit {}
+
+class _MockPublicationRepository extends Mock
+    implements PublicationRepository {}
 
 class _MockNamesCubit extends MockCubit<ArNSNamesState>
     implements ArNSNamesCubit {}
@@ -93,6 +104,8 @@ void main() {
   late MockSyncBloc sync;
   late MockDriveDao driveDao;
   late _MockNamesCubit names;
+  late MockProfileCubit profile;
+  late _MockPublicationRepository repository;
   var arns = false;
 
   setUp(() {
@@ -107,6 +120,9 @@ void main() {
     when(() => noDrive.getSingleOrNull()).thenAnswer((_) async => null);
     when(() => driveDao.driveById(driveId: any(named: 'driveId')))
         .thenReturn(noDrive);
+    profile = MockProfileCubit();
+    when(() => profile.state).thenReturn(ProfileCheckingAvailability());
+    repository = _MockPublicationRepository();
     names = _MockNamesCubit();
     whenListen(names, const Stream<ArNSNamesState>.empty(),
         initialState: const ArNSNamesState());
@@ -148,6 +164,8 @@ void main() {
               BlocProvider<DrivesCubit>.value(value: drives),
               BlocProvider<SyncCubit>.value(value: sync),
               BlocProvider<ArNSNamesCubit>.value(value: names),
+              BlocProvider<ProfileCubit>.value(value: profile),
+              Provider<PublicationRepository>.value(value: repository),
               RepositoryProvider<DriveDao>.value(value: driveDao),
               // Dialogs pause it while they are up.
               ListenableProvider<ActivityTracker>.value(
@@ -556,6 +574,149 @@ void main() {
     await tester.pump();
 
     verify(() => drives.selectDrive('d')).called(1);
+  });
+
+  group('a folder with a page and an app', () {
+    const folderId = 'a0a0a0a0-0000-4000-8000-0000000000f1';
+    const driveId = 'd1d1d1d1-0000-4000-8000-000000000001';
+    Publication publicationOf(String id, {required bool app}) => Publication([
+          PublishedVersion(
+            txId: '$id-tx',
+            publicationId: id,
+            driveId: driveId,
+            scope: const PublicationFolderScope(folderId),
+            publishedAt: DateTime.utc(2026, 11, 2),
+            isApp: app,
+          ),
+        ]);
+    WebPage row(String title, Publication publication, {bool app = false}) =>
+        WebPage(
+          kind: app ? WebPageKind.app : WebPageKind.publication,
+          publication: publication,
+          id: publication.id,
+          title: title,
+          driveId: driveId,
+          driveName: 'Vault',
+          folderName: 'site',
+          openFolderId: folderId,
+          dataTxId: '${publication.id}-tx',
+          updatedAt: DateTime(2026, app ? 11 : 10),
+          isPrivate: true,
+        );
+
+    for (final (title, id) in [
+      ('Team app', 'the-app'),
+      ('Wiki page', 'the-page')
+    ]) {
+      testWidgets('the row $title updates its own publication', (tester) async {
+        final drive = Drive(
+          id: driveId,
+          rootFolderId: 'root',
+          ownerAddress: 'owner',
+          name: 'Vault',
+          privacy: 'private',
+          isHidden: false,
+          dateCreated: DateTime.utc(2026),
+          lastUpdated: DateTime.utc(2026),
+        );
+        final found = _MockDriveSelectable();
+        when(() => found.getSingleOrNull()).thenAnswer((_) async => drive);
+        when(() => driveDao.driveById(driveId: any(named: 'driveId')))
+            .thenReturn(found);
+        const folderId_ = folderId;
+        final handed = <String?>[];
+        standInForOpenPublishToWeb =
+            (context, {required drive, folderId, fileId, publication}) async {
+          handed.add(publication?.id);
+          expect(folderId, folderId_);
+        };
+        addTearDown(() => standInForOpenPublishToWeb = null);
+        final pagePub = publicationOf('the-page', app: false);
+        final appPub = publicationOf('the-app', app: true);
+        pagesAre([
+          row('Wiki page', pagePub),
+          row('Team app', appPub, app: true),
+        ]);
+        await pump(tester);
+
+        await choose(tester, title);
+        await tester.tap(toolbarAction('Update page'));
+        await tester.pump();
+
+        expect(handed, [id]);
+      });
+    }
+
+    Future<PublishedApp> read({String? password}) async {
+      final slots = await pageSlots(
+        publicationKey: Uint8List.fromList(List.filled(32, 9)),
+        publicationId: 'b0b0b0b0-0000-4000-8000-0000000000b1',
+        driveKey: Uint8List(32),
+        password: password,
+      );
+      return PublishedApp(
+        settings: {
+          'version': 3,
+          'privacy': 'private',
+          'publicationId': 'b0b0b0b0-0000-4000-8000-0000000000b1',
+          'driveId': driveId,
+          'scope': {'type': 'app', 'folderId': folderId},
+          'owner': 'O' * 43,
+          'title': 'Team app',
+          'sealed': {
+            'path': 'sealed',
+            'txId': 'S' * 43,
+            'cipher': 'AES256-GCM',
+            'iv': b64u(List.filled(12, 1)),
+          },
+          'slots': slots,
+        },
+        folderId: folderId,
+        title: 'Team app',
+        description: '',
+      );
+    }
+
+    Future<List<String>> copyOnLockedDrive(
+        WidgetTester tester, PublishedApp app) async {
+      final copied = <String>[];
+      tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null));
+      when(() => repository.readAppContent(any())).thenAnswer((_) async => app);
+      pagesAre(
+          [row('Team app', publicationOf('the-app', app: true), app: true)]);
+      await pump(tester);
+      await choose(tester, 'Team app');
+      await tester.tap(find.byTooltip('Copy link').first);
+      await tester.pump();
+      await tester.pump();
+      return copied;
+    }
+
+    testWidgets('a password app copies its keyless link on a locked drive',
+        (tester) async {
+      final app = (await tester
+          .runAsync(() => read(password: 'a long password right here')))!;
+      final copied = await copyOnLockedDrive(tester, app);
+      expect(copied, hasLength(1));
+      expect(copied.single, endsWith('/the-app-tx/'));
+      expect(copied.single, isNot(contains('#')));
+      expect(find.text('Unlock the drive to copy its link.'), findsNothing);
+    });
+
+    testWidgets('a link app has nothing to copy on a locked drive',
+        (tester) async {
+      final copied = await copyOnLockedDrive(tester, await read());
+      expect(copied, isEmpty);
+      expect(find.text('Unlock the drive to copy its link.'), findsOneWidget);
+    });
   });
 
   testWidgets('Update page reads the drive to publish it again',

@@ -132,7 +132,12 @@ class _PublishedViewState extends State<PublishedView> {
 
   /// Whether its links can be opened: a private one only with its key,
   /// since without it the owner would land on its unlock screen.
-  bool get _canOpen => !(_isPrivateFile || _isPrivatePage) || _fileKey != null;
+  bool get _canOpen =>
+      !(_isPrivateFile || _isPrivatePage) ||
+      _fileKey != null ||
+      // A password app opens on its unlock screen, which is where its
+      // password goes.
+      _hasPassword;
 
   void _retryPage() {
     setState(() {
@@ -159,6 +164,7 @@ class _PublishedViewState extends State<PublishedView> {
     final driveDao = context.read<DriveDao>();
     final profile = context.read<ProfileCubit>().state;
     String? key;
+    var hasPassword = false;
     var locked = true;
     try {
       final driveKey = profile is ProfileLoggedIn
@@ -167,6 +173,11 @@ class _PublishedViewState extends State<PublishedView> {
       final settings = _isApp
           ? (await _app)?.settings
           : (await _content)?.config.sealed?.settings;
+      // Whether an app has a password is public, so it is known locked too.
+      hasPassword = _isApp &&
+          settings != null &&
+          slotsOf(settings, allowApp: true)
+              .any((slot) => slot['type'] == 'password');
       if (driveKey != null) {
         locked = false;
         final publicationKey = settings == null
@@ -175,10 +186,6 @@ class _PublishedViewState extends State<PublishedView> {
                 settings, await driveKey.key.extractBytes(),
                 allowApp: _isApp);
         key = publicationKey == null ? null : b64u(publicationKey);
-        _hasPassword = _isApp &&
-            settings != null &&
-            slotsOf(settings, allowApp: true)
-                .any((slot) => slot['type'] == 'password');
       }
     } catch (e) {
       logger.w('[publication] the page key could not be read back: $e');
@@ -186,6 +193,7 @@ class _PublishedViewState extends State<PublishedView> {
     if (!mounted) return;
     setState(() {
       _fileKey = key;
+      _hasPassword = hasPassword;
       _locked = locked;
       _keyChecked = true;
     });
@@ -308,7 +316,7 @@ class _PublishedViewState extends State<PublishedView> {
               height: 48,
               child: Center(child: ArDriveSpinner()),
             )
-          else if (_isPrivatePage && _locked)
+          else if (_isPrivatePage && _locked && !_hasPassword)
             Text(strings.publishUnlockToCopyLink,
                 style: typography.paragraphNormal(color: colors.textHigh))
           else if (_keyMissing)

@@ -482,9 +482,10 @@ class _WebPageActions {
     if (publication != null && publication.latest.isApp) {
       final app = await _appKey(publication);
       if (app == null) return null;
-      return share && app.hasPassword
-          ? link.url
-          : withFileKey(link.url, app.key);
+      // A password app's link to share holds no key, so a locked drive can
+      // still copy it.
+      if (share && app.hasPassword) return link.url;
+      return app.key == null ? null : withFileKey(link.url, app.key);
     }
     final fileId = publication?.scope.fileIdOrNull;
     if (fileId != null) {
@@ -505,26 +506,28 @@ class _WebPageActions {
 
   /// A private app's key, from its owner slot and the drive key, and whether
   /// it has a password. `readContent` reads a page and throws on an app.
-  Future<({String key, bool hasPassword})?> _appKey(
+  /// Whether it has a password is public (its slots), so it is known on a
+  /// locked drive, where there is no key.
+  Future<({String? key, bool hasPassword})?> _appKey(
       Publication publication) async {
     final profile = context.read<ProfileCubit>().state;
     final driveDao = context.read<DriveDao>();
     final repository = context.read<PublicationRepository>();
-    if (profile is! ProfileLoggedIn) return null;
     try {
-      final driveKey =
-          await driveDao.getDriveKey(page.driveId, profile.user.cipherKey);
-      if (driveKey == null) return null;
       final app = await repository.readAppContent(publication.latest.txId);
-      final key = await ownerPublicationKey(
-          app.settings, await driveKey.key.extractBytes(),
-          allowApp: true);
-      if (key == null) return null;
-      return (
-        key: b64u(key),
-        hasPassword: slotsOf(app.settings, allowApp: true)
-            .any((slot) => slot['type'] == 'password'),
-      );
+      final hasPassword = slotsOf(app.settings, allowApp: true)
+          .any((slot) => slot['type'] == 'password');
+      String? key;
+      final driveKey = profile is ProfileLoggedIn
+          ? await driveDao.getDriveKey(page.driveId, profile.user.cipherKey)
+          : null;
+      if (driveKey != null) {
+        final bytes = await ownerPublicationKey(
+            app.settings, await driveKey.key.extractBytes(),
+            allowApp: true);
+        key = bytes == null ? null : b64u(bytes);
+      }
+      return (key: key, hasPassword: hasPassword);
     } catch (e) {
       logger.w('[web pages] a private app key could not be read: $e');
       return null;
@@ -591,6 +594,8 @@ class _WebPageActions {
       drive: drive,
       folderId: page.publication?.scope.folderIdOrNull,
       fileId: page.publication?.scope.fileIdOrNull,
+      // This row's own publication: a folder can hold a page and an app.
+      publication: page.publication,
     );
   }
 
