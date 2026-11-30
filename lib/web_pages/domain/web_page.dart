@@ -16,6 +16,10 @@ enum WebPageKind {
 
   /// A manifest file, which users know as a deployment.
   deployment,
+
+  /// A private app: a private folder served as a website
+  /// (docs/PUBLICATIONS.md, "Private apps"). Always private.
+  app,
 }
 
 /// Something the signed-in user has put on the web: a row of the Web pages
@@ -76,6 +80,7 @@ class WebPage extends Equatable {
 
   bool get isDeployment => kind == WebPageKind.deployment;
   bool get isFilePage => kind == WebPageKind.filePage;
+  bool get isApp => kind == WebPageKind.app;
 
   @override
   List<Object?> get props => [
@@ -144,7 +149,7 @@ List<WebPage> composeWebPages({
     final folder = isDrive ? null : folders[folderId];
     if (!isDrive && folder == null) continue;
     pages.add(WebPage(
-      kind: WebPageKind.publication,
+      kind: latest.isApp ? WebPageKind.app : WebPageKind.publication,
       id: publication.id,
       title: folder?.name ?? drive.name,
       driveId: drive.id,

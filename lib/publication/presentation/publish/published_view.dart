@@ -79,11 +79,31 @@ class PublishedView extends StatefulWidget {
 class _PublishedViewState extends State<PublishedView> {
   late Future<PublishedContent?> _content = _readContent();
 
-  Future<PublishedContent?> _readContent() => context
-      .read<PublicationRepository>()
-      .readContent(widget.publication.latest.txId)
-      .then<PublishedContent?>((c) => c)
-      .catchError((_) => null);
+  /// A private app's own read: `readContent` reads a page and throws on an
+  /// app.
+  late Future<PublishedApp?> _app = _readApp();
+
+  Future<PublishedContent?> _readContent() => _isApp
+      ? Future.value(null)
+      : context
+          .read<PublicationRepository>()
+          .readContent(widget.publication.latest.txId)
+          .then<PublishedContent?>((c) => c)
+          .catchError((_) => null);
+
+  Future<PublishedApp?> _readApp() => !_isApp
+      ? Future.value(null)
+      : context
+          .read<PublicationRepository>()
+          .readAppContent(widget.publication.latest.txId)
+          .then<PublishedApp?>((c) => c)
+          .catchError((_) => null);
+
+  bool get _isApp => widget.publication.latest.isApp;
+
+  /// An app that opens with a password: its link is safe to post, and holds
+  /// no key. The owner's Open adds the key.
+  bool _hasPassword = false;
   bool _showEarlier = false;
 
   /// A private file page's links carry the file's key, for the owner.
@@ -118,6 +138,7 @@ class _PublishedViewState extends State<PublishedView> {
     setState(() {
       _keyChecked = false;
       _content = _readContent();
+      _app = _readApp();
     });
     _checkPage();
   }
@@ -143,14 +164,21 @@ class _PublishedViewState extends State<PublishedView> {
       final driveKey = profile is ProfileLoggedIn
           ? await driveDao.getDriveKey(widget.drive.id, profile.user.cipherKey)
           : null;
-      final settings = (await _content)?.config.sealed?.settings;
+      final settings = _isApp
+          ? (await _app)?.settings
+          : (await _content)?.config.sealed?.settings;
       if (driveKey != null) {
         locked = false;
         final publicationKey = settings == null
             ? null
             : await ownerPublicationKey(
-                settings, await driveKey.key.extractBytes());
+                settings, await driveKey.key.extractBytes(),
+                allowApp: _isApp);
         key = publicationKey == null ? null : b64u(publicationKey);
+        _hasPassword = _isApp &&
+            settings != null &&
+            slotsOf(settings, allowApp: true)
+                .any((slot) => slot['type'] == 'password');
       }
     } catch (e) {
       logger.w('[publication] the page key could not be read back: $e');
@@ -186,9 +214,9 @@ class _PublishedViewState extends State<PublishedView> {
     });
   }
 
-  String _link(String txId) => withFileKey(
+  String _link(String txId, {bool withKey = true}) => withFileKey(
       '${context.read<ConfigService>().config.publicationGatewayUrl}/$txId/',
-      _fileKey);
+      withKey ? _fileKey : null);
 
   @override
   Widget build(BuildContext context) {
@@ -211,39 +239,60 @@ class _PublishedViewState extends State<PublishedView> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          FutureBuilder<PublishedContent?>(
-            future: _content,
-            builder: (context, snapshot) {
-              final config = snapshot.data?.config;
-              final date =
-                  formatDate(config?.publishedAt ?? latest.publishedAt);
-              return Column(
+          if (_isApp)
+            FutureBuilder<PublishedApp?>(
+              future: _app,
+              builder: (context, snapshot) => Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    config == null
-                        ? (_isPrivatePage
-                            ? strings.publicationPrivatePage
-                            : widget.file?.name ??
-                                widget.folder?.name ??
-                                widget.drive.name)
-                        : config.title.isEmpty
-                            ? strings.publicationPrivatePage
-                            : config.title,
+                    (snapshot.data?.title ?? '').isEmpty
+                        ? strings.publicationPrivateApp
+                        : snapshot.data!.title,
                     style: typography.heading5(fontWeight: ArFontWeight.bold),
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    config?.fileCount != null
-                        ? withSeparatorDots(strings.publishedOnWithFiles(
-                            date, config!.fileCount!))
-                        : strings.publishedOn(date),
+                    strings.publishedOn(formatDate(latest.publishedAt)),
                     style: typography.paragraphNormal(color: colors.textMid),
                   ),
                 ],
-              );
-            },
-          ),
+              ),
+            )
+          else
+            FutureBuilder<PublishedContent?>(
+              future: _content,
+              builder: (context, snapshot) {
+                final config = snapshot.data?.config;
+                final date =
+                    formatDate(config?.publishedAt ?? latest.publishedAt);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      config == null
+                          ? (_isPrivatePage
+                              ? strings.publicationPrivatePage
+                              : widget.file?.name ??
+                                  widget.folder?.name ??
+                                  widget.drive.name)
+                          : config.title.isEmpty
+                              ? strings.publicationPrivatePage
+                              : config.title,
+                      style: typography.heading5(fontWeight: ArFontWeight.bold),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      config?.fileCount != null
+                          ? withSeparatorDots(strings.publishedOnWithFiles(
+                              date, config!.fileCount!))
+                          : strings.publishedOn(date),
+                      style: typography.paragraphNormal(color: colors.textMid),
+                    ),
+                  ],
+                );
+              },
+            ),
           const SizedBox(height: 16),
           if (_outOfDate) ...[
             ArDriveNotice(
@@ -280,10 +329,15 @@ class _PublishedViewState extends State<PublishedView> {
             )
           else
             PublishedLink(
-              link: _link(latest.txId),
-              isSecret: _fileKey != null,
+              // A password app's link to share has no key in it.
+              link: _link(latest.txId, withKey: !_hasPassword),
+              isSecret: _fileKey != null && !_hasPassword,
               note: [
-                if (_fileKey != null)
+                if (_isApp)
+                  _hasPassword
+                      ? strings.publishAppPasswordLinkNote
+                      : strings.publishAppKeyInLink
+                else if (_fileKey != null)
                   _isPrivatePage
                       ? strings.publishPageKeyInLink
                       : strings.publishFileKeyInLink,

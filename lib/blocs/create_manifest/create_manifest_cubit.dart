@@ -59,8 +59,8 @@ class CreateManifestCubit extends Cubit<CreateManifestState> {
     logger.i('Initializing CreateManifestCubit for drive: ${_drive.id}');
     if (_drive.isPrivate) {
       logger.i('Preventing manifest creation for private drive: ${_drive.id}');
-      // Extra guardrail to prevent private drives from creating manifests
-      // Private manifests need more consideration and are currently unavailable
+      // A guardrail: a private drive's deployment is a private app, which
+      // `promptToCreateManifest` opens in the publish dialog instead of here.
       emit(CreateManifestPrivacyMismatch());
     }
     // Initialize folder selection immediately in the new workflow

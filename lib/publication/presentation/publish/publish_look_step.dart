@@ -12,6 +12,7 @@ import 'package:ardrive/authentication/password/new_password.dart';
 import 'package:ardrive/authentication/password/new_password_fields.dart';
 import 'package:ardrive/publication/domain/publication_social_card.dart';
 import 'package:ardrive/publication/presentation/publication_chrome.dart';
+import 'package:ardrive/publication/presentation/publish/publish_app_step.dart';
 import 'package:ardrive/publication/presentation/publish/publish_cubit.dart';
 import 'package:ardrive/publication/presentation/publish_to_web.dart'
     show publishButton;
@@ -111,7 +112,10 @@ class _Form extends StatelessWidget {
           onChanged: cubit.setTitle,
         ),
         // A private page's words are the only part of it everyone sees.
-        if (state.isPrivatePage) _Hint(strings.publishPrivateTitleHint),
+        if (state.isPrivatePage)
+          _Hint(state.isApp
+              ? strings.publishAppTitleHint
+              : strings.publishPrivateTitleHint),
         const SizedBox(height: 16),
         ArDriveTextFieldNew(
           label: strings.publishDescriptionLabel,
@@ -122,9 +126,12 @@ class _Form extends StatelessWidget {
           textInputAction: TextInputAction.newline,
           onChanged: cubit.setDescription,
         ),
-        if (state.isPrivatePage) ...[
+        if (state.isApp) ...[
           const SizedBox(height: 24),
-          const _Password(),
+          const PublishAppSettings(),
+        ] else if (state.isPrivatePage) ...[
+          const SizedBox(height: 24),
+          const PublishPasswordField(),
         ],
         const SizedBox(height: 24),
         // The pictures come right after the words, in view without a scroll.
@@ -251,14 +258,17 @@ class _MoreOptionsState extends State<_MoreOptions> {
 /// A private page's optional password: set when publishing or added in an
 /// update, never changed or removed (docs/PUBLICATIONS.md, "Private
 /// publications").
-class _Password extends StatefulWidget {
-  const _Password();
+class PublishPasswordField extends StatefulWidget {
+  const PublishPasswordField({super.key, this.required = false});
+
+  /// A private app that opens with a password: the field is not optional.
+  final bool required;
 
   @override
-  State<_Password> createState() => _PasswordState();
+  State<PublishPasswordField> createState() => _PasswordState();
 }
 
-class _PasswordState extends State<_Password> {
+class _PasswordState extends State<PublishPasswordField> {
   late final TextEditingController _controller;
   String? _suggested;
 
@@ -311,7 +321,9 @@ class _PasswordState extends State<_Password> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         ArDriveTextFieldNew(
-          label: strings.publishPasswordLabel,
+          label: widget.required
+              ? strings.publishAppPasswordLabel
+              : strings.publishPasswordLabel,
           controller: _controller,
           obscureText: _suggested == null,
           showObfuscationToggle: true,
@@ -324,7 +336,7 @@ class _PasswordState extends State<_Password> {
             cubit.setPassword(value);
           },
         ),
-        _Hint(strings.publishPasswordHint),
+        if (!widget.required) _Hint(strings.publishPasswordHint),
         if (password.isNotEmpty) ...[
           const SizedBox(height: 8),
           PasswordStrengthMeter(strength: assessNewPassword(password)),
@@ -850,7 +862,11 @@ class _HeaderPreview extends StatelessWidget {
       children: [
         Text(
           state.title.trim().isEmpty
-              ? (state.isPrivatePage ? strings.publicationPrivatePage : ' ')
+              ? (state.isApp
+                  ? strings.publicationPrivateApp
+                  : state.isPrivatePage
+                      ? strings.publicationPrivatePage
+                      : ' ')
               : state.title.trim(),
           maxLines: 2,
           overflow: TextOverflow.ellipsis,

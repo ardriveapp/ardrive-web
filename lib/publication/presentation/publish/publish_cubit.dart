@@ -6,6 +6,8 @@ import 'dart:ui' as ui;
 import 'package:ardrive/authentication/password/new_password.dart'
     show PasswordStrength, assessNewPassword;
 import 'package:ardrive/core/crypto/crypto.dart' show DriveKey;
+import 'package:ardrive/core/arfs/repository/file_repository.dart';
+import 'package:ardrive/core/arfs/repository/folder_repository.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/arns/domain/arns_nameable_item.dart';
 import 'package:ardrive/arns/domain/arns_names.dart';
@@ -24,6 +26,8 @@ import 'package:ardrive/publication/domain/file_page.dart';
 import 'package:ardrive/publication/domain/publication_config.dart';
 import 'package:ardrive/drive_state_sqlite/drive_state_artifact_export.dart'
     show ArtifactScope;
+import 'package:ardrive/publication/domain/private_app.dart';
+import 'package:ardrive/publication/domain/private_app_review.dart';
 import 'package:ardrive/publication/domain/private_page.dart';
 import 'package:ardrive/publication/domain/publication_images.dart';
 import 'package:ardrive/publication/domain/sealed/seal_codec.dart'
@@ -71,7 +75,12 @@ class PublishDependencies {
     required this.fileCountLabel,
     this.syncDrive,
     this.cipherOf = _noCipher,
+    this.files,
   });
+
+  /// Where a private app reads its files' transaction statuses; the app's own
+  /// database repository when null.
+  final FileRepository? files;
 
   final DriveDao driveDao;
   final FileKeys fileKeys;
@@ -127,6 +136,7 @@ class PublishCubit extends Cubit<PublishState> {
     required PublishDependencies dependencies,
     this.previous,
     this.names,
+    this.asApp = false,
     this.onSettledAfterClose,
     @visibleForTesting void Function(Object holder)? holdGuard,
     @visibleForTesting void Function(Object holder)? releaseGuard,
@@ -155,6 +165,18 @@ class PublishCubit extends Cubit<PublishState> {
   /// A private drive or folder: its page opens with a key of its own, in its
   /// link, or with a password (publication.json version 3).
   bool get isPrivatePage => !isFile && drive.isPrivate;
+
+  /// Publish the private [folder] as an app, a website served from its own
+  /// encrypted files, rather than as a page. An update follows what it
+  /// updates.
+  final bool asApp;
+
+  /// A private app (docs/PUBLICATIONS.md, "Private apps"). A private page
+  /// too: its look, key and password are a page's.
+  bool get isApp =>
+      isPrivatePage &&
+      folder != null &&
+      (asApp || previous?.latest.isApp == true);
 
   /// The file's link: its own data, on the gateway publications are on.
   String get fileLink => '${_deps.publisher.gatewayUrl}/${file!.dataTxId}';
@@ -201,7 +223,7 @@ class PublishCubit extends Cubit<PublishState> {
     emit(const PublishState(stage: PublishStage.loading));
     if (isFile) return _loadFile();
     try {
-      final block = await _checkBlocks();
+      final block = await (isApp ? _checkAppBlocks() : _checkBlocks());
       if (isClosed) return;
       if (block != null) {
         emit(PublishState(
@@ -214,7 +236,8 @@ class PublishCubit extends Cubit<PublishState> {
         return;
       }
       _release ??= await _deps.repository.readRelease(_deps.viewer);
-      final summary = _contents!.summarize();
+      // An app lists files by path, not by the page's catalog.
+      final summary = isApp ? null : _contents!.summarize();
       if (isPrivatePage) {
         final block = await _checkPrivatePage();
         if (isClosed) return;
@@ -238,6 +261,7 @@ class PublishCubit extends Cubit<PublishState> {
         ownerName: await _rememberedOwnerName() ?? '',
         isUpdate: previous != null,
         isPrivatePage: isPrivatePage,
+        isApp: isApp,
       );
       if (previous != null) next = await _prefillFrom(previous!, next);
       if (isPrivatePage && previous != null) {
@@ -252,8 +276,12 @@ class PublishCubit extends Cubit<PublishState> {
           ));
           return;
         }
+        final hasPassword = _previousSlots!.any((s) => s['type'] == 'password');
         next = next.copyWith(
-            hasPassword: _previousSlots!.any((s) => s['type'] == 'password'));
+          hasPassword: hasPassword,
+          // A password can be added once and never taken away.
+          appOpens: isApp && hasPassword ? AppOpensWith.password : null,
+        );
       }
       if (isClosed) return;
       // The look, whose Next is the review. An update opens on it too, filled
@@ -581,6 +609,8 @@ class PublishCubit extends Cubit<PublishState> {
   }
 
   Future<PublishState> _prefillFrom(Publication p, PublishState s) async {
+    // `readContent` throws on an app: it reads a page.
+    if (p.latest.isApp) return _prefillFromApp(p, s);
     final content = await _deps.repository.readContent(p.latest.txId);
     _previousContent = content;
     final config = content.config;
@@ -644,6 +674,72 @@ class PublishCubit extends Cubit<PublishState> {
   ExistingPublicationImage? _previousCard;
   String? _previousCardKey;
 
+  /// The app version an update starts from, as read back.
+  PublishedApp? _previousApp;
+
+  /// The look of an earlier version of an app. Its index and fallback are in
+  /// its sealed list and are chosen again.
+  Future<PublishState> _prefillFromApp(Publication p, PublishState s) async {
+    final app = await _deps.repository.readAppContent(p.latest.txId);
+    _previousApp = app;
+    final settings = app.settings;
+
+    Future<PickedImage?> existing(List<String> paths, String preview) async {
+      final ids = {
+        for (final path in paths)
+          if (app.paths[path] case final id?) path: id,
+      };
+      if (ids.length != paths.length) return null;
+      ui.Image? image;
+      try {
+        image = (await PublicationPicture.decode(
+                await _deps.repository.readData(ids[preview]!)))
+            .image;
+      } catch (e) {
+        logger.w('[publication] an earlier image could not be previewed: $e');
+      }
+      return PickedImage(preview: image, image: ExistingPublicationImage(ids));
+    }
+
+    final images = settings['images'];
+    final hasImage = images is Map ? (String key) => images[key] != null : null;
+    final icon = hasImage != null && hasImage('icon')
+        ? await existing(
+            ['icon-32.png', 'icon-180.png', 'icon-512.png'], 'icon-512.png')
+        : null;
+    final cover = hasImage != null && hasImage('cover')
+        ? await existing(['cover.jpg'], 'cover.jpg')
+        : null;
+    // An app never has a generated card: any card it has is the owner's.
+    final social = await existing(['social.jpg'], 'social.jpg');
+    final iconPreview = icon?.preview;
+    final tint = iconPreview == null ? null : await averageColor(iconPreview);
+    final license = settings['license'];
+    final definition = license is Map ? license['definitionTxId'] : null;
+    final params = license is Map ? license['params'] : null;
+    final ownerName = settings['ownerName'];
+    return s.copyWith(
+      title: app.title,
+      description: app.description,
+      ownerName: ownerName is String ? ownerName : s.ownerName,
+      keywords: app.keywords,
+      licence: () => definition is String
+          ? _licenceFor(
+              definition,
+              params is Map
+                  ? {
+                      for (final e in params.entries)
+                        if (e.value is String) '${e.key}': e.value as String,
+                    }
+                  : const {})
+          : null,
+      icon: () => icon,
+      cover: () => cover,
+      social: () => social,
+      iconTint: () => tint,
+    );
+  }
+
   // A private page (docs/ArweaveFS.md, "Private publications").
 
   /// The version an update starts from, as read back.
@@ -677,7 +773,9 @@ class PublishCubit extends Cubit<PublishState> {
   /// What stops a private drive or folder page: a release that can't open
   /// one, or a drive this session can't open.
   Future<(PublishBlock, String)?> _checkPrivatePage() async {
-    if (!_release!.opensPrivatePages) return (PublishBlock.needsRelease, '');
+    final opens =
+        isApp ? _release!.opensPrivateApps : _release!.opensPrivatePages;
+    if (!opens) return (PublishBlock.needsRelease, '');
     final profile = _deps.profileCubit.state;
     if (profile is! ProfileLoggedIn) return (PublishBlock.locked, '');
     final DriveKey? key;
@@ -697,25 +795,28 @@ class PublishCubit extends Cubit<PublishState> {
   /// drive key, and its slots.
   Future<(PublishBlock, String)?> _recoverPublicationKey() async {
     final sealed = _previousContent?.config.sealed;
-    final key = sealed == null
+    final app = _previousApp;
+    final Map<String, dynamic>? settings = app?.settings ?? sealed?.settings;
+    final allowApp = app != null;
+    final key = settings == null
         ? null
-        : await ownerPublicationKey(sealed.settings, _driveKey!);
+        : await ownerPublicationKey(settings, _driveKey!, allowApp: allowApp);
     if (key == null) {
       return (
         PublishBlock.other,
-        "This page's key couldn't be read back with this drive's key, so it "
-            "can't be updated here.",
+        "This ${isApp ? 'app' : 'page'}'s key couldn't be read back with this "
+            "drive's key, so it can't be updated here.",
       );
     }
     try {
-      _previousSlots = slotsOf(sealed!.settings);
+      _previousSlots = slotsOf(settings!, allowApp: allowApp);
     } on SealError catch (e) {
       // A password slot a gateway made up: never carried into a new version.
       logger.w('[publication] the previous slots were refused: $e');
       return (
         PublishBlock.other,
-        "This page's settings couldn't be read back, so it can't be updated "
-            'here.',
+        "This ${isApp ? 'app' : 'page'}'s settings couldn't be read back, so it "
+            "can't be updated here.",
       );
     }
     _publicationKey = key;
@@ -726,6 +827,27 @@ class PublishCubit extends Cubit<PublishState> {
     if (!isPrivatePage || state.hasPassword) return;
     if (value == state.password) return;
     emit(state.copyWith(password: value, weakPasswordAccepted: false));
+  }
+
+  void setAppIndex(String value) {
+    if (!isApp || value == state.appIndex) return;
+    emit(state.copyWith(appIndex: value));
+  }
+
+  void setAppSinglePage(bool value) {
+    if (!isApp || value == state.appSinglePage) return;
+    emit(state.copyWith(appSinglePage: value));
+  }
+
+  /// Link or password. A password can't be taken away from an app that has
+  /// one, and no password is kept when the link opens it.
+  void setAppOpens(AppOpensWith value) {
+    if (!isApp || state.hasPassword || value == state.appOpens) return;
+    emit(state.copyWith(
+      appOpens: value,
+      password: value == AppOpensWith.link ? '' : null,
+      weakPasswordAccepted: false,
+    ));
   }
 
   /// The owner's answer to "use this weak password anyway?".
@@ -808,6 +930,100 @@ class PublishCubit extends Cubit<PublishState> {
     );
   }
 
+  /// What stops a private app before its files are read: the drive not read
+  /// completely, a hidden folder, or nothing in it. Files not confirmed yet
+  /// are not a block: the plan leaves them out and says so.
+  Future<(PublishBlock, String)?> _checkAppBlocks() async {
+    final sync = _deps.syncSkipSource.statusFor(drive.id);
+    if (!sync.isClean) return (PublishBlock.sync, sync.reason);
+    if (await _isHiddenOrUnderHidden(folder!)) {
+      return (PublishBlock.hiddenFolder, '');
+    }
+    try {
+      final tree = await _deps.driveDao.getFolderTree(drive.id, folder!.id);
+      if (tree.getRecursiveFileCount() == 0) return (PublishBlock.empty, '');
+    } catch (e) {
+      logger.w('[publication] the app folder could not be read: $e');
+      return (
+        PublishBlock.other,
+        "This folder couldn't be read. Sync the drive and try again.",
+      );
+    }
+    return null;
+  }
+
+  /// The app's files, read from the drive as it is now, with their keys and
+  /// ciphers. Null after emitting what blocks it.
+  Future<PublicationJob?> _buildAppJob(ProfileLoggedIn profile) async {
+    final publicationId =
+        previous?.id ?? (_publicationId ??= const Uuid().v4());
+    _publicationKey ??= secureRandomBytes(32);
+    final ring = await _deps.fileKeys
+        .forDrive(drive.id, cipherKey: profile.user.cipherKey);
+    if (ring == null) throw const _DriveLocked();
+    final tree = await _deps.driveDao.getFolderTree(drive.id, folder!.id);
+    final files = _deps.files ??
+        FileRepository(_deps.driveDao, FolderRepository(_deps.driveDao));
+    final statuses = await appFileStatuses(tree, files);
+    final index = state.appIndex.trim().replaceFirst(RegExp(r'^/+'), '');
+    final password = state.hasPassword || state.appOpens == AppOpensWith.link
+        ? ''
+        : state.password;
+    final PrivateAppPlanResult result;
+    try {
+      result = await PrivateAppPlan.prepare(
+        tree: tree,
+        statuses: statuses,
+        lookup: _deps.repository.readDataCiphers,
+        keys: ring,
+        publicationId: publicationId,
+        driveKey: _driveKey!,
+        index: index,
+        fallback: state.appSinglePage ? index : null,
+        publicationKey: _publicationKey,
+        previousSlots: _previousSlots,
+        password: password.isEmpty ? null : password,
+      );
+    } on PublicationReadException catch (e) {
+      logger.w('[publication] the files\' ciphers could not be read: $e');
+      throw const _CipherUnknown();
+    }
+    final plan = result.plan;
+    if (plan == null) {
+      emit(state.copyWith(
+        stage: PublishStage.blocked,
+        blocked: PublishBlock.appFiles,
+        appReview: () => PrivateAppReview(report: result.report, index: index),
+      ));
+      return null;
+    }
+    emit(state.copyWith(appReview: () => PrivateAppReview.of(plan)));
+    return PublicationJob(
+      publicationId: publicationId,
+      driveId: drive.id,
+      rootFolderId: drive.rootFolderId,
+      scope: PublicationFolderScope(folder!.id),
+      privacy: drive.privacy,
+      owner: profile.user.walletAddress,
+      ownerName: _nonEmpty(state.ownerName.trim()),
+      title: state.title.trim(),
+      description: state.description.trim(),
+      keywords: state.keywords,
+      license: state.licence?.toJson(),
+      icon: state.icon?.image,
+      cover: state.cover?.image,
+      // Only the owner's own card: an app never gets a generated one.
+      social: state.social?.image,
+      privateApp: plan,
+      snapshot: const NoSnapshot(),
+      release: _release!,
+      files: const [],
+      fileCount: 0,
+      labels: _deps.labels,
+      method: state.method,
+    );
+  }
+
   Future<PublicationJob?> _buildPrivateJob(ProfileLoggedIn profile) async {
     final plan = await _privatePlan(profile);
     if (plan == null) return null;
@@ -861,6 +1077,9 @@ class PublishCubit extends Cubit<PublishState> {
         _imageKey(s.cover),
         s.social == null ? 'generated:${_cardKey(s)}' : _imageKey(s.social),
         s.password,
+        s.appIndex.trim(),
+        s.appSinglePage,
+        s.appOpens.name,
       ].join('\u0000');
 
   static String _imageKey(PickedImage? picked) => switch (picked?.image) {
@@ -914,6 +1133,12 @@ class PublishCubit extends Cubit<PublishState> {
         if (isFile) emit(state.copyWith(stage: PublishStage.how));
       case PublishStage.review:
         emit(state.copyWith(stage: PublishStage.look));
+      case PublishStage.blocked:
+        // An app's files that can't be published go back to the look, where
+        // its index is chosen; any other block has nowhere to go back to.
+        if (state.blocked == PublishBlock.appFiles) {
+          emit(state.copyWith(stage: PublishStage.look));
+        }
       case PublishStage.failed:
         // Back to the review with what was done kept, to add credits or
         // switch to AR; without a priced job, back to the look.
@@ -1049,7 +1274,10 @@ class PublishCubit extends Cubit<PublishState> {
     // rest of them.
     final keepsSigned =
         _lastJob != null && _lastJob!.isSigned && _jobKey(state) == _lastJobKey;
-    if (isPrivatePage && !keepsSigned) {
+    if (isApp && !keepsSigned) {
+      // The app's files are read again for each pricing.
+      _lastJob = null;
+    } else if (isPrivatePage && !keepsSigned) {
       // The drive may have synced since it was last priced: a file moved
       // out of the page, or hidden, must take its key out with it. The
       // catalog is made again from what the drive holds now (under a fresh
@@ -1058,7 +1286,7 @@ class PublishCubit extends Cubit<PublishState> {
       _fileKeysOfCatalog = null;
       _lastJob = null;
     }
-    final refreshesContents = isPrivatePage && !keepsSigned;
+    final refreshesContents = isPrivatePage && !isApp && !keepsSigned;
     emit(state.copyWith(stage: PublishStage.pricing));
     final profile = _deps.profileCubit.state;
     if (profile is! ProfileLoggedIn) return;
@@ -1113,8 +1341,9 @@ class PublishCubit extends Cubit<PublishState> {
         failure: switch (e) {
           PublicationFailure(:final message) => message,
           _CipherUnknown() =>
-            "ArDrive couldn't read this file's encryption details from the "
-                'gateway. Nothing was uploaded. Try again in a moment.',
+            "ArDrive couldn't read ${isApp ? "these files'" : "this file's"} "
+                'encryption details from the gateway. Nothing was uploaded. '
+                'Try again in a moment.',
           _DriveLocked() =>
             "ArDrive couldn't read the keys of this drive's files. Nothing "
                 'was uploaded. Unlock the drive and try again.',
@@ -1212,6 +1441,7 @@ class PublishCubit extends Cubit<PublishState> {
 
   Future<PublicationJob?> _buildJob(ProfileLoggedIn profile) async {
     if (isFile) return _buildFileJob(profile);
+    if (isApp) return _buildAppJob(profile);
     if (isPrivatePage) return _buildPrivateJob(profile);
     final summary = _contents!.summarize();
     final keepCard = state.social == null &&
@@ -1367,15 +1597,24 @@ class PublishCubit extends Cubit<PublishState> {
           : '${_deps.publisher.gatewayUrl}/${version.txId}/';
       // A private page's link carries its key in the fragment, for the
       // owner to share; the page opens with a password too when it has one.
-      final link = run.privatePage != null
-          ? withFileKey(page, run.privatePage!.linkKey)
-          : await _withFileKey(page);
+      final app = run.privateApp;
+      // An app that opens with a password has a link that is safe to post:
+      // the key is only in the owner's own.
+      final ownerLink = app == null ? null : withFileKey(page, app.linkKey);
+      final link = app != null
+          ? (app.hasPassword ? page : ownerLink!)
+          : run.privatePage != null
+              ? withFileKey(page, run.privatePage!.linkKey)
+              : await _withFileKey(page);
       if (isClosed) {
         onSettledAfterClose?.call(link);
         return;
       }
-      emit(
-          state.copyWith(stage: PublishStage.done, link: link, names: outcome));
+      emit(state.copyWith(
+          stage: PublishStage.done,
+          link: link,
+          ownerLink: ownerLink,
+          names: outcome));
     } on PublicationFailure catch (e) {
       if (isClosed) {
         onSettledAfterClose?.call(null);

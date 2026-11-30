@@ -1,3 +1,4 @@
+import 'package:ardrive/core/arfs/repository/file_repository.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/arns/data/arns_change_executor.dart';
 import 'package:ardrive/arns/domain/arns_names.dart';
@@ -29,7 +30,14 @@ import 'package:ardrive/publication/domain/file_page.dart';
 import 'package:ardrive/publication/domain/publication_publisher.dart';
 import 'package:ardrive/publication/domain/publication_scope.dart'
     show PublicationSummary;
+import 'package:ardrive/components/drive_picker/drive_picker_cubit.dart'
+    show DrivePickerPurpose;
+import 'package:ardrive/components/drive_picker/drive_picker_dialog.dart';
+import 'package:ardrive/publication/domain/publication_config.dart'
+    show PublicationFolderScope;
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:ardrive/publication/presentation/publications_cubit.dart';
+import 'package:ardrive/publication/presentation/publish/publish_app_step.dart';
 import 'package:ardrive/publication/presentation/publish/publish_cubit.dart';
 import 'package:ardrive/publication/presentation/publish/publish_look_step.dart';
 import 'package:ardrive/publication/presentation/publish/published_view.dart';
@@ -82,28 +90,97 @@ Future<void> promptToPublish(
       ),
     );
   }
-  final publication =
-      file != null ? known.ofFile(file.id) : known.of(folder?.id);
+  // An app at a private drive's root folder is found there: the drive's own
+  // page is the one with no folder.
+  final publication = file != null
+      ? known.ofFile(file.id)
+      : known.of(folder?.id) ??
+          (folder == null && drive.isPrivate
+              ? known.ofScope(PublicationFolderScope(drive.rootFolderId))
+              : null);
   if (publication != null) {
+    var shown = folder;
+    if (shown == null && publication.latest.isApp) {
+      // An app's update needs its folder, the drive's root here.
+      shown = await context
+          .read<DriveDao>()
+          .folderById(folderId: drive.rootFolderId)
+          .getSingleOrNull();
+      if (!context.mounted) return;
+    }
     return showPublishedView(
       context,
       drive: drive,
-      folder: folder,
+      folder: shown,
       file: file,
       publication: publication,
     );
   }
+  // A private folder is a page or an app: its owner says which.
+  if (file == null && folder != null && drive.isPrivate) {
+    final asApp = await showPublishKindChoice(context);
+    if (asApp == null || !context.mounted) return;
+    return showPublishDialog(context,
+        drive: drive, folder: folder, asApp: asApp);
+  }
   return showPublishDialog(context, drive: drive, folder: folder, file: file);
 }
 
+/// New deployment on a private drive: a folder of the drive, published as an
+/// app (docs/PUBLICATIONS.md, "Private apps"). A public drive's deployment is
+/// a manifest file, which a private drive can't have. [folderId] is where the
+/// choice opens.
+Future<void> promptToPublishApp(
+  BuildContext context, {
+  required Drive drive,
+  String? folderId,
+  @visibleForTesting
+  Future<void> Function(BuildContext context, Drive drive, FolderEntry folder)?
+      publish,
+}) async {
+  final strings = appLocalizationsOf(context);
+  final driveDao = context.read<DriveDao>();
+  return showDrivePicker(
+    context,
+    title: strings.createManifest,
+    purpose: DrivePickerPurpose.publish,
+    drives: [drive],
+    driveId: drive.id,
+    folderId: folderId,
+    actionLabel: (_) => strings.next,
+    onChoose: (choice) async {
+      final folder = await driveDao
+          .folderById(folderId: choice.folder.id)
+          .getSingleOrNull();
+      if (folder == null || !context.mounted) return;
+      final open = publish ??
+          (context, drive, folder) async {
+            final known =
+                await context.read<PublicationsCubit>().publicationsOf(drive);
+            if (!context.mounted) return;
+            // An app already at this folder is updated rather than made again.
+            final existing = known?.of(folder.id);
+            if (existing != null && existing.latest.isApp) {
+              return showPublishedView(context,
+                  drive: drive, folder: folder, publication: existing);
+            }
+            return showPublishDialog(context,
+                drive: drive, folder: folder, asApp: true);
+          };
+      return open(context, drive, folder);
+    },
+  );
+}
+
 /// The publish dialog. [previous] makes it an update of that publication,
-/// opening on the look.
+/// opening on the look. [asApp] publishes a private [folder] as an app.
 Future<void> showPublishDialog(
   BuildContext context, {
   required Drive drive,
   FolderEntry? folder,
   FileEntry? file,
   Publication? previous,
+  bool asApp = false,
 }) {
   final strings = appLocalizationsOf(context);
   final configService = context.read<ConfigService>();
@@ -163,7 +240,9 @@ Future<void> showPublishDialog(
       openPage: strings.publicationFilesOpen,
       moreFiles: strings.publicationFilesMore('{count}'),
       privatePage: strings.publicationPrivatePage,
+      privateApp: strings.publicationPrivateApp,
     ),
+    files: context.read<FileRepository>(),
     cardMark: () => loadAssetImage(Resources.images.brand.logo1),
     fileCountLabel: strings.publishFileCount,
     syncDrive: (driveId, {required deep, required isCancelled}) async {
@@ -216,6 +295,7 @@ Future<void> showPublishDialog(
         folder: folder,
         file: file,
         previous: previous,
+        asApp: asApp,
         dependencies: dependencies,
         // The name step; a republish carries the names on the version it
         // replaces (docs/NAMES.md, Q12, Q29).
@@ -302,7 +382,12 @@ class PublishDialog extends StatelessWidget {
               title: title,
               content: _Blocked(state: state),
               actions: [
-                if (cubit.canSyncDrive) ...[
+                if (state.blocked == PublishBlock.appFiles) ...[
+                  ModalAction.close(title: strings.close, action: close),
+                  ModalAction.dismiss(title: strings.back, action: cubit.back),
+                  ModalAction(
+                      title: strings.publishTryAgain, action: cubit.review),
+                ] else if (cubit.canSyncDrive) ...[
                   ModalAction.close(title: strings.close, action: close),
                   ModalAction(
                       title: strings.publishSyncDrive, action: cubit.syncDrive),
@@ -403,8 +488,12 @@ class PublishDialog extends StatelessWidget {
                 onBack: cubit.back,
                 leading: [
                   const SizedBox(height: ArDriveSpacing.md),
-                  _Review(
-                      state: state, scopeName: cubit.scopeName, names: names),
+                  if (state.isApp)
+                    PublishAppReview(
+                        state: state, scopeName: cubit.scopeName, names: names)
+                  else
+                    _Review(
+                        state: state, scopeName: cubit.scopeName, names: names),
                 ],
                 extras: [
                   if (names != null) ArNSFlowNameSection(cubit: names),
@@ -488,7 +577,11 @@ class PublishDialog extends StatelessWidget {
                     link: state.link!,
                     isSecret: linkHasKey(state.link!),
                     note: [
-                      if (linkHasKey(state.link!))
+                      if (state.isApp)
+                        linkHasKey(state.link!)
+                            ? strings.publishAppKeyInLink
+                            : strings.publishAppPasswordLinkNote
+                      else if (linkHasKey(state.link!))
                         state.isPrivatePage
                             ? strings.publishPageKeyInLink
                             : strings.publishFileKeyInLink,
@@ -506,7 +599,8 @@ class PublishDialog extends StatelessWidget {
               actions: [
                 ModalAction(
                   title: strings.publishOpenPage,
-                  action: () => openUrl(url: state.link!),
+                  // The owner's own link opens with no unlock screen.
+                  action: () => openUrl(url: state.ownerLink ?? state.link!),
                 ),
                 ModalAction(title: strings.doneEmphasized, action: close),
               ],
@@ -595,6 +689,10 @@ class _Blocked extends StatelessWidget {
     final typography = ArDriveTypographyNew.of(context);
     final colors = ArDriveTheme.of(context).themeData.colorTokens;
     final isFile = context.read<PublishCubit>().isFile;
+    final review = state.appReview;
+    if (state.blocked == PublishBlock.appFiles && review != null) {
+      return PublishAppBlocked(review: review);
+    }
     final text = switch (state.blocked) {
       PublishBlock.pendingUploads => isFile
           ? strings.publishBlockedPendingFile
