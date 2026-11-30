@@ -556,6 +556,9 @@ test('a real zlib gzip decodes, and one with trailing garbage does not', () => {
   const bomb = zlib.gzipSync(Buffer.alloc(MAX_STORED_GZIP_BYTES), { level: 9 });
   assert.throws(() => decodeStoredGzip(bomb, { size: 100 }), SealError);
   assert.equal(decodeStoredGzip(bomb, { size: MAX_STORED_GZIP_BYTES }).length, MAX_STORED_GZIP_BYTES);
+  // A gzip that really does decode to size, but size is over the limit: still refused.
+  const over = zlib.gzipSync(Buffer.alloc(MAX_STORED_GZIP_BYTES + 1), { level: 9 });
+  assert.throws(() => decodeStoredGzip(over, { size: MAX_STORED_GZIP_BYTES + 1 }), SealError);
 });
 
 test('the gzip limit is 8 MiB, the same as the writer', () => {
