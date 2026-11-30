@@ -5,8 +5,7 @@ import 'package:ardrive/utils/constants.dart';
 
 /// Opens [item], when it is a photo the preview can show, straight to the
 /// existing full-screen preview; closing it closes the details panel behind
-/// it. The gallery's double-click and Enter do this, and so does Space in
-/// the list. Returns false, doing nothing, for anything else.
+/// it. The gallery's double-click and Enter do this. Returns false, doing nothing, for anything else.
 bool openPhotoFullScreen(DriveDetailCubit cubit, ArDriveDataTableItem item) {
   if (item is! FileDataTableItem ||
       !supportedImageTypesInFilePreview.contains(item.contentType)) {

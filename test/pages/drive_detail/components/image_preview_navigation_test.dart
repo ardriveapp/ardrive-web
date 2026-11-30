@@ -154,6 +154,34 @@ void main() {
   });
 
   testWidgets(
+      'full screen: Space on a focused control activates it, and '
+      'does not close', (tester) async {
+    await pump(
+      tester,
+      Builder(
+        builder: (context) => TextButton(
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) => Scaffold(body: preview(fullScreen: true)))),
+          child: const Text('open'),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    // Tab off the preview onto its first control, the previous arrow.
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    expect(
+        FocusManager.instance.primaryFocus?.debugLabel, isNot('image preview'));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(previous, 1);
+    expect(find.byType(ImagePreviewWidget), findsOneWidget);
+  });
+
+  testWidgets(
       'a view that asks for full screen gets it, and hears when it closes',
       (tester) async {
     var closed = 0;

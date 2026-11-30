@@ -1901,7 +1901,8 @@ class _ImagePreviewWidgetState extends State<ImagePreviewWidget> {
     if (_hasNext) widget.onNextImageNavigate!.call();
   }
 
-  /// Full screen: the arrows move, Escape and Space close.
+  /// Full screen: the arrows move, Escape closes, and so does Space when
+  /// nothing inside has focus (a focused button takes its own Space).
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
@@ -1915,9 +1916,11 @@ class _ImagePreviewWidgetState extends State<ImagePreviewWidget> {
       _next();
       return KeyEventResult.handled;
     }
-    // Space opened it from the list or the gallery, so Space closes it, but
-    // not on a key repeat: holding Space down must not close and reopen.
-    if ((key == LogicalKeyboardKey.escape || key == LogicalKeyboardKey.space) &&
+    // Not on a key repeat: holding Space down must not close and reopen. And
+    // Space closes only with focus on the preview itself: a focused control
+    // inside it is activated by Space, as everywhere.
+    if ((key == LogicalKeyboardKey.escape ||
+            (key == LogicalKeyboardKey.space && node.hasPrimaryFocus)) &&
         event is KeyDownEvent) {
       Navigator.of(context).maybePop();
       return KeyEventResult.handled;
