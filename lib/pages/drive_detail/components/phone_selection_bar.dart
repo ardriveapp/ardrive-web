@@ -48,22 +48,13 @@ class PhoneExplorerBottomBar extends StatelessWidget {
       isOwner: isOwner,
       onClear: () => cubit.selectItems(const []),
       onDownload: () => downloadSelection(context),
-      onMove: () => _move(context, cubit),
+      onMove: () => moveThenClearSelection(
+        cubit,
+        () => moveSelection(context, driveId: state.currentDrive.id),
+      ),
       onLicense: () =>
           licenseSelection(context, driveId: state.currentDrive.id),
     );
-  }
-
-  /// Opens Move, then ends the selection if the move was started. The move
-  /// form raises [DriveDetailCubit.forceDisableMultiselect] when it submits,
-  /// which the desktop's table reads to drop its ticks; the gallery has no
-  /// table, so it is read here. Cancelling keeps the selection, as on the
-  /// desktop.
-  Future<void> _move(BuildContext context, DriveDetailCubit cubit) async {
-    cubit.forceDisableMultiselect = false;
-    await moveSelection(context, driveId: state.currentDrive.id);
-    if (cubit.isClosed) return;
-    if (cubit.forceDisableMultiselect) cubit.selectItems(const []);
   }
 }
 

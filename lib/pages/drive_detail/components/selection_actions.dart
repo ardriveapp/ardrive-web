@@ -69,3 +69,20 @@ Future<void> licenseSelection(
       driveId: driveId,
       selectedItems: context.read<DriveDetailCubit>().selectedItems,
     );
+
+/// Opens Move through [openMove] and ends the selection if the move was
+/// started.
+///
+/// The move form raises [DriveDetailCubit.forceDisableMultiselect] when it
+/// submits, which the desktop's table reads to drop its ticks. A gallery has
+/// no table, so it is read here. Cancelling keeps the selection, as on the
+/// desktop.
+Future<void> moveThenClearSelection(
+  DriveDetailCubit cubit,
+  Future<void> Function() openMove,
+) async {
+  cubit.forceDisableMultiselect = false;
+  await openMove();
+  if (cubit.isClosed) return;
+  if (cubit.forceDisableMultiselect) cubit.selectItems(const []);
+}
