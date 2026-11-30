@@ -1,8 +1,10 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ardrive/core/crypto/stored_encoding.dart';
 import 'package:archive/archive.dart';
+import 'package:arweave/utils.dart' as utils;
 import 'package:flutter_test/flutter_test.dart';
 
 Uint8List _gzip(List<int> data) =>
@@ -177,6 +179,163 @@ void main() {
         () => decodeStoredData(bomb, declared: 'gzip', size: 1),
         _throwsStoredEncoding,
       );
+    });
+  });
+
+  group('gzip framing', () {
+    final data = Uint8List.fromList(utf8.encode('framing ' * 50));
+    Uint8List fresh() => _gzip(data);
+
+    String message(Object? Function() body) {
+      try {
+        body();
+      } on StoredEncodingException catch (e) {
+        return e.message;
+      }
+      fail('did not throw');
+    }
+
+    test('a wrong CRC32 is refused', () {
+      final gz = fresh();
+      gz[gz.length - 8] ^= 0x01;
+
+      expect(
+        message(
+            () => decodeStoredData(gz, declared: 'gzip', size: data.length)),
+        contains('CRC32'),
+      );
+    });
+
+    test('a wrong ISIZE is refused', () {
+      final gz = fresh();
+      gz[gz.length - 4] ^= 0x01;
+
+      expect(
+        message(
+            () => decodeStoredData(gz, declared: 'gzip', size: data.length)),
+        contains('ISIZE'),
+      );
+    });
+
+    test('bytes after the member are refused', () {
+      final gz = Uint8List.fromList([...fresh(), 0]);
+
+      expect(
+        message(
+            () => decodeStoredData(gz, declared: 'gzip', size: data.length)),
+        contains('after its first member'),
+      );
+    });
+
+    test('a second member is refused, even when it would fit size', () {
+      final second = _gzip(utf8.encode('more'));
+      final both = Uint8List.fromList([...fresh(), ...second]);
+
+      for (final size in [data.length, data.length + 4]) {
+        expect(
+          () => decodeStoredData(both, declared: 'gzip', size: size),
+          _throwsStoredEncoding,
+          reason: 'size $size',
+        );
+      }
+    });
+
+    test('a missing trailer is refused', () {
+      final gz = fresh();
+      final cut = Uint8List.sublistView(gz, 0, gz.length - 8);
+
+      expect(
+        () => decodeStoredData(cut, declared: 'gzip', size: data.length),
+        _throwsStoredEncoding,
+      );
+    });
+
+    test('reserved header flags are refused', () {
+      final gz = fresh();
+      gz[3] |= 0x20;
+
+      expect(
+        () => decodeStoredData(gz, declared: 'gzip', size: data.length),
+        _throwsStoredEncoding,
+      );
+    });
+
+    test('a header with a file name and a comment is read', () {
+      // FNAME and FCOMMENT set; the member is otherwise the same.
+      final gz = fresh();
+      final withFields = Uint8List.fromList([
+        ...gz.sublist(0, 3),
+        gz[3] | 0x08 | 0x10,
+        ...gz.sublist(4, 10),
+        ...utf8.encode('a.txt'),
+        0,
+        ...utf8.encode('c'),
+        0,
+        ...gz.sublist(10),
+      ]);
+
+      expect(
+        decodeStoredData(withFields, declared: 'gzip', size: data.length),
+        data,
+      );
+    });
+
+    test('a size over the 8 MiB cap is refused before anything is inflated',
+        () {
+      final gz = fresh();
+
+      expect(maxStoredGzipBytes, 8 * 1024 * 1024);
+      for (final size in [maxStoredGzipBytes + 1, 4 * 1024 * 1024 * 1024]) {
+        expect(
+          message(() => decodeStoredData(gz, declared: 'gzip', size: size)),
+          contains('at most'),
+          reason: 'size $size',
+        );
+      }
+    });
+
+    test('a file of exactly the cap decodes', () {
+      final big = Uint8List(maxStoredGzipBytes);
+
+      expect(
+        decodeStoredData(_gzip(big), declared: 'gzip', size: big.length),
+        big,
+      );
+    });
+  });
+
+  group('the shared gzip vectors', () {
+    // Written by tool/publication/vectors.mjs and read by the JS reference
+    // and the loader too: one framing rule in three implementations.
+    final vectors = jsonDecode(
+      File('test/publication/fixtures/sealed/vectors-app.json')
+          .readAsStringSync(),
+    ) as Map<String, dynamic>;
+
+    test('every vector decodes or is refused as written', () {
+      final cases = vectors['gzip'] as List;
+      expect(cases.length, greaterThanOrEqualTo(15));
+      for (final c in cases) {
+        final stored = utils.decodeBase64ToBytes(c['stored'] as String);
+        final size = c['size'] as int;
+        if (c['error'] != null) {
+          expect(
+            () => decodeStoredData(stored, declared: 'gzip', size: size),
+            _throwsStoredEncoding,
+            reason: c['name'] as String,
+          );
+        } else {
+          expect(
+            decodeStoredData(stored, declared: 'gzip', size: size),
+            utils.decodeBase64ToBytes(c['plaintext'] as String),
+            reason: c['name'] as String,
+          );
+        }
+      }
+    });
+
+    test('the limit is the one in the vectors', () {
+      expect(vectors['limits']['maxGzipBytes'], maxStoredGzipBytes);
     });
   });
 

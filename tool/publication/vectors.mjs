@@ -9,6 +9,7 @@
 // is the same on every run. They are test values: never reuse one.
 
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,6 +25,11 @@ import {
   passwordSlot,
   passwordBytes,
   MAX_APP_PATHS,
+  MAX_STORED_GZIP_BYTES,
+  isExecutableType,
+  mayStreamUnauthenticated,
+  requestKey,
+  resolveRequest,
   MAX_APP_PATH_BYTES,
   padSealedBlock,
   sealBlock,
@@ -514,6 +520,15 @@ function appRefusals(good) {
     refuse('an entry whose iv is padded', (b) => { entry(b).iv = `${entry(b).iv}=`; }),
     refuse('an entry whose key is not canonical', (b) => { entry(b).key = looseSpelling(entry(b).key); }),
     refuse('an entry whose key is 16 bytes', (b) => { entry(b).key = b64u(fixed('short key', 16)); }),
+    refuse('a CTR text/html entry', (b) => { b.paths['media/intro.mp4'].type = 'text/html'; }),
+    refuse('a CTR JavaScript entry with parameters', (b) => { b.paths['media/intro.mp4'].type = 'Text/JavaScript; charset=utf-8'; }),
+    refuse('a CTR WebAssembly entry', (b) => { b.paths['media/intro.mp4'].type = 'application/wasm'; }),
+    refuse('a CTR CSS entry', (b) => { b.paths['media/intro.mp4'].type = 'text/css'; }),
+    refuse('a CTR SVG entry', (b) => { b.paths['media/intro.mp4'].type = 'image/svg+xml'; }),
+    refuse('a CTR +xml entry', (b) => { b.paths['media/intro.mp4'].type = 'application/rss+xml'; }),
+    refuse('a CTR gzip entry', (b) => { b.paths['media/intro.mp4'].encoding = 'gzip'; b.paths['media/intro.mp4'].type = 'video/mp4'; b.paths['media/intro.mp4'].size = 100; }),
+    refuse('a gzip entry over 8 MiB', (b) => { entry(b).encoding = 'gzip'; entry(b).size = MAX_STORED_GZIP_BYTES + 1; }),
+    refuse('a gzip entry of 4 GiB', (b) => { entry(b).encoding = 'gzip'; entry(b).size = 4 * 1024 * 1024 * 1024; }),
     refuse('an entry with a bad dataTxId', (b) => { entry(b).dataTxId = 'not-a-tx-id'; }),
     refuse('an entry with a negative size', (b) => { entry(b).size = -1; }),
     refuse('an entry with a fractional size', (b) => { entry(b).size = 1.5; }),
@@ -584,11 +599,156 @@ function appEdgePages(good) {
     variant('a reserved path is allowed in the block', (b) => { b.paths['sw.js'] = logo(b); b.paths['_pa/loader.js'] = logo(b); }),
     variant('NFC and non-ASCII paths', (b) => { b.paths['caf\u00e9/\u65e5\u672c\u8a9e.html'] = logo(b); b.paths['emoji/\ud83d\ude00.txt'] = logo(b); }),
     variant(`a path of exactly ${MAX_APP_PATH_BYTES} bytes`, (b) => { b.paths[pathOfBytes(MAX_APP_PATH_BYTES)] = logo(b); }),
+    variant('a gzip entry of exactly 8 MiB', (b) => { logo(b).encoding = 'gzip'; logo(b).size = MAX_STORED_GZIP_BYTES; }),
+    variant('a CTR entry of a type that is not executable', (b) => { b.paths['media/intro.mp4'].type = 'application/zip'; b.paths['docs/big.zip'] = b.paths['media/intro.mp4']; }),
+    variant('a GCM entry of an executable type', (b) => { logo(b).type = 'text/html; charset=utf-8'; }),
     variant('a size of zero', (b) => { logo(b).size = 0; }),
     variant('index in a folder, a path that looks like a dot file', (b) => { b.paths['docs/.well-known/index.html'] = logo(b); b.index = 'docs/.well-known/index.html'; }),
     variant('unknown keys are ignored', (b) => { b.extra = { anything: 1 }; logo(b).extra = true; }),
   ];
 }
+
+/** A gzip member holding [data] in one stored deflate block: no zlib, so the same bytes on every machine. */
+function gzipStored(data, { crc, isize, flags = 0, header = Buffer.alloc(0) } = {}) {
+  const head = Buffer.from([0x1f, 0x8b, 8, flags, 0, 0, 0, 0, 0, 255]);
+  const block = Buffer.alloc(5);
+  block[0] = 1; // BFINAL, stored
+  block.writeUInt16LE(data.length, 1);
+  block.writeUInt16LE(~data.length & 0xffff, 3);
+  const trailer = Buffer.alloc(8);
+  trailer.writeUInt32LE(crc ?? zlib.crc32(data), 0);
+  trailer.writeUInt32LE(isize ?? data.length, 4);
+  return Buffer.concat([head, header, block, data, trailer]);
+}
+
+/** gzip entries' data, as a reader decodes it after decrypting, and what it must make of each. */
+function gzipVectors() {
+  const text = Buffer.from('private app, gzip framing vector\n'.repeat(3));
+  const other = Buffer.from('second member');
+  const good = gzipStored(text);
+  const named = gzipStored(text, { flags: 0x08, header: Buffer.from('a.txt\0') });
+  const cases = [
+    ['one member', good, text.length, null],
+    ['one member with a file name', named, text.length, null],
+    ['empty file', gzipStored(Buffer.alloc(0)), 0, null],
+    ['wrong CRC32', gzipStored(text, { crc: zlib.crc32(text) ^ 1 }), text.length, 'invalid'],
+    ['wrong ISIZE', gzipStored(text, { isize: text.length + 1 }), text.length, 'invalid'],
+    ['one byte after the member', Buffer.concat([good, Buffer.from([0])]), text.length, 'invalid'],
+    ['two members', Buffer.concat([good, gzipStored(other)]), text.length + other.length, 'invalid'],
+    ['two members, size of the first', Buffer.concat([good, gzipStored(other)]), text.length, 'invalid'],
+    ['truncated trailer', good.subarray(0, good.length - 1), text.length, 'invalid'],
+    ['size smaller than the data', good, text.length - 1, 'invalid'],
+    ['size larger than the data', good, text.length + 1, 'invalid'],
+    ['size over 8 MiB', good, MAX_STORED_GZIP_BYTES + 1, 'invalid'],
+    ['size of 4 GiB', good, 4 * 1024 * 1024 * 1024, 'invalid'],
+    ['reserved header flag', Buffer.concat([Buffer.from(good.subarray(0, 3)), Buffer.from([0x20]), good.subarray(4)]), text.length, 'invalid'],
+    ['not gzip', Buffer.from('plain text, no magic at all'), 27, 'invalid'],
+  ];
+  return cases.map(([name, stored, size, error]) => ({
+    name,
+    stored: b64u(stored),
+    size,
+    ...(error ? { error } : { plaintext: b64u(text.length === size ? text : Buffer.alloc(0)) }),
+  }));
+}
+
+/** Request to key: what a loader looks up for a URL, for the block's paths. */
+function requestVectors() {
+  const index = 'index.html';
+  const paths = ['index.html', 'app.js', 'assets/logo.png', 'docs/index.html', 'docs/a b.html', 'caf\u00e9/menu.html',
+    '%2e%2e', 'a%20b.txt', 'constructor.js', 'sub/page.html'];
+  const fallback = 'index.html';
+  const block = { index, fallback, paths: Object.fromEntries(paths.map((k) => [k, {}])) };
+  const cases = [
+    ['the root', '/', true, 'file:index.html'],
+    ['the root with a query', '/?utm=1', true, 'file:index.html'],
+    ['the root with a fragment', '/#/route', true, 'file:index.html'],
+    ['a file', '/app.js', false, 'file:app.js'],
+    ['a file with a query and a fragment', '/app.js?v=3#x', false, 'file:app.js'],
+    ['a file in a folder', '/assets/logo.png', false, 'file:assets/logo.png'],
+    ['a directory with an index.html of its own', '/docs/', false, 'file:docs/index.html'],
+    ['a directory with no index.html', '/sub/', true, 'fallback:index.html'],
+    ['a directory with no index.html, not a navigation', '/sub/', false, 'notfound'],
+    ['a directory without the trailing slash', '/docs', true, 'fallback:index.html'],
+    ['a path that is not there, a navigation', '/nowhere', true, 'fallback:index.html'],
+    ['a path that is not there, a subresource', '/nowhere.js', false, 'notfound'],
+    ['a space', '/docs/a%20b.html', false, 'file:docs/a b.html'],
+    ['non-ASCII, percent-encoded', '/caf%C3%A9/menu.html', false, 'file:caf\u00e9/menu.html'],
+    ['non-ASCII, composed', '/caf\u00e9/menu.html', false, 'file:caf\u00e9/menu.html'],
+    ['non-ASCII, decomposed: NFC makes it the same', '/cafe\u0301/menu.html', false, 'file:caf\u00e9/menu.html'],
+    ['percent-encoded NFC', '/cafe%CC%81/menu.html', false, 'file:caf\u00e9/menu.html'],
+    ['double-encoded is a different path, not decoded twice', '/a%2520b.txt', false, 'file:a%20b.txt'],
+    ['double-encoded dots are a name, and %2e%2e is in paths', '/%252e%252e', false, 'file:%2e%2e'],
+    ['encoded dots', '/%2e%2e/secret', true, 'notfound'],
+    ['encoded dots, upper case', '/assets/%2E%2E/app.js', true, 'notfound'],
+    ['dots', '/assets/../app.js', true, 'notfound'],
+    ['a dot segment', '/./app.js', true, 'notfound'],
+    ['an encoded backslash', '/assets%5Clogo.png', true, 'notfound'],
+    ['a backslash', '/assets\\logo.png', true, 'notfound'],
+    ['an encoded slash is a slash', '/assets%2Flogo.png', false, 'file:assets/logo.png'],
+    ['an encoded question mark is not a query', '/app.js%3Fv=1', true, 'notfound'],
+    ['an encoded hash is not a fragment', '/app.js%23x', true, 'notfound'],
+    ['two slashes', '//app.js', true, 'notfound'],
+    ['two slashes inside', '/assets//logo.png', true, 'notfound'],
+    ['a NUL', '/app.js%00', true, 'notfound'],
+    ['a control character', '/app%0A.js', true, 'notfound'],
+    ['invalid UTF-8', '/%FF', true, 'notfound'],
+    ['a truncated escape', '/app%2', true, 'notfound'],
+    ['a bad escape', '/app%zz.js', true, 'notfound'],
+    ['no leading slash', 'app.js', false, 'notfound'],
+    ['the constructor', '/constructor', true, 'fallback:index.html'],
+    ['constructor, not a navigation', '/constructor', false, 'notfound'],
+    ['__proto__', '/__proto__', true, 'fallback:index.html'],
+    ['toString', '/toString', false, 'notfound'],
+    ['hasOwnProperty', '/hasOwnProperty', true, 'fallback:index.html'],
+    ['a file called constructor.js', '/constructor.js', false, 'file:constructor.js'],
+  ];
+  const run = (b, raw, navigate) => resolveRequest(b, raw, { navigate });
+  return {
+    index,
+    fallback,
+    paths,
+    cases: cases.map(([name, request, navigate, expected]) => {
+      const result = run(block, request, navigate);
+      const text = result.kind === 'notfound' ? 'notfound' : `${result.kind}:${result.key}`;
+      // Written by hand above; the reference must agree.
+      if (text !== expected) throw new Error(`request vector "${name}": expected ${expected}, the reference says ${text}`);
+      return {
+        name,
+        request,
+        navigate,
+        expect: expected,
+        // The same request when the block has no fallback.
+        expectWithoutFallback: expected.startsWith('fallback:') ? 'notfound' : expected,
+      };
+    }),
+  };
+}
+
+/** What a loader may do with an entry, by type and cipher. */
+function servingVectors() {
+  const types = ['text/html', 'TEXT/HTML; charset=utf-8', 'application/xhtml+xml', 'text/javascript', 'application/javascript',
+    'text/css', 'application/wasm', 'image/svg+xml', 'application/xml', 'text/xml', 'application/rss+xml',
+    'image/png', 'application/json', 'application/zip', 'application/octet-stream', 'audio/mpeg', 'video/mp4', 'Video/WebM; codecs=vp9'];
+  return types.map((type) => ({
+    type,
+    executable: isExecutableType(type),
+    streamUnauthenticatedGcm: mayStreamUnauthenticated({ cipher: 'AES256-GCM', type }),
+    streamUnauthenticatedGcmGzip: mayStreamUnauthenticated({ cipher: 'AES256-GCM', type, encoding: 'gzip' }),
+    streamUnauthenticatedCtr: mayStreamUnauthenticated({ cipher: 'AES256-CTR', type }),
+  }));
+}
+
+/** size against the stored length: plaintext length, the stored length minus the tag for GCM. */
+const lengthVectors = [
+  ['GCM, size plus the tag', 'AES256-GCM', 1000, 1016, true],
+  ['GCM, stored length is size', 'AES256-GCM', 1000, 1000, false],
+  ['GCM, empty file', 'AES256-GCM', 0, 16, true],
+  ['GCM, size one short', 'AES256-GCM', 999, 1016, false],
+  ['CTR, size is the stored length', 'AES256-CTR', 1000, 1000, true],
+  ['CTR, size plus a tag that is not there', 'AES256-CTR', 1000, 1016, false],
+  ['CTR, size one too many', 'AES256-CTR', 1001, 1000, false],
+].map(([name, cipher, size, storedLength, ok]) => ({ name, cipher, size, storedLength, ok }));
 
 export function buildAppVectors() {
   const main = appPage({ label: 'app page with a password', block: appBlock('app page with a password'), password: 'correct horse battery staple', description: 'A small site' });
@@ -599,13 +759,17 @@ export function buildAppVectors() {
       'Private app pages (publication.json version 3, scope.type "app"). Written by tool/publication/vectors.mjs; ' +
       'see docs/ArweaveFS.md, "Private publications". Same shape as vectors.json: pages open by link, key, owner and ' +
       'password; refusals must not. Bytes are base64url without padding.',
-    limits: { maxPaths: MAX_APP_PATHS, maxPathBytes: MAX_APP_PATH_BYTES },
+    limits: { maxPaths: MAX_APP_PATHS, maxPathBytes: MAX_APP_PATH_BYTES, maxGzipBytes: MAX_STORED_GZIP_BYTES },
     sealedAad: [main].map((p) => {
       const c = JSON.parse(p.publicationJson);
       return { name: p.name, publicationJson: p.publicationJson, aadUtf8Hex: hex(Buffer.from(sealedAad(c), 'utf8')) };
     }),
     pages: [main, linkOnly, unpadded, ...appEdgePages(main)],
     refusals: appRefusals(main),
+    requests: requestVectors(),
+    gzip: gzipVectors(),
+    serving: servingVectors(),
+    storedLengths: lengthVectors,
   };
 }
 

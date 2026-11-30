@@ -9,6 +9,7 @@
 // for fixed inputs: randomness (keys, salts, IVs) is always passed in.
 
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 
 /** The publication.json version of a private drive or folder page. */
 export const PRIVATE_PUBLICATION_VERSION = 3;
@@ -394,6 +395,40 @@ export const MAX_APP_PATH_BYTES = 1024;
 /** The data encodings an app entry can name. Any other value is ignored. */
 export const KNOWN_ENCODINGS = Object.freeze(['gzip']);
 
+/**
+ * The largest file stored gzipped, and the largest `size` a reader inflates
+ * to. The writer's cap (CompressionPolicy.maxCompressibleBytes) and
+ * MAX_STORED_GZIP_BYTES in lib/core/crypto/stored_encoding.dart.
+ */
+export const MAX_STORED_GZIP_BYTES = 8 * 1024 * 1024;
+
+/** The media type without parameters, lowercased: `text/HTML; charset=utf-8` is `text/html`. */
+const baseType = (type) => String(type).split(';')[0].trim().toLowerCase();
+
+const EXECUTABLE_TYPES = new Set([
+  'text/html', 'application/xhtml+xml', 'text/xml', 'application/xml', 'text/xsl',
+  'text/javascript', 'application/javascript', 'application/x-javascript', 'text/ecmascript',
+  'application/ecmascript', 'text/jscript', 'text/livescript', 'application/wasm',
+  'text/css', 'image/svg+xml',
+]);
+
+/**
+ * Whether a browser would run or render the data as a document: HTML, XML,
+ * JavaScript, CSS, WebAssembly, SVG, and any `+xml` type. A loader serves
+ * these only from an AES256-GCM entry, whose tag it has checked.
+ */
+export const isExecutableType = (type) => {
+  const t = baseType(type);
+  return EXECUTABLE_TYPES.has(t) || t.endsWith('+xml');
+};
+
+/** Audio and video: the only entries a loader may stream before the tag can be checked. */
+export const isMediaStreamType = (type) => /^(audio|video)\//.test(baseType(type));
+
+/** Whether a loader may stream [entry] to the page before the whole of it is authenticated. */
+export const mayStreamUnauthenticated = (entry) =>
+  entry.cipher === 'AES256-GCM' && entry.encoding !== 'gzip' && isMediaStreamType(entry.type);
+
 // Control characters: C0, DEL and C1.
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 
@@ -430,6 +465,14 @@ function readAppEntry(path, entry) {
   // An encoding this reader does not know is not an error: the bytes are
   // served as they are. A value that is not a string is no encoding at all.
   need(entry.encoding === undefined || typeof entry.encoding === 'string', `${what}.encoding must be a string`);
+  if (entry.encoding === 'gzip') {
+    // A reader inflates to `size`, so `size` is capped; and a gzip is decoded
+    // only after a tag has checked it (CTR has none).
+    need(entry.size <= MAX_STORED_GZIP_BYTES, `${what}.size is over the ${MAX_STORED_GZIP_BYTES} byte limit of a gzip entry`);
+    need(entry.cipher === 'AES256-GCM', `${what}: a gzip entry must be AES256-GCM`);
+  }
+  // CTR data is not authenticated: it is never code or a document.
+  need(entry.cipher === 'AES256-GCM' || !isExecutableType(entry.type), `${what}: a ${baseType(entry.type)} entry must be AES256-GCM`);
   need(entry.fileId === undefined || isUuid(entry.fileId), `${what}.fileId must be a lowercase UUID`);
 }
 
@@ -572,4 +615,127 @@ export function openPage({ config, sealedBytes, linkKey, input, driveKey }) {
   }
   if (kdfFailure) throw kdfFailure;
   throw new SealError('no-match', 'nothing given opens this page');
+}
+
+// ---- serving an app: request to entry, length and gzip checks ----------
+
+/**
+ * The key of `paths` a request asks for, or null when the request names no
+ * valid path. [raw] is the request URL's path with its query and fragment
+ * (`new URL(request.url)`'s pathname + search + hash). The steps are the
+ * spec's, in this order:
+ *
+ *  1. cut at the first `#`, then at the first `?`;
+ *  2. percent-decode once, as UTF-8: a `%` not followed by two hex digits, or
+ *     a result that is not valid UTF-8, is refused;
+ *  3. drop one leading `/` (a path that does not start with one is refused);
+ *  4. a path that is empty maps to `index`, one ending in `/` to
+ *     `<path>index.html`;
+ *  5. NFC-normalise;
+ *  6. refuse a key that is not an app path (isAppPath).
+ *
+ * `index` is passed in because an empty path means the block's `index`.
+ */
+export function requestKey(raw, { index }) {
+  if (typeof raw !== 'string') return null;
+  let path = raw;
+  for (const cut of ['#', '?']) {
+    const at = path.indexOf(cut);
+    if (at >= 0) path = path.slice(0, at);
+  }
+  // Decode once: raw characters stay, %XX becomes a byte.
+  const out = [];
+  for (let i = 0; i < path.length;) {
+    if (path[i] === '%') {
+      if (!/^[0-9A-Fa-f]{2}$/.test(path.slice(i + 1, i + 3))) return null;
+      out.push(parseInt(path.slice(i + 1, i + 3), 16));
+      i += 3;
+    } else {
+      const cp = path.codePointAt(i);
+      out.push(...Buffer.from(String.fromCodePoint(cp), 'utf8'));
+      i += cp > 0xffff ? 2 : 1;
+    }
+  }
+  let decoded;
+  try {
+    decoded = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(out));
+  } catch {
+    return null;
+  }
+  if (!decoded.startsWith('/')) return null;
+  decoded = decoded.slice(1);
+  if (decoded === '') return index;
+  if (decoded.endsWith('/')) decoded += 'index.html';
+  const key = decoded.normalize('NFC');
+  return isAppPath(key) ? key : null;
+}
+
+/**
+ * What a request gets from an app's block: `{ kind: 'file', key }` for a key
+ * of `paths` (an own property: `constructor` and `__proto__` are not keys), or
+ * for a navigation (`Request.mode === 'navigate'`) to a path not in `paths`,
+ * `{ kind: 'fallback', key }` when the block has a `fallback`; else
+ * `{ kind: 'notfound' }`. A path that names no valid key is `notfound`, never
+ * the fallback. `index` serves `/` only: a directory is
+ * `<directory>/index.html`, or not found.
+ */
+export function resolveRequest(block, raw, { navigate }) {
+  const key = requestKey(raw, { index: block.index });
+  if (key === null) return { kind: 'notfound' };
+  if (Object.hasOwn(block.paths, key)) return { kind: 'file', key };
+  if (navigate && block.fallback !== undefined) return { kind: 'fallback', key: block.fallback };
+  return { kind: 'notfound' };
+}
+
+/**
+ * The length a loader expects for [entry] given the length of the stored
+ * data (the transaction's data size): for a file with no encoding, `size`
+ * equals the plaintext length, which is the stored length, minus the 16-byte
+ * tag for AES256-GCM. A mismatch is refused. A gzip entry's `size` is the
+ * decoded length, so it is not comparable here.
+ */
+export function checkStoredLength(entry, storedLength) {
+  if (entry.encoding === 'gzip') return;
+  const plain = entry.cipher === 'AES256-GCM' ? storedLength - TAG_BYTES : storedLength;
+  need(plain === entry.size, `size ${entry.size} is not the ${plain} byte length of the data`);
+}
+
+const CRC_ISIZE_BYTES = 8;
+
+/**
+ * Decodes a gzip entry's decrypted data (docs/ArweaveFS.md, "File"): exactly
+ * one gzip member, nothing after it, CRC32 and ISIZE verified, the output
+ * exactly [size] bytes, [size] at most MAX_STORED_GZIP_BYTES, and inflation
+ * stopped at size + 1 bytes. Anything else throws SealError 'invalid'; the
+ * stored bytes are never returned as the file.
+ */
+export function decodeStoredGzip(stored, { size }) {
+  need(Number.isSafeInteger(size) && size >= 0 && size <= MAX_STORED_GZIP_BYTES, 'size is over the limit of a gzip file');
+  need(stored.length >= 18 && stored[0] === 0x1f && stored[1] === 0x8b, 'the data is not a gzip stream');
+  need(stored[2] === 8 && (stored[3] & 0xe0) === 0, 'an unsupported gzip header');
+  const flags = stored[3];
+  let at = 10;
+  const skipZ = () => {
+    while (at < stored.length && stored[at] !== 0) at++;
+    at++;
+  };
+  if (flags & 0x04) at += 2 + (stored[at] | (stored[at + 1] << 8));
+  if (flags & 0x08) skipZ();
+  if (flags & 0x10) skipZ();
+  if (flags & 0x02) at += 2;
+  need(at < stored.length, 'a truncated gzip header');
+  let result;
+  try {
+    result = zlib.inflateRawSync(stored.subarray(at), { info: true, maxOutputLength: size + 1 });
+  } catch {
+    throw new SealError('invalid', 'the data is not a valid gzip stream, or is longer than its size');
+  }
+  const out = result.buffer;
+  const end = at + result.engine.bytesWritten;
+  need(stored.length >= end + CRC_ISIZE_BYTES, 'a truncated gzip trailer');
+  need(stored.length === end + CRC_ISIZE_BYTES, 'bytes after the first gzip member');
+  need(stored.readUInt32LE(end) === zlib.crc32(out), 'the gzip CRC32 does not match');
+  need(stored.readUInt32LE(end + 4) === out.length >>> 0, 'the gzip ISIZE does not match');
+  need(out.length === size, `the data decodes to ${out.length} bytes, not ${size}`);
+  return out;
 }
