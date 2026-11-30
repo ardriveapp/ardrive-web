@@ -147,4 +147,31 @@ void main() {
       await bloc.close();
     },
   );
+
+  test('a private file declared gzipped past the cap is not fetched', () async {
+    final bloc = build();
+    final states = <MultipleDownloadState>[];
+    final sub = bloc.stream.listen(states.add);
+
+    bloc.add(StartDownload([
+      createMockFileDataTableItem(
+        fileId: 'a',
+        name: 'huge.js',
+        dataTxId: 'stored-tx',
+        size: maxStoredGzipBytes + 1,
+        dataContentEncoding: storedEncodingGzip,
+      ),
+    ]));
+
+    await bloc.stream.firstWhere((s) => s is MultipleDownloadFailure);
+
+    expect(
+      states.whereType<MultipleDownloadFailure>().single.reason,
+      FileDownloadFailureReason.fileCannotBeOpened,
+    );
+    verifyNever(() => downloadService.download(any(), any()));
+
+    await sub.cancel();
+    await bloc.close();
+  });
 }

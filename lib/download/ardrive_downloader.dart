@@ -275,6 +275,8 @@ class _ArDriveDownloader implements ArDriveDownloader {
     final isPrivateFile =
         fileKey != null && cipher != null && cipherIvString != null;
 
+    if (isPrivateFile) _refuseOversizedStoredGzip(fileSize, dataContentEncoding);
+
     // §3.1 — every AES-GCM file that *can* be held in memory, on every
     // platform, is buffered and authenticated before anything reaches the
     // disk. The larger ones fall through to the streaming path below, which
@@ -368,6 +370,29 @@ class _ArDriveDownloader implements ArDriveDownloader {
   /// decode.
   static bool _isStoredGzip(String? dataContentEncoding) =>
       dataContentEncoding == storedEncodingGzip;
+
+  /// Throws before anything is fetched when a file declares itself stored
+  /// gzipped at a decoded size no such file can have. Writers keep gzip only
+  /// up to [maxStoredGzipBytes], so a larger one is not a file this reader
+  /// should spend a download on, whatever the cipher.
+  static void _refuseOversizedStoredGzip(
+    int fileSize,
+    String? dataContentEncoding,
+  ) {
+    if (_isStoredGzip(dataContentEncoding) && fileSize > maxStoredGzipBytes) {
+      throw StoredEncodingException(
+        'a file stored gzipped is at most $maxStoredGzipBytes bytes, '
+        'this one says $fileSize',
+      );
+    }
+  }
+
+  /// The most ciphertext a file stored gzipped can have: its decoded size is
+  /// capped, the stored form is smaller than that (a writer keeps gzip only
+  /// when it is), and the tag and a little framing are all that is added.
+  static const _storedGzipCiphertextSlack = 1024;
+  static const _maxStoredGzipCiphertext =
+      maxStoredGzipBytes + gcmMacLengthBytes + _storedGzipCiphertextSlack;
 
   static int? _positive(int? value) =>
       value != null && value > 0 ? value : null;
@@ -711,9 +736,12 @@ class _ArDriveDownloader implements ArDriveDownloader {
     String? dataContentEncoding,
     void Function(int received, int expected)? onProgress,
   }) async {
-    final maxCiphertext =
-        DownloadPolicy.maxBufferedCiphertextBytes + gcmMacLengthBytes;
     final storedGzip = _isStoredGzip(dataContentEncoding);
+    final maxCiphertext = storedGzip
+        ? _maxStoredGzipCiphertext
+        : DownloadPolicy.maxBufferedCiphertextBytes + gcmMacLengthBytes;
+
+    if (storedGzip) _refuseOversizedStoredGzip(fileSize, dataContentEncoding);
 
     // For a stored-gzip file `fileSize` is the decoded length, which is not the
     // ciphertext length, so it can neither be the guard nor the expectation.
@@ -750,7 +778,9 @@ class _ArDriveDownloader implements ArDriveDownloader {
           throw DownloadTooLargeToAuthenticateException(
             txId,
             buffer.length,
-            DownloadPolicy.maxBufferedCiphertextBytes,
+            storedGzip
+                ? _maxStoredGzipCiphertext
+                : DownloadPolicy.maxBufferedCiphertextBytes,
           );
         }
 
@@ -1424,6 +1454,8 @@ class _ArDriveDownloader implements ArDriveDownloader {
 
     final isPrivateFile =
         fileKey != null && cipher != null && cipherIvString != null;
+
+    if (isPrivateFile) _refuseOversizedStoredGzip(fileSize, dataContentEncoding);
 
     // Same split as [downloadFile]: buffer and authenticate what fits, stream
     // what does not, so that a large legacy AES-GCM file is not singled out

@@ -272,30 +272,107 @@ void main() {
     });
 
     test(
-        'a recorded size over the buffer limit is not taken for the '
-        'ciphertext length', () async {
-      // `size` is the decoded length. Before, `size + 16` stood in for the
-      // ciphertext length, and a size over the buffer limit was refused as a
-      // body too large to authenticate. Here the data is small and simply does
-      // not decode to the size the metadata claims.
+        'a size over the cap is refused before anything is fetched, by '
+        'downloadFile and downloadToMemory', () async {
       final harness = build(gcmStored);
+      final tooBig = maxStoredGzipBytes + 1;
+
+      await expectLater(
+        download(
+          harness.downloader,
+          cipher: Cipher.aes256gcm,
+          iv: gcmIv,
+          fileSize: tooBig,
+        ),
+        throwsA(isA<StoredEncodingException>()),
+      );
+      await expectLater(
+        harness.downloader.downloadToMemory(
+          txId: txId,
+          fileSize: tooBig,
+          fileName: fileName,
+          lastModifiedDate: lastModified,
+          contentType: 'text/javascript',
+          isManifest: false,
+          fileKey: fileKey,
+          cipher: Cipher.aes256ctr,
+          cipherIvString: ctrIv,
+          dataContentEncoding: storedEncodingGzip,
+        ),
+        throwsA(isA<StoredEncodingException>()),
+      );
+
+      expect(harness.source.requestedOffsets, isEmpty,
+          reason: 'nothing may be fetched for it');
+      expect(harness.io.savedBytes, isEmpty);
+    });
+
+    test(
+        'a body larger than the cap plus slack is refused as it arrives, '
+        'though the recorded size is small', () async {
+      // The ciphertext of a stored-gzip file is bounded by the cap, not by the
+      // 100 MiB buffer limit and not by `size`.
+      final oversized = Uint8List(maxStoredGzipBytes + 4096);
+      final harness = build(oversized);
 
       final errors = await download(
         harness.downloader,
         cipher: Cipher.aes256gcm,
         iv: gcmIv,
-        fileSize: 150 * 1024 * 1024,
+        fileSize: 1000,
       );
 
-      expect(errors.whereType<StoredEncodingException>(), isNotEmpty);
-      expect(
-          errors.whereType<DownloadTooLargeToAuthenticateException>(), isEmpty);
+      expect(errors.whereType<DownloadTooLargeToAuthenticateException>(),
+          isNotEmpty);
       expect(harness.io.savedBytes, isEmpty);
     });
 
     test(
-        'a size over the buffer limit does not send it to the stream, and '
-        'does not make its ciphertext look too large', () async {
+        'progress follows the response Content-Length, not size + 16, '
+        'which is far longer than a gzipped body', () async {
+      // About half compressible, so the body spans many 256 byte chunks and
+      // is about half the decoded size: size + 16 would put the bar at ~50%
+      // by the last chunk, the real length at 95%.
+      final plain = Uint8List.fromList(
+        pseudoRandomBytes(20000, seed: 9).map((b) => b & 15).toList(),
+      );
+      final stored = await gcmEncrypt(
+        Uint8List.fromList(GZipEncoder().encode(plain)!),
+      );
+      final io = RecordingArDriveIO();
+      final source = FakeDownloadSource(
+        stored.$1,
+        contentLength: stored.$1.length,
+      );
+      final downloader = ArDriveDownloader(
+        ioFileAdapter: IOFileAdapter(),
+        ardriveIo: io,
+        arweave: plainTagsFor(MockArweaveService()),
+        source: source,
+      );
+
+      final progress = await downloader.downloadFile(
+        txId: txId,
+        fileSize: plain.length,
+        fileName: fileName,
+        lastModifiedDate: lastModified,
+        contentType: 'text/javascript',
+        isManifest: false,
+        fileKey: fileKey,
+        cipher: Cipher.aes256gcm,
+        cipherIvString: stored.$2,
+        dataContentEncoding: storedEncodingGzip,
+      );
+      final values = <double>[];
+      await progress.forEach(values.add);
+
+      expect(stored.$1.length, lessThan(plain.length ~/ 1.5));
+      expect(values.any((v) => v > 80 && v < 95), isTrue, reason: '$values');
+    });
+
+    test(
+        'a ciphertext far shorter than the recorded size is not taken for a '
+        'short read', () async {
       // `size` is the decoded length: a big, very compressible file.
       final big = Uint8List(2 * 1024 * 1024);
       final bigGzip = Uint8List.fromList(GZipEncoder().encode(big)!);

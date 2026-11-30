@@ -200,6 +200,20 @@ class MultipleDownloadBloc
         final file = _files[_currentFileIndex];
 
         if (file is MultiDownloadFile) {
+          // A private file declared gzipped past the cap is not fetched at all.
+          if (file.pinnedDataOwnerAddress == null &&
+              _fileKeyRing != null &&
+              file.dataContentEncoding == storedEncodingGzip &&
+              file.size > maxStoredGzipBytes) {
+            logger.e(
+              'Stored gzip file ${file.fileId} declares ${file.size} bytes, '
+              'over the $maxStoredGzipBytes byte cap.',
+            );
+            emit(const MultipleDownloadFailure(
+                FileDownloadFailureReason.fileCannotBeOpened));
+            return;
+          }
+
           // TODO: Use cancelable streaming downloading once it is available in
           // ArDriveHTTP
           final dataBytes = await _downloadService.download(
