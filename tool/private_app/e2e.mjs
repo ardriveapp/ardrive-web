@@ -114,7 +114,7 @@ const fetchIn = (page, url, init) =>
   page.evaluate(async ([u, i]) => {
     const r = await fetch(u, i || {});
     const b = new Uint8Array(await r.arrayBuffer());
-    return { status: r.status, type: r.headers.get('content-type'), cr: r.headers.get('content-range'), serve: r.headers.get('x-private-app-serve'), ce: r.headers.get('content-encoding'), nosniff: r.headers.get('x-content-type-options'), bytes: Array.from(b) };
+    return { status: r.status, type: r.headers.get('content-type'), cr: r.headers.get('content-range'), serve: r.headers.get('x-private-app-serve'), ce: r.headers.get('content-encoding'), nosniff: r.headers.get('x-content-type-options'), csp: r.headers.get('content-security-policy'), bytes: Array.from(b) };
   }, [url, init]);
 const buf = (r) => Buffer.from(r.bytes);
 
@@ -267,7 +267,7 @@ await guard('1 first visit', async () => {
   const gq = await fetchIn(page, '/graphql');
   row('N11 non-app same-origin requests (/ar-io/info, /graphql) go to the gateway', /"site":"basic"/.test(buf(info).toString()) && /"site":"basic"/.test(buf(gq).toString()), buf(info).toString() + ' ' + buf(gq).toString());
   const nos = [];
-  for (const [u, init] of [['index.html'], ['assets/logo.png'], ['assets/logo.png', { headers: { Range: 'bytes=99999999-' } }], ['media/big.wav', { headers: { Range: 'bytes=0-9' } }], ['notes.txt'], ['bad-gzip.txt'], ['ctr-page.html'], ['tampered.js'], ['/__proto__']]) {
+  for (const [u, init] of [['index.html'], ['assets/logo.png'], ['assets/logo.png', { headers: { Range: 'bytes=99999999-' } }], ['media/big.wav', { headers: { Range: 'bytes=0-9' } }], ['notes.txt'], ['bad-gzip.txt'], ['br-video.mp4'], ['tampered.js'], ['/__proto__']]) {
     const f = await fetchIn(page, u, init);
     // The gateway's own routes (the last) are not the worker's responses.
     if (u !== '/__proto__') nos.push(u + ':' + f.nosniff);
@@ -283,8 +283,12 @@ await guard('1 first visit', async () => {
   row('N4c a 3 MiB compressed SVG (not code by type) is decoded, whole, ranged exactly', gs.status === 206 && buf(gs).equals(svg.subarray(1048576, 1048676)) && gs.serve === 'whole', `${gs.status} ${gs.serve}`);
   const bad = await fetchIn(page, 'bad-gzip.txt');
   row('N4d "gzip" without the gzip magic fails and the stored bytes are never served', bad.status >= 400 && !/this says gzip/.test(buf(bad).toString()), String(bad.status));
-  const ctrPage = await fetchIn(page, 'ctr-page.html');
-  row('N4e an AES256-CTR page is refused (no tag)', ctrPage.status === 403 && !/unauthenticated/.test(buf(ctrPage).toString()), String(ctrPage.status));
+  const br = await fetchIn(page, 'br-video.mp4');
+  row('N13 GCM video with encoding "br" is served whole (not streamed), bytes as stored', br.status === 200 && br.serve === 'whole' && buf(br).equals(ramp(3000)), `${br.status} ${br.serve}`);
+  const hdr = await fetchIn(page, 'assets/logo.png');
+  row('N12b the validated type and CSP are on the response', hdr.type === 'image/png' && hdr.csp === "object-src 'none'; base-uri 'self'; frame-ancestors 'self'", `${hdr.type} | ${hdr.csp}`);
+  const txt = await fetchIn(page, 'notes.txt');
+  row('N12c text carries charset=utf-8 and nosniff', /^text\/plain; charset=utf-8$/.test(txt.type) && txt.nosniff === 'nosniff', txt.type);
   const tampered = await fetchIn(page, 'tampered.js');
   row('N4f a GCM file that fails its tag is not served', tampered.status >= 400 && !/__tampered/.test(buf(tampered).toString()), String(tampered.status));
   const r416 = await fetchIn(page, 'assets/logo.png', { headers: { Range: 'bytes=99999999-' } });
@@ -488,6 +492,18 @@ await guard('N2 the seal', async () => {
   s = await unlock(p5, keys.cra.publicationKey);
   row('N3e a pasted publication key opens it', s === 'app', s);
   await c3.close();
+});
+
+await guard('N14 refused at open', async () => {
+  for (const [label, what] of [['refuse-ctr-js', 'N14a a CTR entry of type application/x-javascript over 2 MiB'], ['refuse-type', 'N14b an entry whose type does not parse (it would download as an attachment, so it never opens)']]) {
+    const ctx = await mkContext();
+    const page = await ctx.newPage();
+    await page.goto(site(label, '#k=' + keys[label].publicationKey));
+    let s = await settle(page);
+    const viaPassword = s.startsWith('modal') ? await unlock(page, 'pw') : s;
+    row(what + ' is refused at open: not the app, by link or by password', s.startsWith('modal') && viaPassword === 'modal:' + WRONG, s + ' / ' + viaPassword);
+    await ctx.close();
+  }
 });
 
 await guard('N1 kdf worker', async () => {

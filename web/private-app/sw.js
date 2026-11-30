@@ -40,8 +40,13 @@ importScripts('_pa/core.js');
   const inflight = new Map();
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // On every response the worker makes. script-src and connect-src are the app's own business.
+  const BASE_HEADERS = {
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "object-src 'none'; base-uri 'self'; frame-ancestors 'self'",
+  };
   const text = (body, status) =>
-    new Response(body, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
+    new Response(body, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', ...BASE_HEADERS } });
 
   /** The body of [r] as bytes, refused as soon as it passes [max] bytes (read as a stream, so a hostile length cannot fill memory). */
   async function readLimited(r, max) {
@@ -187,8 +192,8 @@ importScripts('_pa/core.js');
     try {
       const r = await fetch(new URL('publication.json', SCOPE_URL), { cache: 'no-store', signal: c.signal });
       if (!r.ok) throw new Error('publication.json ' + r.status);
-      const configText = new TextDecoder('utf-8', { fatal: true }).decode(await readLimited(r, core.MAX_PUBLICATION_JSON_BYTES));
-      return { config: core.parsePublicationText(configText), configText };
+      const bytes = await readLimited(r, core.MAX_PUBLICATION_JSON_BYTES);
+      return { config: core.parsePublicationText(bytes), configText: new TextDecoder('utf-8').decode(bytes) };
     } finally {
       clearTimeout(t);
     }
@@ -329,17 +334,23 @@ importScripts('_pa/core.js');
     e.respondWith(handle(e.request, url).catch(() => text('Private app loader error', 500)));
   });
 
-  /** The app's key for a URL. A path outside the scope (an absolute `/config.json` in a path-form link) is read from the root. */
-  function relOf(pathname) {
-    const own = core.requestPath(pathname, SCOPE_PATH);
-    return own !== null ? own : core.requestPath(pathname, '/');
+  /**
+   * `pathname + search + hash` as core's requestKey wants it. A path under the
+   * scope is relative to it (`/<txid>/a` is `/a`); one outside it (an absolute
+   * `/config.json` in a path-form link) is read from the root.
+   */
+  function rawOf(url) {
+    const p = url.pathname.startsWith(SCOPE_PATH) ? '/' + url.pathname.slice(SCOPE_PATH.length) : url.pathname;
+    return p + url.search + url.hash;
   }
 
   async function handle(req, url) {
     const nav = req.mode === 'navigate';
-    const rel = relOf(url.pathname);
-    if (rel === null) return text('Not found', 404);
-    if (core.isReservedPath(rel)) return fetch(req); // the loader's own, whatever the app lists
+    const raw = rawOf(url);
+    // The loader's own files, before any key is needed.
+    const probe = core.requestKey(raw, { index: 'index.html' });
+    if (probe === null) return text('Not found', 404); // a refused path is a 404, never the fallback
+    if (core.isReservedPath(probe)) return fetch(req);
     await restore();
     if (!state && !nav) await reviveFromTabs();
     if (state && nav) {
@@ -367,13 +378,15 @@ importScripts('_pa/core.js');
       }
     }
     if (!state) return nav ? fetch(req) : text('Locked', 503); // navigation: the gateway answers with the unlock page
-    const hit = core.resolveRequest(state.block, rel, { navigate: nav });
-    if (!hit) return nav ? text('Not found', 404) : fetch(req); // the gateway's own routes (/ar-io/info, /graphql) keep working
-    if (hit.reserved) return fetch(req);
+    const hit = core.resolveRequest(state.block, raw, { navigate: nav });
+    if (hit.kind === 'notfound') return nav ? text('Not found', 404) : fetch(req); // the gateway's own routes (/ar-io/info, /graphql) keep working
+    if (core.isReservedPath(hit.key)) return nav ? text('Not found', 404) : fetch(req);
+    const entry = Object.prototype.hasOwnProperty.call(state.block.paths, hit.key) ? state.block.paths[hit.key] : null;
+    if (!entry) return text('Not found', 404);
     if (req.method !== 'GET' && req.method !== 'HEAD') return text('Method not allowed', 405);
     if (nav) kvSet('nav', Date.now()).catch(() => {});
     try {
-      return await serve(hit.entry, req);
+      return await serve(entry, req);
     } catch (e) {
       if (e instanceof CoreError && e.code === 'refused') return text('This file cannot be served', 403);
       if (e instanceof CoreError && e.code === 'unsupported') return text('Update your browser to open this file', 501);
@@ -481,9 +494,9 @@ importScripts('_pa/core.js');
           core.refuseEntry(ent);
           const tag = ent.cipher === 'AES256-GCM' ? core.TAG_BYTES : 0;
           // A gzip file's stored length is not its size; a plain one's is exact.
-          const max = ent.encoding === 'gzip' ? ent.size + (ent.size >> 6) + 4096 + tag : ent.size + tag;
+          const max = (ent.encoding === 'gzip' ? core.MAX_STORED_GZIP_BYTES : ent.size) + tag;
           const stored = await cipherWhole(ent.dataTxId, max, true);
-          if (ent.encoding !== 'gzip' && stored.length !== ent.size + tag) throw new Error('the data is not the size it says');
+          core.checkStoredLength(ent, stored.length);
           const decrypted = await core.decryptWhole(ent, stored);
           const out = await core.unpackEntry(ent, decrypted);
           if (out.length <= CACHE_MAX) {
@@ -500,18 +513,13 @@ importScripts('_pa/core.js');
 
   async function serve(ent, req) {
     core.refuseEntry(ent);
-    // core.responseHeaders(entry) (validated type, charset for text, attachment for an unparseable type) when core has it.
-    const head = {
-      'Accept-Ranges': 'bytes',
-      'Cache-Control': 'no-store',
-      ...(core.responseHeaders ? core.responseHeaders(ent) : { 'Content-Type': ent.type }),
-      'X-Content-Type-Options': 'nosniff',
-    };
+    // The validated type (charset for text), nosniff, and a download for a type that does not parse.
+    const head = { 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', ...core.responseHeaders(ent), ...BASE_HEADERS };
     const isHead = req.method === 'HEAD';
     const plan = core.servePlan(ent);
     const rangeHeader = req.headers.get('range');
     const range = core.parseRange(rangeHeader, ent.size);
-    if (range.kind === 'unsatisfiable') return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */' + ent.size, 'X-Content-Type-Options': 'nosniff' } });
+    if (range.kind === 'unsatisfiable') return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */' + ent.size, ...BASE_HEADERS } });
     const partial = range.kind === 'range';
     const start = partial ? range.start : 0;
     const end = partial ? range.end : ent.size - 1;

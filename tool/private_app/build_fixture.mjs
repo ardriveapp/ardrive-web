@@ -112,7 +112,7 @@ const walk = (d, p = '') => fs.readdirSync(path.join(d, p), { withFileTypes: tru
  * The app's files: [{ path, plain, type, cipher, encoding?, stored? }].
  * `stored` is what is encrypted when it is not `plain` (gzip, or hostile bytes).
  */
-function appFiles({ marker, config, clip }) {
+function appFiles({ marker, config, clip, extra = [] }) {
   const files = [];
   const add = (p, plain, extra = {}) => files.push({ path: p, plain, type: extra.type || TYPES[path.extname(p)] || 'application/octet-stream', cipher: 'AES256-GCM', ...extra });
   for (const rel of walk(APP_SRC)) {
@@ -139,8 +139,10 @@ function appFiles({ marker, config, clip }) {
   add('ünï/café.txt', Buffer.from('café\n'));
   // hostile data a reader must not serve
   add('bad-gzip.txt', Buffer.from('this says gzip and is not'), { encoding: 'gzip' });
-  add('ctr-page.html', Buffer.from('<h1>unauthenticated page</h1>'), { cipher: 'AES256-CTR' });
+  // An unknown encoding: the bytes are served as they are, whole (a video is streamed only with no encoding).
+  add('br-video.mp4', ramp(3000), { type: 'video/mp4', encoding: 'br' });
   add('tampered.js', Buffer.from('window.__tampered = true;'), { tamper: true });
+  for (const e of extra) add(e.path, e.plain, e);
   return files;
 }
 
@@ -180,7 +182,7 @@ function selfCheck() {
 
 /** One sealed app. Returns what the harness needs; the files go into [out]. */
 const shared = new Map();
-function buildApp(out, name, { marker, config = {}, password, argon2 = FAST, clip, reuse, titleFor }) {
+function buildApp(out, name, { marker, config = {}, password, argon2 = FAST, clip, reuse, titleFor, extra }) {
   const publicationKey = reuse ? Buffer.from(reuse.publicationKey, 'base64url') : rand(32);
   const publicationId = reuse ? reuse.publicationId : uuid();
   const driveId = reuse ? reuse.driveId : uuid();
@@ -189,7 +191,7 @@ function buildApp(out, name, { marker, config = {}, password, argon2 = FAST, cli
   const title = titleFor || 'Secret app';
 
   const paths = {};
-  const files = [...appFiles({ marker, config, clip }), ...uploaderFiles()];
+  const files = [...appFiles({ marker, config, clip, extra }), ...uploaderFiles()];
   for (const f of files) {
     // One file is one transaction in every variant that has the same bytes.
     const sig = [f.path, f.cipher, f.encoding || '', f.tamper ? 't' : '', crypto.createHash('sha256').update(f.plain).digest('hex')].join('|');
@@ -263,6 +265,9 @@ export function buildFixture(out, { clip } = {}) {
   const bj = JSON.parse(fs.readFileSync(bp, 'utf8'));
   bj.slots[0].m = 4194304;
   fs.writeFileSync(bp, JSON.stringify(bj, null, 2));
+  // Entries the loader refuses when it opens the block: the whole app does not open.
+  keys['refuse-ctr-js'] = buildApp(out, 'refuse-ctr-js', { marker: 'r1', password: 'pw', clip, extra: [{ path: 'big.js', plain: crypto.randomBytes(2.5 * 1024 * 1024), type: 'application/x-javascript', cipher: 'AES256-CTR' }] });
+  keys['refuse-type'] = buildApp(out, 'refuse-type', { marker: 'r2', password: 'pw', clip, extra: [{ path: 'odd.bin', plain: Buffer.from('x'), type: 'not a type', cipher: 'AES256-GCM' }] });
   fs.writeFileSync(path.join(out, 'keys.json'), JSON.stringify(keys, null, 1));
   return keys;
 }

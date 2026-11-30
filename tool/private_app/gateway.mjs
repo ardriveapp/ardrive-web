@@ -45,6 +45,8 @@ const sites = {
   cra: { variant: 'cra', base: '/' },
   pwa: { variant: 'pwa', base: '/' },
   tamper: { variant: 'tamper', base: '/' },
+  'refuse-ctr-js': { variant: 'refuse-ctr-js', base: '/' },
+  'refuse-type': { variant: 'refuse-type', base: '/' },
   'slot-bounds': { variant: 'slot-bounds', base: '/' },
   moves: { variant: 'basic', base: '/' }, // an ArNS name that can be pointed at another version
   pathform: { variant: 'basic', base: `/${TX}/` },

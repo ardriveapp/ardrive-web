@@ -78,6 +78,30 @@
     });
   }
 
+  /** The body of [r] as bytes, refused past [max] (read as a stream). */
+  async function readLimited(r, max) {
+    const reader = r.body.getReader();
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > max) {
+        reader.cancel().catch(() => {});
+        throw new Error('too large');
+      }
+      chunks.push(value);
+    }
+    const out = new Uint8Array(total);
+    let at = 0;
+    for (const c of chunks) {
+      out.set(c, at);
+      at += c.length;
+    }
+    return out;
+  }
+
   async function main() {
     setState('starting');
     if (!('serviceWorker' in navigator)) return unsupported('no-service-worker');
@@ -137,9 +161,7 @@
     try {
       const r = await fetch(base + 'publication.json', { cache: 'no-store' });
       if (!r.ok) throw new Error('publication.json ' + r.status);
-      const text = await r.text();
-      if (text.length > core.MAX_PUBLICATION_JSON_BYTES) throw new Error('publication.json is too large');
-      config = core.parsePublicationText(text);
+      config = core.parsePublicationText(await readLimited(r, core.MAX_PUBLICATION_JSON_BYTES));
       parts = core.readPublication(config);
       if (config.scope.type !== 'app') throw new Error('not an app');
     } catch (e) {
