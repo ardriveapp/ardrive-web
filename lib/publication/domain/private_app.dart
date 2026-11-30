@@ -70,6 +70,18 @@ enum AppBlockerKind {
 
   /// This device has no key for the file.
   noKey,
+
+  /// A file stored with AES256-CTR (a file over 100 MiB) whose type a CTR
+  /// file may not have: CTR has no tag, so only data types come from it
+  /// (images, audio, video, fonts, PDF, zip, JSON, plain text). It can't be
+  /// served in an app; the owner names the files.
+  ctrType,
+
+  /// A gzipped file stored with AES256-CTR. It can't be served in an app.
+  gzipOnCtr,
+
+  /// A gzipped file whose size is over [maxStoredGzipBytes].
+  gzipTooLarge,
 }
 
 class AppBlocker {
@@ -117,7 +129,7 @@ class PrivateAppReport {
   final AppLeftOut leftOut;
 
   /// Paths of files that are not served, because the loader's own files are
-  /// at them: `sw.js` and `publication.json` at the root, and anything under
+  /// at them: `sw.js`, `publication.json` and `sealed` at the root, and anything under
   /// `_pa/`. They stay in the sealed block, as the spec allows.
   final List<String> shadowed;
 
@@ -132,10 +144,6 @@ class PrivateAppReport {
   AppBlocker? blocker(AppBlockerKind kind) =>
       blockers.where((b) => b.kind == kind).firstOrNull;
 }
-
-/// Whether the loader's own file answers at [path].
-bool isReservedAppPath(String path) =>
-    path == 'sw.js' || path == 'publication.json' || path.startsWith('_pa/');
 
 /// A file of the app that the plan will list.
 class AppFile {
@@ -386,6 +394,9 @@ class PrivateAppPlan {
     final found = await lookup([for (final f in walk.files) f.file.dataTxId]);
     final notIndexed = <String>[];
     final unsupported = <String>[];
+    final ctrType = <String>[];
+    final gzipOnCtr = <String>[];
+    final gzipTooLarge = <String>[];
     final noKey = <String>[];
     final entries = <String, SealedAppEntry>{};
     var sinceYield = 0;
@@ -401,6 +412,21 @@ class PrivateAppPlan {
         unsupported.add(f.path);
         continue;
       }
+      final type = _typeOf(file);
+      final gzip = _encodingOf(file) == 'gzip';
+      final ctr = tags.cipher == 'AES256-CTR';
+      if (gzip && ctr) {
+        gzipOnCtr.add(f.path);
+        continue;
+      }
+      if (gzip && file.size > maxStoredGzipBytes) {
+        gzipTooLarge.add(f.path);
+        continue;
+      }
+      if (ctr && !isCtrType(type)) {
+        ctrType.add(f.path);
+        continue;
+      }
       final key = await keys.keyFor(file.id);
       if (key == null) {
         noKey.add(f.path);
@@ -409,11 +435,11 @@ class PrivateAppPlan {
       entries[f.path] = SealedAppEntry(
         dataTxId: file.dataTxId,
         size: file.size,
-        type: _typeOf(file),
+        type: type,
         cipher: tags.cipher!,
         iv: iv,
         key: Uint8List.fromList(await key.extractBytes()),
-        encoding: _encodingOf(file),
+        encoding: gzip ? 'gzip' : null,
         fileId: file.id,
       );
       if (++sinceYield >= appKeyBatch) {
@@ -430,6 +456,12 @@ class PrivateAppPlan {
             paths: unsupported..sort()),
       if (noKey.isNotEmpty)
         AppBlocker(AppBlockerKind.noKey, paths: noKey..sort()),
+      if (ctrType.isNotEmpty)
+        AppBlocker(AppBlockerKind.ctrType, paths: ctrType..sort()),
+      if (gzipOnCtr.isNotEmpty)
+        AppBlocker(AppBlockerKind.gzipOnCtr, paths: gzipOnCtr..sort()),
+      if (gzipTooLarge.isNotEmpty)
+        AppBlocker(AppBlockerKind.gzipTooLarge, paths: gzipTooLarge..sort()),
     ];
     if (blockers.isNotEmpty) return blocked(blockers);
 
@@ -476,8 +508,13 @@ Uint8List? _ivOf(DataCipherTags tags) {
 
 String _typeOf(FileEntry file) {
   final declared = file.dataContentType;
-  if (declared != null && declared.isNotEmpty) return declared;
-  return lookupMimeType(file.name) ?? unknownAppType;
+  // A type the block's reader would refuse (one that does not parse, or has
+  // a control character) is replaced, not written.
+  if (declared != null && isServableType(declared)) {
+    return declared;
+  }
+  final named = lookupMimeType(file.name);
+  return named != null && isServableType(named) ? named : unknownAppType;
 }
 
 /// `gzip` when the file's metadata says its data is stored gzipped; no other

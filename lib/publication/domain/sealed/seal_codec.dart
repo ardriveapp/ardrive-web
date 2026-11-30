@@ -630,8 +630,67 @@ bool isAppPath(Object? key) {
   return key.split('/').every((s) => s.isNotEmpty && s != '.' && s != '..');
 }
 
+/// The largest file stored gzipped, and the largest `size` a reader inflates
+/// to.
+const maxStoredGzipBytes = 8 * 1024 * 1024;
+
+final _tchars = RegExp(r"^[a-z0-9!#$%&'*+.^_`|~-]+$");
+
+/// The type essence of a media type: parameters dropped, lowercased, and a
+/// strict `type/subtype` of two HTTP tokens. Null when it does not parse: a
+/// browser sniffs what it cannot parse, so such a type is never trusted.
+String? typeEssence(Object? type) {
+  if (type is! String) return null;
+  final essence = type.split(';').first.trim().toLowerCase();
+  final parts = essence.split('/');
+  return parts.length == 2 &&
+          _tchars.hasMatch(parts[0]) &&
+          _tchars.hasMatch(parts[1])
+      ? essence
+      : null;
+}
+
+// The only types an AES256-CTR entry may have. CTR is not authenticated, so
+// it is limited to what a browser shows as data and never runs or renders as
+// a document.
+const _ctrTypes = {
+  'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif',
+  'image/bmp', 'application/pdf', 'application/octet-stream',
+  'application/zip', 'application/json', 'text/plain', //
+};
+
+final _ctrFamily = RegExp(r'^(audio|video|font)/[^/]+$');
+
+/// Whether an AES256-CTR entry may have this type: an allowlist.
+bool isCtrType(Object? type) {
+  final essence = typeEssence(type);
+  if (essence == null) return false;
+  return _ctrTypes.contains(essence) || _ctrFamily.hasMatch(essence);
+}
+
+/// Whether a type must come from an AES256-GCM entry: it parses, and is not
+/// one a CTR entry may have.
+bool isExecutableType(Object? type) =>
+    typeEssence(type) != null && !isCtrType(type);
+
+/// Whether [path] is one the loader keeps for itself: `sw.js`,
+/// `publication.json`, `sealed` and everything under `_pa/`. A file of the
+/// app at one is shadowed.
+bool isReservedAppPath(String path) =>
+    path == 'sw.js' ||
+    path == 'publication.json' ||
+    path == 'sealed' ||
+    path.startsWith('_pa/');
+
+/// Whether [type] can be an entry's `type`: what the block's reader accepts.
+bool isServableType(Object? type) => _isMediaType(type);
+
 bool _isMediaType(Object? v) =>
-    v is String && v.isNotEmpty && v.length <= 255 && !_control.hasMatch(v);
+    v is String &&
+    v.isNotEmpty &&
+    v.length <= 255 &&
+    !_control.hasMatch(v) &&
+    typeEssence(v) != null;
 
 /// One entry of an app's `paths`: how to fetch and open one file.
 class SealedAppEntry {
@@ -702,6 +761,16 @@ SealedAppEntry _readAppEntry(String path, Object? entry) {
   final fileId = entry['fileId'];
   _need(!entry.containsKey('fileId') || _isUuid(fileId),
       '$what.fileId must be a lowercase UUID');
+  if (encoding == 'gzip') {
+    // A reader inflates to `size`, so `size` is capped; and a gzip is decoded
+    // only after a tag has checked it, which CTR has none of.
+    _need(size! <= maxStoredGzipBytes,
+        '$what.size is over the $maxStoredGzipBytes byte limit of a gzip entry');
+    _need(cipher == 'AES256-GCM', '$what: a gzip entry must be AES256-GCM');
+  }
+  // CTR data is not authenticated: only the allowlisted types come from it.
+  _need(cipher == 'AES256-GCM' || isCtrType(entry['type']),
+      '$what: a CTR entry must have a type CTR may carry');
   return SealedAppEntry(
     dataTxId: entry['dataTxId'] as String,
     size: size!,

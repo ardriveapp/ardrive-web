@@ -430,18 +430,26 @@ void main() {
         drive.file('index.html'),
         drive.file('sw.js'),
         drive.file('publication.json'),
+        drive.file('sealed'),
         drive.file('keep.js'),
       ], folders: [
         drive.folder('_pa', files: [drive.file('loader.js')]),
-        drive.folder('sub',
-            files: [drive.file('sw.js'), drive.file('publication.json')]),
+        drive.folder('sub', files: [
+          drive.file('sw.js'),
+          drive.file('publication.json'),
+          drive.file('sealed')
+        ]),
         drive.folder('_pager', files: [drive.file('x.js')]),
       ]);
       final result = await _prepare(drive, tree);
-      expect(result.report.shadowed,
-          unorderedEquals(['sw.js', 'publication.json', '_pa/loader.js']));
-      expect(result.plan!.paths.keys,
-          containsAll(['sw.js', 'publication.json', '_pa/loader.js']));
+      expect(
+          result.report.shadowed,
+          unorderedEquals(
+              ['sw.js', 'publication.json', 'sealed', '_pa/loader.js']));
+      expect(
+          result.plan!.paths.keys,
+          containsAll(
+              ['sw.js', 'publication.json', 'sealed', '_pa/loader.js']));
       expect(result.report.canPublish, isTrue);
     });
   });
@@ -504,6 +512,71 @@ void main() {
       final plan = (await _prepare(drive, tree, lookup: _Lookup(answer))).plan!;
       expect(plan.paths['movie.mp4']!.cipher, 'AES256-CTR');
       expect(plan.paths['index.html']!.cipher, 'AES256-GCM');
+    });
+
+    test('a CTR file of a type CTR may not carry blocks, and is named',
+        () async {
+      final tree = drive.app(files: [
+        drive.file('index.html'),
+        drive.file('huge.html', type: 'text/html'),
+        drive.file('huge.svg'),
+        drive.file('huge.mp4'),
+        drive.file('huge.bin', type: 'x'),
+        drive.file('huge.pdf', type: 'application/pdf'),
+      ]);
+      final answer = drive.indexed(tree);
+      for (final f
+          in tree.files.values.where((f) => f.name.startsWith('huge'))) {
+        answer[f.dataTxId] = DataCipherTags(cipher: 'AES256-CTR', iv: _iv);
+      }
+      final result = await _prepare(drive, tree, lookup: _Lookup(answer));
+      expect(result.plan, isNull);
+      // huge.bin has a type that does not parse, so it is a binary file.
+      expect(result.report.blocker(AppBlockerKind.ctrType)!.paths,
+          ['huge.html', 'huge.svg']);
+    });
+
+    test('a gzip file on CTR blocks', () async {
+      final tree = drive.app(files: [
+        drive.file('index.html'),
+        drive.file('big.mp4', metadata: '{"dataContentEncoding":"gzip"}'),
+      ]);
+      final answer = drive.indexed(tree);
+      answer[tree.files.values
+          .firstWhere((f) => f.name == 'big.mp4')
+          .dataTxId] = DataCipherTags(cipher: 'AES256-CTR', iv: _iv);
+      final result = await _prepare(drive, tree, lookup: _Lookup(answer));
+      expect(_kinds(result), [AppBlockerKind.gzipOnCtr]);
+      expect(
+          result.report.blocker(AppBlockerKind.gzipOnCtr)!.paths, ['big.mp4']);
+    });
+
+    test('a gzip file over 8 MiB blocks, at 8 MiB it does not', () async {
+      const gzip = '{"dataContentEncoding":"gzip"}';
+      final tree = drive.app(files: [
+        drive.file('index.html'),
+        drive.file('ok.js', metadata: gzip, size: maxStoredGzipBytes),
+        drive.file('big.js', metadata: gzip, size: maxStoredGzipBytes + 1),
+        drive.file('plain.js', size: maxStoredGzipBytes + 1),
+      ]);
+      final result = await _prepare(drive, tree);
+      expect(_kinds(result), [AppBlockerKind.gzipTooLarge]);
+      expect(result.report.blocker(AppBlockerKind.gzipTooLarge)!.paths,
+          ['big.js']);
+    });
+
+    test('a type that does not parse is replaced, not written', () async {
+      final tree = drive.app(files: [
+        drive.file('index.html', type: 'text/html'),
+        drive.file('a.png', type: 'x'),
+        drive.file('b.bin', type: 'text/html\r\nSet-Cookie: x=1'),
+      ]);
+      final plan = (await _prepare(drive, tree)).plan!;
+      expect(plan.paths['a.png']!.type, 'image/png');
+      expect(plan.paths['b.bin']!.type, unknownAppType);
+      readSealedAppBlock(plan.sealedBlock(), {
+        'scope': {'type': 'app', 'folderId': _rootId}
+      });
     });
 
     test('a file this device has no key for blocks', () async {

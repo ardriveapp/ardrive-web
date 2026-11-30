@@ -24,6 +24,28 @@ void sealingAppVectorTests() {
     final limits = appVectors['limits'] as Map;
     expect(maxAppPaths, limits['maxPaths']);
     expect(maxAppPathBytes, limits['maxPathBytes']);
+    expect(maxStoredGzipBytes, limits['maxGzipBytes']);
+  });
+
+  test('serving vectors: the type essence, and which types CTR may carry', () {
+    final cases = appListOf('serving');
+    expect(cases, isNotEmpty);
+    for (final v in cases) {
+      final type = v['type'];
+      final reason = jsonEncode(type);
+      expect(typeEssence(type), v['essence'], reason: reason);
+      expect(isCtrType(type), v['ctrAllowed'], reason: reason);
+      expect(isExecutableType(type), v['executable'], reason: reason);
+    }
+  });
+
+  test('reserved path vectors', () {
+    final cases = appListOf('reserved');
+    expect(cases, isNotEmpty);
+    for (final v in cases) {
+      expect(isReservedAppPath(v['path'] as String), v['reserved'],
+          reason: v['path'] as String);
+    }
   });
 
   test('app associated data vectors', () {
@@ -232,6 +254,80 @@ void sealingAppVectorTests() {
         hasLength(maxAppPaths));
     expect(() => readSealedAppBlock(blockOf(maxAppPaths + 1), appConfig),
         throwsA(sealError(SealErrorCode.invalid)));
+  });
+
+  Map<String, dynamic> withEntry(Map<String, dynamic> changes) {
+    final block = blockOf(1);
+    ((block['paths'] as Map)['f0.txt'] as Map).addAll(changes);
+    return block;
+  }
+
+  test('a gzip entry is GCM, and at most 8 MiB', () {
+    bool reads(Map<String, dynamic> changes) {
+      try {
+        readSealedAppBlock(withEntry(changes), appConfig);
+        return true;
+      } on SealError {
+        return false;
+      }
+    }
+
+    expect(reads({'encoding': 'gzip', 'size': maxStoredGzipBytes}), isTrue);
+    expect(
+        reads({'encoding': 'gzip', 'size': maxStoredGzipBytes + 1}), isFalse);
+    expect(
+        reads(
+            {'encoding': 'gzip', 'cipher': 'AES256-CTR', 'type': 'video/mp4'}),
+        isFalse);
+    // Not a gzip entry: any size, and an unknown encoding is ignored.
+    expect(reads({'size': maxStoredGzipBytes + 1}), isTrue);
+    expect(reads({'encoding': 'br', 'size': maxStoredGzipBytes + 1}), isTrue);
+  });
+
+  test('a CTR entry has a type CTR may carry; a type must parse', () {
+    bool reads(String type, {String cipher = 'AES256-CTR'}) {
+      try {
+        readSealedAppBlock(
+            withEntry({'type': type, 'cipher': cipher}), appConfig);
+        return true;
+      } on SealError {
+        return false;
+      }
+    }
+
+    for (final ok in [
+      'image/png',
+      'IMAGE/PNG',
+      'video/mp4; codecs="avc1"',
+      'audio/x-foo',
+      'font/woff2',
+      'application/pdf',
+      'application/octet-stream',
+      'application/zip',
+      'application/json',
+      'text/plain; charset=utf-8',
+    ]) {
+      expect(reads(ok), isTrue, reason: ok);
+    }
+    for (final bad in [
+      'text/html',
+      'image/svg+xml',
+      'application/xhtml+xml',
+      'text/javascript',
+      'application/wasm',
+      'text/css',
+      'application/xml',
+      'x',
+      'text/ html',
+      'audio/',
+      'video/mp4/x',
+      'application/vnd.foo',
+    ]) {
+      expect(reads(bad), isFalse, reason: bad);
+    }
+    // GCM serves anything that parses, and nothing that does not.
+    expect(reads('text/html', cipher: 'AES256-GCM'), isTrue);
+    expect(reads('x', cipher: 'AES256-GCM'), isFalse);
   });
 
   test('a path is NFC, well formed, and at most 1,024 bytes', () {
