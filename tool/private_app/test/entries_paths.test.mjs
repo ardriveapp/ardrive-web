@@ -123,8 +123,8 @@ test('isAppPath matches the spec', () => {
 // ---- requests (the full vector set is in vectors.test.mjs) -------------
 
 test('isReservedPath: sw.js, publication.json at the root, and everything under _pa/', () => {
-  for (const p of ['sw.js', 'publication.json', '_pa/loader.js', '_pa/x/y', '_pa/']) assert.ok(core.isReservedPath(p), p);
-  for (const p of ['', 'index.html', 'a/sw.js', 'a/publication.json', '_pa', '_pa.js', '_paX/a', 'SW.js', 'sw.js/x', 'sealed', 'assets/_pa/x']) {
+  for (const p of ['sw.js', 'publication.json', 'sealed', '_pa/loader.js', '_pa/x/y', '_pa/']) assert.ok(core.isReservedPath(p), p);
+  for (const p of ['', 'index.html', 'a/sw.js', 'a/publication.json', '_pa', '_pa.js', '_paX/a', 'SW.js', 'sw.js/x', 'sealed/x', 'a/sealed', 'assets/_pa/x']) {
     assert.ok(!core.isReservedPath(p), p);
   }
 });

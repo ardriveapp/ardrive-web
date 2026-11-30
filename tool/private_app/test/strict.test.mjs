@@ -73,14 +73,14 @@ test('a compressed file over 8 MiB is refused, at 8 MiB it is not', () => {
 test('CTR is an allowlist: images, audio, video, fonts, a few data types; the rest must be GCM', () => {
   const allowed = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp', 'audio/mpeg', 'audio/x-whatever', 'video/mp4',
     'Video/WebM; codecs=vp9', 'font/woff2', 'font/ttf', 'application/pdf', 'application/octet-stream', 'application/zip', 'application/json',
-    'text/plain', 'TEXT/PLAIN; charset=utf-8'];
+    'text/plain', 'TEXT/PLAIN; charset=utf-8', 'audio/x+xml'];  // the spec's list is by prefix: audio/* is audio/*
   for (const type of allowed) {
     assert.ok(core.ctrTypeAllowed(type), type);
     core.refuseEntry({ cipher: 'AES256-CTR', type, size: 1 });
   }
   const refused = ['text/html', 'text/html; charset=utf-8', 'TEXT/HTML', 'text/css', 'text/javascript', 'application/javascript', 'application/x-javascript',
     'text/ecmascript', 'application/wasm', 'image/svg+xml', 'application/xhtml+xml', 'text/xml', 'application/xml', 'application/rss+xml',
-    'application/atom+xml', 'audio/x+xml', 'text/html,x', 'text/html x', 'text', '/', 'text/', '/html', 'a/b/c', 'text/plain,html', 'image/x-icon',
+    'application/atom+xml', 'text/html,x', 'text/html x', 'text', '/', 'text/', '/html', 'a/b/c', 'text/plain,html', 'image/x-icon',
     'image/tiff', 'application/x-shockwave-flash', 'text/csv', 'text/markdown', '', ' ', undefined, null, 5, {}, 'text/ht\u0000ml'];
   for (const type of refused) {
     assert.ok(!core.ctrTypeAllowed(type), String(type));

@@ -295,7 +295,7 @@
     return key.split('/').every((s) => s !== '' && s !== '.' && s !== '..');
   }
 
-  const isMediaType = (v) => typeof v === 'string' && v.length > 0 && v.length <= 255 && !CONTROL.test(v);
+  const isMediaType = (v) => typeof v === 'string' && v.length > 0 && v.length <= 255 && !CONTROL.test(v) && essenceOf(v) !== null;
 
   function readAppEntry(path, entry) {
     const what = 'paths[' + JSON.stringify(path) + ']';
@@ -464,8 +464,8 @@
 
   // ---- paths and requests -----------------------------------------------
 
-  /** What the loader keeps: sw.js and publication.json at the root, and everything under _pa/. */
-  const isReservedPath = (rel) => rel === 'sw.js' || rel === 'publication.json' || rel.startsWith('_pa/');
+  /** What the loader keeps: sw.js, publication.json and sealed at the root, and everything under _pa/. */
+  const isReservedPath = (rel) => rel === 'sw.js' || rel === 'publication.json' || rel === 'sealed' || rel.startsWith('_pa/');
 
   /**
    * The key of `paths` a request asks for, or null when it names no valid
@@ -608,25 +608,16 @@
     }
   }
 
-  const baseType = (type) => String(type).split(';')[0].trim().toLowerCase();
-  const EXECUTABLE_TYPES = [
-    'text/html', 'application/xhtml+xml', 'text/xml', 'application/xml', 'text/xsl',
-    'text/javascript', 'application/javascript', 'application/x-javascript', 'text/ecmascript',
-    'application/ecmascript', 'text/jscript', 'text/livescript', 'application/wasm', 'text/css', 'image/svg+xml',
-  ];
-
   /**
-   * Whether a browser would run or render the data as a page: HTML, XML,
-   * JavaScript, CSS, WebAssembly, SVG and any `+xml` type. Served only from
-   * an AES256-GCM entry, whose tag has been checked.
+   * Whether a type must come from an AES256-GCM entry, served only after the
+   * whole tag is checked: it parses and is not one a CTR entry may have
+   * (HTML, XML, `+xml`, JavaScript in any spelling, CSS, SVG, WebAssembly and
+   * every type nobody listed). As seal.mjs isExecutableType.
    */
-  const isExecutableType = (type) => {
-    const t = baseType(type);
-    return EXECUTABLE_TYPES.includes(t) || t.endsWith('+xml');
-  };
+  const isExecutableType = (type) => essenceOf(type) !== null && !ctrTypeAllowed(type);
 
   /** Audio and video: the only entries that may be streamed before a tag can be checked. */
-  const isMediaStreamType = (type) => /^(audio|video)\//.test(baseType(type));
+  const isMediaStreamType = (type) => /^(audio|video)\//.test(essenceOf(type) || '');
 
   /** Whether [entry] may be streamed before the whole of it is authenticated. */
   const mayStreamUnauthenticated = (entry) =>
@@ -644,11 +635,19 @@
     if (plain !== entry.size) throw new CoreError('refused', 'size ' + entry.size + ' is not the ' + plain + ' byte length of the data');
   }
 
-  /** `type/subtype` of a media type, parameters dropped and lowercased; null unless both halves are plain tokens. */
+  const TCHARS = /^[a-z0-9!#$%&'*+.^_`|~-]+$/;
+
+  /**
+   * The type essence of a media type: parameters dropped, lowercased, and a
+   * strict `type/subtype` of two HTTP tokens. Null when it does not parse
+   * (`x`, `text/html,foo`, `text/ html`): a browser sniffs what it cannot
+   * parse, so such a type is never trusted. As seal.mjs typeEssence.
+   */
   function essenceOf(type) {
     if (typeof type !== 'string') return null;
-    const t = type.split(';')[0].trim().toLowerCase();
-    return /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/.test(t) ? t : null;
+    const essence = type.split(';')[0].trim().toLowerCase();
+    const parts = essence.split('/');
+    return parts.length === 2 && TCHARS.test(parts[0]) && TCHARS.test(parts[1]) ? essence : null;
   }
 
   const CTR_TYPES = [
@@ -663,7 +662,7 @@
    */
   function ctrTypeAllowed(type) {
     const t = essenceOf(type);
-    return t !== null && !t.endsWith('+xml') && (CTR_TYPES.includes(t) || /^(audio|video|font)\//.test(t));
+    return t !== null && (CTR_TYPES.includes(t) || /^(audio|video|font)\/[^/]+$/.test(t));
   }
 
   /** Why [entry] cannot be served, or null. Depends on the entry alone. */
@@ -693,8 +692,8 @@
    * what the files are), and nosniff. A type that does not parse is served as
    * a download: octet-stream, attachment.
    */
-  function responseHeaders(entry) {
-    const t = essenceOf(entry.type);
+  function responseHeaders(entryOrType) {
+    const t = essenceOf(entryOrType !== null && typeof entryOrType === 'object' ? entryOrType.type : entryOrType);
     const headers = { 'X-Content-Type-Options': 'nosniff' };
     if (t === null) {
       headers['Content-Type'] = 'application/octet-stream';
