@@ -263,7 +263,7 @@ Keyword?: <a word the owner chose>   (repeated)
 { arweave/paths manifest }
 ```
 
-`Publication-Kind: app` is written on the Publication transaction of a private app page (see Private publications) and on no other. Its `Publication-Scope` is the app's folder ID. The tag lets a list tell an app from a folder page from the tags alone, without fetching `publication.json`. It is optional, no reader may depend on it, and a reader ignores tags it does not know. *Proposed 2026-11-30 and easy to change: without the tag a list reads each `publication.json` to find the scope.*
+`Publication-Kind: app` is written on the Publication transaction of a private app page (see Private publications) and on no other. Its `Publication-Scope` is the app's folder ID. The tag lets a list tell an app from a folder page from the tags alone, without fetching `publication.json`. It is optional, no reader may depend on it, and a reader ignores tags it does not know. *Decided 2026-11-30: without the tag a list would read each `publication.json` to find the scope.*
 
 `Publication-Version` is written to the same number as the `publication.json` `version`. No reader reads the tag and nothing checks it against the JSON. It exists for future compatibility. The `version` in `publication.json` is what a reader acts on. Neither is related to the ArFS version.
 
