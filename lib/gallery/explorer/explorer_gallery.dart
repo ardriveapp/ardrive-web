@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:ardrive/blocs/drive_detail/drive_detail_cubit.dart';
+import 'package:ardrive/gallery/explorer/folder_cover.dart';
 import 'package:ardrive/gallery/explorer/gallery_item_tile.dart';
 import 'package:ardrive/gallery/explorer/gallery_model.dart';
 import 'package:ardrive/gallery/explorer/gallery_selection.dart';
@@ -44,6 +45,7 @@ class ExplorerGallery extends StatefulWidget {
     this.sortOrder,
     this.lockMultiSelect = false,
     this.scrollController,
+    this.readFolderFiles,
   });
 
   /// The folder's visible rows, in the cubit's order.
@@ -62,6 +64,13 @@ class ExplorerGallery extends StatefulWidget {
   /// A sync is holding multi-select shut, as it does the list's.
   final bool lockMultiSelect;
   final ScrollController? scrollController;
+
+  /// Reads the files directly inside a folder from the local database, for
+  /// folder tiles' covers; without it they show the plain folder mark.
+  final Future<List<FileDataTableItem>> Function(
+    String driveId,
+    String folderId,
+  )? readFolderFiles;
 
   @override
   State<ExplorerGallery> createState() => _ExplorerGalleryState();
@@ -138,6 +147,22 @@ class _ExplorerGalleryState extends State<ExplorerGallery> {
 
   FocusNode _nodeFor(ArDriveDataTableItem item) =>
       _nodes.putIfAbsent(item.id, () => FocusNode(debugLabel: item.name));
+
+  FolderCoverReader? _covers;
+
+  /// One reader for the gallery's life: it remembers what it read.
+  FolderCoverReader? _coversFor(AppLocalizations l10n) {
+    if (widget.readFolderFiles == null) return null;
+    return _covers ??= FolderCoverReader(
+      readFiles: (driveId, folderId) =>
+          widget.readFolderFiles!(driveId, folderId),
+      sortOf: context.read<DriveDetailCubit>().sortForFolder,
+      typeLabel: (item) => driveTableTypeLabel(
+        l10n,
+        driveTableType(contentType: item.contentType, name: item.name),
+      ),
+    );
+  }
 
   GalleryModel _modelFor(AppLocalizations l10n) {
     final key = Object.hash(
@@ -612,6 +637,7 @@ class _ExplorerGalleryState extends State<ExplorerGallery> {
                     onOpen: () => _open(item),
                     onSelectForMenu: () => _selectForMenu(item),
                     onLongPress: () => _longPress(item),
+                    folderCovers: _coversFor(l10n),
                   );
                 },
               ),

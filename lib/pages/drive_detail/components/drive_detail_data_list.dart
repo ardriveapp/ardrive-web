@@ -27,6 +27,31 @@ bool _multiSelectLocked(BuildContext context, String driveId) =>
     ) ||
     !context.watch<ActivityTracker>().isMultiSelectEnabled;
 
+/// Reads the files in a folder from the local database, for folder covers.
+/// None when the database is not there.
+Future<List<FileDataTableItem>> Function(String, String)? _folderFilesReader(
+  BuildContext context,
+) {
+  final DriveDao dao;
+  try {
+    dao = context.read<DriveDao>();
+  } catch (_) {
+    return null;
+  }
+  return (driveId, folderId) async {
+    final rows = await dao
+        .filesInFolderWithLicenseAndRevisionTransactions(
+          driveId: driveId,
+          parentFolderId: folderId,
+        )
+        .get();
+    return [
+      for (var i = 0; i < rows.length; i++)
+        DriveDataTableItemMapper.toFileDataTableItem(rows[i], i, true),
+    ];
+  };
+}
+
 /// The folder shown as a gallery, in the sort the reader gave it in the list.
 Widget _buildGallery(
   BuildContext context, {
@@ -50,6 +75,7 @@ Widget _buildGallery(
     sortOrder: sort?.order,
     lockMultiSelect: lockMultiSelect,
     scrollController: scrollController,
+    readFolderFiles: _folderFilesReader(context),
   );
   // A publication shows visitors the folder as published.
   if (PublicationMode.isOn) return gallery;

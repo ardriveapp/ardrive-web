@@ -1,3 +1,4 @@
+import 'package:ardrive/gallery/explorer/folder_cover.dart';
 import 'package:ardrive/gallery/explorer/gallery_selection.dart';
 import 'package:ardrive/gallery/image_loader/gallery_image_loader.dart';
 import 'package:ardrive/gallery/image_loader/gallery_variant_picker.dart';
@@ -92,6 +93,7 @@ class GalleryItemTile extends StatefulWidget {
     required this.onOpen,
     required this.onSelectForMenu,
     required this.onLongPress,
+    this.folderCovers,
   });
 
   final ArDriveDataTableItem item;
@@ -110,6 +112,9 @@ class GalleryItemTile extends StatefulWidget {
   /// A right-click: choose the item first when it is not chosen.
   final VoidCallback onSelectForMenu;
   final VoidCallback onLongPress;
+
+  /// Reads a folder's cover images; null shows the plain folder mark.
+  final FolderCoverReader? folderCovers;
 
   @override
   State<GalleryItemTile> createState() => _GalleryItemTileState();
@@ -346,17 +351,34 @@ class _GalleryItemTileState extends State<GalleryItemTile> {
       item.isHidden,
       tile(
         content: item is FolderDataTableItem
-            ? _FolderContent(name: item.name)
+            ? _FolderContent(
+                folder: item,
+                drive: widget.drive,
+                loader: widget.loader,
+                covers: widget.folderCovers,
+              )
             : _TypeContent(item: item),
       ),
     );
   }
 }
 
-class _FolderContent extends StatelessWidget {
-  const _FolderContent({required this.name});
+/// The cover's width and height: inside a folder tile 48 px tall on a phone,
+/// so it stays smaller than a photo tile.
+const double _coverSide = 32;
 
-  final String name;
+class _FolderContent extends StatelessWidget {
+  const _FolderContent({
+    required this.folder,
+    required this.drive,
+    required this.loader,
+    required this.covers,
+  });
+
+  final FolderDataTableItem folder;
+  final Drive drive;
+  final GalleryImageLoader loader;
+  final FolderCoverReader? covers;
 
   @override
   Widget build(BuildContext context) {
@@ -369,11 +391,26 @@ class _FolderContent extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: ArDriveSpacing.md),
         child: Row(
           children: [
-            ArDriveIcons.folderFilled(size: 20, color: tokens.iconMid),
+            // The first images inside as a 2x2 cover; the plain mark while
+            // there are none (or none are known yet).
+            SizedBox.square(
+              dimension: _coverSide,
+              child: FolderCoverMosaic(
+                folder: folder,
+                drive: drive,
+                loader: loader,
+                reader: covers,
+                side: _coverSide,
+                fallback: Center(
+                  child: ArDriveIcons.folderFilled(
+                      size: 20, color: tokens.iconMid),
+                ),
+              ),
+            ),
             const SizedBox(width: ArDriveSpacing.sm),
             Expanded(
               child: Text(
-                name,
+                folder.name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: typography.paragraphNormal(
