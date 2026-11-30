@@ -63,13 +63,12 @@ or a Material spinner or progress bar, outside this package's style files; a
 file with a real reason, such as a wallet's brand colour, is listed there
 with that reason.
 
-Status colours come from the [brand palette](https://ardrive.io/brand-kit/):
-info from brand Info `#3142C4`, success from brand Success `#18A957`, and
-error from the brand reds (the `solidRed` primitives). A lighter or darker
-shade of the same hue is fine where the brand value can't be read on its
-container. The palette has no warning colour, so a warning is neutral: a
-raised surface, its edge and the normal text colour, with the warning icon
-carrying the meaning. Don't add a yellow, orange or pink.
+Only errors get a coloured box, from the brand reds (the `solidRed`
+primitives). Info, warning and success notices are neutral: a raised surface,
+its edge and the normal text colour, with the type's icon carrying the
+meaning. Success keeps the brand Success green (`#18A957`, darker in light)
+for its icon and small accents, such as a copy button's tick or a strong
+password. Don't add a blue, yellow, orange or pink.
 
 ### Monospace
 
@@ -211,6 +210,6 @@ flutter test
 Tests wrap a widget in `ArDriveApp(builder: (context) => MaterialApp(...))`,
 which provides the dark theme; pass `themeData: lightTheme()` for light.
 `test/src/styles/status_colors_test.dart` checks that every status colour pair
-meets WCAG AA contrast for text (4.5:1) in both themes, that warning is a
-grey and that error is one of the brand reds, so a status colour that breaks
+meets WCAG AA contrast for text (4.5:1) in both themes, that info, warning
+and the success box are grey and that error is one of the brand reds, so a status colour that breaks
 any of those fails the suite.

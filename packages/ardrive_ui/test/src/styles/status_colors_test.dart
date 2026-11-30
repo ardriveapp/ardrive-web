@@ -51,20 +51,40 @@ void main() {
         });
       });
 
-      // The brand palette has no warning colour: a warning is neutral and
-      // its icon carries the meaning. Neutral means the theme's own greys,
-      // which lean faintly warm in light (no channel more than 8 apart),
-      // never a yellow or orange.
-      test('warning is neutral', () {
-        for (final c in [
-          tokens.statusWarningFg,
-          tokens.statusWarningContainer,
-          tokens.statusWarningStroke,
-        ]) {
+      // Only errors get a coloured box: info, warning and success are
+      // neutral and their icons carry the meaning. Neutral means the theme's
+      // own greys, which lean faintly warm in light (no channel more than 8
+      // apart), never a blue, yellow or green.
+      void expectGrey(List<Color> colors) {
+        for (final c in colors) {
           final channels = [c.red, c.green, c.blue];
           final spread = channels.reduce(math.max) - channels.reduce(math.min);
           expect(spread <= 8, isTrue, reason: '$c is not a grey');
         }
+      }
+
+      test('info is neutral', () {
+        expectGrey([
+          tokens.statusInfoFg,
+          tokens.statusInfoContainer,
+          tokens.statusInfoStroke,
+        ]);
+      });
+
+      test('warning is neutral', () {
+        expectGrey([
+          tokens.statusWarningFg,
+          tokens.statusWarningContainer,
+          tokens.statusWarningStroke,
+        ]);
+      });
+
+      // Success keeps its green for the icon and small accents only.
+      test('a success box is neutral', () {
+        expectGrey([
+          tokens.statusSuccessContainer,
+          tokens.statusSuccessStroke,
+        ]);
       });
 
       // Nor an error colour of its own: errors use the brand reds.
