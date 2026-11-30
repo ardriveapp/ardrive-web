@@ -163,10 +163,10 @@ class Primitives {
   final Color transparent900_4;
 }
 
-/// The brand kit's status colours (https://ardrive.io/brand-kit/). The kit
-/// has no warning colour and no error colour of its own: warnings are neutral
-/// and errors use the brand reds, the solidRed primitives.
-const _brandInfo = Color(0xff3142c4);
+/// The brand kit's Success colour (https://ardrive.io/brand-kit/). Notices
+/// are neutral boxes: only errors get a coloured box, from the brand reds, the
+/// solidRed primitives. Success keeps its green for the icon and small
+/// accents, such as a copy button's tick.
 const _brandSuccess = Color(0xff18a957);
 
 class ArDriveColorTokens {
@@ -275,11 +275,9 @@ class ArDriveColorTokens {
       iconLow: primitives.solidGrey400,
       iconMid: primitives.solidGrey200,
       iconHigh: primitives.solidGrey50,
-      // A lighter tint of the brand Info hue: the brand value itself is too
-      // dark to read on a dark container.
-      statusInfoFg: const Color(0xff8b98f9),
-      statusInfoContainer: const Color(0xff111833),
-      statusInfoStroke: const Color(0xff253293),
+      statusInfoFg: textHigh,
+      statusInfoContainer: containerRaised,
+      statusInfoStroke: strokeHigh,
       statusWarningFg: textHigh,
       statusWarningContainer: containerRaised,
       statusWarningStroke: strokeHigh,
@@ -287,8 +285,8 @@ class ArDriveColorTokens {
       statusErrorContainer: primitives.solidRed200,
       statusErrorStroke: primitives.solidRed400,
       statusSuccessFg: _brandSuccess,
-      statusSuccessContainer: const Color(0xff052211),
-      statusSuccessStroke: const Color(0xff0a4423),
+      statusSuccessContainer: containerRaised,
+      statusSuccessStroke: strokeHigh,
     );
   }
 
@@ -343,9 +341,9 @@ class ArDriveColorTokens {
       iconLow: primitives.solidGrey500,
       iconMid: primitives.solidGrey600,
       iconHigh: primitives.solidGrey700,
-      statusInfoFg: _brandInfo,
-      statusInfoContainer: const Color(0xffeceefe),
-      statusInfoStroke: const Color(0xffb1bafb),
+      statusInfoFg: textHigh,
+      statusInfoContainer: containerRaised,
+      statusInfoStroke: strokeHigh,
       statusWarningFg: textHigh,
       statusWarningContainer: containerRaised,
       statusWarningStroke: strokeHigh,
@@ -355,8 +353,8 @@ class ArDriveColorTokens {
       // A darker shade of the brand Success hue: the brand value itself is
       // too light to read on a light container.
       statusSuccessFg: const Color(0xff11763d),
-      statusSuccessContainer: const Color(0xfff4fbf7),
-      statusSuccessStroke: const Color(0xffd1eedd),
+      statusSuccessContainer: containerRaised,
+      statusSuccessStroke: strokeHigh,
     );
   }
 
@@ -417,10 +415,10 @@ class ArDriveColorTokens {
   /// Container fills the surface behind it and Stroke draws its edge. Body
   /// text on a status container stays [textHigh].
   ///
-  /// They come from the brand palette: info and success from the brand Info
-  /// and Success hues, error from the brand reds. The palette has no warning
-  /// colour, so warning is neutral, a raised surface with the normal text
-  /// colour, and its icon carries the meaning.
+  /// Only error has a coloured box, from the brand reds. Info, warning and
+  /// success are neutral boxes, a raised surface with its edge, and each
+  /// type's icon carries the meaning. Success keeps the brand Success green
+  /// as its Fg, for its icon and small accents.
   final Color statusInfoFg;
   final Color statusInfoContainer;
   final Color statusInfoStroke;
