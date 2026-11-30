@@ -137,7 +137,9 @@
     try {
       const r = await fetch(base + 'publication.json', { cache: 'no-store' });
       if (!r.ok) throw new Error('publication.json ' + r.status);
-      config = core.parsePublicationText(await r.text());
+      const text = await r.text();
+      if (text.length > core.MAX_PUBLICATION_JSON_BYTES) throw new Error('publication.json is too large');
+      config = core.parsePublicationText(text);
       parts = core.readPublication(config);
       if (config.scope.type !== 'app') throw new Error('not an app');
     } catch (e) {

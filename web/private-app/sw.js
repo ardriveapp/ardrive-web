@@ -41,7 +41,34 @@ importScripts('_pa/core.js');
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const text = (body, status) =>
-    new Response(body, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
+    new Response(body, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
+
+  /** The body of [r] as bytes, refused as soon as it passes [max] bytes (read as a stream, so a hostile length cannot fill memory). */
+  async function readLimited(r, max) {
+    const len = Number(r.headers.get('content-length'));
+    if (max != null && len > max) throw new CoreError('refused', 'the data is larger than allowed');
+    if (!r.body) return new Uint8Array(await r.arrayBuffer());
+    const reader = r.body.getReader();
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (max != null && total > max) {
+        reader.cancel().catch(() => {});
+        throw new CoreError('refused', 'the data is larger than allowed');
+      }
+      chunks.push(value);
+    }
+    const out = new Uint8Array(total);
+    let at = 0;
+    for (const c of chunks) {
+      out.set(c, at);
+      at += c.length;
+    }
+    return out;
+  }
 
   // ---- the device's store (IndexedDB), keyed by scope so apps on one origin do not meet ----
   const idb = () =>
@@ -139,10 +166,7 @@ importScripts('_pa/core.js');
     for (let i = 0; i < 3 && !buf; i++) {
       try {
         const r = await upstream(id);
-        const len = Number(r.headers.get('content-length'));
-        if (max != null && len > max) throw new CoreError('refused', 'the data is larger than its entry says');
-        buf = await r.arrayBuffer();
-        if (max != null && buf.byteLength > max) throw new CoreError('refused', 'the data is larger than its entry says');
+        buf = await readLimited(r, max);
       } catch (e) {
         if (e instanceof CoreError) throw e;
         err = e;
@@ -153,7 +177,7 @@ importScripts('_pa/core.js');
     if (!buf) throw err;
     // Ids are permanent, so a copy never goes stale. Only whole, plausible bodies are kept.
     if (cache && cacheable && buf.byteLength <= CACHE_MAX) cache.put(url, new Response(buf.slice(0))).catch(() => {});
-    return new Uint8Array(buf);
+    return buf;
   }
 
   // ---- publication.json ----
@@ -163,7 +187,7 @@ importScripts('_pa/core.js');
     try {
       const r = await fetch(new URL('publication.json', SCOPE_URL), { cache: 'no-store', signal: c.signal });
       if (!r.ok) throw new Error('publication.json ' + r.status);
-      const configText = await r.text();
+      const configText = new TextDecoder('utf-8', { fatal: true }).decode(await readLimited(r, core.MAX_PUBLICATION_JSON_BYTES));
       return { config: core.parsePublicationText(configText), configText };
     } finally {
       clearTimeout(t);
@@ -476,12 +500,18 @@ importScripts('_pa/core.js');
 
   async function serve(ent, req) {
     core.refuseEntry(ent);
-    const head = { 'Content-Type': ent.type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+    // core.responseHeaders(entry) (validated type, charset for text, attachment for an unparseable type) when core has it.
+    const head = {
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': 'no-store',
+      ...(core.responseHeaders ? core.responseHeaders(ent) : { 'Content-Type': ent.type }),
+      'X-Content-Type-Options': 'nosniff',
+    };
     const isHead = req.method === 'HEAD';
     const plan = core.servePlan(ent);
     const rangeHeader = req.headers.get('range');
     const range = core.parseRange(rangeHeader, ent.size);
-    if (range.kind === 'unsatisfiable') return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */' + ent.size } });
+    if (range.kind === 'unsatisfiable') return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */' + ent.size, 'X-Content-Type-Options': 'nosniff' } });
     const partial = range.kind === 'range';
     const start = partial ? range.start : 0;
     const end = partial ? range.end : ent.size - 1;

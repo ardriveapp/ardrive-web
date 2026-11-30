@@ -114,7 +114,7 @@ const fetchIn = (page, url, init) =>
   page.evaluate(async ([u, i]) => {
     const r = await fetch(u, i || {});
     const b = new Uint8Array(await r.arrayBuffer());
-    return { status: r.status, type: r.headers.get('content-type'), cr: r.headers.get('content-range'), serve: r.headers.get('x-private-app-serve'), ce: r.headers.get('content-encoding'), bytes: Array.from(b) };
+    return { status: r.status, type: r.headers.get('content-type'), cr: r.headers.get('content-range'), serve: r.headers.get('x-private-app-serve'), ce: r.headers.get('content-encoding'), nosniff: r.headers.get('x-content-type-options'), bytes: Array.from(b) };
   }, [url, init]);
 const buf = (r) => Buffer.from(r.bytes);
 
@@ -266,6 +266,13 @@ await guard('1 first visit', async () => {
   const info = await fetchIn(page, '/ar-io/info');
   const gq = await fetchIn(page, '/graphql');
   row('N11 non-app same-origin requests (/ar-io/info, /graphql) go to the gateway', /"site":"basic"/.test(buf(info).toString()) && /"site":"basic"/.test(buf(gq).toString()), buf(info).toString() + ' ' + buf(gq).toString());
+  const nos = [];
+  for (const [u, init] of [['index.html'], ['assets/logo.png'], ['assets/logo.png', { headers: { Range: 'bytes=99999999-' } }], ['media/big.wav', { headers: { Range: 'bytes=0-9' } }], ['notes.txt'], ['bad-gzip.txt'], ['ctr-page.html'], ['tampered.js'], ['/__proto__']]) {
+    const f = await fetchIn(page, u, init);
+    // The gateway's own routes (the last) are not the worker's responses.
+    if (u !== '/__proto__') nos.push(u + ':' + f.nosniff);
+  }
+  row('N12 every response of the worker carries X-Content-Type-Options: nosniff (served, ranged, refused, failed)', nos.every((x) => x.endsWith(':nosniff')), nos.join(' '));
   const gz = await fetchIn(page, 'notes.txt', { headers: { Range: 'bytes=17-33' } });
   const notes = Buffer.from('compressed notes\n'.repeat(400));
   const gzFull = await fetchIn(page, 'notes.txt');
