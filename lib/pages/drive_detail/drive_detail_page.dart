@@ -928,7 +928,11 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
                                                 .centerStart,
                                             child: PrivateDriveCaption(
                                               isPrivate: driveDetailState
-                                                  .currentDrive.isPrivate,
+                                                      .currentDrive.isPrivate &&
+                                                  !PublicationMode.isOn,
+                                              // Whole, or not at all: never
+                                              // "Encr...".
+                                              hideWhenCut: true,
                                             ),
                                           ),
                                         ),
@@ -1422,16 +1426,6 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
               ],
             ),
           ),
-        // A private drive says so under the folder's name.
-        if (state.currentDrive.isPrivate)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, ArDriveSpacing.xs),
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              child:
-                  PrivateDriveCaption(isPrivate: state.currentDrive.isPrivate),
-            ),
-          ),
         // The same warning the wide table carries. A phone reads a
         // half-walked drive exactly as a desktop does, and this is the
         // surface with the least room to work out for itself that a short
@@ -1710,7 +1704,7 @@ class ArDriveItemListTile extends StatelessWidget {
 /// menu button shares so the two menus line up.
 const double mobileExplorerRowEndPadding = 16;
 
-class MobileFolderNavigation extends StatelessWidget {
+class MobileFolderNavigation extends StatefulWidget {
   final List<BreadCrumbRowInfo> path;
   final String driveName;
   final bool isShowingHiddenFiles;
@@ -1725,7 +1719,68 @@ class MobileFolderNavigation extends StatelessWidget {
   });
 
   @override
+  State<MobileFolderNavigation> createState() => _MobileFolderNavigationState();
+}
+
+class _MobileFolderNavigationState extends State<MobileFolderNavigation> {
+  List<BreadCrumbRowInfo> get path => widget.path;
+  String get driveName => widget.driveName;
+  bool get isPrivate => widget.isPrivate;
+
+  final _titleKey = GlobalKey(debugLabel: 'folder title');
+
+  /// Where the title's text starts, from this bar's left edge: after the back
+  /// arrow and the lock, wherever they are. The private line starts there.
+  double? _titleLeft;
+
+  void _measureTitle() {
+    if (!mounted) return;
+    final title = _titleKey.currentContext?.findRenderObject();
+    final bar = context.findRenderObject();
+    if (title is! RenderBox ||
+        bar is! RenderBox ||
+        !title.attached ||
+        !bar.attached) {
+      return;
+    }
+    final left = title.localToGlobal(Offset.zero, ancestor: bar).dx;
+    if (left != _titleLeft) setState(() => _titleLeft = left);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    // A publication shows what it is, not that its drive is private.
+    final caption = isPrivate && !PublicationMode.isOn;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _measureTitle());
+    final bar = _titleBar(context);
+    if (!caption) return bar;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        bar,
+        // Under the title's text, wherever that starts; not drawn until it
+        // is known, so it never shows at the edge for a frame.
+        Visibility(
+          visible: _titleLeft != null,
+          maintainSize: true,
+          maintainAnimation: true,
+          maintainState: true,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              _titleLeft ?? 0,
+              ArDriveSpacing.xxs,
+              mobileExplorerRowEndPadding,
+              ArDriveSpacing.xs,
+            ),
+            child: const PrivateDriveCaption(isPrivate: true),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _titleBar(BuildContext context) {
     // The list pages' title row height, so the title sits where Your
     // drives' does on a phone.
     return SizedBox(
@@ -1782,6 +1837,7 @@ class MobileFolderNavigation extends StatelessWidget {
                               ),
                             Expanded(
                               child: Text(
+                                key: _titleKey,
                                 _pathToName(
                                   path.isEmpty ? driveName : path.last.text,
                                 ),

@@ -87,21 +87,43 @@ class EncryptedUploadNote extends StatelessWidget {
 /// how sharing a private drive works, so it says "people with the key" and
 /// not "only you". Draws nothing for a public drive.
 class PrivateDriveCaption extends StatelessWidget {
-  const PrivateDriveCaption({super.key, required this.isPrivate});
+  const PrivateDriveCaption({
+    super.key,
+    required this.isPrivate,
+    this.hideWhenCut = false,
+  });
 
   final bool isPrivate;
+
+  /// Draw nothing when the room is too narrow for the whole sentence, rather
+  /// than a cut one.
+  final bool hideWhenCut;
 
   @override
   Widget build(BuildContext context) {
     if (!isPrivate) return const SizedBox.shrink();
     final typography = ArDriveTypographyNew.of(context);
     final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
-    return Text(
-      appLocalizationsOf(context).privateDriveCaption,
+    final words = appLocalizationsOf(context).privateDriveCaption;
+    final style = typography.caption(color: colorTokens.textMid);
+    final text = Text(
+      words,
       key: const ValueKey('private-drive-caption'),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: typography.caption(color: colorTokens.textMid),
+      style: style,
     );
+    if (!hideWhenCut) return text;
+    return LayoutBuilder(builder: (context, constraints) {
+      final painter = TextPainter(
+        text: TextSpan(text: words, style: style),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 1,
+      )..layout();
+      final fits = painter.width <= constraints.maxWidth;
+      painter.dispose();
+      return fits ? text : const SizedBox.shrink();
+    });
   }
 }

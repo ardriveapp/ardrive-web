@@ -63,4 +63,37 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.byKey(const ValueKey('private-drive-caption')), findsOneWidget);
   });
+
+  testWidgets('hideWhenCut draws it whole or not at all', (tester) async {
+    Future<void> inWidth(double width) async {
+      await tester.pumpWidget(ArDriveTheme(
+        themeData: lightTheme(),
+        child: MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: width,
+                child: const PrivateDriveCaption(
+                    isPrivate: true, hideWhenCut: true),
+              ),
+            ),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    await inWidth(600);
+    expect(find.text(words), findsOneWidget);
+    await inWidth(120);
+    expect(find.text(words), findsNothing);
+    expect(find.byKey(const ValueKey('private-drive-caption')), findsNothing);
+  });
 }
