@@ -8,12 +8,11 @@ import 'package:ardrive/gallery/explorer/gallery_model.dart';
 import 'package:ardrive/gallery/explorer/gallery_selection.dart';
 import 'package:ardrive/gallery/explorer/gallery_tile_size.dart';
 import 'package:ardrive/gallery/image_loader/gallery_image_loader.dart';
+import 'package:ardrive/gallery/preview/photo_full_screen.dart';
 import 'package:ardrive/models/models.dart';
-import 'package:ardrive/pages/drive_detail/components/full_screen_preview_request.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
 import 'package:ardrive/pages/drive_detail/models/drive_table_columns.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
-import 'package:ardrive/utils/constants.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
@@ -252,17 +251,7 @@ class _ExplorerGalleryState extends State<ExplorerGallery> {
     }
     // A photo opens to full screen, as in a photo app; closing it comes
     // back to the grid. Anything else opens in the details panel as before.
-    if (item is FileDataTableItem &&
-        supportedImageTypesInFilePreview.contains(item.contentType)) {
-      // Not tied to this widget: on a phone the details page takes the
-      // gallery's place while the photo is open.
-      FullScreenPreviewRequest.request(
-          fileId: item.id,
-          onClosed: () {
-            if (!cubit.isClosed) cubit.closeDetails();
-          });
-    }
-    cubit.openDataItem(item);
+    if (!openPhotoFullScreen(cubit, item)) cubit.openDataItem(item);
   }
 
   void _longPress(ArDriveDataTableItem item) {

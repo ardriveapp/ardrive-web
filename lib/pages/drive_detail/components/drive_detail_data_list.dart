@@ -458,6 +458,9 @@ Widget _buildDataListContent(
           clickOpens: PublicationMode.isOn,
           onRowTap: (item) => _selectRow(context, item),
           onRowOpen: (item) => _openRow(context, item),
+          // Space on a chosen photo is a quick look: the full-screen preview.
+          onRowQuickLook: (item) =>
+              openPhotoFullScreen(context.read<DriveDetailCubit>(), item),
           sortRows: (list, columnIndex, ascDescSort) => sortExplorerRows(
             list,
             columnIndex,

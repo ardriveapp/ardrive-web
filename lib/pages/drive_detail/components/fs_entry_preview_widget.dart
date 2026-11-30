@@ -1901,7 +1901,7 @@ class _ImagePreviewWidgetState extends State<ImagePreviewWidget> {
     if (_hasNext) widget.onNextImageNavigate!.call();
   }
 
-  /// Full screen: the arrows move, Escape closes.
+  /// Full screen: the arrows move, Escape and Space close.
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
@@ -1915,7 +1915,10 @@ class _ImagePreviewWidgetState extends State<ImagePreviewWidget> {
       _next();
       return KeyEventResult.handled;
     }
-    if (key == LogicalKeyboardKey.escape && event is KeyDownEvent) {
+    // Space opened it from the list or the gallery, so Space closes it, but
+    // not on a key repeat: holding Space down must not close and reopen.
+    if ((key == LogicalKeyboardKey.escape || key == LogicalKeyboardKey.space) &&
+        event is KeyDownEvent) {
       Navigator.of(context).maybePop();
       return KeyEventResult.handled;
     }

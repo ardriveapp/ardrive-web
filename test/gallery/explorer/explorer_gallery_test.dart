@@ -142,7 +142,10 @@ void main() {
     when(() => detailCubit.selectItems(any())).thenAnswer((_) async {});
   });
 
-  tearDown(() => loader.dispose());
+  tearDown(() {
+    loader.dispose();
+    FullScreenPreviewRequest.cancel();
+  });
 
   /// The gallery in the explorer's providers, as a widget the test can
   /// rebuild with new props.
@@ -154,6 +157,7 @@ void main() {
     bool lock = false,
     int? sortColumn,
     TableSort? sortOrder,
+    Widget? above,
   }) =>
       ArDriveTheme(
         themeData: dark
@@ -180,16 +184,21 @@ void main() {
                 ],
                 child: Portal(
                   child: Scaffold(
-                    body: ExplorerGallery(
-                      items: items,
-                      drive: drive,
-                      folderId: 'root',
-                      selectedItem: selected,
-                      multiSelected: multi,
-                      sortColumn: sortColumn,
-                      sortOrder: sortOrder,
-                      lockMultiSelect: lock,
-                    ),
+                    body: Column(children: [
+                      if (above != null) above,
+                      Expanded(
+                        child: ExplorerGallery(
+                          items: items,
+                          drive: drive,
+                          folderId: 'root',
+                          selectedItem: selected,
+                          multiSelected: multi,
+                          sortColumn: sortColumn,
+                          sortOrder: sortOrder,
+                          lockMultiSelect: lock,
+                        ),
+                      ),
+                    ]),
                   ),
                 ),
               ),
@@ -455,6 +464,34 @@ void main() {
       await tester.pump();
 
       verify(() => detailCubit.openDataItem(b)).called(1);
+    });
+
+    testWidgets('Space opens the focused photo in the full-screen preview',
+        (tester) async {
+      await pump(tester, app(all));
+      await mouseTap(tester, tileOf('Pier.jpg'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+
+      verify(() => detailCubit.openDataItem(b)).called(1);
+      expect(FullScreenPreviewRequest.take('b'), isNotNull);
+    });
+
+    testWidgets('Space typed in a text field opens nothing', (tester) async {
+      final field = FocusNode();
+      addTearDown(field.dispose);
+      await pump(
+        tester,
+        app(all, above: TextField(focusNode: field)),
+      );
+      await mouseTap(tester, tileOf('Pier.jpg'));
+      field.requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+
+      verifyNever(() => detailCubit.openDataItem(any()));
+      expect(FullScreenPreviewRequest.take('b'), isNull);
     });
 
     testWidgets('Shift selects the range from the last click', (tester) async {

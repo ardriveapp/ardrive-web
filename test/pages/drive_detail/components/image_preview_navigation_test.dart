@@ -129,6 +129,30 @@ void main() {
     expect(find.byType(ImagePreviewWidget), findsNothing);
   });
 
+  testWidgets('full screen: Space closes it, as it opened it', (tester) async {
+    await pump(
+      tester,
+      Builder(
+        builder: (context) => TextButton(
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+              builder: (_) => Scaffold(body: preview(fullScreen: true)))),
+          child: const Text('open'),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImagePreviewWidget), findsOneWidget);
+
+    // The arrows keep moving; Space closes.
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    expect(next, 1);
+    expect(find.byType(ImagePreviewWidget), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(find.byType(ImagePreviewWidget), findsNothing);
+  });
+
   testWidgets(
       'a view that asks for full screen gets it, and hears when it closes',
       (tester) async {
