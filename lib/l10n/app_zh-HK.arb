@@ -825,6 +825,14 @@
   "@downloadNetworkErrorDescription": {
     "description": "Description for network error during download"
   },
+  "downloadCannotOpen": "無法開啟此檔案",
+  "@downloadCannotOpen": {
+    "description": "Title of the download failure dialog shown when a file stored gzipped does not unpack to the file it describes"
+  },
+  "downloadCannotOpenDescription": "未儲存任何內容。檔案的儲存資料與其聲明不符，無法解壓縮。重試也無濟於事。",
+  "@downloadCannotOpenDescription": {
+    "description": "Says that nothing was saved because the file's stored data cannot be unpacked, and that retrying cannot help"
+  },
   "downloadFileNotFound": "找不到檔案",
   "@downloadFileNotFound": {
     "description": "Title when downloaded file is not found on any gateway"

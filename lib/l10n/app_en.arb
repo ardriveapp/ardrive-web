@@ -1361,6 +1361,14 @@
   "@downloadNeedsKeyDescription": {
     "description": "Explains that the download was refused because the file is encrypted and no key was supplied"
   },
+  "downloadCannotOpen": "This file can't be opened",
+  "@downloadCannotOpen": {
+    "description": "Title of the download failure dialog shown when a file stored gzipped does not unpack to the file it describes"
+  },
+  "downloadCannotOpenDescription": "Nothing was saved. The file's stored data doesn't match what it says it is, so it can't be unpacked. Trying again won't help.",
+  "@downloadCannotOpenDescription": {
+    "description": "Says that nothing was saved because the file's stored data cannot be unpacked, and that retrying cannot help"
+  },
   "downloadFileNotFound": "File not found",
   "@downloadFileNotFound": {
     "description": "Title when downloaded file is not found on any gateway"

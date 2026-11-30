@@ -237,6 +237,19 @@ class FileDownloadDialog extends StatelessWidget {
                     ),
                   ],
                 );
+              case FileDownloadFailureReason.fileCannotBeOpened:
+                // Not retryable: the same bytes would unpack the same way.
+                return _modalWrapper(
+                  title: appLocalizationsOf(context).downloadCannotOpen,
+                  description:
+                      appLocalizationsOf(context).downloadCannotOpenDescription,
+                  actions: [
+                    ModalAction.close(
+                      action: () => Navigator.pop(context),
+                      title: appLocalizationsOf(context).close,
+                    ),
+                  ],
+                );
               case FileDownloadFailureReason.fileAboveLimit:
                 return _fileDownloadFailedDueToFileAbovePrivateLimit(context);
               case FileDownloadFailureReason
