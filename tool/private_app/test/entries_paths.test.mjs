@@ -190,6 +190,8 @@ test('linkKeyFromHash: #k=, #/?k=, and nothing for a malformed key', () => {
   assert.equal(core.linkKeyFromHash(`#k=${'B'.repeat(43)}`), null, 'not canonical');
   assert.equal(core.linkKeyFromHash(`#k=${'B'.repeat(43)}&k=${key}`), key, 'the last k wins');
   assert.equal(core.linkKeyFromHash(`#k=${key}&k=bad`), null, 'and a bad last k is none');
+  const k2 = 'qyyMWjI5pWr1sqCUrDlkA1oIbM1BeyJXWW0cvA3Mch4';
+  assert.equal(core.linkKeyFromHash(`#k=${k2}&k=${'B'.repeat(43)}&k=${key}`), key, 'of three, the last');
   assert.equal(core.linkKeyFromHash(`#key=${key}`), null);
   assert.equal(core.linkKeyFromHash(`#xk=${key}`), null);
   assert.equal(core.linkKeyFromHash(''), null);

@@ -128,3 +128,28 @@ test('storedLengths: size is the plaintext length', () => {
   }
   core.checkStoredLength({ cipher: 'AES256-GCM', size: 5000, encoding: 'gzip' }, 300);
 });
+
+// Streams no compressor writes, built by hand, with a CRC32 and ISIZE that match what a lenient inflater would produce.
+function member(deflate, plain) {
+  const head = Buffer.from([0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3]);
+  const tr = Buffer.alloc(8);
+  tr.writeUInt32LE(zlib.crc32(plain), 0);
+  tr.writeUInt32LE(plain.length, 4);
+  return Uint8Array.from(Buffer.concat([head, deflate, tr]));
+}
+
+test('inflate refuses a back-reference before the start, and a stored block with a bad NLEN', async () => {
+  // Fixed block: length 3 (code 257), distance 1 (code 0), end of block, with nothing written yet.
+  // Bits, LSB first: BFINAL 1, BTYPE 01, then 0000001 (257), 00000 (distance 1), 0000000 (256).
+  const bitsOf = [1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  const bytesOut = [];
+  for (let i = 0; i < bitsOf.length; i += 8) bytesOut.push(bitsOf.slice(i, i + 8).reduce((a, b, k) => a | (b << k), 0));
+  const entry = { cipher: 'AES256-GCM', encoding: 'gzip', size: 3 };
+  await assert.rejects(core.unpackEntry(entry, member(Buffer.from(bytesOut), Buffer.alloc(3))), core.CoreError, 'distance too far back');
+
+  // Stored block: final, LEN 3, NLEN not LEN's complement.
+  const stored = Buffer.concat([Buffer.from([1, 3, 0, 0, 0]), Buffer.from('abc')]);
+  await assert.rejects(core.unpackEntry(entry, member(stored, Buffer.from('abc'))), core.CoreError, 'bad NLEN');
+  const ok = Buffer.concat([Buffer.from([1, 3, 0, 0xfc, 0xff]), Buffer.from('abc')]);
+  assert.deepEqual(await core.unpackEntry(entry, member(ok, Buffer.from('abc'))), Uint8Array.from(Buffer.from('abc')));
+});
