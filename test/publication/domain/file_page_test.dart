@@ -16,7 +16,11 @@ const _owner = 'iKryOeZQMONi2965nKz528htMMN_sBcjlhc-VncoRjA';
 const _dataTx = 'DATAtx0000000000000000000000000000000000000';
 const _metadataTx = 'METAtx0000000000000000000000000000000000000';
 
-FileRevision _revision({String name = 'Lake.jpg'}) => FileRevision(
+FileRevision _revision({
+  String name = 'Lake.jpg',
+  String? customJsonMetadata,
+}) =>
+    FileRevision(
       fileId: _fileId,
       driveId: _driveId,
       name: name,
@@ -29,6 +33,7 @@ FileRevision _revision({String name = 'Lake.jpg'}) => FileRevision(
       dateCreated: DateTime.utc(2026),
       action: 'create',
       isHidden: false,
+      customJsonMetadata: customJsonMetadata,
     );
 
 String _pageJson({
@@ -100,6 +105,27 @@ void main() {
       expect(config.file!.name, isNull);
       // The share page reads the rest by decrypting the metadata.
       expect(filePagePayload(config).name, isNull);
+    });
+
+    test('says nothing of how the file is stored: the metadata does', () {
+      // A private file may be stored gzipped, and `dataContentEncoding` in its
+      // encrypted metadata is the only thing that says so. The page is public,
+      // so the field stays out of it, and the share page that opens the page
+      // reads the field with the rest of the metadata (it refuses a gzip
+      // stream until it has).
+      final stored = buildFilePageBlock(
+        revision: _revision(
+          name: 'Secret plans.pdf',
+          customJsonMetadata: '{"dataContentEncoding":"gzip"}',
+        ),
+        cipher: (cipher: 'AES256-GCM', cipherIv: 'aXZpdml2aXZpdml2'),
+      );
+      final storedPage = _pageJson(privacy: 'private', file: stored);
+
+      expect(storedPage, isNot(contains('gzip')));
+      expect(storedPage, isNot(contains('dataContentEncoding')));
+      expect(stored, block);
+      expect(filePagePayload(PublicationConfig.parse(storedPage)).name, isNull);
     });
 
     test('is refused when it carries the name', () {
