@@ -134,6 +134,20 @@ class ArDriveNotice extends StatelessWidget {
             onPressed: onAction,
           );
 
+    // An icon set on a line of body text, centred on it, so the icon has
+    // that line's baseline.
+    Widget onTextLine(Widget child) => RichText(
+          // RichText, not Text, so finders and screen readers still see
+          // the message as the notice's only text.
+          textScaler: MediaQuery.textScalerOf(context),
+          text: TextSpan(
+            style: typography.paragraphNormal(color: colorTokens.textHigh),
+            children: [
+              WidgetSpan(alignment: PlaceholderAlignment.middle, child: child),
+            ],
+          ),
+        );
+
     return Semantics(
       container: true,
       liveRegion: type == ArDriveNoticeType.error,
@@ -151,14 +165,16 @@ class ArDriveNotice extends StatelessWidget {
               ? Border(bottom: BorderSide(color: stroke))
               : Border.all(color: stroke),
         ),
+        // Baseline alignment lines the icon and the close button up with
+        // the first line of text, also when an action on the same line
+        // centres that text against the button's height.
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
           children: [
-            // Lines the icon up with the first line of text.
-            Padding(
-              padding: const EdgeInsets.only(top: 1),
-              child: ExcludeSemantics(
-                child: leading == null
+            ExcludeSemantics(
+              child: onTextLine(
+                leading == null
                     ? icon
                     : SizedBox.square(
                         dimension: 20,
@@ -192,9 +208,11 @@ class ArDriveNotice extends StatelessWidget {
                     borderRadius: BorderRadius.circular(ArDriveRadius.sm),
                     child: Padding(
                       padding: const EdgeInsets.all(2),
-                      child: ArDriveIcons.x(
-                        size: 18,
-                        color: colorTokens.iconMid,
+                      child: onTextLine(
+                        ArDriveIcons.x(
+                          size: 18,
+                          color: colorTokens.iconMid,
+                        ),
                       ),
                     ),
                   ),

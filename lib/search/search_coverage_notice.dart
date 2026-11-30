@@ -133,9 +133,8 @@ class SearchCoverageNotice extends StatelessWidget {
           child: ArDriveNotice(
             type: failed ? ArDriveNoticeType.error : ArDriveNoticeType.info,
             message: '$lead $status',
-            leading: syncing
-                ? ArDriveSpinner(color: colorTokens.statusInfoFg)
-                : null,
+            leading:
+                syncing ? ArDriveSpinner(color: colorTokens.iconMid) : null,
             actionLabel: syncing
                 ? null
                 : failed

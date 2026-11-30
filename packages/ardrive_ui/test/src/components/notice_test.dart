@@ -159,4 +159,47 @@ void main() {
     expect(find.byType(ArDriveIcon), findsOneWidget);
     expect(find.byType(ArDriveSpinner), findsNothing);
   });
+
+  // With the action beside the message, the text is centred against the
+  // button; the icon and the close button follow the text, not the top.
+  for (final (label, width) in [('beside', 900.0), ('under', 400.0)]) {
+    testWidgets('the icon and close line up with the text, action $label',
+        (tester) async {
+      await tester.pumpWidget(wrap(SizedBox(
+        width: width,
+        child: ArDriveNotice(
+          type: ArDriveNoticeType.info,
+          message: 'Needs thumbnails.',
+          actionLabel: 'Make thumbnails',
+          onAction: () {},
+          onDismiss: () {},
+        ),
+      )));
+
+      final textY = tester.getCenter(find.text('Needs thumbnails.')).dy;
+      final iconY = tester
+          .getCenter(find
+              .descendant(
+                  of: find.byType(ArDriveNotice),
+                  matching: find.byType(ArDriveIcon))
+              .first)
+          .dy;
+      final closeY = tester
+          .getCenter(find.descendant(
+              of: find.byType(InkWell), matching: find.byType(ArDriveIcon)))
+          .dy;
+      expect((iconY - textY).abs(), lessThanOrEqualTo(1.5),
+          reason: 'icon at $iconY, text at $textY');
+      expect((closeY - textY).abs(), lessThanOrEqualTo(1.5),
+          reason: 'close at $closeY, text at $textY');
+      final buttonY = tester.getCenter(find.byType(ArDriveButtonNew)).dy;
+      if (label == 'beside') {
+        expect((buttonY - textY).abs(), lessThanOrEqualTo(1.5),
+            reason: 'the action shares the text line');
+      } else {
+        expect(buttonY, greaterThan(textY + 10),
+            reason: 'the action drops under the text');
+      }
+    });
+  }
 }
