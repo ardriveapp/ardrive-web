@@ -58,6 +58,12 @@ jobs:
           flutter config --enable-web
           flutter build web --release --dart-define=environment=production --pwa-strategy=none --no-web-resources-cdn --source-maps --dart2js-optimization=O2
 
+      # A release that lists privateApps must carry the loader it was built
+      # with, byte for byte (docs/PUBLICATIONS.md, "The release gate"). Before
+      # Firebase, which goes live first.
+      - name: Check the private app loader is in the build
+        run: bash tool/check_private_app_release.sh build build/web
+
       # Disribute to Firebase
       - uses: FirebaseExtended/action-hosting-deploy@v0
         with:
@@ -77,11 +83,6 @@ jobs:
       # once per Flutter version.
       - name: Add the fallback fonts
         run: bash tool/fetch_fallback_fonts.sh
-
-      # A release that lists privateApps must carry the loader it was built
-      # with, byte for byte (docs/PUBLICATIONS.md, "The release gate").
-      - name: Check the private app loader is in the build
-        run: bash tool/check_private_app_release.sh build build/web
 
       # Deploy to Arweave, gzipped: each file is stored compressed with a
       # `Content-Encoding: gzip` tag, which gateways send with the bytes, so a
