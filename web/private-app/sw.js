@@ -633,7 +633,11 @@ importScripts('_pa/core.js');
     if (bypass) return passAside(req);
     if (!state) return nav ? fetch(req) : text('Locked', 503); // navigation: the gateway answers with the unlock page
     const hit = core.resolveRequest(state.block, raw, { navigate: nav });
-    if (hit.kind === 'notfound' || core.isReservedPath(hit.key)) return nav ? text('Not found', 404) : passThrough(req, url, raw);
+    if (hit.kind === 'notfound' || core.isReservedPath(hit.key)) {
+      // The browser's own look for an icon the app does not have is answered empty, not with a 404 in the console.
+      if (probe === 'favicon.ico' && !nav) return new Response(null, { status: 204, headers: BASE_HEADERS });
+      return nav ? text('Not found', 404) : passThrough(req, url, raw);
+    }
     const entry = Object.prototype.hasOwnProperty.call(state.block.paths, hit.key) ? state.block.paths[hit.key] : null;
     if (!entry) return text('Not found', 404);
     if (req.method !== 'GET' && req.method !== 'HEAD') return text('Method not allowed', 405);
@@ -713,7 +717,7 @@ importScripts('_pa/core.js');
   }
 
   // Decrypts as bytes arrive, and picks up where it stopped if the gateway drops the connection.
-  function streamPlain(ent, start, end) {
+  function streamPlain(ent, start, end, signal) {
     let pos = start - (start % 16); // where the next undecrypted byte is, a block boundary
     let skip = start - pos;
     let carry = new Uint8Array(0);
@@ -721,6 +725,9 @@ importScripts('_pa/core.js');
     let fails = 0;
     const budget = { left: RETRY_BUDGET }; // retries of this stream, in all
     let stopped = false;
+    // A seek or a replaced request ends the read in more than one way (cancel, an abort, a stream that is already closed); none of them is an error.
+    const gone = (ctrl) => stopped || ctrl.desiredSize === null || (signal && signal.aborted);
+    if (signal) signal.addEventListener('abort', () => { stopped = true; if (reader) reader.cancel().catch(() => {}); });
     let left = end - start + 1; // bytes still owed to the page
     return new ReadableStream({
       async pull(ctrl) {
@@ -755,20 +762,29 @@ importScripts('_pa/core.js');
               skip = 0;
               if (out.length > left) out = out.subarray(0, left);
               left -= out.length;
-              if (out.length) ctrl.enqueue(out);
+              if (gone(ctrl)) { stopped = true; if (reader) reader.cancel().catch(() => {}); return; }
+              if (out.length) {
+                try {
+                  ctrl.enqueue(out);
+                } catch (e) {
+                  stopped = true; // the stream was closed under us
+                  if (reader) reader.cancel().catch(() => {});
+                  return;
+                }
+              }
             }
             if (done || left <= 0) {
               if (reader) reader.cancel().catch(() => {});
-              ctrl.close();
+              try { ctrl.close(); } catch (e) { /* the page already went away */ }
               return;
             }
             if (usable) return;
           } catch (e) {
             if (reader) reader.cancel().catch(() => {});
             reader = null;
-            if (stopped) return; // the page stopped reading (a seek, or the tab closed)
+            if (gone(ctrl)) return; // the page stopped reading (a seek, or the tab closed)
             if (++fails > 4 || --budget.left < 0) {
-              ctrl.error(e);
+              try { ctrl.error(e); } catch (x) { /* already closed */ }
               return;
             }
             await sleep(300 * fails);
@@ -847,7 +863,7 @@ importScripts('_pa/core.js');
     head['X-Private-App-Serve'] = plan; // what the harness checks: 'stream' or 'whole'
     if (plan === 'stream') {
       head['Content-Length'] = String(end - start + 1);
-      return new Response(isHead ? null : streamPlain(ent, start, end), { status, headers: head });
+      return new Response(isHead ? null : streamPlain(ent, start, end, req.signal), { status, headers: head });
     }
     const pt = await getPlain(ent);
     if (isHtml) {

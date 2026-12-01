@@ -194,6 +194,8 @@ await guard('1 first visit', async () => {
   row('1a first visit shows the unlock form', true);
   row('1a2 the page title comes from publication.json', (await page.title()) === 'Secret app', await page.title());
   row('1b wrong password is refused with the page\'s words', (await unlock(page, 'nope')) === 'modal:' + WRONG);
+  const swErrors = [];
+  page.on('console', (m) => { if (/ServiceWorker intercepted|NS_ERROR_/.test(m.text())) swErrors.push(m.text().slice(0, 140)); });
   const t0 = Date.now();
   s = await unlock(page, keys.basic.password);
   const r = s === 'app' ? await report(page) : null;
@@ -204,6 +206,17 @@ await guard('1 first visit', async () => {
   row('1e2 audio in a GCM file: metadata + seek (streamed)', /^dur 34\.0 seeked 27\.2/.test(r.audio2), String(r.audio2));
   if (clipPath) row('1e3 video: metadata + seek to 80%', /^dur \d+\.\d seeked \d+\.\d/.test(r.video) && Number(/seeked ([\d.]+)/.exec(r.video)[1]) > 0.7 * Number(/dur ([\d.]+)/.exec(r.video)[1]), String(r.video));
   else row('1e3 video seek', null, 'skipped: no clip.webm (set PA_CLIP)');
+  if (clipPath) {
+    // Seeks that replace each other: ranges aborted half way, and the worker must not call that an error.
+    await page.evaluate(async () => {
+      const v = document.getElementById('vid');
+      for (const f of [0.2, 0.9, 0.4, 0.8, 0.1, 0.7, 0.3]) { v.currentTime = v.duration * f; await new Promise((r) => setTimeout(r, 90)); }
+    });
+    await sleep(1200);
+    row('1e3b quick seeks that abort and replace each other leave no "ServiceWorker intercepted the request" error in the console' + (name === 'firefox' ? ' (Firefox logs one when its media cache cancels an intercepted request, NS_ERROR_PARSED_DATA_CACHED, even for a response served whole: noted, not failed)' : ''), name === 'firefox' ? null : swErrors.length === 0, `${swErrors.length} logged`);
+  }
+  const ico = await fetchIn(page, '/favicon.ico');
+  row('1e3c an icon the app does not have is answered empty (204), not a 404', ico.status === 204, String(ico.status));
   const media = ['media/big.wav', 'media/long.wav', ...(clipPath ? ['media/clip.webm'] : [])];
   const whole = await page.evaluate(async (fs) => {
     const out = {};
