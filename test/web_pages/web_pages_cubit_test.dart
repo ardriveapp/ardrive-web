@@ -135,6 +135,44 @@ void main() {
     expect(cubit.state.pages.single.folderName, 'Docs');
   });
 
+  test('a title that arrives after the owner left is not shown', () async {
+    await drive('site');
+    await folder('docs', 'site', 'Docs');
+    whenListen(
+      publications,
+      const Stream<PublicationsState>.empty(),
+      initialState: PublicationsState({
+        'site': DrivePublications(publications: [
+          _publication('p-docs',
+              driveId: 'site', folderId: 'docs', at: DateTime(2026, 4)),
+        ]),
+      }),
+    );
+    final login = StreamController<ProfileState>();
+    whenListen(
+      profileCubit,
+      login.stream,
+      initialState: ProfileLoggedIn(user: fakeUserJson, useTurbo: false),
+    );
+    final release = Completer<String?>();
+    final cubit = WebPagesCubit(
+      driveDao: db.driveDao,
+      publicationsCubit: publications,
+      profileCubit: profileCubit,
+      readTitle: (txId) => release.future,
+    );
+    addTearDown(cubit.close);
+    await loaded(cubit);
+    // Sign out while the title is still being read.
+    login.add(ProfileCheckingAvailability());
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(cubit.state.pages, isEmpty);
+    release.complete('Field guide');
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    expect(cubit.state.pages, isEmpty);
+    await login.close();
+  });
+
   test('publications and deployments in one list, newest first', () async {
     await drive('site');
     await drive('blog');

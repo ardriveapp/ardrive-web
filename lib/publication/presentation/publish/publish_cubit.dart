@@ -841,7 +841,9 @@ class PublishCubit extends Cubit<PublishState> {
     final refused = settings == null
         ? null
         : await _refuseUnsoundPrevious(
-            settings, app?.configTxId ?? _previousContent?.configTxId);
+            settings,
+            app?.configTxId ?? _previousContent?.configTxId,
+            app?.configSha256 ?? _previousContent?.configSha256);
     if (refused != null) return (PublishBlock.other, refused);
     final key = settings == null
         ? null
@@ -935,8 +937,8 @@ class PublishCubit extends Cubit<PublishState> {
   /// slots of an update come from a file a gateway served, and a gateway
   /// that lies could add or drop one: the file must be signed by the drive's
   /// owner, and be the kind of thing the publication began as.
-  Future<String?> _refuseUnsoundPrevious(
-      Map<String, dynamic> settings, String? configTxId) async {
+  Future<String?> _refuseUnsoundPrevious(Map<String, dynamic> settings,
+      String? configTxId, List<int>? configSha256) async {
     final what = isApp ? 'app' : 'page';
     final publication = previous;
     if (publication == null) return null;
@@ -973,7 +975,12 @@ class PublishCubit extends Cubit<PublishState> {
     // bytes than were signed. A second gateway must serve the same ones.
     final bool? agree;
     try {
-      agree = await _deps.repository.bytesAgreeOnSecondGateway(configTxId);
+      if (configSha256 == null) {
+        return "This $what's settings couldn't be checked, so it can't be "
+            'updated here.';
+      }
+      agree = await _deps.repository
+          .bytesAgreeOnSecondGateway(configTxId, configSha256);
     } on PublicationReadException catch (e) {
       logger.w('[publication] the previous settings were not re-read: $e');
       return "This $what's settings couldn't be checked against the "

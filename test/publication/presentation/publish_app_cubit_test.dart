@@ -179,7 +179,7 @@ void main() {
         .thenAnswer((_) async => _release());
     when(() => repository.readTransactionOwner(any()))
         .thenAnswer((_) async => fakeUserJson.walletAddress);
-    when(() => repository.bytesAgreeOnSecondGateway(any()))
+    when(() => repository.bytesAgreeOnSecondGateway(any(), any()))
         .thenAnswer((_) async => true);
     when(() => repository.readDataCiphers(any())).thenAnswer((i) async => {
           for (final id in i.positionalArguments.first as Iterable<String>)
@@ -625,6 +625,7 @@ void main() {
       when(() => repository.readAppContent('OLD')).thenAnswer((_) async =>
           PublishedApp(
               configTxId: 'OLDCFG',
+              configSha256: const [1],
               paths: {'sealed': 'S' * 43},
               settings: settings,
               folderId: _appFolder,
@@ -658,6 +659,7 @@ void main() {
       when(() => repository.readAppContent('OLD')).thenAnswer((_) async =>
           PublishedApp(
               configTxId: configTxId,
+              configSha256: const [1],
               paths: {'sealed': 'S' * 43},
               settings: settings,
               folderId: _appFolder,
@@ -767,7 +769,7 @@ void main() {
     test('settings that differ on a second gateway refuse the update',
         () async {
       final (settings, _) = await firstVersion();
-      when(() => repository.bytesAgreeOnSecondGateway('OLDCFG'))
+      when(() => repository.bytesAgreeOnSecondGateway('OLDCFG', any()))
           .thenAnswer((_) async => false);
       final c = await loadedUpdate(settings);
       expect(c.state.stage, PublishStage.blocked);
@@ -777,7 +779,7 @@ void main() {
 
     test('no second gateway to ask is try again', () async {
       final (settings, _) = await firstVersion();
-      when(() => repository.bytesAgreeOnSecondGateway('OLDCFG'))
+      when(() => repository.bytesAgreeOnSecondGateway('OLDCFG', any()))
           .thenAnswer((_) async => null);
       final c = await loadedUpdate(settings);
       expect(c.state.stage, PublishStage.blocked);
@@ -839,6 +841,7 @@ void main() {
       when(() => repository.readAppContent('OLD')).thenAnswer((_) async =>
           PublishedApp(
               configTxId: 'OLDCFG',
+              configSha256: const [1],
               paths: {'sealed': 'S' * 43},
               settings: settings,
               folderId: _appFolder,
@@ -897,6 +900,7 @@ void main() {
       when(() => repository.readAppContent('OLD')).thenAnswer((_) async =>
           PublishedApp(
               configTxId: 'OLDCFG',
+              configSha256: const [1],
               paths: {'sealed': 'S' * 43},
               settings: settings,
               folderId: _appFolder,
@@ -1048,6 +1052,7 @@ void main() {
       when(() => repository.readAppContent('OLD')).thenAnswer((_) async =>
           PublishedApp(
               configTxId: 'OLDCFG',
+              configSha256: const [1],
               settings: settings,
               folderId: _appFolder,
               title: 'Old title',

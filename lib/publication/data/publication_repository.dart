@@ -108,7 +108,12 @@ class PublishedContent {
     this.keywords = const [],
     this.generatedCard = false,
     this.configTxId,
+    this.configSha256,
   });
+
+  /// The SHA-256 of the exact bytes of `publication.json` that were parsed,
+  /// for checking a second gateway against what was read, not a re-read.
+  final List<int>? configSha256;
 
   /// The transaction its `publication.json` was read from.
   final String? configTxId;
@@ -204,10 +209,14 @@ class PublishedApp {
     this.keywords = const [],
     this.paths = const {},
     this.configTxId,
+    this.configSha256,
   });
 
   /// The transaction its `publication.json` was read from.
   final String? configTxId;
+
+  /// The SHA-256 of the exact bytes of `publication.json` that were parsed.
+  final List<int>? configSha256;
 
   /// Its `publication.json` as it was read: [slotsOf] and
   /// [ownerPublicationKey] (with `allowApp`) take the slots and the key from
@@ -398,8 +407,11 @@ class PublicationRepository {
     }
     final PublicationConfig config;
     final String text;
+    final List<int> configHash;
     try {
-      text = utf8.decode(await _read(configId));
+      final bytes = await _read(configId);
+      configHash = await _sha256(bytes);
+      text = utf8.decode(bytes);
       config = PublicationConfig.parse(text);
     } on PublicationConfigException catch (e) {
       throw PublicationReadException('publication.json: $e');
@@ -410,6 +422,7 @@ class PublicationRepository {
     final keywords = raw['keywords'];
     return PublishedContent(
       configTxId: configId,
+      configSha256: configHash,
       config: config,
       generatedCard: raw['generatedSocialCard'] == true,
       keywords: keywords is List ? [...keywords.whereType<String>()] : const [],
@@ -435,8 +448,11 @@ class PublicationRepository {
     }
     final String text;
     final Map<String, dynamic> settings;
+    final List<int> configHash;
     try {
-      text = utf8.decode(await _read(configId));
+      final bytes = await _read(configId);
+      configHash = await _sha256(bytes);
+      text = utf8.decode(bytes);
       final decoded = parsePublicationText(text);
       if (decoded is! Map<String, dynamic>) {
         throw const PublicationReadException('publication.json: not an object');
@@ -457,6 +473,7 @@ class PublicationRepository {
     final keywords = settings['keywords'];
     return PublishedApp(
       configTxId: configId,
+      configSha256: configHash,
       settings: settings,
       folderId: scope['folderId'] as String,
       title: settings['title'] as String,
@@ -815,13 +832,14 @@ class PublicationRepository {
 
   final _titles = <String, String?>{};
 
-  /// Whether [txId]'s bytes are the same on the publication gateway and on a
-  /// cross-check gateway: true when identical, false when they differ, null
+  /// Whether [txId]'s bytes on a cross-check gateway hash to [readSha256], the
+  /// hash of the bytes the caller already read from the publication gateway
+  /// (no second read of it): true when identical, false when they differ, null
   /// when no second gateway could be read. A transaction's ID is signed over
   /// its bytes, so what the gateways agree on is what was signed. Throws
   /// [PublicationReadException] when the publication gateway can't be read.
-  Future<bool?> bytesAgreeOnSecondGateway(String txId) async {
-    final mine = await _read(txId);
+  Future<bool?> bytesAgreeOnSecondGateway(
+      String txId, List<int> readSha256) async {
     final primary = Uri.parse(_gatewayUrl()).host;
     final same = {
       primary,
@@ -833,7 +851,8 @@ class PublicationRepository {
     for (final url in _crossCheckGatewayUrls()) {
       if (same.contains(Uri.parse(url).host)) continue;
       try {
-        return _sameBytes(mine, await _readFrom(url, txId));
+        return _sameBytes(
+            readSha256, await _sha256(await _readFrom(url, txId)));
       } on PublicationReadException catch (e) {
         logger.w('[publication] second gateway $url failed: $e');
       }

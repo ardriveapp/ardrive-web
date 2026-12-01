@@ -1291,6 +1291,46 @@ void main() {
       expect(requests, after);
     });
 
+    test('the settings check uses the bytes that were read, not a re-read',
+        () async {
+      final configId = _tx('cfg');
+      final manifestId = _tx('cfg-manifest');
+      var primaryReads = 0;
+      final real = utf8.encode('{"slots":[1,2]}');
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        crossCheckGatewayUrls: () => const ['https://two.net'],
+        client: MockClient((request) async {
+          final id = request.url.pathSegments.last;
+          if (id == manifestId) {
+            return http.Response(
+                jsonEncode({
+                  'manifest': 'arweave/paths',
+                  'paths': {
+                    'publication.json': {'id': configId}
+                  }
+                }),
+                200);
+          }
+          if (id == configId && request.url.host == 'g.net') {
+            // Different bytes the first time, the real ones after.
+            return primaryReads++ == 0
+                ? http.Response('{"slots":[1]}', 200)
+                : http.Response.bytes(real, 200);
+          }
+          if (id == configId) return http.Response.bytes(real, 200);
+          return http.Response('no', 404);
+        }),
+      );
+      // Read once from the primary, which lied; the second gateway has the
+      // real bytes. The check must not read the primary again.
+      final hash = await Sha256().hash(utf8.encode('{"slots":[1]}'));
+      expect(await repository.bytesAgreeOnSecondGateway(configId, hash.bytes),
+          isFalse);
+      expect(primaryReads, 0);
+    });
+
     test('a failed read of the capabilities is not remembered', () async {
       var down = true;
       final served = everything();

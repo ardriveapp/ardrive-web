@@ -706,6 +706,29 @@ void main() {
         expect(jsId, isNotEmpty);
       });
 
+      test('a pending index with an earlier revision is offered, not missing',
+          () async {
+        final tree = drive.app(files: [
+          drive.file('index.html', status: TransactionStatus.pending),
+          drive.file('app.js'),
+        ]);
+        final index =
+            tree.files.values.firstWhere((f) => f.name == 'index.html');
+        final before = {
+          index.id: index.copyWith(dataTxId: _tx('index-v1')),
+        };
+        final blocked = await _prepare(drive, tree, earlier: before);
+        expect(blocked.plan, isNull);
+        expect(_kinds(blocked), [AppBlockerKind.newerPending]);
+        expect(blocked.report.canLeaveOut, isTrue);
+
+        final answer = drive.indexed(tree);
+        answer[_tx('index-v1')] = DataCipherTags(cipher: 'AES256-GCM', iv: _iv);
+        final chosen = await _prepare(drive, tree,
+            lookup: _Lookup(answer), earlier: before, leaveOut: {'index.html'});
+        expect(chosen.plan!.paths['index.html']!.dataTxId, _tx('index-v1'));
+      });
+
       test('a path the owner did not agree to still blocks', () async {
         final result =
             await _prepare(drive, tree, earlier: earlier, leaveOut: {'new.js'});

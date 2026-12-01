@@ -213,7 +213,12 @@ class AppWalk {
     required this.leftOut,
     required this.blockers,
     this.earlierUsed = const [],
+    this.waiting = const [],
   });
+
+  /// Paths of files waiting on the owner's choice (a pending newer version
+  /// with a confirmed earlier one): not missing, so never "no index".
+  final List<String> waiting;
 
   final List<AppFile> files;
   final AppLeftOut leftOut;
@@ -335,6 +340,7 @@ AppWalk walkAppFolder(
             soft: true),
     ],
     earlierUsed: earlierUsed..sort(),
+    waiting: [...newerPending],
   );
 }
 
@@ -530,9 +536,11 @@ class PrivateAppPlan {
       ...walk.blockers,
       if (walk.files.length > maxAppPaths)
         AppBlocker(AppBlockerKind.tooManyFiles, count: walk.files.length),
-      if (!byPath.containsKey(indexPath))
+      if (!byPath.containsKey(indexPath) && !walk.waiting.contains(indexPath))
         AppBlocker(AppBlockerKind.noIndex, paths: [indexPath]),
-      if (fallbackPath != null && !byPath.containsKey(fallbackPath))
+      if (fallbackPath != null &&
+          !byPath.containsKey(fallbackPath) &&
+          !walk.waiting.contains(fallbackPath))
         AppBlocker(AppBlockerKind.fallbackMissing, paths: [fallbackPath]),
     ];
     if (structural.isNotEmpty) {

@@ -59,10 +59,10 @@ class WebPagesCubit extends Cubit<WebPagesState> {
 
   /// Titles read so far, by the manifest they were read from.
   final _titles = <String, String>{};
-  final _titlesAsked = <String>{};
 
-  /// How many rows, from the top, have their titles read.
-  static const _titleRows = 20;
+  /// Changes with the owner and with every new set of sources: a title read
+  /// that finishes under an older one is kept but never emitted.
+  int _generation = 0;
   final PublicationsCubit _publications;
   late final StreamSubscription<String?> _owner;
   StreamSubscription<WebPagesState>? _pages;
@@ -70,6 +70,7 @@ class WebPagesCubit extends Cubit<WebPagesState> {
   void _watch(String? owner) {
     _pages?.cancel();
     _pages = null;
+    _generation++;
     emit(const WebPagesState());
     if (owner == null) return;
 
@@ -85,18 +86,19 @@ class WebPagesCubit extends Cubit<WebPagesState> {
         // again: wait for a pause, and drop a composition that a newer one
         // has made stale.
         .debounceTime(const Duration(milliseconds: 200))
-        .switchMap((sources) => Stream.fromFuture(
-                _compose(owner, sources.$1, sources.$2, sources.$3)
-                    .then((state) {
-              _fetchTitles(state,
-                  () => _compose(owner, sources.$1, sources.$2, sources.$3));
-              return state;
-            })))
-        .listen(
-          emit,
-          onError: (Object e) =>
-              logger.w('[web pages] could not list web pages: $e'),
-        );
+        .switchMap((sources) {
+      final generation = ++_generation;
+      return Stream.fromFuture(
+          _compose(owner, sources.$1, sources.$2, sources.$3).then((state) {
+        _fetchTitles(state, generation,
+            () => _compose(owner, sources.$1, sources.$2, sources.$3));
+        return state;
+      }));
+    }).listen(
+      emit,
+      onError: (Object e) =>
+          logger.w('[web pages] could not list web pages: $e'),
+    );
   }
 
   Future<WebPagesState> _compose(
@@ -150,33 +152,36 @@ class WebPagesCubit extends Cubit<WebPagesState> {
   /// can't be read leaves the name as it was.
   Future<void> _fetchTitles(
     WebPagesState state,
+    int generation,
     Future<WebPagesState> Function() compose,
   ) async {
     final read = _readTitle;
     if (read == null) return;
+    bool current() => !isClosed && generation == _generation;
     var found = false;
-    // The first page of rows only, two reads at a time: the reader keeps
+    // Every listed row not known yet, two reads at a time: the reader keeps
     // what it finds on this device, so a row is read once ever.
-    final wanted = [
-      for (final page in state.pages.take(_titleRows))
+    final wanted = {
+      for (final page in state.pages)
         if (page.publication?.latest.txId case final txId?)
-          if (_titlesAsked.add(txId)) txId,
-    ];
+          if (!_titles.containsKey(txId)) txId,
+    }.toList();
     for (var i = 0; i < wanted.length; i += 2) {
+      if (!current()) return;
       final batch = wanted.skip(i).take(2).toList();
       final titles = await Future.wait(batch.map(read));
       for (var j = 0; j < batch.length; j++) {
+        // A failed read is not remembered: asked again with the next list.
         final title = titles[j];
-        if (title == null) {
-          // Not remembered: asked again with the next list.
-          _titlesAsked.remove(batch[j]);
-          continue;
+        if (title != null) {
+          _titles[batch[j]] = title;
+          found = true;
         }
-        _titles[batch[j]] = title;
-        found = true;
       }
     }
-    if (found && !isClosed) emit(await compose());
+    if (!found || !current()) return;
+    final composed = await compose();
+    if (current()) emit(composed);
   }
 
   /// Reads the publications again after a failure.
