@@ -718,6 +718,7 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
   /// else, so nothing else about the page changes.
   ({String title, int count, VoidCallback onDownloadAll})? _visitorAlbum(
     DriveDetailLoadSuccess state,
+    GlobalHideState hideState,
   ) {
     if (PublicationMode.isOn ||
         state.currentDrive.isPrivate ||
@@ -731,7 +732,10 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
 
     return (
       title: title,
-      count: visitorAlbumCount(state.currentFolderContents),
+      count: visitorAlbumCount(
+        state.currentFolderContents,
+        showHidden: hideState is ShowingHiddenItems,
+      ),
       onDownloadAll: () => promptToDownloadMultipleFiles(
             context,
             selectedItems: [
@@ -911,7 +915,7 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              if (_visitorAlbum(driveDetailState)
+                              if (_visitorAlbum(driveDetailState, hideState)
                                   case final album?) ...[
                                 VisitorAlbumHeader(
                                   title: album.title,
@@ -1410,7 +1414,7 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
                     isPrivate: state.currentDrive.isPrivate,
                     path: state.pathSegments,
                     isShowingHiddenFiles: isShowingHiddenFiles,
-                    albumStrip: switch (_visitorAlbum(state)) {
+                    albumStrip: switch (_visitorAlbum(state, globalHideState)) {
                       final album? => VisitorAlbumStrip(
                           count: album.count,
                           onDownloadAll: album.onDownloadAll,

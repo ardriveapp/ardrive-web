@@ -3,11 +3,15 @@ import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 
-/// What the header counts for the visible [items] of a folder: every item in
-/// it, folders included, as the list does. From rows already loaded; nothing
-/// is fetched to count.
-int visitorAlbumCount(Iterable<ArDriveDataTableItem> items) =>
-    items.where((i) => !i.isHidden).length;
+/// What the header counts for the [items] of a folder: every item the list
+/// shows, folders included. Hidden ones count only while Show hidden items is
+/// on ([showHidden]), as the list does. From rows already loaded; nothing is
+/// fetched to count.
+int visitorAlbumCount(
+  Iterable<ArDriveDataTableItem> items, {
+  bool showHidden = false,
+}) =>
+    items.where((i) => showHidden || !i.isHidden).length;
 
 /// The header of a shared public folder opened by someone who is not signed
 /// in, on a wide screen: its name, what is in it, and Download all. Signing in

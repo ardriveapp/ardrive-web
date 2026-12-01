@@ -69,6 +69,15 @@ void main() {
       expect(visitorAlbumCount(items), 9);
     });
 
+    test('counts hidden items only while Show hidden items is on', () {
+      final items = [
+        for (var i = 0; i < 5; i++) fileItem('p$i'),
+        fileItem('h', isHidden: true),
+      ];
+      expect(visitorAlbumCount(items, showHidden: true), 6);
+      expect(visitorAlbumCount(items, showHidden: false), 5);
+    });
+
     test('leaves out hidden items', () {
       final items = [
         for (var i = 0; i < 5; i++) fileItem('p$i'),

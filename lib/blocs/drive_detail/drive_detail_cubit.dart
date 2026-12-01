@@ -72,6 +72,11 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
   /// Whether a redraw was dropped by the throttle and not yet made good.
   bool _droppedFolderRedraw = false;
 
+  /// Whether the folder in view is being re-read after a sync ended on a
+  /// dropped redraw. Until that read supplies its rows, what is on screen is
+  /// stale, so the view rule waits for it rather than deciding from it.
+  bool _folderRefreshPending = false;
+
   /// Makes good a dropped redraw once the throttle window has passed, so the
   /// last tick of a burst lands without waiting for the sync to end.
   Timer? _trailingRedraw;
@@ -456,6 +461,9 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
     // The folder that is open, re-read. Not a loading state: the reader is
     // looking at this list and nothing about it is being replaced.
     openFolder(folderId: current.folderInView.folder.id);
+    // After the call: opening a folder starts by clearing this, and the read
+    // it began is the one being waited for.
+    _folderRefreshPending = true;
   }
 
   void _listenForSyncCompletion() {
@@ -912,6 +920,7 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
     // opened.
     _lastFolderRedraw = null;
     _droppedFolderRedraw = false;
+    _folderRefreshPending = false;
     _trailingRedraw?.cancel();
     _trailingRedraw = null;
     _lastFolderContents = null;
@@ -982,6 +991,7 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
         )
             .handleError((error, stack) {
           logger.e('Error watching folder contents', error, stack);
+          _folderRefreshPending = false;
           if (error is DriveNotFoundException) {
             emit(DriveDetailLoadNotFound());
           } else if (error is FolderNotFoundInDriveException) {
@@ -997,6 +1007,8 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
           if (driveId != _driveId) {
             return;
           }
+
+          if (drive == null) _folderRefreshPending = false;
 
           if (drive != null && (drive.lastBlockHeight ?? 0) == 0) {
             _firstWalkDrives.add(driveId);
@@ -1095,6 +1107,7 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
             // no later tick will carry it either. Remembering the debt is what
             // lets the refresh at the end of the upload settle it.
             _droppedFolderRedraw = true;
+            _folderRefreshPending = false;
             return;
           }
 
@@ -1109,6 +1122,8 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
           // file did not appear until something else changed the folder.
           _lastFolderContents = folderContents;
           _lastDrive = drive;
+          // The refresh the sync asked for has its rows: the rule may decide.
+          _folderRefreshPending = false;
 
           final state = this.state is DriveDetailLoadSuccess
               ? this.state as DriveDetailLoadSuccess
@@ -1161,8 +1176,9 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
           final driveIsEmpty =
               folderContents.files.isEmpty && folderContents.subfolders.isEmpty;
 
-          if (driveIsEmpty &&
-              (drive.lastBlockHeight ?? 0) == 0 &&
+          // Per drive, not per empty folder: a populated folder of a drive
+          // that has never been walked is still being filled in.
+          if ((drive.lastBlockHeight ?? 0) == 0 &&
               !_rootFromNetwork.containsKey(driveId)) {
             _rootFromNetwork[driveId] = await _rootIsFromNetwork(drive);
 
@@ -1328,11 +1344,18 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
                 driveHasLicensedFiles: driveHasLicensedFiles,
                 showSelectedItemDetails: _showsDetails,
                 revealSelectedItem: _revealSelectedItem,
+                // The view in effect now, not the one this redraw started
+                // from: someone who signed in, or chose a view, while it was
+                // awaiting must not have it put back.
                 viewMode: _settledView(
-                  drive,
-                  folderContents.folder.id,
-                  currentFolderContents,
-                ),
+                      drive,
+                      folderContents.folder.id,
+                      currentFolderContents,
+                    ) ??
+                    switch (this.state) {
+                      final DriveDetailLoadSuccess live => live.viewMode,
+                      _ => state.viewMode,
+                    },
                 // The table is kept when the folder is unchanged, so one
                 // already on screen has to be rebuilt to go to the item.
                 forceRebuildKey: revealSelectedItem ? UniqueKey() : null,
@@ -1609,6 +1632,7 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
   ) {
     if (!_viewFollowsFolder ||
         _viewRuleSettledFolderId == folderId ||
+        _folderRefreshPending ||
         contentsMayStillArrive(drive)) {
       return null;
     }

@@ -8,6 +8,7 @@ import 'package:ardrive/core/arfs/repository/drive_repository.dart';
 import 'package:ardrive/gallery/explorer/explorer_view_mode.dart';
 import 'package:ardrive/entities/profile_types.dart';
 import 'package:ardrive/models/models.dart';
+import 'package:ardrive/pages/pages.dart';
 import 'package:ardrive/publication/domain/publication_mode.dart';
 import 'package:ardrive/user/user.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
@@ -425,6 +426,49 @@ void main() {
       expect(shown(cubit), ExplorerViewMode.gallery);
     });
 
+    Future<void> confirmRoot() => (db.update(db.networkTransactions)
+          ..where((t) => t.id.equals('metadata-album')))
+        .write(const NetworkTransactionsCompanion(
+            status: Value(TransactionStatus.confirmed)));
+
+    test('a populated folder of a drive never walked waits for the walk',
+        () async {
+      await insertDrive('album', blockHeight: 0, withChild: false);
+      await confirmRoot();
+      await addFiles('album', 6, 'image/jpeg');
+      final cubit = buildCubit('album');
+      addTearDown(cubit.close);
+
+      await loaded(cubit);
+      expect(shown(cubit), ExplorerViewMode.list,
+          reason: 'the first sync is still reading it');
+
+      when(() => syncCubit.state).thenReturn(SyncIdle());
+      syncStates.add(SyncIdle());
+      await until(() => shown(cubit) == ExplorerViewMode.gallery, 'settle');
+    });
+
+    test('a sync that ends on a dropped redraw settles from the fresh rows',
+        () async {
+      await insertDrive('album', blockHeight: 0, withChild: false);
+      await confirmRoot();
+      await addFiles('album', 2, 'image/jpeg');
+      final cubit = buildCubit('album');
+      addTearDown(cubit.close);
+      await loaded(cubit);
+
+      // Seven photos in all arrive; the redraw for them is dropped by the
+      // throttle, and the sync ends before it comes back.
+      await addFiles('album', 5, 'image/png');
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      when(() => syncCubit.state).thenReturn(SyncIdle());
+      syncStates.add(SyncIdle());
+
+      await until(() => shown(cubit) == ExplorerViewMode.gallery,
+          'decided from the two stale rows instead of the seven');
+      expect(items(cubit), 7);
+    });
+
     test('a folder that is not arriving is decided on the first tick',
         () async {
       await insertDrive('album');
@@ -434,6 +478,64 @@ void main() {
 
       expect((await loaded(cubit)).viewMode, ExplorerViewMode.gallery);
     });
+  });
+
+  test('a redraw started before sign-in does not put the gallery back',
+      () async {
+    final profiles = StreamController<ProfileState>.broadcast();
+    addTearDown(profiles.close);
+    whenListen(profileCubit, profiles.stream,
+        initialState: ProfileCheckingAvailability());
+    await insertDrive('album');
+    await addFiles('album', 6, 'image/jpeg');
+    final cubit = buildCubit('album');
+    addTearDown(cubit.close);
+    expect((await loaded(cubit)).viewMode, ExplorerViewMode.gallery);
+
+    // The next redraw stops at its breadcrumb, mid-await.
+    final gate = Completer<List<BreadCrumbRowInfo>>();
+    final reached = Completer<void>();
+    when(() => breadcrumbBuilder.buildForFolder(
+          folderId: any(named: 'folderId'),
+          rootFolderId: any(named: 'rootFolderId'),
+          driveId: any(named: 'driveId'),
+        )).thenAnswer((_) {
+      if (!reached.isCompleted) reached.complete();
+      return gate.future;
+    });
+    await addFiles('album', 1, 'image/gif');
+    await reached.future;
+
+    final seen = <ExplorerViewMode>[];
+    final sub = cubit.stream.listen((st) {
+      if (st is DriveDetailLoadSuccess) seen.add(st.viewMode);
+    });
+    profiles.add(ProfileLoggedIn(
+      user: User(
+        password: 'password',
+        wallet: getTestWallet(),
+        walletAddress: 'someone-else',
+        walletBalance: BigInt.one,
+        cipherKey: SecretKey(List.filled(32, 7)),
+        profileType: ProfileType.json,
+        errorFetchingIOTokens: false,
+      ),
+      useTurbo: false,
+    ));
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect((cubit.state as DriveDetailLoadSuccess).viewMode,
+        ExplorerViewMode.list);
+
+    gate.complete(const []);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    await sub.cancel();
+    expect(seen, isNotEmpty);
+    expect(seen, everyElement(ExplorerViewMode.list),
+        reason:
+            'the stale redraw must not show the gallery again, even briefly');
+    final after = cubit.state as DriveDetailLoadSuccess;
+    expect(after.currentFolderContents.length, 8, reason: 'the redraw landed');
+    expect(after.viewMode, ExplorerViewMode.list);
   });
 
   group('someone who signs in while the drive is open', () {
