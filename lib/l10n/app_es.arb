@@ -8635,7 +8635,7 @@
   "publishAppKeyInLink": "Este enlace contiene la clave de la aplicación. Quien lo tenga puede abrirla, ver sus actualizaciones y leer versiones posteriores de estos archivos.",
   "publishAppPasswordLinkNote": "Se puede publicar sin riesgo. La gente necesita la contraseña para abrirla.",
   "publishAppBlockNoIndex": "No hay {path} en esta carpeta. Añádelo o elige otro archivo de inicio.",
-  "publishAppBlockIndexPending": "{path} aún no está confirmado en Arweave. Inténtalo de nuevo en breve.",
+  "publishAppBlockIndexPending": "{path} aún no está confirmado en Arweave. Podrás publicar cuando lo esté, normalmente en menos de una hora.",
   "publishAppBlockTooMany": "Una aplicación puede tener hasta {max} archivos. Esta carpeta tiene {count}.",
   "publishAppBlockCollision": "Estos archivos compartirían una misma ruta. Cambia el nombre de un archivo de cada par:",
   "publishAppBlockUnservable": "Una aplicación no puede servir estos nombres. Evita ? # \\, nombres formados solo por puntos y rutas muy largas. Cámbiales el nombre:",

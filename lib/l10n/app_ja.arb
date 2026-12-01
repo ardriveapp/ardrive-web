@@ -8635,7 +8635,7 @@
   "publishAppKeyInLink": "このリンクにはアプリの鍵が含まれています。持っている人は誰でもアプリ、更新、これらのファイルの以降のバージョンを開けます。",
   "publishAppPasswordLinkNote": "安全に投稿できます。開くにはパスワードが必要です。",
   "publishAppBlockNoIndex": "このフォルダに {path} がありません。追加するか、別のインデックスファイルを選んでください。",
-  "publishAppBlockIndexPending": "{path} はまだ Arweave で確認されていません。しばらくしてからもう一度お試しください。",
+  "publishAppBlockIndexPending": "{path} はまだ Arweave で確認されていません。確認されると公開できます（通常は1時間以内）。",
   "publishAppBlockTooMany": "アプリのファイルは最大 {max} 件です。このフォルダには {count} 件あります。",
   "publishAppBlockCollision": "これらのファイルは同じパスになります。各組のどちらか一方の名前を変更してください：",
   "publishAppBlockUnservable": "アプリはこれらの名前を配信できません。? # \\、ドットだけの名前、非常に長いパスは避けてください。名前を変更してください：",

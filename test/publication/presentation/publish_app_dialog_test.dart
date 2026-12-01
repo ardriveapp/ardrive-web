@@ -217,8 +217,8 @@ void main() {
         leftOut: const AppLeftOut(pending: ['index.html']),
       );
       expect(
-          find.text('index.html isn’t confirmed on Arweave yet. Try again '
-              'shortly.'),
+          find.text('index.html isn’t confirmed on Arweave yet. You can '
+              'publish once it is, usually within an hour.'),
           findsOneWidget);
     });
 

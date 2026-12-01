@@ -8635,7 +8635,7 @@
   "publishAppKeyInLink": "此链接包含应用的密钥。拥有它的人可以打开应用、其更新以及这些文件的后续版本。",
   "publishAppPasswordLinkNote": "可以放心发布。人们需要密码才能打开。",
   "publishAppBlockNoIndex": "此文件夹中没有 {path}。请添加它，或选择其他索引文件。",
-  "publishAppBlockIndexPending": "{path} 尚未在 Arweave 上确认。请稍后再试。",
+  "publishAppBlockIndexPending": "{path} 尚未在 Arweave 上确认。确认后即可发布，通常在一小时内。",
   "publishAppBlockTooMany": "一个应用最多可有 {max} 个文件。此文件夹有 {count} 个。",
   "publishAppBlockCollision": "这些文件会共用同一路径。请为每一对中的一个文件重命名：",
   "publishAppBlockUnservable": "应用无法提供这些名称。请避免 ? # \\、仅由点组成的名称和过长的路径。请重命名：",

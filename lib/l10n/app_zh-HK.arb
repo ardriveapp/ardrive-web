@@ -8635,7 +8635,7 @@
   "publishAppKeyInLink": "此連結包含應用程式的金鑰。擁有它的人可以開啟應用程式、其更新以及這些檔案的後續版本。",
   "publishAppPasswordLinkNote": "可以放心發佈。人們需要密碼才能開啟。",
   "publishAppBlockNoIndex": "此資料夾中沒有 {path}。請新增，或選擇其他索引檔案。",
-  "publishAppBlockIndexPending": "{path} 尚未在 Arweave 上確認。請稍後再試。",
+  "publishAppBlockIndexPending": "{path} 尚未在 Arweave 上確認。確認後即可發佈，通常在一小時內。",
   "publishAppBlockTooMany": "一個應用程式最多可有 {max} 個檔案。此資料夾有 {count} 個。",
   "publishAppBlockCollision": "這些檔案會共用同一路徑。請為每一對中的一個檔案重新命名：",
   "publishAppBlockUnservable": "應用程式無法提供這些名稱。請避免 ? # \\、只由點組成的名稱和過長的路徑。請重新命名：",
