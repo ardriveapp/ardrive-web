@@ -6599,7 +6599,7 @@
   "@webPagesNothingYet": {
     "description": "Web pages empty state title."
   },
-  "webPagesNothingYetBody": "发布公开网盘或文件夹即可生成网页。任何拥有链接的人都可以查看。",
+  "webPagesNothingYetBody": "将网盘或文件夹发布为网页，公开或私密均可。",
   "@webPagesNothingYetBody": {
     "description": "Web pages empty state body."
   },
@@ -8597,6 +8597,8 @@
   "beingStoredPermanently": "正在永久存储",
   "usuallyWithinAnHour": "通常在一小时内完成",
   "viewTransaction": "查看交易",
+  "amountSelectBy": "选择方式",
+  "signOutFailed": "无法退出登录。请重试。",
   "publishVisitorsSee": "访客看到",
   "visitorAlbumItems": "{count, plural, other{{count} 项}} • 通过公开链接分享",
   "visitorAlbumDownloadAll": "全部下载",

@@ -2,6 +2,7 @@ import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 /// Says that selecting several items is off while a sync is running, for as
@@ -15,7 +16,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 /// were hard no-ops with nothing disabled and nothing said. That reads as the
 /// app being broken rather than as the app being busy.
 ///
-/// One quiet line above the list, and no dialog: nothing is wrong and nothing
+/// One quiet line floating over the list, and no dialog: nothing is wrong and nothing
 /// is being asked, the app is briefly not offering something it usually does.
 /// What is true of the file list while a sync is walking this drive.
 ///
@@ -28,8 +29,23 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 /// has no way to tell four from four-so-far unless this says so, and a file
 /// list that quietly understates itself is the worst thing this surface could
 /// do.
-class SyncingDriveNotice extends StatelessWidget {
-  const SyncingDriveNotice({super.key, required this.driveId});
+class SyncingDriveNotice extends StatefulWidget {
+  const SyncingDriveNotice({
+    super.key,
+    required this.driveId,
+    required this.child,
+  });
+
+  /// The explorer's content (the table, the gallery or the list), which the
+  /// notice floats over without moving.
+  final Widget child;
+
+  /// Room a scrolling list keeps below its last row, so that row can always be
+  /// scrolled clear of the notice: the notice's tallest reading on a phone
+  /// (four lines at 390 px: 128, measured) and its inset of 16, with room over for a longer translation. Kept
+  /// whether or not the notice is showing, so the list never jumps when a
+  /// sync starts or ends.
+  static const double clearance = 168;
 
   /// The drive on screen, so the notice appears only when the sync running is
   /// one that actually holds this drive's selection shut.
@@ -80,32 +96,77 @@ class SyncingDriveNotice extends StatelessWidget {
   }
 
   @override
+  State<SyncingDriveNotice> createState() => _SyncingDriveNoticeState();
+}
+
+/// Drawn over the explorer, not in its flow.
+///
+/// It used to sit above the table and grow open, which moved the whole table
+/// down by a notice's height when a sync began and back up when it ended: a
+/// jump under the pointer, on a re-sync the person asked for. Nothing here
+/// takes an action, so it is a status on the surface, like a toast: a pill
+/// floating at the bottom of the explorer, taking no room and no clicks.
+/// Notices that ask for something (a form's error, a dialog's warning) stay in
+/// the flow of what they are about.
+///
+/// It is a [Stack] around the explorer's own content, not an entry in the
+/// app's overlay, so it follows the explorer's real bounds as the details
+/// panel opens or the sidebar collapses, and never reaches the bottom bar.
+class _SyncingDriveNoticeState extends State<SyncingDriveNotice> {
+  /// Wide enough to read on one or two lines, no wider.
+  static const double _maxWidth = 560;
+
+  @override
   Widget build(BuildContext context) {
-    final shown = locksMultiSelect(
-      context.watch<SyncCubit>().state,
-      syncingDriveId: context.watch<SyncCubit>().syncingDriveId,
-      syncingDriveIds: context.watch<SyncCubit>().syncingDriveIds,
-      driveId: driveId,
+    final sync = context.watch<SyncCubit>();
+    final shown = SyncingDriveNotice.locksMultiSelect(
+      sync.state,
+      syncingDriveId: sync.syncingDriveId,
+      syncingDriveIds: sync.syncingDriveIds,
+      driveId: widget.driveId,
     );
 
-    // Its height grows and shrinks rather than jumping, so the table under it
-    // glides instead of moving by a notice's height in one frame. Not at all
-    // for a reader who asked for less motion.
-    return AnimatedSize(
-      duration: MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : const Duration(milliseconds: 220),
-      curve: Curves.easeOutCubic,
-      alignment: Alignment.topCenter,
-      child: shown
-          ? Padding(
-              padding: const EdgeInsets.only(bottom: ArDriveSpacing.xs),
-              child: ArDriveNotice(
-                type: ArDriveNoticeType.info,
-                message: appLocalizationsOf(context).syncStillReadingThisDrive,
+    // The content keeps one place in the tree whether or not the notice is
+    // there, so showing it rebuilds nothing under it.
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        // Ordered after the notice: Flutter sorts keyed and unkeyed siblings
+        // apart, so the content needs a key of its own for the notice's -1 to
+        // put it first.
+        Semantics(
+          sortKey: const OrdinalSortKey(0),
+          container: true,
+          child: widget.child,
+        ),
+        if (shown)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            // Painted on top, but read first: a screen reader should hear that
+            // the list is still filling before it reads the list.
+            child: Semantics(
+              sortKey: const OrdinalSortKey(-1),
+              container: true,
+              child: IgnorePointer(
+                child: Padding(
+                  padding: const EdgeInsets.all(ArDriveSpacing.md),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: _maxWidth),
+                      child: ArDriveNotice(
+                        type: ArDriveNoticeType.info,
+                        message: appLocalizationsOf(context)
+                            .syncStillReadingThisDrive,
+                      ),
+                    ),
+                  ),
+                ),
               ),
-            )
-          : const SizedBox(width: double.infinity),
+            ),
+          ),
+      ],
     );
   }
 }

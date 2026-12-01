@@ -351,16 +351,7 @@ class _ArDriveDropdownState extends State<ArDriveDropdown> {
         height: _fittedHeight ?? dropdownHeight,
         fitContent: widget.fitContent,
         child: ArDriveCard(
-          border: widget.hasBorder
-              // An edge, not the menu's own colour: in dark the fill is one
-              // step off the rows behind it, and the same-coloured border
-              // gave the menu no outline at all.
-              ? Border.all(
-                  color:
-                      ArDriveTheme.of(context).themeData.colorTokens.strokeMid,
-                  width: 1,
-                )
-              : null,
+          border: widget.hasBorder ? ArDriveCard.menuEdge(context) : null,
           boxShadow: BoxShadowCard.shadow80,
           elevation: 5,
           contentPadding: widget.contentPadding ?? EdgeInsets.zero,

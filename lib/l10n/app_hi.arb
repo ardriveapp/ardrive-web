@@ -6599,7 +6599,7 @@
   "@webPagesNothingYet": {
     "description": "Web pages empty state title."
   },
-  "webPagesNothingYetBody": "वेब पेज बनाने के लिए कोई पब्लिक ड्राइव या फ़ोल्डर पब्लिश करें। लिंक वाला कोई भी इसे देख सकता है।",
+  "webPagesNothingYetBody": "किसी ड्राइव या फ़ोल्डर को वेब पेज के रूप में पब्लिश करें, पब्लिक या प्राइवेट।",
   "@webPagesNothingYetBody": {
     "description": "Web pages empty state body."
   },
@@ -8597,6 +8597,8 @@
   "beingStoredPermanently": "स्थायी रूप से संग्रहीत हो रहा है",
   "usuallyWithinAnHour": "आमतौर पर एक घंटे के भीतर",
   "viewTransaction": "लेन-देन देखें",
+  "amountSelectBy": "इसके अनुसार चुनें",
+  "signOutFailed": "साइन आउट नहीं हो सका। फिर से कोशिश करें।",
   "publishVisitorsSee": "आगंतुक देखते हैं",
   "visitorAlbumItems": "{count, plural, one{1 आइटम} other{{count} आइटम}} • सार्वजनिक लिंक से साझा किया गया",
   "visitorAlbumDownloadAll": "सभी डाउनलोड करें",

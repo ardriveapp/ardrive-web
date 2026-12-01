@@ -6599,7 +6599,7 @@
   "@webPagesNothingYet": {
     "description": "Web pages empty state title."
   },
-  "webPagesNothingYetBody": "發佈公開檔案盤或資料夾即可生成網頁。任何擁有連結的人都可以查看。",
+  "webPagesNothingYetBody": "將檔案盤或資料夾發佈為網頁，公開或私密均可。",
   "@webPagesNothingYetBody": {
     "description": "Web pages empty state body."
   },
@@ -8597,6 +8597,8 @@
   "beingStoredPermanently": "正在永久儲存",
   "usuallyWithinAnHour": "通常在一小時內完成",
   "viewTransaction": "查看交易",
+  "amountSelectBy": "選擇方式",
+  "signOutFailed": "無法登出。請再試一次。",
   "publishVisitorsSee": "訪客看到",
   "visitorAlbumItems": "{count, plural, other{{count} 項}} • 透過公開連結分享",
   "visitorAlbumDownloadAll": "全部下載",

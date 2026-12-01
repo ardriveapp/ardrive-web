@@ -6,6 +6,7 @@ import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/device_unlock/data/device_tabs.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/models/daos/daos.dart';
+import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive/components/icon_theme_switcher.dart';
 import 'package:ardrive/components/wallet_gradient_avatar.dart';
 import 'package:ardrive/entities/profile_types.dart';
@@ -260,6 +261,7 @@ class _ProfileCardState extends State<ProfileCard> {
       width: 281,
       height: isMobile ? double.infinity : null,
       borderRadius: isMobile ? 0 : null,
+      border: isMobile ? null : ArDriveCard.menuEdge(context),
       boxShadow: BoxShadowCard.shadow80,
       content: Container(
         color: ArDriveTheme.of(context).themeData.dropdownTheme.backgroundColor,
@@ -1039,7 +1041,10 @@ class __LogoutButtonState extends State<_LogoutButton> {
               PlausibleEventTracker.trackPageview(
                   page: PlausiblePageView.logout);
             },
-          );
+          ).catchError((Object e, StackTrace st) {
+            // The cover has gone and the toast says it failed.
+            logger.e('Could not sign out', e, st);
+          });
         },
         child: Container(
           color: _isHovering

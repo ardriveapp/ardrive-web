@@ -44,6 +44,7 @@ class ExplorerGallery extends StatefulWidget {
     this.sortOrder,
     this.lockMultiSelect = false,
     this.scrollController,
+    this.bottomClearance = 0,
     this.readFolderFiles,
   });
 
@@ -63,6 +64,10 @@ class ExplorerGallery extends StatefulWidget {
   /// A sync is holding multi-select shut, as it does the list's.
   final bool lockMultiSelect;
   final ScrollController? scrollController;
+
+  /// Scrollable room under the last row, always there, for a notice floating
+  /// over the gallery's foot.
+  final double bottomClearance;
 
   /// Reads the files directly inside a folder from the local database, for
   /// folder tiles' covers; without it they show the plain folder mark.
@@ -613,7 +618,7 @@ class _ExplorerGalleryState extends State<ExplorerGallery> {
                 padding: EdgeInsets.only(
                   left: _paddingLeft,
                   right: phone ? galleryPhoneGutter : trackWidth,
-                  bottom: ArDriveSpacing.md,
+                  bottom: ArDriveSpacing.md + widget.bottomClearance,
                 ),
                 layoutRevision: Object.hashAll(_flat.map((e) => e.id)),
                 aspectRatioOf: (i) => i < folderCount

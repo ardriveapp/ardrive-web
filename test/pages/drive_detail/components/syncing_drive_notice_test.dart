@@ -5,6 +5,7 @@ import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_gen/gen_l10n/app_localizations.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -24,7 +25,7 @@ void main() {
 
   tearDown(() async => stateController.close());
 
-  Widget wrap({ArDriveThemeData? theme}) => ArDriveTheme(
+  Widget wrap({ArDriveThemeData? theme, Widget? content}) => ArDriveTheme(
         themeData: theme ?? lightTheme(),
         child: MaterialApp(
           localizationsDelegates: const [
@@ -37,7 +38,10 @@ void main() {
           home: Scaffold(
             body: BlocProvider<SyncCubit>.value(
               value: syncCubit,
-              child: const SyncingDriveNotice(driveId: 'drive-on-screen'),
+              child: SyncingDriveNotice(
+                driveId: 'drive-on-screen',
+                child: content ?? const SizedBox.expand(),
+              ),
             ),
           ),
         ),
@@ -53,13 +57,13 @@ void main() {
     // were hard no-ops with nothing disabled and no explanation, which reads
     // as the app being broken rather than busy.
     await tester.pumpWidget(wrap());
-    await tester.pump(const Duration(milliseconds: 10));
+    await tester.pumpAndSettle();
 
     expect(find.text(line), findsNothing,
         reason: 'precondition: nothing is said when nothing is locked');
 
     stateController.add(SyncInProgress(trigger: SyncTrigger.background));
-    await tester.pump(const Duration(milliseconds: 10));
+    await tester.pumpAndSettle();
 
     expect(find.text(line), findsOneWidget);
   });
@@ -67,7 +71,7 @@ void main() {
   testWidgets('it says nothing once the sync is over', (tester) async {
     await tester.pumpWidget(wrap());
     stateController.add(SyncInProgress(trigger: SyncTrigger.background));
-    await tester.pump(const Duration(milliseconds: 10));
+    await tester.pumpAndSettle();
     expect(find.text(line), findsOneWidget);
 
     stateController.add(SyncComplete(
@@ -75,41 +79,115 @@ void main() {
       completedAt: DateTime.now(),
       sequence: 1,
     ));
-    await tester.pump(const Duration(milliseconds: 10));
+    await tester.pumpAndSettle();
 
     expect(find.text(line), findsNothing);
-    // And it leaves nothing behind in the layout it was sharing.
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(tester.getSize(find.byType(SyncingDriveNotice)).height, 0);
   });
 
-  testWidgets('it grows and shrinks, so what is under it glides',
-      (tester) async {
-    await tester.pumpWidget(wrap());
-    expect(tester.getSize(find.byType(SyncingDriveNotice)).height, 0);
+  Future<void> pumpExplorer(
+    WidgetTester tester, {
+    required GlobalKey table,
+    required GlobalKey bar,
+    required ValueNotifier<double> panel,
+  }) =>
+      tester.pumpWidget(ArDriveTheme(
+        themeData: lightTheme(),
+        child: MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          supportedLocales: const [Locale('en', '')],
+          home: Scaffold(
+            // The phone's bottom bar: outside the explorer.
+            bottomNavigationBar: SizedBox(key: bar, height: 80),
+            body: BlocProvider<SyncCubit>.value(
+              value: syncCubit,
+              child: ValueListenableBuilder<double>(
+                valueListenable: panel,
+                // The details panel opening narrows the explorer, with no
+                // change to the window.
+                builder: (context, width, _) => Row(
+                  children: [
+                    Expanded(
+                      child: SyncingDriveNotice(
+                        driveId: 'drive-on-screen',
+                        child: SizedBox.expand(key: table),
+                      ),
+                    ),
+                    SizedBox(width: width),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ));
+
+  testWidgets(
+      'it floats inside the explorer, above the bottom bar, and moves '
+      'nothing', (tester) async {
+    final table = GlobalKey();
+    final bar = GlobalKey();
+    await pumpExplorer(
+      tester,
+      table: table,
+      bar: bar,
+      panel: ValueNotifier(0),
+    );
+    final before = tester.getRect(find.byKey(table));
 
     stateController.add(SyncInProgress(trigger: SyncTrigger.background));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 80));
-    final partway = tester.getSize(find.byType(SyncingDriveNotice)).height;
-    await tester.pump(const Duration(milliseconds: 400));
-    final whole = tester.getSize(find.byType(SyncingDriveNotice)).height;
-    expect(partway, greaterThan(0));
-    expect(partway, lessThan(whole));
+    await tester.pumpAndSettle();
+
+    expect(find.text(line), findsOneWidget);
+    expect(tester.getRect(find.byKey(table)), before,
+        reason: 'the table does not move when the notice appears');
+    final notice = tester.getRect(find.byType(ArDriveNotice));
+    expect(before.contains(notice.topLeft), isTrue);
+    expect(before.contains(notice.bottomRight - const Offset(1, 1)), isTrue,
+        reason: 'inside the explorer, not the window');
+    expect(
+        notice.bottom, lessThanOrEqualTo(tester.getRect(find.byKey(bar)).top),
+        reason: 'above the bottom bar, which it must not cover');
+    expect(notice.top, greaterThan(before.top));
 
     stateController.add(SyncComplete(
       entitiesSynced: 0,
       completedAt: DateTime.now(),
       sequence: 1,
     ));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 16));
-    await tester.pump(const Duration(milliseconds: 64));
-    final shrinking = tester.getSize(find.byType(SyncingDriveNotice)).height;
-    expect(shrinking, greaterThan(0));
-    expect(shrinking, lessThan(whole));
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(tester.getSize(find.byType(SyncingDriveNotice)).height, 0);
+    await tester.pumpAndSettle();
+
+    expect(find.text(line), findsNothing);
+    expect(tester.getRect(find.byKey(table)), before);
+  });
+
+  testWidgets('it follows the explorer when its width changes', (tester) async {
+    final table = GlobalKey();
+    final panel = ValueNotifier<double>(0);
+    await pumpExplorer(
+      tester,
+      table: table,
+      bar: GlobalKey(),
+      panel: panel,
+    );
+    stateController.add(SyncInProgress(trigger: SyncTrigger.background));
+    await tester.pumpAndSettle();
+    final wide = tester.getRect(find.byType(ArDriveNotice));
+
+    panel.value = 500;
+    await tester.pumpAndSettle();
+
+    final narrow = tester.getRect(find.byType(ArDriveNotice));
+    final explorer = tester.getRect(find.byKey(table));
+    expect(explorer.width, lessThan(400));
+    expect(narrow.center.dx, closeTo(explorer.center.dx, 0.5),
+        reason: 'centred on the explorer as it is now, not as it was');
+    expect(narrow.center.dx, lessThan(wide.center.dx));
+    expect(narrow.right, lessThanOrEqualTo(explorer.right));
   });
 
   test('the notice and the lock read the same condition', () {
@@ -165,7 +243,7 @@ void main() {
     Future<Color> textColourUnder(ArDriveThemeData theme) async {
       await tester.pumpWidget(wrap(theme: theme));
       stateController.add(SyncInProgress(trigger: SyncTrigger.background));
-      await tester.pump(const Duration(milliseconds: 10));
+      await tester.pumpAndSettle();
 
       // The notice draws its sentence in the normal text colour; the info
       // colour is the icon's and the surface's.
@@ -199,7 +277,7 @@ void main() {
       (tester) async {
     await tester.pumpWidget(wrap());
     stateController.add(SyncInProgress(trigger: SyncTrigger.background));
-    await tester.pump();
+    await tester.pumpAndSettle();
 
     final text = tester.widget<Text>(find.byType(Text)).data!;
 
@@ -241,5 +319,35 @@ void main() {
       isTrue,
       reason: 'no scope at all is still an all-drives run',
     );
+  });
+
+  testWidgets('a screen reader hears the notice before the list',
+      (tester) async {
+    final handle = tester.ensureSemantics();
+    await tester.pumpWidget(
+        wrap(content: ListView(children: const [Text('first file')])));
+    stateController.add(SyncInProgress(trigger: SyncTrigger.background));
+    await tester.pumpAndSettle();
+
+    final labels = <String>[];
+    void walk(SemanticsNode node) {
+      if (node.label.isNotEmpty) labels.add(node.label);
+      for (final child in node
+          .debugListChildrenInOrder(DebugSemanticsDumpOrder.traversalOrder)) {
+        walk(child);
+      }
+    }
+
+    var root = tester.getSemantics(find.text('first file'));
+    while (root.parent != null) {
+      root = root.parent!;
+    }
+    walk(root);
+    final notice = labels.indexWhere((l) => l.contains('Still reading'));
+    final file = labels.indexWhere((l) => l.contains('first file'));
+    expect(notice, isNonNegative);
+    expect(file, isNonNegative);
+    expect(notice, lessThan(file), reason: labels.join(' | '));
+    handle.dispose();
   });
 }

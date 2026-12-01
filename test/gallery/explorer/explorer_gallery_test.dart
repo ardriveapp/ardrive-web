@@ -12,6 +12,7 @@ import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/components/drive_explorer_item_tile.dart'
     show DriveExplorerItemTileTrailing;
 import 'package:ardrive/pages/drive_detail/components/dropdown_item.dart';
+import 'package:ardrive/pages/drive_detail/components/syncing_drive_notice.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
 import 'package:ardrive/pages/drive_detail/models/drive_table_columns.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
@@ -157,6 +158,8 @@ void main() {
     bool lock = false,
     int? sortColumn,
     TableSort? sortOrder,
+    ScrollController? scroll,
+    double clearance = 0,
     Widget? above,
   }) =>
       ArDriveTheme(
@@ -187,15 +190,20 @@ void main() {
                     body: Column(children: [
                       if (above != null) above,
                       Expanded(
-                        child: ExplorerGallery(
-                          items: items,
-                          drive: drive,
-                          folderId: 'root',
-                          selectedItem: selected,
-                          multiSelected: multi,
-                          sortColumn: sortColumn,
-                          sortOrder: sortOrder,
-                          lockMultiSelect: lock,
+                        child: SyncingDriveNotice(
+                          driveId: 'drive',
+                          child: ExplorerGallery(
+                            scrollController: scroll,
+                            bottomClearance: clearance,
+                            items: items,
+                            drive: drive,
+                            folderId: 'root',
+                            selectedItem: selected,
+                            multiSelected: multi,
+                            sortColumn: sortColumn,
+                            sortOrder: sortOrder,
+                            lockMultiSelect: lock,
+                          ),
                         ),
                       ),
                     ]),
@@ -287,6 +295,76 @@ void main() {
     final two = tester.getRect(tileOf('More trips'));
     expect(one.top, two.top);
     expect(one.height, closeTo(48, 3));
+  });
+
+  group('the foot', () {
+    final many = [
+      for (var i = 0; i < 60; i++)
+        fileItem('g$i',
+            name: 'q${i.toString().padLeft(2, '0')}.jpg',
+            created: oct,
+            variants: wide('g$i')),
+    ];
+
+    Future<ScrollController> pumpFoot(
+      WidgetTester tester, {
+      double clearance = SyncingDriveNotice.clearance,
+    }) async {
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      await pump(
+        tester,
+        app(many, scroll: controller, clearance: clearance),
+        size: const Size(1000, 800),
+      );
+      return controller;
+    }
+
+    testWidgets('the last row scrolls fully clear of the notice',
+        (tester) async {
+      whenListen(syncCubit, const Stream<SyncState>.empty(),
+          initialState: SyncInProgress(trigger: SyncTrigger.background));
+      final controller = await pumpFoot(tester);
+      expect(find.byType(ArDriveNotice), findsOneWidget);
+
+      controller.jumpTo(controller.position.maxScrollExtent);
+      await tester.pump();
+      await tester.pump();
+
+      final last = tester.getRect(tileOf('q59.jpg'));
+      final notice = tester.getRect(find.byType(ArDriveNotice));
+      expect(last.bottom, lessThanOrEqualTo(notice.top));
+      // The loader's scroll timer ends once the scrolling has.
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('the room is the same idle and syncing', (tester) async {
+      final idleController = await pumpFoot(tester);
+      final idle = idleController.position.maxScrollExtent;
+      await tester.pumpWidget(Container());
+
+      whenListen(syncCubit, const Stream<SyncState>.empty(),
+          initialState: SyncInProgress(trigger: SyncTrigger.background));
+      final syncingController = await pumpFoot(tester);
+
+      expect(syncingController.position.maxScrollExtent, idle);
+    });
+
+    testWidgets('without the clearance the last row sits under the notice',
+        (tester) async {
+      whenListen(syncCubit, const Stream<SyncState>.empty(),
+          initialState: SyncInProgress(trigger: SyncTrigger.background));
+      final controller = await pumpFoot(tester, clearance: 0);
+
+      controller.jumpTo(controller.position.maxScrollExtent);
+      await tester.pump();
+      await tester.pump();
+
+      final last = tester.getRect(tileOf('q59.jpg'));
+      final notice = tester.getRect(find.byType(ArDriveNotice));
+      expect(last.bottom, greaterThan(notice.top));
+      await tester.pump(const Duration(seconds: 5));
+    });
   });
 
   group('the loader', () {

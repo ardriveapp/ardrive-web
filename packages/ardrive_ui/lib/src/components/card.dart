@@ -30,6 +30,14 @@ class ArDriveCard extends StatelessWidget {
   final Border? border;
   final bool withRedLineOnTop;
 
+  /// The edge every menu surface wears, from the stroke token so it reads in
+  /// both themes. In dark a menu's fill is one step off the page, and without
+  /// an edge it blends into it.
+  static Border menuEdge(BuildContext context) => Border.all(
+        color: ArDriveTheme.of(context).themeData.colorTokens.strokeMid,
+        width: 1,
+      );
+
   @override
   Widget build(BuildContext context) {
     return Container(
