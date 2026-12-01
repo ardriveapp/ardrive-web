@@ -135,6 +135,33 @@ void main() {
     expect(cubit.state.pages.single.folderName, 'Docs');
   });
 
+  test('a title read that throws leaves the folder name, unhandled nowhere',
+      () async {
+    await drive('site');
+    await folder('docs', 'site', 'Docs');
+    whenListen(
+      publications,
+      const Stream<PublicationsState>.empty(),
+      initialState: PublicationsState({
+        'site': DrivePublications(publications: [
+          _publication('p-docs',
+              driveId: 'site', folderId: 'docs', at: DateTime(2026, 4)),
+        ]),
+      }),
+    );
+    final cubit = WebPagesCubit(
+      driveDao: db.driveDao,
+      publicationsCubit: publications,
+      profileCubit: profileCubit,
+      readTitle: (txId) async => throw StateError('prefs broke'),
+    );
+    addTearDown(cubit.close);
+    final pages = (await loaded(cubit)).pages;
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(pages.single.title, 'Docs');
+    expect(cubit.state.pages.single.title, 'Docs');
+  });
+
   test('a title that arrives after the owner left is not shown', () async {
     await drive('site');
     await folder('docs', 'site', 'Docs');

@@ -1331,6 +1331,45 @@ void main() {
       expect(primaryReads, 0);
     });
 
+    test('a second gateway entry that is not an object is a difference',
+        () async {
+      final manifest = _releaseManifest();
+      manifest['paths'] = <String, Object?>{
+        ...(manifest['paths'] as Map).cast<String, Object?>(),
+        'private-app/loader.js': 'nope',
+      };
+      final other = everything()..[_tx('release-manifest')] = manifest;
+      final release = await twoGateways({
+        'g.net': everything(),
+        'two.net': other,
+      }).readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, contains('not the one in this version'));
+    });
+
+    test('a corrupt gzip from one second gateway tries the next', () async {
+      final served = everything();
+      final loaderId = (_releaseManifest()['paths']
+          as Map)['private-app/loader.js']['id'] as String;
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        crossCheckGatewayUrls: () =>
+            const ['https://two.net', 'https://three.net'],
+        ownFile: same,
+        client: MockClient((request) async {
+          final id = request.url.pathSegments.last;
+          if (id == loaderId && request.url.host == 'two.net') {
+            return http.Response.bytes([0x1f, 0x8b, 8, 0, 1, 2, 3], 200);
+          }
+          final body = served[id];
+          if (body == null) return http.Response('no', 404);
+          return http.Response(body is String ? body : jsonEncode(body), 200);
+        }),
+      );
+      final release = await repository.readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, isNull);
+    });
+
     test('a failed read of the capabilities is not remembered', () async {
       var down = true;
       final served = everything();

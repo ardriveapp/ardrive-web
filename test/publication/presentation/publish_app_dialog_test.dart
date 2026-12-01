@@ -142,7 +142,7 @@ void main() {
       expect(find.text('Anyone with the link can open it.'), findsOneWidget);
       expect(
           find.text(
-              'Anyone who can open it keeps access to this version, and can read later versions of these files.'),
+              'Anyone who can open it can also read earlier and later versions of these files.'),
           findsOneWidget);
       // No password field while the link opens it.
       expect(find.text('Password'), findsOneWidget, reason: 'the segment only');
@@ -406,7 +406,9 @@ void main() {
           find.text('This app has its own service worker. It won’t run, and '
               'the app opens without it.'),
           findsOneWidget);
-      expect(find.textContaining('Anyone who can open a version keeps access'),
+      expect(
+          find.textContaining(
+              'Anyone who can open it can also read earlier and later'),
           findsOneWidget);
       expect(find.byType(UploadCostBlock), findsOneWidget);
     });

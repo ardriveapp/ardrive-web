@@ -453,7 +453,7 @@ class PublicationPublisher {
     if (job.isPrivateApp && job._signed == null) {
       final problem = job.release.loaderProblem ?? job.release.viewerProblem;
       if (problem != null) {
-        throw PublicationFailure(PublicationStep.files, problem,
+        throw PublicationFailure(PublicationStep.files, _closeAndRetry(problem),
             canRetry: false);
       }
     }
@@ -785,7 +785,8 @@ class PublicationPublisher {
     final plan = job.privateApp!;
     final problem = job.release.loaderProblem ?? job.release.viewerProblem;
     if (problem != null) {
-      throw PublicationFailure(PublicationStep.files, problem, canRetry: false);
+      throw PublicationFailure(PublicationStep.files, _closeAndRetry(problem),
+          canRetry: false);
     }
     _checkSealedReads(
         plan,
@@ -931,6 +932,11 @@ class PublicationPublisher {
       _manifestItem(job, ids),
     ];
   }
+
+  /// A release problem is read once, when the dialog opens, so trying again
+  /// inside it changes nothing: the owner closes it and starts again.
+  String _closeAndRetry(String problem) =>
+      '$problem Close this and open Publish to web again.';
 
   PublicationItem _part(PublicationJob job, String name, Uint8List data) =>
       PublicationItem(

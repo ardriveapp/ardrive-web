@@ -654,6 +654,11 @@ class PrivateAppPlan {
     ];
     if (blockers.isNotEmpty) return blocked(blockers);
 
+    // Only files the plan lists: one the CTR check left out used no revision.
+    final earlierUsed = [
+      for (final p in walk.earlierUsed)
+        if (entries.containsKey(p)) p,
+    ];
     final leftOut = AppLeftOut(
       hidden: walk.leftOut.hidden,
       pending: walk.leftOut.pending,
@@ -665,7 +670,7 @@ class PrivateAppPlan {
       PrivateAppReport(
         leftOut: leftOut,
         shadowed: shadowed,
-        earlierUsed: walk.earlierUsed,
+        earlierUsed: earlierUsed,
         fileCount: entries.length,
         slowLarge: slowLarge..sort(),
       ),
@@ -687,7 +692,7 @@ class PrivateAppPlan {
         report: PrivateAppReport(
           leftOut: leftOut,
           shadowed: shadowed,
-          earlierUsed: walk.earlierUsed,
+          earlierUsed: earlierUsed,
           fileCount: entries.length,
           slowLarge: slowLarge,
         ),

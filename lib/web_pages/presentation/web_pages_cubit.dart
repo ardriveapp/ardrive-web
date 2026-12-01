@@ -90,8 +90,13 @@ class WebPagesCubit extends Cubit<WebPagesState> {
       final generation = ++_generation;
       return Stream.fromFuture(
           _compose(owner, sources.$1, sources.$2, sources.$3).then((state) {
+        // Not awaited: the list shows at once. A failure leaves the folder
+        // names, and is logged rather than left unhandled.
         _fetchTitles(state, generation,
-            () => _compose(owner, sources.$1, sources.$2, sources.$3));
+                () => _compose(owner, sources.$1, sources.$2, sources.$3))
+            .catchError((Object e) {
+          logger.w('[web pages] titles could not be read: $e');
+        });
         return state;
       }));
     }).listen(

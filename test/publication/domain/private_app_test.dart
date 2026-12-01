@@ -729,6 +729,25 @@ void main() {
         expect(chosen.plan!.paths['index.html']!.dataTxId, _tx('index-v1'));
       });
 
+      test('a file the CTR check left out is not reported as an earlier one',
+          () async {
+        final tree = drive.app(files: [
+          drive.file('index.html'),
+          drive.file('big.html',
+              status: TransactionStatus.pending, type: 'text/html'),
+        ]);
+        final big = tree.files.values.firstWhere((f) => f.name == 'big.html');
+        final before = {big.id: big.copyWith(dataTxId: _tx('big-v1'))};
+        final answer = drive.indexed(tree);
+        answer[_tx('big-v1')] = DataCipherTags(cipher: 'AES256-CTR', iv: _iv);
+        final result = await _prepare(drive, tree,
+            lookup: _Lookup(answer), earlier: before, leaveOut: {'big.html'});
+        expect(result.plan, isNotNull);
+        expect(result.plan!.paths.keys, ['index.html']);
+        expect(result.report.earlierUsed, isEmpty);
+        expect(result.plan!.report.earlierUsed, isEmpty);
+      });
+
       test('a path the owner did not agree to still blocks', () async {
         final result =
             await _prepare(drive, tree, earlier: earlier, leaveOut: {'new.js'});

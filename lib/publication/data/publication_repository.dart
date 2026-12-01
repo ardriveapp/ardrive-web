@@ -642,7 +642,8 @@ class PublicationRepository {
         var decided = false;
         PublicationReadException? lastFailure;
         for (final second in seconds) {
-          if ((second.paths[path] as Map?)?['id'] != id) {
+          final entry = second.paths[path];
+          if (entry is! Map || entry['id'] != id) {
             differing.add(path);
             decided = true;
             break;
@@ -936,7 +937,13 @@ class PublicationRepository {
     // Releases are uploaded gzipped with a Content-Encoding tag; a gateway
     // that drops the header hands over the compressed bytes.
     if (bytes.length > 2 && bytes[0] == 0x1f && bytes[1] == 0x8b) {
-      return Uint8List.fromList(GZipDecoder().decodeBytes(bytes));
+      try {
+        return Uint8List.fromList(GZipDecoder().decodeBytes(bytes));
+      } catch (e) {
+        // A truncated or corrupt stream is a bad read, so the next gateway
+        // is tried, not an error that escapes.
+        throw PublicationReadException('$txId is not valid gzip: $e');
+      }
     }
     return bytes;
   }
