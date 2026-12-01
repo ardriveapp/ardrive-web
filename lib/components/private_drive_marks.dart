@@ -77,3 +77,63 @@ class EncryptedUploadNote extends StatelessWidget {
     );
   }
 }
+
+/// Beside the folder's name in a private drive, in the gallery and the list
+/// alike: "Encrypted. Only people with the key can see these". No lock of its
+/// own: the drive's name beside it already carries one.
+///
+/// Caption text in the mid tone, not a box: it is a fact about the drive, not
+/// a warning. Anyone given the drive's key can see its contents too, which is
+/// how sharing a private drive works, so it says "people with the key" and
+/// not "only you". Draws nothing for a public drive.
+/// The caption's text style as it is drawn, which is what its fit is measured
+/// with: bold text asked for by the platform widens it.
+@visibleForTesting
+TextStyle privateDriveCaptionStyle(BuildContext context) {
+  final style = ArDriveTypographyNew.of(context).caption(
+    color: ArDriveTheme.of(context).themeData.colorTokens.textMid,
+  );
+  return MediaQuery.boldTextOf(context)
+      ? style.merge(const TextStyle(fontWeight: FontWeight.bold))
+      : style;
+}
+
+class PrivateDriveCaption extends StatelessWidget {
+  const PrivateDriveCaption({
+    super.key,
+    required this.isPrivate,
+    this.hideWhenCut = false,
+  });
+
+  final bool isPrivate;
+
+  /// Draw nothing when the room is too narrow for the whole sentence, rather
+  /// than a cut one.
+  final bool hideWhenCut;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!isPrivate) return const SizedBox.shrink();
+    final words = appLocalizationsOf(context).privateDriveCaption;
+    final style = privateDriveCaptionStyle(context);
+    final text = Text(
+      words,
+      key: const ValueKey('private-drive-caption'),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    );
+    if (!hideWhenCut) return text;
+    return LayoutBuilder(builder: (context, constraints) {
+      final painter = TextPainter(
+        text: TextSpan(text: words, style: style),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 1,
+      )..layout();
+      final fits = painter.width <= constraints.maxWidth;
+      painter.dispose();
+      return fits ? text : const SizedBox.shrink();
+    });
+  }
+}
