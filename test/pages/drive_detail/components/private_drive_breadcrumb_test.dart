@@ -1,6 +1,7 @@
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/components/private_drive_marks.dart';
 import 'package:ardrive/pages/app_router_delegate.dart';
+import 'package:ardrive/publication/domain/publication_mode.dart';
 import 'package:ardrive/pages/drive_detail/drive_detail_page.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:bloc_test/bloc_test.dart';
@@ -166,6 +167,32 @@ void main() {
       final paragraph = tester.renderObject<RenderParagraph>(find.text(name));
       expect(paragraph.didExceedMaxLines, isTrue);
       expect(tester.widget<Text>(find.text(name)).maxLines, 1);
+    });
+
+    final caption = find.byKey(const ValueKey('private-drive-caption'));
+
+    for (final inFolder in [false, true]) {
+      testWidgets(
+          'the private line starts where the title text starts '
+          '(${inFolder ? 'with' : 'without'} a back arrow)', (tester) async {
+        await pump(tester, phone, bar(isPrivate: true, inFolder: inFolder));
+
+        final title = find.text(inFolder ? 'Trips' : 'Photos');
+        expect(caption, findsOneWidget);
+        expect(tester.getTopLeft(caption).dx,
+            closeTo(tester.getTopLeft(title).dx, 1));
+        // Under it, a small token gap below the title row.
+        expect(tester.getTopLeft(caption).dy,
+            greaterThan(tester.getBottomLeft(title).dy));
+      });
+    }
+
+    testWidgets('a publication does not say its drive is private',
+        (tester) async {
+      PublicationMode.debugSet('publication.json');
+      addTearDown(() => PublicationMode.debugSet(null));
+      await pump(tester, phone, bar(isPrivate: true));
+      expect(caption, findsNothing);
     });
   });
 }

@@ -8601,5 +8601,8 @@
   "visitorAlbumItems": "{count, plural, other{{count} 项}} • 通过公开链接分享",
   "visitorAlbumDownloadAll": "全部下载",
   "visitorAlbumSignIn": "登录",
-  "publishPrivateViewHint": "所有人都能看到这个选择。"
+  "publishPrivateViewHint": "所有人都能看到这个选择。",
+  "galleryHintMessage": "大多是照片？试试图库视图。",
+  "galleryHintTry": "试试",
+  "privateDriveCaption": "已加密。只有持有密钥的人才能查看"
 }

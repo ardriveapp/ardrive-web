@@ -6857,5 +6857,11 @@
   "visitorAlbumSignIn": "Sign in",
   "@visitorAlbumSignIn": {"description": "Takes a visitor looking at a shared drive to sign in"},
   "publishPrivateViewHint": "Everyone can see this choice.",
-  "@publishPrivateViewHint": {"description": "Under Visitors see in the publish dialog of a private page, once Gallery is chosen: the choice is written in the page's clear settings"}
+  "@publishPrivateViewHint": {"description": "Under Visitors see in the publish dialog of a private page, once Gallery is chosen: the choice is written in the page's clear settings"},
+  "galleryHintMessage": "Mostly photos? Try gallery view.",
+  "@galleryHintMessage": {"description": "A one-time hint in the list of a folder that is mostly photos"},
+  "galleryHintTry": "Try it",
+  "@galleryHintTry": {"description": "The hint's action: switch the folder to gallery view"},
+  "privateDriveCaption": "Encrypted. Only people with the key can see these",
+  "@privateDriveCaption": {"description": "Beside the folder's name in a private drive: its contents are encrypted, and anyone given the drive's key can see them"}
 }

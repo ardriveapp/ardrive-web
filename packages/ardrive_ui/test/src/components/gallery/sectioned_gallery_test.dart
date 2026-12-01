@@ -274,5 +274,315 @@ void main() {
       await gesture.up();
       await tester.pump();
     });
+
+    group('when the tile size changes', () {
+      Widget sized(
+        ArDriveSectionedGalleryController controller, {
+        required double row,
+        bool animate = true,
+        bool reduceMotion = false,
+        double width = 400,
+        void Function(int index)? onTap,
+      }) =>
+          ArDriveApp(
+            builder: (context) => MaterialApp(
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(disableAnimations: reduceMotion),
+                child: child!,
+              ),
+              home: Scaffold(
+                body: Align(
+                  alignment: Alignment.topLeft,
+                  child: SizedBox(
+                    width: width,
+                    height: 600,
+                    child: ArDriveSectionedGallery(
+                      controller: controller,
+                      isPhone: true,
+                      animateReflow: animate,
+                      targetRowHeight: row,
+                      sections: const [
+                        ArDriveGallerySection(key: 's', itemCount: 30),
+                      ],
+                      aspectRatioOf: (_) => 1,
+                      tileBuilder: (context, index, size) => GestureDetector(
+                        key: ValueKey('box-$index'),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: onTap == null ? null : () => onTap(index),
+                        child: Text('tile $index'),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+
+      Offset at(WidgetTester tester, int index) =>
+          tester.getTopLeft(find.text('tile $index'));
+
+      testWidgets('the tiles glide to their new places, then rest there',
+          (tester) async {
+        tester.view.physicalSize = const Size(400, 600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final controller = ArDriveSectionedGalleryController();
+        addTearDown(controller.dispose);
+        await tester.pumpWidget(sized(controller, row: 100));
+        await tester.pumpAndSettle();
+        final before = at(tester, 5);
+
+        await tester.pumpWidget(sized(controller, row: 160));
+        // The first frame still has the tile where it was.
+        expect(at(tester, 5), before);
+        // The glide starts after that frame, and runs for a fixed time.
+        await tester.pump();
+        await tester.pump(galleryReflowDuration ~/ 2);
+        final middle = at(tester, 5);
+        await tester.pumpAndSettle();
+        final after = at(tester, 5);
+
+        final rect = controller.geometry!.rectOf(5)!;
+        expect(after, rect.topLeft);
+        expect(after, isNot(before));
+        // Part of the way there, on the way.
+        expect(middle, isNot(before));
+        expect(middle, isNot(after));
+        expect((middle - after).distance, lessThan((before - after).distance));
+      });
+
+      testWidgets('a photo is never stretched on the way', (tester) async {
+        tester.view.physicalSize = const Size(400, 600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final controller = ArDriveSectionedGalleryController();
+        addTearDown(controller.dispose);
+        await tester.pumpWidget(sized(controller, row: 100));
+        await tester.pumpAndSettle();
+
+        await tester.pumpWidget(sized(controller, row: 160));
+        await tester.pump();
+        await tester.pump(galleryReflowDuration ~/ 3);
+        final box = find.byKey(const ValueKey('box-1'));
+        final w = tester.getTopRight(box).dx - tester.getTopLeft(box).dx;
+        final h = tester.getBottomLeft(box).dy - tester.getTopLeft(box).dy;
+        // Square tiles stay square, whatever the size they are drawn at.
+        expect(w / h, closeTo(1, 0.05));
+        await tester.pumpAndSettle();
+      });
+
+      testWidgets('a size changed mid-glide starts from where the tiles are',
+          (tester) async {
+        tester.view.physicalSize = const Size(400, 600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final controller = ArDriveSectionedGalleryController();
+        addTearDown(controller.dispose);
+        await tester.pumpWidget(sized(controller, row: 100));
+        await tester.pumpAndSettle();
+
+        await tester.pumpWidget(sized(controller, row: 160));
+        await tester.pump();
+        await tester.pump(galleryReflowDuration ~/ 2);
+        final painted = at(tester, 1);
+        final headed = controller.geometry!.rectOf(1)!.topLeft;
+        expect(painted, isNot(headed), reason: 'still on the way');
+
+        // Another size, in the same frame as nothing has moved: no snap.
+        await tester.pumpWidget(sized(controller, row: 130));
+        expect((at(tester, 1) - painted).distance, lessThan(1));
+        await tester.pumpAndSettle();
+        expect(at(tester, 1), controller.geometry!.rectOf(1)!.topLeft);
+      });
+
+      testWidgets('a tap during the glide hits nothing, after it hits the tile',
+          (tester) async {
+        tester.view.physicalSize = const Size(400, 600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final controller = ArDriveSectionedGalleryController();
+        addTearDown(controller.dispose);
+        final taps = <int>[];
+        await tester.pumpWidget(sized(controller, row: 100, onTap: taps.add));
+        await tester.pumpAndSettle();
+
+        await tester.pumpWidget(sized(controller, row: 160, onTap: taps.add));
+        await tester.pump();
+        await tester.pump(galleryReflowDuration ~/ 2);
+        await tester.tapAt(const Offset(150, 150));
+        await tester.pump();
+        expect(taps, isEmpty);
+
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('tile 1'));
+        expect(taps, [1]);
+      });
+
+      testWidgets('not asked to glide, tiles are not wrapped at all',
+          (tester) async {
+        tester.view.physicalSize = const Size(400, 600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final controller = ArDriveSectionedGalleryController();
+        addTearDown(controller.dispose);
+        Finder wrappers() => find.descendant(
+            of: find.byType(ArDriveSectionedGallery),
+            matching: find.byType(Transform));
+
+        await tester.pumpWidget(sized(controller, row: 100, animate: false));
+        await tester.pumpAndSettle();
+        // One Transform is the list's own; the tiles add none.
+        final own = wrappers().evaluate().length;
+        final tiles = find.byType(GestureDetector).evaluate().length;
+        expect(tiles, greaterThan(3));
+
+        await tester.pumpWidget(sized(controller, row: 100));
+        await tester.pumpAndSettle();
+        expect(wrappers().evaluate().length, own + tiles);
+      });
+
+      testWidgets('reduced motion asked for mid-glide ends the glide now',
+          (tester) async {
+        tester.view.physicalSize = const Size(400, 600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final controller = ArDriveSectionedGalleryController();
+        addTearDown(controller.dispose);
+        final taps = <int>[];
+        await tester.pumpWidget(sized(controller, row: 100, onTap: taps.add));
+        await tester.pumpAndSettle();
+
+        await tester.pumpWidget(sized(controller, row: 160, onTap: taps.add));
+        await tester.pump();
+        await tester.pump(galleryReflowDuration ~/ 3);
+        expect(at(tester, 1), isNot(controller.geometry!.rectOf(1)!.topLeft));
+
+        await tester.pumpWidget(
+            sized(controller, row: 160, reduceMotion: true, onTap: taps.add));
+        expect(at(tester, 1), controller.geometry!.rectOf(1)!.topLeft);
+        // And it takes taps again at once.
+        await tester.tap(find.text('tile 1'));
+        expect(taps, [1]);
+        await tester.pumpAndSettle();
+      });
+
+      testWidgets('a tile the glide left alone is not moved by a retarget',
+          (tester) async {
+        tester.view.physicalSize = const Size(400, 600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final controller = ArDriveSectionedGalleryController();
+        addTearDown(controller.dispose);
+        Finder any(int i) => find.text('tile $i', skipOffstage: false);
+        await tester.pumpWidget(sized(controller, row: 160));
+        await tester.pumpAndSettle();
+        // Tiles at 160 that are too far below the screen to glide, yet near
+        // enough at 100 to be built.
+        final far = <int>[
+          for (var i = 0; i < 30; i++)
+            if (controller.geometry!.rectOf(i)!.top > 950 &&
+                controller.geometry!.rectOf(i)!.top < 1100)
+              i,
+        ];
+        expect(far, isNotEmpty);
+
+        await tester.pumpWidget(sized(controller, row: 100));
+        await tester.pump();
+        await tester.pump(galleryReflowDuration ~/ 3);
+        final built = far.firstWhere((i) => any(i).evaluate().isNotEmpty);
+        final painted = tester.getTopLeft(any(built));
+        expect(painted, controller.geometry!.rectOf(built)!.topLeft,
+            reason: 'drawn where it is laid out');
+
+        await tester.pumpWidget(sized(controller, row: 130));
+        expect((tester.getTopLeft(any(built)) - painted).distance, lessThan(1),
+            reason: 'no jump when the size changes again');
+        await tester.pumpAndSettle();
+      });
+
+      testWidgets('a tile headed off screen is built, so it glides out',
+          (tester) async {
+        tester.view.physicalSize = const Size(400, 600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final controller = ArDriveSectionedGalleryController();
+        addTearDown(controller.dispose);
+        await tester.pumpWidget(sized(controller, row: 100));
+        await tester.pumpAndSettle();
+        // On screen now.
+        final visible = [
+          for (var i = 0; i < 30; i++)
+            if (controller.geometry!.rectOf(i)!.bottom < 600) i,
+        ];
+
+        await tester.pumpWidget(sized(controller, row: 220));
+        // Where each is headed: past what the list builds at rest.
+        final leaving = [
+          for (final i in visible)
+            if (controller.geometry!.rectOf(i)!.top > 600 + 400 &&
+                controller.geometry!.rectOf(i)!.top < 600 + 1100)
+              i,
+        ];
+        expect(leaving, isNotEmpty);
+        await tester.pump();
+        for (final i in leaving) {
+          expect(find.text('tile $i', skipOffstage: false), findsOneWidget,
+              reason: 'tile $i is still there to glide out');
+        }
+        await tester.pumpAndSettle();
+        for (final i in leaving) {
+          expect(find.text('tile $i', skipOffstage: false), findsNothing);
+        }
+      });
+
+      testWidgets('reduced motion jumps', (tester) async {
+        tester.view.physicalSize = const Size(400, 600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final controller = ArDriveSectionedGalleryController();
+        addTearDown(controller.dispose);
+        await tester
+            .pumpWidget(sized(controller, row: 100, reduceMotion: true));
+        await tester.pumpAndSettle();
+
+        await tester
+            .pumpWidget(sized(controller, row: 160, reduceMotion: true));
+        await tester.pump();
+        await tester.pump();
+        expect(at(tester, 5), controller.geometry!.rectOf(5)!.topLeft);
+      });
+
+      testWidgets('without asking for it, it jumps as it always did',
+          (tester) async {
+        tester.view.physicalSize = const Size(400, 600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final controller = ArDriveSectionedGalleryController();
+        addTearDown(controller.dispose);
+        await tester.pumpWidget(sized(controller, row: 100, animate: false));
+        await tester.pumpAndSettle();
+
+        await tester.pumpWidget(sized(controller, row: 160, animate: false));
+        await tester.pump();
+        await tester.pump();
+        expect(at(tester, 5), controller.geometry!.rectOf(5)!.topLeft);
+      });
+
+      testWidgets('a change of width is not a glide', (tester) async {
+        tester.view.physicalSize = const Size(600, 600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final controller = ArDriveSectionedGalleryController();
+        addTearDown(controller.dispose);
+        await tester.pumpWidget(sized(controller, row: 100));
+        await tester.pumpAndSettle();
+
+        await tester.pumpWidget(sized(controller, row: 160, width: 500));
+        await tester.pump();
+        await tester.pump();
+        expect(at(tester, 5), controller.geometry!.rectOf(5)!.topLeft);
+      });
+    });
   });
 }
