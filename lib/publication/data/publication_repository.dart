@@ -34,6 +34,7 @@ class PublishedVersion extends Equatable {
     required this.publishedAt,
     this.minedAtHeight,
     this.isApp = false,
+    this.indexFailed = false,
   });
 
   final String txId;
@@ -54,9 +55,21 @@ class PublishedVersion extends Equatable {
   /// is its folder. The tag is optional, so false means "not known to be".
   final bool isApp;
 
+  /// Known only to the session that published it: an app whose first page
+  /// did not open when the publisher read it back with its own key.
+  final bool indexFailed;
+
   @override
-  List<Object?> get props =>
-      [txId, publicationId, driveId, scope, publishedAt, minedAtHeight, isApp];
+  List<Object?> get props => [
+        txId,
+        publicationId,
+        driveId,
+        scope,
+        publishedAt,
+        minedAtHeight,
+        isApp,
+        indexFailed,
+      ];
 }
 
 /// A publication and its versions, newest first.

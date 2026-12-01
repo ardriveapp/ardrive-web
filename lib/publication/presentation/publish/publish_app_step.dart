@@ -42,6 +42,15 @@ class PublishAppSettings extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        // The release's loader is not this build's: said before anything is
+        // asked, and Next waits.
+        if (state.appProblem != null) ...[
+          ArDriveNotice(
+            type: ArDriveNoticeType.error,
+            message: state.appProblem!,
+          ),
+          const SizedBox(height: ArDriveSpacing.md),
+        ],
         Text(strings.deploymentFolder,
             style: typography.paragraphNormal(
                 color: colors.textHigh, fontWeight: ArFontWeight.semiBold)),

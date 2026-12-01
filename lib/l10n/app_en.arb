@@ -6943,5 +6943,7 @@
   "publishAppEarlierLink": "People with the earlier link can still open it without the password.",
   "@publishAppEarlierLink": {"description": "Review and done, when an app published with a link gets a password: the earlier link still opens it."},
   "publishAppBlockStoredSize": "These files’ stored data doesn’t match their details:",
-  "@publishAppBlockStoredSize": {"description": "Blocker: the gateway's stored length of these files is not what their details say. A list of paths follows."}
+  "@publishAppBlockStoredSize": {"description": "Blocker: the gateway's stored length of these files is not what their details say. A list of paths follows."},
+  "publishAppIndexFailed": "Published, but ArDrive couldn’t open the app’s first page. Wait a few minutes and open it. If it still doesn’t open, publish an update.",
+  "@publishAppIndexFailed": {"description": "Notice on the done screen and the published view of a private app whose first page did not open when ArDrive checked it."}
 }

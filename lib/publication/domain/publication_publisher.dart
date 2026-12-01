@@ -497,16 +497,6 @@ class PublicationPublisher {
       );
     }
 
-    final version = PublishedVersion(
-      txId: job.manifestTxId!,
-      publicationId: job.publicationId,
-      driveId: job.driveId,
-      scope: job.scope,
-      publishedAt: DateTime.parse(job._publishedAt!),
-      isApp: job.isPrivateApp,
-    );
-    _repository.remember(version, owner: job.owner);
-
     // The app's index, read back with the key the block holds: the one thing
     // a visitor needs first, and the owner is told if it doesn't open.
     if (job.isPrivateApp && job.indexCheck != AppIndexCheck.ok) {
@@ -514,6 +504,17 @@ class PublicationPublisher {
           ? AppIndexCheck.ok
           : AppIndexCheck.failed;
     }
+
+    final version = PublishedVersion(
+      txId: job.manifestTxId!,
+      publicationId: job.publicationId,
+      driveId: job.driveId,
+      scope: job.scope,
+      publishedAt: DateTime.parse(job._publishedAt!),
+      isApp: job.isPrivateApp,
+      indexFailed: job.indexCheck == AppIndexCheck.failed,
+    );
+    _repository.remember(version, owner: job.owner);
 
     // 3. Ask the gateway for the page once, so the first visitor does not
     // wait for it to fetch everything. A failure here changes nothing.

@@ -8650,5 +8650,6 @@
   "publishKindAppHint": "人们将文件夹作为网站打开。",
   "publishAppBlockGzip": "这些压缩文件无法在应用中打开。请不压缩重新上传：",
   "publishAppEarlierLink": "拥有之前链接的人仍可不用密码打开。",
-  "publishAppBlockStoredSize": "这些文件的存储数据与其详情不一致："
+  "publishAppBlockStoredSize": "这些文件的存储数据与其详情不一致：",
+  "publishAppIndexFailed": "已发布，但 ArDrive 无法打开应用的首页。请等待几分钟后再打开。如果仍无法打开，请发布更新。"
 }

@@ -612,6 +612,44 @@ void main() {
     });
   });
 
+  group('a release whose loader is not this build\'s', () {
+    test('says so on the look, and the review is never reached', () async {
+      when(() => repository.readRelease(any()))
+          .thenAnswer((_) async => PublicationRelease(
+                manifestId: 'RELEASE_MANIFEST_00000000000000000000000000',
+                manifest: const {},
+                indexHtml: '',
+                version: '3.1.0',
+                publicationVersion: 3,
+                privateApps: 1,
+                unlockHtml: '<html></html>',
+                loaderProblem: 'The loader is not this build’s.',
+              ));
+      final c = cubit();
+      await c.load();
+      expect(c.state.stage, PublishStage.look);
+      expect(c.state.appProblem, 'The loader is not this build’s.');
+      expect(c.state.lookIsReady, isFalse);
+      c.next();
+      await c.review();
+      expect(c.state.stage, PublishStage.look);
+      verifyNever(() => estimator.estimate(
+            sizeInBytes: any(named: 'sizeInBytes'),
+            itemSizes: any(named: 'itemSizes'),
+            wallet: any(named: 'wallet'),
+            walletBalance: any(named: 'walletBalance'),
+          ));
+      await c.close();
+    });
+
+    test('a loader that matches says nothing', () async {
+      final c = cubit();
+      await c.load();
+      expect(c.state.appProblem, isNull);
+      await c.close();
+    });
+  });
+
   group('an update starts from what the app was', () {
     Future<(Map<String, dynamic>, Uint8List)> earlier(
         {required String index, String? fallback}) async {

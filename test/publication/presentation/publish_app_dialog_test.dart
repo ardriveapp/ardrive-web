@@ -285,11 +285,17 @@ void main() {
         listed: true
       ),
       AppBlockerKind.gzipOnCtr: (
-        text: 'These compressed files can’t be opened in an app. Upload them again without compression:',
+        text:
+            'These compressed files can’t be opened in an app. Upload them again without compression:',
+        listed: true
+      ),
+      AppBlockerKind.storedSizeMismatch: (
+        text: 'These files’ stored data doesn’t match their details:',
         listed: true
       ),
       AppBlockerKind.gzipTooLarge: (
-        text: 'These compressed files can’t be opened in an app. Upload them again without compression:',
+        text:
+            'These compressed files can’t be opened in an app. Upload them again without compression:',
         listed: true
       ),
     };
@@ -468,6 +474,51 @@ void main() {
       expect(find.text(line), findsNothing);
       await pumpDialog(tester, adds.copyWith(hasPassword: true));
       expect(find.text(line), findsNothing);
+    });
+  });
+
+  group('an index that did not open', () {
+    const failed = PublishState(
+      stage: PublishStage.done,
+      isPrivatePage: true,
+      isApp: true,
+      indexFailed: true,
+      link: 'https://g.example/M/#/?k=KEY',
+      ownerLink: 'https://g.example/M/#/?k=KEY',
+    );
+    const text = 'Published, but ArDrive couldn’t open the app’s first page. '
+        'Wait a few minutes and open it. If it still doesn’t open, publish an '
+        'update.';
+
+    testWidgets('is said on the done screen, with the link and Open kept',
+        (tester) async {
+      await pumpDialog(tester, failed);
+      expect(find.text(text), findsOneWidget);
+      expect(find.text('Open page'), findsOneWidget);
+      expect(find.text('Copy link'), findsWidgets);
+    });
+
+    testWidgets('and not said when it did open', (tester) async {
+      await pumpDialog(tester, failed.copyWith(indexFailed: false));
+      expect(find.text(text), findsNothing);
+    });
+  });
+
+  group('a loader that is not this build\'s', () {
+    const problem = 'The release’s loader is not the one in this version.';
+
+    testWidgets('is said on the look, and Next waits', (tester) async {
+      final state = _app.copyWith(appProblem: problem);
+      expect(state.lookIsReady, isFalse,
+          reason: 'the dialog\'s Next is enabled by lookIsReady');
+      await pumpSettings(tester, state);
+      expect(find.text(problem), findsOneWidget);
+    });
+
+    testWidgets('says nothing when the loader is fine', (tester) async {
+      await pumpSettings(tester, _app);
+      expect(find.text(problem), findsNothing);
+      expect(_app.lookIsReady, isTrue);
     });
   });
 

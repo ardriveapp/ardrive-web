@@ -302,6 +302,13 @@ class _PublishedViewState extends State<PublishedView> {
               },
             ),
           const SizedBox(height: 16),
+          if (widget.publication.latest.indexFailed) ...[
+            ArDriveNotice(
+              type: ArDriveNoticeType.warning,
+              message: strings.publishAppIndexFailed,
+            ),
+            const SizedBox(height: ArDriveSpacing.sm),
+          ],
           if (_outOfDate) ...[
             ArDriveNotice(
               type: ArDriveNoticeType.warning,

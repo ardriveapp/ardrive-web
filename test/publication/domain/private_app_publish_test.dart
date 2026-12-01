@@ -1067,8 +1067,9 @@ void main() {
           () async {
         final (j, _, pub) = await setUp2(caseOf(name));
         expect(j.indexCheck, AppIndexCheck.notRun);
-        await pub.publish(j, wallet);
+        final version = await pub.publish(j, wallet);
         expect(j.indexCheck, AppIndexCheck.ok);
+        expect(version.indexFailed, isFalse);
       });
     }
 
@@ -1078,6 +1079,8 @@ void main() {
           serve: (_) => http.Response('', 404));
       final version = await pub.publish(j, wallet);
       expect(j.indexCheck, AppIndexCheck.failed);
+      expect(version.indexFailed, isTrue,
+          reason: 'the published view of this session says so');
       expect(version.txId, j.manifestTxId);
       expect(uploader.posted, isNotEmpty);
     });

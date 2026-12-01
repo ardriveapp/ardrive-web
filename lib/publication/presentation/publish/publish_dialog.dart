@@ -687,6 +687,13 @@ class PublishDialog extends StatelessWidget {
                           : strings.publishDoneNote,
                     ].join(' '),
                   ),
+                  if (state.indexFailed) ...[
+                    const SizedBox(height: 16),
+                    ArDriveNotice(
+                      type: ArDriveNoticeType.warning,
+                      message: strings.publishAppIndexFailed,
+                    ),
+                  ],
                   if (state.names != null && !state.names!.isEmpty) ...[
                     const SizedBox(height: 16),
                     ArNSFlowNameResult(outcome: state.names!),

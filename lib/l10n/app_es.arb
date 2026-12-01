@@ -8650,5 +8650,6 @@
   "publishKindAppHint": "La gente abre la carpeta como un sitio web.",
   "publishAppBlockGzip": "Estos archivos comprimidos no se pueden abrir en una aplicación. Vuelve a subirlos sin compresión:",
   "publishAppEarlierLink": "Quienes tengan el enlace anterior aún pueden abrirla sin la contraseña.",
-  "publishAppBlockStoredSize": "Los datos almacenados de estos archivos no coinciden con sus detalles:"
+  "publishAppBlockStoredSize": "Los datos almacenados de estos archivos no coinciden con sus detalles:",
+  "publishAppIndexFailed": "Publicada, pero ArDrive no pudo abrir la primera página de la aplicación. Espera unos minutos y ábrela. Si sigue sin abrirse, publica una actualización."
 }

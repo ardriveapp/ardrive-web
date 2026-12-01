@@ -183,6 +183,31 @@ void main() {
       expect(find.text('Open page'), findsOneWidget);
     });
 
+    testWidgets('says when its first page did not open', (tester) async {
+      final content = await read();
+      when(() => repository.readAppContent('LATEST'))
+          .thenAnswer((_) async => content);
+      final failed = Publication([
+        PublishedVersion(
+          txId: 'LATEST',
+          publicationId: app.id,
+          driveId: drive.id,
+          scope: const PublicationFolderScope(folderId),
+          publishedAt: DateTime.utc(2026, 11, 29),
+          isApp: true,
+          indexFailed: true,
+        ),
+      ]);
+      await pump(tester, of: failed);
+      expect(find.textContaining('couldn’t open the app’s first page'),
+          findsOneWidget);
+      expect(find.text('Open page'), findsOneWidget);
+
+      await pump(tester, of: app);
+      expect(find.textContaining('couldn’t open the app’s first page'),
+          findsNothing);
+    });
+
     testWidgets('an app with a password has a link that is safe to post',
         (tester) async {
       // Argon2id runs on real time, outside the test's fake clock.
