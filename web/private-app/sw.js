@@ -301,7 +301,8 @@ importScripts('_pa/core.js');
   async function resolveGateway() {
     const now = Date.now();
     const saved = await savedGateway();
-    if (saved && !(failedGateways.get(saved.url) > now)) {
+    const failing = (g) => failedGateways.get(g) > now;
+    if (saved && !failing(saved.url)) {
       gatewayCache = saved.url;
       gatewayAt = saved.at;
       if (now - saved.at > GATEWAY_RECHECK_MS) revalidateLater(saved.url);
@@ -309,8 +310,11 @@ importScripts('_pa/core.js');
     }
     const order = gatewayOrder(saved && saved.url);
     const failedAt = probeFailedUntil || (await kvGetSafe('probefail')) || 0;
-    // Nothing better confirmed: the saved one is tried again before a host that was never confirmed as a gateway.
-    if (failedAt > now) return (saved && saved.url) || order.find((g) => !(failedGateways.get(g) > now)) || FALLBACK_GATEWAY;
+    // The rule when nothing is confirmed: a saved gateway with an active failure is not chosen (its deadline applies here too);
+    // the parent and this host were never confirmed as gateways (this host may answer with the unlock page), so the default,
+    // which is one, is used rather than them.
+    const unconfirmed = () => (saved && !failing(saved.url) ? saved.url : FALLBACK_GATEWAY);
+    if (failedAt > now) return unconfirmed();
     // One that failed lately (it may answer /ar-io/info and still fail /raw) is not asked about again until its deadline has passed.
     const found = await probeGateway(order.filter((g) => g !== FALLBACK_GATEWAY && !(failedGateways.get(g) > now)));
     if (found) {
@@ -319,7 +323,7 @@ importScripts('_pa/core.js');
     }
     probeFailedUntil = now + PROBE_FAIL_TTL_MS;
     kvSetSafe('probefail', probeFailedUntil);
-    return (saved && saved.url) || order.find((g) => !(failedGateways.get(g) > now)) || FALLBACK_GATEWAY; // not remembered
+    return unconfirmed(); // not remembered
   }
   /** Asks the saved gateway only, once, in the background. */
   function revalidateLater(url) {
@@ -336,7 +340,11 @@ importScripts('_pa/core.js');
     }, 5000);
   }
   /** A gateway did not answer: it is looked for again (once a minute at most), and it goes last until then. */
-  function gatewayFailed(url) {
+  const softFails = new Map();
+  function gatewayFailed(url, soft) {
+    // One read given up on (a stall) is not yet a failing gateway; two in a row, or a refused connection, is.
+    if (soft && (softFails.set(url, (softFails.get(url) || 0) + 1), softFails.get(url) < 2)) return;
+    softFails.delete(url);
     failedGateways.set(url, Date.now() + PROBE_FAIL_TTL_MS);
     if (gatewayCache === url) gatewayCache = null;
   }
@@ -365,23 +373,23 @@ importScripts('_pa/core.js');
         await sleep(wait + 1);
         continue;
       }
-      if (penalty === 0) return 'go';
-      if (!trial || Date.now() - trialAt > TRIAL_MAX_MS) {
+      if (penalty === 0) return { mode: 'go' };
+      if (!trial || Date.now() - Math.floor(trialAt) > TRIAL_MAX_MS) {
         trial = true; // (a trial that never answered does not hold the others for ever)
-        const at = (trialAt = Date.now());
+        const at = (trialAt = Date.now() + Math.random()); // its token: only the trial that is current may end it
         // When its time is up the waiters are woken, so one of them can take its place even if its fetch has not settled.
         setTimeout(() => {
           if (trial && trialAt === at) for (const w of trialWaiters.splice(0)) w();
         }, TRIAL_MAX_MS + 1);
-        return 'trial';
+        return { mode: 'trial', at };
       }
       const gen = trialGen;
       await new Promise((r) => trialWaiters.push(r));
-      if (trialFailedGen === gen) return 'skip';
+      if (trialFailedGen === gen) return { mode: 'skip' };
     }
   }
   /** What the gateway answered: [r] a response, or null for a read that did not get one. */
-  function afterRead(r, mode) {
+  function afterRead(r, mode, at) {
     // A 429, any 5xx and a read that got no answer (or was given up) are one gateway in trouble: all of them pause every read.
     const pause = !r || r.status === 429 || r.status >= 500;
     if (r && r.ok) penalty = 0;
@@ -393,7 +401,8 @@ importScripts('_pa/core.js');
       penalty++;
       pausedUntil = Math.max(pausedUntil, Date.now() + Math.min(ms, RETRY_AFTER_MAX_MS));
     }
-    if (mode === 'trial') {
+    if (mode === 'trial' && at === trialAt) {
+      // (a trial that was replaced after its time ran out changes nothing here: the replacement's waiters keep waiting on the replacement)
       trial = false;
       if (pause) trialFailedGen = trialGen;
       trialGen++;
@@ -440,7 +449,7 @@ importScripts('_pa/core.js');
       const gw = await gateway();
       // The wait for a pause is inside the slot: a read that waits for the trial must not be what keeps the trial from a slot.
       const one = async () => {
-        const mode = await beforeRead();
+        const { mode, at } = await beforeRead();
         if (mode === 'skip') return { mode, err: new Error('gateway paused') };
         let res = null;
         let error = null;
@@ -451,11 +460,11 @@ importScripts('_pa/core.js');
           aborts.set(res, ac);
         } catch (e) {
           error = e;
-          gatewayFailed(gw); // a gateway that does not answer is looked for again, not trusted for ever
+          gatewayFailed(gw, e && e.name === 'AbortError'); // a gateway that does not answer is looked for again, not trusted for ever
         } finally {
           clearTimeout(timer);
         }
-        afterRead(res, mode);
+        afterRead(res, mode, at);
         return { mode, r: res, err: error };
       };
       const out = await (gated === false ? one() : gate(one));

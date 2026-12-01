@@ -66,7 +66,7 @@ const sites = {
 if (fs.existsSync(path.join(fixture, 'sites'))) {
   for (const d of fs.readdirSync(path.join(fixture, 'sites'))) if (!sites[d]) sites[d] = { variant: d, base: '/' };
 }
-const flags = { stall: 0, pubMaxAge: 0, retryAfter: 0, noKdf: 0, noLoader: 0, configDown: 0, configDelay: 0, junk: 0, slow: 0, drop: 0, fail: 0, failFor: 0, failUntil: 0, failStatus: 503, down: 0, gzip: 0, swSuffix: '', infoDown: 0 };
+const flags = { hold503: 0, holdMs: 0, stallCount: 0, stall: 0, pubMaxAge: 0, retryAfter: 0, noKdf: 0, noLoader: 0, configDown: 0, configDelay: 0, junk: 0, slow: 0, drop: 0, fail: 0, failFor: 0, failUntil: 0, failStatus: 503, down: 0, gzip: 0, swSuffix: '', infoDown: 0 };
 let hits = [];
 let active = 0; // gateway reads in flight now, and the most at once since the last reset
 let peak = 0;
@@ -143,6 +143,14 @@ function raw(req, res, id) {
     flags.fail--;
     res.writeHead(flags.failStatus, { ...CORS, ...(flags.retryAfter ? { 'Retry-After': String(flags.retryAfter) } : {}) });
     return res.end('unavailable');
+  }
+  if (flags.stallCount > 0) {
+    flags.stallCount--; // this many reads never answer
+    return;
+  }
+  if (flags.hold503 > 0) {
+    flags.hold503--; // this many reads are answered 503, but only after holdMs
+    return void setTimeout(() => { res.writeHead(503, CORS); res.end(); }, flags.holdMs || 15000);
   }
   const s = range ? Number(range[1]) : 0;
   const e = range ? (range[2] === '' ? size - 1 : Math.min(Number(range[2]), size - 1)) : size - 1;

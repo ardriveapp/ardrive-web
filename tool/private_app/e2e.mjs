@@ -693,7 +693,7 @@ const unregisterFresh = (page) =>
     f.remove();
     return ok;
   });
-const RESET = 'infoDown=0&failFor=0&stall=0&pubScope=&slow=0&drop=0&fail=0&down=0&junk=0&noKdf=0&noLoader=0&configDown=0&configDelay=0&gzip=0&swSuffix=&pubMaxAge=0&retryAfter=0&failStatus=503';
+const RESET = 'hold503=0&stallCount=0&infoDown=0&failFor=0&stall=0&pubScope=&slow=0&drop=0&fail=0&down=0&junk=0&noKdf=0&noLoader=0&configDown=0&configDelay=0&gzip=0&swSuffix=&pubMaxAge=0&retryAfter=0&failStatus=503';
 const TXA = 'A'.repeat(43);
 const TXB = 'B'.repeat(43);
 
@@ -1442,6 +1442,29 @@ await guard('U8 a gateway that stalls, and one that fails hard', async () => {
   const reads = (await rawHits()).length;
   await ctl(RESET);
   row('U9 a gateway answering 502 to everything: ' + files.length + ' files cost a bounded number of reads (one pause, one trial), and most fail (what is already on the device still loads)', reads <= 30 && outs.filter((x) => x === 'ERR' || x >= 500).length >= 8, `${reads} reads (5 each would be ${files.length * 5}), statuses ${outs.join(' ')}`);
+  await ctx.close();
+});
+
+await guard('U10 a replaced trial does not release the replacement\'s waiters', async () => {
+  await ctl(RESET);
+  const ctx = await mkContext();
+  const page = await ctx.newPage();
+  await page.goto(SANDBOX);
+  await settle(page);
+  await unlock(page, keys.basic.password);
+  await sleep(2500);
+  const [a, b, c, d] = FILES12;
+  // One 503 puts the worker in recovery; the trial read that follows never answers (20 s: replaced; 30 s: given up), and its replacement is answered 503 after 25 s (at 45 s).
+  await ctl('failStatus=503&fail=1&stallCount=1&hold503=1&holdMs=25000');
+  const t0 = Date.now();
+  const timed = (f) => page.evaluate(async ([f, t0]) => fetch(f + '?u10=' + Math.random()).then((r) => [r.status, Date.now() - t0]).catch(() => ['ERR', Date.now() - t0]), [f, Date.now()]);
+  const first = timed(a);
+  await sleep(1200);
+  const waiters = await Promise.all([b, c, d].map(timed));
+  await first;
+  await ctl(RESET);
+  const ms = Math.min(...waiters.map((w) => w[1]));
+  row('U10 files waiting on a replacement trial keep waiting for it (the first trial ending at 30 s does not release them before the replacement answers at 45 s), and then load', waiters.every((w) => w[0] === 200) && ms >= 38000, waiters.map((w) => w.join('@')).join(' '));
   await ctx.close();
 });
 
