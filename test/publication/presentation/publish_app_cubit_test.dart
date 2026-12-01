@@ -720,6 +720,19 @@ void main() {
       await c.close();
     });
 
+    test('settings naming another folder than the publication are refused',
+        () async {
+      final (settings, _) = await firstVersion();
+      final other = {
+        ...settings,
+        'scope': {'type': 'app', 'folderId': 'someone-elses-folder'},
+      };
+      final c = await loadedUpdate(other);
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blockedReason, contains('began as'));
+      await c.close();
+    });
+
     test('a latest version that is not of the oldest kind is refused',
         () async {
       final (settings, _) = await firstVersion();
@@ -784,12 +797,24 @@ void main() {
       final priced = capture();
       final c = await loadedUpdate(crowded);
       expect(c.state.stage, PublishStage.look, reason: c.state.blockedReason);
+      // Priced for a link first, so a job and a cost exist to go stale.
+      await c.review();
+      expect(c.state.stage, PublishStage.review, reason: c.state.failure);
+      expect(c.state.cost, isNotNull);
+      c.back();
+      priced.clear();
       c.setAppOpens(AppOpensWith.password);
       c.setPassword('correct horse battery staple wobble');
       await c.review();
       expect(c.state.stage, PublishStage.failed);
       expect(c.state.failure, contains('too many access entries'));
       expect(priced, isEmpty, reason: 'nothing was priced');
+      // Publish can't send a job priced before: there is none, and no cost.
+      expect(c.state.cost, isNull);
+      await c.publish();
+      expect(c.state.stage, PublishStage.failed);
+      verifyNever(
+          () => publisher.publish(any(), any(), onStep: any(named: 'onStep')));
       await c.close();
     });
 

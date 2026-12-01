@@ -971,7 +971,20 @@ class PublishCubit extends Cubit<PublishState> {
             PublicationFolderScope() => 'folder',
             PublicationFileScope() => 'file',
           };
-    if (publication.latest.isApp != oldest.isApp || scopeType != expected) {
+    // The scope's own ID is the publication's (`Publication-Scope` or
+    // `Publication-File-Id`): a file that names another folder or file is
+    // another publication's.
+    final expectedId = switch (oldest.scope) {
+      PublicationDriveScope() => null,
+      PublicationFolderScope(:final folderId) => folderId,
+      PublicationFileScope(:final fileId) => fileId,
+    };
+    final namedId =
+        scope is Map ? (scope['folderId'] ?? scope['fileId']) : null;
+    final sameId = expectedId == null ? namedId == null : namedId == expectedId;
+    if (publication.latest.isApp != oldest.isApp ||
+        scopeType != expected ||
+        !sameId) {
       logger.w('[publication] the previous settings are of another kind: '
           '$scopeType, not $expected');
       return "This $what's settings aren't those of the $what it began as, "
@@ -1491,7 +1504,11 @@ class PublishCubit extends Cubit<PublishState> {
         state.password.isNotEmpty &&
         (!isApp || state.appOpens == AppOpensWith.password);
     if (addsPassword && (_previousSlots?.length ?? 0) >= maxSlots) {
+      // Nothing priced before may be published after this: the look it was
+      // priced for asked for a password that can't be added.
+      _job = null;
       emit(state.copyWith(
+        clearCost: true,
         stage: PublishStage.failed,
         failure: 'This ${isApp ? 'app' : 'page'} has too many access entries '
             'to add a password.',
