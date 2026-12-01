@@ -282,10 +282,11 @@ function site(req, res, label, url) {
       type: 'application/json',
       cache: flags.pubMaxAge ? 'public, max-age=' + flags.pubMaxAge : 'no-store',
       transform: (t) => {
-        if (!flags.title && !flags.pubScope) return t;
+        if (!flags.title && !flags.pubScope && !flags.pubVersion) return t;
         const j = JSON.parse(t);
         if (flags.title) j.title = flags.title;
         if (flags.pubScope) j.scope = { ...j.scope, type: flags.pubScope }; // a well-formed publication of another kind
+        if (flags.pubVersion) { j.version = flags.pubVersion; delete j.sealed; delete j.slots; j.privacy = 'public'; } // a public page of version 1 or 2: no sealed block
         return JSON.stringify(j);
       },
     });

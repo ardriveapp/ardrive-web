@@ -543,6 +543,12 @@ importScripts('_pa/core.js');
       let config;
       try {
         config = core.parsePublicationText(bytes);
+        // A publication of a kind this loader does not run (a public page, a file page v2, a folder or drive page) is
+        // another thing than an app, recognised before the private-app reader (which would call it damaged): the name moved.
+        if (config && typeof config === 'object' && !Array.isArray(config) && [1, 2, 3].includes(config.version) &&
+            config.scope && typeof config.scope === 'object' && ['drive', 'folder', 'file'].includes(config.scope.type)) {
+          throw new Different('scope.type is ' + config.scope.type);
+        }
         core.readPublication(config);
       } catch (e) {
         if (e instanceof CoreError) throw new Damaged('not a publication: ' + e.message);

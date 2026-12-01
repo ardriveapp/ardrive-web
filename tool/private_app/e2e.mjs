@@ -693,7 +693,7 @@ const unregisterFresh = (page) =>
     f.remove();
     return ok;
   });
-const RESET = 'bodyStalls=0&holdOk=0&hold503=0&stallCount=0&infoDown=0&failFor=0&stall=0&pubScope=&slow=0&drop=0&fail=0&down=0&junk=0&noKdf=0&noLoader=0&configDown=0&configDelay=0&gzip=0&swSuffix=&pubMaxAge=0&retryAfter=0&failStatus=503';
+const RESET = 'pubVersion=0&bodyStalls=0&holdOk=0&hold503=0&stallCount=0&infoDown=0&failFor=0&stall=0&pubScope=&slow=0&drop=0&fail=0&down=0&junk=0&noKdf=0&noLoader=0&configDown=0&configDelay=0&gzip=0&swSuffix=&pubMaxAge=0&retryAfter=0&failStatus=503';
 const TXA = 'A'.repeat(43);
 const TXB = 'B'.repeat(43);
 
@@ -1027,6 +1027,20 @@ await guard('T4 a name moves to a site that is not this app', async () => {
     const st2 = await stores(page2).catch(() => ({ idb: [{ key: 'key|?' }] }));
     row('T4e the name now answers a well-formed publication of another kind (scope.type is not app): the key is forgotten', !st2.idb.some((x) => String(x.key).startsWith('key|')), JSON.stringify(st2.idb.map((x) => x.key)));
     await ctx2.close();
+    // A file page (version 2, a different shape with no sealed block) is another kind of publication too: not "damaged".
+    const ctx3 = await mkContext();
+    const page3 = await ctx3.newPage();
+    await page3.goto(site('moves'));
+    await settle(page3);
+    await unlock(page3, keys.basic.password);
+    await ctl('pubVersion=2&pubScope=file');
+    await page3.reload();
+    await settle(page3, { ms: 8000 });
+    await sleep(500);
+    await ctl(RESET);
+    const st3 = await stores(page3).catch(() => ({ idb: [{ key: 'key|?' }] }));
+    row('T4g the name now answers a version 2 file page: the key is forgotten, as for any publication that is not an app', !st3.idb.some((x) => String(x.key).startsWith('key|')), JSON.stringify(st3.idb.map((x) => x.key)));
+    await ctx3.close();
   }
   // Only a definite answer moves anything: a 5xx keeps serving.
   const ctx = await mkContext();
@@ -1533,6 +1547,8 @@ await guard('U13 a stalled body counts against the gateway, and only consecutive
   }
   const failsOf = () => page.evaluate(() => new Promise((res) => { const ch = new MessageChannel(); ch.port1.onmessage = (e) => res(e.data.fails); navigator.serviceWorker.controller.postMessage({ t: 'status' }, [ch.port2]); }));
   const get = (f) => fetchIn(page, f + '?u13=' + Math.random()).catch(() => ({ status: 0, bytes: [] }));
+  // The counts live in the worker's memory, and Firefox ends a worker that has had no event for about 30 s (a stalled body is one long wait): a status ask every 4 s keeps this one, and what it counted, alive.
+  const keep = setInterval(() => { failsOf().catch(() => {}); }, 4000);
   // One stalled body, then a good read, then another stalled body: not consecutive.
   await ctl('bodyStalls=1');
   const w1 = await get('media/big.wav');
@@ -1545,6 +1561,7 @@ await guard('U13 a stalled body counts against the gateway, and only consecutive
   await ctl('bodyStalls=2');
   const both = await Promise.all([get('media/big.wav'), get('media/long.wav')]);
   const f2 = await failsOf();
+  clearInterval(keep);
   await ctl(RESET);
   row('U13b two stalled bodies in a row exclude the gateway ("net:gateway-out"; the reads that follow go to the default gateway, which the harness cannot reach)', f2.includes('net:gateway-out') && both.length === 2, JSON.stringify(f2));
   await ctx.close();
