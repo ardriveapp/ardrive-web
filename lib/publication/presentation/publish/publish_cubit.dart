@@ -33,7 +33,7 @@ import 'package:ardrive/publication/domain/private_app_review.dart';
 import 'package:ardrive/publication/domain/private_page.dart';
 import 'package:ardrive/publication/domain/publication_images.dart';
 import 'package:ardrive/publication/domain/sealed/seal_codec.dart'
-    show SealError, b64u, unknownBlockKeys;
+    show SealError, b64u, maxSlots, unknownBlockKeys;
 import 'package:ardrive/publication/domain/sealed/sealing.dart' show Sealing;
 import 'package:ardrive/publication/domain/publication_publisher.dart';
 import 'package:ardrive/publication/domain/publication_scope.dart';
@@ -1481,6 +1481,22 @@ class PublishCubit extends Cubit<PublishState> {
   Future<void> review() async {
     if (!state.lookIsReady) {
       emit(state.copyWith(stage: PublishStage.look));
+      return;
+    }
+    // A password slot after the first [maxSlots] could never be read, and an
+    // update never drops a slot to make room.
+    final addsPassword = isPrivatePage &&
+        state.isUpdate &&
+        !state.hasPassword &&
+        state.password.isNotEmpty &&
+        (!isApp || state.appOpens == AppOpensWith.password);
+    if (addsPassword && (_previousSlots?.length ?? 0) >= maxSlots) {
+      emit(state.copyWith(
+        stage: PublishStage.failed,
+        failure: 'This ${isApp ? 'app' : 'page'} has too many access entries '
+            'to add a password.',
+        canRetry: false,
+      ));
       return;
     }
     // Whatever was priced before may not match what the owner sees.

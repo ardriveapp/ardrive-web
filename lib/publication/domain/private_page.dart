@@ -141,6 +141,12 @@ Future<List<Map<String, Object?>>> pageSlots({
         ];
   final hasPassword = slots.any((s) => s['type'] == 'password');
   if (password != null && password.isNotEmpty && !hasPassword) {
+    // Readers look at the first [maxSlots] only: a password slot after
+    // them could never be used, and no slot is dropped to make room.
+    if (slots.length >= maxSlots) {
+      throw const SealError(SealErrorCode.invalid,
+          'there is no room for a password slot among the existing slots');
+    }
     slots.add(await seal.passwordSlot(
       password: password,
       salt: secureRandomBytes(argon2SaltBytesBounds.$1),

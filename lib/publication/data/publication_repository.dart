@@ -514,6 +514,9 @@ class PublicationRepository {
     }
     var publicationVersion = 1;
     var privateApps = 0;
+    // A read that failed (a 503, a timeout) says nothing about what the
+    // release supports: such a release is not remembered.
+    var incomplete = false;
     final capabilitiesId =
         (paths[publicationCapabilitiesPath] as Map?)?['id'] as String?;
     if (capabilitiesId != null) {
@@ -524,6 +527,7 @@ class PublicationRepository {
         final apps = capabilities['privateApps'];
         if (apps is int && apps >= privateAppsCapability) privateApps = apps;
       } catch (e) {
+        if (e is PublicationReadException) incomplete = true;
         logger.w('[publication] the release has unreadable capabilities');
       }
     }
@@ -547,6 +551,7 @@ class PublicationRepository {
           buildPublicationIndexHtml(html, title: '', description: '');
           unlockHtml = html;
         } catch (e) {
+          if (e is PublicationReadException) incomplete = true;
           logger.w('[publication] the release has an unreadable unlock page');
           privateApps = 0;
         }
@@ -565,7 +570,9 @@ class PublicationRepository {
               await _loaderProblem(manifestId, paths))
           : null,
     );
-    if (release.loaderProblem == null) _releases[manifestId] = release;
+    if (release.loaderProblem == null && !incomplete) {
+      _releases[manifestId] = release;
+    }
     return release;
   }
 

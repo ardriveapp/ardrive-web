@@ -770,6 +770,29 @@ void main() {
       await c.close();
     });
 
+    test('a password is refused when its slot would be past the readable ones',
+        () async {
+      final (settings, _) = await firstVersion();
+      final crowded = {
+        ...settings,
+        'slots': [
+          ...settings['slots'] as List,
+          for (var i = 0; i < 7; i++) {'type': 'future', 'n': i},
+        ],
+      };
+      expect((crowded['slots'] as List), hasLength(8));
+      final priced = capture();
+      final c = await loadedUpdate(crowded);
+      expect(c.state.stage, PublishStage.look, reason: c.state.blockedReason);
+      c.setAppOpens(AppOpensWith.password);
+      c.setPassword('correct horse battery staple wobble');
+      await c.review();
+      expect(c.state.stage, PublishStage.failed);
+      expect(c.state.failure, contains('too many access entries'));
+      expect(priced, isEmpty, reason: 'nothing was priced');
+      await c.close();
+    });
+
     test('a password can be added once, to an app that had none', () async {
       final (settings, _) = await firstVersion();
       when(() => repository.readAppContent('OLD')).thenAnswer((_) async =>

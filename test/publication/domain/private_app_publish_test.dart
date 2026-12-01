@@ -1154,6 +1154,51 @@ void main() {
       });
     });
 
+    test('a failed read of the capabilities is not remembered', () async {
+      var down = true;
+      final served = everything();
+      final capabilities = _tx('release-capabilities');
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        crossCheckGatewayUrls: () => const ['https://two.net'],
+        ownFile: same,
+        client: MockClient((request) async {
+          final id = request.url.pathSegments.last;
+          if (id == capabilities && down) return http.Response('busy', 503);
+          final body = served[id];
+          if (body == null) return http.Response('no', 404);
+          return http.Response(body is String ? body : jsonEncode(body), 200);
+        }),
+      );
+      final first = await repository.readRelease(_tx('release-manifest'));
+      expect(first.opensPrivateApps, isFalse);
+      down = false;
+      final second = await repository.readRelease(_tx('release-manifest'));
+      expect(second.opensPrivateApps, isTrue);
+    });
+
+    test('a complete read of a release without app support is remembered',
+        () async {
+      var requests = 0;
+      final served = everything();
+      served[_tx('release-capabilities')] = {'publicationVersion': 3};
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        client: MockClient((request) async {
+          requests++;
+          final body = served[request.url.pathSegments.last];
+          if (body == null) return http.Response('no', 404);
+          return http.Response(body is String ? body : jsonEncode(body), 200);
+        }),
+      );
+      await repository.readRelease(_tx('release-manifest'));
+      final after = requests;
+      await repository.readRelease(_tx('release-manifest'));
+      expect(requests, after);
+    });
+
     test('a release that does not say its version is a problem, not unknown',
         () async {
       final served = {...everything()};
