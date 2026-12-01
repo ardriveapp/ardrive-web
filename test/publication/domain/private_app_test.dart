@@ -131,8 +131,10 @@ Future<PrivateAppPlanResult> _prepare(
   String? fallback,
   Uint8List? publicationKey,
   List<Map<String, Object?>>? previousSlots,
+  bool leaveOutUnconfirmed = false,
 }) =>
     PrivateAppPlan.prepare(
+      leaveOutUnconfirmed: leaveOutUnconfirmed,
       tree: tree,
       statuses: drive.statuses,
       lookup: (lookup ?? _Lookup(drive.indexed(tree))).call,
@@ -293,7 +295,13 @@ void main() {
         drive.file('broken.js', status: TransactionStatus.failed),
       ]);
       final lookup = _Lookup(drive.indexed(tree));
-      final result = await _prepare(drive, tree, lookup: lookup);
+      final blocked = await _prepare(drive, tree);
+      // Pending files are a soft block: the owner chooses to leave them out.
+      expect(blocked.plan, isNull);
+      expect(blocked.report.canLeaveOut, isTrue);
+      expect(blocked.report.blockers.single.kind, AppBlockerKind.pendingFiles);
+      final result = await _prepare(drive, tree,
+          lookup: lookup, leaveOutUnconfirmed: true);
       expect(result.plan!.paths.keys, ['index.html']);
       expect(result.report.leftOut.pending, ['new.js']);
       expect(result.report.leftOut.failed, ['broken.js']);
@@ -599,6 +607,66 @@ void main() {
       // huge.bin has a type that does not parse, so it is a binary file.
       expect(result.report.blocker(AppBlockerKind.ctrType)!.paths,
           ['huge.html', 'huge.svg']);
+    });
+
+    test(
+        'a CTR file of an unchecked type is a soft block the owner can leave out',
+        () async {
+      final tree = drive.app(files: [
+        drive.file('index.html'),
+        drive.file('huge.html', type: 'text/html'),
+      ]);
+      final answer = drive.indexed(tree);
+      for (final f
+          in tree.files.values.where((f) => f.name.startsWith('huge'))) {
+        answer[f.dataTxId] = DataCipherTags(cipher: 'AES256-CTR', iv: _iv);
+      }
+      final blocked = await _prepare(drive, tree, lookup: _Lookup(answer));
+      expect(blocked.plan, isNull);
+      expect(blocked.report.canLeaveOut, isTrue);
+      final chosen = await _prepare(drive, tree,
+          lookup: _Lookup(answer), leaveOutUnconfirmed: true);
+      expect(chosen.plan!.paths.keys, ['index.html']);
+      expect(chosen.report.leftOut.ctrType, ['huge.html']);
+    });
+
+    test('an index that is of an unchecked type can not be left out', () async {
+      final tree = drive.app(files: [
+        drive.file('index.html', type: 'text/html'),
+      ]);
+      final answer = {
+        for (final f in tree.files.values)
+          f.dataTxId: DataCipherTags(cipher: 'AES256-CTR', iv: _iv),
+      };
+      final result = await _prepare(drive, tree,
+          lookup: _Lookup(answer), leaveOutUnconfirmed: true);
+      expect(result.plan, isNull);
+      expect(result.report.canLeaveOut, isFalse);
+    });
+
+    test('a pending index is not a soft block: the app has none', () async {
+      final tree = drive.app(files: [
+        drive.file('index.html', status: TransactionStatus.pending),
+        drive.file('app.js'),
+      ]);
+      final result = await _prepare(drive, tree, leaveOutUnconfirmed: true);
+      expect(result.plan, isNull);
+      expect(_kinds(result), [AppBlockerKind.noIndex]);
+      expect(result.report.canLeaveOut, isFalse);
+    });
+
+    test('a large non-media GCM file is a warning, not a block', () async {
+      const big = 33 * 1024 * 1024;
+      final tree = drive.app(files: [
+        drive.file('index.html'),
+        drive.file('data.json', type: 'application/json', size: big),
+        drive.file('movie.mp4', type: 'video/mp4', size: big),
+        drive.file('small.json', type: 'application/json', size: 1024),
+      ]);
+      final result = await _prepare(drive, tree);
+      expect(result.plan, isNotNull);
+      expect(result.report.slowLarge, ['data.json']);
+      expect(result.report.canPublish, isTrue);
     });
 
     test('an XML type in a CTR family is a blocker, audio/mpeg is not',

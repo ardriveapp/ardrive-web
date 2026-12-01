@@ -93,12 +93,22 @@ enum AppBlockerKind {
   /// plaintext for AES256-CTR; for a gzipped file, at most the cap). Such a
   /// file would be paid for and then refused by the loader.
   storedSizeMismatch,
+
+  /// Files whose latest revision is not confirmed on Arweave yet. A soft
+  /// block: the owner may publish without them.
+  pendingFiles,
 }
 
 class AppBlocker {
-  const AppBlocker(this.kind, {this.paths = const [], this.count});
+  const AppBlocker(this.kind,
+      {this.paths = const [], this.count, this.soft = false});
 
   final AppBlockerKind kind;
+
+  /// The owner may choose to leave these files out and publish: a pending
+  /// file, or a file of a type that can't be checked for changes. Never the
+  /// index or the fallback, which the app can't open without.
+  final bool soft;
 
   /// The files concerned, by path. A collision lists each path that more
   /// than one file has once in NFC.
@@ -112,6 +122,7 @@ class AppLeftOut {
     this.hidden = const [],
     this.pending = const [],
     this.failed = const [],
+    this.ctrType = const [],
   });
 
   /// Hidden files, and every file under a hidden folder.
@@ -123,7 +134,12 @@ class AppLeftOut {
   /// Files whose latest revision failed.
   final List<String> failed;
 
-  bool get isEmpty => hidden.isEmpty && pending.isEmpty && failed.isEmpty;
+  /// Large files of a type that can't be checked for changes, which the
+  /// owner chose to leave out.
+  final List<String> ctrType;
+
+  bool get isEmpty =>
+      hidden.isEmpty && pending.isEmpty && failed.isEmpty && ctrType.isEmpty;
 }
 
 /// What the owner is told before publishing: what blocks it, what is left
@@ -134,9 +150,14 @@ class PrivateAppReport {
     this.leftOut = const AppLeftOut(),
     this.shadowed = const [],
     this.fileCount = 0,
+    this.slowLarge = const [],
   });
 
   final List<AppBlocker> blockers;
+
+  /// Non-media files over [slowAppFileBytes] that the app serves: they load
+  /// slowly, which is a warning and no more.
+  final List<String> slowLarge;
   final AppLeftOut leftOut;
 
   /// Paths of files that are not served, because the loader's own files are
@@ -148,6 +169,9 @@ class PrivateAppReport {
   final int fileCount;
 
   bool get canPublish => blockers.isEmpty;
+
+  /// Everything that stops the publish is a thing the owner may leave out.
+  bool get canLeaveOut => blockers.isNotEmpty && blockers.every((b) => b.soft);
 
   /// A writer warns above this many files, which the format allows.
   bool get isLarge => fileCount > warnAppPaths;
@@ -359,6 +383,10 @@ class PrivateAppPlan {
   /// With no blocker, [publicationKey] (an update's, or a fresh one) and the
   /// slots are made: [previousSlots] are carried forward, and [password] is
   /// added when they have none.
+  ///
+  /// Files not confirmed on Arweave yet, and large files of a type that can't
+  /// be checked for changes, are soft blockers: with [leaveOutUnconfirmed]
+  /// the owner has chosen to publish without them.
   static Future<PrivateAppPlanResult> prepare({
     required FolderNode tree,
     required Map<String, String> statuses,
@@ -371,6 +399,7 @@ class PrivateAppPlan {
     Uint8List? publicationKey,
     List<Map<String, Object?>>? previousSlots,
     String? password,
+    bool leaveOutUnconfirmed = false,
     Sealing? sealing,
     Argon2Settings argon2 = argon2Defaults,
   }) async {
@@ -397,6 +426,13 @@ class PrivateAppPlan {
           fileCount: walk.files.length,
         ));
 
+    final pendingBlocker =
+        walk.leftOut.pending.isNotEmpty && !leaveOutUnconfirmed
+            ? AppBlocker(AppBlockerKind.pendingFiles,
+                paths: walk.leftOut.pending,
+                count: walk.leftOut.pending.length,
+                soft: true)
+            : null;
     final structural = [
       ...walk.blockers,
       if (walk.files.length > maxAppPaths)
@@ -406,12 +442,18 @@ class PrivateAppPlan {
       if (fallbackPath != null && !byPath.containsKey(fallbackPath))
         AppBlocker(AppBlockerKind.fallbackMissing, paths: [fallbackPath]),
     ];
-    if (structural.isNotEmpty) return blocked(structural);
+    if (structural.isNotEmpty) {
+      return blocked(
+          [...structural, if (pendingBlocker != null) pendingBlocker]);
+    }
 
     final found = await lookup([for (final f in walk.files) f.file.dataTxId]);
     final notIndexed = <String>[];
     final unsupported = <String>[];
     final ctrType = <String>[];
+    final ctrLeftOut = <String>[];
+    final ctrIndex = <String>[];
+    final slowLarge = <String>[];
     final gzipOnCtr = <String>[];
     final gzipTooLarge = <String>[];
     final storedMismatch = <String>[];
@@ -442,7 +484,13 @@ class PrivateAppPlan {
         continue;
       }
       if (ctr && !isCtrType(type)) {
-        ctrType.add(f.path);
+        if (f.path == indexPath || f.path == fallbackPath) {
+          ctrIndex.add(f.path);
+        } else if (leaveOutUnconfirmed) {
+          ctrLeftOut.add(f.path);
+        } else {
+          ctrType.add(f.path);
+        }
         continue;
       }
       if (!_storedSizeFits(tags.storedSize,
@@ -454,6 +502,9 @@ class PrivateAppPlan {
       if (key == null) {
         noKey.add(f.path);
         continue;
+      }
+      if (!ctr && file.size > slowAppFileBytes && !_isMediaType(type)) {
+        slowLarge.add(f.path);
       }
       entries[f.path] = SealedAppEntry(
         dataTxId: file.dataTxId,
@@ -479,8 +530,10 @@ class PrivateAppPlan {
             paths: unsupported..sort()),
       if (noKey.isNotEmpty)
         AppBlocker(AppBlockerKind.noKey, paths: noKey..sort()),
+      if (ctrIndex.isNotEmpty)
+        AppBlocker(AppBlockerKind.ctrType, paths: ctrIndex..sort()),
       if (ctrType.isNotEmpty)
-        AppBlocker(AppBlockerKind.ctrType, paths: ctrType..sort()),
+        AppBlocker(AppBlockerKind.ctrType, paths: ctrType..sort(), soft: true),
       if (gzipOnCtr.isNotEmpty)
         AppBlocker(AppBlockerKind.gzipOnCtr, paths: gzipOnCtr..sort()),
       if (gzipTooLarge.isNotEmpty)
@@ -488,15 +541,23 @@ class PrivateAppPlan {
       if (storedMismatch.isNotEmpty)
         AppBlocker(AppBlockerKind.storedSizeMismatch,
             paths: storedMismatch..sort()),
+      if (pendingBlocker != null) pendingBlocker,
     ];
     if (blockers.isNotEmpty) return blocked(blockers);
 
+    final leftOut = AppLeftOut(
+      hidden: walk.leftOut.hidden,
+      pending: walk.leftOut.pending,
+      failed: walk.leftOut.failed,
+      ctrType: ctrLeftOut..sort(),
+    );
     final key = publicationKey ?? secureRandomBytes(keyBytes);
     return PrivateAppPlanResult(
       PrivateAppReport(
-        leftOut: walk.leftOut,
+        leftOut: leftOut,
         shadowed: shadowed,
         fileCount: entries.length,
+        slowLarge: slowLarge..sort(),
       ),
       PrivateAppPlan._(
         folderId: tree.folder.id,
@@ -514,13 +575,26 @@ class PrivateAppPlan {
         index: indexPath,
         fallback: fallbackPath,
         report: PrivateAppReport(
-          leftOut: walk.leftOut,
+          leftOut: leftOut,
           shadowed: shadowed,
           fileCount: entries.length,
+          slowLarge: slowLarge,
         ),
       ),
     );
   }
+}
+
+/// A file over this many bytes that is not media loads slowly in an app: it
+/// is read whole and decrypted before the page can use it.
+const slowAppFileBytes = 32 * 1024 * 1024;
+
+bool _isMediaType(Object? type) {
+  final essence = typeEssence(type);
+  return essence != null &&
+      (essence.startsWith('image/') ||
+          essence.startsWith('audio/') ||
+          essence.startsWith('video/'));
 }
 
 /// Whether the stored length [stored] fits a file of [size]: the plaintext

@@ -48,9 +48,11 @@ PrivateAppReview _review({
   int fileCount = 12,
   int compressed = 0,
   bool worker = false,
+  List<String> slowLarge = const [],
 }) =>
     PrivateAppReview(
       report: PrivateAppReport(
+        slowLarge: slowLarge,
         blockers: blockers,
         leftOut: leftOut,
         shadowed: shadowed,
@@ -75,6 +77,7 @@ void main() {
     when(() => cubit.canSyncDrive).thenReturn(false);
     when(() => cubit.names).thenReturn(null);
     when(() => cubit.setAppOpens(any())).thenReturn(null);
+    when(() => cubit.publishWithoutThem()).thenAnswer((_) async {});
     when(() => cubit.setAppIndex(any())).thenReturn(null);
     when(() => cubit.setAppSinglePage(any())).thenReturn(null);
     when(() => cubit.setPassword(any())).thenReturn(null);
@@ -137,7 +140,9 @@ void main() {
       expect(find.text('How people open it'), findsOneWidget);
       expect(find.text('Link'), findsOneWidget);
       expect(find.text('Anyone with the link can open it.'), findsOneWidget);
-      expect(find.text('Anyone who can open it keeps access to this version.'),
+      expect(
+          find.text(
+              'Anyone who can open it keeps access to this version, and can read later versions of these files.'),
           findsOneWidget);
       // No password field while the link opens it.
       expect(find.text('Password'), findsOneWidget, reason: 'the segment only');
@@ -267,11 +272,12 @@ void main() {
         listed: true
       ),
       AppBlockerKind.unservablePath: (
-        text: 'An app can’t serve these names. Rename them:',
+        text: 'Names can’t contain ? # or \\. Rename them:',
         listed: true
       ),
       AppBlockerKind.unsupportedCipher: (
-        text: 'These files use an encryption an app can’t open:',
+        text:
+            'These files use an encryption an app can’t open. Upload them again, then publish:',
         listed: true
       ),
       AppBlockerKind.noKey: (
@@ -280,8 +286,7 @@ void main() {
         listed: true
       ),
       AppBlockerKind.ctrType: (
-        text:
-            'These large files are of a type an app can’t serve. Move them out of the folder:',
+        text: 'Large files of this type can’t be checked for changes:',
         listed: true
       ),
       AppBlockerKind.gzipOnCtr: (
@@ -290,7 +295,8 @@ void main() {
         listed: true
       ),
       AppBlockerKind.storedSizeMismatch: (
-        text: 'These files’ stored data doesn’t match their details:',
+        text:
+            'These files’ stored data doesn’t match their details. Upload them again, then publish:',
         listed: true
       ),
       AppBlockerKind.gzipTooLarge: (
@@ -522,6 +528,106 @@ void main() {
     });
   });
 
+  testWidgets(
+      'an update that adds a password says the earlier link still opens',
+      (tester) async {
+    await pumpSettings(
+      tester,
+      _app.copyWith(
+          isUpdate: true, appOpens: AppOpensWith.password, password: 'x'),
+    );
+    expect(
+        find.text('New links need the password. Anyone with your earlier link '
+            'can still open it.'),
+        findsOneWidget);
+    await pumpSettings(
+      tester,
+      _app.copyWith(appOpens: AppOpensWith.password, password: 'x'),
+    );
+    expect(find.textContaining('New links need'), findsNothing);
+  });
+
+  group('files left out by choice', () {
+    PublishState pending(List<AppBlocker> blockers) => PublishState(
+          stage: PublishStage.blocked,
+          blocked: PublishBlock.appFiles,
+          isApp: true,
+          appReview: _review(blockers: blockers),
+        );
+
+    testWidgets('pending files say so, list five, and offer a choice',
+        (tester) async {
+      await pumpDialog(
+        tester,
+        pending([
+          AppBlocker(AppBlockerKind.pendingFiles,
+              paths: [for (var i = 0; i < 7; i++) 'f$i.js'],
+              count: 7,
+              soft: true),
+        ]),
+      );
+      expect(
+          find.text('7 files aren’t confirmed on Arweave yet and won’t be in '
+              'this app.'),
+          findsOneWidget);
+      expect(find.text('• f0.js'), findsOneWidget);
+      expect(find.text('• f4.js'), findsOneWidget);
+      expect(find.text('• f5.js'), findsNothing);
+      expect(find.text('and 2 more'), findsOneWidget);
+      expect(find.text('Try again'), findsOneWidget);
+      await tester.tap(find.text('Publish without them'));
+      verify(() => cubit.publishWithoutThem()).called(1);
+    });
+
+    testWidgets('one file reads in the singular', (tester) async {
+      await pumpDialog(
+        tester,
+        pending(const [
+          AppBlocker(AppBlockerKind.pendingFiles,
+              paths: ['a.js'], count: 1, soft: true),
+        ]),
+      );
+      expect(
+          find.text('1 file isn’t confirmed on Arweave yet and won’t be in '
+              'this app.'),
+          findsOneWidget);
+    });
+
+    testWidgets('no choice while something else blocks it', (tester) async {
+      await pumpDialog(
+        tester,
+        pending(const [
+          AppBlocker(AppBlockerKind.noIndex, paths: ['index.html']),
+          AppBlocker(AppBlockerKind.pendingFiles,
+              paths: ['a.js'], count: 1, soft: true),
+        ]),
+      );
+      expect(find.text('Publish without them'), findsNothing);
+    });
+
+    testWidgets('are listed under Left out, and a large file warns',
+        (tester) async {
+      await pumpDialog(
+        tester,
+        PublishState(
+          stage: PublishStage.review,
+          isPrivatePage: true,
+          isApp: true,
+          cost: _cost,
+          method: UploadMethod.turbo,
+          appReview: _review(
+            leftOut: const AppLeftOut(ctrType: ['big.html']),
+            slowLarge: const ['data.json'],
+          ),
+        ),
+      );
+      expect(find.text('• 1 large file that can’t be checked for changes'),
+          findsOneWidget);
+      expect(find.text('Large files load slowly in apps.'), findsOneWidget);
+      expect(find.text('• data.json'), findsOneWidget);
+    });
+  });
+
   group('done', () {
     testWidgets('a link app: its link holds the key, and the note says so',
         (tester) async {
@@ -536,6 +642,41 @@ void main() {
         ),
       );
       expect(find.textContaining('This link holds the app’s key.'),
+          findsOneWidget);
+    });
+
+    testWidgets('says app, not page, in its heading and note', (tester) async {
+      await pumpDialog(
+        tester,
+        const PublishState(
+          stage: PublishStage.done,
+          isPrivatePage: true,
+          isApp: true,
+          link: 'https://g.example/M/#/?k=KEY',
+          ownerLink: 'https://g.example/M/#/?k=KEY',
+        ),
+      );
+      expect(find.text('Your app is published'), findsOneWidget);
+      expect(
+          find.textContaining('A new app can take a minute'), findsOneWidget);
+      expect(find.text('Your page is published'), findsNothing);
+    });
+
+    testWidgets('paid with AR: on its way, and do not share yet',
+        (tester) async {
+      await pumpDialog(
+        tester,
+        const PublishState(
+          stage: PublishStage.done,
+          isPrivatePage: true,
+          isApp: true,
+          method: UploadMethod.ar,
+          link: 'https://g.example/M/#/?k=KEY',
+          ownerLink: 'https://g.example/M/#/?k=KEY',
+        ),
+      );
+      expect(find.text('Your app is on its way'), findsOneWidget);
+      expect(find.textContaining('Don’t share the link until it opens.'),
           findsOneWidget);
     });
 
