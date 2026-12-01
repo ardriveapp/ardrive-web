@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import http from 'node:http';
-import { assemble, buildIndexHtml, buildManifest, buildPlan, go, itemsOf, manifestTags, verify, LOADER_FILES } from '../publish_mainnet.mjs';
+import { assemble, buildIndexHtml, buildManifest, buildPlan, go, itemsOf, manifestTags, readRelease, releasePathOf, verify, LOADER_FILES } from '../publish_mainnet.mjs';
 import { openPage, readPrivatePublication, readSealedBlock, decodeStoredGzip, checkStoredLength } from '../../publication/seal.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -114,7 +114,7 @@ test('index.html is the unlock page with the title, noindex, and one title tag',
 test('the item list is the upload order and sizes the plan', () => {
   const plan = buildPlan({ appDir: app, label: 'items', root, password: PW, spa: true, reuse: false });
   const items = itemsOf(plan);
-  assert.deepEqual(items.map((i) => i.kind), ['data', 'data', 'data', 'sealed', 'publication', 'loader', 'loader', 'loader', 'loader', 'loader', 'loader', 'index', 'manifest']);
+  assert.deepEqual(items.map((i) => i.kind), ['data', 'data', 'data', 'sealed', 'publication', 'index', 'manifest'], "the loader is the release's own: not uploaded, not quoted");
   assert.ok(items.every((i) => i.bytes > 0));
 });
 
@@ -127,7 +127,7 @@ test('the dry run needs no wallet, prints no key or password, and --go needs --m
   assert.equal(r.status, 0, r.stderr);
   const plan = JSON.parse(fs.readFileSync(path.join(tmp, 'cli-root/cli/plan.json'), 'utf8'));
   for (const secret of [plan.publicationKey, PW, plan.files[0].entry.key]) assert.ok(!r.stdout.includes(secret) && !r.stderr.includes(secret));
-  assert.match(r.stdout, /items {4}13, estimated \d+ bytes/);
+  assert.match(r.stdout, /items {4}7, estimated \d+ bytes/);
   assert.equal(fs.statSync(path.join(tmp, 'cli-root/cli/plan.json')).mode & 0o777, 0o600);
   assert.equal(fs.statSync(path.join(tmp, 'cli-root/cli/preview-link.txt')).mode & 0o777, 0o600);
   assert.ok(!fs.existsSync(path.join(home, '.config')));
@@ -135,6 +135,60 @@ test('the dry run needs no wallet, prints no key or password, and --go needs --m
   const g = run('--go');
   assert.notEqual(g.status, 0);
   assert.match(g.stderr, /--max-winc/);
+  const noRelease = run('--go', '--max-winc', '5');
+  assert.notEqual(noRelease.status, 0);
+  assert.match(noRelease.stderr, /--release/);
+  assert.ok(!fs.existsSync(path.join(home, '.config')), 'refused before any wallet is read');
+});
+
+// A release as the gateway serves it: a manifest and the files it lists.
+function fakeRelease({ unlock = true, privateApps = 1, version = '3.0.0', change = null } = {}) {
+  const root2 = path.join(here, '../../..');
+  const files = {};
+  const paths = {};
+  let n = 0;
+  const nextId = () => String.fromCharCode(65 + (n++ % 26)).repeat(43);
+  for (const p of Object.keys(LOADER_FILES)) {
+    const rp = releasePathOf(p);
+    files[rp] = fs.readFileSync(path.join(root2, LOADER_FILES[p][0]));
+    paths[rp] = { id: nextId() };
+  }
+  if (unlock) { files['private-app/unlock.html'] = fs.readFileSync(path.join(root2, 'web/private-app/unlock.html')); paths['private-app/unlock.html'] = { id: nextId() }; }
+  files['publication-capabilities.json'] = Buffer.from(JSON.stringify({ privateApps })); paths['publication-capabilities.json'] = { id: nextId() };
+  files['version.json'] = Buffer.from(JSON.stringify(version === null ? {} : { version })); paths['version.json'] = { id: nextId() };
+  if (change) files[change] = Buffer.from('// not the branch\n');
+  const manifestId = 'M'.repeat(43);
+  const fetchBytes = async (url) => {
+    if (url.endsWith(`/raw/${manifestId}`)) return Buffer.from(JSON.stringify({ manifest: 'arweave/paths', paths }));
+    const rp = url.split(`/${manifestId}/`)[1];
+    if (!files[rp]) throw new Error('404 ' + rp);
+    return files[rp];
+  };
+  return { manifestId, fetchBytes, paths };
+}
+
+test('--go refuses without a release, and a release is read and checked before it is trusted', async () => {
+  const plan = buildPlan({ appDir: app, label: 'rel', root, password: PW, spa: true, reuse: false });
+  await assert.rejects(go(plan, { maxWinc: '5' }, { jwk, turbo: fakeTurbo().turbo }), /--release/);
+  const good = fakeRelease();
+  const rel = await readRelease(good.manifestId, { fetchBytes: good.fetchBytes });
+  assert.deepEqual([rel.version, rel.manifest], ['3.0.0', good.manifestId]);
+  assert.equal(rel.loaderIds['sw.js'], good.paths['private-app/sw.js'].id);
+  assert.equal(rel.loaderIds['_pa/argon2.umd.min.js'], good.paths['js/hash-wasm/argon2.umd.min.js'].id);
+  for (const [what, opts, re] of [
+    ['a loader file that differs', { change: 'private-app/core.js' }, /differs from this branch/],
+    ['no unlock.html', { unlock: false }, /does not list private-app\/unlock.html/],
+    ['no privateApps', { privateApps: 0 }, /does not list privateApps/],
+    ['no version', { version: null }, /has no version/],
+  ]) {
+    const bad = fakeRelease(opts);
+    await assert.rejects(readRelease(bad.manifestId, { fetchBytes: bad.fetchBytes }), re, what);
+  }
+  await assert.rejects(readRelease('short', {}), /43 characters/);
+  // The publication.json names the release (version and manifest) in the upload, never the placeholder.
+  const viewer = JSON.parse(assemble(plan, { release: rel }).publicationJson).viewer;
+  assert.deepEqual([viewer.release, viewer.manifest], ['3.0.0', good.manifestId]);
+  assert.equal(JSON.parse(assemble(plan).publicationJson).viewer.release, 'branch', 'the preview keeps its placeholder');
 });
 
 // A stand-in for Turbo and the gateway: go() and verify() run end to end with no wallet and no network.
@@ -167,20 +221,29 @@ const serve = (store) => new Promise((resolve) => {
 
 test('go uploads in order with the right tags, resumes, stops over the limit, and verify passes', async () => {
   const plan = buildPlan({ appDir: app, label: 'go', root, password: PW, spa: true, reuse: false });
+  // A release whose loader transactions the gateway serves: the branch's own bytes under the release's ids.
+  const loaderIds = {};
+  const releaseStore = new Map();
+  for (const [p, [file]] of Object.entries(LOADER_FILES)) {
+    const id = crypto.randomBytes(32).toString('base64url');
+    loaderIds[p] = id;
+    releaseStore.set(id, fs.readFileSync(path.join(here, '../../..', file)));
+  }
+  const release = { version: '3.0.0', manifest: crypto.randomBytes(32).toString('base64url'), loaderIds };
   const quiet = console.log;
   console.log = () => {};
   try {
     const over = fakeTurbo();
-    await assert.rejects(go(plan, { maxWinc: '5' }, { jwk, turbo: over.turbo }), /over --max-winc/);
+    await assert.rejects(go(plan, { maxWinc: '5', release }, { jwk, turbo: over.turbo }), /over --max-winc/);
     assert.equal(over.calls.length, 0);
 
     const f = fakeTurbo({ failFrom: 5 }); // the sixth upload fails all three attempts of the first run
-    await assert.rejects(go(plan, { maxWinc: '1000000' }, { jwk, turbo: f.turbo }), /resume/);
+    await assert.rejects(go(plan, { maxWinc: '1000000', release }, { jwk, turbo: f.turbo }), /resume/);
     assert.equal(f.calls.length, 5);
-    await go(plan, { maxWinc: '1000000' }, { jwk, turbo: f.turbo });
-    const items = itemsOf(plan);
+    await go(plan, { maxWinc: '1000000', release }, { jwk, turbo: f.turbo });
+    const items = itemsOf(plan, release);
     assert.equal(f.calls.length, items.length, 'each item is uploaded once, the resumed run included');
-    // order: ciphertext, sealed, publication.json, loader, index, manifest
+    // order: ciphertext, sealed, publication.json, index, manifest (the loader is the release's)
     const kinds = f.calls.map((c) => (c.tags.Cipher ? 'data' : c.tags['Content-Type'] === 'application/x.arweave-manifest+json' ? 'manifest' : c.tags['Content-Type']));
     assert.deepEqual(kinds.slice(0, 3), ['data', 'data', 'data']);
     assert.equal(kinds.at(-1), 'manifest');
@@ -194,6 +257,7 @@ test('go uploads in order with the right tags, resumes, stops over the limit, an
     const published = JSON.parse(fs.readFileSync(path.join(plan.dir, 'published.json'), 'utf8'));
     assert.equal(fs.statSync(path.join(plan.dir, 'published.json')).mode & 0o777, 0o600);
     assert.match(published.link, new RegExp(`/${published.manifestId}/#k=${plan.publicationKey}$`));
+    for (const [id, b] of releaseStore) f.store.set(id, b);
     const srv = await serve(f.store);
     const lines = [];
     try {
