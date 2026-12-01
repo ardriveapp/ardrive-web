@@ -674,6 +674,7 @@ void main() {
             'iv': b64u(List.filled(12, 1)),
           },
           'slots': slots,
+          'viewer': {'release': 'v3.1.0', 'manifest': 'V' * 43},
         },
         folderId: folderId,
         title: 'Team app',
