@@ -28,7 +28,9 @@
 
   const core = self.PrivateAppCore;
   const base = window.__paBase || '/';
-  const shared = !!window.__paShared;
+  // A path-form link on the gateway's own host shares its origin; on the transaction's sandbox subdomain it does not.
+  const shared = core.isSharedOrigin(location.hostname, base);
+  window.__paShared = shared;
   const root = document.documentElement;
   const el = (id) => document.getElementById(id);
   const SESSION_KEY = '__pa_k';

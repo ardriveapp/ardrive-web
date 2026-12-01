@@ -28,6 +28,9 @@ const fixture = path.resolve(process.argv[2] || process.env.PA_FIXTURE || '');
 const PORT = Number(process.argv[3] || process.env.PA_PORT || 8200);
 const TX = 'A'.repeat(43);
 const TX2 = 'B'.repeat(43);
+// A real transaction and its sandbox label (seen on turbo-gateway.com): the isolated, path-form shape of a gateway.
+const SB_TX = 'pRQ4er2E3FpW1gnLSqibGJhdwHeyNbiEBNVOPWWCRac';
+const SB_LABEL = 'uukdq6v5qtofuvwwbhfuvke3dcmf3qdxwi23rbae2vhd2zmciwtq';
 const APEX = 'gw.localhost';
 
 const LOADER = {
@@ -55,6 +58,7 @@ const sites = {
   pathform: { variant: 'basic', base: `/${TX}/`, extra: [{ variant: 'cra', base: `/${TX2}/` }] },
   keyshaped: { variant: 'keyshaped', base: '/' },
   linkonly: { variant: 'linkonly', base: '/' },
+  [SB_LABEL]: { variant: 'basic', base: `/${SB_TX}/` },
 };
 const flags = { pubMaxAge: 0, retryAfter: 0, noKdf: 0, noLoader: 0, configDown: 0, configDelay: 0, junk: 0, slow: 0, drop: 0, fail: 0, failStatus: 503, down: 0, gzip: 0, swSuffix: '', infoDown: 0 };
 let hits = [];
@@ -277,6 +281,11 @@ const server = http.createServer((req, res) => {
     if (url.pathname.startsWith(`/${TX}/`)) {
       // A gateway redirects a path-form link to the sandbox host; the fragment survives a redirect.
       res.writeHead(302, { Location: `http://pathform.${APEX}:${PORT}${url.pathname}${url.search}` });
+      return res.end();
+    }
+    if (url.pathname.startsWith(`/${SB_TX}/`)) {
+      // As turbo-gateway.com does: the sandbox subdomain of the transaction, the same path.
+      res.writeHead(302, { Location: `http://${SB_LABEL}.${APEX}:${PORT}${url.pathname}${url.search}` });
       return res.end();
     }
     res.writeHead(404, CORS);

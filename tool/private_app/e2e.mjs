@@ -1125,6 +1125,38 @@ await guard('T10 a type with a leading space', async () => {
   await ctx.close();
 });
 
+
+await guard('X sandbox subdomain', async () => {
+  await ctl(RESET);
+  const SB_TX = 'pRQ4er2E3FpW1gnLSqibGJhdwHeyNbiEBNVOPWWCRac';
+  const SB_LABEL = 'uukdq6v5qtofuvwwbhfuvke3dcmf3qdxwi23rbae2vhd2zmciwtq';
+  const sb = (p = '/') => site(SB_LABEL, `/${SB_TX}/` + p.replace(/^\//, ''));
+  let ctx = await mkContext();
+  let page = await ctx.newPage();
+  await page.goto(sb());
+  await settle(page);
+  const f = await page.evaluate(() => ({ shared: window.__paShared, base: window.__paBase }));
+  const offered = await page.isVisible('#pa-remember');
+  const s = await unlock(page, keys.basic.password, true);
+  const st = s === 'app' ? await stores(page) : { idb: [] };
+  row('X1 a path-form link on the transaction\'s sandbox subdomain is an isolated origin: the remember choice is offered, and a ticked key is remembered (as a CryptoKey)', f.shared === false && f.base === `/${SB_TX}/` && offered && s === 'app' && st.idb.some((r) => String(r.key).startsWith('key|') && r.crypto && r.extractable === false), `${JSON.stringify(f)} offered ${offered} ${s}`);
+  await page.reload();
+  row('X1b ...and it opens again with no form', (await settle(page)) === 'app');
+  await ctx.close();
+  ctx = await mkContext();
+  page = await ctx.newPage();
+  await page.goto(sb('#k=' + keys.basic.publicationKey));
+  const link = await settle(page);
+  row('X2 a link with the key on the sandbox shows the remember choice (it does not open at once)', link === 'link' && (await page.isVisible('#pa-remember')), link);
+  await ctx.close();
+  ctx = await mkContext();
+  page = await ctx.newPage();
+  await page.goto(`${APEX}/${SB_TX}/#k=` + keys.basic.publicationKey);
+  const via = await settle(page);
+  row('X3 the gateway\'s own path-form link redirects to the sandbox subdomain and lands on the choice, key kept', via === 'link' && new URL(page.url()).host.startsWith(SB_LABEL) && page.url().includes('#k='), `${via} ${new URL(page.url()).host.slice(0, 20)}`);
+  await ctx.close();
+});
+
 await finish();
 
 // ---------------------------------------------------------------------------

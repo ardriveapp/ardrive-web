@@ -35,8 +35,8 @@ importScripts('_pa/core.js');
   const SCOPE_URL = self.registration.scope;
   const SCOPE_PATH = new URL(SCOPE_URL).pathname;
   const ORIGIN = location.origin;
-  // `/<txid>/`: the origin is the gateway's, not this publication's.
-  const SHARED = /^\/[A-Za-z0-9_-]{43}\/$/.test(SCOPE_PATH);
+  // `/<txid>/` on a host that is not that transaction's sandbox: the origin is the gateway's, not this publication's.
+  const SHARED = core.isSharedOrigin(location.hostname, SCOPE_PATH);
 
   const CACHE_MAX = 8 << 20; // ciphertext up to this size is kept on the device
   const PLAIN_TOTAL_MAX = 64 << 20; // decoded files held in memory
