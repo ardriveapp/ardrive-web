@@ -251,7 +251,9 @@ function site(req, res, label, url) {
   }
   if (rel.startsWith('_pa/') && LOADER[rel]) return sendFile(req, res, LOADER[rel], { type: rel.endsWith('.css') ? 'text/css' : 'text/javascript' });
   // The manifest's fallback: anything else is the unlock page.
-  return sendFile(req, res, UNLOCK, {
+  // A published app's own index.html (the unlock page with its title written in), when the fixture has one.
+  const own = path.join(fixture, 'sites', s.variant, 'index.html');
+  return sendFile(req, res, fs.existsSync(own) ? own : UNLOCK, {
     type: 'text/html; charset=utf-8',
     cache: flags.cover ? 'no-store' : 'public, max-age=60',
     transform: (t) => (flags.cover ? t.replace('<title>', '<meta property="og:image" content="/_cover.svg">\n<title>') : t),
