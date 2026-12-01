@@ -501,7 +501,7 @@ void main() {
 
   group('an update', () {
     Future<(Map<String, dynamic>, PrivateAppPlan)> firstVersion(
-        {String? password}) async {
+        {String? password, Map<String, Object?>? extraBlockKeys}) async {
       final ring = await FileKeys(driveDao: db.driveDao)
           .forDrive(_driveId, cipherKey: fakeUserJson.cipherKey);
       final tree = await db.driveDao.getFolderTree(_driveId, _appFolder);
@@ -538,6 +538,29 @@ void main() {
         'slots': plan.slots,
         'viewer': {'release': 'v3.1.0', 'manifest': 'V' * 43},
       };
+      // The sealed list the earlier version published, which an update opens
+      // to carry forward what this reader does not define.
+      final sealed = await Sealing().sealBlock(
+          plan.publicationKey,
+          Uint8List.fromList(List.filled(12, 1)),
+          padSealedBlock({
+            'v': 1,
+            'scope': {'type': 'app', 'folderId': _appFolder},
+            'index': 'index.html',
+            'paths': {
+              'index.html': SealedAppEntry(
+                dataTxId: 'D' * 43,
+                size: 1,
+                type: 'text/html',
+                cipher: 'AES256-GCM',
+                iv: Uint8List.fromList(List.filled(12, 3)),
+                key: Uint8List.fromList(List.filled(32, 5)),
+              ).toJson(),
+            },
+            ...?extraBlockKeys,
+          }),
+          settings);
+      when(() => repository.readData('S' * 43)).thenAnswer((_) async => sealed);
       return (settings, plan);
     }
 
@@ -558,6 +581,7 @@ void main() {
       when(() => repository.readAppContent('OLD')).thenAnswer((_) async =>
           PublishedApp(
               configTxId: 'OLDCFG',
+              paths: {'sealed': 'S' * 43},
               settings: settings,
               folderId: _appFolder,
               title: 'Old title',
@@ -590,6 +614,7 @@ void main() {
       when(() => repository.readAppContent('OLD')).thenAnswer((_) async =>
           PublishedApp(
               configTxId: configTxId,
+              paths: {'sealed': 'S' * 43},
               settings: settings,
               folderId: _appFolder,
               title: 't',
@@ -598,6 +623,44 @@ void main() {
       await c.load();
       return c;
     }
+
+    test('keys this reader does not define are written forward', () async {
+      final (settings, first) = await firstVersion(extraBlockKeys: {
+        'future': {'a': 1},
+        'x-note': 'kept',
+      });
+      final priced = capture();
+      final c = await loadedUpdate(settings);
+      expect(c.state.stage, PublishStage.look, reason: c.state.blockedReason);
+      await c.review();
+      expect(c.state.stage, PublishStage.review, reason: c.state.failure);
+      final block = priced.last.privateApp!.sealedBlock();
+      expect(block['future'], {'a': 1});
+      expect(block['x-note'], 'kept');
+      expect(block['v'], 1, reason: 'the keys it defines are this reader\'s');
+      expect(first, isNotNull);
+      await c.close();
+    });
+
+    test('a list this version can not read refuses the update', () async {
+      final (settings, first) = await firstVersion();
+      final unknown = await Sealing().sealBlock(
+          first.publicationKey,
+          Uint8List.fromList(List.filled(12, 1)),
+          padSealedBlock({
+            'v': 99,
+            'scope': {'type': 'app', 'folderId': _appFolder},
+            'index': 'index.html',
+            'paths': <String, Object?>{},
+          }),
+          settings);
+      when(() => repository.readData('S' * 43))
+          .thenAnswer((_) async => unknown);
+      final c = await loadedUpdate(settings);
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blockedReason, contains("can't be updated here"));
+      await c.close();
+    });
 
     test('settings signed by someone else are never built on', () async {
       final (settings, _) = await firstVersion();
@@ -673,6 +736,7 @@ void main() {
       when(() => repository.readAppContent('OLD')).thenAnswer((_) async =>
           PublishedApp(
               configTxId: 'OLDCFG',
+              paths: {'sealed': 'S' * 43},
               settings: settings,
               folderId: _appFolder,
               title: 't',
@@ -695,6 +759,7 @@ void main() {
       when(() => repository.readAppContent('OLD')).thenAnswer((_) async =>
           PublishedApp(
               configTxId: 'OLDCFG',
+              paths: {'sealed': 'S' * 43},
               settings: settings,
               folderId: _appFolder,
               title: 't',
@@ -880,13 +945,11 @@ void main() {
       await c.close();
     });
 
-    test('a list that cannot be read leaves the defaults, and still opens',
-        () async {
+    test('a list that cannot be read is why an update is refused', () async {
       final (settings, _) = await earlier(index: 'other.html');
       final c = await opened(settings);
-      expect(c.state.stage, PublishStage.look);
-      expect(c.state.appIndex, 'index.html');
-      expect(c.state.appSinglePage, isTrue);
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blockedReason, contains("can't be updated here"));
       await c.close();
     });
   });

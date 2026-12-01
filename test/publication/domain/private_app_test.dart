@@ -244,13 +244,12 @@ void main() {
     test('only gzip is carried as an encoding', () async {
       final tree = drive.app(files: [
         drive.file('index.html'),
-        drive.file('a.js', metadata: '{"dataContentEncoding":"br"}'),
         drive.file('b.js', metadata: '{"dataContentEncoding":7}'),
         drive.file('c.js', metadata: 'not json'),
         drive.file('d.js', metadata: '{"other":"gzip"}'),
       ]);
       final plan = (await _prepare(drive, tree)).plan!;
-      for (final path in ['a.js', 'b.js', 'c.js', 'd.js']) {
+      for (final path in ['b.js', 'c.js', 'd.js']) {
         expect(plan.paths[path]!.encoding, isNull, reason: path);
       }
     });
@@ -654,6 +653,19 @@ void main() {
       expect(result.plan, isNull);
       expect(_kinds(result), [AppBlockerKind.noIndex]);
       expect(result.report.canLeaveOut, isFalse);
+    });
+
+    test('a file with an encoding this reader does not know is a hard block',
+        () async {
+      final tree = drive.app(files: [
+        drive.file('index.html'),
+        drive.file('a.js', metadata: jsonEncode({'dataContentEncoding': 'br'})),
+      ]);
+      final result = await _prepare(drive, tree, leaveOutUnconfirmed: true);
+      expect(result.plan, isNull);
+      expect(_kinds(result), [AppBlockerKind.unknownEncoding]);
+      expect(result.report.canLeaveOut, isFalse);
+      expect(result.report.blockers.single.paths, ['a.js']);
     });
 
     test('a large non-media GCM file is a warning, not a block', () async {

@@ -61,6 +61,7 @@ Map<String, dynamic> _releaseManifest({
       'index': {'path': 'index.html'},
       'paths': {
         'index.html': {'id': _tx('release-index')},
+        'version.json': {'id': _tx('release-version')},
         'main.dart.js': {'id': _tx('release-main')},
         'publication-capabilities.json': {'id': _tx('release-capabilities')},
         if (withLoader) ...{
@@ -913,6 +914,7 @@ void main() {
       final bodies = <String, Object>{
         _tx('release-manifest'): manifest,
         _tx('release-index'): '<html></html>',
+        _tx('release-version'): {'version': '3.1.0'},
         _tx('release-capabilities'): {
           'publicationVersion': 3,
           'privateApps': 1,
@@ -1013,6 +1015,7 @@ void main() {
       return {
         _tx('release-manifest'): manifest,
         _tx('release-index'): '<html></html>',
+        _tx('release-version'): {'version': '3.1.0'},
         _tx('release-capabilities'): {
           'publicationVersion': 3,
           'privateApps': 1,
@@ -1149,6 +1152,20 @@ void main() {
         async.elapse(const Duration(seconds: 2));
         expect(error, isA<PublicationReadException>());
       });
+    });
+
+    test('a release that does not say its version is a problem, not unknown',
+        () async {
+      final served = {...everything()};
+      final manifest = _releaseManifest();
+      (manifest['paths'] as Map).remove('version.json');
+      served[_tx('release-manifest')] = manifest;
+      final release = await twoGateways({
+        'g.net': served,
+        'two.net': served,
+      }).readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, contains('which release'));
+      expect(release.loaderProblem, contains('Try again'));
     });
 
     test('the publisher refuses a release with a problem, before signing',
@@ -1377,6 +1394,7 @@ void main() {
       return served({
         _tx('release-manifest'): manifest,
         _tx('release-index'): '<html></html>',
+        _tx('release-version'): {'version': '3.1.0'},
         _tx('release-capabilities'): capabilities as Object,
         _tx('loader-unlock'): _unlockHtml,
       }).readRelease(_tx('release-manifest'));
@@ -1412,6 +1430,7 @@ void main() {
       final release = await served({
         _tx('release-manifest'): manifest,
         _tx('release-index'): '<html></html>',
+        _tx('release-version'): {'version': '3.1.0'},
         _tx('release-capabilities'): {
           'publicationVersion': 3,
           'privateApps': 1,
