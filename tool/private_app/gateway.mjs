@@ -66,7 +66,7 @@ const sites = {
 if (fs.existsSync(path.join(fixture, 'sites'))) {
   for (const d of fs.readdirSync(path.join(fixture, 'sites'))) if (!sites[d]) sites[d] = { variant: d, base: '/' };
 }
-const flags = { holdOk: 0, hold503: 0, holdMs: 0, stallCount: 0, stall: 0, pubMaxAge: 0, retryAfter: 0, noKdf: 0, noLoader: 0, configDown: 0, configDelay: 0, junk: 0, slow: 0, drop: 0, fail: 0, failFor: 0, failUntil: 0, failStatus: 503, down: 0, gzip: 0, swSuffix: '', infoDown: 0 };
+const flags = { bodyStalls: 0, holdOk: 0, hold503: 0, holdMs: 0, stallCount: 0, stall: 0, pubMaxAge: 0, retryAfter: 0, noKdf: 0, noLoader: 0, configDown: 0, configDelay: 0, junk: 0, slow: 0, drop: 0, fail: 0, failFor: 0, failUntil: 0, failStatus: 503, down: 0, gzip: 0, swSuffix: '', infoDown: 0 };
 let hits = [];
 let active = 0; // gateway reads in flight now, and the most at once since the last reset
 let peak = 0;
@@ -127,8 +127,9 @@ function raw(req, res, id, resumed) {
     flags.stall = 0; // one read that never answers (headers held back)
     return;
   }
-  if (flags.stall === 2 && size > 100) {
-    flags.stall = 0; // one read that sends a few bytes and then nothing
+  if ((flags.stall === 2 || flags.bodyStalls > 0) && size > 100) {
+    if (flags.stall === 2) flags.stall = 0;
+    else flags.bodyStalls--; // one read that sends a few bytes and then nothing
     const from = range ? Number(range[1]) : 0;
     res.writeHead(range ? 206 : 200, { ...CORS, 'Content-Type': 'application/octet-stream', 'Content-Length': size - from, ...(range ? { 'Content-Range': `bytes ${from}-${size - 1}/${size}` } : {}) });
     res.write(fs.readFileSync(f).subarray(from, from + 10));

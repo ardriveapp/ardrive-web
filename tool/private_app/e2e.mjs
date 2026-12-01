@@ -693,7 +693,7 @@ const unregisterFresh = (page) =>
     f.remove();
     return ok;
   });
-const RESET = 'holdOk=0&hold503=0&stallCount=0&infoDown=0&failFor=0&stall=0&pubScope=&slow=0&drop=0&fail=0&down=0&junk=0&noKdf=0&noLoader=0&configDown=0&configDelay=0&gzip=0&swSuffix=&pubMaxAge=0&retryAfter=0&failStatus=503';
+const RESET = 'bodyStalls=0&holdOk=0&hold503=0&stallCount=0&infoDown=0&failFor=0&stall=0&pubScope=&slow=0&drop=0&fail=0&down=0&junk=0&noKdf=0&noLoader=0&configDown=0&configDelay=0&gzip=0&swSuffix=&pubMaxAge=0&retryAfter=0&failStatus=503';
 const TXA = 'A'.repeat(43);
 const TXB = 'B'.repeat(43);
 
@@ -1517,6 +1517,36 @@ await guard('U12 the old publication\'s cache goes when a name moved while locke
   const after = await names();
   await point('moves', 'basic');
   row('U12 after a wrong password and then the right one on the moved name, the first publication\'s cache is deleted', wrong.startsWith('modal') && s === 'app' && before.length === 1 && after.length === 1 && after[0] !== before[0], `${wrong} ${s} ${before} -> ${after}`);
+  await ctx.close();
+});
+
+await guard('U13 a stalled body counts against the gateway, and only consecutive stalls exclude it', async () => {
+  await ctl(RESET);
+  const ctx = await mkContext();
+  const page = await ctx.newPage();
+  await page.goto(SANDBOX);
+  await settle(page);
+  await unlock(page, keys.basic.password);
+  for (let quiet = 0; quiet < 12;) {
+    await sleep(500);
+    quiet = (await rawHits()).length ? 0 : quiet + 1;
+  }
+  const failsOf = () => page.evaluate(() => new Promise((res) => { const ch = new MessageChannel(); ch.port1.onmessage = (e) => res(e.data.fails); navigator.serviceWorker.controller.postMessage({ t: 'status' }, [ch.port2]); }));
+  const get = (f) => fetchIn(page, f + '?u13=' + Math.random()).catch(() => ({ status: 0, bytes: [] }));
+  // One stalled body, then a good read, then another stalled body: not consecutive.
+  await ctl('bodyStalls=1');
+  const w1 = await get('media/big.wav');
+  const good = await get('media/long.wav');
+  await ctl('bodyStalls=1');
+  const w2 = await get('media/big.wav');
+  const f1 = await failsOf();
+  row('U13a a stalled body is a failure (class:reason "net:stall"), and stalls with a good read between are not "gateway-out"', f1.filter((x) => x === 'net:stall').length >= 2 && !f1.includes('net:gateway-out') && w1.status === 200 && good.status === 200 && w2.status === 200, JSON.stringify(f1));
+  // Two stalls with nothing delivered between them exclude the gateway (both bodies stall at once).
+  await ctl('bodyStalls=2');
+  const both = await Promise.all([get('media/big.wav'), get('media/long.wav')]);
+  const f2 = await failsOf();
+  await ctl(RESET);
+  row('U13b two stalled bodies in a row exclude the gateway ("net:gateway-out"; the reads that follow go to the default gateway, which the harness cannot reach)', f2.includes('net:gateway-out') && both.length === 2, JSON.stringify(f2));
   await ctx.close();
 });
 

@@ -109,13 +109,25 @@ importScripts('_pa/core.js');
     return run;
   };
 
-  const aborts = new WeakMap(); // response -> the controller that can end its read
-  /** One read of a body, ended (an abort, so a failed read) if nothing comes for STALL_MS. */
+  const aborts = new WeakMap(); // response -> { ac: the controller that can end its read, gw: the gateway it came from }
+  /**
+   * One read of a body, ended (an abort, so a failed read) if nothing comes for STALL_MS. A stall is the gateway's
+   * failure like a read that never answered: it feeds the shared pause and the failing-gateway count, so the next
+   * try can move on. A read that finishes, or one the caller cancels, is not.
+   */
   async function readStall(reader, r) {
-    const ac = aborts.get(r);
-    const t = ac ? setTimeout(() => ac.abort(), STALL_MS) : null;
+    const meta = aborts.get(r);
+    const t = meta ? setTimeout(() => {
+      meta.stalled = true;
+      noteFailure('net', 'stall');
+      afterRead(null, 'go'); // the shared pause and backoff
+      gatewayFailed(meta.gw, true);
+      meta.ac.abort();
+    }, STALL_MS) : null;
     try {
-      return await reader.read();
+      const out = await reader.read();
+      if (out.done && meta && !meta.stalled) softFails.delete(meta.gw); // a body read to its end: the gateway delivered
+      return out;
     } finally {
       clearTimeout(t);
     }
@@ -340,11 +352,12 @@ importScripts('_pa/core.js');
     }, 5000);
   }
   /** A gateway did not answer: it is looked for again (once a minute at most), and it goes last until then. */
-  const softFails = new Map();
+  const softFails = new Map(); // gateway -> stalls since the last body that was read to its end
   function gatewayFailed(url, soft) {
     // One read given up on (a stall) is not yet a failing gateway; two in a row, or a refused connection, is.
     if (soft && (softFails.set(url, (softFails.get(url) || 0) + 1), softFails.get(url) < 2)) return;
     softFails.delete(url);
+    noteFailure('net', 'gateway-out');
     failedGateways.set(url, Date.now() + PROBE_FAIL_TTL_MS);
     if (gatewayCache === url) gatewayCache = null;
   }
@@ -467,7 +480,7 @@ importScripts('_pa/core.js');
         const timer = setTimeout(() => ac.abort(), HEADERS_MS);
         try {
           res = await fetch(gw + '/raw/' + id, { headers, signal: ac.signal });
-          aborts.set(res, ac);
+          aborts.set(res, { ac, gw });
         } catch (e) {
           error = e;
           gatewayFailed(gw, e && e.name === 'AbortError'); // a gateway that does not answer is looked for again, not trusted for ever
