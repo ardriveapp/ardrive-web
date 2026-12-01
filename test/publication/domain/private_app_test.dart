@@ -131,10 +131,10 @@ Future<PrivateAppPlanResult> _prepare(
   String? fallback,
   Uint8List? publicationKey,
   List<Map<String, Object?>>? previousSlots,
-  bool leaveOutUnconfirmed = false,
+  Set<String> leaveOut = const {},
 }) =>
     PrivateAppPlan.prepare(
-      leaveOutUnconfirmed: leaveOutUnconfirmed,
+      leaveOut: leaveOut,
       tree: tree,
       statuses: drive.statuses,
       lookup: (lookup ?? _Lookup(drive.indexed(tree))).call,
@@ -300,8 +300,8 @@ void main() {
       expect(blocked.plan, isNull);
       expect(blocked.report.canLeaveOut, isTrue);
       expect(blocked.report.blockers.single.kind, AppBlockerKind.pendingFiles);
-      final result = await _prepare(drive, tree,
-          lookup: lookup, leaveOutUnconfirmed: true);
+      final result =
+          await _prepare(drive, tree, lookup: lookup, leaveOut: {'new.js'});
       expect(result.plan!.paths.keys, ['index.html']);
       expect(result.report.leftOut.pending, ['new.js']);
       expect(result.report.leftOut.failed, ['broken.js']);
@@ -625,7 +625,7 @@ void main() {
       expect(blocked.plan, isNull);
       expect(blocked.report.canLeaveOut, isTrue);
       final chosen = await _prepare(drive, tree,
-          lookup: _Lookup(answer), leaveOutUnconfirmed: true);
+          lookup: _Lookup(answer), leaveOut: {'huge.html'});
       expect(chosen.plan!.paths.keys, ['index.html']);
       expect(chosen.report.leftOut.ctrType, ['huge.html']);
     });
@@ -639,9 +639,20 @@ void main() {
           f.dataTxId: DataCipherTags(cipher: 'AES256-CTR', iv: _iv),
       };
       final result = await _prepare(drive, tree,
-          lookup: _Lookup(answer), leaveOutUnconfirmed: true);
+          lookup: _Lookup(answer), leaveOut: {'index.html'});
       expect(result.plan, isNull);
       expect(result.report.canLeaveOut, isFalse);
+    });
+
+    test('a pending file the owner did not agree to still blocks', () async {
+      final tree = drive.app(files: [
+        drive.file('index.html'),
+        drive.file('old.js', status: TransactionStatus.pending),
+        drive.file('later.js', status: TransactionStatus.pending),
+      ]);
+      final result = await _prepare(drive, tree, leaveOut: {'old.js'});
+      expect(result.plan, isNull);
+      expect(result.report.blockers.single.paths, ['later.js']);
     });
 
     test('a pending index is not a soft block: the app has none', () async {
@@ -649,7 +660,7 @@ void main() {
         drive.file('index.html', status: TransactionStatus.pending),
         drive.file('app.js'),
       ]);
-      final result = await _prepare(drive, tree, leaveOutUnconfirmed: true);
+      final result = await _prepare(drive, tree, leaveOut: {'index.html'});
       expect(result.plan, isNull);
       expect(_kinds(result), [AppBlockerKind.noIndex]);
       expect(result.report.canLeaveOut, isFalse);
@@ -661,7 +672,7 @@ void main() {
         drive.file('index.html'),
         drive.file('a.js', metadata: jsonEncode({'dataContentEncoding': 'br'})),
       ]);
-      final result = await _prepare(drive, tree, leaveOutUnconfirmed: true);
+      final result = await _prepare(drive, tree, leaveOut: {'a.js'});
       expect(result.plan, isNull);
       expect(_kinds(result), [AppBlockerKind.unknownEncoding]);
       expect(result.report.canLeaveOut, isFalse);

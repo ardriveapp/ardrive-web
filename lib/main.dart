@@ -730,15 +730,22 @@ class AppState extends State<App> {
           create: (context) => PublicationRepository(
             graphQLRetry: arweave.graphQLRetry,
             gatewayUrl: () => configService.config.publicationGatewayUrl,
-            // The release's loader is checked against a second gateway: the
-            // data gateway when it is another one.
+            // The release's loader is checked against an independent gateway.
+            // ardrive.net is an alias of turbo-gateway.com, so neither is a
+            // second opinion on the other; the data gateway is used only if
+            // it is none of those and not the publication gateway.
             crossCheckGatewayUrls: () {
               final data =
                   configService.config.arweaveGatewayForDataRequest.url;
-              return Uri.parse(data).host ==
-                      Uri.parse(configService.config.publicationGatewayUrl).host
+              final dataHost = Uri.parse(data).host;
+              final same = {
+                'ardrive.net',
+                'turbo-gateway.com',
+                Uri.parse(configService.config.publicationGatewayUrl).host,
+              };
+              return same.contains(dataHost)
                   ? defaultCrossCheckGatewayUrls
-                  : [data];
+                  : [data, ...defaultCrossCheckGatewayUrls];
             },
           ),
         ),

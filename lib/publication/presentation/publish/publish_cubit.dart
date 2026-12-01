@@ -9,6 +9,7 @@ import 'package:ardrive/core/crypto/crypto.dart' show DriveKey;
 import 'package:ardrive/core/arfs/repository/file_repository.dart';
 import 'package:ardrive/core/arfs/repository/folder_repository.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
+import 'package:http/http.dart' as http;
 import 'package:ardrive/arns/domain/arns_nameable_item.dart';
 import 'package:ardrive/arns/domain/arns_names.dart';
 import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog_cubit.dart';
@@ -222,6 +223,7 @@ class PublishCubit extends Cubit<PublishState> {
   String get scopeName => file?.name ?? folder?.name ?? drive.name;
 
   Future<void> load() async {
+    _leaveOut = const {};
     emit(const PublishState(stage: PublishStage.loading));
     if (isFile) return _loadFile();
     try {
@@ -862,7 +864,15 @@ class PublishCubit extends Cubit<PublishState> {
             "can't be updated here.",
       );
     }
-    final carried = await _readCarriedKeys(settings, allowApp: allowApp);
+    final (carried, retry) =
+        await _readCarriedKeys(settings, allowApp: allowApp);
+    if (retry) {
+      return (
+        PublishBlock.other,
+        "This ${isApp ? 'app' : 'page'}'s list of files couldn't be read from "
+            'the gateway. Try again in a minute.',
+      );
+    }
     if (carried == null) {
       return (
         PublishBlock.other,
@@ -879,14 +889,14 @@ class PublishCubit extends Cubit<PublishState> {
   /// written forward so an update loses nothing. Null when the block can't
   /// be read (an unknown `v` or `scope.type`, or no way to open it): an
   /// update never guesses at what it would drop.
-  Future<Map<String, Object?>?> _readCarriedKeys(
+  Future<(Map<String, Object?>?, bool)> _readCarriedKeys(
     Map<String, dynamic> settings, {
     required bool allowApp,
   }) async {
     final sealedId = allowApp
         ? _previousApp?.paths['sealed']
         : _previousContent?.paths['sealed'];
-    if (sealedId == null || _driveKey == null) return null;
+    if (sealedId == null || _driveKey == null) return (null, false);
     try {
       final bytes = await _deps.repository.readData(sealedId);
       final Map<String, dynamic> json;
@@ -901,10 +911,19 @@ class PublishCubit extends Cubit<PublishState> {
             .block
             .json;
       }
-      return unknownBlockKeys(json, settings);
+      return (unknownBlockKeys(json, settings), false);
+    } on PublicationReadException catch (e) {
+      logger.w('[publication] the previous sealed block was not read: $e');
+      return (null, true);
+    } on TimeoutException catch (e) {
+      logger.w('[publication] the previous sealed block timed out: $e');
+      return (null, true);
+    } on http.ClientException catch (e) {
+      logger.w('[publication] the previous sealed block was not read: $e');
+      return (null, true);
     } catch (e) {
       logger.w('[publication] the previous sealed block was refused: $e');
-      return null;
+      return (null, false);
     }
   }
 
@@ -931,6 +950,11 @@ class PublishCubit extends Cubit<PublishState> {
       logger.w('[publication] the previous settings owner was not read: $e');
       return "This $what's settings couldn't be checked against the "
           'gateway. Try again in a minute.';
+    }
+    if (signer == null) {
+      // Not indexed yet, such as a version just published: not a stranger's.
+      return "This $what's last version isn't confirmed yet. Try again in a "
+          'minute.';
     }
     if (signer != drive.ownerAddress) {
       logger.w('[publication] the previous settings were signed by $signer');
@@ -1141,7 +1165,7 @@ class PublishCubit extends Cubit<PublishState> {
         publicationKey: _previousSlots == null ? _newAppKey : _publicationKey,
         previousSlots: _previousSlots ?? _newAppOwnerSlots,
         password: password.isEmpty ? null : password,
-        leaveOutUnconfirmed: _leaveOutUnconfirmed,
+        leaveOut: _leaveOut,
       );
     } on PublicationReadException catch (e) {
       logger.w('[publication] the files\' ciphers could not be read: $e');
@@ -1291,6 +1315,8 @@ class PublishCubit extends Cubit<PublishState> {
   }
 
   void back() {
+    // What the owner agreed to leave out was for the files as they were.
+    _leaveOut = const {};
     switch (state.stage) {
       case PublishStage.itself:
         emit(state.copyWith(stage: PublishStage.how));
@@ -1437,13 +1463,18 @@ class PublishCubit extends Cubit<PublishState> {
   /// The owner chose to publish an app without the files that are not
   /// confirmed yet, or can't be checked for changes. Never the default: it
   /// is set only by [publishWithoutThem].
-  bool _leaveOutUnconfirmed = false;
+  Set<String> _leaveOut = const {};
 
   /// Publish the app without the files its soft blockers name, which the
   /// review then lists under Left out.
   Future<void> publishWithoutThem() async {
     if (!isApp) return;
-    _leaveOutUnconfirmed = true;
+    final asked = state.appReview?.report.blockers ?? const <AppBlocker>[];
+    _leaveOut = {
+      ..._leaveOut,
+      for (final b in asked)
+        if (b.soft) ...b.paths,
+    };
     return review();
   }
 

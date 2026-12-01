@@ -672,13 +672,29 @@ void main() {
       await c.close();
     });
 
-    test('settings whose signer is unknown are refused, not skipped', () async {
+    test('a signer not indexed yet is "try again", not an accusation',
+        () async {
       final (settings, _) = await firstVersion();
       when(() => repository.readTransactionOwner('OLDCFG'))
           .thenAnswer((_) async => null);
-      expect((await loadedUpdate(settings)).state.stage, PublishStage.blocked);
+      final c = await loadedUpdate(settings);
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blockedReason, contains("isn't confirmed yet"));
+      expect(c.state.blockedReason, isNot(contains('signed')));
+      await c.close();
       expect((await loadedUpdate(settings, configTxId: null)).state.stage,
           PublishStage.blocked);
+    });
+
+    test('a failed read of the earlier list is "try again", not the format',
+        () async {
+      final (settings, _) = await firstVersion();
+      when(() => repository.readData('S' * 43))
+          .thenThrow(const PublicationReadException('down'));
+      final c = await loadedUpdate(settings);
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blockedReason, contains('Try again in a minute'));
+      await c.close();
     });
 
     test('a signer that can not be asked is "try again"', () async {

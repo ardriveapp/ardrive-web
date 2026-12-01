@@ -628,9 +628,18 @@ class PublicationRepository {
   Future<({String gateway, Map<String, dynamic> paths})?> _secondOpinion(
       String manifestId) async {
     final primary = Uri.parse(_gatewayUrl()).host;
+    // ardrive.net is an alias of turbo-gateway.com: never each other's
+    // second opinion.
+    final same = {
+      primary,
+      if (primary == 'ardrive.net' || primary == 'turbo-gateway.com') ...const [
+        'ardrive.net',
+        'turbo-gateway.com'
+      ],
+    };
     final candidates = [
       for (final url in _crossCheckGatewayUrls())
-        if (Uri.parse(url).host != primary) url,
+        if (!same.contains(Uri.parse(url).host)) url,
     ];
     for (final gateway in candidates) {
       try {

@@ -82,6 +82,10 @@ enum AppBlockerKind {
   /// served in an app; the owner names the files.
   ctrType,
 
+  /// The index or the fallback is a large file of a type that can't be
+  /// checked for changes. The app can't open without it: never soft.
+  ctrIndex,
+
   /// A gzipped file stored with AES256-CTR. It can't be served in an app.
   gzipOnCtr,
 
@@ -395,8 +399,8 @@ class PrivateAppPlan {
   /// added when they have none.
   ///
   /// Files not confirmed on Arweave yet, and large files of a type that can't
-  /// be checked for changes, are soft blockers: with [leaveOutUnconfirmed]
-  /// the owner has chosen to publish without them.
+  /// be checked for changes, are soft blockers: a path in [leaveOut] is one
+  /// the owner chose to publish without. A path not in it blocks again.
   static Future<PrivateAppPlanResult> prepare({
     required FolderNode tree,
     required Map<String, String> statuses,
@@ -409,7 +413,7 @@ class PrivateAppPlan {
     Uint8List? publicationKey,
     List<Map<String, Object?>>? previousSlots,
     String? password,
-    bool leaveOutUnconfirmed = false,
+    Set<String> leaveOut = const {},
     Sealing? sealing,
     Argon2Settings argon2 = argon2Defaults,
   }) async {
@@ -436,13 +440,14 @@ class PrivateAppPlan {
           fileCount: walk.files.length,
         ));
 
-    final pendingBlocker =
-        walk.leftOut.pending.isNotEmpty && !leaveOutUnconfirmed
-            ? AppBlocker(AppBlockerKind.pendingFiles,
-                paths: walk.leftOut.pending,
-                count: walk.leftOut.pending.length,
-                soft: true)
-            : null;
+    final pendingAsked = [
+      for (final p in walk.leftOut.pending)
+        if (!leaveOut.contains(p)) p,
+    ];
+    final pendingBlocker = pendingAsked.isNotEmpty
+        ? AppBlocker(AppBlockerKind.pendingFiles,
+            paths: pendingAsked, count: pendingAsked.length, soft: true)
+        : null;
     final structural = [
       ...walk.blockers,
       if (walk.files.length > maxAppPaths)
@@ -501,7 +506,7 @@ class PrivateAppPlan {
       if (ctr && !isCtrType(type)) {
         if (f.path == indexPath || f.path == fallbackPath) {
           ctrIndex.add(f.path);
-        } else if (leaveOutUnconfirmed) {
+        } else if (leaveOut.contains(f.path)) {
           ctrLeftOut.add(f.path);
         } else {
           ctrType.add(f.path);
@@ -546,7 +551,7 @@ class PrivateAppPlan {
       if (noKey.isNotEmpty)
         AppBlocker(AppBlockerKind.noKey, paths: noKey..sort()),
       if (ctrIndex.isNotEmpty)
-        AppBlocker(AppBlockerKind.ctrType, paths: ctrIndex..sort()),
+        AppBlocker(AppBlockerKind.ctrIndex, paths: ctrIndex..sort()),
       if (ctrType.isNotEmpty)
         AppBlocker(AppBlockerKind.ctrType, paths: ctrType..sort(), soft: true),
       if (unknownEncoding.isNotEmpty)

@@ -180,6 +180,7 @@ class PublishAppBlocked extends StatelessWidget {
       AppBlockerKind.unsupportedCipher => (strings.publishAppBlockCipher, true),
       AppBlockerKind.noKey => (strings.publishAppBlockNoKey, true),
       AppBlockerKind.ctrType => (strings.publishAppBlockCtrType, true),
+      AppBlockerKind.ctrIndex => (strings.publishAppBlockCtrIndex, true),
       AppBlockerKind.unknownEncoding => (strings.publishAppBlockEncoding, true),
       AppBlockerKind.gzipOnCtr => (strings.publishAppBlockGzip, true),
       AppBlockerKind.gzipTooLarge => (strings.publishAppBlockGzip, true),

@@ -272,7 +272,8 @@ void main() {
         listed: true
       ),
       AppBlockerKind.unservablePath: (
-        text: 'Names can’t contain ? # or \\. Rename them:',
+        text:
+            'An app can’t serve these names. Avoid ? # \\, names of only dots, and very long paths. Rename them:',
         listed: true
       ),
       AppBlockerKind.unsupportedCipher: (
@@ -287,6 +288,11 @@ void main() {
       ),
       AppBlockerKind.ctrType: (
         text: 'Large files of this type can’t be checked for changes:',
+        listed: true
+      ),
+      AppBlockerKind.ctrIndex: (
+        text:
+            'The first page can’t be a large file of this type. Upload it again as a smaller file, then publish:',
         listed: true
       ),
       AppBlockerKind.gzipOnCtr: (
