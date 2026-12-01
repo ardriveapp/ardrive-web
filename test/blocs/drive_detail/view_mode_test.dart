@@ -5,12 +5,15 @@ import 'package:ardrive/blocs/drive_detail/utils/breadcrumb_builder.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/core/activity_tracker.dart';
 import 'package:ardrive/core/arfs/repository/drive_repository.dart';
+import 'package:ardrive/entities/profile_types.dart';
 import 'package:ardrive/gallery/explorer/explorer_view_mode.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
+import 'package:ardrive/user/user.dart';
 import 'package:ardrive/utils/local_key_value_store.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:bloc_test/bloc_test.dart';
+import 'package:cryptography/cryptography.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -183,6 +186,24 @@ void main() {
   });
 
   test('choosing the list again forgets the choice', () async {
+    // Signed in: a visitor's choice of the list is kept (visitor_album_test),
+    // because for them the list is not always the default.
+    whenListen(
+      profileCubit,
+      const Stream<ProfileState>.empty(),
+      initialState: ProfileLoggedIn(
+        user: User(
+          password: 'password',
+          wallet: getTestWallet(),
+          walletAddress: 'someone',
+          walletBalance: BigInt.one,
+          cipherKey: SecretKey(List.filled(32, 7)),
+          profileType: ProfileType.json,
+          errorFetchingIOTokens: false,
+        ),
+        useTurbo: false,
+      ),
+    );
     await insertDrive('photos');
     final cubit = buildCubit('photos');
     addTearDown(cubit.close);

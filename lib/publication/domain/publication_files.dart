@@ -101,6 +101,7 @@ String buildPublicationJson({
   required String publishedAt,
   ({String release, String manifest})? viewer,
   List<String> names = const [],
+  String? defaultView,
 }) {
   return _json({
     'version': fileId != null ? filePublicationVersion : publicationVersion,
@@ -132,6 +133,7 @@ String buildPublicationJson({
     // The names pointing at this version, as ArDrive set them: a hint,
     // checked against the gateway before a visitor sees one (docs/NAMES.md).
     if (names.isNotEmpty) 'names': names,
+    if (defaultView != null) 'defaultView': defaultView,
     if (viewer != null)
       'viewer': {'release': viewer.release, 'manifest': viewer.manifest},
   });

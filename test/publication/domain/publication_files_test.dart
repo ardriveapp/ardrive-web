@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:ardrive/gallery/explorer/explorer_view_mode.dart';
 import 'package:ardrive/publication/domain/publication_config.dart';
 import 'package:ardrive/publication/domain/publication_files.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -58,6 +59,43 @@ void main() {
     expect(config.license?.params, {
       'License-Fee': 'One-Time-0.1',
       'Commercial-Use': 'Allowed',
+    });
+  });
+
+  group('defaultView', () {
+    String build({String? defaultView}) {
+      final viewer = publication['viewer'] as Map;
+      return buildPublicationJson(
+        driveId: publication['driveId'],
+        rootFolderId: publication['rootFolderId'],
+        privacy: publication['privacy'],
+        owner: publication['owner'],
+        snapshotTxId: publication['snapshotTxId'],
+        snapshotTags:
+            (publication['snapshotTags'] as Map).cast<String, String>(),
+        title: publication['title'],
+        description: publication['description'],
+        publishedAt: publication['publishedAt'],
+        viewer: (release: viewer['release'], manifest: viewer['manifest']),
+        defaultView: defaultView,
+      );
+    }
+
+    test('is written when set, and read back', () {
+      final text = build(defaultView: 'gallery');
+
+      expect(json.decode(text)['defaultView'], 'gallery');
+      expect(
+          PublicationConfig.parse(text).defaultView, ExplorerViewMode.gallery);
+      // The version does not change for it.
+      expect(json.decode(text)['version'], 1);
+    });
+
+    test('is left out when not set, so the page opens as a list', () {
+      final text = build();
+
+      expect(json.decode(text).containsKey('defaultView'), isFalse);
+      expect(PublicationConfig.parse(text).defaultView, ExplorerViewMode.list);
     });
   });
 

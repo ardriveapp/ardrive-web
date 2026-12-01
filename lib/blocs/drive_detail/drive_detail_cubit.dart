@@ -6,6 +6,7 @@ import 'package:ardrive/blocs/drive_detail/licensed_files_cache.dart';
 import 'package:ardrive/blocs/drive_detail/utils/breadcrumb_builder.dart';
 import 'package:ardrive/gallery/explorer/explorer_view_mode.dart';
 import 'package:ardrive/gallery/explorer/gallery_model.dart';
+import 'package:ardrive/gallery/explorer/media_share.dart';
 import 'package:ardrive/core/activity_tracker.dart';
 import 'package:ardrive/core/arfs/repository/drive_repository.dart';
 import 'package:ardrive/publication/domain/publication_mode.dart';
@@ -62,6 +63,7 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
 
   StreamSubscription? _folderSubscription;
   StreamSubscription? _syncSubscription;
+  StreamSubscription? _profileSubscription;
   bool _initialLoadComplete = false;
 
   /// When this folder last redrew while a sync was writing its drive.
@@ -69,6 +71,11 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
 
   /// Whether a redraw was dropped by the throttle and not yet made good.
   bool _droppedFolderRedraw = false;
+
+  /// Whether the folder in view is being re-read after a sync ended on a
+  /// dropped redraw. Until that read supplies its rows, what is on screen is
+  /// stale, so the view rule waits for it rather than deciding from it.
+  bool _folderRefreshPending = false;
 
   /// Makes good a dropped redraw once the throttle window has passed, so the
   /// last tick of a burst lands without waiting for the sync to end.
@@ -167,6 +174,24 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
   /// start there rather than at the drive's root (docs/PUBLICATIONS.md).
   final String? publicationScopeRootFolderId;
 
+  /// On a publication, the view its owner chose for it to open in; null
+  /// elsewhere. A view the visitor chose on this device wins over it.
+  final ExplorerViewMode? publicationDefaultView;
+
+  /// Whether the open drive is a public one opened without signing in, whose
+  /// view follows its folder (a mostly-photo folder opens as the gallery)
+  /// until the visitor chooses one.
+  bool _viewFollowsFolder = false;
+
+  /// Whether the view is set by a rule rather than by the list's default, so
+  /// a choice of the list has to be remembered as a choice.
+  bool _viewHasRuleDefault = false;
+
+  /// The folder whose view the rule has decided. The rule decides once the
+  /// folder's contents have stopped arriving, and again on a folder change;
+  /// never in between, so the view does not flip as a first sync fills in.
+  String? _viewRuleSettledFolderId;
+
   DriveDetailCubit({
     required String driveId,
     String? initialFolderId,
@@ -187,6 +212,7 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
     required SyncCubit syncCubit,
     required DriveRepository driveRepository,
     this.publicationScopeRootFolderId,
+    this.publicationDefaultView,
   })  : _profileCubit = profileCubit,
         _activityTracker = activityTracker,
         _driveDao = driveDao,
@@ -198,6 +224,7 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
         _driveId = driveId,
         super(DriveDetailLoadInProgress()) {
     _listenForSyncCompletion();
+    _profileSubscription = _profileCubit.stream.listen(_endVisitorRuleOnSignIn);
 
     if (driveId.isEmpty) {
       // No drive to open, but this cubit still shows the drive-list screens -
@@ -434,6 +461,9 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
     // The folder that is open, re-read. Not a loading state: the reader is
     // looking at this list and nothing about it is being replaced.
     openFolder(folderId: current.folderInView.folder.id);
+    // After the call: opening a folder starts by clearing this, and the read
+    // it began is the one being waited for.
+    _folderRefreshPending = true;
   }
 
   void _listenForSyncCompletion() {
@@ -451,8 +481,19 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
       if (current is DriveDetailLoadSuccess) {
         final stillArriving = contentsMayStillArrive(current.currentDrive);
 
-        if (stillArriving != current.contentsStillArriving) {
-          emit(current.copyWith(contentsStillArriving: stillArriving));
+        // The contents have stopped arriving: the view rule decides now.
+        final settled = _settledView(
+          current.currentDrive,
+          current.folderInView.folder.id,
+          current.currentFolderContents,
+        );
+
+        if (stillArriving != current.contentsStillArriving ||
+            (settled != null && settled != current.viewMode)) {
+          emit(current.copyWith(
+            contentsStillArriving: stillArriving,
+            viewMode: settled,
+          ));
         }
       }
 
@@ -879,6 +920,7 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
     // opened.
     _lastFolderRedraw = null;
     _droppedFolderRedraw = false;
+    _folderRefreshPending = false;
     _trailingRedraw?.cancel();
     _trailingRedraw = null;
     _lastFolderContents = null;
@@ -949,6 +991,7 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
         )
             .handleError((error, stack) {
           logger.e('Error watching folder contents', error, stack);
+          _folderRefreshPending = false;
           if (error is DriveNotFoundException) {
             emit(DriveDetailLoadNotFound());
           } else if (error is FolderNotFoundInDriveException) {
@@ -964,6 +1007,8 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
           if (driveId != _driveId) {
             return;
           }
+
+          if (drive == null) _folderRefreshPending = false;
 
           if (drive != null && (drive.lastBlockHeight ?? 0) == 0) {
             _firstWalkDrives.add(driveId);
@@ -1062,6 +1107,7 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
             // no later tick will carry it either. Remembering the debt is what
             // lets the refresh at the end of the upload settle it.
             _droppedFolderRedraw = true;
+            _folderRefreshPending = false;
             return;
           }
 
@@ -1076,6 +1122,8 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
           // file did not appear until something else changed the folder.
           _lastFolderContents = folderContents;
           _lastDrive = drive;
+          // The refresh the sync asked for has its rows: the rule may decide.
+          _folderRefreshPending = false;
 
           final state = this.state is DriveDetailLoadSuccess
               ? this.state as DriveDetailLoadSuccess
@@ -1128,8 +1176,9 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
           final driveIsEmpty =
               folderContents.files.isEmpty && folderContents.subfolders.isEmpty;
 
-          if (driveIsEmpty &&
-              (drive.lastBlockHeight ?? 0) == 0 &&
+          // Per drive, not per empty folder: a populated folder of a drive
+          // that has never been walked is still being filled in.
+          if ((drive.lastBlockHeight ?? 0) == 0 &&
               !_rootFromNetwork.containsKey(driveId)) {
             _rootFromNetwork[driveId] = await _rootIsFromNetwork(drive);
 
@@ -1295,6 +1344,18 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
                 driveHasLicensedFiles: driveHasLicensedFiles,
                 showSelectedItemDetails: _showsDetails,
                 revealSelectedItem: _revealSelectedItem,
+                // The view in effect now, not the one this redraw started
+                // from: someone who signed in, or chose a view, while it was
+                // awaiting must not have it put back.
+                viewMode: _settledView(
+                      drive,
+                      folderContents.folder.id,
+                      currentFolderContents,
+                    ) ??
+                    switch (this.state) {
+                      final DriveDetailLoadSuccess live => live.viewMode,
+                      _ => state.viewMode,
+                    },
                 // The table is kept when the folder is unchanged, so one
                 // already on screen has to be rebuilt to go to the item.
                 forceRebuildKey: revealSelectedItem ? UniqueKey() : null,
@@ -1303,8 +1364,26 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
           } else {
             final columnsVisibility = await getTableColumnVisibility();
             _rowsPerPage = await _storedRowsPerPage();
-            final viewMode =
-                await ExplorerViewModeStore(await _store()).read(driveId);
+            final saved =
+                await ExplorerViewModeStore(await _store()).readSaved(driveId);
+            // With no saved choice, a publication opens in the view its owner
+            // chose, and a public drive opened without signing in follows its
+            // folder; anything else is the list. A saved choice always wins.
+            final visitorDrive = !PublicationMode.isOn &&
+                profile is! ProfileLoggedIn &&
+                !drive.isPrivate;
+            final visitorAlbum = saved == null && visitorDrive;
+            _viewFollowsFolder = visitorAlbum;
+            _viewRuleSettledFolderId = null;
+            _viewHasRuleDefault = PublicationMode.isOn || visitorDrive;
+            final viewMode = saved ??
+                (PublicationMode.isOn
+                    ? publicationDefaultView ?? ExplorerViewMode.list
+                    : visitorAlbum
+                        ? _settledView(drive, folderContents.folder.id,
+                                currentFolderContents) ??
+                            ExplorerViewMode.list
+                        : ExplorerViewMode.list);
 
             if (isClosed ||
                 driveId != _driveId ||
@@ -1506,15 +1585,67 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
   /// choice for that drive on this device.
   Future<void> setViewMode(ExplorerViewMode mode) async {
     final current = state;
-    if (current is! DriveDetailLoadSuccess || current.viewMode == mode) {
-      return;
-    }
+    if (current is! DriveDetailLoadSuccess) return;
+
+    // A choice ends the rule: from here the view is the visitor's.
+    final followedRule = _viewFollowsFolder;
+    _viewFollowsFolder = false;
+    if (current.viewMode == mode && !followedRule) return;
 
     final driveId = current.currentDrive.id;
-    emit(current.copyWith(viewMode: mode));
+    if (current.viewMode != mode) emit(current.copyWith(viewMode: mode));
 
-    await ExplorerViewModeStore(await _store()).write(driveId, mode);
+    final store = ExplorerViewModeStore(await _store());
+    if (_viewHasRuleDefault) {
+      // The list is not the default here, so choosing it is remembered.
+      await store.writeChoice(driveId, mode);
+    } else {
+      await store.write(driveId, mode);
+    }
   }
+
+  /// Someone who signs in while a shared drive is open is no longer a
+  /// visitor (the explorer outlives the trip to the sign-in page): the rule
+  /// ends and the view is the list, their default. Listened for on its own
+  /// because a profile change with nothing new in the folder is a tick the
+  /// folder stream drops.
+  void _endVisitorRuleOnSignIn(ProfileState profile) {
+    if (profile is! ProfileLoggedIn || isClosed) return;
+    final wasVisitor = _viewHasRuleDefault && !PublicationMode.isOn;
+    if (!wasVisitor) return;
+    _viewFollowsFolder = false;
+    _viewHasRuleDefault = false;
+    final current = state;
+    if (current is DriveDetailLoadSuccess &&
+        current.viewMode != ExplorerViewMode.list) {
+      emit(current.copyWith(viewMode: ExplorerViewMode.list));
+    }
+  }
+
+  /// What the visitor rule decides for [folderId], once, when its contents
+  /// are no longer arriving; null while they are, after it has decided, and
+  /// when the rule does not apply.
+  ExplorerViewMode? _settledView(
+    Drive drive,
+    String folderId,
+    List<ArDriveDataTableItem> contents,
+  ) {
+    if (!_viewFollowsFolder ||
+        _viewRuleSettledFolderId == folderId ||
+        _folderRefreshPending ||
+        contentsMayStillArrive(drive)) {
+      return null;
+    }
+    _viewRuleSettledFolderId = folderId;
+    return _viewForFolder(contents);
+  }
+
+  /// The view a public drive opened without signing in takes for a folder:
+  /// the gallery when it is mostly photos and videos, otherwise the list.
+  ExplorerViewMode _viewForFolder(List<ArDriveDataTableItem> contents) =>
+      isMostlyMediaItems(contents.where((i) => !i.isHidden))
+          ? ExplorerViewMode.gallery
+          : ExplorerViewMode.list;
 
   /// A page size chosen in the file table, kept on this device.
   Future<void> setRowsPerPage(int rowsPerPage) async {
@@ -2125,6 +2256,7 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
     _folderSubscription?.cancel();
     _forgetLinkedFolder();
     _syncSubscription?.cancel();
+    _profileSubscription?.cancel();
     _trailingRedraw?.cancel();
     return super.close();
   }

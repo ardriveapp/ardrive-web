@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:ardrive/gallery/explorer/explorer_view_mode.dart';
 import 'package:ardrive/publication/domain/publication_mode.dart';
 import 'package:ardrive/publication/domain/sealed/seal_codec.dart'
     show SealError, maxPublicationJsonBytes, readPrivatePublication;
@@ -45,6 +46,7 @@ class PublicationConfig extends Equatable {
     required this.publishedAt,
     required this.viewer,
     this.names = const [],
+    this.defaultView = ExplorerViewMode.list,
   });
 
   /// The newest `publication.json` version this build reads. A page written for a
@@ -105,6 +107,11 @@ class PublicationConfig extends Equatable {
   /// (`blog_acme`): a hint, checked before it is shown (docs/NAMES.md).
   final List<String> names;
 
+  /// How visitors first see the page: the gallery when the owner chose it,
+  /// the list otherwise, which includes every page published before the
+  /// choice existed. A visitor's own choice on their device wins.
+  final ExplorerViewMode defaultView;
+
   bool get isPrivate => privacy == DrivePrivacyTag.private;
 
   /// Whether this is a private drive or folder page, which opens with its
@@ -132,6 +139,7 @@ class PublicationConfig extends Equatable {
         publishedAt: publishedAt,
         viewer: viewer,
         names: names,
+        defaultView: defaultView,
       );
 
   /// The folder the publication opens at: the drive's root, or the published
@@ -260,6 +268,7 @@ class PublicationConfig extends Equatable {
           for (final name in json['names'] as List)
             if (name is String && name.isNotEmpty) name,
       ],
+      defaultView: _defaultView(json),
     );
   }
 
@@ -302,6 +311,7 @@ class PublicationConfig extends Equatable {
           for (final name in json['names'] as List)
             if (name is String && name.isNotEmpty) name,
       ],
+      defaultView: _defaultView(json),
     );
   }
 
@@ -325,6 +335,7 @@ class PublicationConfig extends Equatable {
         publishedAt,
         viewer,
         names,
+        defaultView,
       ];
 }
 
@@ -706,6 +717,14 @@ String _relativePath(Map<String, dynamic> json, String key, {String? where}) {
   }
   return value;
 }
+
+/// `defaultView`: the gallery only for the exact value `gallery`. Absent,
+/// `list` and anything a newer writer might put there read as the list, so a
+/// page is never refused for it.
+ExplorerViewMode _defaultView(Map<String, dynamic> json) =>
+    json['defaultView'] == ExplorerViewMode.gallery.name
+        ? ExplorerViewMode.gallery
+        : ExplorerViewMode.list;
 
 DateTime? _optionalDate(Map<String, dynamic> json, String key) {
   final value = _optionalString(json, key);
