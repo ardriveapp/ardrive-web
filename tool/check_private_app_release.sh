@@ -26,8 +26,16 @@ LOADER_FILES=(
   js/hash-wasm/argon2.umd.min.js
 )
 CAPS=publication-capabilities.json
+# Written by the Flutter build, not a file in web/: the publisher reads its
+# "version" to name the release in an app's publication.json, and refuses a
+# release without one.
+VERSION=version.json
 
 fail() { echo "::error::$*" >&2; exit 1; }
+
+has_version() {
+  node -e 'const v = JSON.parse(require("fs").readFileSync(0, "utf8")).version; process.exit(typeof v === "string" && v.length > 0 ? 0 : 1)'
+}
 
 private_apps_level() {
   node -e 'const c = JSON.parse(require("fs").readFileSync(0, "utf8")); process.stdout.write(String(Number.isInteger(c.privateApps) ? c.privateApps : 0))'
@@ -39,6 +47,7 @@ case "${1:-}" in
     [ -f "$dir/$CAPS" ] || fail "$dir/$CAPS is missing"
     level=$(private_apps_level < "$dir/$CAPS")
     [ "$level" -ge 1 ] || fail "$dir/$CAPS does not list privateApps"
+    [ -f "$dir/$VERSION" ] && has_version < "$dir/$VERSION" || fail "$dir/$VERSION has no version"
     for f in "${LOADER_FILES[@]}"; do
       [ -f "$dir/$f" ] || fail "$dir/$f is missing"
       cmp -s "$dir/$f" "web/$f" || fail "$dir/$f differs from web/$f"
@@ -50,7 +59,7 @@ case "${1:-}" in
     gw="${3:-https://turbo-gateway.com}"
     manifest=$(curl -fsSL --compressed --retry 5 --retry-delay 10 --retry-all-errors -m 60 "$gw/raw/$id") \
       || fail "could not read manifest $id from $gw"
-    for f in "${LOADER_FILES[@]}" "$CAPS"; do
+    for f in "${LOADER_FILES[@]}" "$CAPS" "$VERSION"; do
       printf '%s' "$manifest" | node -e '
         const m = JSON.parse(require("fs").readFileSync(0, "utf8"));
         const p = process.argv[1];
@@ -64,6 +73,8 @@ case "${1:-}" in
         || fail "could not read $f from manifest $id"
       cmp -s "$tmp" "web/$f" || fail "manifest $id serves a $f that differs from web/$f"
     done
+    curl -fsSL --compressed --retry 5 --retry-delay 10 --retry-all-errors -m 60 "$gw/$id/$VERSION" | has_version \
+      || fail "manifest $id: $VERSION has no version"
     caps=$(curl -fsSL --compressed --retry 5 --retry-delay 10 --retry-all-errors -m 60 "$gw/$id/$CAPS") \
       || fail "could not read $CAPS from manifest $id"
     level=$(printf '%s' "$caps" | private_apps_level)
