@@ -4,6 +4,9 @@
 > file pages) and names phase 1 are built; `enableArNS` is on in every
 > flavour. Private drive and folder pages (publication.json version 3) are
 > built on the `private-pages` branch for 3.1 (see Private publications).
+> Private apps (a private folder served as a website, publication.json
+> version 3 with scope `app`) are specified here and in `docs/ArweaveFS.md`,
+> and built on the `private-apps` branch for 3.0 (see Private apps).
 > There is no unpublish. Build order, code seams and tests
 > are in `docs/publications/IMPLEMENTATION_PLAN.md`. A publication is an
 > ArFS entity (`docs/ArweaveFS.md`, "Publication"), which is the spec for its
@@ -275,6 +278,8 @@ serving it and the gateway it detected, nothing else.
 ### Deployments made in the app
 
 An upload to a public drive with **Compress text and code** checked in the upload review (for example, the files a manifest is later made over) has its text and code uploaded gzipped, as the release bundle is; `AppConfig.compressDeployments` decides whether the review offers it. The manifest itself and the publication files are written by their own uploaders and are never compressed. See `docs/DEPLOYMENT_COMPRESSION.md`.
+
+A **private** drive cannot have a manifest file: an Arweave path manifest is public and would point at ciphertext. A deployment of a private folder is a private app publication instead (see Private apps), and "New deployment" on a private drive opens the publish dialog in app mode. Its files are the folder's own files, already on Arweave as ArFS ciphertext, so the publish uploads only the sealed list, `publication.json`, an `index.html` and the manifest.
 
 ## Names
 
@@ -655,6 +660,36 @@ use) and Dart elsewhere. Decided on 2026-11-17:
 - **Release.** Built on the `private-pages` branch and shipped in one release;
   the capability marker goes to 3 there. No feature flag.
 
+## Private apps
+
+A private app is a private folder served as a website: the folder's files stay the drive's own encrypted files, and a small loader in the visitor's browser decrypts what the page asks for. It is a version 3 publication with `scope.type` `app`. The format, the entry rules and the counters are in `docs/ArweaveFS.md`, "Private publications"; the reference is `tool/publication/seal.mjs`, held to `test/publication/fixtures/sealed/vectors-app.json` and to `test/publication/fixtures/uploader/uploader-bytes.json`, the bytes of real private files written by the uploader's pipeline. Signed off on 2026-11-17 (the design of Q1 to Q37) and planned on 2026-11-30.
+
+**Decided 2026-11-30, each easy to change** (nothing outside this list and the matching sentences in `docs/ArweaveFS.md` depends on the choice):
+
+| Decision | What it is | What changing it costs |
+|---|---|---|
+| `Publication-Kind: app` | An optional tag on the Publication transaction of an app, so Web pages can tell an app from a folder page without reading `publication.json` | Drop the tag and the list reads each `publication.json`. No format change |
+| The loader is pinned in the release | An app's manifest references the loader's files (`sw.js`, `_pa/*`, the Argon2 module) by transaction ID, from the web app release that new pages pin. It is not uploaded for each publication. A published version runs the loader of its time for ever, as pages run their viewer | Uploading it with each publication costs a few hundred KiB each time, and nothing else changes |
+| The `privateApps` capability | The release's `publication-capabilities.json` gains `"privateApps": 1` next to `publicationVersion`, and the app option is offered only when the release new pages pin has it. The same gate as `opensPrivatePages` | None: a number in a file |
+| Remember on this device | An app asks "Remember on this device", checked, because the service worker has to find the key in any tab and after the browser closes. A page of the viewer remembers for the tab only, off by default (D6) | A default on the unlock page |
+| No "Change who can open it" | Not in this version. A published app can't have access taken back (Keys), and a new publication with a new key needs the files re-uploaded under new IDs | A later feature, not a format change |
+
+**What the phase 1 viewer does with one.** It refuses an app page with its generic invalid-page error, because it does not know the `app` scope. A message that says the page is an app (and where to open it) arrives with the reader that knows apps.
+
+**What a visitor gets.** The link is `https://<gateway>/<manifest>/#/?k=<key>`, or the same without a key and a password to type. It opens an unlock page, which is static HTML and CSS with no Flutter; the loader registers a service worker for the origin, and from then on answers every request of the app from the data transactions the sealed list names, decrypting as it goes, with byte ranges for audio and video. A browser with no service worker (a private window in some browsers, some in-app browsers) gets an "Open this in a regular browser window" screen with a Copy link.
+
+**A name gives the app a stable origin.** A name resolves to the manifest and the origin becomes `<name>.<gateway>`, so a remembered key and the app's own storage survive an update. A link by transaction ID is a new origin for each version.
+
+**What the owner's client must do, because the loader looks nothing up.** Write the `cipher` and `iv` of every file, from the data transactions' tags, in batches; block the publish with "still being indexed" when a transaction has none yet; leave out hidden files, files under a hidden folder, and files whose latest revision failed or is pending, and list them in the review's "Left out"; refuse a folder with no `index.html` (or no index), a path collision, or more than 20,000 files; and tell the owner when a path is one the loader keeps (`sw.js`, `publication.json`, `sealed`, `_pa/…`) or the app ships a service worker of its own, which the loader does not run.
+
+**What is public** is what a private page makes public: the title, the description, the images the owner set, and that the app exists, plus the size of the sealed list. No file name, folder name or file count appears in the manifest, `publication.json`, `index.html` or a tag.
+
+**Trust.** A gateway serves the unlock page and the loader, so a hostile gateway could serve a changed loader and read the key. This is the same trust as a private file page. The loader's transactions are listed in the manifest, so anyone can compare them on another gateway.
+
+**What it protects, and what it does not.** An app opened at its own origin (a sandbox subdomain of a gateway, or an ArNS name, `<name>.<gateway>`) is isolated from every other publication by the browser's same-origin rules. An app opened by **path**, on a gateway domain it shares with other publications (`https://<gateway>/<manifest>/`), is not: it has the same origin as a sibling publication on that domain. Its script can then fetch the sibling's pages while that sibling is unlocked in the same browser, because the sibling's service worker serves the decrypted content to any same-origin request. Only a sandbox subdomain or an ArNS name isolates an app, so a name is the recommended way to open one (see A name gives the app a stable origin).
+
+**Files stored gzipped.** A private app's files may be stored gzipped (File in `docs/ArweaveFS.md`); the entry's `encoding` says so and the loader decodes. See `docs/DEPLOYMENT_COMPRESSION.md`.
+
 ## File pages
 
 A file gets **Publish to web** too, from its menu, where it replaces Add name:
@@ -733,7 +768,8 @@ transactions, which a share link already did. It never names the file.
 A file page runs the release `publicationViewer` names, which may be older
 than the app publishing it. Each release carries
 `publication-capabilities.json` (`{"publicationVersion": 2}`, 3 once private drive and folder pages ship, held equal to
-`PublicationConfig.supportedVersion` by a test), and File page is offered only
+`PublicationConfig.supportedVersion` by a test; private apps add `"privateApps": 1`, which says the release carries the
+loader, and the private app option is offered only when the release lists it), and File page is offered only
 when the release lists version 2 or later; otherwise it reads "Available after
 the next ArDrive release". Delivery: once a production release carries the
 marker, bump `staging.json`'s pinned viewer and its `configVersion`.
@@ -750,7 +786,7 @@ page (decision 9).
 | 0 · Compressed bundle (#2343) | `--compress gzip` in staging and production deploys; a staging channel | A staging upload loads through turbo-gateway.com and ardrive.net with every JS/wasm file carrying `Content-Encoding: gzip`; every path loads through ar-io.dev once it has fetched the upload (it may serve gzipped items decompressed, which is valid); first-visit transfer is measured |
 | 1 · Publication mode | The viewer, public publications, a script that builds a test page by hand | A hand-built page at a raw manifest URL opens a public drive and a public folder, with no request outside the serving host and gateway |
 | 2 · Publish (public) | The dialog, the published view, update, the globe, discovery, the publication entity | A public drive and folder publish from the app with Turbo and AR; an update with nothing changed reuses the snapshot and earlier images; what is left out matches the page (done 2026-10-24) |
-| 3 · Private (private file pages built; drive and folder pages on `private-pages`) | Unlock screen, publication keys, sealed key lists, scoped catalogs | A private folder opens in a clean profile with the key, and no drive, folder or file name appears in the manifest, `publication.json`, `index.html` or any tag |
+| 3 · Private (private file pages built; drive and folder pages on `private-pages`; private apps on `private-apps`) | Unlock screen, publication keys, sealed key lists, scoped catalogs; for apps, the service worker loader and the sealed list of paths | A private folder opens in a clean profile with the key, and no drive, folder or file name appears in the manifest, `publication.json`, `index.html` or any tag. A private app opens signed out from its link and by its password, and serves its files with ranges |
 | 4 · Names | The name step and the placeholder page | Built as names phase 1 (`docs/NAMES.md`). There is no unpublish |
 
 Phase 1 must reach a production release before any real page works, because a

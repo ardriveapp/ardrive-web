@@ -2,9 +2,25 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import zlib from 'node:zlib';
 import { test } from 'node:test';
 import {
   ARGON2_BOUNDS,
+  KNOWN_ENCODINGS,
+  MAX_STORED_GZIP_BYTES,
+  checkStoredLength,
+  decodeStoredGzip,
+  isCtrType,
+  isReservedPath,
+  isExecutableType,
+  responseHeaders,
+  typeEssence,
+  mayStreamUnauthenticated,
+  requestKey,
+  resolveRequest,
+  MAX_APP_PATHS,
+  MAX_APP_PATH_BYTES,
+  isAppPath,
   SEALED_PAD_UNIT,
   SealError,
   checkArgon2Params,
@@ -25,7 +41,16 @@ import {
   sealedAad,
   unwrapKey,
 } from './seal.mjs';
-import { DART_VECTORS_PATH, VECTORS_PATH, buildVectors, dartVectors } from './vectors.mjs';
+import {
+  APP_VECTORS_PATH,
+  DART_APP_VECTORS_PATH,
+  DART_VECTORS_PATH,
+  VECTORS_PATH,
+  buildAppVectors,
+  buildVectors,
+  dartAppVectors,
+  dartVectors,
+} from './vectors.mjs';
 
 const vectors = JSON.parse(fs.readFileSync(VECTORS_PATH, 'utf8'));
 const bytes = (text) => Buffer.from(text, 'base64url');
@@ -228,6 +253,11 @@ test('a sealed scope with no type, or one unknown, is refused', () => {
   const folder = { type: 'folder', folderId };
   assert.equal(scopeError({}, drive), rule);
   assert.equal(scopeError({ type: 'unknown' }, drive), rule);
+  assert.equal(scopeError({}, {}), rule);
+  assert.equal(scopeError({ type: 'unknown' }, { type: 'unknown' }), rule);
+  assert.equal(scopeError({ type: 'site', folderId }, { type: 'site', folderId }), rule);
+  assert.equal(scopeError({ type: 'app', folderId }, { type: 'app', folderId: `c${folderId}` }), rule);
+  assert.equal(scopeError({ type: 'app', folderId }, folder), rule);
   assert.equal(scopeError(folder, drive), rule);
   assert.equal(scopeError(drive, folder), rule);
   assert.equal(scopeError({ type: 'folder', folderId: `c${folderId}` }, folder), rule);
@@ -279,4 +309,365 @@ test('a reader ignores pad, whatever it is, and accepts a block without one', ()
   readSealedBlock({ ...plain, pad: 'not spaces' }, config);
   readSealedBlock({ ...plain, pad: 5 }, config);
   readSealedBlock({ ...plain, pad: null }, config);
+});
+
+// ---- private app pages (scope.type "app") ------------------------------
+
+const appVectors = JSON.parse(fs.readFileSync(APP_VECTORS_PATH, 'utf8'));
+
+test('the app vectors file is current, and so is its Dart copy', () => {
+  assert.deepEqual(appVectors, JSON.parse(JSON.stringify(buildAppVectors())), 'run node tool/publication/vectors.mjs');
+  assert.equal(fs.readFileSync(DART_APP_VECTORS_PATH, 'utf8'), dartAppVectors(fs.readFileSync(APP_VECTORS_PATH, 'utf8')),
+    'run node tool/publication/vectors.mjs');
+});
+
+test('app vectors keep drive and folder vectors apart: no app page in vectors.json', () => {
+  assert.ok(vectors.pages.every((v) => JSON.parse(v.publicationJson).scope.type !== 'app'));
+  assert.ok(appVectors.pages.every((v) => JSON.parse(v.publicationJson).scope.type === 'app'));
+});
+
+test('app sealed associated data vectors', () => {
+  for (const v of appVectors.sealedAad) {
+    assert.equal(Buffer.from(sealedAad(JSON.parse(v.publicationJson)), 'utf8').toString('hex'), v.aadUtf8Hex, v.name);
+    assert.match(Buffer.from(v.aadUtf8Hex, 'hex').toString('utf8'), /"scope":\{"folderId":"[0-9a-f-]{36}","type":"app"\}/);
+  }
+});
+
+test('each app page opens by link, typed key, password and owner, to the same block', () => {
+  assert.ok(appVectors.pages.length >= 10);
+  for (const v of appVectors.pages) {
+    const config = JSON.parse(v.publicationJson);
+    const sealedBytes = bytes(v.sealed);
+    const expected = JSON.parse(v.sealedPlaintext);
+    const ways = [
+      ['link', { linkKey: v.linkKey }],
+      ['key', { input: v.linkKey }],
+      ['owner', { driveKey: bytes(v.driveKey) }],
+      ...(v.password != null ? [['password', { input: v.password }]] : []),
+    ];
+    for (const [via, given] of ways) {
+      const opened = openPage({ config, sealedBytes, ...given });
+      assert.equal(opened.via, via, `${v.name} via ${via}`);
+      assert.deepEqual(opened.block, expected, `${v.name} via ${via}`);
+    }
+    assert.equal(canonicalJson(expected), v.sealedPlaintext);
+  }
+});
+
+test('app refusals', () => {
+  assert.ok(appVectors.refusals.length >= 35);
+  for (const v of appVectors.refusals) {
+    assert.throws(
+      () => openPage({
+        config: JSON.parse(v.publicationJson),
+        sealedBytes: bytes(v.sealed),
+        linkKey: v.linkKey,
+        input: v.input,
+        driveKey: v.driveKey ? bytes(v.driveKey) : undefined,
+      }),
+      (e) => e instanceof SealError && e.code === v.error,
+      v.name,
+    );
+  }
+});
+
+test('an app page is held to the app rules whatever else its sealed part says', () => {
+  const good = appVectors.pages[0];
+  const config = JSON.parse(good.publicationJson);
+  const block = JSON.parse(good.sealedPlaintext);
+  // The sealed block of a folder page's shape, under an app page's scope.
+  const folderShaped = { ...JSON.parse(vectors.pages[0].sealedPlaintext), scope: block.scope };
+  assert.throws(() => readSealedBlock(folderShaped, config), (e) => e instanceof SealError && e.code === 'invalid');
+  // And an app block under a folder page's config.
+  assert.throws(() => readSealedBlock(block, { scope: { type: 'folder', folderId: block.scope.folderId } }),
+    (e) => e instanceof SealError && e.code === 'invalid');
+});
+
+test('app path rules', () => {
+  const ok = ['index.html', 'a/b/c.js', '.well-known/x', 'caf\u00e9.html', '\u65e5\u672c\u8a9e/\ud83d\ude00.txt', 'a b.txt', '..x', 'x..', '.hidden'];
+  for (const path of ok) assert.ok(isAppPath(path), path);
+  const bad = ['', '/', '/x', 'x/', 'a//b', '.', '..', 'a/./b', 'a/../b', 'a\\b', 'a?b', 'a#b', 'a\u0000b', 'a\u001fb', 'a\u007fb',
+    'a\u0085b', 'caf\u0065\u0301', 'a\ud800b', '\udc00', 7, null, undefined, {}];
+  for (const path of bad) assert.ok(!isAppPath(path), JSON.stringify(path));
+});
+
+test('app path length is counted in UTF-8 bytes', () => {
+  assert.ok(isAppPath('a'.repeat(MAX_APP_PATH_BYTES)));
+  assert.ok(!isAppPath('a'.repeat(MAX_APP_PATH_BYTES + 1)));
+  // 512 two-byte characters fit; 513 do not, though 513 is far under 1,024 characters.
+  assert.ok(isAppPath('\u00e9'.repeat(MAX_APP_PATH_BYTES / 2)));
+  assert.ok(!isAppPath('\u00e9'.repeat(MAX_APP_PATH_BYTES / 2 + 1)));
+});
+
+const appPage0 = appVectors.pages[0];
+const appConfig = JSON.parse(appPage0.publicationJson);
+const appBlockWith = (change) => {
+  const block = JSON.parse(appPage0.sealedPlaintext);
+  change(block);
+  return block;
+};
+const invalid = (e) => e instanceof SealError && e.code === 'invalid';
+
+test('an app lists at most 20,000 paths', () => {
+  const entry = JSON.parse(appPage0.sealedPlaintext).paths['assets/logo.png'];
+  const many = (n) => appBlockWith((b) => {
+    b.paths = {};
+    for (let i = 0; i < n; i++) b.paths[`f/${i}.bin`] = entry;
+    b.index = 'f/0.bin';
+    delete b.fallback;
+  });
+  readSealedBlock(many(MAX_APP_PATHS), appConfig);
+  assert.throws(() => readSealedBlock(many(MAX_APP_PATHS + 1), appConfig), invalid);
+});
+
+test('an app block has no catalog, files or rootFolderId, and needs a non-empty index in paths', () => {
+  const rootFolderId = '5a1e8d0c-1b6f-4f43-9a63-0c6a4b6f2e11';
+  for (const change of [
+    (b) => { b.catalog = {}; },
+    (b) => { b.files = {}; },
+    (b) => { b.rootFolderId = rootFolderId; },
+    (b) => { b.paths = {}; },
+    (b) => { b.index = 'nope'; },
+    (b) => { b.index = '__proto__'; },
+    (b) => { b.fallback = 'toString'; },
+  ]) {
+    assert.throws(() => readSealedBlock(appBlockWith(change), appConfig), invalid, change.toString());
+  }
+  readSealedBlock(appBlockWith((b) => { delete b.fallback; delete b.pad; }), appConfig);
+});
+
+test('two keys that are one path after NFC cannot both be listed', () => {
+  const entry = JSON.parse(appPage0.sealedPlaintext).paths['assets/logo.png'];
+  const block = appBlockWith((b) => { b.paths['caf\u00e9.html'] = entry; b.paths['caf\u0065\u0301.html'] = entry; });
+  assert.throws(() => readSealedBlock(block, appConfig), invalid);
+  // Either one alone: only the NFC spelling.
+  readSealedBlock(appBlockWith((b) => { b.paths['caf\u00e9.html'] = entry; }), appConfig);
+  assert.throws(() => readSealedBlock(appBlockWith((b) => { b.paths['caf\u0065\u0301.html'] = entry; }), appConfig), invalid);
+});
+
+test('an entry needs a 12-byte iv for both ciphers, a 32-byte key and a known cipher', () => {
+  const entryOf = (b) => b.paths['assets/logo.png'];
+  const ctr = (b) => b.paths['media/intro.mp4'];
+  for (const change of [
+    (b) => { entryOf(b).iv = Buffer.alloc(16, 1).toString('base64url'); },
+    (b) => { ctr(b).iv = Buffer.alloc(16, 1).toString('base64url'); },
+    (b) => { ctr(b).iv = Buffer.alloc(11, 1).toString('base64url'); },
+    (b) => { entryOf(b).key = Buffer.alloc(31, 1).toString('base64url'); },
+    (b) => { entryOf(b).cipher = 'aes256-gcm'; },
+    (b) => { entryOf(b).cipher = undefined; },
+    (b) => { entryOf(b).size = '5'; },
+    (b) => { entryOf(b).size = Number.MAX_SAFE_INTEGER + 1; },
+  ]) {
+    assert.throws(() => readSealedBlock(appBlockWith(change), appConfig), invalid, change.toString());
+  }
+});
+
+test('an unknown encoding is passed through for the reader to ignore; gzip is the one defined', () => {
+  const block = readSealedBlock(appBlockWith((b) => { b.paths['assets/logo.png'].encoding = 'br'; }), appConfig);
+  assert.equal(block.paths['assets/logo.png'].encoding, 'br');
+  assert.deepEqual(KNOWN_ENCODINGS, ['gzip']);
+});
+
+test('the reserved paths are not refused in the block: the loader shadows them', () => {
+  const entry = JSON.parse(appPage0.sealedPlaintext).paths['assets/logo.png'];
+  readSealedBlock(appBlockWith((b) => { b.paths['sw.js'] = entry; b.paths['publication.json'] = entry; b.paths['_pa/x.js'] = entry; }), appConfig);
+});
+
+test('publication.json: an app scope needs a folder id; a folder id on drive scope is unchanged', () => {
+  const edit = (change) => { const c = JSON.parse(appPage0.publicationJson); change(c); return c; };
+  assert.throws(() => openPage({ config: edit((c) => { delete c.scope.folderId; }), sealedBytes: bytes(appPage0.sealed), linkKey: appPage0.linkKey }), invalid);
+  assert.throws(() => openPage({ config: edit((c) => { c.scope.type = 'site'; }), sealedBytes: bytes(appPage0.sealed), linkKey: appPage0.linkKey }), invalid);
+  assert.throws(() => openPage({ config: edit((c) => { c.fileCount = 3; }), sealedBytes: bytes(appPage0.sealed), linkKey: appPage0.linkKey }), invalid);
+});
+
+test('the sealed associated data of an app names its scope, so the same bytes do not open as a folder page', () => {
+  const asFolder = JSON.parse(appPage0.publicationJson);
+  asFolder.scope.type = 'folder';
+  assert.notEqual(sealedAad(asFolder), sealedAad(appConfig));
+});
+
+test('request to key: every vector, with and without a fallback', () => {
+  const v = appVectors.requests;
+  assert.ok(v.cases.length >= 40);
+  const paths = Object.fromEntries(v.paths.map((k) => [k, {}]));
+  const text = (r) => (r.kind === 'notfound' ? 'notfound' : `${r.kind}:${r.key}`);
+  for (const c of v.cases) {
+    const withFallback = resolveRequest({ index: v.index, fallback: v.fallback, paths }, c.request, { navigate: c.navigate });
+    assert.equal(text(withFallback), c.expect, c.name);
+    const without = resolveRequest({ index: v.index, paths }, c.request, { navigate: c.navigate });
+    assert.equal(text(without), c.expectWithoutFallback, c.name);
+  }
+});
+
+test('request to key: the steps', () => {
+  const index = 'index.html';
+  const key = (raw) => requestKey(raw, { index });
+  assert.equal(key('/'), 'index.html');
+  assert.equal(key('/?a=b#c'), 'index.html');
+  assert.equal(key('/a/b?x#y'), 'a/b');
+  assert.equal(key('/a%20b'), 'a b');
+  assert.equal(key('/a%2520b'), 'a%20b', 'decoded once');
+  assert.equal(key('/dir/'), 'dir/index.html');
+  assert.equal(key('/cafe%CC%81'), 'caf\u00e9', 'NFC after decoding');
+  for (const raw of ['/%2e%2e', '/a/%2E%2E/b', '/%5c', '/a//b', '//a', '/a%3Fb', '/a%23b', '/%00', '/%ff', '/%c3', '/%', '/%4', '/a\\b', 'a', '', '/a/./b', 7, null]) {
+    assert.equal(key(raw), null, JSON.stringify(raw));
+  }
+});
+
+test('a path is looked up as an own property, never through the prototype', () => {
+  const block = { index: 'i.html', fallback: 'i.html', paths: { 'i.html': {} } };
+  for (const name of ['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf', '__defineGetter__']) {
+    assert.deepEqual(resolveRequest(block, `/${name}`, { navigate: false }), { kind: 'notfound' }, name);
+    assert.deepEqual(resolveRequest(block, `/${name}`, { navigate: true }), { kind: 'fallback', key: 'i.html' }, name);
+  }
+  // And when a block really does have such a key, it is served.
+  const real = { index: 'i.html', paths: JSON.parse('{"i.html":{},"constructor":{},"__proto__":{}}') };
+  assert.equal(resolveRequest(real, '/constructor', { navigate: false }).kind, 'file');
+  assert.equal(resolveRequest(real, '/__proto__', { navigate: false }).kind, 'file');
+});
+
+test('the index serves the root only; a directory is its index.html or not found', () => {
+  const block = { index: 'home.html', paths: { 'home.html': {}, 'docs/index.html': {} } };
+  assert.deepEqual(resolveRequest(block, '/', { navigate: true }), { kind: 'file', key: 'home.html' });
+  assert.deepEqual(resolveRequest(block, '/docs/', { navigate: true }), { kind: 'file', key: 'docs/index.html' });
+  assert.deepEqual(resolveRequest(block, '/other/', { navigate: true }), { kind: 'notfound' });
+});
+
+test('a path that names no valid key is not found, even for a navigation with a fallback', () => {
+  const block = { index: 'i.html', fallback: 'i.html', paths: { 'i.html': {} } };
+  assert.deepEqual(resolveRequest(block, '/%2e%2e/x', { navigate: true }), { kind: 'notfound' });
+});
+
+test('gzip vectors: exactly one member, CRC32 and ISIZE verified, size capped', () => {
+  assert.ok(appVectors.gzip.length >= 15);
+  for (const v of appVectors.gzip) {
+    const stored = bytes(v.stored);
+    if (v.error) {
+      assert.throws(() => decodeStoredGzip(stored, { size: v.size }), (e) => e instanceof SealError && e.code === v.error, v.name);
+    } else {
+      assert.deepEqual(decodeStoredGzip(stored, { size: v.size }), bytes(v.plaintext), v.name);
+    }
+  }
+});
+
+test('a real zlib gzip decodes, and one with trailing garbage does not', () => {
+  const data = Buffer.from('hello '.repeat(100));
+  const gz = zlib.gzipSync(data, { level: 9 });
+  assert.deepEqual(decodeStoredGzip(gz, { size: data.length }), data);
+  assert.throws(() => decodeStoredGzip(Buffer.concat([gz, gz]), { size: data.length * 2 }), SealError);
+  assert.throws(() => decodeStoredGzip(Buffer.concat([gz, Buffer.from([0])]), { size: data.length }), SealError);
+  // A bomb: 8 MiB of zeros in a few KiB, recorded as 100 bytes.
+  const bomb = zlib.gzipSync(Buffer.alloc(MAX_STORED_GZIP_BYTES), { level: 9 });
+  assert.throws(() => decodeStoredGzip(bomb, { size: 100 }), SealError);
+  assert.equal(decodeStoredGzip(bomb, { size: MAX_STORED_GZIP_BYTES }).length, MAX_STORED_GZIP_BYTES);
+  // A gzip that really does decode to size, but size is over the limit: still refused.
+  const over = zlib.gzipSync(Buffer.alloc(MAX_STORED_GZIP_BYTES + 1), { level: 9 });
+  assert.throws(() => decodeStoredGzip(over, { size: MAX_STORED_GZIP_BYTES + 1 }), SealError);
+});
+
+test('the gzip limit is 8 MiB, the same as the writer', () => {
+  assert.equal(MAX_STORED_GZIP_BYTES, 8 * 1024 * 1024);
+  assert.equal(appVectors.limits.maxGzipBytes, 8 * 1024 * 1024);
+});
+
+test('CTR is unauthenticated: an allowlist of data types may be CTR, everything else needs GCM', () => {
+  // Written by hand, not read back from the vectors.
+  const ctr = ['image/png', 'IMAGE/JPEG', 'image/gif', 'image/webp', 'image/avif', 'image/bmp', 'audio/mpeg', 'audio/x-whatever', 'video/mp4',
+    'Video/WebM; codecs=vp9', 'font/woff2', 'application/pdf', 'application/octet-stream', 'application/zip', 'application/json',
+    'text/plain', 'text/plain; charset=iso-8859-1'];
+  const gcmOnly = ['text/html', 'TEXT/HTML; charset=utf-8', 'application/xhtml+xml', 'text/javascript', 'Application/JavaScript',
+    'application/x-javascript', 'application/x-ecmascript', 'text/jscript', 'text/livescript', 'text/xsl', 'text/x-component',
+    'application/xml-dtd', 'text/css', 'application/wasm', 'image/svg+xml', 'application/xml', 'text/xml', 'application/rss+xml',
+    'application/atom+xml', 'image/foo+xml', 'text/htmlx', 'image/tiff', 'image/x-icon', 'application/x-shockwave-flash', 'audio', 'font', 'audiobook/x', 'fonts/x', 'videos/x', 'application/audio', 'audio/x+xml', 'video/x+xml', 'font/x+xml', 'AUDIO/X+XML; charset=utf-8'];
+  const unparseable = ['x', 'text/html,foo', 'text/ html', 'text/', '/plain', 'text/html/x', '', 'text//plain', 'a b/c', 7, null];
+  for (const t of ctr) assert.ok(isCtrType(t) && !isExecutableType(t), t);
+  for (const t of ['audio', 'font']) assert.ok(!isCtrType(t), t);
+  for (const t of gcmOnly.filter((x) => typeEssence(x))) assert.ok(!isCtrType(t) && isExecutableType(t), t);
+  for (const t of unparseable) assert.ok(typeEssence(t) === null && !isCtrType(t) && !isExecutableType(t), String(t));
+  assert.equal(typeEssence('Text/HTML ; charset=utf-8'), 'text/html');
+  for (const v of appVectors.serving) {
+    assert.equal(v.essence, typeEssence(v.type), v.type);
+    assert.equal(v.ctrAllowed, isCtrType(v.type), v.type);
+    assert.equal(v.executable, isExecutableType(v.type), v.type);
+    assert.equal(v.streamUnauthenticatedCtr, false, 'a CTR entry is never "authenticated while streaming"');
+    assert.equal(v.streamUnauthenticatedGcmGzip, false, v.type);
+    assert.equal(v.streamUnauthenticatedGcmUnknownEncoding, false, v.type);
+  }
+  const row = (type) => appVectors.serving.find((v) => v.type === type);
+  assert.equal(row('audio/mpeg').streamUnauthenticatedGcm, true);
+  assert.equal(row('Video/WebM; codecs=vp9').streamUnauthenticatedGcm, true);
+  for (const t of ['image/png', 'application/zip', 'text/html', 'application/octet-stream', 'x', 'font/woff2']) assert.equal(row(t).streamUnauthenticatedGcm, false, t);
+  for (const t of ['audio/x+xml', 'video/x+xml', 'AUDIO/X+XML; charset=utf-8']) {
+    assert.equal(mayStreamUnauthenticated({ cipher: 'AES256-GCM', type: t }), false, t);
+    assert.equal(row(t).streamUnauthenticatedGcm, false, t);
+  }
+  for (const t of ['audio/mpeg', 'audio/x-wav', 'font/woff2', 'video/mp4']) assert.ok(typeEssence(t) && (t.startsWith('font') ? isCtrType(t) : true), t);
+  assert.equal(mayStreamUnauthenticated({ cipher: 'AES256-CTR', type: 'video/mp4' }), false);
+  assert.equal(mayStreamUnauthenticated({ cipher: 'AES256-GCM', type: 'video/mp4' }), true);
+  assert.equal(mayStreamUnauthenticated({ cipher: 'AES256-GCM', type: 'video/mp4', encoding: 'br' }), false);
+  assert.equal(mayStreamUnauthenticated({ cipher: 'AES256-GCM', type: 'video/mp4', encoding: '' }), false);
+});
+
+test('every response is nosniff, with the validated type; an unparseable type is an attachment', () => {
+  assert.deepEqual(responseHeaders('Text/HTML; charset=iso-8859-1'),
+    { 'X-Content-Type-Options': 'nosniff', 'Content-Type': 'text/html; charset=utf-8' });
+  assert.deepEqual(responseHeaders('image/PNG'), { 'X-Content-Type-Options': 'nosniff', 'Content-Type': 'image/png' });
+  assert.deepEqual(responseHeaders('application/javascript'), { 'X-Content-Type-Options': 'nosniff', 'Content-Type': 'application/javascript' });
+  for (const bad of ['x', 'text/html,foo']) {
+    assert.deepEqual(responseHeaders(bad), {
+      'X-Content-Type-Options': 'nosniff', 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment',
+    }, bad);
+  }
+  for (const v of appVectors.serving) {
+    assert.equal(responseHeaders(v.type)['Content-Type'], v.contentType, v.type);
+    assert.equal(responseHeaders(v.type)['X-Content-Type-Options'], 'nosniff');
+  }
+});
+
+test('size is the plaintext length: a loader refuses a mismatch', () => {
+  for (const v of appVectors.storedLengths) {
+    const entry = { cipher: v.cipher, size: v.size };
+    if (v.ok) checkStoredLength(entry, v.storedLength);
+    else assert.throws(() => checkStoredLength(entry, v.storedLength), invalid, v.name);
+  }
+  // A gzip entry's size is the decoded length: not comparable.
+  checkStoredLength({ cipher: 'AES256-GCM', size: 5000, encoding: 'gzip' }, 300);
+});
+
+test('reserved paths: sw.js, publication.json, sealed and _pa/ are the loader\'s, index.html is not', () => {
+  assert.ok(appVectors.reserved.length >= 12);
+  for (const v of appVectors.reserved) assert.equal(isReservedPath(v.path), v.reserved, v.path);
+  // Written by hand, too.
+  for (const path of ['sw.js', 'publication.json', 'sealed', '_pa/loader.js', '_pa/a/b']) assert.ok(isReservedPath(path), path);
+  for (const path of ['index.html', 'app/sw.js', 'sealed.json', 'sealed/x', '_pa', '_pax/y', 'Sw.js', 'publication.json/x', '_pa_/x']) assert.ok(!isReservedPath(path), path);
+});
+
+test('after unlock, / is the index entry and /index.html is the app\'s own entry or not found', () => {
+  const entry = {};
+  const both = { index: 'index.html', paths: { 'index.html': entry, 'home.html': entry } };
+  assert.deepEqual(resolveRequest(both, '/', { navigate: true }), { kind: 'file', key: 'index.html' });
+  assert.deepEqual(resolveRequest(both, '/index.html', { navigate: true }), { kind: 'file', key: 'index.html' });
+  const other = { index: 'home.html', paths: { 'home.html': entry } };
+  assert.deepEqual(resolveRequest(other, '/', { navigate: true }), { kind: 'file', key: 'home.html' });
+  assert.deepEqual(resolveRequest(other, '/index.html', { navigate: false }), { kind: 'notfound' });
+});
+
+test('request to key, as the browser delivers it: the URL is parsed first, and what survives is refused', () => {
+  const v = appVectors.requests;
+  assert.ok(v.browserCases.length >= 25);
+  const paths = Object.fromEntries(v.paths.map((k) => [k, {}]));
+  const text = (r) => (r.kind === 'notfound' ? 'notfound' : `${r.kind}:${r.key}`);
+  for (const c of v.browserCases) {
+    // What a service worker is given: the URL, parsed by the browser's own rules.
+    const u = new URL(c.url);
+    assert.equal(c.request, u.pathname + u.search + u.hash, c.name);
+    const withFallback = resolveRequest({ index: v.index, fallback: v.fallback, paths }, u.pathname + u.search + u.hash, { navigate: c.navigate });
+    assert.equal(text(withFallback), c.expect, c.name);
+    const without = resolveRequest({ index: v.index, paths }, u.pathname + u.search + u.hash, { navigate: c.navigate });
+    assert.equal(text(without), c.expectWithoutFallback, c.name);
+  }
+  // The parser collapses these before the loader sees them.
+  for (const url of ['https://a.example/x/../y', 'https://a.example/x/%2E%2E/y', 'https://a.example/x/.%2e/y', 'https://a.example/x\\y']) {
+    assert.ok(!/(^|\/)\.\.?(\/|$)|\\|%2e/i.test(new URL(url).pathname), url);
+  }
 });

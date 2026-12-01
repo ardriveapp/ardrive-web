@@ -156,9 +156,33 @@ jobs:
           (cd packages/ario_sdk && flutter pub get)
           bash tool/browser_tests.sh
 
+  # The JavaScript reference of the sealed publication format and the byte
+  # fixtures the Dart uploader wrote (tool/publication), and, once it exists,
+  # the private app loader's tests (tool/private_app). Plain `node --test`:
+  # no npm install, no Flutter, so it does not wait for `generate`. Node 24
+  # because the reference uses node:crypto's argon2Sync.
+  test-node:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v3
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Test tool/publication
+        run: node --test "tool/publication/*.test.mjs"
+      - name: Test tool/private_app
+        run: |
+          if [ -d tool/private_app/test ]; then
+            node --test "tool/private_app/test/*.test.mjs"
+          else
+            echo "tool/private_app/test does not exist yet; skipped"
+          fi
+
   test-and-lint:
     if: always()
-    needs: [generate, lint, test-app, test-packages, test-browser]
+    needs: [generate, lint, test-app, test-packages, test-browser, test-node]
     runs-on: ubuntu-22.04
     steps:
       - name: Every check passed
