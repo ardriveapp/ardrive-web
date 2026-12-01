@@ -18,6 +18,7 @@
 
 import fs from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
@@ -55,6 +56,10 @@ const sites = {
   pathform: { variant: 'basic', base: `/${TX}/`, extra: [{ variant: 'cra', base: `/${TX2}/` }] },
   keyshaped: { variant: 'keyshaped', base: '/' },
 };
+// Any other directory under <fixture>/sites is one more published app (real apps from build_real_apps.mjs).
+if (fs.existsSync(path.join(fixture, 'sites'))) {
+  for (const d of fs.readdirSync(path.join(fixture, 'sites'))) if (!sites[d]) sites[d] = { variant: d, base: '/' };
+}
 const flags = { noKdf: 0, noLoader: 0, configDown: 0, configDelay: 0, junk: 0, slow: 0, drop: 0, fail: 0, failStatus: 503, down: 0, gzip: 0, swSuffix: '', infoDown: 0 };
 let hits = [];
 
@@ -218,7 +223,9 @@ function site(req, res, label, url) {
   });
 }
 
-const server = http.createServer((req, res) => {
+// PA_TLS=<dir with key.pem and cert.pem>: serve https (a self-signed cert; the browser runs with certificate errors ignored).
+const make = (h) => (process.env.PA_TLS ? https.createServer({ key: fs.readFileSync(path.join(process.env.PA_TLS, 'key.pem')), cert: fs.readFileSync(path.join(process.env.PA_TLS, 'cert.pem')) }, h) : http.createServer(h));
+const server = make((req, res) => {
   const url = new URL(req.url, 'http://x');
   const host = (req.headers.host || '').split(':')[0];
   if (req.method === 'OPTIONS') {

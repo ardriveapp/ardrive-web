@@ -182,7 +182,8 @@ function selfCheck() {
 
 /** One sealed app. Returns what the harness needs; the files go into [out]. */
 const shared = new Map();
-function buildApp(out, name, { marker, config = {}, password, argon2 = FAST, clip, reuse, titleFor, extra }) {
+export const resetShared = () => shared.clear();
+export function buildApp(out, name, { marker, config = {}, password, argon2 = FAST, clip, reuse, titleFor, extra, files: given, fallback = 'index.html', index = 'index.html' }) {
   const publicationKey = reuse ? Buffer.from(reuse.publicationKey, 'base64url') : rand(32);
   const publicationId = reuse ? reuse.publicationId : uuid();
   const driveId = reuse ? reuse.driveId : uuid();
@@ -191,7 +192,8 @@ function buildApp(out, name, { marker, config = {}, password, argon2 = FAST, cli
   const title = titleFor || 'Secret app';
 
   const paths = {};
-  const files = [...appFiles({ marker, config, clip, extra }), ...uploaderFiles()];
+  // `files` (given): a real app's files, as [{ path, plain, type, cipher, encoding?, stored? }], used instead of the fixture app.
+  const files = given || [...appFiles({ marker, config, clip, extra }), ...uploaderFiles()];
   for (const f of files) {
     // One file is one transaction in every variant that has the same bytes.
     const sig = [f.path, f.cipher, f.encoding || '', f.tamper ? 't' : '', crypto.createHash('sha256').update(f.plain).digest('hex')].join('|');
@@ -219,7 +221,7 @@ function buildApp(out, name, { marker, config = {}, password, argon2 = FAST, cli
       ...(f.encoding ? { encoding: f.encoding } : {}),
     };
   }
-  const block = { v: 1, scope: { type: 'app', folderId: appFolderId }, index: 'index.html', fallback: 'index.html', paths };
+  const block = { v: 1, scope: { type: 'app', folderId: appFolderId }, index, ...(fallback ? { fallback } : {}), paths };
   const sealedIv = rand(12);
   const header = { publicationId, driveId, owner, scope: { type: 'app', folderId: appFolderId }, title };
   const sealedBytes = sealBlock(publicationKey, sealedIv, padSealedBlock(block), header);
