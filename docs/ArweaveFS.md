@@ -504,19 +504,21 @@ The block is bound to the page by the same associated data as any other, with `s
 **Which entries may be CTR.** `AES256-CTR` has no tag, so nothing checks that its bytes are the ones the owner uploaded: whoever serves them can change any bit. So CTR is an allowlist, not a list of what is forbidden. Compare the entry's type essence (the part before any `;`, trimmed and lowercased, which must be a strict `type/subtype` of two HTTP tokens), and allow a CTR entry only for:
 
 - `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif`, `image/bmp`;
-- `audio/*`, `video/*`, `font/*`;
+- `audio/*`, `video/*`, `font/*`, except any type whose subtype ends in `+xml` (`audio/x+xml` is XML a browser can render);
 - `application/pdf`, `application/octet-stream`, `application/zip`, `application/json`;
 - `text/plain`.
 
 Every other type, including every `+xml` type (SVG, XHTML, Atom...), HTML, XML, XSL, any spelling of JavaScript (`application/x-javascript`, `text/jscript`...), CSS, WebAssembly, `text/x-component`, and any type nobody listed, is treated as one a browser may run or render as a document, and must be an `AES256-GCM` entry, served only after the tag has been checked over the whole of it. A CTR entry with `encoding` `gzip` is refused.
 
-**These refusals apply when the block is read.** A block with a CTR entry of a type off the list, a CTR entry with `encoding` `gzip`, a gzip entry over 8 MiB, or a type that does not parse, is refused when it is opened, with the whole app, and not request by request. An `AES256-GCM` entry is streamed to the page before its tag is checked only when its type is `audio/*` or `video/*` **and it has no `encoding` field at all**; an entry with any `encoding`, including one the loader does not know, is served whole, after the tag, and every other GCM entry likewise.
+**These refusals apply when the block is read.** A block with a CTR entry of a type off the list, a CTR entry with `encoding` `gzip`, a gzip entry over 8 MiB, or a type that does not parse, is refused when it is opened, with the whole app, and not request by request. An `AES256-GCM` entry is streamed to the page before its tag is checked only when its type is `audio/*` or `video/*` **and it is not a `+xml` type and it has no `encoding` field at all**; an entry with any `encoding`, including one the loader does not know, is served whole, after the tag, and every other GCM entry likewise.
 
 **What a response carries.** A loader serves every response with `X-Content-Type-Options: nosniff` and `Content-Type` set to the entry's type essence, with `; charset=utf-8` added for `text/*`: never the type string as written, and never a type the loader did not validate. A type that does not parse is never served as anything but `application/octet-stream` with `Content-Disposition: attachment`; a block with such a type is refused at open, so this is a second wall.
 
 #### From a request to a `paths` key
 
 A loader finds an entry for a request by these steps, in this order. The input is the request URL's path with its query and fragment, as `new URL(request.url)` gives them (`pathname + search + hash`).
+
+The browser parses the URL before a service worker sees it, and that parsing is not the loader's to redo: it **collapses** dot segments, written or percent-encoded (`/assets/../app.js` and `/assets/%2E%2E/app.js` both arrive as `/app.js`), and turns a `\` into `/`. So steps 2 to 6 never see those; they refuse what survives the parser: encoded separators and dots that stay encoded (`/%2e%2e%2fsecret`, `/a%5Cb`), doubled slashes, encoded `?`, `#` and controls, and invalid UTF-8. A loader that is given a raw string some other way (a test, a message) runs the same steps on it.
 
 1. Cut at the first `#`, then at the first `?`. What was cut is not used.
 2. Percent-decode **once**, as UTF-8. A `%` that is not followed by two hexadecimal digits, or a result that is not valid UTF-8, is refused. A `%` produced by the decoding is a character of the name and is not decoded again (`/a%2520b` is the name `a%20b`).
@@ -526,7 +528,7 @@ A loader finds an entry for a request by these steps, in this order. The input i
 6. Refuse the key unless it is a valid `paths` key (the rules for a `paths` key above). So `..`, `.` and empty segments, `\`, `?`, `#` and control characters, written raw or percent-encoded, are refused (`/%2e%2e/x`, `/a%5Cb`, `//a`, `/a%3Fb`, `/a%00`).
 7. Look the key up as an **own property** of `paths` (a `Map`, or `Object.hasOwn`), never through the prototype: `/constructor`, `/__proto__` and `/toString` are not found unless the block lists them.
 
-A key found is served. A path that is refused, or whose key is not found, is a 404, except that a **navigation** (a request whose `Request.mode` is `navigate`) to a key that was *not found* gets the `fallback` entry if the block has one. A refused path never gets the fallback. The request vectors (`requests` in `vectors-app.json`) hold these steps, including double-encoded, encoded-dot, encoded-backslash, doubled-slash, query, fragment, prototype-name and trailing-slash requests, for a block with and without a `fallback`. Hold the loader to them.
+A key found is served. A path that is refused, or whose key is not found, is a 404, except that a **navigation** (a request whose `Request.mode` is `navigate`) to a key that was *not found* gets the `fallback` entry if the block has one. A refused path never gets the fallback. The request vectors (`requests` in `vectors-app.json`) hold these steps for a block with and without a `fallback`, in two lists. `cases` are raw strings, for the function that implements the steps (double-encoded, dots, backslash, doubled slash, query, fragment, prototype names, trailing slash). `browserCases` are URLs, as `request.url` holds them: the loader runs the steps on `new URL(url).pathname + search + hash`, so the expected results are what a service worker really receives. Hold the loader to both.
 
 **What the loader needs from the owner's client**, because it looks nothing up: the `cipher` and `iv` of every entry, which the drive does not store, so the writer reads each data transaction's `Cipher` and `Cipher-IV` tags. A transaction the gateway has not indexed yet (a Turbo upload in the last hour can be one) has no tags to read; the writer waits and does not write an entry the loader cannot open.
 
