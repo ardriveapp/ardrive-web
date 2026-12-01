@@ -532,6 +532,9 @@ function appRefusals(good) {
     refuse('a CTR xml-dtd entry', (b) => { b.paths['media/intro.mp4'].type = 'application/xml-dtd'; }),
     refuse('a CTR type nobody listed', (b) => { b.paths['media/intro.mp4'].type = 'text/htmlx'; }),
     refuse('a CTR atom+xml entry', (b) => { b.paths['media/intro.mp4'].type = 'application/atom+xml'; }),
+    refuse('a CTR audio +xml entry', (b) => { b.paths['media/intro.mp4'].type = 'audio/x+xml'; }),
+    refuse('a CTR video +xml entry', (b) => { b.paths['media/intro.mp4'].type = 'video/x+xml'; }),
+    refuse('a CTR font +xml entry', (b) => { b.paths['media/intro.mp4'].type = 'font/x+xml; charset=utf-8'; }),
     refuse('a CTR type that is only a +xml suffix', (b) => { b.paths['media/intro.mp4'].type = 'image/foo+xml'; }),
     refuse('a CTR entry with an unparseable type', (b) => { b.paths['media/intro.mp4'].type = 'x'; }),
     refuse('a CTR entry with a comma in its type', (b) => { b.paths['media/intro.mp4'].type = 'text/html,foo'; }),
@@ -555,7 +558,7 @@ function appRefusals(good) {
     refuse('an entry with no type', (b) => { delete entry(b).type; }),
     refuse('an entry with a control character in its type', (b) => { entry(b).type = 'text/html\r\nSet-Cookie: x=1'; }),
     refuse('an entry whose encoding is not a string', (b) => { entry(b).encoding = true; }),
-    refuse('an entry with an uppercase fileId', (b) => { entry(b).fileId = FILE_A.toUpperCase(); }),
+    refuse('an entry whose fileId is not a string', (b) => { entry(b).fileId = 7; }),
     refuse('a path with a .. segment', (b) => setPath(b, 'assets/../secret.txt')),
     refuse('a path with a . segment', (b) => setPath(b, './index.js')),
     refuse('a path with an empty segment', (b) => setPath(b, 'assets//x.js')),
@@ -629,10 +632,12 @@ function appEdgePages(good) {
         b.paths[`ctr/${i}.bin`] = ctr(type);
       });
     }),
+    variant('GCM audio +xml, served whole after the tag', (b) => { b.paths['media/x.xml'] = { ...logo(b), type: 'audio/x+xml' }; }),
     variant('GCM video with an unknown encoding', (b) => { b.paths['media/odd.mp4'] = { ...logo(b), type: 'video/mp4', encoding: 'br' }; }),
     variant('GCM entries of types that need the tag first', (b) => {
       ['text/html', 'application/x-javascript', 'application/atom+xml', 'text/htmlx', 'image/svg+xml'].forEach((type, i) => { b.paths[`gcm/${i}.bin`] = { ...logo(b), type }; });
     }),
+    variant('any string is a fileId: the loader ignores it', (b) => { logo(b).fileId = FILE_A.toUpperCase(); b.paths['media/intro.mp4'].fileId = 'not a uuid'; b.paths['assets/app.js'].fileId = ''; }),
     variant('a size of zero', (b) => { logo(b).size = 0; }),
     variant('index in a folder, a path that looks like a dot file', (b) => { b.paths['docs/.well-known/index.html'] = logo(b); b.index = 'docs/.well-known/index.html'; }),
     variant('unknown keys are ignored', (b) => { b.extra = { anything: 1 }; logo(b).extra = true; }),
@@ -661,6 +666,10 @@ function gzipVectors() {
   const cases = [
     ['one member', good, text.length, null],
     ['one member with a file name', named, text.length, null],
+    // FNAME and FCOMMENT are Latin-1 (RFC 1952): 0xe9 is not valid UTF-8 on its own.
+    ['a Latin-1 file name', gzipStored(text, { flags: 0x08, header: Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x2e, 0x74, 0x78, 0x74, 0]) }), text.length, null],
+    ['a Latin-1 comment', gzipStored(text, { flags: 0x10, header: Buffer.from([0x63, 0x61, 0x66, 0xe9, 0]) }), text.length, null],
+    ['a Latin-1 file name and comment', gzipStored(text, { flags: 0x18, header: Buffer.from([0xe9, 0xff, 0, 0xe8, 0xfe, 0]) }), text.length, null],
     ['empty file', gzipStored(Buffer.alloc(0)), 0, null],
     ['wrong CRC32', gzipStored(text, { crc: zlib.crc32(text) ^ 1 }), text.length, 'invalid'],
     ['wrong ISIZE', gzipStored(text, { isize: text.length + 1 }), text.length, 'invalid'],
@@ -735,26 +744,67 @@ function requestVectors() {
     ['a file called constructor.js', '/constructor.js', false, 'file:constructor.js'],
   ];
   const run = (b, raw, navigate) => resolveRequest(b, raw, { navigate });
+  const outcome = (r) => (r.kind === 'notfound' ? 'notfound' : `${r.kind}:${r.key}`);
+  const withoutFallback = (expected) => (expected.startsWith('fallback:') ? 'notfound' : expected);
+
+  // Browser requests: what a service worker receives is a URL the browser
+  // has already parsed, which collapses dot segments (written or %2e) and
+  // turns a backslash into a slash. The loader reads
+  // `pathname + search + hash` of `new URL(request.url)`.
+  const browser = [
+    ['the origin alone', 'https://app.example', true, 'file:index.html'],
+    ['the root', 'https://app.example/', true, 'file:index.html'],
+    ['a file', 'https://app.example/app.js?v=3#x', false, 'file:app.js'],
+    ['a space, written raw', 'https://app.example/docs/a b.html', false, 'file:docs/a b.html'],
+    ['non-ASCII, written raw', 'https://app.example/caf\u00e9/menu.html', false, 'file:caf\u00e9/menu.html'],
+    ['non-ASCII, decomposed', 'https://app.example/cafe\u0301/menu.html', false, 'file:caf\u00e9/menu.html'],
+    // The browser collapses these: the loader never sees a dot segment.
+    ['dots: collapsed to /app.js', 'https://app.example/assets/../app.js', false, 'file:app.js'],
+    ['encoded dots: collapsed to /app.js', 'https://app.example/assets/%2E%2E/app.js', false, 'file:app.js'],
+    ['encoded dots, lower case: collapsed', 'https://app.example/assets/%2e%2e/app.js', false, 'file:app.js'],
+    ['one encoded dot: collapsed', 'https://app.example/assets/.%2e/app.js', false, 'file:app.js'],
+    ['a dot segment: collapsed', 'https://app.example/./app.js', false, 'file:app.js'],
+    ['dots above the root: collapsed to the root', 'https://app.example/%2e%2e/secret', true, 'fallback:index.html'],
+    ['a backslash becomes a slash', 'https://app.example/assets\\logo.png', false, 'file:assets/logo.png'],
+    // What survives the browser, and the loader refuses.
+    ['an encoded slash survives and is decoded: a slash', 'https://app.example/assets%2Flogo.png', false, 'file:assets/logo.png'],
+    ['encoded dots with an encoded slash stay encoded: refused', 'https://app.example/%2e%2e%2fsecret', true, 'notfound'],
+    ['encoded dots and an encoded backslash: refused', 'https://app.example/%2e%2e%5csecret', true, 'notfound'],
+    ['an encoded backslash survives: refused', 'https://app.example/assets%5Clogo.png', true, 'notfound'],
+    ['an encoded question mark: refused', 'https://app.example/app.js%3Fv=1', true, 'notfound'],
+    ['an encoded hash: refused', 'https://app.example/app.js%23x', true, 'notfound'],
+    ['an encoded NUL: refused', 'https://app.example/app.js%00', true, 'notfound'],
+    ['invalid UTF-8: refused', 'https://app.example/%FF', true, 'notfound'],
+    ['two slashes survive: refused', 'https://app.example//app.js', true, 'notfound'],
+    ['a doubled slash inside: refused', 'https://app.example/assets//logo.png', true, 'notfound'],
+    ['double-encoded dots are a name', 'https://app.example/%252e%252e', false, 'file:%2e%2e'],
+    ['double-encoded is decoded once', 'https://app.example/a%2520b.txt', false, 'file:a%20b.txt'],
+    ['the constructor', 'https://app.example/constructor', true, 'fallback:index.html'],
+    ['__proto__', 'https://app.example/__proto__', true, 'fallback:index.html'],
+    ['a directory with its own index.html', 'https://app.example/docs/', false, 'file:docs/index.html'],
+    ['a directory without one', 'https://app.example/sub/', true, 'fallback:index.html'],
+  ];
+
   return {
     index,
     fallback,
     paths,
+    // The helper's cases: `requestKey` and `resolveRequest` on the string as written.
     cases: cases.map(([name, request, navigate, expected]) => {
       const result = run(block, request, navigate);
-      const text = result.kind === 'notfound' ? 'notfound' : `${result.kind}:${result.key}`;
       // Written by hand above; the reference must agree.
-      if (text !== expected) throw new Error(`request vector "${name}": expected ${expected}, the reference says ${text}`);
-      return {
-        name,
-        request,
-        navigate,
-        expect: expected,
-        // The same request when the block has no fallback.
-        expectWithoutFallback: expected.startsWith('fallback:') ? 'notfound' : expected,
-      };
+      if (outcome(result) !== expected) throw new Error(`request vector "${name}": expected ${expected}, the reference says ${outcome(result)}`);
+      return { name, request, navigate, expect: expected, expectWithoutFallback: withoutFallback(expected) };
     }),
-  };
-}
+    // The browser's cases: `url` is what `request.url` holds.
+    browserCases: browser.map(([name, url, navigate, expected]) => {
+      const u = new URL(url);
+      const request = u.pathname + u.search + u.hash;
+      const result = run(block, request, navigate);
+      if (outcome(result) !== expected) throw new Error(`browser vector "${name}": expected ${expected}, got ${outcome(result)} for ${request}`);
+      return { name, url, request, navigate, expect: expected, expectWithoutFallback: withoutFallback(expected) };
+    }),
+  };}
 
 /** What a loader may do with an entry, by type and cipher. */
 function servingVectors() {
@@ -763,7 +813,7 @@ function servingVectors() {
     'text/css', 'application/wasm', 'image/svg+xml', 'application/xml', 'text/xml', 'application/rss+xml', 'image/foo+xml', 'text/htmlx',
     'image/png', 'IMAGE/PNG', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp', 'application/json', 'application/zip',
     'application/octet-stream', 'application/pdf', 'text/plain', 'text/plain; charset=iso-8859-1', 'font/woff2',
-    'audio/mpeg', 'video/mp4', 'Video/WebM; codecs=vp9',
+    'audio/mpeg', 'video/mp4', 'Video/WebM; codecs=vp9', 'audio/x+xml', 'video/x+xml', 'font/x+xml', 'AUDIO/X+XML; charset=utf-8',
     'x', 'text/html,foo', 'text/ html', 'text/', '/plain', 'text/html/x'];
   return types.map((type) => {
     const headers = responseHeaders(type);
