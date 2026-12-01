@@ -430,7 +430,8 @@ const CTR_TYPES = new Set([
 export function isCtrType(type) {
   const essence = typeEssence(type);
   if (essence === null) return false;
-  if (essence.endsWith('+xml')) return false; // any +xml first: it can carry script
+  // `audio/x+xml` is XML a browser can render, whatever its prefix says.
+  if (essence.endsWith('+xml')) return false;
   return CTR_TYPES.has(essence) || /^(audio|video|font)\/[^/]+$/.test(essence);
 }
 
@@ -444,8 +445,8 @@ export const isExecutableType = (type) => typeEssence(type) !== null && !isCtrTy
 
 /** Audio and video: the only entries a loader may stream before the tag can be checked. */
 export const isMediaStreamType = (type) => {
-  const t = typeEssence(type);
-  return t !== null && !t.endsWith('+xml') && /^(audio|video)\//.test(t); // `audio/x+xml` is markup, not a stream
+  const essence = typeEssence(type) ?? '';
+  return /^(audio|video)\//.test(essence) && !essence.endsWith('+xml');
 };
 
 /**
@@ -518,7 +519,8 @@ function readAppEntry(path, entry) {
   }
   // CTR data is not authenticated: only the allowlisted data types come from it.
   need(entry.cipher === 'AES256-GCM' || isCtrType(entry.type), `${what}: a ${typeEssence(entry.type)} entry must be AES256-GCM`);
-  need(entry.fileId === undefined || isUuid(entry.fileId), `${what}.fileId must be a lowercase UUID`);
+  // The loader never reads fileId (it is for the owner's client): any string.
+  need(entry.fileId === undefined || typeof entry.fileId === 'string', `${what}.fileId must be a string`);
 }
 
 /** The checks on the sealed block of an app page. It has `paths`, not a catalog. */

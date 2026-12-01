@@ -578,7 +578,7 @@ test('CTR is unauthenticated: an allowlist of data types may be CTR, everything 
   const gcmOnly = ['text/html', 'TEXT/HTML; charset=utf-8', 'application/xhtml+xml', 'text/javascript', 'Application/JavaScript',
     'application/x-javascript', 'application/x-ecmascript', 'text/jscript', 'text/livescript', 'text/xsl', 'text/x-component',
     'application/xml-dtd', 'text/css', 'application/wasm', 'image/svg+xml', 'application/xml', 'text/xml', 'application/rss+xml',
-    'application/atom+xml', 'image/foo+xml', 'text/htmlx', 'image/tiff', 'image/x-icon', 'application/x-shockwave-flash', 'audio', 'font', 'audiobook/x', 'fonts/x', 'videos/x', 'application/audio'];
+    'application/atom+xml', 'image/foo+xml', 'text/htmlx', 'image/tiff', 'image/x-icon', 'application/x-shockwave-flash', 'audio', 'font', 'audiobook/x', 'fonts/x', 'videos/x', 'application/audio', 'audio/x+xml', 'video/x+xml', 'font/x+xml', 'AUDIO/X+XML; charset=utf-8'];
   const unparseable = ['x', 'text/html,foo', 'text/ html', 'text/', '/plain', 'text/html/x', '', 'text//plain', 'a b/c', 7, null];
   for (const t of ctr) assert.ok(isCtrType(t) && !isExecutableType(t), t);
   for (const t of ['audio', 'font']) assert.ok(!isCtrType(t), t);
@@ -597,6 +597,11 @@ test('CTR is unauthenticated: an allowlist of data types may be CTR, everything 
   assert.equal(row('audio/mpeg').streamUnauthenticatedGcm, true);
   assert.equal(row('Video/WebM; codecs=vp9').streamUnauthenticatedGcm, true);
   for (const t of ['image/png', 'application/zip', 'text/html', 'application/octet-stream', 'x', 'font/woff2']) assert.equal(row(t).streamUnauthenticatedGcm, false, t);
+  for (const t of ['audio/x+xml', 'video/x+xml', 'AUDIO/X+XML; charset=utf-8']) {
+    assert.equal(mayStreamUnauthenticated({ cipher: 'AES256-GCM', type: t }), false, t);
+    assert.equal(row(t).streamUnauthenticatedGcm, false, t);
+  }
+  for (const t of ['audio/mpeg', 'audio/x-wav', 'font/woff2', 'video/mp4']) assert.ok(typeEssence(t) && (t.startsWith('font') ? isCtrType(t) : true), t);
   assert.equal(mayStreamUnauthenticated({ cipher: 'AES256-CTR', type: 'video/mp4' }), false);
   assert.equal(mayStreamUnauthenticated({ cipher: 'AES256-GCM', type: 'video/mp4' }), true);
   assert.equal(mayStreamUnauthenticated({ cipher: 'AES256-GCM', type: 'video/mp4', encoding: 'br' }), false);
@@ -645,4 +650,24 @@ test('after unlock, / is the index entry and /index.html is the app\'s own entry
   const other = { index: 'home.html', paths: { 'home.html': entry } };
   assert.deepEqual(resolveRequest(other, '/', { navigate: true }), { kind: 'file', key: 'home.html' });
   assert.deepEqual(resolveRequest(other, '/index.html', { navigate: false }), { kind: 'notfound' });
+});
+
+test('request to key, as the browser delivers it: the URL is parsed first, and what survives is refused', () => {
+  const v = appVectors.requests;
+  assert.ok(v.browserCases.length >= 25);
+  const paths = Object.fromEntries(v.paths.map((k) => [k, {}]));
+  const text = (r) => (r.kind === 'notfound' ? 'notfound' : `${r.kind}:${r.key}`);
+  for (const c of v.browserCases) {
+    // What a service worker is given: the URL, parsed by the browser's own rules.
+    const u = new URL(c.url);
+    assert.equal(c.request, u.pathname + u.search + u.hash, c.name);
+    const withFallback = resolveRequest({ index: v.index, fallback: v.fallback, paths }, u.pathname + u.search + u.hash, { navigate: c.navigate });
+    assert.equal(text(withFallback), c.expect, c.name);
+    const without = resolveRequest({ index: v.index, paths }, u.pathname + u.search + u.hash, { navigate: c.navigate });
+    assert.equal(text(without), c.expectWithoutFallback, c.name);
+  }
+  // The parser collapses these before the loader sees them.
+  for (const url of ['https://a.example/x/../y', 'https://a.example/x/%2E%2E/y', 'https://a.example/x/.%2e/y', 'https://a.example/x\\y']) {
+    assert.ok(!/(^|\/)\.\.?(\/|$)|\\|%2e/i.test(new URL(url).pathname), url);
+  }
 });

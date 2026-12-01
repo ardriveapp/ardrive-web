@@ -280,6 +280,46 @@ void main() {
       );
     });
 
+    test('Latin-1 in the file name and the comment is skipped, not decoded',
+        () {
+      // 0xe9 and 0xff alone are not valid UTF-8; RFC 1952 says Latin-1.
+      for (final (flag, field) in [
+        (0x08, [0x63, 0x61, 0x66, 0xe9, 0x2e, 0x74, 0x78, 0x74, 0]),
+        (0x10, [0x63, 0x61, 0x66, 0xe9, 0]),
+        (0x18, [0xe9, 0xff, 0, 0xe8, 0xfe, 0]),
+      ]) {
+        final gz = fresh();
+        final withFields = Uint8List.fromList([
+          ...gz.sublist(0, 3),
+          gz[3] | flag,
+          ...gz.sublist(4, 10),
+          ...field,
+          ...gz.sublist(10),
+        ]);
+
+        expect(
+          decodeStoredData(withFields, declared: 'gzip', size: data.length),
+          data,
+          reason: 'flags $flag',
+        );
+      }
+    });
+
+    test('an unterminated file name is refused', () {
+      final gz = fresh();
+      final broken = Uint8List.fromList([
+        ...gz.sublist(0, 3),
+        gz[3] | 0x08,
+        ...gz.sublist(4, 10),
+        ...List.filled(gz.length, 0x41),
+      ]);
+
+      expect(
+        () => decodeStoredData(broken, declared: 'gzip', size: data.length),
+        _throwsStoredEncoding,
+      );
+    });
+
     test('a size over the 8 MiB cap is refused before anything is inflated',
         () {
       final gz = fresh();
