@@ -493,7 +493,7 @@ An entry:
 | `iv` | string | yes | The data transaction's `Cipher-IV` tag: 12 bytes, for both ciphers, in **canonical base64url** (no padding, URL alphabet). The tag itself may be written as standard Base64 (ardrive-core-js does): a writer converts it, and a loader refuses an `iv` that is not canonical |
 | `key` | string | yes | The file's ArFS key: 32 bytes |
 | `encoding` | string | no | `gzip`: the stored data is gzip, encrypted after compression (File, above). It requires `AES256-GCM` and a `size` of at most 8 MiB; an entry that breaks either is refused. No other value is defined: a reader ignores one it does not know and serves the bytes as they are. A value that is not a string is refused |
-| `fileId` | string | no | The ArFS file ID, lowercase. For the owner's client; the loader ignores it |
+| `fileId` | string | no | The ArFS file ID, for the owner's client. The loader never reads it, so a reader checks only that it is a string, and does not check its form |
 
 The block is bound to the page by the same associated data as any other, with `scope` `{"folderId":"…","type":"app"}`.
 

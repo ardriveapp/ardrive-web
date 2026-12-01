@@ -558,7 +558,7 @@ function appRefusals(good) {
     refuse('an entry with no type', (b) => { delete entry(b).type; }),
     refuse('an entry with a control character in its type', (b) => { entry(b).type = 'text/html\r\nSet-Cookie: x=1'; }),
     refuse('an entry whose encoding is not a string', (b) => { entry(b).encoding = true; }),
-    refuse('an entry with an uppercase fileId', (b) => { entry(b).fileId = FILE_A.toUpperCase(); }),
+    refuse('an entry whose fileId is not a string', (b) => { entry(b).fileId = 7; }),
     refuse('a path with a .. segment', (b) => setPath(b, 'assets/../secret.txt')),
     refuse('a path with a . segment', (b) => setPath(b, './index.js')),
     refuse('a path with an empty segment', (b) => setPath(b, 'assets//x.js')),
@@ -637,6 +637,7 @@ function appEdgePages(good) {
     variant('GCM entries of types that need the tag first', (b) => {
       ['text/html', 'application/x-javascript', 'application/atom+xml', 'text/htmlx', 'image/svg+xml'].forEach((type, i) => { b.paths[`gcm/${i}.bin`] = { ...logo(b), type }; });
     }),
+    variant('any string is a fileId: the loader ignores it', (b) => { logo(b).fileId = FILE_A.toUpperCase(); b.paths['media/intro.mp4'].fileId = 'not a uuid'; b.paths['assets/app.js'].fileId = ''; }),
     variant('a size of zero', (b) => { logo(b).size = 0; }),
     variant('index in a folder, a path that looks like a dot file', (b) => { b.paths['docs/.well-known/index.html'] = logo(b); b.index = 'docs/.well-known/index.html'; }),
     variant('unknown keys are ignored', (b) => { b.extra = { anything: 1 }; logo(b).extra = true; }),
