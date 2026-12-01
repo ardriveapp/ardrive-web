@@ -49,6 +49,9 @@ importScripts('_pa/core.js');
   const RETRY_AFTER_MAX_MS = 10000;
   const BACKOFF_BASE_MS = 250;
   const TRIAL_MAX_MS = 20000;
+  const HEADERS_MS = 30000; // a gateway read with no answer after this is given up
+  const STALL_MS = 20000; // a body that sends nothing for this long is given up
+  const GONE_TWICE_MS = 10000; // a 404 or 410 for publication.json must be seen twice, this far apart, before the worker steps aside
   const CHUNK_BYTES = 2 << 20; // a streamed file is read from the gateway in pieces of this size, aligned to it (a multiple of 16)
   const BIG_MAX = 100 << 20; // the one large file kept whole in memory, so ranges of it do not fetch it again
   const BIG_IDLE_MS = 30000; // ...and let go this long after it was last used
@@ -82,6 +85,8 @@ importScripts('_pa/core.js');
   let inFlight = 0;
   const waiters = [];
   let revalidating = false;
+  let goneFirst = 0; // when publication.json was first a 404 or 410 (0: it is not)
+  let generation = 0; // counts the changes of the key's state: work that began before one is not kept after it
   let lockedCfg = null; // { at, pid }: publication.json as last asked for while locked
   class Gone extends Error {} // the address says there is no publication (404, 410)
   class Different extends Error {} // a well-formed publication that is not an app: the name moved to another kind of site
@@ -104,6 +109,18 @@ importScripts('_pa/core.js');
     return run;
   };
 
+  const aborts = new WeakMap(); // response -> the controller that can end its read
+  /** One read of a body, ended (an abort, so a failed read) if nothing comes for STALL_MS. */
+  async function readStall(reader, r) {
+    const ac = aborts.get(r);
+    const t = ac ? setTimeout(() => ac.abort(), STALL_MS) : null;
+    try {
+      return await reader.read();
+    } finally {
+      clearTimeout(t);
+    }
+  }
+
   /** The body of [r] as bytes, refused as soon as it passes [max] bytes (read as a stream, so a hostile length cannot fill memory). */
   async function readLimited(r, max) {
     const len = Number(r.headers.get('content-length'));
@@ -115,7 +132,7 @@ importScripts('_pa/core.js');
     const chunks = [];
     let total = 0;
     for (;;) {
-      const { done, value } = await reader.read();
+      const { done, value } = await readStall(reader, r);
       if (done) break;
       if (max != null && total + value.length > max) {
         reader.cancel().catch(() => {});
@@ -292,15 +309,17 @@ importScripts('_pa/core.js');
     }
     const order = gatewayOrder(saved && saved.url);
     const failedAt = probeFailedUntil || (await kvGetSafe('probefail')) || 0;
-    if (failedAt > now) return order.find((g) => !(failedGateways.get(g) > now)) || FALLBACK_GATEWAY;
-    const found = await probeGateway(order.filter((g) => g !== FALLBACK_GATEWAY));
+    // Nothing better confirmed: the saved one is tried again before a host that was never confirmed as a gateway.
+    if (failedAt > now) return (saved && saved.url) || order.find((g) => !(failedGateways.get(g) > now)) || FALLBACK_GATEWAY;
+    // One that failed lately (it may answer /ar-io/info and still fail /raw) is not asked about again until its deadline has passed.
+    const found = await probeGateway(order.filter((g) => g !== FALLBACK_GATEWAY && !(failedGateways.get(g) > now)));
     if (found) {
       remember(found);
       return found;
     }
     probeFailedUntil = now + PROBE_FAIL_TTL_MS;
     kvSetSafe('probefail', probeFailedUntil);
-    return order.find((g) => !(failedGateways.get(g) > now)) || FALLBACK_GATEWAY; // not remembered
+    return (saved && saved.url) || order.find((g) => !(failedGateways.get(g) > now)) || FALLBACK_GATEWAY; // not remembered
   }
   /** Asks the saved gateway only, once, in the background. */
   function revalidateLater(url) {
@@ -349,7 +368,11 @@ importScripts('_pa/core.js');
       if (penalty === 0) return 'go';
       if (!trial || Date.now() - trialAt > TRIAL_MAX_MS) {
         trial = true; // (a trial that never answered does not hold the others for ever)
-        trialAt = Date.now();
+        const at = (trialAt = Date.now());
+        // When its time is up the waiters are woken, so one of them can take its place even if its fetch has not settled.
+        setTimeout(() => {
+          if (trial && trialAt === at) for (const w of trialWaiters.splice(0)) w();
+        }, TRIAL_MAX_MS + 1);
         return 'trial';
       }
       const gen = trialGen;
@@ -359,11 +382,12 @@ importScripts('_pa/core.js');
   }
   /** What the gateway answered: [r] a response, or null for a read that did not get one. */
   function afterRead(r, mode) {
-    const pause = r && (r.status === 429 || r.status === 503);
+    // A 429, any 5xx and a read that got no answer (or was given up) are one gateway in trouble: all of them pause every read.
+    const pause = !r || r.status === 429 || r.status >= 500;
     if (r && r.ok) penalty = 0;
-    else if (r && !pause && r.status < 500) penalty = 0; // it answered, and the answer is a plain no
+    else if (r && !pause) penalty = 0; // it answered, and the answer is a plain no
     else if (pause) {
-      const ra = retryAfterMs(r);
+      const ra = r ? retryAfterMs(r) : null;
       let ms = jitter(BACKOFF_BASE_MS * 2 ** Math.min(penalty, 6));
       if (ra !== null) ms = Math.max(ms, ra);
       penalty++;
@@ -420,11 +444,16 @@ importScripts('_pa/core.js');
         if (mode === 'skip') return { mode, err: new Error('gateway paused') };
         let res = null;
         let error = null;
+        const ac = new AbortController();
+        const timer = setTimeout(() => ac.abort(), HEADERS_MS);
         try {
-          res = await fetch(gw + '/raw/' + id, { headers });
+          res = await fetch(gw + '/raw/' + id, { headers, signal: ac.signal });
+          aborts.set(res, ac);
         } catch (e) {
           error = e;
           gatewayFailed(gw); // a gateway that does not answer is looked for again, not trusted for ever
+        } finally {
+          clearTimeout(timer);
         }
         afterRead(res, mode);
         return { mode, r: res, err: error };
@@ -437,8 +466,7 @@ importScripts('_pa/core.js');
       if (mode !== 'skip') noteFailure(statusClass(r ? r.status : null), 'gateway');
       if ((r && !retryable(r.status)) || left.left <= 0) throw err || new Error('gateway ' + r.status);
       left.left--;
-      // A 429 or 503 paused everyone (beforeRead waits for it); the rest wait their own turn.
-      if (mode !== 'skip' && (!r || (r.status !== 429 && r.status !== 503))) await sleep(jitter(BACKOFF_BASE_MS * 2 ** i));
+      // The failure paused everyone (beforeRead waits for it), so there is nothing more to wait for here.
     }
   }
   /** The stored bytes of a data transaction, whole, from the gateway. [max]: refuse a body longer than this. Not cached: the caller verifies first. */
@@ -545,6 +573,7 @@ importScripts('_pa/core.js');
   }
   function setState(key, session, config, block, fresh) {
     state = { key, session, config, block, fresh: !!fresh };
+    generation++;
     clearPlain();
   }
   function clearPlain() {
@@ -566,6 +595,7 @@ importScripts('_pa/core.js');
   }
   async function forgetNow(changed) {
     state = null;
+    generation++;
     clearPlain();
     await kvDelSafe('key');
     if (changed) await setChanged(true);
@@ -775,13 +805,18 @@ importScripts('_pa/core.js');
       } catch (e) {
         // Only a definite answer moves anything: no publication at all, or one that is not an app's. A damaged answer, a timeout or a 5xx says nothing about the site, and the key stays.
         noteFailure(e instanceof Gone || e instanceof Different ? '4xx' : 'net', e instanceof Gone || e instanceof Different ? 'moved' : 'config');
-        if (e instanceof Gone || e instanceof Different) {
+        if (e instanceof Gone && !(goneFirst && Date.now() - goneFirst >= GONE_TWICE_MS)) {
+          // One 404 is not a moved name (a gateway has bad moments): serve what is held, and ask again after a while.
+          if (!goneFirst) goneFirst = Date.now();
+          navCheck = { at: Date.now(), ttl: GONE_TWICE_MS + 2000, slow: false, running: null };
+        } else if (e instanceof Gone || e instanceof Different) {
           navCheck = { at: Date.now(), ttl: 0, slow: false, running: null };
           await siteGone();
         } else navCheck = { at: Date.now(), ttl: 30000, slow: true, running: null }; // offline, slow or unreadable: keep serving what we have
         return;
       }
       const { config, configText } = got;
+      goneFirst = 0;
       navCheck = { at: Date.now(), ttl: got.ttl, slow: Date.now() - t0 > NAV_CHECK_SLOW_MS, running: null };
       if (!state || (config.sealed.txId === state.config.sealed.txId && config.publicationId === state.config.publicationId)) return;
       await serial(async () => {
@@ -902,7 +937,12 @@ importScripts('_pa/core.js');
 
   /** What is not the app's goes to the gateway only if it is a gateway route and a read; the rest is a 404 and never leaves the browser. */
   function passThrough(req, url, raw) {
-    if ((req.method === 'GET' || req.method === 'HEAD') && (GATEWAY_ROUTE.test(url.pathname) || GATEWAY_ROUTE.test(raw))) return fetch(req);
+    if ((req.method === 'GET' || req.method === 'HEAD') && (GATEWAY_ROUTE.test(url.pathname) || GATEWAY_ROUTE.test(raw))) {
+      // The gateway's routes are at the root of the origin, also from a path-form scope (/<txid>/raw/x asks for /raw/x).
+      const target = new URL(GATEWAY_ROUTE.test(raw) ? raw : url.pathname + url.search, location.origin);
+      target.hash = '';
+      return fetch(new Request(target, req));
+    }
     return text('Not found', 404);
   }
 
@@ -962,6 +1002,7 @@ importScripts('_pa/core.js');
     if (signal) signal.addEventListener('abort', () => { stopped = true; if (reader) reader.cancel().catch(() => {}); });
     let left = end - start + 1; // bytes still owed to the page
     let to = -1; // the last byte of the piece being read
+    let cur = null; // its response
     return new ReadableStream({
       async pull(ctrl) {
         for (;;) {
@@ -975,8 +1016,9 @@ importScripts('_pa/core.js');
               const cr = /^bytes (\d+)-/.exec(r.headers.get('content-range') || '');
               if (cr && Number(cr[1]) !== from) throw new Error('the gateway answered another range');
               reader = r.body.getReader();
+              cur = r;
             }
-            const { done, value } = await reader.read();
+            const { done, value } = await readStall(reader, cur);
             let buf = carry;
             if (value) {
               buf = new Uint8Array(carry.length + value.length);
@@ -1037,7 +1079,8 @@ importScripts('_pa/core.js');
   /** The file whole and verified: its tag (GCM) checked, then unpacked if gzip, and checked against its size. */
   function getPlain(ent) {
     // Keyed by everything that decides what the bytes are, so the same transaction under another entry is not the same file.
-    const memo = ent.dataTxId + '|' + (ent.encoding || '') + '|' + ent.size + '|' + ent.cipher;
+    const memo = ent.dataTxId + '|' + (ent.encoding || '') + '|' + ent.size + '|' + ent.cipher + '|' + ent.key + '|' + ent.iv;
+    const gen = generation;
     if (plain.has(memo)) return Promise.resolve(plain.get(memo));
     if (big && big.memo === memo) {
       touchBig();
@@ -1072,6 +1115,7 @@ importScripts('_pa/core.js');
             out = await open(stored); // a failure is thrown here, before anything is kept
             if (gcm) await cachePut(ent.dataTxId, stored); // only GCM has a tag to have passed
           }
+          if (gen !== generation) return out; // locked or moved while this ran: served to the request that asked, kept for no other
           if (out.length <= CACHE_MAX) {
             if (plainTotal + out.length > PLAIN_TOTAL_MAX) clearPlain();
             plain.set(memo, out);

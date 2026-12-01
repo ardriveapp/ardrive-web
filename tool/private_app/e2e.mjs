@@ -693,7 +693,7 @@ const unregisterFresh = (page) =>
     f.remove();
     return ok;
   });
-const RESET = 'failFor=0&pubScope=&slow=0&drop=0&fail=0&down=0&junk=0&noKdf=0&noLoader=0&configDown=0&configDelay=0&gzip=0&swSuffix=&pubMaxAge=0&retryAfter=0&failStatus=503';
+const RESET = 'infoDown=0&failFor=0&stall=0&pubScope=&slow=0&drop=0&fail=0&down=0&junk=0&noKdf=0&noLoader=0&configDown=0&configDelay=0&gzip=0&swSuffix=&pubMaxAge=0&retryAfter=0&failStatus=503';
 const TXA = 'A'.repeat(43);
 const TXB = 'B'.repeat(43);
 
@@ -973,6 +973,7 @@ await guard('T4 a name moves to a site that is not this app', async () => {
     await point('moves', variant);
     // A gateway that answered slowly is asked in the background, so the move can take one more page load to be seen.
     for (let i = 0; i < 3; i++) {
+      if (i > 0) await sleep(10500); // a 404 must be seen twice, 10 s apart, before the worker steps aside
       await page.reload();
       const there = await page.waitForFunction(() => document.getElementById('plain') && window.__plain === true, null, { timeout: 8000 }).then(() => true, () => false);
       if (there) break;
@@ -996,6 +997,15 @@ await guard('T4 a name moves to a site that is not this app', async () => {
     await settle(page);
     await unlock(page, keys.basic.password);
     const hasKey = async () => (await stores(page)).idb.some((x) => String(x.key).startsWith('key|'));
+    // One 404 is not a moved name: the app keeps serving, the key stays, and the name coming back changes nothing.
+    await point('moves', 'plain');
+    await page.reload();
+    const s404 = await settle(page);
+    const k404 = await hasKey();
+    await point('moves', 'basic');
+    await page.reload();
+    const s404b = await settle(page);
+    row('T4f a single 404 for publication.json keeps the key and the app (and the worker); the name coming back is nothing', s404 === 'app' && k404 && s404b === 'app' && (await hasKey()) && (await page.evaluate(async () => !!(await navigator.serviceWorker.getRegistration()))), `${s404} ${k404} ${s404b}`);
     await point('moves', 'garbage');
     await page.reload();
     const sg = await settle(page);
@@ -1395,9 +1405,43 @@ await guard('U7 a failed page is a styled page', async () => {
   const btn = await page.textContent('#pa-reload').catch(() => '');
   const sheet = await page.evaluate(() => getComputedStyle(document.querySelector('.pa-card') || document.body).borderRadius).catch(() => '');
   row('U7 a page that cannot be loaded says so in the unlock page style, with a Try again button', /Couldn.t load this page/.test(heading) && btn === 'Try again' && sheet === '12px', `${resp && resp.status()} "${heading}" "${btn}" ${sheet}`);
-  const sub = await fetchIn(page, 'media/long.wav').catch(() => ({ status: 0 }));
+  const sub = await fetchIn(page, 'ünï/café.txt?u7b=' + Math.random()).catch(() => ({ status: 0 }));
   await ctl(RESET);
-  row('U7b ...and a file the page asks for keeps a plain status', sub.status === 0 || sub.status >= 400 || (sub.bytes && sub.bytes.length < 5292044), String(sub.status) + ' ' + (sub.bytes ? sub.bytes.length : ''));
+  row('U7b ...and a file the page asks for keeps a plain status', sub.status === 0 || sub.status >= 400, String(sub.status));
+  await ctx.close();
+});
+
+await guard('U8 a gateway that stalls, and one that fails hard', async () => {
+  await ctl(RESET);
+  const ctx = await mkContext();
+  const page = await ctx.newPage();
+  await page.goto(SANDBOX);
+  await settle(page);
+  await unlock(page, keys.basic.password);
+  await sleep(1500);
+  // A read that never answers is given up after about 30 s and tried again, and the rest are not held.
+  await ctl('stall=1');
+  const t0 = Date.now();
+  const first = fetchIn(page, 'ünï/café.txt?u8=' + Math.random()).catch(() => ({ status: 0 }));
+  await sleep(1000);
+  const other = await Promise.race([fetchIn(page, 'assets/bg.png?u8=' + Math.random()), sleep(15000).then(() => null)]);
+  const r1 = await first;
+  const ms = Date.now() - t0;
+  row('U8a a read with no answer is given up after 30 s and retried (the file loads), while another read is not held', r1.status === 200 && ms >= 20000 && ms < 60000 && other && other.status === 200, `${r1.status} after ${ms} ms; other ${other && other.status}`);
+  // A body that goes quiet is given up after about 20 s and resumed.
+  await ctl('stall=2');
+  const t1 = Date.now();
+  const w = await fetchIn(page, 'media/big.wav?u8=' + Math.random()).catch(() => ({ status: 0, bytes: [] }));
+  const ms2 = Date.now() - t1;
+  row('U8b a body that stalls for 20 s is given up and resumed: the file is exact', w.status === 200 && buf(w).equals(buildWav(34)) && ms2 >= 18000 && ms2 < 55000, `${w.status} ${ms2} ms`);
+  // A gateway that answers 502 to everything: all the files together cost a bounded number of reads, not five each.
+  await rawHits();
+  await ctl('failStatus=502&fail=100000');
+  const files = Object.keys(app.basic.paths).filter((f) => f.startsWith('uploader/')).concat(['docs/index.html', 'big.svg', 'tampered.js', 'br-video.mp4', 'data/large.bin', 'media/clip.webm']).slice(0, 12);
+  const outs = await page.evaluate(async (fs) => await Promise.all(fs.map((f) => fetch(f + '?u9=' + Math.random()).then((r) => r.status).catch(() => 'ERR'))), files);
+  const reads = (await rawHits()).length;
+  await ctl(RESET);
+  row('U9 a gateway answering 502 to everything: ' + files.length + ' files cost a bounded number of reads (one pause, one trial), and most fail (what is already on the device still loads)', reads <= 30 && outs.filter((x) => x === 'ERR' || x >= 500).length >= 8, `${reads} reads (5 each would be ${files.length * 5}), statuses ${outs.join(' ')}`);
   await ctx.close();
 });
 

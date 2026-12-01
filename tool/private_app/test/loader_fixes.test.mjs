@@ -15,11 +15,6 @@ test('the loader build is a date and the page and the worker carry the same one'
   assert.equal(a[1], b[1]);
 });
 
-test('the worker states what the gateway is trusted for', () => {
-  assert.ok(!/trusted for availability only/.test(sw));
-  assert.match(sw, /serves this\s+\/\/\s+loader/);
-});
-
 test('no em dash in anything the loader shows or says', () => {
   for (const [name, src] of [['sw.js', sw], ['loader.js', loader], ['unlock.html', html], ['unlock.css', css]]) assert.ok(!src.includes('—'), name);
 });

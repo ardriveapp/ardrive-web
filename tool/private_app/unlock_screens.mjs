@@ -302,8 +302,8 @@ await scenario('11-shared-origin', 'password', {
     await until(page, 'password');
     if (!seen.shared) {
       seen.shared = true;
-      const h = await page.evaluate(() => [document.getElementById('pa-remember').closest('label').getBoundingClientRect().height, window.__paShared]);
-      row('shared origin: the remember box is not there', h[0] === 0 && h[1] === true, JSON.stringify(h));
+      const h = await page.evaluate(() => [document.getElementById('pa-remember').closest('label').getBoundingClientRect().height, window.__paShared, document.getElementById('pa-remember-hint').getBoundingClientRect().height]);
+      row('shared origin: the remember box and its hint are not there', h[0] === 0 && h[1] === true && h[2] === 0, JSON.stringify(h));
     }
   },
 });
@@ -559,7 +559,7 @@ await scenario('22-copy-fallback', 'unsupported', {
   await page.click('#pa-details');
   await sleep(200);
   const clip = await page.evaluate(() => navigator.clipboard.readText());
-  row('network screen: "Copy details" copies the reason, the loader build, the worker state and recent failures', /^Private app details\nreason: config\nloader: [0-9a-f]{8}\nworker: [^\n]+\nrecent: [^\n]+$/.test(clip) && !/http|\//.test(clip.replace(/\n/g, ' ').replace(/Private app details/, '')) , JSON.stringify(clip));
+  row('network screen: "Copy details" copies the reason, the loader build, the worker state and recent failures', /^Private app details\nreason: config\nloader: \d{4}-\d{2}-\d{2}\nworker: [^\n]+\nrecent: [^\n]+$/.test(clip) && !/http|\//.test(clip.replace(/\n/g, ' ').replace(/Private app details/, '')) , JSON.stringify(clip));
   await ctx.close();
 }
 {
@@ -571,7 +571,7 @@ await scenario('22-copy-fallback', 'unsupported', {
   await page.click('#pa-details');
   await sleep(200);
   const clip = await page.evaluate(() => navigator.clipboard.readText());
-  row('unsupported screen: "Copy details" says why (the worker could not register) and that there is no worker', /reason: register-TypeError\nloader: [0-9a-f]{8}\nworker: none/.test(clip), JSON.stringify(clip));
+  row('unsupported screen: "Copy details" says why (the worker could not register) and that there is no worker', /reason: register-TypeError\nloader: \d{4}-\d{2}-\d{2}\nworker: none/.test(clip), JSON.stringify(clip));
   await ctx.close();
 }
 {
@@ -584,7 +584,7 @@ await scenario('22-copy-fallback', 'unsupported', {
   await ctl('down=0&failStatus=503');
   await page.evaluate(async () => { await fetch('config.json').catch(() => 0); });
   const st = await page.evaluate(() => new Promise((res) => { const ch = new MessageChannel(); ch.port1.onmessage = (e) => res(e.data); navigator.serviceWorker.controller.postMessage({ t: 'status' }, [ch.port2]); }));
-  row('the worker status carries a build and failures as "class:reason" only', typeof st.build === 'string' && /^[0-9a-f]{8}$/.test(st.build) && Array.isArray(st.fails) && st.fails.length <= 20 && st.fails.every((f) => /^[a-z0-9]+:[a-z-]+$/.test(f)), JSON.stringify(st));
+  row('the worker status carries a build and failures as "class:reason" only', typeof st.build === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(st.build) && Array.isArray(st.fails) && st.fails.length <= 20 && st.fails.every((f) => /^[a-z0-9]+:[a-z-]+$/.test(f)), JSON.stringify(st));
   await ctx.close();
 }
 // "Remember" that the browser would not keep: the visitor is told, and the tab holds the key for now.

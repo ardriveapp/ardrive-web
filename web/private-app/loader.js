@@ -378,6 +378,7 @@
     const rememberBox = el('pa-remember');
     const rememberRow = rememberBox.closest('label') || rememberBox;
     rememberRow.hidden = shared;
+    el('pa-remember-hint').hidden = shared;
     if (shared) rememberBox.checked = false;
     el('pa-retry').onclick = () => location.reload();
 
@@ -409,6 +410,7 @@
     /** Password first when there are slots; the input is a raw key only if no slot opened it (or there is no slot). */
     async function openByInput(input, remember) {
       let net = false;
+      let kdfError = null; // a slot whose key could not be derived here: the error is kept, the other ways are still tried
       // Every password slot this loader can use, in order (ArweaveFS.md "What a reader accepts").
       if (input.length > 0) {
         for (const slot of parts.passwordSlots) {
@@ -421,8 +423,8 @@
             if (r === 'network') net = true;
           } catch (e) {
             // A slot that did not open is a wrong password for that slot; a worker that could not run is not.
-            if (e && e.kind) return { result: 'kdf', kind: e.kind };
-            if (!(e instanceof core.CoreError)) return { result: 'kdf', kind: 'load' };
+            if (e && e.kind) kdfError = kdfError || e.kind;
+            else if (!(e instanceof core.CoreError)) kdfError = kdfError || 'load';
           }
         }
       }
@@ -436,6 +438,7 @@
           /* not the canonical spelling of 32 bytes: it was only a password */
         }
       }
+      if (kdfError) return { result: 'kdf', kind: kdfError }; // reported only when nothing opened
       return { result: net ? 'network' : 'wrong' };
     }
     /** An app with no password: what was pasted is a link or a key. */
