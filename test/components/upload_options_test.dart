@@ -48,7 +48,8 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets('on a private drive the caption says what older readers do with them',
+  testWidgets(
+      'on a private drive the caption says what older readers do with them',
       (tester) async {
     await pump(tester,
         thumbnails: null, compress: false, compressIsPrivate: true);
@@ -57,7 +58,7 @@ void main() {
 
     expect(
       find.text(
-        "Smaller storage. ArDrive Desktop, the CLI and older versions save these files unreadable.",
+        'Smaller storage. ArDrive Desktop, the CLI and older versions save these files unreadable.',
       ),
       findsOneWidget,
     );
