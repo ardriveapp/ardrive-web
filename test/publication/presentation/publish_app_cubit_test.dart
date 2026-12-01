@@ -448,7 +448,7 @@ void main() {
           ));
       const newest = Value('${id}Data2');
       await (db.update(db.fileEntries)..where((f) => f.id.equals(id)))
-          .write(FileEntriesCompanion(dataTxId: newest));
+          .write(const FileEntriesCompanion(dataTxId: newest));
       cipherTags['${id}Data'] =
           DataCipherTags(cipher: 'AES256-GCM', iv: b64u(List.filled(12, 3)));
       final priced = capture();
