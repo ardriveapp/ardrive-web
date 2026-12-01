@@ -60,6 +60,9 @@ class WebPagesCubit extends Cubit<WebPagesState> {
   /// Titles read so far, by the manifest they were read from.
   final _titles = <String, String>{};
   final _titlesAsked = <String>{};
+
+  /// How many rows, from the top, have their titles read.
+  static const _titleRows = 20;
   final PublicationsCubit _publications;
   late final StreamSubscription<String?> _owner;
   StreamSubscription<WebPagesState>? _pages;
@@ -152,17 +155,26 @@ class WebPagesCubit extends Cubit<WebPagesState> {
     final read = _readTitle;
     if (read == null) return;
     var found = false;
-    for (final page in state.pages) {
-      final txId = page.publication?.latest.txId;
-      if (txId == null || !_titlesAsked.add(txId)) continue;
-      final title = await read(txId);
-      if (title == null) {
-        // Asked again with the next list.
-        _titlesAsked.remove(txId);
-        continue;
+    // The first page of rows only, two reads at a time: the reader keeps
+    // what it finds on this device, so a row is read once ever.
+    final wanted = [
+      for (final page in state.pages.take(_titleRows))
+        if (page.publication?.latest.txId case final txId?)
+          if (_titlesAsked.add(txId)) txId,
+    ];
+    for (var i = 0; i < wanted.length; i += 2) {
+      final batch = wanted.skip(i).take(2).toList();
+      final titles = await Future.wait(batch.map(read));
+      for (var j = 0; j < batch.length; j++) {
+        final title = titles[j];
+        if (title == null) {
+          // Not remembered: asked again with the next list.
+          _titlesAsked.remove(batch[j]);
+          continue;
+        }
+        _titles[batch[j]] = title;
+        found = true;
       }
-      _titles[txId] = title;
-      found = true;
     }
     if (found && !isClosed) emit(await compose());
   }

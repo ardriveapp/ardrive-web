@@ -27,6 +27,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../test_utils/utils.dart';
 
@@ -1248,6 +1249,46 @@ void main() {
       down = false;
       expect((await repository.readRelease(_tx('release-manifest'))).version,
           '3.1.0');
+    });
+
+    test('a title is read once, kept on the device, never after a failure',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final manifestId = _tx('page-manifest');
+      final configId = _tx('page-config');
+      var requests = 0;
+      var down = true;
+      PublicationRepository make() => PublicationRepository(
+            graphQLRetry: MockGraphQLRetry(),
+            gatewayUrl: () => 'https://g.net',
+            client: MockClient((request) async {
+              requests++;
+              final id = request.url.pathSegments.last;
+              if (down) return http.Response('busy', 503);
+              if (id == manifestId) {
+                return http.Response(
+                    jsonEncode({
+                      'manifest': 'arweave/paths',
+                      'paths': {
+                        'publication.json': {'id': configId}
+                      }
+                    }),
+                    200);
+              }
+              if (id == configId) {
+                return http.Response(jsonEncode({'title': 'My tool'}), 200);
+              }
+              return http.Response('no', 404);
+            }),
+          );
+      final first = make();
+      expect(await first.titleOf(manifestId), isNull);
+      down = false;
+      expect(await first.titleOf(manifestId), 'My tool');
+      final after = requests;
+      // Another session: a new repository answers from the device.
+      expect(await make().titleOf(manifestId), 'My tool');
+      expect(requests, after);
     });
 
     test('a failed read of the capabilities is not remembered', () async {

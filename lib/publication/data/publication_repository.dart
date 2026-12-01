@@ -18,6 +18,7 @@ import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive_utils/ardrive_utils.dart' show EntityTag, EntityTypeTag;
 import 'package:equatable/equatable.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// How long one read of the release (or of a gateway) may take.
 const releaseReadTimeout = Duration(seconds: 20);
@@ -780,6 +781,16 @@ class PublicationRepository {
   /// empty. Remembered by manifest ID; a failed read is not.
   Future<String?> titleOf(String manifestTxId) async {
     if (_titles.containsKey(manifestTxId)) return _titles[manifestTxId];
+    // A manifest is immutable, so its title is kept on this device for good.
+    final key = 'publicationTitle_$manifestTxId';
+    try {
+      final stored = (await SharedPreferences.getInstance()).getString(key);
+      if (stored != null) {
+        return _titles[manifestTxId] = stored.isEmpty ? null : stored;
+      }
+    } catch (e) {
+      logger.w('[publication] a stored title could not be read: $e');
+    }
     try {
       final manifest = await _readJson(manifestTxId);
       final paths = (manifest['paths'] as Map?)?.cast<String, dynamic>() ?? {};
@@ -788,6 +799,13 @@ class PublicationRepository {
       final settings = parsePublicationText(utf8.decode(await _read(id)));
       final title = settings is Map ? settings['title'] : null;
       final text = title is String && title.trim().isNotEmpty ? title : null;
+      try {
+        // Empty for "no title", which is as final as a title.
+        await (await SharedPreferences.getInstance())
+            .setString(key, text ?? '');
+      } catch (e) {
+        logger.w('[publication] a title could not be stored: $e');
+      }
       return _titles[manifestTxId] = text;
     } catch (e) {
       logger.w('[publication] a title could not be read: $e');
