@@ -124,8 +124,10 @@ body {
   color: var(--icon-mid);
 }
 html[data-pa-state='password'] .pa-icon-lock,
+html[data-pa-state='linkonly'] .pa-icon-lock,
 html[data-pa-state='new-password'] .pa-icon-lock,
 html[data-pa-state='network'] .pa-icon-network,
+html[data-pa-state='broken'] .pa-icon-window,
 html[data-pa-state='unsupported'] .pa-icon-window {
   display: block;
 }
@@ -381,4 +383,27 @@ label {
   margin: 0;
   color: var(--text-high);
   font-size: 16px;
+}
+
+/* "Forget on this device": a small link-style control, 44 px to touch. */
+#pa-forget-row {
+  margin-top: 16px;
+  text-align: center;
+}
+#pa-forget {
+  min-height: 44px;
+  padding: 10px 8px;
+  border: 0;
+  background: none;
+  color: var(--link);
+  font: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+#pa-forget:hover {
+  color: var(--text-high);
+}
+#pa-forget-row[hidden] {
+  display: none;
 }

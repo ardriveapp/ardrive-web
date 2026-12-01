@@ -40,7 +40,10 @@ importScripts('_pa/core.js');
 
   const CACHE_MAX = 8 << 20; // ciphertext up to this size is kept on the device
   const PLAIN_TOTAL_MAX = 64 << 20; // decoded files held in memory
-  const RETRIES = 3;
+  const RETRY_BUDGET = 4; // retries of one file, in all (reads and body reads together)
+  const MAX_FETCHES = 6; // gateway reads in flight at once
+  const RETRY_AFTER_MAX_MS = 10000;
+  const NAV_TTL_MAX_MS = 5 * 60 * 1000; // publication.json is asked for at most this often per session
   const FALLBACK_GATEWAY = 'https://ardrive.net';
   // What a request outside the app may still reach on the gateway: GET and HEAD of these.
   const GATEWAY_ROUTE = /^\/(ar-io\/|graphql$|raw\/|tx\/|chunk\/)/;
@@ -56,7 +59,14 @@ importScripts('_pa/core.js');
   const plain = new Map(); // dataTxId|encoding|size -> decoded bytes
   let plainTotal = 0;
   const inflight = new Map();
-  let navCheck = { at: 0, slow: false, running: null };
+  let navCheck = { at: 0, ttl: 0, slow: false, running: null };
+  let bypass = false; // the name now points at a site that is not this app: every request goes to the network
+  let navMem = 0; // the last navigation the worker served, and whether a name moved, in memory (the loop guard and the new-password screen need them even where nothing is stored)
+  let changedMem = false;
+  let inFlight = 0;
+  const waiters = [];
+  let revalidating = false;
+  class Gone extends Error {}
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // On every response the worker makes. script-src and connect-src are the app's own business.
@@ -129,9 +139,16 @@ importScripts('_pa/core.js');
   const kvSet = (k, v) => kv('readwrite', (s) => s.put(v, K(k)));
   const kvDel = (k) => kv('readwrite', (s) => s.delete(K(k)));
   // A store that fails (blocked, full, deleted by the app) is a store with nothing in it, never a reason to lock someone out.
-  const kvGetSafe = (k) => kvGet(k).catch(() => undefined);
-  const kvSetSafe = (k, v) => kvSet(k, v).then(() => true, () => false);
-  const kvDelSafe = (k) => kvDel(k).catch(() => {});
+  // On a shared origin nothing is written, not even a timestamp: a script of a sibling app reads this store.
+  const kvGetSafe = (k) => (SHARED ? Promise.resolve(undefined) : kvGet(k).catch(() => undefined));
+  const kvSetSafe = (k, v) => (SHARED ? Promise.resolve(false) : kvSet(k, v).then(() => true, () => false));
+  const kvDelSafe = (k) => (SHARED ? Promise.resolve() : kvDel(k).catch(() => {}));
+  const setChanged = async (b) => {
+    changedMem = b;
+    if (b) await kvSetSafe('changed', true);
+    else await kvDelSafe('changed');
+  };
+  const getChanged = async () => changedMem || !!(await kvGetSafe('changed'));
 
   // ---- the ciphertext copy on the device: only bytes that have been verified are put in ----
   const ctUrl = (id) => new URL('_pa/ct/' + id, SCOPE_URL).href; // never fetched: a key, not an address
@@ -180,62 +197,140 @@ importScripts('_pa/core.js');
     out.push(location.origin); // a path-form link on the gateway itself
     return out;
   }
-  async function gateway() {
-    if (gatewayCache) return gatewayCache;
+  /** The first candidate that answers like an ar.io node, or null. */
+  async function probeGateway() {
     const cands = gatewayCandidates();
     const answers = cands.map(confirms); // in parallel, preferred in order
-    for (let i = 0; i < cands.length; i++) {
-      if (await answers[i]) {
-        gatewayCache = cands[i];
-        kvSetSafe('gateway', gatewayCache);
-        return gatewayCache;
-      }
-    }
+    for (let i = 0; i < cands.length; i++) if (await answers[i]) return cands[i];
+    return null;
+  }
+  /**
+   * The gateway to read from. The one saved last time is used at once, and
+   * asked again in the background, so a worker that wakes does not probe two
+   * hosts before it can serve a byte. A first visit probes.
+   */
+  async function gateway() {
+    if (gatewayCache) return gatewayCache;
     const saved = await kvGetSafe('gateway');
-    return saved || FALLBACK_GATEWAY; // not remembered: ask again next time
+    if (saved) {
+      gatewayCache = saved;
+      revalidateLater();
+      return saved;
+    }
+    const found = await probeGateway();
+    if (found) {
+      gatewayCache = found;
+      kvSetSafe('gateway', found);
+      return found;
+    }
+    return FALLBACK_GATEWAY; // not remembered: ask again next time
+  }
+  function revalidateLater() {
+    if (revalidating) return;
+    revalidating = true;
+    setTimeout(async () => {
+      try {
+        const found = await probeGateway();
+        if (found && found !== gatewayCache) {
+          gatewayCache = found;
+          kvSetSafe('gateway', found);
+        }
+      } finally {
+        revalidating = false;
+      }
+    }, 5000);
+  }
+  /** At most MAX_FETCHES gateway reads at once. Not nested: a read inside a gate does not take another slot. */
+  async function gate(fn) {
+    while (inFlight >= MAX_FETCHES) await new Promise((r) => waiters.push(r));
+    inFlight++;
+    try {
+      return await fn();
+    } finally {
+      inFlight--;
+      const w = waiters.shift();
+      if (w) w();
+    }
+  }
+  /** `Retry-After` of a response, in ms (seconds or a date), or null. */
+  function retryAfterMs(r) {
+    const v = r.headers.get('retry-after');
+    if (!v) return null;
+    if (/^\d+$/.test(v.trim())) return Number(v) * 1000;
+    const at = Date.parse(v);
+    return Number.isNaN(at) ? null : Math.max(0, at - Date.now());
   }
 
   // ---- gateway reads: retried ----
-  async function upstream(id, start, end) {
+  async function upstream(id, start, end, budget, gated) {
     const headers = start == null ? {} : { Range: 'bytes=' + start + '-' + end };
+    const left = budget || { left: RETRY_BUDGET };
     const gw = await gateway();
     for (let i = 0; ; i++) {
       let r = null;
       let err = null;
       try {
-        r = await fetch(gw + '/raw/' + id, { headers });
+        r = gated === false ? await fetch(gw + '/raw/' + id, { headers }) : await gate(() => fetch(gw + '/raw/' + id, { headers }));
       } catch (e) {
         err = e;
+        gatewayCache = null; // a gateway that does not answer is looked for again, not trusted for ever
       }
       if (r && r.ok) return r;
-      if ((r && !retryable(r.status)) || i >= RETRIES) throw err || new Error('gateway ' + r.status);
-      await sleep(250 * 2 ** i);
+      if ((r && !retryable(r.status)) || left.left <= 0) throw err || new Error('gateway ' + r.status);
+      left.left--;
+      let wait = 250 * 2 ** i;
+      const ra = r ? retryAfterMs(r) : null;
+      if (ra !== null) wait = Math.min(Math.max(wait, ra), RETRY_AFTER_MAX_MS);
+      await sleep(wait);
     }
   }
   /** The stored bytes of a data transaction, whole, from the gateway. [max]: refuse a body longer than this. Not cached: the caller verifies first. */
-  async function fetchWhole(id, max) {
-    let err = null;
-    for (let i = 0; i < 3; i++) {
-      try {
-        return await readLimited(await upstream(id), max);
-      } catch (e) {
-        if (e instanceof CoreError) throw e;
-        err = e;
-        await sleep(300 * (i + 1));
+  function fetchWhole(id, max) {
+    const budget = { left: RETRY_BUDGET }; // one budget for the file, read and body together
+    return gate(async () => {
+      for (;;) {
+        try {
+          return await readLimited(await upstream(id, undefined, undefined, budget, false), max);
+        } catch (e) {
+          if (e instanceof CoreError || budget.left <= 0) throw e;
+          budget.left--;
+          await sleep(300);
+        }
       }
-    }
-    throw err;
+    });
   }
 
   // ---- publication.json ----
+  /** How long publication.json may be trusted to be current, by what the gateway said, at most NAV_TTL_MAX_MS. */
+  function ttlOf(r) {
+    const cc = (r.headers.get('cache-control') || '').toLowerCase();
+    if (/no-store|no-cache/.test(cc)) return 0;
+    const m = /max-age=(\d+)/.exec(cc);
+    return m ? Math.min(Number(m[1]) * 1000, NAV_TTL_MAX_MS) : NAV_TTL_MAX_MS;
+  }
+  /**
+   * publication.json. Throws Gone when the site behind this address is not an
+   * app any more (404, 410, or an answer that is not a publication), a CoreError
+   * when it is JSON that breaks the rules, and anything else (a network error, a
+   * timeout, a 5xx) when nothing can be said.
+   */
   async function fetchConfig(ms) {
     const c = new AbortController();
     const t = setTimeout(() => c.abort(), ms || 4000);
     try {
       const r = await fetch(new URL('publication.json', SCOPE_URL), { cache: 'no-store', signal: c.signal });
+      if (r.status === 404 || r.status === 410) throw new Gone('publication.json ' + r.status);
       if (!r.ok) throw new Error('publication.json ' + r.status);
       const bytes = await readLimited(r, core.MAX_PUBLICATION_JSON_BYTES);
-      return { config: core.parsePublicationText(bytes), configText: new TextDecoder('utf-8').decode(bytes) };
+      let config;
+      try {
+        config = core.parsePublicationText(bytes);
+        appParts(config);
+      } catch (e) {
+        if (e instanceof CoreError) throw new Gone('not a publication: ' + e.message);
+        throw e;
+      }
+      return { config, configText: new TextDecoder('utf-8').decode(bytes), ttl: ttlOf(r) };
     } finally {
       clearTimeout(t);
     }
@@ -299,7 +394,7 @@ importScripts('_pa/core.js');
     state = null;
     clearPlain();
     await kvDelSafe('key');
-    if (changed) await kvSetSafe('changed', true);
+    if (changed) await setChanged(true);
   }
   /** The remembered key, if there is one and it still opens what it opened. */
   function restore() {
@@ -360,7 +455,7 @@ importScripts('_pa/core.js');
     try {
       fetched = await fetchConfig(8000);
     } catch (e) {
-      if (e instanceof CoreError) return { ok: false, reason: 'invalid' };
+      if (e instanceof CoreError || e instanceof Gone) return { ok: false, reason: 'invalid' };
       return { ok: false, reason: 'network' };
     }
     const keep = remember && !SHARED;
@@ -380,7 +475,7 @@ importScripts('_pa/core.js');
     if (store) {
       if (keep) remembered = await kvSetSafe('key', { k: key, configText: fetched.configText });
       else await kvDelSafe('key'); // "remember off" never touches the disk
-      await kvDelSafe('changed');
+      await setChanged(false);
     }
     return { ok: true, remembered };
   }
@@ -418,7 +513,7 @@ importScripts('_pa/core.js');
       (async () => {
         if (m.t === 'status') {
           await restore();
-          port.postMessage({ unlocked: !!state, changed: !!(await kvGetSafe('changed')), nav: (await kvGetSafe('nav')) || 0 });
+          port.postMessage({ unlocked: !!state, changed: await getChanged(), nav: navMem || (await kvGetSafe('nav')) || 0, remembered: state ? !state.session : !!(await kvGetSafe('key')) });
         } else if (m.t === 'unlock') {
           port.postMessage(await onUnlock(m));
         }
@@ -443,33 +538,69 @@ importScripts('_pa/core.js');
     return p + url.search + url.hash;
   }
 
-  /** A name can move to a new version: notice it on navigation. A slow or failing gateway is asked in the background, not waited for on every page. */
+  /**
+   * Once the name has moved, the network answers, and a page of the old app that the browser
+   * kept (the unlock page is cacheable) must not stand in for the new site: navigations ask again.
+   */
+  function passAside(req) {
+    return req.mode === 'navigate' ? fetch(req.url, { cache: 'reload', redirect: 'manual', credentials: 'same-origin' }) : fetch(req);
+  }
+
+  /** The name now points at something that is not this app: forget the key, stop standing in the way, and let the network answer. */
+  async function siteGone() {
+    bypass = true;
+    await serial(async () => {
+      await forgetNow(false);
+    });
+    try {
+      await self.registration.unregister();
+    } catch (e) {
+      /* the flag still lets everything through */
+    }
+  }
+
+  /**
+   * A name can move: to a new version of this app (the key still opens it), to another
+   * app (it does not: the visitor is asked again), or to a site that is not an app (the
+   * worker steps aside). Asked at most once per the gateway's own freshness (never more
+   * than every 5 minutes); a slow or failing gateway is asked in the background, not
+   * waited for on every page. Only a definite answer moves anything: a network error,
+   * a timeout or a 5xx keeps serving what is there.
+   */
   async function checkNameMove() {
-    const quiet = navCheck.slow && Date.now() - navCheck.at < NAV_CHECK_QUIET_MS;
+    const now = Date.now();
+    if (now - navCheck.at < navCheck.ttl) return;
+    const quiet = navCheck.slow && now - navCheck.at < NAV_CHECK_QUIET_MS;
     const run = async () => {
       const t0 = Date.now();
+      let got;
       try {
-        const { config, configText } = await fetchConfig(3000);
-        navCheck = { at: Date.now(), slow: Date.now() - t0 > NAV_CHECK_SLOW_MS, running: null };
-        if (!state || (config.sealed.txId === state.config.sealed.txId && config.publicationId === state.config.publicationId)) return;
-        await serial(async () => {
-          if (!state) return;
-          useConfig(config);
-          try {
-            const block = await openSealedVerified(config, state.key, true);
-            if (block) {
-              const keep = !state.session;
-              const key = state.key;
-              setState(key, state.session, config, block, false);
-              if (keep) await kvSetSafe('key', { k: key, configText });
-            } else await forgetNow(true);
-          } catch (e) {
-            if (e instanceof CoreError) await forgetNow(false);
-          }
-        });
+        got = await fetchConfig(3000);
       } catch (e) {
-        navCheck = { at: Date.now(), slow: true, running: null }; // offline or slow: keep serving what we have
+        if (e instanceof Gone || e instanceof CoreError) {
+          navCheck = { at: Date.now(), ttl: 0, slow: false, running: null };
+          await siteGone();
+        } else navCheck = { at: Date.now(), ttl: 30000, slow: true, running: null }; // offline or slow: keep serving what we have
+        return;
       }
+      const { config, configText } = got;
+      navCheck = { at: Date.now(), ttl: got.ttl, slow: Date.now() - t0 > NAV_CHECK_SLOW_MS, running: null };
+      if (!state || (config.sealed.txId === state.config.sealed.txId && config.publicationId === state.config.publicationId)) return;
+      await serial(async () => {
+        if (!state) return;
+        useConfig(config);
+        try {
+          const block = await openSealedVerified(config, state.key, true);
+          if (block) {
+            const keep = !state.session;
+            const key = state.key;
+            setState(key, state.session, config, block, false);
+            if (keep) await kvSetSafe('key', { k: key, configText });
+          } else await forgetNow(true);
+        } catch (e) {
+          if (e instanceof CoreError) await forgetNow(false);
+        }
+      });
     };
     if (quiet) {
       if (!navCheck.running) navCheck.running = run();
@@ -479,11 +610,13 @@ importScripts('_pa/core.js');
   }
 
   async function handle(req, url) {
+    if (bypass) return passAside(req);
     const nav = req.mode === 'navigate';
     const raw = rawOf(url);
     // The loader's own files, before any key is needed.
     const probe = core.requestKey(raw, { index: 'index.html' });
     if (probe === null) return text('Not found', 404); // a refused path is a 404, never the fallback
+    if (probe === '_pa/lock') return lock(req);
     if (core.isReservedPath(probe)) return fetch(req);
     await restore();
     if (!state && !nav) await reviveFromTabs();
@@ -495,13 +628,23 @@ importScripts('_pa/core.js');
       }
       if (state) await checkNameMove();
     }
+    // Locked, and the name may point at a plain site now: find out before its pages meet a wall.
+    if (!state && nav && !bypass) await checkNameMove();
+    if (bypass) return passAside(req);
     if (!state) return nav ? fetch(req) : text('Locked', 503); // navigation: the gateway answers with the unlock page
     const hit = core.resolveRequest(state.block, raw, { navigate: nav });
-    if (hit.kind === 'notfound' || core.isReservedPath(hit.key)) return nav ? text('Not found', 404) : passThrough(req, url, raw);
+    if (hit.kind === 'notfound' || core.isReservedPath(hit.key)) {
+      // The browser's own look for an icon the app does not have is answered empty, not with a 404 in the console.
+      if (probe === 'favicon.ico' && !nav) return new Response(null, { status: 204, headers: BASE_HEADERS });
+      return nav ? text('Not found', 404) : passThrough(req, url, raw);
+    }
     const entry = Object.prototype.hasOwnProperty.call(state.block.paths, hit.key) ? state.block.paths[hit.key] : null;
     if (!entry) return text('Not found', 404);
     if (req.method !== 'GET' && req.method !== 'HEAD') return text('Method not allowed', 405);
-    if (nav) kvSetSafe('nav', Date.now());
+    if (nav) {
+      navMem = Date.now();
+      kvSetSafe('nav', navMem);
+    }
     try {
       return await serve(entry, req);
     } catch (e) {
@@ -509,6 +652,20 @@ importScripts('_pa/core.js');
       if (e instanceof CoreError && e.code === 'unsupported') return text('Update your browser to open this file', 501);
       return text('Could not load this file', 502);
     }
+  }
+
+  /**
+   * `/_pa/lock`: forget the key on this device and go back to the unlock screen. Only a
+   * top-level navigation does it; a frame, an image or a fetch of that address is a 404.
+   * (A script of the app can navigate the page there too, and it could already delete
+   * what is stored: this takes nothing from it that it did not have.)
+   */
+  async function lock(req) {
+    if (req.method !== 'GET' || req.mode !== 'navigate' || req.destination !== 'document') return text('Not found', 404);
+    await serial(async () => {
+      await forgetNow(false);
+    });
+    return Response.redirect(SCOPE_URL + '?pa=locked', 303);
   }
 
   /** What is not the app's goes to the gateway only if it is a gateway route and a read; the rest is a 404 and never leaves the browser. */
@@ -560,13 +717,17 @@ importScripts('_pa/core.js');
   }
 
   // Decrypts as bytes arrive, and picks up where it stopped if the gateway drops the connection.
-  function streamPlain(ent, start, end) {
+  function streamPlain(ent, start, end, signal) {
     let pos = start - (start % 16); // where the next undecrypted byte is, a block boundary
     let skip = start - pos;
     let carry = new Uint8Array(0);
     let reader = null;
     let fails = 0;
+    const budget = { left: RETRY_BUDGET }; // retries of this stream, in all
     let stopped = false;
+    // A seek or a replaced request ends the read in more than one way (cancel, an abort, a stream that is already closed); none of them is an error.
+    const gone = (ctrl) => stopped || ctrl.desiredSize === null || (signal && signal.aborted);
+    if (signal) signal.addEventListener('abort', () => { stopped = true; if (reader) reader.cancel().catch(() => {}); });
     let left = end - start + 1; // bytes still owed to the page
     return new ReadableStream({
       async pull(ctrl) {
@@ -574,7 +735,7 @@ importScripts('_pa/core.js');
           try {
             if (!reader) {
               const from = pos + carry.length;
-              const r = await upstream(ent.dataTxId, from, end);
+              const r = await upstream(ent.dataTxId, from, end, budget);
               if (from > 0 && r.status !== 206) throw new Error('the gateway ignored the range');
               const cr = /^bytes (\d+)-/.exec(r.headers.get('content-range') || '');
               if (cr && Number(cr[1]) !== from) throw new Error('the gateway answered another range');
@@ -601,20 +762,29 @@ importScripts('_pa/core.js');
               skip = 0;
               if (out.length > left) out = out.subarray(0, left);
               left -= out.length;
-              if (out.length) ctrl.enqueue(out);
+              if (gone(ctrl)) { stopped = true; if (reader) reader.cancel().catch(() => {}); return; }
+              if (out.length) {
+                try {
+                  ctrl.enqueue(out);
+                } catch (e) {
+                  stopped = true; // the stream was closed under us
+                  if (reader) reader.cancel().catch(() => {});
+                  return;
+                }
+              }
             }
             if (done || left <= 0) {
               if (reader) reader.cancel().catch(() => {});
-              ctrl.close();
+              try { ctrl.close(); } catch (e) { /* the page already went away */ }
               return;
             }
             if (usable) return;
           } catch (e) {
             if (reader) reader.cancel().catch(() => {});
             reader = null;
-            if (stopped) return; // the page stopped reading (a seek, or the tab closed)
-            if (++fails > 4) {
-              ctrl.error(e);
+            if (gone(ctrl)) return; // the page stopped reading (a seek, or the tab closed)
+            if (++fails > 4 || --budget.left < 0) {
+              try { ctrl.error(e); } catch (x) { /* already closed */ }
               return;
             }
             await sleep(300 * fails);
@@ -676,7 +846,7 @@ importScripts('_pa/core.js');
 
   async function serve(ent, req) {
     core.refuseEntry(ent);
-    const isHtml = /^text\/html\s*(;|$)/i.test(ent.type);
+    const isHtml = core.essenceOf(ent.type) === 'text/html'; // the same reading of a type as the headers use
     // The validated type (charset for text), nosniff, and a download for a type that does not parse.
     const head = { 'Cache-Control': 'no-store', ...core.responseHeaders(ent), ...BASE_HEADERS };
     if (!isHtml) head['Accept-Ranges'] = 'bytes';
@@ -693,7 +863,7 @@ importScripts('_pa/core.js');
     head['X-Private-App-Serve'] = plan; // what the harness checks: 'stream' or 'whole'
     if (plan === 'stream') {
       head['Content-Length'] = String(end - start + 1);
-      return new Response(isHead ? null : streamPlain(ent, start, end), { status, headers: head });
+      return new Response(isHead ? null : streamPlain(ent, start, end, req.signal), { status, headers: head });
     }
     const pt = await getPlain(ent);
     if (isHtml) {

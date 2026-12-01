@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark light">
+<link rel="icon" href="data:,">
 <!-- The publisher writes the title and the optional card meta here, so a link preview works. -->
 <title>Private app</title>
 <!-- Style first, so the page never paints bare. On a root origin the stylesheet is at /_pa/; in a path-form link the bootstrap below finds the manifest root and adds it. -->
@@ -22,7 +23,7 @@
 <body>
 <!--
   DOM hooks (loader.js sets data-pa-state on <html>, and `hidden` on the parts):
-    data-pa-state  starting | password | new-password | network | unsupported | opening
+    data-pa-state  starting | password | linkonly | link | new-password | network | broken | unsupported | opening
     data-pa-reason (unsupported) why: no-service-worker, no-crypto, register-<Error>, never-active, not-controlled
   Every text is set with textContent from the STRINGS table in loader.js.
 -->
@@ -55,6 +56,7 @@
       </form>
 
       <div id="pa-network" hidden><button id="pa-retry" type="button" class="pa-btn pa-primary">Try again</button></div>
+      <div id="pa-forget-row" hidden><button id="pa-forget" type="button">Forget on this device</button></div>
       <div id="pa-failed" hidden><button id="pa-reload" type="button" class="pa-btn pa-primary" onclick="location.reload()">Reload</button></div>
       <div id="pa-unsupported" hidden><button id="pa-copy" type="button" class="pa-btn pa-primary">Copy link</button></div>
     </div>

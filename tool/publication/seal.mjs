@@ -430,8 +430,7 @@ const CTR_TYPES = new Set([
 export function isCtrType(type) {
   const essence = typeEssence(type);
   if (essence === null) return false;
-  // `audio/x+xml` is XML a browser can render, whatever its prefix says.
-  if (essence.endsWith('+xml')) return false;
+  if (essence.endsWith('+xml')) return false; // any +xml first: it can carry script
   return CTR_TYPES.has(essence) || /^(audio|video|font)\/[^/]+$/.test(essence);
 }
 
@@ -445,8 +444,8 @@ export const isExecutableType = (type) => typeEssence(type) !== null && !isCtrTy
 
 /** Audio and video: the only entries a loader may stream before the tag can be checked. */
 export const isMediaStreamType = (type) => {
-  const essence = typeEssence(type) ?? '';
-  return /^(audio|video)\//.test(essence) && !essence.endsWith('+xml');
+  const t = typeEssence(type);
+  return t !== null && !t.endsWith('+xml') && /^(audio|video)\//.test(t); // `audio/x+xml` is markup, not a stream
 };
 
 /**
