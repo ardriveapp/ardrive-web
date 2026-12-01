@@ -45,6 +45,10 @@ enum PublishBlock {
   /// A private drive this session can't open: its page needs the drive key.
   locked,
 
+  /// A private app's files can't be published as they are:
+  /// [PublishState.appReview] says which and where.
+  appFiles,
+
   /// The release could not be read, or a new snapshot was refused: the
   /// sentence says which.
   other,
@@ -97,6 +101,15 @@ enum FilePublishHow {
   itself,
 }
 
+/// How people open a private app (docs/PUBLICATIONS.md, "Private apps").
+enum AppOpensWith {
+  /// The link carries the key: anyone with the link can open it.
+  link,
+
+  /// The link is safe to post and people also need the password.
+  password,
+}
+
 /// Whether the release a new page runs opens file pages.
 enum FilePageAvailability { checking, available, needsRelease, unknown }
 
@@ -139,10 +152,46 @@ class PublishState extends Equatable {
     this.weakPasswordAccepted = false,
     this.imageProcessing = false,
     this.checkingWallet = false,
+    this.isApp = false,
+    this.appIndex = defaultAppIndex,
+    this.appSinglePage = true,
+    this.appOpens = AppOpensWith.link,
+    this.appReview,
+    this.ownerLink,
+    this.indexFailed = false,
+    this.appProblem,
   });
 
-  /// A private drive or folder page (publication.json version 3).
+  /// A private drive or folder page, or a private app (publication.json
+  /// version 3).
   final bool isPrivatePage;
+
+  /// A private app: [isPrivatePage] too. A folder served as a website.
+  final bool isApp;
+
+  /// The file served at the app's `/`, as a path from its folder.
+  final String appIndex;
+
+  /// Whether a path the app does not have opens its index, as a single-page
+  /// app needs.
+  final bool appSinglePage;
+  final AppOpensWith appOpens;
+
+  /// What the last check of the app's files found: what blocks it, what is
+  /// left out, what is shadowed. Null before the review.
+  final PrivateAppReview? appReview;
+
+  /// The app's link as its owner opens it, with the key: [link] is the one
+  /// to share, which holds no key when the app opens with a password.
+  final String? ownerLink;
+
+  /// The app was published but its first page did not open when read back
+  /// with its key.
+  final bool indexFailed;
+
+  /// Why this release's loader can't be used for an app: said on the look,
+  /// where Next waits, so the review is never reached.
+  final String? appProblem;
 
   /// The password a private page gets with this version, if any. Empty for
   /// none.
@@ -160,6 +209,7 @@ class PublishState extends Equatable {
   /// page offline, for ever, and it can never be changed.
   bool get passwordIsWeak =>
       isPrivatePage &&
+      (!isApp || appOpens == AppOpensWith.password) &&
       !hasPassword &&
       password.isNotEmpty &&
       assessNewPassword(password).index < PasswordStrength.fair.index;
@@ -252,7 +302,25 @@ class PublishState extends Equatable {
   /// Whether Next on the look can go on: a valid title, and a weak password
   /// only once the owner confirmed it.
   bool get lookIsReady =>
-      titleIsValid && (!passwordIsWeak || weakPasswordAccepted);
+      titleIsValid &&
+      (!passwordIsWeak || weakPasswordAccepted) &&
+      (!isApp ||
+          (appIndex.trim().isNotEmpty &&
+              appPasswordIsSet &&
+              appProblem == null));
+
+  /// An update that gives an app published with a link a password: the link
+  /// it was published with still opens it, without the password.
+  bool get appAddsPassword =>
+      isApp &&
+      isUpdate &&
+      !hasPassword &&
+      appOpens == AppOpensWith.password &&
+      password.isNotEmpty;
+
+  /// An app that opens with a password has one, or had one already.
+  bool get appPasswordIsSet =>
+      appOpens != AppOpensWith.password || hasPassword || password.isNotEmpty;
 
   bool get canPublish => cost != null && cost!.canPayWith(method);
 
@@ -295,6 +363,14 @@ class PublishState extends Equatable {
     bool? weakPasswordAccepted,
     bool? imageProcessing,
     bool? checkingWallet,
+    bool? isApp,
+    String? appIndex,
+    bool? appSinglePage,
+    AppOpensWith? appOpens,
+    PrivateAppReview? Function()? appReview,
+    String? ownerLink,
+    bool? indexFailed,
+    String? appProblem,
   }) =>
       PublishState(
         stage: stage ?? this.stage,
@@ -334,6 +410,14 @@ class PublishState extends Equatable {
         weakPasswordAccepted: weakPasswordAccepted ?? this.weakPasswordAccepted,
         imageProcessing: imageProcessing ?? this.imageProcessing,
         checkingWallet: checkingWallet ?? this.checkingWallet,
+        isApp: isApp ?? this.isApp,
+        appIndex: appIndex ?? this.appIndex,
+        appSinglePage: appSinglePage ?? this.appSinglePage,
+        appOpens: appOpens ?? this.appOpens,
+        appReview: appReview != null ? appReview() : this.appReview,
+        ownerLink: ownerLink ?? this.ownerLink,
+        indexFailed: indexFailed ?? this.indexFailed,
+        appProblem: appProblem ?? this.appProblem,
       );
 
   @override
@@ -375,6 +459,14 @@ class PublishState extends Equatable {
         weakPasswordAccepted,
         imageProcessing,
         checkingWallet,
+        isApp,
+        appIndex,
+        appSinglePage,
+        appOpens,
+        appReview,
+        ownerLink,
+        indexFailed,
+        appProblem,
       ];
 }
 

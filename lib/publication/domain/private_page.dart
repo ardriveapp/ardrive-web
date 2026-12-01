@@ -95,8 +95,9 @@ Future<Uint8List?> ownerPublicationKey(
   Map<String, dynamic> settings,
   List<int> driveKey, {
   Sealing? sealing,
+  bool allowApp = false,
 }) async {
-  final page = readPrivatePublication(settings);
+  final page = readPrivatePublication(settings, allowApp: allowApp);
   final slot = page.ownerSlot;
   if (slot == null) return null;
   final seal = sealing ?? Sealing();
@@ -153,13 +154,17 @@ Future<List<Map<String, Object?>>> pageSlots({
 /// Throws a [SealError] when the page's password slot doesn't parse under
 /// the reader's own rules: a gateway that slipped one in would otherwise have
 /// it carried into every later version.
-List<Map<String, Object?>> slotsOf(Map<String, dynamic> settings) {
+List<Map<String, Object?>> slotsOf(
+  Map<String, dynamic> settings, {
+  bool allowApp = false,
+}) {
   final slots = [
     for (final slot in settings['slots'] as List? ?? const [])
       if (slot is Map) Map<String, Object?>.from(slot),
   ];
   if (slots.any((s) => s['type'] == 'password') &&
-      readPrivatePublication(settings).passwordSlot == null) {
+      readPrivatePublication(settings, allowApp: allowApp).passwordSlot ==
+          null) {
     throw const SealError(
       SealErrorCode.invalid,
       "the page's password slot is malformed or out of bounds",

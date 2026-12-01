@@ -730,7 +730,16 @@ class DataResultWithContents<T> {
 }
 
 /// The gzip of [file], or null when it is to be uploaded as it is.
-Future<Uint8List?> _gzipForDeployment(IOFile file, int length) async {
+///
+/// [expectedSize] is the `size` the metadata records. When the bytes read are
+/// not that many (the file changed after the review), nothing is compressed:
+/// a gzip whose decoded length is not the recorded `size` is refused by every
+/// reader, so the file goes up plain, as it would without the option.
+Future<Uint8List?> _gzipForDeployment(
+  IOFile file,
+  int length,
+  int expectedSize,
+) async {
   if (!CompressionPolicy.isCompressible(
     fileName: file.name,
     contentType: file.contentType,
@@ -740,6 +749,11 @@ Future<Uint8List?> _gzipForDeployment(IOFile file, int length) async {
   }
 
   final raw = await file.readAsBytes();
+  if (raw.length != expectedSize) {
+    logger.w('Not compressing ${file.name}: it is ${raw.length} bytes now, '
+        'not the $expectedSize recorded');
+    return null;
+  }
   final gzipped = CompressionPolicy.compressIfSmaller(raw);
   if (gzipped == null) {
     logger.d('Not compressing ${file.name}: no smaller as gzip');
@@ -773,26 +787,33 @@ Future<UploadFilePreparation> prepareDataItems({
   Stream<Uint8List> Function([int, int?]) dataStream = file.openReadStream;
   var dataLength = await file.length;
 
-  // Text and code on a public drive travel gzipped when asked. The tag
-  // is added only when the gzip is what is signed, and the ArFS `size` of the
-  // metadata keeps the original length.
+  // Text and code travel gzipped when asked. On a public drive the tag
+  // is added only when the gzip is what is signed. On a private drive the
+  // gzip is made first and encrypted after, and there is never a tag: the
+  // encrypted metadata's `dataContentEncoding` is the only signal. The ArFS
+  // `size` of the metadata keeps the original length.
   // The metadata outlives a preparation (a retry prepares it again), so a tag
   // an earlier preparation added must not be signed onto bytes that are not
   // gzipped this time. The generator never writes this tag itself.
   // The same goes for the `dataContentEncoding` field of the metadata JSON,
   // which is written in step with the tag (and, unlike it, is the only signal
-  // there would be on private data, which is never compressed here).
+  // on private data).
   metadata.removeDataTag(EntityTag.contentEncoding);
   metadata.dataContentEncoding = null;
 
-  if (key == null && !metadata.isPrivate && metadata.compressDeployment) {
-    final gzipped = await _gzipForDeployment(file, dataLength);
+  // A private file is compressed only with its key in hand, so the gzip is
+  // always encrypted below; a key and a public file never meet.
+  final private = metadata.isPrivate;
+  if (private == (key != null) && metadata.compressDeployment) {
+    final gzipped = await _gzipForDeployment(file, dataLength, metadata.size);
     if (gzipped != null) {
       dataStream = ([start = 0, end]) => Stream.value(gzipped);
       dataLength = gzipped.length;
-      metadata.addDataTag(
-        Tag(EntityTag.contentEncoding, CompressionPolicy.contentEncodingGzip),
-      );
+      if (!private) {
+        metadata.addDataTag(
+          Tag(EntityTag.contentEncoding, CompressionPolicy.contentEncodingGzip),
+        );
+      }
       metadata.dataContentEncoding = CompressionPolicy.contentEncodingGzip;
     }
   }

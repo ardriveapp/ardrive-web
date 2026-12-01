@@ -825,6 +825,14 @@
   "@downloadNetworkErrorDescription": {
     "description": "Description for network error during download"
   },
+  "downloadCannotOpen": "यह फ़ाइल खोली नहीं जा सकती",
+  "@downloadCannotOpen": {
+    "description": "Title of the download failure dialog shown when a file stored gzipped does not unpack to the file it describes"
+  },
+  "downloadCannotOpenDescription": "कुछ भी सेव नहीं हुआ। फ़ाइल का डेटा उसके विवरण से मेल नहीं खाता।",
+  "@downloadCannotOpenDescription": {
+    "description": "Says that nothing was saved because the file's stored data cannot be unpacked, and that retrying cannot help"
+  },
   "downloadFileNotFound": "फ़ाइल नहीं मिली",
   "@downloadFileNotFound": {
     "description": "Title when downloaded file is not found on any gateway"
@@ -2833,6 +2841,10 @@
   "compressTextAndCodeHint": "वेबसाइट और कोड के लिए कम स्टोरेज।",
   "@compressTextAndCodeHint": {
     "description": "Upload options: what compressing text and code means for the files"
+  },
+  "compressTextAndCodePrivateHint": "कम स्टोरेज। ArDrive Desktop, CLI और पुराने संस्करण इन फ़ाइलों को पढ़ने योग्य नहीं रूप में सहेजते हैं।",
+  "@compressTextAndCodePrivateHint": {
+    "description": "Upload options, private drive: what compressing text and code means, and that ArDrive Desktop, the CLI and older versions save them unreadable"
   },
   "totalUploadSize": "कुल {size}",
   "@totalUploadSize": {
@@ -8597,6 +8609,49 @@
   "beingStoredPermanently": "स्थायी रूप से संग्रहीत हो रहा है",
   "usuallyWithinAnHour": "आमतौर पर एक घंटे के भीतर",
   "viewTransaction": "लेन-देन देखें",
+  "publicationPrivateApp": "निजी ऐप",
+  "publishAppTitleHint": "सबको दिखता है। “निजी ऐप” दिखाने के लिए खाली छोड़ें।",
+  "publishAppIndexLabel": "इंडेक्स फ़ाइल",
+  "publishAppIndexHint": "वह फ़ाइल जो लोग सबसे पहले देखते हैं।",
+  "publishAppSinglePage": "सिंगल-पेज ऐप",
+  "publishAppSinglePageHint": "ऐप में जो पाथ नहीं है, वह इंडेक्स खोलता है।",
+  "publishAppOpensHeading": "लोग इसे कैसे खोलें",
+  "publishAppOpenLink": "लिंक",
+  "publishAppOpenLinkHint": "लिंक वाला कोई भी इसे खोल सकता है।",
+  "publishAppOpenPassword": "पासवर्ड",
+  "publishAppOpenPasswordHint": "लिंक को साझा करना सुरक्षित है। लोगों को पासवर्ड भी चाहिए।",
+  "publishAppPasswordLabel": "पासवर्ड",
+  "publishAppPasswordExisting": "यह ऐप पासवर्ड से खुलता है। इसे बदला या हटाया नहीं जा सकता।",
+  "publishAppKeepsAccess": "जो इसे खोल सकता है, उसके पास इस संस्करण की पहुँच बनी रहती है।",
+  "publishAppReviewIndex": "इंडेक्स",
+  "publishAppReviewOpens": "खुलता है",
+  "publishAppCompressed": "{count, plural, =1{1 फ़ाइल संकुचित रूप में सहेजी गई है} other{{count} फ़ाइलें संकुचित रूप में सहेजी गई हैं}}",
+  "publishAppLeftOutHidden": "{count, plural, =1{1 छिपी फ़ाइल} other{{count} छिपी फ़ाइलें}}",
+  "publishAppLeftOutPending": "{count, plural, =1{1 फ़ाइल की अभी पुष्टि नहीं हुई} other{{count} फ़ाइलों की अभी पुष्टि नहीं हुई}}",
+  "publishAppShadowed": "{count, plural, =1{1 फ़ाइल ऐसे पाथ पर है जिसे ArDrive अपने लिए रखता है। वह नहीं खुलेगी।} other{{count} फ़ाइलें ऐसे पाथ पर हैं जिन्हें ArDrive अपने लिए रखता है। वे नहीं खुलेंगी।}}",
+  "publishAppWorkerNote": "इस ऐप का अपना सर्विस वर्कर है। वह नहीं चलेगा, और ऐप उसके बिना खुलता है।",
+  "publishAppLarge": "{count} फ़ाइलें। पहली बार खुलने में समय लग सकता है।",
+  "publishReviewPrivateApp": "सबको दिखता है: आपका जोड़ा शीर्षक, विवरण और चित्र, और यह कि यह ऐप मौजूद है। आपकी फ़ाइलों के नाम निजी रहते हैं। जो किसी संस्करण को खोल सकता है, उसकी पहुँच उस पर बनी रहती है, फ़ाइलें अपडेट या हटाने के बाद भी। इसे पूर्ववत नहीं किया जा सकता। ऐप परोसने वाले गेटवे पर भरोसा है कि वह उसे बिना बदले परोसेगा।",
+  "publishAppKeyInLink": "इस लिंक में ऐप की कुंजी है। इसे रखने वाला ऐप और उसके अपडेट खोल सकता है।",
+  "publishAppPasswordLinkNote": "साझा करना सुरक्षित है। इसे खोलने के लिए लोगों को पासवर्ड चाहिए।",
+  "publishAppBlockNoIndex": "इस फ़ोल्डर में {path} नहीं है। उसे जोड़ें, या कोई और इंडेक्स फ़ाइल चुनें।",
+  "publishAppBlockIndexPending": "{path} की Arweave पर अभी पुष्टि नहीं हुई है। थोड़ी देर में फिर कोशिश करें।",
+  "publishAppBlockTooMany": "एक ऐप में अधिकतम {max} फ़ाइलें हो सकती हैं। इस फ़ोल्डर में {count} हैं।",
+  "publishAppBlockCollision": "ये फ़ाइलें एक ही पाथ साझा करेंगी। हर जोड़ी की एक फ़ाइल का नाम बदलें:",
+  "publishAppBlockUnservable": "ऐप इन नामों को परोस नहीं सकता। इनका नाम बदलें:",
+  "publishAppBlockNotIndexed": "{count, plural, =1{1 फ़ाइल अभी इंडेक्स नहीं हुई।} other{{count} फ़ाइलें अभी इंडेक्स नहीं हुईं।}} थोड़ी देर में फिर कोशिश करें।",
+  "publishAppBlockCipher": "ये फ़ाइलें ऐसी एन्क्रिप्शन का उपयोग करती हैं जिसे ऐप नहीं खोल सकता:",
+  "publishAppBlockNoKey": "इस डिवाइस के पास इन फ़ाइलों की कुंजी नहीं है। ड्राइव अनलॉक करें और फिर कोशिश करें:",
+  "publishAppBlockCtrType": "ये बड़ी फ़ाइलें ऐसे प्रकार की हैं जिन्हें ऐप नहीं परोस सकता। इन्हें फ़ोल्डर से हटाएँ:",
+  "publishAppAndMore": "और {count} अन्य",
+  "publishKindPage": "पेज",
+  "publishKindPageHint": "लोग फ़ोल्डर की फ़ाइलें ब्राउज़ करते हैं।",
+  "publishKindApp": "ऐप",
+  "publishKindAppHint": "लोग फ़ोल्डर को वेबसाइट की तरह खोलते हैं।",
+  "publishAppBlockGzip": "ये संकुचित फ़ाइलें ऐप में नहीं खोली जा सकतीं। इन्हें संपीड़न के बिना फिर अपलोड करें:",
+  "publishAppEarlierLink": "पुराने लिंक वाले लोग अब भी पासवर्ड के बिना इसे खोल सकते हैं।",
+  "publishAppBlockStoredSize": "इन फ़ाइलों का संग्रहीत डेटा उनके विवरण से मेल नहीं खाता:",
+  "publishAppIndexFailed": "प्रकाशित हो गया, लेकिन ArDrive ऐप का पहला पेज नहीं खोल सका। कुछ मिनट रुककर इसे खोलें। फिर भी न खुले तो अपडेट प्रकाशित करें।",
   "amountSelectBy": "इसके अनुसार चुनें",
   "signOutFailed": "साइन आउट नहीं हो सका। फिर से कोशिश करें।",
   "publishVisitorsSee": "आगंतुक देखते हैं",

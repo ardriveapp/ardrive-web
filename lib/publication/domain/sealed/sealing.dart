@@ -223,14 +223,57 @@ class Sealing {
     String? input,
     List<int>? driveKey,
   }) async {
-    final page = readPrivatePublication(config);
+    final opened = await _open<SealedBlock>(
+      page: readPrivatePublication(config),
+      sealedBytes: sealedBytes,
+      linkKey: linkKey,
+      input: input,
+      driveKey: driveKey,
+      readBlock: readSealedBlock,
+    );
+    return OpenedPage(
+        publicationKey: opened.key, block: opened.block, via: opened.via);
+  }
+
+  /// Opens a private app's page the way [openPage] opens a drive or folder
+  /// page: the same keys, in the same order, with the same errors. The block
+  /// is the list of paths, and a page that is not an app's has none, so a key
+  /// that opens one is refused.
+  Future<OpenedApp> openApp({
+    required Object? config,
+    required Uint8List sealedBytes,
+    String? linkKey,
+    String? input,
+    List<int>? driveKey,
+  }) async {
+    final opened = await _open<SealedAppBlock>(
+      page: readPrivatePublication(config, allowApp: true),
+      sealedBytes: sealedBytes,
+      linkKey: linkKey,
+      input: input,
+      driveKey: driveKey,
+      readBlock: readSealedAppBlock,
+    );
+    return OpenedApp(
+        publicationKey: opened.key, block: opened.block, via: opened.via);
+  }
+
+  Future<({Uint8List key, T block, OpenedVia via})> _open<T>({
+    required PrivatePublication page,
+    required Uint8List sealedBytes,
+    required T Function(Object? json, Map config) readBlock,
+    String? linkKey,
+    String? input,
+    List<int>? driveKey,
+  }) async {
     if (sealedBytes.length > maxSealedBytes) {
       throw const SealError(
           SealErrorCode.invalid, 'the sealed part is too large');
     }
     final aad = sealedAad(page.config);
 
-    Future<OpenedPage?> attempt(Uint8List key, OpenedVia via) async {
+    Future<({Uint8List key, T block, OpenedVia via})?> attempt(
+        Uint8List key, OpenedVia via) async {
       final Uint8List plain;
       try {
         plain = await _decrypt(key, page.sealedIv, sealedBytes, aad);
@@ -255,9 +298,9 @@ class Sealing {
         throw const SealError(
             SealErrorCode.invalid, 'the sealed block is not JSON');
       }
-      final SealedBlock block;
+      final T block;
       try {
-        block = readSealedBlock(json, page.config);
+        block = readBlock(json, page.config);
       } on SealError {
         rethrow;
       } catch (_) {
@@ -268,7 +311,7 @@ class Sealing {
         throw const SealError(
             SealErrorCode.invalid, 'the sealed block could not be read');
       }
-      return OpenedPage(publicationKey: key, block: block, via: via);
+      return (key: key, block: block, via: via);
     }
 
     Future<Uint8List?> unwrapped(
@@ -340,5 +383,18 @@ class OpenedPage {
 
   final Uint8List publicationKey;
   final SealedBlock block;
+  final OpenedVia via;
+}
+
+/// An app's page, opened: the list of its paths.
+class OpenedApp {
+  const OpenedApp({
+    required this.publicationKey,
+    required this.block,
+    required this.via,
+  });
+
+  final Uint8List publicationKey;
+  final SealedAppBlock block;
   final OpenedVia via;
 }

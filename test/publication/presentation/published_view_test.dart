@@ -4,7 +4,9 @@ import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/core/crypto/crypto.dart' show DriveKey;
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/publication/data/publication_repository.dart';
+import 'package:ardrive/publication/domain/private_page.dart';
 import 'package:ardrive/publication/domain/publication_config.dart';
+import 'package:ardrive/publication/domain/sealed/seal_codec.dart' show b64u;
 import 'package:ardrive/publication/presentation/publish/published_view.dart';
 import 'package:ardrive/services/config/config.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
@@ -67,7 +69,7 @@ void main() {
     registerFallbackValue(SecretKey(Uint8List(32)));
   });
 
-  Future<void> pump(WidgetTester tester) async {
+  Future<void> pump(WidgetTester tester, {Publication? of}) async {
     await tester.pumpWidget(
       MultiProvider(
         providers: [
@@ -86,7 +88,7 @@ void main() {
                 child: PublishedView(
                   drive: drive,
                   folder: null,
-                  publication: publication,
+                  publication: of ?? publication,
                   onUpdate: () {},
                 ),
               ),
@@ -118,5 +120,148 @@ void main() {
     await tester.pumpAndSettle();
     expect(reads, 2);
     expect(find.text('Couldn’t read this page’s key.'), findsOneWidget);
+  });
+
+  group('a private app', () {
+    const folderId = 'a0a0a0a0-0000-4000-8000-0000000000f1';
+    final app = Publication([
+      PublishedVersion(
+        txId: 'LATEST',
+        publicationId: 'b0b0b0b0-0000-4000-8000-0000000000b1',
+        driveId: drive.id,
+        scope: const PublicationFolderScope(folderId),
+        publishedAt: DateTime.utc(2026, 11, 29),
+        isApp: true,
+      ),
+    ]);
+
+    Future<PublishedApp> read({String? password}) async {
+      final key = List.filled(32, 9);
+      final slots = await pageSlots(
+        publicationKey: Uint8List.fromList(key),
+        publicationId: app.id,
+        driveKey: Uint8List(32),
+        password: password,
+      );
+      return PublishedApp(
+        settings: {
+          'version': 3,
+          'privacy': 'private',
+          'publicationId': app.id,
+          'driveId': drive.id,
+          'scope': {'type': 'app', 'folderId': folderId},
+          'owner': 'O' * 43,
+          'title': 'Team tool',
+          'sealed': {
+            'path': 'sealed',
+            'txId': 'S' * 43,
+            'cipher': 'AES256-GCM',
+            'iv': b64u(List.filled(12, 1)),
+          },
+          'slots': slots,
+        },
+        folderId: folderId,
+        title: 'Team tool',
+        description: '',
+      );
+    }
+
+    testWidgets('reads itself with the app reader, never a page reader',
+        (tester) async {
+      final content = await read();
+      when(() => repository.readAppContent('LATEST'))
+          .thenAnswer((_) async => content);
+      await pump(tester, of: app);
+
+      verify(() => repository.readAppContent('LATEST')).called(1);
+      verifyNever(() => repository.readContent(any()));
+      expect(find.text('Team tool'), findsOneWidget);
+      // A link app's link holds its key, behind the reveal.
+      expect(find.textContaining('This link holds the app’s key.'),
+          findsOneWidget);
+      expect(find.text('Update'), findsOneWidget);
+      expect(find.text('Open page'), findsOneWidget);
+    });
+
+    testWidgets('says when its first page did not open', (tester) async {
+      final content = await read();
+      when(() => repository.readAppContent('LATEST'))
+          .thenAnswer((_) async => content);
+      final failed = Publication([
+        PublishedVersion(
+          txId: 'LATEST',
+          publicationId: app.id,
+          driveId: drive.id,
+          scope: const PublicationFolderScope(folderId),
+          publishedAt: DateTime.utc(2026, 11, 29),
+          isApp: true,
+          indexFailed: true,
+        ),
+      ]);
+      await pump(tester, of: failed);
+      expect(find.textContaining('couldn’t open the app’s first page'),
+          findsOneWidget);
+      expect(find.text('Open page'), findsOneWidget);
+
+      await pump(tester, of: app);
+      expect(find.textContaining('couldn’t open the app’s first page'),
+          findsNothing);
+    });
+
+    testWidgets('an app with a password has a link that is safe to post',
+        (tester) async {
+      // Argon2id runs on real time, outside the test's fake clock.
+      final content = (await tester
+          .runAsync(() => read(password: 'a long password right here')))!;
+      when(() => repository.readAppContent('LATEST'))
+          .thenAnswer((_) async => content);
+      await pump(tester, of: app);
+
+      expect(find.textContaining('Safe to post.'), findsOneWidget);
+      expect(
+          find.textContaining('This link holds the app’s key.'), findsNothing);
+      expect(find.textContaining('/LATEST/'), findsOneWidget);
+      expect(find.textContaining('k='), findsNothing,
+          reason: 'the shared link has no key in it');
+      // The owner can still open it, with the key.
+      expect(find.text('Open page'), findsOneWidget);
+    });
+
+    testWidgets('a locked drive still has a password app\'s link to copy',
+        (tester) async {
+      when(() => driveDao.getDriveKey(any(), any()))
+          .thenAnswer((_) async => null);
+      final content = (await tester
+          .runAsync(() => read(password: 'a long password right here')))!;
+      when(() => repository.readAppContent('LATEST'))
+          .thenAnswer((_) async => content);
+      await pump(tester, of: app);
+
+      expect(find.text('Unlock the drive to copy its link.'), findsNothing);
+      expect(find.textContaining('Safe to post.'), findsOneWidget);
+      expect(find.textContaining('/LATEST/'), findsOneWidget);
+    });
+
+    testWidgets('a locked drive has no link to copy for a link app',
+        (tester) async {
+      when(() => driveDao.getDriveKey(any(), any()))
+          .thenAnswer((_) async => null);
+      final content = await read();
+      when(() => repository.readAppContent('LATEST'))
+          .thenAnswer((_) async => content);
+      await pump(tester, of: app);
+
+      expect(find.text('Unlock the drive to copy its link.'), findsOneWidget);
+      expect(find.textContaining('/LATEST/'), findsNothing);
+    });
+
+    testWidgets('an app whose settings did not load offers a retry, no link',
+        (tester) async {
+      when(() => repository.readAppContent(any()))
+          .thenAnswer((_) async => throw Exception('gateway'));
+      await pump(tester, of: app);
+      expect(find.text('Couldn’t read this page’s key.'), findsOneWidget);
+      expect(find.text('Open page'), findsNothing);
+    });
   });
 }

@@ -161,4 +161,10 @@ enum FileDownloadFailureReason {
   /// disk under the file's own name, which reads as a corrupt file with no
   /// explanation. Not retryable - the bytes are fine, the key is missing.
   encryptedWithoutKey,
+
+  /// The file's metadata says its data is stored gzipped, and the data does not
+  /// unpack to the file the metadata describes ([StoredEncodingException]).
+  /// Nothing was saved: the stored bytes are not the file. Not retryable, since
+  /// fetching the same bytes again cannot change what they are.
+  fileCannotBeOpened,
 }

@@ -825,6 +825,14 @@
   "@downloadNetworkErrorDescription": {
     "description": "Description for network error during download"
   },
+  "downloadCannotOpen": "このファイルを開けません",
+  "@downloadCannotOpen": {
+    "description": "Title of the download failure dialog shown when a file stored gzipped does not unpack to the file it describes"
+  },
+  "downloadCannotOpenDescription": "何も保存されませんでした。ファイルのデータが詳細と一致しません。",
+  "@downloadCannotOpenDescription": {
+    "description": "Says that nothing was saved because the file's stored data cannot be unpacked, and that retrying cannot help"
+  },
   "downloadFileNotFound": "ファイルが見つかりません",
   "@downloadFileNotFound": {
     "description": "Title when downloaded file is not found on any gateway"
@@ -2833,6 +2841,10 @@
   "compressTextAndCodeHint": "ウェブサイトとコードのストレージを節約できます。",
   "@compressTextAndCodeHint": {
     "description": "Upload options: what compressing text and code means for the files"
+  },
+  "compressTextAndCodePrivateHint": "ストレージを節約できます。ArDrive Desktop、CLI、古いバージョンは、これらのファイルを読めない状態で保存します。",
+  "@compressTextAndCodePrivateHint": {
+    "description": "Upload options, private drive: what compressing text and code means, and that ArDrive Desktop, the CLI and older versions save them unreadable"
   },
   "totalUploadSize": "合計{size}",
   "@totalUploadSize": {
@@ -8597,6 +8609,49 @@
   "beingStoredPermanently": "永久保存中",
   "usuallyWithinAnHour": "通常は1時間以内",
   "viewTransaction": "トランザクションを表示",
+  "publicationPrivateApp": "プライベートアプリ",
+  "publishAppTitleHint": "全員に表示されます。空のままにすると「プライベートアプリ」と表示されます。",
+  "publishAppIndexLabel": "インデックスファイル",
+  "publishAppIndexHint": "最初に表示されるファイルです。",
+  "publishAppSinglePage": "シングルページアプリ",
+  "publishAppSinglePageHint": "アプリにないパスはインデックスを開きます。",
+  "publishAppOpensHeading": "開き方",
+  "publishAppOpenLink": "リンク",
+  "publishAppOpenLinkHint": "リンクを知っている人は誰でも開けます。",
+  "publishAppOpenPassword": "パスワード",
+  "publishAppOpenPasswordHint": "リンクは安全に投稿できます。開くにはパスワードも必要です。",
+  "publishAppPasswordLabel": "パスワード",
+  "publishAppPasswordExisting": "このアプリはパスワードで開きます。変更や削除はできません。",
+  "publishAppKeepsAccess": "開ける人は、このバージョンへのアクセスを保持します。",
+  "publishAppReviewIndex": "インデックス",
+  "publishAppReviewOpens": "開き方",
+  "publishAppCompressed": "{count, plural, =1{1 件のファイルが圧縮して保存されています} other{{count} 件のファイルが圧縮して保存されています}}",
+  "publishAppLeftOutHidden": "{count, plural, =1{非表示のファイル 1 件} other{非表示のファイル {count} 件}}",
+  "publishAppLeftOutPending": "{count, plural, =1{未確認のファイル 1 件} other{未確認のファイル {count} 件}}",
+  "publishAppShadowed": "{count, plural, =1{1 件のファイルは ArDrive が予約しているパスにあり、開けません。} other{{count} 件のファイルは ArDrive が予約しているパスにあり、開けません。}}",
+  "publishAppWorkerNote": "このアプリには独自のサービスワーカーがあります。実行されず、アプリはそれなしで開きます。",
+  "publishAppLarge": "{count} 件のファイル。初回の表示に時間がかかることがあります。",
+  "publishReviewPrivateApp": "全員に表示されるもの：追加したタイトル、説明、画像、およびこのアプリが存在すること。ファイル名は非公開のままです。バージョンを開ける人は、ファイルを更新または削除した後もそのバージョンへのアクセスを保持します。元に戻せません。アプリを配信するゲートウェイは、変更せずに配信すると信頼されます。",
+  "publishAppKeyInLink": "このリンクにはアプリの鍵が含まれています。持っている人は誰でもアプリと更新を開けます。",
+  "publishAppPasswordLinkNote": "安全に投稿できます。開くにはパスワードが必要です。",
+  "publishAppBlockNoIndex": "このフォルダに {path} がありません。追加するか、別のインデックスファイルを選んでください。",
+  "publishAppBlockIndexPending": "{path} はまだ Arweave で確認されていません。しばらくしてからもう一度お試しください。",
+  "publishAppBlockTooMany": "アプリのファイルは最大 {max} 件です。このフォルダには {count} 件あります。",
+  "publishAppBlockCollision": "これらのファイルは同じパスになります。各組のどちらか一方の名前を変更してください：",
+  "publishAppBlockUnservable": "アプリはこれらの名前を配信できません。名前を変更してください：",
+  "publishAppBlockNotIndexed": "{count, plural, =1{1 件のファイルがまだインデックスされていません。} other{{count} 件のファイルがまだインデックスされていません。}}しばらくしてからもう一度お試しください。",
+  "publishAppBlockCipher": "これらのファイルはアプリが開けない暗号化を使っています：",
+  "publishAppBlockNoKey": "この端末にはこれらのファイルの鍵がありません。ドライブのロックを解除してもう一度お試しください：",
+  "publishAppBlockCtrType": "これらの大きなファイルはアプリが配信できない種類です。フォルダから移動してください：",
+  "publishAppAndMore": "ほか {count} 件",
+  "publishKindPage": "ページ",
+  "publishKindPageHint": "フォルダのファイルを閲覧できます。",
+  "publishKindApp": "アプリ",
+  "publishKindAppHint": "フォルダをウェブサイトとして開きます。",
+  "publishAppBlockGzip": "これらの圧縮ファイルはアプリで開けません。圧縮せずにもう一度アップロードしてください：",
+  "publishAppEarlierLink": "以前のリンクを持つ人は、パスワードなしで今も開けます。",
+  "publishAppBlockStoredSize": "これらのファイルの保存データが詳細と一致しません:",
+  "publishAppIndexFailed": "公開しましたが、ArDrive はアプリの最初のページを開けませんでした。数分待ってから開いてください。それでも開かない場合は、更新を公開してください。",
   "amountSelectBy": "選択方法",
   "signOutFailed": "サインアウトできませんでした。もう一度お試しください。",
   "publishVisitorsSee": "訪問者に見せる表示",

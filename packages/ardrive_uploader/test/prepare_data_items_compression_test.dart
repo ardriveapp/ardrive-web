@@ -1,6 +1,7 @@
 @TestOn('vm')
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
@@ -9,6 +10,7 @@ import 'package:archive/archive.dart';
 import 'package:ardrive_io/ardrive_io.dart';
 import 'package:ardrive_uploader/ardrive_uploader.dart';
 import 'package:ardrive_uploader/src/data_bundler.dart';
+import 'package:ardrive_uploader/src/upload_dispatcher.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:arweave/arweave.dart';
 import 'package:arweave/utils.dart';
@@ -17,6 +19,47 @@ import 'package:mocktail/mocktail.dart';
 import 'package:test/test.dart';
 
 class MockAppInfoServices extends Mock implements AppInfoServices {}
+
+class _MockFileStrategy extends Mock implements UploadFileStrategy {}
+
+class _MockFolderStrategy extends Mock
+    implements UploadFolderStructureStrategy {}
+
+class _MockThumbnailStrategy extends Mock implements UploadThumbnailStrategy {}
+
+class _MockBundler extends Mock implements DataBundler {}
+
+class _MockController extends Mock implements UploadController {}
+
+class _MockTransaction extends Mock implements TransactionResult {}
+
+/// A file that counts how often its bytes are read whole.
+class _CountingFile extends IOFile {
+  _CountingFile(this._inner) : super(contentType: _inner.contentType);
+
+  final IOFile _inner;
+  int reads = 0;
+
+  @override
+  String get name => _inner.name;
+  @override
+  String get path => _inner.path;
+  @override
+  DateTime get lastModifiedDate => _inner.lastModifiedDate;
+  @override
+  FutureOr<int> get length => _inner.length;
+  @override
+  Future<Uint8List> readAsBytes() {
+    reads++;
+    return _inner.readAsBytes();
+  }
+
+  @override
+  Future<String> readAsString() => _inner.readAsString();
+  @override
+  Stream<Uint8List> openReadStream([int start = 0, int? end]) =>
+      _inner.openReadStream(start, end);
+}
 
 const _contentEncoding = 'Content-Encoding';
 
@@ -356,8 +399,27 @@ void main() {
   });
 
   group('prepareDataItems on a private drive', () {
-    test('never compresses, flag or not', () async {
-      final driveKey = SecretKey(List<int>.generate(32, (i) => i));
+    final driveKey = SecretKey(List<int>.generate(32, (i) => i));
+
+    test('without the flag, is what it was: no field, plain size', () async {
+      final (metadata, preparation, _) = await prepare(
+        'app.js',
+        script,
+        isPrivate: true,
+        driveKey: driveKey,
+        compress: false,
+      );
+
+      expect(tag(metadata, _contentEncoding), isNull);
+      expect(metadata.toJson().containsKey('dataContentEncoding'), isFalse);
+      expect(tag(metadata, 'Cipher'), isNotNull);
+      // GCM adds its 16-byte tag to the plaintext.
+      expect(
+          preparation.dataSignedDataItemResult!.dataSize, script.length + 16);
+    });
+
+    test('gzips before it encrypts: smaller ciphertext, the field, no tag',
+        () async {
       final (metadata, preparation, _) = await prepare(
         'app.js',
         script,
@@ -365,11 +427,95 @@ void main() {
         driveKey: driveKey,
       );
 
+      final gz = CompressionPolicy.gzipDeterministic(script);
+      final signed = preparation.dataSignedDataItemResult!;
+      // The ciphertext is the gzip plus the GCM tag, smaller than the file.
+      expect(signed.dataSize, gz.length + 16);
+      expect(signed.dataSize, lessThan(script.length));
+      expect(tag(metadata, 'Cipher'), 'AES256-GCM');
+
+      // Never a Content-Encoding tag on private data: not on the metadata's
+      // data tags, not on any signed item.
       expect(tag(metadata, _contentEncoding), isNull);
+      for (final f in preparation.dataItemFiles) {
+        expect(
+          f.tags.map((t) => decodeBase64ToString(t.name)),
+          isNot(contains(_contentEncoding)),
+        );
+      }
+
+      // The encrypted metadata says so, and keeps the original size.
+      expect(metadata.toJson()['dataContentEncoding'], 'gzip');
+      expect(metadata.toJson()['size'], script.length);
+      expect(
+        metadata
+            .getEntityMetadataTags()
+            .where((t) => t.name == _contentEncoding),
+        isEmpty,
+      );
+    });
+
+    test('the metadata item is encrypted: the field is not in the clear',
+        () async {
+      final (_, preparation, _) = await prepare(
+        'app.js',
+        script,
+        isPrivate: true,
+        driveKey: driveKey,
+      );
+      final bytes = await _bytesOf(preparation.metadataSignedDataItemResult!);
+      expect(utf8.decode(bytes, allowMalformed: true),
+          isNot(contains('dataContentEncoding')));
+    });
+
+    test('a retry that does not compress clears the field and signs plain',
+        () async {
+      final (metadata, _, _) = await prepare(
+        'app.js',
+        script,
+        isPrivate: true,
+        driveKey: driveKey,
+      );
+      final raw = await IOFile.fromData(
+        noise,
+        name: 'app.js',
+        lastModifiedDate: DateTime(2026, 11, 16),
+      );
+      final second = await prepareDataItems(
+        file: raw,
+        metadata: metadata,
+        wallet: wallet,
+        driveKey: driveKey,
+        addThumbnail: false,
+      );
       expect(metadata.toJson().containsKey('dataContentEncoding'), isFalse);
-      expect(tag(metadata, 'Cipher'), isNotNull);
-      expect(preparation.dataSignedDataItemResult!.dataSize,
-          greaterThanOrEqualTo(script.length));
+      expect(tag(metadata, _contentEncoding), isNull);
+      expect(second.dataSignedDataItemResult!.dataSize, noise.length + 16);
+    });
+
+    test('an image is left alone', () async {
+      final (metadata, preparation, _) = await prepare(
+        'logo.png',
+        noise,
+        isPrivate: true,
+        driveKey: driveKey,
+      );
+      expect(metadata.toJson().containsKey('dataContentEncoding'), isFalse);
+      expect(tag(metadata, _contentEncoding), isNull);
+      expect(preparation.dataSignedDataItemResult!.dataSize, noise.length + 16);
+    });
+
+    test('a file over 8 MiB is left alone', () async {
+      final big = Uint8List(CompressionPolicy.maxCompressibleBytes + 1);
+      final (metadata, preparation, _) = await prepare(
+        'big.json',
+        big,
+        isPrivate: true,
+        driveKey: driveKey,
+      );
+      expect(metadata.toJson().containsKey('dataContentEncoding'), isFalse);
+      expect(tag(metadata, _contentEncoding), isNull);
+      expect(preparation.dataSignedDataItemResult!.dataSize, big.length + 16);
     });
 
     test('the flag alone, with no key, is not enough on a private file',
@@ -377,6 +523,184 @@ void main() {
       final (metadata, _, _) = await prepare('app.js', script, isPrivate: true);
       expect(tag(metadata, _contentEncoding), isNull);
       expect(metadata.toJson().containsKey('dataContentEncoding'), isFalse);
+    });
+
+    test('a key on a public file does not compress either', () async {
+      final (metadata, _, _) =
+          await prepare('app.js', script, driveKey: driveKey);
+      expect(tag(metadata, _contentEncoding), isNull);
+      expect(metadata.toJson().containsKey('dataContentEncoding'), isFalse);
+    });
+  });
+
+  group('prepareDataItems when the file changed since the review', () {
+    final driveKey = SecretKey(List<int>.generate(32, (i) => i));
+
+    Future<ARFSFileUploadMetadata> metadataFor(
+        IOFile file, bool isPrivate) async {
+      return await generator.generateMetadata(
+        file,
+        arguments: ARFSUploadMetadataArgs(
+          isPrivate: isPrivate,
+          type: UploadType.turbo,
+          driveId: 'drive-id',
+          parentFolderId: 'folder-id',
+          compressDeployment: true,
+        ),
+      ) as ARFSFileUploadMetadata;
+    }
+
+    for (final isPrivate in [false, true]) {
+      test('${isPrivate ? 'private' : 'public'}: goes up plain, with no field',
+          () async {
+        final reviewed = await IOFile.fromData(
+          script,
+          name: 'app.js',
+          lastModifiedDate: DateTime(2026, 11, 16),
+        );
+        final metadata = await metadataFor(reviewed, isPrivate);
+        // The file grows after the review recorded its size.
+        final edited = await IOFile.fromData(
+          Uint8List.fromList([...script, ...script]),
+          name: 'app.js',
+          lastModifiedDate: DateTime(2026, 11, 16),
+        );
+        final preparation = await prepareDataItems(
+          file: edited,
+          metadata: metadata,
+          wallet: wallet,
+          driveKey: isPrivate ? driveKey : null,
+          addThumbnail: false,
+        );
+
+        expect(metadata.toJson().containsKey('dataContentEncoding'), isFalse);
+        expect(tag(metadata, _contentEncoding), isNull);
+        expect(preparation.dataSignedDataItemResult!.dataSize,
+            script.length * 2 + (isPrivate ? 16 : 0));
+      });
+    }
+  });
+
+  group('compression and retries on a private drive', () {
+    test('the choice reaches the metadata of a private file', () async {
+      final file = await IOFile.fromData(
+        script,
+        name: 'app.js',
+        lastModifiedDate: DateTime(2026, 11, 16),
+      );
+      for (final choice in [true, false]) {
+        final metadata = await generator.generateMetadata(
+          file,
+          arguments: ARFSUploadMetadataArgs(
+            isPrivate: true,
+            type: UploadType.d2n,
+            driveId: 'drive-id',
+            parentFolderId: 'folder-id',
+            compressDeployment: choice,
+          ),
+        ) as ARFSFileUploadMetadata;
+        expect(metadata.compressDeployment, choice);
+        expect(metadata.isPrivate, isTrue);
+      }
+    });
+
+    test('a D2N retry sends the signed preparation and does not gzip again',
+        () async {
+      final driveKey = SecretKey(List<int>.generate(32, (i) => i));
+      final inner = await IOFile.fromData(
+        script,
+        name: 'app.js',
+        lastModifiedDate: DateTime(2026, 11, 16),
+        contentType: 'text/javascript',
+      );
+      final counting = _CountingFile(inner);
+      final metadata = await generator.generateMetadata(
+        counting,
+        arguments: ARFSUploadMetadataArgs(
+          isPrivate: true,
+          type: UploadType.d2n,
+          driveId: 'drive-id',
+          parentFolderId: 'folder-id',
+          compressDeployment: true,
+        ),
+      ) as ARFSFileUploadMetadata;
+
+      registerFallbackValue(FileUploadTask(
+        file: inner,
+        metadata: metadata,
+        type: UploadType.d2n,
+        uploadThumbnail: false,
+      ));
+      registerFallbackValue(wallet);
+      registerFallbackValue(_MockController());
+      final strategy = _MockFileStrategy();
+      final calls = <({List<DataItemFile> items, bool resend})>[];
+      var attempt = 0;
+      when(() => strategy.upload(
+            dataItems: any(named: 'dataItems'),
+            task: any(named: 'task'),
+            wallet: any(named: 'wallet'),
+            controller: any(named: 'controller'),
+            verifyCancel: any(named: 'verifyCancel'),
+            signedDataItemResults: any(named: 'signedDataItemResults'),
+            resendSignedTransaction: any(named: 'resendSignedTransaction'),
+          )).thenAnswer((invocation) async {
+        calls.add((
+          items: invocation.namedArguments[#dataItems] as List<DataItemFile>,
+          resend: invocation.namedArguments[#resendSignedTransaction] as bool,
+        ));
+        if (++attempt == 1) throw Exception('network');
+      });
+
+      final dispatcher = UploadDispatcher(
+        uploadStrategy: strategy,
+        dataBundler: _MockBundler(),
+        uploadFolderStrategy: _MockFolderStrategy(),
+        uploadThumbnailStrategy: _MockThumbnailStrategy(),
+      );
+      final controller = _MockController();
+      FileUploadTask task = FileUploadTask(
+        file: counting,
+        metadata: metadata,
+        type: UploadType.d2n,
+        uploadThumbnail: false,
+        encryptionKey: driveKey,
+        id: 'task-1',
+      );
+      when(() => controller.tasks).thenReturn({'task-1': task});
+      when(() => controller.updateProgress(task: any(named: 'task')))
+          .thenReturn(null);
+
+      final first = await dispatcher.send(
+        task: task,
+        wallet: wallet,
+        controller: controller,
+        verifyCancel: () => false,
+      );
+      expect(first.success, isFalse);
+      expect(counting.reads, 1);
+      final signedSize = metadata.toJson()['size'];
+
+      // The transaction was built and posted: the retry carries it.
+      final tx = _MockTransaction();
+      when(() => tx.id).thenReturn('tx-id');
+      task =
+          task.copyWith(uploadItem: TransactionUploadItem(size: 1, data: tx));
+      when(() => controller.tasks).thenReturn({'task-1': task});
+      final second = await dispatcher.send(
+        task: task,
+        wallet: wallet,
+        controller: controller,
+        verifyCancel: () => false,
+      );
+
+      expect(second.success, isTrue);
+      expect(calls.last.resend, isTrue);
+      expect(identical(calls.last.items, calls.first.items), isTrue);
+      // Not read, so not gzipped, again.
+      expect(counting.reads, 1);
+      expect(metadata.toJson()['dataContentEncoding'], 'gzip');
+      expect(metadata.toJson()['size'], signedSize);
     });
   });
 

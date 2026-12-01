@@ -3,13 +3,25 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart' show GZipDecoder;
+import 'package:cryptography/cryptography.dart' show Sha256;
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:ardrive/publication/domain/private_app.dart'
+    show DataCipherTags;
 import 'package:ardrive/publication/domain/publication_config.dart';
+import 'package:ardrive/publication/domain/sealed/seal_codec.dart'
+    show SealError, parsePublicationText, readPrivatePublication;
+import 'package:ardrive/publication/domain/publication_files.dart'
+    show buildPublicationIndexHtml, privateAppLoaderPaths, privateAppUnlockPath;
 import 'package:ardrive/services/arweave/graphql/graphql_api.graphql.dart';
 import 'package:ardrive/utils/graphql_retry.dart';
 import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive_utils/ardrive_utils.dart' show EntityTag, EntityTypeTag;
 import 'package:equatable/equatable.dart';
 import 'package:http/http.dart' as http;
+
+/// IDs in one `transactions(ids:)` query of a data cipher lookup. Gateways
+/// take more (turbo-gateway 250), but 100 is what the app already asks for.
+const dataCipherChunkSize = 100;
 
 /// One version of a publication: a Publication entity (docs/ArweaveFS.md,
 /// "Publication"), which is the manifest a link opens.
@@ -21,6 +33,8 @@ class PublishedVersion extends Equatable {
     required this.scope,
     required this.publishedAt,
     this.minedAtHeight,
+    this.isApp = false,
+    this.indexFailed = false,
   });
 
   final String txId;
@@ -37,9 +51,25 @@ class PublishedVersion extends Equatable {
   /// Null while it is not in a block yet.
   final int? minedAtHeight;
 
+  /// Whether it carries `Publication-Kind: app`: a private app, whose scope
+  /// is its folder. The tag is optional, so false means "not known to be".
+  final bool isApp;
+
+  /// Known only to the session that published it: an app whose first page
+  /// did not open when the publisher read it back with its own key.
+  final bool indexFailed;
+
   @override
-  List<Object?> get props =>
-      [txId, publicationId, driveId, scope, publishedAt, minedAtHeight];
+  List<Object?> get props => [
+        txId,
+        publicationId,
+        driveId,
+        scope,
+        publishedAt,
+        minedAtHeight,
+        isApp,
+        indexFailed,
+      ];
 }
 
 /// A publication and its versions, newest first.
@@ -84,6 +114,10 @@ class PublishedContent {
 /// Where a release says which publications it opens.
 const publicationCapabilitiesPath = 'publication-capabilities.json';
 
+/// The `privateApps` this build writes apps for, and the one a release's
+/// `publication-capabilities.json` must list for the option to be offered.
+const privateAppsCapability = 1;
+
 class PublicationRelease {
   const PublicationRelease({
     required this.manifestId,
@@ -91,6 +125,9 @@ class PublicationRelease {
     required this.indexHtml,
     required this.version,
     this.publicationVersion = 1,
+    this.privateApps = 0,
+    this.unlockHtml,
+    this.loaderProblem,
   });
 
   final String manifestId;
@@ -102,6 +139,26 @@ class PublicationRelease {
   /// `publication-capabilities.json`; 1 for a release built before it.
   final int publicationVersion;
 
+  /// The private app loader's version, from `privateApps` in the same file;
+  /// 0 for a release without the loader.
+  final int privateApps;
+
+  /// The release's `private-app/unlock.html`, which an app's `index.html` is
+  /// made from. Read only when the release declares the loader.
+  final String? unlockHtml;
+
+  /// Why the release's loader can't be trusted for an app, or null when each
+  /// of its files is the one this build of ArDrive carries (`web/private-app/*`
+  /// and the Argon2 file, read from the app's own origin) or the check was
+  /// not asked for. A release whose files differ, or that this build can't
+  /// compare, is not one to pin a loader from: the publisher refuses it.
+  final String? loaderProblem;
+
+  /// Whether the release carries the private app loader, so that an app
+  /// published against it opens. Without it the option is not offered.
+  bool get opensPrivateApps =>
+      privateApps >= privateAppsCapability && unlockHtml != null;
+
   /// Whether the release opens file pages.
   bool get opensFilePages =>
       publicationVersion >= PublicationConfig.fileScopeVersion;
@@ -109,6 +166,32 @@ class PublicationRelease {
   /// Whether the release opens private drive and folder pages.
   bool get opensPrivatePages =>
       publicationVersion >= PublicationConfig.privatePageVersion;
+}
+
+/// What a private app's version holds, read back to publish an update.
+class PublishedApp {
+  const PublishedApp({
+    required this.settings,
+    required this.folderId,
+    required this.title,
+    required this.description,
+    this.keywords = const [],
+    this.paths = const {},
+  });
+
+  /// Its `publication.json` as it was read: [slotsOf] and
+  /// [ownerPublicationKey] (with `allowApp`) take the slots and the key from
+  /// it.
+  final Map<String, dynamic> settings;
+
+  /// The app's folder.
+  final String folderId;
+  final String title;
+  final String description;
+  final List<String> keywords;
+
+  /// The version's own paths by transaction ID: `sealed` and any images.
+  final Map<String, String> paths;
 }
 
 class PublicationReadException implements Exception {
@@ -131,13 +214,21 @@ class PublicationRepository {
     required GraphQLRetry graphQLRetry,
     required String Function() gatewayUrl,
     http.Client? client,
+    Future<Uint8List?> Function(String path)? ownFile,
   })  : _graphQLRetry = graphQLRetry,
         _gatewayUrl = gatewayUrl,
-        _client = client ?? http.Client();
+        _client = client ?? http.Client(),
+        _ownFile = ownFile;
 
   final GraphQLRetry _graphQLRetry;
   final String Function() _gatewayUrl;
   final http.Client _client;
+
+  /// A file of this build of the web app, by its path in the build (such as
+  /// `private-app/sw.js`), or null when it can't be had. Where it is not
+  /// given, the web app fetches it from its own origin and any other build
+  /// has none.
+  final Future<Uint8List?> Function(String path)? _ownFile;
 
   /// What this session published, by the wallet that published it: one tab
   /// can sign out and in as someone else.
@@ -250,6 +341,7 @@ class PublicationRepository {
       scope: scope,
       publishedAt: DateTime.fromMillisecondsSinceEpoch(unixTime * 1000),
       minedAtHeight: node.block?.height,
+      isApp: tags[EntityTag.publicationKind] == 'app',
     );
   }
 
@@ -285,6 +377,63 @@ class PublicationRepository {
     );
   }
 
+  /// Reads back a private app's version: its `publication.json` as it is, and
+  /// the transactions of its own paths. An update needs the settings for the
+  /// slots, which give back the publication key. Not [readContent]: that
+  /// parses a page, and a page's reader refuses an app.
+  /// Throws [PublicationReadException].
+  Future<PublishedApp> readAppContent(String manifestTxId) async {
+    final manifest = await _readJson(manifestTxId);
+    final paths = (manifest['paths'] as Map?)?.cast<String, dynamic>() ?? {};
+    String? idOf(String path) => (paths[path] as Map?)?['id'] as String?;
+    final configId = idOf('publication.json');
+    if (configId == null) {
+      throw const PublicationReadException('no publication.json');
+    }
+    final String text;
+    final Map<String, dynamic> settings;
+    try {
+      text = utf8.decode(await _read(configId));
+      final decoded = parsePublicationText(text);
+      if (decoded is! Map<String, dynamic>) {
+        throw const PublicationReadException('publication.json: not an object');
+      }
+      settings = decoded;
+      // The spec's checks, app scope allowed: a page that is not an app, or a
+      // slot out of bounds, is not one to update here.
+      readPrivatePublication(settings, allowApp: true);
+    } on SealError catch (e) {
+      throw PublicationReadException('publication.json: ${e.message}');
+    } on FormatException catch (e) {
+      throw PublicationReadException('publication.json: ${e.message}');
+    }
+    final scope = settings['scope'];
+    if (scope is! Map || scope['type'] != 'app') {
+      throw const PublicationReadException('not a private app');
+    }
+    final keywords = settings['keywords'];
+    return PublishedApp(
+      settings: settings,
+      folderId: scope['folderId'] as String,
+      title: settings['title'] as String,
+      description: settings['description'] as String? ?? '',
+      keywords: keywords is List ? [...keywords.whereType<String>()] : const [],
+      paths: {
+        for (final path in _appOwnPaths)
+          if (idOf(path) case final id?) path: id,
+      },
+    );
+  }
+
+  static const _appOwnPaths = [
+    'sealed',
+    'icon-32.png',
+    'icon-180.png',
+    'icon-512.png',
+    'cover.jpg',
+    'social.jpg',
+  ];
+
   static const _ownPaths = [
     'snapshot',
     'sealed',
@@ -319,15 +468,43 @@ class PublicationRepository {
       }
     }
     var publicationVersion = 1;
+    var privateApps = 0;
     final capabilitiesId =
         (paths[publicationCapabilitiesPath] as Map?)?['id'] as String?;
     if (capabilitiesId != null) {
       try {
-        final declared =
-            (await _readJson(capabilitiesId))['publicationVersion'];
+        final capabilities = await _readJson(capabilitiesId);
+        final declared = capabilities['publicationVersion'];
         if (declared is int && declared > 1) publicationVersion = declared;
+        final apps = capabilities['privateApps'];
+        if (apps is int && apps >= privateAppsCapability) privateApps = apps;
       } catch (e) {
         logger.w('[publication] the release has unreadable capabilities');
+      }
+    }
+    // A release that says it has the loader but lacks a file of it, or its
+    // unlock page, is not one an app can open from: it counts as having none.
+    String? unlockHtml;
+    if (privateApps > 0) {
+      final listed = privateAppLoaderPaths.values
+              .every((path) => (paths[path] as Map?)?['id'] is String) &&
+          (paths[privateAppUnlockPath] as Map?)?['id'] is String;
+      if (!listed) {
+        logger.w('[publication] the release declares private apps but lacks '
+            'a loader file');
+        privateApps = 0;
+      } else {
+        try {
+          final html = utf8.decode(await _read(
+              (paths[privateAppUnlockPath] as Map)['id'] as String));
+          // The same step the publisher takes: a page it can't write the
+          // head into is a release no app can be made from.
+          buildPublicationIndexHtml(html, title: '', description: '');
+          unlockHtml = html;
+        } catch (e) {
+          logger.w('[publication] the release has an unreadable unlock page');
+          privateApps = 0;
+        }
       }
     }
     return PublicationRelease(
@@ -336,7 +513,131 @@ class PublicationRepository {
       indexHtml: utf8.decode(await _read(indexId)),
       version: version,
       publicationVersion: publicationVersion,
+      privateApps: privateApps,
+      unlockHtml: unlockHtml,
+      loaderProblem: privateApps > 0 ? await _loaderProblem(paths) : null,
     );
+  }
+
+  /// Compares each loader file of the release [paths] with the same file in
+  /// this build of the web app, by SHA-256. An app pins the release's loader
+  /// for ever, and the gateway that handed over its transaction IDs is not
+  /// trusted to have named the right ones. Null when they all match; else a
+  /// sentence that says so plainly.
+  Future<String?> _loaderProblem(Map<String, dynamic> paths) async {
+    final files = [
+      ...privateAppLoaderPaths.values,
+      privateAppUnlockPath,
+    ];
+    final differing = <String>[];
+    try {
+      for (final path in files) {
+        final mine = await (_ownFile ?? _fetchOwnFile)(path);
+        if (mine == null) {
+          return "ArDrive couldn't read its own copy of the app loader to "
+              'check the release against it, so it will not publish an app. '
+              'Reload ArDrive and try again.';
+        }
+        final theirs = await _read((paths[path] as Map)['id'] as String);
+        if (!_sameBytes(await _sha256(mine), await _sha256(theirs))) {
+          differing.add(path);
+        }
+      }
+    } on PublicationReadException catch (e) {
+      logger.w('[publication] could not read a loader file: $e');
+      return "ArDrive couldn't read the release's app loader from the "
+          'gateway. Try again in a minute.';
+    }
+    if (differing.isEmpty) return null;
+    logger.w('[publication] the release loader differs from this build: '
+        '${differing.join(', ')}');
+    return 'The release\'s app loader is not the one in this version of '
+        'ArDrive, so ArDrive will not publish an app from it. Update ArDrive '
+        'or try again later.';
+  }
+
+  /// A file served beside this web app, by its path. Null off the web, and
+  /// when the app's own origin doesn't have it.
+  Future<Uint8List?> _fetchOwnFile(String path) async {
+    if (!kIsWeb) return null;
+    try {
+      final response = await _client.get(Uri.base.resolve(path));
+      return response.statusCode == 200 ? response.bodyBytes : null;
+    } catch (e) {
+      logger.w('[publication] could not read own file $path: $e');
+      return null;
+    }
+  }
+
+  static Future<List<int>> _sha256(List<int> bytes) async =>
+      (await Sha256().hash(bytes)).bytes;
+
+  static bool _sameBytes(List<int> a, List<int> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  /// The `Cipher` and `Cipher-IV` tags of each of [txIds] (data
+  /// transactions), for a private app's sealed list, which the loader cannot
+  /// look up. By transaction ID; an ID the gateway has no node for is absent,
+  /// which is a transaction not indexed yet (a Turbo upload of the last hour
+  /// can be one), not a failure. A node that is there without the tags is
+  /// present with null fields.
+  ///
+  /// [chunkSize] IDs go in each `transactions(ids:)` query. A query that
+  /// fails fails the call, since "not indexed yet" must not be claimed of
+  /// IDs that were never asked about. Throws [PublicationReadException].
+  Future<Map<String, DataCipherTags>> readDataCiphers(
+    Iterable<String> txIds, {
+    int chunkSize = dataCipherChunkSize,
+  }) async {
+    assert(chunkSize > 0);
+    final wanted = txIds.toSet().toList();
+    final found = <String, DataCipherTags>{};
+    for (var i = 0; i < wanted.length; i += chunkSize) {
+      final chunk = wanted.sublist(
+          i, i + chunkSize > wanted.length ? wanted.length : i + chunkSize);
+      final DataCiphersByIds$Query$TransactionConnection transactions;
+      try {
+        final response = await _graphQLRetry.execute(
+          DataCiphersByIdsQuery(
+            variables: DataCiphersByIdsArguments(
+              ids: chunk,
+              first: chunk.length,
+            ),
+          ),
+        );
+        final data = response.data;
+        if (data == null) {
+          throw const PublicationReadException('GraphQL returned no data');
+        }
+        transactions = data.transactions;
+      } on PublicationReadException {
+        rethrow;
+      } catch (e) {
+        throw PublicationReadException('GraphQL failed: $e');
+      }
+      final asked = chunk.toSet();
+      for (final edge in transactions.edges) {
+        // The query asked for these; the indexer is not trusted to have
+        // obeyed, and the first node for an ID is the one used.
+        final id = edge.node.id;
+        if (!asked.contains(id) || found.containsKey(id)) continue;
+        final tags = <String, String>{};
+        for (final tag in edge.node.tags) {
+          tags.putIfAbsent(tag.name, () => tag.value);
+        }
+        found[id] = DataCipherTags(
+          cipher: tags[EntityTag.cipher],
+          iv: tags[EntityTag.cipherIv],
+          storedSize: int.tryParse(edge.node.data.size),
+        );
+      }
+    }
+    return found;
   }
 
   /// Bytes of a file in [driveId] or anywhere else, by its data transaction:

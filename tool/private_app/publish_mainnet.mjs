@@ -1,0 +1,580 @@
+// Publishes a real private app to Arweave mainnet in the production format
+// (docs/ArweaveFS.md "Private publications"; docs/PUBLICATIONS.md "Private
+// apps"), so the private app loader can be tested on a real ar.io gateway.
+//
+//   node tool/private_app/publish_mainnet.mjs <appDir> --name <label>
+//        [--password <pw> | --password-env <VAR>] [--index index.html] [--spa]
+//        [--title <text>] [--serve [port]] [--go --max-winc <winc>]
+//   node tool/private_app/publish_mainnet.mjs --verify <manifestId> [--deep]
+//
+// Without --go nothing is paid and no wallet or credential is read: the app
+// is encrypted and sealed under ~/work/private-apps/mainnet/<label>/, the plan
+// is printed, and a preview fixture is written that tool/private_app/
+// gateway.mjs serves (--serve starts it; the preview link is in
+// <label>/preview-link.txt, never printed, because it carries the key).
+//
+// With --go the items are uploaded through Turbo, in this order: every
+// ciphertext file, the sealed block, publication.json, the loader files
+// (sw.js, _pa/*, taken from this branch because no release carries them
+// yet), index.html (the unlock page with the title written in), and the path
+// manifest (tagged as the Publication entity). A balance and a quote come
+// first, and the upload stops when the quote is over --max-winc. An
+// interrupted run resumes: what was uploaded is in <label>/uploads.json.
+//
+// Only ids and sizes are printed. The link, with its key, goes to
+// <label>/published.json (mode 600).
+//
+// --verify fetches the manifest, publication.json and the sealed block from
+// the gateway, opens the block with the saved key, and checks every entry's
+// stored size and the index's decryption (--deep: every file's).
+
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { filesOf } from './build_real_apps.mjs';
+import { encryptFile } from './build_fixture.mjs';
+import {
+  ARGON2_DEFAULTS,
+  MAX_APP_PATHS,
+  b64u,
+  buildPrivatePublicationJson,
+  checkStoredLength,
+  decodeStoredGzip,
+  isAppPath,
+  isReservedPath,
+  openPage,
+  padSealedBlock,
+  passwordKek,
+  passwordSlot,
+  readPrivatePublication,
+  sealBlock,
+  unwrapKey,
+} from '../publication/seal.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repo = path.resolve(here, '../..');
+const GATEWAY = 'https://turbo-gateway.com';
+const APP_TAGS = { 'App-Name': 'ArDrive-Web', 'App-Platform': 'Web', 'App-Version': '3.0.0' };
+const ARFS_VERSION = '0.15';
+const MANIFEST_TYPE = 'application/x.arweave-manifest+json';
+
+/** The loader's files, by their path in the app's manifest: this branch's copies. */
+export const LOADER_FILES = {
+  'sw.js': ['web/private-app/sw.js', 'text/javascript'],
+  '_pa/core.js': ['web/private-app/core.js', 'text/javascript'],
+  '_pa/loader.js': ['web/private-app/loader.js', 'text/javascript'],
+  '_pa/kdf-worker.js': ['web/private-app/kdf-worker.js', 'text/javascript'],
+  '_pa/unlock.css': ['web/private-app/unlock.css', 'text/css'],
+  '_pa/argon2.umd.min.js': ['web/js/hash-wasm/argon2.umd.min.js', 'text/javascript'],
+};
+const UNLOCK_HTML = path.join(repo, 'web/private-app/unlock.html');
+
+const rand = (n) => crypto.randomBytes(n);
+const txid = () => b64u(rand(32));
+const sha256 = (b) => crypto.createHash('sha256').update(b).digest('hex');
+const die = (msg) => {
+  throw new Error(msg);
+};
+const writeSecret = (file, text) => {
+  fs.writeFileSync(file, text, { mode: 0o600 });
+  fs.chmodSync(file, 0o600);
+};
+export const defaultRoot = () => path.join(os.homedir(), 'work/private-apps/mainnet');
+
+// ---- the unlock page, as buildPublicationIndexHtml writes it ----
+const escapeHtml = (t) => t.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+// lib/publication/domain/publication_files.dart `_replaced`
+const REPLACED = [
+  /^[ \t]*<title>[^<]*<\/title>[ \t]*\r?\n/gm,
+  /^[ \t]*<meta name="description"[^>]*>[ \t]*\r?\n/gm,
+  /^[ \t]*<meta name="theme-color"[^>]*>[ \t]*\r?\n/gm,
+  /^[ \t]*<meta property="og:[^>]*>[ \t]*\r?\n/gm,
+  /^[ \t]*<meta name="twitter:[^>]*>[ \t]*\r?\n/gm,
+  /^[ \t]*<meta [^>]*name="viewport"[^>]*>[ \t]*\r?\n/gm,
+];
+
+/** The unlock page with the page's head written in right after <meta charset>; a private page is noindex. */
+export function buildIndexHtml(unlockHtml, { title, description = '' }) {
+  let html = unlockHtml;
+  for (const pattern of REPLACED) html = html.replace(pattern, '');
+  const charset = /<meta charset="[^"]*"\s*\/?>/i.exec(html);
+  if (!charset) die('unlock.html has no <meta charset>');
+  const e = escapeHtml;
+  const head = [
+    '<meta name="robots" content="noindex">',
+    '<meta name="ardrive-publication" content="publication.json">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
+    `<title>${e(title)}</title>`,
+    `<meta name="description" content="${e(description)}">`,
+    '<meta name="theme-color" content="#F7F7F7" media="(prefers-color-scheme: light)">',
+    '<meta name="theme-color" content="#080808" media="(prefers-color-scheme: dark)">',
+    `<meta property="og:title" content="${e(title)}">`,
+    `<meta property="og:description" content="${e(description)}">`,
+    '<meta property="og:type" content="website">',
+  ];
+  const at = charset.index + charset[0].length;
+  return `${html.slice(0, at)}\n${head.map((l) => `    ${l}`).join('\n')}${html.slice(at)}`;
+}
+
+const json2 = (v) => `${JSON.stringify(v, null, 2)}\n`;
+const sortedObject = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+
+/** buildPrivateAppManifest: the loader's and the app's own paths, index.html as index and fallback. */
+export function buildManifest(loaderIds, ownIds) {
+  for (const p of ['index.html', 'publication.json', 'sealed']) if (!ownIds[p]) die(`the app has no ${p}`);
+  const paths = sortedObject({
+    ...Object.fromEntries(Object.entries(loaderIds).map(([p, id]) => [p, { id }])),
+    ...Object.fromEntries(Object.entries(ownIds).map(([p, id]) => [p, { id }])),
+  });
+  return json2({ manifest: 'arweave/paths', version: '0.2.0', index: { path: 'index.html' }, fallback: { id: ownIds['index.html'] }, paths });
+}
+
+/** The tags of the manifest, which make it the Publication entity (publicationEntityTags). */
+export const manifestTags = ({ driveId, publicationId, appFolderId }) => [
+  ['ArFS', ARFS_VERSION],
+  ['Entity-Type', 'publication'],
+  ['Drive-Id', driveId],
+  ['Publication-Id', publicationId],
+  ['Publication-Scope', appFolderId],
+  ['Publication-Version', '3'],
+  ['Publication-Kind', 'app'],
+];
+
+// ---- building ----
+function fingerprintOf(files, opts) {
+  const h = crypto.createHash('sha256');
+  h.update(JSON.stringify({ index: opts.index, spa: !!opts.spa, title: opts.title }));
+  for (const f of [...files].sort((a, b) => (a.path < b.path ? -1 : 1))) h.update(`${f.path}\0${sha256(f.plain)}\0`);
+  return h.digest('hex');
+}
+
+/** Whether [password] opens [slot] of [plan]: a password at --go must be the one the plan was built with. */
+function passwordMatches(plan, password) {
+  if (!plan.slot) return password == null;
+  if (password == null) return false;
+  const s = plan.slot;
+  try {
+    const kek = passwordKek(password, { salt: Buffer.from(s.salt, 'base64url'), m: s.m, t: s.t, p: s.p });
+    return unwrapKey(kek, Buffer.from(s.iv, 'base64url'), Buffer.from(s.wrapped, 'base64url'), plan.publicationId).equals(Buffer.from(plan.publicationKey, 'base64url'));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Encrypts the app and writes <root>/<label>/{plan.json, preview/}. Returns
+ * the plan (it holds the keys). `plan.json` is mode 600 and has no password.
+ */
+export function buildPlan({ appDir, label, root, password, index = 'index.html', spa = false, title, argon2 = ARGON2_DEFAULTS, reuse = true }) {
+  if (!/^[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$/.test(label || '') || ['moves', 'pathform', 'plain', 'garbage'].includes(label)) die('--name is a label of lowercase letters, digits and hyphens');
+  if (!fs.statSync(appDir, { throwIfNoEntry: false })?.isDirectory()) die('the app directory does not exist');
+  title = title || label;
+  const [all] = filesOf(appDir);
+  const leftOut = [];
+  const files = [];
+  for (const f of all) {
+    if (isReservedPath(f.path)) leftOut.push({ path: f.path, why: 'reserved by the loader' });
+    else if (!isAppPath(f.path)) leftOut.push({ path: f.path, why: 'not a valid app path' });
+    else files.push(f);
+  }
+  if (files.length > MAX_APP_PATHS) die(`more than ${MAX_APP_PATHS} files`);
+  if (!files.some((f) => f.path === index)) die(`the app has no ${index} (--index)`);
+  const fingerprint = fingerprintOf(files, { index, spa, title });
+  const dir = path.join(root, label);
+  const planFile = path.join(dir, 'plan.json');
+  if (reuse && fs.existsSync(planFile)) {
+    const old = JSON.parse(fs.readFileSync(planFile, 'utf8'));
+    if (old.fingerprint === fingerprint && passwordMatches(old, password)) return { ...old, leftOut, dir, files: old.files, fresh: false };
+    die(`${dir} holds a different build; remove it (or choose another --name) to build again`);
+  }
+  for (const f of ['published.json', 'uploads.json']) if (fs.existsSync(path.join(dir, f))) die(`${dir} holds an upload (${f}); use another --name`);
+  fs.rmSync(dir, { recursive: true, force: true });
+  const data = path.join(dir, 'preview/data');
+  fs.mkdirSync(data, { recursive: true, mode: 0o700 });
+  fs.chmodSync(dir, 0o700);
+
+  const built = files.map((f) => {
+    const key = rand(32);
+    const iv = rand(12);
+    const stored = encryptFile(f.cipher, key, iv, f.stored || f.plain);
+    const placeholder = txid();
+    fs.writeFileSync(path.join(data, placeholder), stored);
+    return {
+      path: f.path,
+      placeholder,
+      storedBytes: stored.length,
+      plainBytes: f.plain.length,
+      entry: { size: f.plain.length, type: f.type, cipher: f.cipher, iv: b64u(iv), key: b64u(key), ...(f.encoding ? { encoding: f.encoding } : {}) },
+    };
+  });
+  const publicationKey = rand(32);
+  const publicationId = crypto.randomUUID();
+  const plan = {
+    v: 1,
+    label,
+    title,
+    fingerprint,
+    index,
+    fallback: spa ? index : null,
+    publicationKey: b64u(publicationKey),
+    publicationId,
+    driveId: crypto.randomUUID(),
+    appFolderId: crypto.randomUUID(),
+    placeholderOwner: txid(),
+    slot: password != null ? passwordSlot({ password, salt: rand(16), iv: rand(12), ...argon2, publicationKey, publicationId }) : null,
+    files: built,
+    builtAt: new Date().toISOString(),
+  };
+  writeSecret(planFile, JSON.stringify(plan, null, 1));
+  writePreview(plan, dir);
+  return { ...plan, leftOut, dir, fresh: true };
+}
+
+/**
+ * The sealed block and publication.json for [plan], with [ids] (path -> real
+ * data tx id; the placeholders when absent). Validated as a reader would.
+ */
+export function assemble(plan, { ids = {}, owner = plan.placeholderOwner, sealedIv = rand(12), sealedTxId = txid(), publishedAt = new Date().toISOString() } = {}) {
+  const scope = { type: 'app', folderId: plan.appFolderId };
+  const paths = {};
+  for (const f of plan.files) paths[f.path] = { dataTxId: ids[f.path] || f.placeholder, ...f.entry };
+  const block = { v: 1, scope, index: plan.index, ...(plan.fallback ? { fallback: plan.fallback } : {}), paths };
+  const header = { publicationId: plan.publicationId, driveId: plan.driveId, owner, scope, title: plan.title };
+  const sealedBytes = sealBlock(Buffer.from(plan.publicationKey, 'base64url'), sealedIv, padSealedBlock(block), header);
+  const publicationJson = buildPrivatePublicationJson({
+    publicationId: plan.publicationId,
+    driveId: plan.driveId,
+    appFolderId: plan.appFolderId,
+    owner,
+    sealed: { txId: sealedTxId, iv: b64u(sealedIv) },
+    slots: plan.slot ? [plan.slot] : [],
+    title: plan.title,
+    publishedAt,
+  });
+  // The loader's own reader must accept it, as it would after a real publish.
+  const config = JSON.parse(publicationJson);
+  readPrivatePublication(config);
+  openPage({ config, sealedBytes, linkKey: plan.publicationKey });
+  return { block, sealedBytes, publicationJson, sealedTxId, sealedIv, owner };
+}
+
+function writePreview(plan, dir) {
+  const a = assemble(plan);
+  const site = path.join(dir, 'preview/sites', plan.label);
+  fs.mkdirSync(site, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'preview/data', a.sealedTxId), a.sealedBytes);
+  fs.writeFileSync(path.join(site, 'publication.json'), a.publicationJson);
+  fs.writeFileSync(path.join(site, 'index.html'), buildIndexHtml(fs.readFileSync(UNLOCK_HTML, 'utf8'), { title: plan.title }));
+  // The harness's keys.json: a link key, and no password (a password is never written to disk).
+  writeSecret(path.join(dir, 'preview/keys.json'), JSON.stringify({ [plan.label]: { publicationKey: plan.publicationKey, password: null } }, null, 1));
+}
+
+/** Everything --go uploads, in order, with the stored size of each (sizes do not depend on the real ids). */
+export function itemsOf(plan) {
+  const a = assemble(plan);
+  const indexHtml = Buffer.from(buildIndexHtml(fs.readFileSync(UNLOCK_HTML, 'utf8'), { title: plan.title }));
+  const loader = Object.entries(LOADER_FILES).map(([p, [file, type]]) => ({ kind: 'loader', name: p, type, bytes: fs.statSync(path.join(repo, file)).size }));
+  const manifest = Buffer.byteLength(buildManifest(Object.fromEntries(Object.keys(LOADER_FILES).map((p) => [p, txid()])), { 'index.html': txid(), 'publication.json': txid(), sealed: txid() }));
+  return [
+    ...plan.files.map((f) => ({ kind: 'data', name: f.path, type: 'application/octet-stream', bytes: f.storedBytes })),
+    { kind: 'sealed', name: 'sealed', type: 'application/octet-stream', bytes: a.sealedBytes.length },
+    { kind: 'publication', name: 'publication.json', type: 'application/json', bytes: Buffer.byteLength(a.publicationJson) },
+    ...loader,
+    { kind: 'index', name: 'index.html', type: 'text/html; charset=utf-8', bytes: indexHtml.length },
+    { kind: 'manifest', name: 'manifest', type: MANIFEST_TYPE, bytes: manifest },
+  ];
+}
+
+// ---- Turbo ----
+function turboSdk() {
+  return createRequire('/home/vilenarios/work/ardrive-cli/x.js')('@ardrive/turbo-sdk');
+}
+/** The wallet's address, from the key's public modulus. */
+const addressOf = (jwk) => b64u(crypto.createHash('sha256').update(Buffer.from(jwk.n, 'base64url')).digest());
+/** Reads the wallet path from the e2e env file. Only called under --go; nothing of it is ever printed. */
+function loadWallet() {
+  let jwk;
+  try {
+    const env = Object.fromEntries(
+      fs.readFileSync(path.join(os.homedir(), '.config/ardrive-e2e/env'), 'utf8')
+        .split('\n').map((l) => l.replace(/^export\s+/, '')).filter((l) => /^[A-Z_0-9]+=/.test(l))
+        .map((l) => { const i = l.indexOf('='); return [l.slice(0, i), l.slice(i + 1).replace(/^["']|["']$/g, '')]; }),
+    );
+    jwk = JSON.parse(fs.readFileSync(env.ARDRIVE_E2E_KEYFILE.replace(/^~/, os.homedir()), 'utf8'));
+  } catch {
+    die('could not read the wallet from the e2e env file');
+  }
+  return jwk;
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const credits = (winc) => `${(Number(winc) / 1e12).toFixed(6)} credits`;
+
+async function quote(turbo, items) {
+  const costs = await turbo.getUploadCosts({ bytes: items.map((i) => i.bytes) });
+  return costs.reduce((n, c) => n + BigInt(c.winc), 0n);
+}
+
+/** [deps] ({ jwk, turbo }) stands in for the wallet and Turbo in tests; a real run reads the wallet here, and nowhere else. */
+export async function go(plan, opts, deps = {}) {
+  const items = itemsOf(plan);
+  const total = items.reduce((n, i) => n + i.bytes, 0);
+  const jwk = deps.jwk || loadWallet();
+  const turbo = deps.turbo || turboSdk().TurboFactory.authenticated({ privateKey: jwk });
+  const owner = addressOf(jwk);
+  const balance = BigInt((await turbo.getBalance()).winc);
+  const cost = await quote(turbo, items);
+  console.log(`items ${items.length}, bytes ${total}`);
+  console.log(`balance ${balance} winc (${credits(balance)})`);
+  console.log(`quote   ${cost} winc (${credits(cost)}), limit ${opts.maxWinc} winc`);
+  if (cost > BigInt(opts.maxWinc)) die(`the quote is over --max-winc; nothing was uploaded`);
+  if (balance < cost) console.log('warning: the balance is below the quote; items inside the free allowance still go, the rest may be refused (the run resumes)');
+
+  const stateFile = path.join(plan.dir, 'uploads.json');
+  const state = fs.existsSync(stateFile)
+    ? JSON.parse(fs.readFileSync(stateFile, 'utf8'))
+    : { owner, sealedIv: b64u(rand(12)), sealedTxId: null, publishedAt: new Date().toISOString(), ids: {} };
+  if (state.owner !== owner) die('uploads.json was started with another wallet');
+  const save = () => fs.writeFileSync(stateFile, JSON.stringify(state, null, 1));
+  const part = [['Publication-Id', plan.publicationId]];
+  const upload = async (name, buf, type, tags) => {
+    if (state.ids[name]) return state.ids[name];
+    const all = [['Content-Type', type], ...tags, ...Object.entries(APP_TAGS), ['Unix-Time', String(Math.floor(Date.now() / 1000))]].map(([n, v]) => ({ name: n, value: v }));
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const r = await turbo.uploadFile({ fileStreamFactory: () => buf, fileSizeFactory: () => buf.length, dataItemOpts: { tags: all } });
+        state.ids[name] = r.id;
+        save();
+        console.log(`uploaded ${r.id} ${buf.length} bytes (${name.split(':')[0] === 'data' ? 'data' : name})`);
+        return r.id;
+      } catch (e) {
+        if (attempt >= 3) die(`upload of ${name} failed (${String(e.message || e).slice(0, 120)}); run again to resume`);
+        await sleep(2000 * attempt);
+      }
+    }
+  };
+
+  // 1. ciphertext
+  const dataIds = {};
+  for (const f of plan.files) {
+    dataIds[f.path] = await upload(`data:${f.path}`, fs.readFileSync(path.join(plan.dir, 'preview/data', f.placeholder)), 'application/octet-stream', [['Cipher', f.entry.cipher], ['Cipher-IV', f.entry.iv]]);
+  }
+  // 2. the sealed block, with the real ids
+  const sealedIv = Buffer.from(state.sealedIv, 'base64url');
+  const sealedOnly = assemble(plan, { ids: dataIds, owner, sealedIv, sealedTxId: state.sealedTxId || txid(), publishedAt: state.publishedAt });
+  const sealedId = await upload('sealed', sealedOnly.sealedBytes, 'application/octet-stream', part);
+  // 3. publication.json names the sealed block's real id
+  const a = assemble(plan, { ids: dataIds, owner, sealedIv, sealedTxId: sealedId, publishedAt: state.publishedAt });
+  const pubId = await upload('publication.json', Buffer.from(a.publicationJson), 'application/json', part);
+  // 4. the loader
+  const loaderIds = {};
+  for (const [p, [file, type]] of Object.entries(LOADER_FILES)) loaderIds[p] = await upload(`loader:${p}`, fs.readFileSync(path.join(repo, file)), type, []);
+  // 5. index.html
+  const indexId = await upload('index.html', Buffer.from(buildIndexHtml(fs.readFileSync(UNLOCK_HTML, 'utf8'), { title: plan.title })), 'text/html; charset=utf-8', part);
+  // 6. the manifest
+  const manifest = buildManifest(loaderIds, { 'index.html': indexId, 'publication.json': pubId, sealed: sealedId });
+  const manifestId = await upload('manifest', Buffer.from(manifest), MANIFEST_TYPE, manifestTags(plan));
+  state.sealedTxId = sealedId;
+  save();
+
+  const published = {
+    label: plan.label,
+    manifestId,
+    sealedId,
+    publicationJsonId: pubId,
+    indexId,
+    loader: loaderIds,
+    publicationId: plan.publicationId,
+    driveId: plan.driveId,
+    appFolderId: plan.appFolderId,
+    files: plan.files.length,
+    link: `${GATEWAY}/${manifestId}/#k=${plan.publicationKey}`,
+    linkKey: plan.publicationKey,
+    password: plan.slot ? true : false,
+    publishedAt: state.publishedAt,
+  };
+  writeSecret(path.join(plan.dir, 'published.json'), JSON.stringify(published, null, 1));
+  console.log(`MANIFEST ${manifestId}`);
+  console.log(`the link (with its key) is in ${path.join('<root>', plan.label, 'published.json')}`);
+  console.log(`check it: node tool/private_app/publish_mainnet.mjs --verify ${manifestId}`);
+}
+
+// ---- verify ----
+async function getBytes(url, { head = false } = {}) {
+  let last;
+  for (let i = 0; i < 4; i++) {
+    try {
+      const r = await fetch(url, { method: head ? 'HEAD' : 'GET', redirect: 'follow' });
+      if (r.status === 200) return head ? Number(r.headers.get('content-length')) : Buffer.from(await r.arrayBuffer());
+      last = `HTTP ${r.status}`;
+      if (r.status === 404 && i >= 1) break;
+    } catch (e) {
+      last = String(e.message || e).slice(0, 80);
+    }
+    await sleep(1500 * (i + 1));
+  }
+  throw new Error(`${url.replace(/^https?:\/\//, '')}: ${last}`);
+}
+
+function decryptStored(entry, stored) {
+  const key = Buffer.from(entry.key, 'base64url');
+  const iv = Buffer.from(entry.iv, 'base64url');
+  let plain;
+  if (entry.cipher === 'AES256-GCM') {
+    const d = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    d.setAuthTag(stored.subarray(stored.length - 16));
+    plain = Buffer.concat([d.update(stored.subarray(0, stored.length - 16)), d.final()]);
+  } else {
+    const d = crypto.createDecipheriv('aes-256-ctr', key, Buffer.concat([iv, Buffer.alloc(4)]));
+    plain = Buffer.concat([d.update(stored), d.final()]);
+  }
+  return entry.encoding === 'gzip' ? decodeStoredGzip(plain, { size: entry.size }) : plain;
+}
+
+export async function verify(manifestId, { root = defaultRoot(), gateway = GATEWAY, deep = false, log = console.log } = {}) {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(manifestId)) die('the manifest id is 43 characters');
+  let saved = null;
+  for (const d of fs.existsSync(root) ? fs.readdirSync(root) : []) {
+    const f = path.join(root, d, 'published.json');
+    if (fs.existsSync(f)) {
+      const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+      if (j.manifestId === manifestId) saved = j;
+    }
+  }
+  if (!saved) die('no published.json here has this manifest id, so there is no saved key');
+  const problems = [];
+  const ok = (cond, msg) => { if (!cond) problems.push(msg); return cond; };
+  const manifest = JSON.parse((await getBytes(`${gateway}/raw/${manifestId}`)).toString('utf8'));
+  ok(manifest.manifest === 'arweave/paths' && manifest.index?.path === 'index.html', 'manifest shape');
+  const want = [...Object.keys(LOADER_FILES), 'index.html', 'publication.json', 'sealed'].sort();
+  ok(JSON.stringify(Object.keys(manifest.paths).sort()) === JSON.stringify(want), 'manifest paths are the loader and publication files only');
+  ok(manifest.fallback?.id === manifest.paths['index.html']?.id, 'manifest fallback is index.html');
+  log(`manifest ${manifestId}: ${Object.keys(manifest.paths).length} paths`);
+  for (const [p, [file]] of Object.entries(LOADER_FILES)) {
+    const body = await getBytes(`${gateway}/raw/${manifest.paths[p].id}`);
+    ok(sha256(body) === sha256(fs.readFileSync(path.join(repo, file))), `${p} differs from this branch's copy`);
+  }
+  log('loader files match this branch');
+  const config = JSON.parse((await getBytes(`${gateway}/raw/${manifest.paths['publication.json'].id}`)).toString('utf8'));
+  readPrivatePublication(config);
+  ok(config.sealed.txId === manifest.paths.sealed.id, 'publication.json names the manifest\'s sealed block');
+  ok(config.scope?.type === 'app', 'scope is app');
+  const sealedBytes = await getBytes(`${gateway}/raw/${config.sealed.txId}`);
+  const opened = openPage({ config, sealedBytes, linkKey: saved.linkKey });
+  const block = opened.block;
+  log(`sealed block ${config.sealed.txId}: ${sealedBytes.length} bytes, opens with the saved key, ${Object.keys(block.paths).length} entries`);
+  const html = (await getBytes(`${gateway}/raw/${manifest.paths['index.html'].id}`)).toString('utf8');
+  ok(html.includes('<meta name="robots" content="noindex">') && html.includes(`<title>${escapeHtml(config.title)}</title>`), 'index.html is the unlock page with the title');
+
+  let checked = 0;
+  const entries = Object.entries(block.paths);
+  const pool = 6;
+  let at = 0;
+  const work = async () => {
+    for (;;) {
+      const [p, e] = entries[at++] || [];
+      if (!p) return;
+      try {
+        const len = await getBytes(`${gateway}/raw/${e.dataTxId}`, { head: true });
+        checkStoredLength(e, len);
+        if (deep || p === block.index) {
+          const plain = decryptStored(e, await getBytes(`${gateway}/raw/${e.dataTxId}`));
+          if (plain.length !== e.size) throw new Error(`decrypts to ${plain.length} bytes, not ${e.size}`);
+        }
+        checked++;
+      } catch (err) {
+        problems.push(`${p.slice(0, 60)} (${e.dataTxId}): ${String(err.message || err).slice(0, 100)}`);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: pool }, work));
+  log(`entries checked ${checked}/${entries.length} (sizes${deep ? ' and every decryption' : ', and the index decryption'})`);
+  if (problems.length) {
+    for (const p of problems) log(`PROBLEM ${p}`);
+    return { ok: false, problems };
+  }
+  log('verify: ok');
+  return { ok: true, problems };
+}
+
+// ---- command line ----
+function parseArgs(argv) {
+  const o = { _: [] };
+  const valued = new Set(['--name', '--password', '--password-env', '--index', '--max-winc', '--title', '--verify', '--out-root', '--gateway']);
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (valued.has(a)) o[a.slice(2).replace(/-(\w)/g, (_, c) => c.toUpperCase())] = argv[++i] ?? die(`${a} needs a value`);
+    else if (a === '--serve') o.serve = /^\d+$/.test(argv[i + 1] || '') ? Number(argv[++i]) : 8200;
+    else if (['--go', '--spa', '--deep', '--no-quote'].includes(a)) o[a.slice(2).replace(/-(\w)/g, (_, c) => c.toUpperCase())] = true;
+    else if (a.startsWith('--')) die(`unknown option ${a}`);
+    else o._.push(a);
+  }
+  return o;
+}
+
+async function estimate(items) {
+  // A public price quote: no wallet, no credential. Best effort.
+  try {
+    const { TurboFactory } = turboSdk();
+    const costs = await Promise.race([TurboFactory.unauthenticated().getUploadCosts({ bytes: items.map((i) => i.bytes) }), sleep(10000).then(() => die('timeout'))]);
+    return costs.reduce((n, c) => n + BigInt(c.winc), 0n);
+  } catch {
+    return null;
+  }
+}
+
+export async function main(argv) {
+  const o = parseArgs(argv);
+  const root = o.outRoot ? path.resolve(o.outRoot) : defaultRoot();
+  if (o.verify) {
+    const r = await verify(o.verify, { root, gateway: o.gateway || GATEWAY, deep: o.deep });
+    process.exitCode = r.ok ? 0 : 1;
+    return;
+  }
+  const appDir = o._[0] ? path.resolve(o._[0]) : die('usage: publish_mainnet.mjs <appDir> --name <label> [--password <pw>] [--index index.html] [--spa] [--go --max-winc <winc>] | --verify <manifestId>');
+  if (!o.name) die('--name <label> is required');
+  if (o.go && !/^\d+$/.test(o.maxWinc || '')) die('--go needs --max-winc <winc> (a whole number)');
+  if (o.password != null && o.passwordEnv) die('give --password or --password-env, not both');
+  const password = o.passwordEnv ? (process.env[o.passwordEnv] ?? die(`${o.passwordEnv} is not set`)) : o.password;
+  const plan = buildPlan({ appDir, label: o.name, root, password, index: o.index || 'index.html', spa: !!o.spa, title: o.title, reuse: !!o.go });
+  const items = itemsOf(plan);
+  const total = items.reduce((n, i) => n + i.bytes, 0);
+  const dataBytes = plan.files.reduce((n, f) => n + f.storedBytes, 0);
+  const plainBytes = plan.files.reduce((n, f) => n + f.plainBytes, 0);
+  console.log(`app      ${plan.label} (${plan.title}), ${o.spa ? 'single-page: fallback ' + plan.index : 'multi-page: no fallback'}, index ${plan.index}`);
+  console.log(`files    ${plan.files.length} (plain ${plainBytes} bytes, stored ${dataBytes} bytes, ${plan.files.filter((f) => f.entry.encoding).length} gzipped, ${plan.files.filter((f) => f.entry.cipher === 'AES256-CTR').length} CTR)`);
+  console.log(`access   ${plan.slot ? 'link key and password (Argon2id ' + plan.slot.m + ' KiB, t=' + plan.slot.t + ', p=' + plan.slot.p + ')' : 'link key only'}`);
+  for (const l of plan.leftOut) console.log(`left out ${l.path.slice(0, 80)} (${l.why})`);
+  console.log(`items    ${items.length}, estimated ${total} bytes:`);
+  const by = (k) => items.filter((i) => i.kind === k);
+  console.log(`  ${by('data').length} ciphertext files, ${by('data').reduce((n, i) => n + i.bytes, 0)} bytes`);
+  for (const k of ['sealed', 'publication', 'index', 'manifest']) for (const i of by(k)) console.log(`  ${i.name} ${i.bytes} bytes`);
+  for (const i of by('loader')) console.log(`  ${i.name} ${i.bytes} bytes (loader, this branch's copy)`);
+  if (!o.go) {
+    const cost = o.noQuote ? null : await estimate(items);
+    console.log(cost == null ? 'cost     (the public quote was not reachable)' : `cost     about ${cost} winc (${credits(cost)}), the public Turbo quote for these sizes`);
+    const port = o.serve || 8200;
+    if (port < 8200 || port > 8399) die('use a port from 8200 to 8399');
+    writeSecret(path.join(plan.dir, 'preview-link.txt'), `http://${plan.label}.gw.localhost:${port}/#k=${plan.publicationKey}\n`);
+    console.log(`preview  ${path.join(plan.dir, 'preview')} (serve: node tool/private_app/gateway.mjs ${path.join(plan.dir, 'preview')} ${port}; or pass --serve [port])`);
+    console.log(`         open http://${plan.label}.gw.localhost:${port}/ for the password, or the link in ${path.join(plan.dir, 'preview-link.txt')}`);
+    if (o.serve) {
+      const child = spawn(process.execPath, [path.join(here, 'gateway.mjs'), path.join(plan.dir, 'preview'), String(port)], { stdio: 'inherit' });
+      console.log(`gateway stand-in pid ${child.pid}; Ctrl-C to stop`);
+      for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { child.kill('SIGTERM'); process.exit(0); });
+      await new Promise((r) => child.on('exit', r));
+    }
+    return;
+  }
+  await go(plan, o);
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  main(process.argv.slice(2)).catch((e) => {
+    console.error('error:', String(e.message || e).split('\n')[0]);
+    process.exit(1);
+  });
+}

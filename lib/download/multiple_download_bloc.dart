@@ -6,6 +6,7 @@ import 'package:ardrive/core/arfs/entities/arfs_entities.dart';
 import 'package:ardrive/core/arfs/repository/arfs_repository.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
+import 'package:ardrive/core/crypto/stored_encoding.dart';
 import 'package:ardrive/core/download_service.dart';
 import 'package:ardrive/download/download_utils.dart';
 import 'package:ardrive/entities/constants.dart' as constants;
@@ -199,6 +200,20 @@ class MultipleDownloadBloc
         final file = _files[_currentFileIndex];
 
         if (file is MultiDownloadFile) {
+          // A private file declared gzipped past the cap is not fetched at all.
+          if (file.pinnedDataOwnerAddress == null &&
+              _fileKeyRing != null &&
+              file.dataContentEncoding == storedEncodingGzip &&
+              file.size > maxStoredGzipBytes) {
+            logger.e(
+              'Stored gzip file ${file.fileId} declares ${file.size} bytes, '
+              'over the $maxStoredGzipBytes byte cap.',
+            );
+            emit(const MultipleDownloadFailure(
+                FileDownloadFailureReason.fileCannotBeOpened));
+            return;
+          }
+
           // TODO: Use cancelable streaming downloading once it is available in
           // ArDriveHTTP
           final dataBytes = await _downloadService.download(
@@ -223,7 +238,13 @@ class MultipleDownloadBloc
                   fileKey,
                 );
 
-                outputBytes = decryptedData;
+                // After the tag is checked, and only for a file whose metadata
+                // says it is stored gzipped. The entry is the decoded file.
+                outputBytes = decodeStoredData(
+                  decryptedData,
+                  declared: file.dataContentEncoding,
+                  size: file.size,
+                );
               } else {
                 logger.e(
                     'Error decrypting file: no data transaction or file key');
@@ -231,6 +252,12 @@ class MultipleDownloadBloc
                     FileDownloadFailureReason.unknownError));
                 return;
               }
+            } on StoredEncodingException catch (e) {
+              // Never put the stored bytes in the zip under the file's name.
+              logger.e('Error decoding stored file ${file.fileId}: $e');
+              emit(const MultipleDownloadFailure(
+                  FileDownloadFailureReason.fileCannotBeOpened));
+              return;
             } catch (e) {
               logger.e('Error decrypting file: ${e.toString()}');
               emit(const MultipleDownloadFailure(

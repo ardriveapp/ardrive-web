@@ -79,6 +79,9 @@ class SharedFileThumbnailLoader {
         return null;
       }
 
+      // Decrypted and nothing more: a thumbnail is never stored gzipped, so
+      // whatever `dataContentEncoding` the file's own metadata carries is about
+      // the file and is not read here.
       return await _crypto.decryptDataFromTransaction(
         transaction,
         bytes,

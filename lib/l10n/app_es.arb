@@ -825,6 +825,14 @@
   "@downloadNetworkErrorDescription": {
     "description": "Description for network error during download"
   },
+  "downloadCannotOpen": "No se puede abrir este archivo",
+  "@downloadCannotOpen": {
+    "description": "Title of the download failure dialog shown when a file stored gzipped does not unpack to the file it describes"
+  },
+  "downloadCannotOpenDescription": "No se guardó nada. Los datos del archivo no coinciden con sus detalles.",
+  "@downloadCannotOpenDescription": {
+    "description": "Says that nothing was saved because the file's stored data cannot be unpacked, and that retrying cannot help"
+  },
   "downloadFileNotFound": "Archivo no encontrado",
   "@downloadFileNotFound": {
     "description": "Title when downloaded file is not found on any gateway"
@@ -2833,6 +2841,10 @@
   "compressTextAndCodeHint": "Menos almacenamiento para sitios web y código.",
   "@compressTextAndCodeHint": {
     "description": "Upload options: what compressing text and code means for the files"
+  },
+  "compressTextAndCodePrivateHint": "Menos almacenamiento. ArDrive Desktop, la CLI y las versiones anteriores guardan estos archivos ilegibles.",
+  "@compressTextAndCodePrivateHint": {
+    "description": "Upload options, private drive: what compressing text and code means, and that ArDrive Desktop, the CLI and older versions save them unreadable"
   },
   "totalUploadSize": "{size} en total",
   "@totalUploadSize": {
@@ -8597,6 +8609,49 @@
   "beingStoredPermanently": "Almacenándose de forma permanente",
   "usuallyWithinAnHour": "Normalmente en menos de una hora",
   "viewTransaction": "Ver transacción",
+  "publicationPrivateApp": "Aplicación privada",
+  "publishAppTitleHint": "Visible para todos. Déjalo vacío para mostrar «Aplicación privada».",
+  "publishAppIndexLabel": "Archivo de inicio",
+  "publishAppIndexHint": "El archivo que la gente ve primero.",
+  "publishAppSinglePage": "Aplicación de una sola página",
+  "publishAppSinglePageHint": "Una ruta que la aplicación no tiene abre el archivo de inicio.",
+  "publishAppOpensHeading": "Cómo se abre",
+  "publishAppOpenLink": "Enlace",
+  "publishAppOpenLinkHint": "Cualquiera con el enlace puede abrirla.",
+  "publishAppOpenPassword": "Contraseña",
+  "publishAppOpenPasswordHint": "El enlace se puede publicar sin riesgo. La gente también necesita la contraseña.",
+  "publishAppPasswordLabel": "Contraseña",
+  "publishAppPasswordExisting": "Esta aplicación se abre con una contraseña. No se puede cambiar ni quitar.",
+  "publishAppKeepsAccess": "Quien pueda abrirla conserva el acceso a esta versión.",
+  "publishAppReviewIndex": "Inicio",
+  "publishAppReviewOpens": "Se abre con",
+  "publishAppCompressed": "{count, plural, =1{1 archivo se guarda comprimido} other{{count} archivos se guardan comprimidos}}",
+  "publishAppLeftOutHidden": "{count, plural, =1{1 archivo oculto} other{{count} archivos ocultos}}",
+  "publishAppLeftOutPending": "{count, plural, =1{1 archivo aún sin confirmar} other{{count} archivos aún sin confirmar}}",
+  "publishAppShadowed": "{count, plural, =1{1 archivo está en una ruta que ArDrive se reserva. No se abrirá.} other{{count} archivos están en rutas que ArDrive se reserva. No se abrirán.}}",
+  "publishAppWorkerNote": "Esta aplicación tiene su propio service worker. No se ejecutará y la aplicación se abre sin él.",
+  "publishAppLarge": "{count} archivos. La primera apertura puede tardar.",
+  "publishReviewPrivateApp": "Visible para todos: el título, la descripción y las imágenes que añadas, y que esta aplicación existe. Los nombres de tus archivos siguen siendo privados. Quien pueda abrir una versión conserva el acceso a ella, incluso después de actualizar o quitar archivos. No se puede deshacer. Se confía en que la pasarela que sirve la aplicación la sirva sin cambios.",
+  "publishAppKeyInLink": "Este enlace contiene la clave de la aplicación. Quien lo tenga puede abrirla y ver sus actualizaciones.",
+  "publishAppPasswordLinkNote": "Se puede publicar sin riesgo. La gente necesita la contraseña para abrirla.",
+  "publishAppBlockNoIndex": "No hay {path} en esta carpeta. Añádelo o elige otro archivo de inicio.",
+  "publishAppBlockIndexPending": "{path} aún no está confirmado en Arweave. Inténtalo de nuevo en breve.",
+  "publishAppBlockTooMany": "Una aplicación puede tener hasta {max} archivos. Esta carpeta tiene {count}.",
+  "publishAppBlockCollision": "Estos archivos compartirían una misma ruta. Cambia el nombre de un archivo de cada par:",
+  "publishAppBlockUnservable": "Una aplicación no puede servir estos nombres. Cámbiales el nombre:",
+  "publishAppBlockNotIndexed": "{count, plural, =1{1 archivo aún no está indexado.} other{{count} archivos aún no están indexados.}} Inténtalo de nuevo en breve.",
+  "publishAppBlockCipher": "Estos archivos usan un cifrado que una aplicación no puede abrir:",
+  "publishAppBlockNoKey": "Este dispositivo no tiene la clave de estos archivos. Desbloquea la unidad e inténtalo de nuevo:",
+  "publishAppBlockCtrType": "Estos archivos grandes son de un tipo que una aplicación no puede servir. Sácalos de la carpeta:",
+  "publishAppAndMore": "y {count} más",
+  "publishKindPage": "Página",
+  "publishKindPageHint": "La gente explora los archivos de la carpeta.",
+  "publishKindApp": "Aplicación",
+  "publishKindAppHint": "La gente abre la carpeta como un sitio web.",
+  "publishAppBlockGzip": "Estos archivos comprimidos no se pueden abrir en una aplicación. Vuelve a subirlos sin compresión:",
+  "publishAppEarlierLink": "Quienes tengan el enlace anterior aún pueden abrirla sin la contraseña.",
+  "publishAppBlockStoredSize": "Los datos almacenados de estos archivos no coinciden con sus detalles:",
+  "publishAppIndexFailed": "Publicada, pero ArDrive no pudo abrir la primera página de la aplicación. Espera unos minutos y ábrela. Si sigue sin abrirse, publica una actualización.",
   "amountSelectBy": "Seleccionar por",
   "signOutFailed": "No se pudo cerrar la sesión. Inténtalo de nuevo.",
   "publishVisitorsSee": "Los visitantes ven",

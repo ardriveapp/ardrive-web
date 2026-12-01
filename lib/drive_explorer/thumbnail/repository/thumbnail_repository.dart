@@ -13,6 +13,7 @@ import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
 import 'package:ardrive/services/arweave/arweave.dart';
 import 'package:ardrive/services/arweave/transaction_tag_batcher.dart';
 import 'package:ardrive/turbo/services/upload_service.dart';
+import 'package:ardrive/utils/custom_metadata.dart';
 import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive_io/ardrive_io.dart';
 import 'package:ardrive_uploader/ardrive_uploader.dart';
@@ -237,6 +238,9 @@ class ThumbnailRepository {
       fileKey: fileKey,
       cipher: cipher,
       cipherIvString: cipherIv,
+      // The file being thumbnailed, unlike the thumbnails themselves, can be
+      // stored gzipped.
+      dataContentEncoding: dataContentEncodingOf(fileEntry.customJsonMetadata),
     );
 
     logger.d('Generating thumbnails');

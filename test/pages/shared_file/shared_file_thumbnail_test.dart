@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart' show GZipEncoder;
 import 'package:ardrive/pages/shared_file/shared_file_identity.dart';
 import 'package:ardrive/pages/shared_file/shared_file_thumbnail.dart';
 import 'package:ardrive/services/arweave/data_gateway_fallback.dart';
@@ -213,6 +214,33 @@ void main() {
         fileKey,
       ),
     ).called(1);
+  });
+
+  test('a private thumbnail is never decoded, whatever its file says',
+      () async {
+    // `dataContentEncoding` is a field of the file's own metadata, and only
+    // data the writer compressed is encoded. A thumbnail is not, so what it
+    // decrypts to is what the picture is, even when it starts like a gzip
+    // stream. The loader is not told the field and must not look for one.
+    final gzipLooking = Uint8List.fromList(
+      GZipEncoder().encode(Uint8List.fromList(List.filled(64, 7)))!,
+    );
+
+    when(() => mockGatewayFallback.fetchDataAtMost(any(), any(),
+            maxBytes: any(named: 'maxBytes')))
+        .thenAnswer((_) async => Uint8List.fromList([1, 2, 3]));
+    when(() => mockArweaveService.getTransactionDetails(any()))
+        .thenAnswer((_) async => MockTransactionCommonMixin());
+    when(() => mockCrypto.decryptDataFromTransaction(any(), any(), any()))
+        .thenAnswer((_) async => gzipLooking);
+
+    final bytes = await buildLoader().load(
+      txId: thumbnailTxId,
+      isPrivate: true,
+      fileKey: SecretKey([1, 2, 3]),
+    );
+
+    expect(bytes, gzipLooking);
   });
 
   test('a private thumbnail without a key is never fetched', () async {

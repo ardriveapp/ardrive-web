@@ -2,6 +2,8 @@ import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/authentication/login/views/modals/open_drive_modal.dart';
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/blocs/bulk_import/bulk_import_bloc.dart';
+import 'package:ardrive/publication/presentation/publish_to_web.dart'
+    show offersPublishToWeb;
 import 'package:ardrive/components/components.dart';
 import 'package:ardrive/components/create_snapshot_dialog.dart';
 import 'package:ardrive/components/pin_file_dialog.dart';
@@ -336,7 +338,10 @@ class NewButton extends StatelessWidget {
 
       return [
         if (driveDetailState is DriveDetailLoadSuccess && drive != null) ...[
-          if (driveDetailState.currentDrive.privacy == 'public')
+          // A private drive's deployment is a private app: Publish to web,
+          // where publishing is on.
+          if (driveDetailState.currentDrive.privacy == 'public' ||
+              offersPublishToWeb(context, drive))
             ArDriveNewButtonItem(
               onClick: () {
                 // wait 100 ms before creating manifest

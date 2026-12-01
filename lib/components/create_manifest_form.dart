@@ -27,6 +27,8 @@ import 'package:ardrive/core/upload/uploader.dart';
 import 'package:ardrive/entities/manifest_data.dart';
 import 'package:ardrive/manifest/domain/manifest_repository.dart';
 import 'package:ardrive/misc/resources.dart';
+import 'package:ardrive/publication/presentation/publish/publish_dialog.dart'
+    show promptToPublishApp;
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/theme/theme.dart';
@@ -53,7 +55,21 @@ Future<void> promptToCreateManifest(
   required Drive drive,
   String? folderId,
   required bool hasPendingFiles,
+  @visibleForTesting
+  Future<void> Function(BuildContext context, Drive drive, String? folderId)?
+      publishApp,
 }) {
+  // A private drive can't have a manifest file: one is public and would point
+  // at ciphertext. Its deployment is a private app, in the publish dialog.
+  if (drive.isPrivate) {
+    return (publishApp ??
+        (context, drive, folderId) =>
+            promptToPublishApp(context, drive: drive, folderId: folderId))(
+      context,
+      drive,
+      folderId,
+    );
+  }
   final pst = context.read<PstService>();
   final configService = context.read<ConfigService>();
   return showArDriveDialog(

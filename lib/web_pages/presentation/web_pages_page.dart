@@ -372,6 +372,15 @@ Widget webPageIcon(BuildContext context, WebPage page, {double size = 20}) {
         size: size,
         color: color,
       );
+  if (page.isApp) {
+    // A website, as a deployment is; the lock beside the name says private.
+    return Icon(
+      Icons.web_outlined,
+      size: size,
+      color: color,
+      semanticLabel: appLocalizationsOf(context).publishKindApp,
+    );
+  }
   if (page.isFilePage) {
     return Semantics(
       label: appLocalizationsOf(context).publishHowPage,
@@ -465,9 +474,19 @@ class _WebPageActions {
   /// The link to open or copy: a private file page's carries the file's
   /// key, and a private drive or folder page's the page's key, for its
   /// owner. Null for a private page whose drive this session can't open.
-  Future<String?> _url() async {
+  Future<String?> _url({bool share = false}) async {
     if (!page.isPrivate) return link.url;
     final publication = page.publication;
+    // An app that opens with a password has a link that is safe to post: only
+    // the owner's own Open carries the key.
+    if (publication != null && publication.latest.isApp) {
+      final app = await _appKey(publication);
+      if (app == null) return null;
+      // A password app's link to share holds no key, so a locked drive can
+      // still copy it.
+      if (share && app.hasPassword) return link.url;
+      return app.key == null ? null : withFileKey(link.url, app.key);
+    }
     final fileId = publication?.scope.fileIdOrNull;
     if (fileId != null) {
       return withFileKey(
@@ -483,6 +502,36 @@ class _WebPageActions {
     if (publication == null) return link.url;
     final key = await _pageKey(publication);
     return key == null ? null : withFileKey(link.url, key);
+  }
+
+  /// A private app's key, from its owner slot and the drive key, and whether
+  /// it has a password. `readContent` reads a page and throws on an app.
+  /// Whether it has a password is public (its slots), so it is known on a
+  /// locked drive, where there is no key.
+  Future<({String? key, bool hasPassword})?> _appKey(
+      Publication publication) async {
+    final profile = context.read<ProfileCubit>().state;
+    final driveDao = context.read<DriveDao>();
+    final repository = context.read<PublicationRepository>();
+    try {
+      final app = await repository.readAppContent(publication.latest.txId);
+      final hasPassword = slotsOf(app.settings, allowApp: true)
+          .any((slot) => slot['type'] == 'password');
+      String? key;
+      final driveKey = profile is ProfileLoggedIn
+          ? await driveDao.getDriveKey(page.driveId, profile.user.cipherKey)
+          : null;
+      if (driveKey != null) {
+        final bytes = await ownerPublicationKey(
+            app.settings, await driveKey.key.extractBytes(),
+            allowApp: true);
+        key = bytes == null ? null : b64u(bytes);
+      }
+      return (key: key, hasPassword: hasPassword);
+    } catch (e) {
+      logger.w('[web pages] a private app key could not be read: $e');
+      return null;
+    }
   }
 
   /// A private page's key, from its owner slot and the drive key.
@@ -511,7 +560,7 @@ class _WebPageActions {
   Future<void> open() async => openUrl(url: await _url() ?? link.url);
 
   Future<void> copyLink() async {
-    final url = await _url();
+    final url = await _url(share: true);
     if (url == null) {
       if (!context.mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
@@ -545,6 +594,8 @@ class _WebPageActions {
       drive: drive,
       folderId: page.publication?.scope.folderIdOrNull,
       fileId: page.publication?.scope.fileIdOrNull,
+      // This row's own publication: a folder can hold a page and an app.
+      publication: page.publication,
     );
   }
 

@@ -19,16 +19,21 @@ class DrivePublications extends Equatable {
 
   /// The publication of the whole drive ([folderId] null) or of a folder.
   /// Never a file page: a file has no folder either, and is not its drive.
-  Publication? of(String? folderId) => ofScope(folderId == null
-      ? const PublicationDriveScope()
-      : PublicationFolderScope(folderId));
+  ///
+  /// A private folder can hold a page and an app at once: [app] asks for one
+  /// kind (true for an app, false for a page); null takes either.
+  Publication? of(String? folderId, {bool? app}) => ofScope(
+      folderId == null
+          ? const PublicationDriveScope()
+          : PublicationFolderScope(folderId),
+      app: app);
 
   /// The page of one file.
   Publication? ofFile(String fileId) => ofScope(PublicationFileScope(fileId));
 
-  Publication? ofScope(PublicationScope scope) {
+  Publication? ofScope(PublicationScope scope, {bool? app}) {
     for (final p in publications) {
-      if (p.scope == scope) return p;
+      if (p.scope == scope && (app == null || p.latest.isApp == app)) return p;
     }
     return null;
   }

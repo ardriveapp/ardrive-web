@@ -190,12 +190,14 @@ class ARFSFileUploadMetadata extends ARFSUploadMetadata with ARFSUploadData {
   });
 
   /// Whether the file belongs to a deployment whose text and code are
-  /// uploaded gzipped (see `CompressionPolicy`). Only ever acted on for a
-  /// public file; [size] stays the original length either way.
+  /// uploaded gzipped (see `CompressionPolicy`). A public file is tagged
+  /// `Content-Encoding: gzip`; a private one is gzipped before it is
+  /// encrypted and carries no tag. [size] stays the original length either
+  /// way.
   final bool compressDeployment;
 
   /// How the stored data is encoded, written to the ArFS file metadata as
-  /// `dataContentEncoding` (`gzip` for compressed text and code on a public drive). Null,
+  /// `dataContentEncoding` (`gzip` for compressed text and code, public or private). Null,
   /// and so absent from the JSON, when the data is stored as it is.
   ///
   /// Set by `prepareDataItems` for every preparation, in step with the data

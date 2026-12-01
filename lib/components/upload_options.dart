@@ -12,6 +12,7 @@ class UploadOptions extends StatefulWidget {
     required this.onThumbnailsChanged,
     this.compress,
     this.onCompressChanged,
+    this.compressIsPrivate = false,
     required this.summary,
     required this.children,
   });
@@ -21,9 +22,13 @@ class UploadOptions extends StatefulWidget {
   final void Function(bool) onThumbnailsChanged;
 
   /// Whether text and code will be compressed, or null when the review does
-  /// not offer it (a private drive, nothing it would compress).
+  /// not offer it (nothing it would compress).
   final bool? compress;
   final void Function(bool)? onCompressChanged;
+
+  /// Whether the drive is private: the caption then says what other apps
+  /// cannot yet do with the files.
+  final bool compressIsPrivate;
 
   /// What Upload is waiting on in the options, in a few words each; empty
   /// when nothing is.
@@ -70,6 +75,7 @@ class _UploadOptionsState extends State<UploadOptions> {
       if (_compress != null)
         CompressTextAndCodeRow(
           value: _compress!,
+          isPrivate: widget.compressIsPrivate,
           onChanged: (value) {
             setState(() => _compress = value);
             widget.onCompressChanged?.call(value);
@@ -104,9 +110,11 @@ class CompressTextAndCodeRow extends StatelessWidget {
     super.key,
     required this.value,
     required this.onChanged,
+    this.isPrivate = false,
   });
 
   final bool value;
+  final bool isPrivate;
   final void Function(bool) onChanged;
 
   /// The box and the gap the checkbox leaves before its label.
@@ -134,7 +142,9 @@ class CompressTextAndCodeRow extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.only(left: _labelIndent),
           child: Text(
-            l10n.compressTextAndCodeHint,
+            isPrivate
+                ? l10n.compressTextAndCodePrivateHint
+                : l10n.compressTextAndCodeHint,
             style: typography.paragraphSmall(
               fontWeight: ArFontWeight.book,
               color: colorTokens.textMid,
