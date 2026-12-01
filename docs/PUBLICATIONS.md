@@ -792,6 +792,39 @@ when the release lists version 2 or later; otherwise it reads "Available after
 the next ArDrive release". Delivery: once a production release carries the
 marker, bump `staging.json`'s pinned viewer and its `configVersion`.
 
+The publish dialog also hashes the pinned release's loader files against its
+own copy and against a second gateway, so a build offers private apps only
+against a release with the same loader. Any change to `web/private-app/*`,
+`unlock.html` or the Argon2 file therefore needs a new release pinned before
+apps can be published again. Every app pins its loader files by transaction ID
+for ever, so a loader fix reaches an app only when its owner updates it.
+
+#### Releasing private apps
+
+`tool/check_private_app_release.sh` runs in both deploy workflows. Before the
+upload it checks that the build carries every loader file, byte for byte, and
+lists `privateApps`. After a production deploy it checks the uploaded
+manifest.
+
+1. Dev is green, including `node tool/private_app/e2e.mjs chromium normal` and
+   `firefox normal`. If the loader files changed, set `LOADER_BUILD` in
+   `sw.js` and `loader.js` to the date.
+2. Run "Staging build to Arweave" on dev and take the manifest ID from the
+   job summary.
+3. Set `publicationViewer` in `staging.json` to that ID and raise its
+   `configVersion`, or stored configs keep the old one. Merge to dev and
+   confirm which staging deploy finished last.
+4. On staging: publish an app by link and by password, open each signed out in
+   a fresh profile, update one, and seek in a video.
+5. Release dev to master with a merge commit. `production.yaml` deploys and
+   points the `ardrive` name at the new manifest. The name can take up to an
+   hour to move (`x-arns-resolved-id` on `ardrive.ardrive.net`), and until it
+   does the app option stays hidden.
+6. On production with a test wallet: publish an app, open it on two gateways,
+   and update it.
+7. To roll back, point the `ardrive` name at the previous manifest. Published
+   apps keep working, since they pin their own loader files.
+
 ### Not built
 
 Unpublish (there is none, for any scope), and per-file pages inside a folder
