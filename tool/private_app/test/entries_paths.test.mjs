@@ -59,8 +59,6 @@ test('entry validation: every field', () => {
 
 test('entry validation: what is allowed', () => {
   for (const change of [
-    (b) => { b.paths['assets/logo.png'].encoding = 'br'; },
-    (b) => { b.paths['assets/logo.png'].encoding = ''; },
     (b) => { delete b.paths['assets/logo.png'].fileId; },
     // The loader does not use fileId: any string will do.
     (b) => { b.paths['assets/logo.png'].fileId = '71C2D3E4-F5A6-4B7C-8D9E-0F1A2B3C4D5E'; },
@@ -70,6 +68,12 @@ test('entry validation: what is allowed', () => {
     (b) => { delete b.pad; },
     (b) => { delete b.fallback; },
   ]) assert.ok(core.readSealedBlock(withBlock(change), config));
+});
+
+test('entry validation: an encoding other than gzip is refused, never served as stored', () => {
+  for (const encoding of ['br', '', 'GZIP', null, true, 1]) {
+    assert.throws(() => core.readSealedBlock(withBlock((b) => { b.paths['assets/logo.png'].encoding = encoding; }), config), core.CoreError, String(encoding));
+  }
 });
 
 test('entry validation: a fileId that is not a string is refused, as in the spec', () => {

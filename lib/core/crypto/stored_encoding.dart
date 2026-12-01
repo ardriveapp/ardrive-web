@@ -52,8 +52,8 @@ bool isStoredGzip(String? declared, Uint8List head) =>
 ///   the metadata records.
 /// - [declared] is `gzip` and the magic is missing, [size] is over
 ///   [maxStoredGzipBytes], the stream does not decode, it is not exactly one
-///   gzip member (nothing after it, no second member), its CRC32 or ISIZE
-///   trailer does not match the output, or the decoded length is not [size]:
+///   gzip member (nothing after it, no second member), its header CRC (when
+///   the FHCRC flag is set), CRC32 or ISIZE trailer does not match, or the decoded length is not [size]:
 ///   throws [StoredEncodingException]. The stored bytes are never returned as
 ///   the file.
 ///
@@ -90,7 +90,7 @@ Uint8List decodeStoredData(
   final output = _BoundedOutputStream(size + 1);
   List<int> bytes;
   try {
-    _readGzipHeader(input);
+    _readGzipHeader(input, decrypted);
     Inflate.stream(input, output);
     bytes = output.getBytes();
     final crc = input.readUint32();
@@ -125,8 +125,9 @@ Uint8List decodeStoredData(
 }
 
 /// RFC 1952 header: deflate only, no reserved flag bits. Optional fields are
-/// skipped.
-void _readGzipHeader(InputStream input) {
+/// skipped, and the header CRC is verified when FHCRC is set: the low 16 bits
+/// of the CRC32 of every header byte before it ([data] is the whole stream).
+void _readGzipHeader(InputStream input, Uint8List data) {
   input.readUint16(); // the magic, already checked
   if (input.readByte() != 8) throw const FormatException('not deflate');
   final flags = input.readByte();
@@ -138,7 +139,13 @@ void _readGzipHeader(InputStream input) {
   // FNAME and FCOMMENT are Latin-1 (RFC 1952), not UTF-8: skip the bytes.
   if (flags & 0x08 != 0) _skipZeroTerminated(input);
   if (flags & 0x10 != 0) _skipZeroTerminated(input);
-  if (flags & 0x02 != 0) input.readUint16();
+  if (flags & 0x02 != 0) {
+    final end = input.position;
+    final crc16 = input.readUint16();
+    if (crc16 != (getCrc32(Uint8List.sublistView(data, 0, end)) & 0xffff)) {
+      throw const StoredEncodingException('the gzip header CRC does not match');
+    }
+  }
 }
 
 void _skipZeroTerminated(InputStream input) {

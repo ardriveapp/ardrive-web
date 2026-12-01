@@ -281,23 +281,7 @@ class Sealing {
         if (e.code == SealErrorCode.noMatch) return null;
         rethrow;
       }
-      // Dart's UTF-8 decoder drops a leading byte order mark, which
-      // JavaScript keeps and JSON.parse refuses. Refused here too, so a
-      // block has one spelling.
-      if (plain.length >= 3 &&
-          plain[0] == 0xef &&
-          plain[1] == 0xbb &&
-          plain[2] == 0xbf) {
-        throw const SealError(
-            SealErrorCode.invalid, 'the sealed block is not JSON');
-      }
-      final Object? json;
-      try {
-        json = jsonDecode(utf8.decode(plain, allowMalformed: true));
-      } on FormatException {
-        throw const SealError(
-            SealErrorCode.invalid, 'the sealed block is not JSON');
-      }
+      final Object? json = parseSealedBlock(plain);
       final T block;
       try {
         block = readBlock(json, page.config);
@@ -336,33 +320,36 @@ class Sealing {
         final opened = await attempt(typed, OpenedVia.key);
         if (opened != null) return opened;
       }
-      final slot = page.passwordSlot;
-      if (slot != null && input.isNotEmpty) {
-        // Argon2id can fail without the password being wrong (no memory,
-        // the module didn't load). The owner slot is still tried, and the
+      if (input.isNotEmpty) {
+        // Every password slot the reader supports, in order. Argon2id can
+        // fail without the password being wrong (no memory, the module didn't
+        // load): the next slot and the owner slot are still tried, and the
         // failure is what is thrown if nothing opens the page.
-        Uint8List? kek;
-        try {
-          kek = await passwordKek(input,
-              salt: slot.salt, settings: slot.settings);
-        } on SealError {
-          rethrow;
-        } catch (e, trace) {
-          kdfFailure = (e, trace);
+        for (final slot in page.passwordSlots) {
+          Uint8List? kek;
+          try {
+            kek = await passwordKek(input,
+                salt: slot.salt, settings: slot.settings);
+          } on SealError {
+            rethrow;
+          } catch (e, trace) {
+            kdfFailure = (e, trace);
+          }
+          final key =
+              kek == null ? null : await unwrapped(kek, slot.iv, slot.wrapped);
+          final opened =
+              key == null ? null : await attempt(key, OpenedVia.password);
+          if (opened != null) return opened;
         }
-        final key =
-            kek == null ? null : await unwrapped(kek, slot.iv, slot.wrapped);
-        final opened =
-            key == null ? null : await attempt(key, OpenedVia.password);
-        if (opened != null) return opened;
       }
     }
-    final owner = page.ownerSlot;
-    if (driveKey != null && owner != null) {
-      final kek = await ownerKek(driveKey, page.publicationId);
-      final key = await unwrapped(kek, owner.iv, owner.wrapped);
-      final opened = key == null ? null : await attempt(key, OpenedVia.owner);
-      if (opened != null) return opened;
+    if (driveKey != null) {
+      for (final owner in page.ownerSlots) {
+        final kek = await ownerKek(driveKey, page.publicationId);
+        final key = await unwrapped(kek, owner.iv, owner.wrapped);
+        final opened = key == null ? null : await attempt(key, OpenedVia.owner);
+        if (opened != null) return opened;
+      }
     }
     if (kdfFailure != null) {
       Error.throwWithStackTrace(kdfFailure.$1, kdfFailure.$2);

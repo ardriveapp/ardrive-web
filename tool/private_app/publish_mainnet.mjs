@@ -254,6 +254,8 @@ export function assemble(plan, { ids = {}, owner = plan.placeholderOwner, sealed
     slots: plan.slot ? [plan.slot] : [],
     title: plan.title,
     publishedAt,
+    // The loader is this branch's copy, not a release: a placeholder the rule asks for.
+    viewer: { release: 'branch', manifest: b64u(crypto.createHash('sha256').update('branch loader').digest()) },
   });
   // The loader's own reader must accept it, as it would after a real publish.
   const config = JSON.parse(publicationJson);

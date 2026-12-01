@@ -294,7 +294,7 @@ await guard('1 first visit', async () => {
   const gq = await fetchIn(page, '/graphql');
   row('N11 non-app same-origin requests (/ar-io/info, /graphql) go to the gateway', /"site":"basic"/.test(buf(info).toString()) && /"site":"basic"/.test(buf(gq).toString()), buf(info).toString() + ' ' + buf(gq).toString());
   const nos = [];
-  for (const [u, init] of [['index.html'], ['assets/logo.png'], ['assets/logo.png', { headers: { Range: 'bytes=99999999-' } }], ['media/big.wav', { headers: { Range: 'bytes=0-9' } }], ['notes.txt'], ['bad-gzip.txt'], ['br-video.mp4'], ['tampered.js'], ['/__proto__']]) {
+  for (const [u, init] of [['index.html'], ['assets/logo.png'], ['assets/logo.png', { headers: { Range: 'bytes=99999999-' } }], ['media/big.wav', { headers: { Range: 'bytes=0-9' } }], ['notes.txt'], ['bad-gzip.txt'], ['tampered.js'], ['/__proto__']]) {
     const f = await fetchIn(page, u, init);
     // The gateway's own routes (the last) are not the worker's responses.
     if (u !== '/__proto__') nos.push(u + ':' + f.nosniff);
@@ -310,8 +310,6 @@ await guard('1 first visit', async () => {
   row('N4c a 3 MiB compressed SVG (not code by type) is decoded, whole, ranged exactly', gs.status === 206 && buf(gs).equals(svg.subarray(1048576, 1048676)) && gs.serve === 'whole', `${gs.status} ${gs.serve}`);
   const bad = await fetchIn(page, 'bad-gzip.txt');
   row('N4d "gzip" without the gzip magic fails and the stored bytes are never served', bad.status >= 400 && !/this says gzip/.test(buf(bad).toString()), String(bad.status));
-  const br = await fetchIn(page, 'br-video.mp4');
-  row('N13 GCM video with encoding "br" is served whole (not streamed), bytes as stored', br.status === 200 && br.serve === 'whole' && buf(br).equals(ramp(3000)), `${br.status} ${br.serve}`);
   const hdr = await fetchIn(page, 'assets/logo.png');
   row('N12b the validated type and CSP are on the response', hdr.type === 'image/png' && hdr.csp === "object-src 'none'; base-uri 'self'; frame-ancestors 'self'", `${hdr.type} | ${hdr.csp}`);
   const txt = await fetchIn(page, 'notes.txt');
@@ -528,7 +526,7 @@ await guard('N2 the seal', async () => {
 });
 
 await guard('N14 refused at open', async () => {
-  for (const [label, what] of [['refuse-ctr-js', 'N14a a CTR entry of type application/x-javascript over 2 MiB'], ['refuse-type', 'N14b an entry whose type does not parse (it would download as an attachment, so it never opens)']]) {
+  for (const [label, what] of [['refuse-ctr-js', 'N14a a CTR entry of type application/x-javascript over 2 MiB'], ['refuse-type', 'N14b an entry whose type does not parse (it would download as an attachment, so it never opens)'], ['refuse-encoding', 'N13 an entry with an encoding nobody knows (gzip is the only one)']]) {
     let ctx = await mkContext();
     let page = await ctx.newPage();
     await page.goto(site(label, '#k=' + keys[label].publicationKey));
@@ -1100,7 +1098,7 @@ await guard('T7 gateway upkeep', async () => {
   const tries = (await hitsNow()).filter((h) => h.raw === id).length;
   await ctl(RESET);
   row('T7c retries of one file are capped (one try and four retries), then it fails', capped.status >= 400 && tries <= 5 && tries >= 2, `${capped.status}, ${tries} reads`);
-  const many = files.filter((f) => f.startsWith('uploader/')).concat(['docs/index.html', 'big.svg', 'bad-gzip.txt', 'tampered.js', 'br-video.mp4']);
+  const many = files.filter((f) => f.startsWith('uploader/')).concat(['docs/index.html', 'big.svg', 'bad-gzip.txt', 'tampered.js']);
   await hitsNow();
   const base0 = (await (await fetch(`http://localhost:${PORT}/_ctl/stats?reset=1`)).json()).active; // reads the gateway still counts as open from before
   await ctl('slow=40');
