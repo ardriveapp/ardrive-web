@@ -181,7 +181,7 @@ void main() {
       expect(find.textContaining('This link holds the app’s key.'),
           findsOneWidget);
       expect(find.text('Update'), findsOneWidget);
-      expect(find.text('Open page'), findsOneWidget);
+      expect(find.text('Open app'), findsOneWidget);
     });
 
     testWidgets('says when its first page did not open', (tester) async {
@@ -202,7 +202,7 @@ void main() {
       await pump(tester, of: failed);
       expect(find.textContaining('couldn’t open the app’s first page'),
           findsOneWidget);
-      expect(find.text('Open page'), findsOneWidget);
+      expect(find.text('Open app'), findsOneWidget);
 
       await pump(tester, of: app);
       expect(find.textContaining('couldn’t open the app’s first page'),
@@ -225,7 +225,7 @@ void main() {
       expect(find.textContaining('k='), findsNothing,
           reason: 'the shared link has no key in it');
       // The owner can still open it, with the key.
-      expect(find.text('Open page'), findsOneWidget);
+      expect(find.text('Open app'), findsOneWidget);
     });
 
     testWidgets('a locked drive still has a password app\'s link to copy',
@@ -261,8 +261,8 @@ void main() {
       when(() => repository.readAppContent(any()))
           .thenAnswer((_) async => throw Exception('gateway'));
       await pump(tester, of: app);
-      expect(find.text('Couldn’t read this page’s key.'), findsOneWidget);
-      expect(find.text('Open page'), findsNothing);
+      expect(find.text('Couldn’t read this app’s key.'), findsOneWidget);
+      expect(find.text('Open app'), findsNothing);
     });
   });
 }

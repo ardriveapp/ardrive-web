@@ -1185,6 +1185,7 @@ class PublishCubit extends Cubit<PublishState> {
     final files = _deps.files ??
         FileRepository(_deps.driveDao, FolderRepository(_deps.driveDao));
     final statuses = await appFileStatuses(tree, files);
+    final earlier = await appEarlierRevisions(tree, statuses, _deps.driveDao);
     final index = state.appIndex.trim().replaceFirst(RegExp(r'^/+'), '');
     final password = state.hasPassword || state.appOpens == AppOpensWith.link
         ? ''
@@ -1206,6 +1207,7 @@ class PublishCubit extends Cubit<PublishState> {
         previousSlots: _previousSlots ?? _newAppOwnerSlots,
         password: password.isEmpty ? null : password,
         leaveOut: _leaveOut,
+        earlier: earlier,
       );
     } on PublicationReadException catch (e) {
       logger.w('[publication] the files\' ciphers could not be read: $e');

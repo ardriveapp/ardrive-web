@@ -644,7 +644,9 @@ void main() {
         await pump(tester);
 
         await choose(tester, title);
-        await tester.tap(toolbarAction('Update page'));
+        // An app says app, a page says page.
+        await tester
+            .tap(toolbarAction(id == 'the-app' ? 'Update app' : 'Update page'));
         await tester.pump();
 
         expect(handed, [id]);

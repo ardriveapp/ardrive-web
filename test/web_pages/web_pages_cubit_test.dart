@@ -110,6 +110,31 @@ void main() {
     return cubit.stream.firstWhere((s) => s.loaded);
   }
 
+  test('a publication with a title is shown by it, once it is read', () async {
+    await drive('site');
+    await folder('docs', 'site', 'Docs');
+    whenListen(
+      publications,
+      const Stream<PublicationsState>.empty(),
+      initialState: PublicationsState({
+        'site': DrivePublications(publications: [
+          _publication('p-docs',
+              driveId: 'site', folderId: 'docs', at: DateTime(2026, 4)),
+        ]),
+      }),
+    );
+    final cubit = WebPagesCubit(
+      driveDao: db.driveDao,
+      publicationsCubit: publications,
+      profileCubit: profileCubit,
+      readTitle: (txId) async => txId == 'p-docs-tx' ? 'Field guide' : null,
+    );
+    addTearDown(cubit.close);
+    await cubit.stream.firstWhere(
+        (s) => s.pages.isNotEmpty && s.pages.first.title == 'Field guide');
+    expect(cubit.state.pages.single.folderName, 'Docs');
+  });
+
   test('publications and deployments in one list, newest first', () async {
     await drive('site');
     await drive('blog');

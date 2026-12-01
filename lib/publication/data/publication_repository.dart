@@ -775,6 +775,28 @@ class PublicationRepository {
     return found;
   }
 
+  /// The title a version's `publication.json` carries: public for any
+  /// publication, a private one's too. Null when it can't be read or is
+  /// empty. Remembered by manifest ID; a failed read is not.
+  Future<String?> titleOf(String manifestTxId) async {
+    if (_titles.containsKey(manifestTxId)) return _titles[manifestTxId];
+    try {
+      final manifest = await _readJson(manifestTxId);
+      final paths = (manifest['paths'] as Map?)?.cast<String, dynamic>() ?? {};
+      final id = (paths['publication.json'] as Map?)?['id'] as String?;
+      if (id == null) return null;
+      final settings = parsePublicationText(utf8.decode(await _read(id)));
+      final title = settings is Map ? settings['title'] : null;
+      final text = title is String && title.trim().isNotEmpty ? title : null;
+      return _titles[manifestTxId] = text;
+    } catch (e) {
+      logger.w('[publication] a title could not be read: $e');
+      return null;
+    }
+  }
+
+  final _titles = <String, String?>{};
+
   /// Whether [txId]'s bytes are the same on the publication gateway and on a
   /// cross-check gateway: true when identical, false when they differ, null
   /// when no second gateway could be read. A transaction's ID is signed over

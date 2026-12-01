@@ -424,6 +424,47 @@ void main() {
       await c.close();
     });
 
+    test('a pending newer version of a published file is never dropped',
+        () async {
+      const id = 'ffffffff-0000-4000-8000-00000000000a';
+      await file(id, 'main.js', _appFolder);
+      // Version 2, uploaded and not confirmed yet.
+      for (final tx in ['${id}Meta2', '${id}Data2']) {
+        await db.into(db.networkTransactions).insert(
+            NetworkTransactionsCompanion.insert(
+                id: tx, status: const Value(TransactionStatus.pending)));
+      }
+      await db.into(db.fileRevisions).insert(FileRevisionsCompanion.insert(
+            fileId: id,
+            driveId: _driveId,
+            name: 'main.js',
+            parentFolderId: _appFolder,
+            size: 2,
+            lastModifiedDate: DateTime.utc(2026),
+            dateCreated: Value(DateTime.utc(2027)),
+            metadataTxId: '${id}Meta2',
+            dataTxId: '${id}Data2',
+            action: RevisionAction.uploadNewVersion,
+          ));
+      await (db.update(db.fileEntries)..where((f) => f.id.equals(id)))
+          .write(FileEntriesCompanion(dataTxId: Value('${id}Data2')));
+      cipherTags['${id}Data'] =
+          DataCipherTags(cipher: 'AES256-GCM', iv: b64u(List.filled(12, 3)));
+      final priced = capture();
+      final c = cubit();
+      await c.load();
+      await c.review();
+      expect(c.state.stage, PublishStage.blocked);
+      final report = c.state.appReview!.report;
+      expect(report.blocker(AppBlockerKind.newerPending)!.paths, ['main.js']);
+
+      await c.publishWithoutThem();
+      expect(c.state.stage, PublishStage.review, reason: c.state.failure);
+      expect(priced.last.privateApp!.paths['main.js']!.dataTxId, '${id}Data');
+      expect(c.state.appReview!.report.earlierUsed, ['main.js']);
+      await c.close();
+    });
+
     test('a gateway that cannot answer is not "not indexed"', () async {
       when(() => repository.readDataCiphers(any()))
           .thenThrow(const PublicationReadException('down'));

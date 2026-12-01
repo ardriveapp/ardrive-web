@@ -42,7 +42,9 @@ class WebPagesCubit extends Cubit<WebPagesState> {
     required DriveDao driveDao,
     required PublicationsCubit publicationsCubit,
     required ProfileCubit profileCubit,
+    Future<String?> Function(String manifestTxId)? readTitle,
   })  : _driveDao = driveDao,
+        _readTitle = readTitle,
         _publications = publicationsCubit,
         super(const WebPagesState()) {
     _owner = profileCubit.stream
@@ -53,6 +55,11 @@ class WebPagesCubit extends Cubit<WebPagesState> {
   }
 
   final DriveDao _driveDao;
+  final Future<String?> Function(String manifestTxId)? _readTitle;
+
+  /// Titles read so far, by the manifest they were read from.
+  final _titles = <String, String>{};
+  final _titlesAsked = <String>{};
   final PublicationsCubit _publications;
   late final StreamSubscription<String?> _owner;
   StreamSubscription<WebPagesState>? _pages;
@@ -76,7 +83,12 @@ class WebPagesCubit extends Cubit<WebPagesState> {
         // has made stale.
         .debounceTime(const Duration(milliseconds: 200))
         .switchMap((sources) => Stream.fromFuture(
-            _compose(owner, sources.$1, sources.$2, sources.$3)))
+                _compose(owner, sources.$1, sources.$2, sources.$3)
+                    .then((state) {
+              _fetchTitles(state,
+                  () => _compose(owner, sources.$1, sources.$2, sources.$3));
+              return state;
+            })))
         .listen(
           emit,
           onError: (Object e) =>
@@ -125,8 +137,34 @@ class WebPagesCubit extends Cubit<WebPagesState> {
         drives: drives,
         folders: {for (final f in folders) f.id: f},
         files: files,
+        titles: _titles,
       ),
     );
+  }
+
+  /// Reads the titles of the rows that show a folder's name, in the
+  /// background, and composes the list again once they are in. A title that
+  /// can't be read leaves the name as it was.
+  Future<void> _fetchTitles(
+    WebPagesState state,
+    Future<WebPagesState> Function() compose,
+  ) async {
+    final read = _readTitle;
+    if (read == null) return;
+    var found = false;
+    for (final page in state.pages) {
+      final txId = page.publication?.latest.txId;
+      if (txId == null || !_titlesAsked.add(txId)) continue;
+      final title = await read(txId);
+      if (title == null) {
+        // Asked again with the next list.
+        _titlesAsked.remove(txId);
+        continue;
+      }
+      _titles[txId] = title;
+      found = true;
+    }
+    if (found && !isClosed) emit(await compose());
   }
 
   /// Reads the publications again after a failure.

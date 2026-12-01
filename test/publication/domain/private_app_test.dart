@@ -132,9 +132,11 @@ Future<PrivateAppPlanResult> _prepare(
   Uint8List? publicationKey,
   List<Map<String, Object?>>? previousSlots,
   Set<String> leaveOut = const {},
+  Map<String, FileEntry> earlier = const {},
 }) =>
     PrivateAppPlan.prepare(
       leaveOut: leaveOut,
+      earlier: earlier,
       tree: tree,
       statuses: drive.statuses,
       lookup: (lookup ?? _Lookup(drive.indexed(tree))).call,
@@ -653,6 +655,64 @@ void main() {
       final result = await _prepare(drive, tree, leaveOut: {'old.js'});
       expect(result.plan, isNull);
       expect(result.report.blockers.single.paths, ['later.js']);
+    });
+
+    group('a newer version that is pending', () {
+      late FolderNode tree;
+      late String jsId;
+      late Map<String, FileEntry> earlier;
+
+      setUp(() {
+        tree = drive.app(files: [
+          drive.file('index.html'),
+          drive.file('app.js', status: TransactionStatus.pending),
+          drive.file('new.js', status: TransactionStatus.pending),
+        ]);
+        final js = tree.files.values.firstWhere((f) => f.name == 'app.js');
+        jsId = js.id;
+        earlier = {
+          js.id: js.copyWith(dataTxId: _tx('data-v1'), size: 7),
+        };
+      });
+
+      test('blocks softly, never silently dropping the file', () async {
+        final result = await _prepare(drive, tree, earlier: earlier);
+        expect(result.plan, isNull);
+        final kinds = {for (final b in result.report.blockers) b.kind};
+        expect(
+            kinds, {AppBlockerKind.newerPending, AppBlockerKind.pendingFiles});
+        expect(result.report.blocker(AppBlockerKind.newerPending)!.paths,
+            ['app.js']);
+        expect(result.report.canLeaveOut, isTrue);
+        expect(result.report.leftOut.pending, ['new.js']);
+      });
+
+      test('the choice lists the last confirmed revision, and says so',
+          () async {
+        final answer = drive.indexed(tree);
+        answer[_tx('data-v1')] = DataCipherTags(cipher: 'AES256-GCM', iv: _iv);
+        final result = await _prepare(drive, tree,
+            lookup: _Lookup(answer),
+            earlier: earlier,
+            leaveOut: {'app.js', 'new.js'});
+        final plan = result.plan!;
+        expect(plan.paths.keys, containsAll(['index.html', 'app.js']));
+        expect(plan.paths['app.js']!.dataTxId, _tx('data-v1'));
+        expect(plan.paths['app.js']!.size, 7);
+        expect(result.report.earlierUsed, ['app.js']);
+        expect(plan.paths.keys, isNot(contains('new.js')),
+            reason: 'no confirmed revision: left out as before');
+        expect(result.report.leftOut.pending, ['new.js']);
+        expect(jsId, isNotEmpty);
+      });
+
+      test('a path the owner did not agree to still blocks', () async {
+        final result =
+            await _prepare(drive, tree, earlier: earlier, leaveOut: {'new.js'});
+        expect(result.plan, isNull);
+        expect(result.report.blocker(AppBlockerKind.newerPending)!.paths,
+            ['app.js']);
+      });
     });
 
     test('a pending index is not a soft block: the app has none', () async {

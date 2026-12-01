@@ -506,7 +506,7 @@ void main() {
         (tester) async {
       await pumpDialog(tester, failed);
       expect(find.text(text), findsOneWidget);
-      expect(find.text('Open page'), findsOneWidget);
+      expect(find.text('Open app'), findsOneWidget);
       expect(find.text('Copy link'), findsWidgets);
     });
 
@@ -583,6 +583,41 @@ void main() {
       expect(find.text('Try again'), findsOneWidget);
       await tester.tap(find.text('Publish without them'));
       verify(() => cubit.publishWithoutThem()).called(1);
+    });
+
+    testWidgets(
+        'a newer version not confirmed yet says so, and offers the choice',
+        (tester) async {
+      await pumpDialog(
+        tester,
+        pending(const [
+          AppBlocker(AppBlockerKind.newerPending,
+              paths: ['app.js'], count: 1, soft: true),
+        ]),
+      );
+      expect(
+          find.text('1 file has a newer version that isn’t confirmed on '
+              'Arweave yet. You can publish once it is, usually within an '
+              'hour.'),
+          findsOneWidget);
+      expect(find.text('Publish without them'), findsOneWidget);
+    });
+
+    testWidgets('the review names the earlier versions used', (tester) async {
+      await pumpDialog(
+        tester,
+        PublishState(
+          stage: PublishStage.review,
+          isPrivatePage: true,
+          isApp: true,
+          cost: _cost,
+          method: UploadMethod.turbo,
+          appReview: const PrivateAppReview(
+            report: PrivateAppReport(earlierUsed: ['app.js']),
+          ),
+        ),
+      );
+      expect(find.text('Earlier version used: app.js'), findsOneWidget);
     });
 
     testWidgets('one file reads in the singular', (tester) async {
@@ -663,6 +698,8 @@ void main() {
         ),
       );
       expect(find.text('Your app is published'), findsOneWidget);
+      expect(find.text('Open app'), findsOneWidget);
+      expect(find.text('Open page'), findsNothing);
       expect(
           find.textContaining('A new app can take a minute'), findsOneWidget);
       expect(find.text('Your page is published'), findsNothing);

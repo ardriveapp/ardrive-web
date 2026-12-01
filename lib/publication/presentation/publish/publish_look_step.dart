@@ -895,7 +895,9 @@ class _Previews extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _Label(strings.publishPagePreview),
+        _Label(context.read<PublishCubit>().state.isApp
+            ? strings.publishKindApp
+            : strings.publishPagePreview),
         const _HeaderPreview(),
         // A private page shares a card only when its owner picked one.
         if (!context.read<PublishCubit>().state.isPrivatePage ||

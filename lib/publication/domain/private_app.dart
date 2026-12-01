@@ -9,6 +9,7 @@ import 'package:ardrive/publication/domain/private_page.dart';
 import 'package:ardrive/publication/domain/sealed/seal_codec.dart';
 import 'package:ardrive/publication/domain/sealed/sealing.dart';
 import 'package:ardrive/utils/mime_lookup.dart';
+import 'package:drift/drift.dart' show Value;
 
 /// A private app: a private folder served as a website, from its own
 /// encrypted files (docs/PUBLICATIONS.md, "Private apps"; the sealed block is
@@ -105,6 +106,10 @@ enum AppBlockerKind {
   /// Files whose latest revision is not confirmed on Arweave yet. A soft
   /// block: the owner may publish without them.
   pendingFiles,
+
+  /// Files whose latest revision is pending but that have a confirmed
+  /// earlier one. Soft: the owner may publish that earlier revision.
+  newerPending,
 }
 
 class AppBlocker {
@@ -159,9 +164,13 @@ class PrivateAppReport {
     this.shadowed = const [],
     this.fileCount = 0,
     this.slowLarge = const [],
+    this.earlierUsed = const [],
   });
 
   final List<AppBlocker> blockers;
+
+  /// Files listed at their last confirmed revision, by the owner's choice.
+  final List<String> earlierUsed;
 
   /// Non-media files over [slowAppFileBytes] that the app serves: they load
   /// slowly, which is a warning and no more.
@@ -203,6 +212,7 @@ class AppWalk {
     required this.files,
     required this.leftOut,
     required this.blockers,
+    this.earlierUsed = const [],
   });
 
   final List<AppFile> files;
@@ -210,6 +220,10 @@ class AppWalk {
 
   /// Collisions and unservable paths.
   final List<AppBlocker> blockers;
+
+  /// Files whose latest revision is pending and whose last confirmed
+  /// revision is listed instead, because the owner chose to.
+  final List<String> earlierUsed;
 }
 
 /// Walks [root], the app folder, for the files it serves.
@@ -219,7 +233,18 @@ class AppWalk {
 /// [TransactionStatus] of each file's latest revision by file ID; a file
 /// with none counts as pending, so a gap never lets an unconfirmed file in.
 /// Names are put in NFC, and two files at one path are a collision.
-AppWalk walkAppFolder(FolderNode root, Map<String, String> statuses) {
+///
+/// A file whose latest revision is pending but that has a confirmed earlier
+/// one ([earlier], by file ID) is never silently dropped: it is a soft
+/// blocker, and only a path in [leaveOut] lists the earlier revision.
+AppWalk walkAppFolder(
+  FolderNode root,
+  Map<String, String> statuses, {
+  Map<String, FileEntry> earlier = const {},
+  Set<String> leaveOut = const {},
+}) {
+  final newerPending = <String>[];
+  final earlierUsed = <String>[];
   final hidden = <String>[];
   final pending = <String>[];
   final failed = <String>[];
@@ -243,15 +268,25 @@ AppWalk walkAppFolder(FolderNode root, Map<String, String> statuses) {
         failed.add(path);
         continue;
       }
+      var listed = file;
       if (status != TransactionStatus.confirmed) {
-        pending.add(path);
-        continue;
+        final before = earlier[file.id];
+        if (before == null) {
+          pending.add(path);
+          continue;
+        }
+        if (!leaveOut.contains(path)) {
+          newerPending.add(path);
+          continue;
+        }
+        listed = before;
+        earlierUsed.add(path);
       }
       if (!names.every(servable) || !isAppPath(path)) {
         unservable.add(path);
         continue;
       }
-      included.add(AppFile(path, file));
+      included.add(AppFile(path, listed));
     }
     for (final folder in node.subfolders) {
       visit(
@@ -293,7 +328,13 @@ AppWalk walkAppFolder(FolderNode root, Map<String, String> statuses) {
         ),
       if (unservable.isNotEmpty)
         AppBlocker(AppBlockerKind.unservablePath, paths: unservable..sort()),
+      if (newerPending.isNotEmpty)
+        AppBlocker(AppBlockerKind.newerPending,
+            paths: newerPending..sort(),
+            count: newerPending.length,
+            soft: true),
     ],
+    earlierUsed: earlierUsed..sort(),
   );
 }
 
@@ -318,6 +359,40 @@ Future<Map<String, String>> appFileStatuses(
 
   await visit(root);
   return statuses;
+}
+
+/// For each file under [root] whose latest revision is pending (by
+/// [statuses]), its newest revision whose transactions are both confirmed,
+/// as the file entry the app would list, by file ID. Files with none are
+/// absent.
+Future<Map<String, FileEntry>> appEarlierRevisions(
+  FolderNode root,
+  Map<String, String> statuses,
+  DriveDao driveDao,
+) async {
+  final found = <String, FileEntry>{};
+  for (final file in root.getRecursiveFiles()) {
+    if (file.isHidden || statuses[file.id] != TransactionStatus.pending) {
+      continue;
+    }
+    final revisions = await driveDao
+        .latestFileRevisionsByFileIdWithLicenseAndTransactions(
+            driveId: file.driveId, fileId: file.id)
+        .get();
+    for (final r in revisions) {
+      if (fileStatusFromTransactions(r.metadataTx, r.dataTx) ==
+          TransactionStatus.confirmed) {
+        found[file.id] = file.copyWith(
+          size: r.size,
+          dataTxId: r.dataTxId,
+          dataContentType: Value(r.dataContentType),
+          customJsonMetadata: Value(r.customJsonMetadata),
+        );
+        break;
+      }
+    }
+  }
+  return found;
 }
 
 /// The result of [PrivateAppPlan.prepare]: the plan when nothing blocks the
@@ -414,6 +489,7 @@ class PrivateAppPlan {
     List<Map<String, Object?>>? previousSlots,
     String? password,
     Set<String> leaveOut = const {},
+    Map<String, FileEntry> earlier = const {},
     Sealing? sealing,
     Argon2Settings argon2 = argon2Defaults,
   }) async {
@@ -423,7 +499,8 @@ class PrivateAppPlan {
       throw ArgumentError(
           'previousSlots and publicationKey are given together or not at all');
     }
-    final walk = walkAppFolder(tree, statuses);
+    final walk =
+        walkAppFolder(tree, statuses, earlier: earlier, leaveOut: leaveOut);
     final indexPath = nfcOf(index);
     final fallbackPath = fallback == null ? null : nfcOf(fallback);
     final byPath = {for (final f in walk.files) f.path: f};
@@ -437,6 +514,7 @@ class PrivateAppPlan {
           blockers: blockers,
           leftOut: walk.leftOut,
           shadowed: shadowed,
+          earlierUsed: walk.earlierUsed,
           fileCount: walk.files.length,
         ));
 
@@ -579,6 +657,7 @@ class PrivateAppPlan {
       PrivateAppReport(
         leftOut: leftOut,
         shadowed: shadowed,
+        earlierUsed: walk.earlierUsed,
         fileCount: entries.length,
         slowLarge: slowLarge..sort(),
       ),
@@ -600,6 +679,7 @@ class PrivateAppPlan {
         report: PrivateAppReport(
           leftOut: leftOut,
           shadowed: shadowed,
+          earlierUsed: walk.earlierUsed,
           fileCount: entries.length,
           slowLarge: slowLarge,
         ),

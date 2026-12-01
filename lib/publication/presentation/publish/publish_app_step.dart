@@ -188,6 +188,11 @@ class PublishAppBlocked extends StatelessWidget {
           strings.publishAppBlockStoredSize,
           true
         ),
+      AppBlockerKind.newerPending => (
+          strings.publishAppBlockNewerPending(
+              blocker.count ?? blocker.paths.length),
+          true
+        ),
       AppBlockerKind.pendingFiles => (
           strings.publishAppBlockPending(blocker.count ?? blocker.paths.length),
           true
@@ -391,6 +396,17 @@ class PublishAppReview extends StatelessWidget {
         if (review != null && review.shipsWorker) ...[
           const SizedBox(height: ArDriveSpacing.md),
           Text(strings.publishAppWorkerNote,
+              style: typography.paragraphNormal(color: colors.textMid)),
+        ],
+        if (report != null && report.earlierUsed.isNotEmpty) ...[
+          const SizedBox(height: ArDriveSpacing.md),
+          Text(
+              strings.publishAppEarlierUsed([
+                ...report.earlierUsed.take(appReviewListLimit),
+                if (report.earlierUsed.length > appReviewListLimit)
+                  strings.publishAppAndMore(
+                      report.earlierUsed.length - appReviewListLimit),
+              ].join(', ')),
               style: typography.paragraphNormal(color: colors.textMid)),
         ],
         if (report != null && report.slowLarge.isNotEmpty) ...[

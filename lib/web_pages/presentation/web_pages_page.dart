@@ -595,6 +595,8 @@ class _WebPageActions {
 
   bool get canUpdate => page.publication != null;
 
+  bool get isApp => page.kind == WebPageKind.app;
+
   /// The published view, as Publish to web opens it, with Update in it.
   Future<void> update() async {
     final drive = await context
@@ -665,11 +667,14 @@ class WebPageMenu extends StatelessWidget {
     return ListRowMenu(
       label: strings.showMenu,
       items: [
-        item(strings.publishOpenPage, icon(Icons.open_in_new), actions.open),
+        item(actions.isApp ? strings.publishOpenApp : strings.publishOpenPage,
+            icon(Icons.open_in_new), actions.open),
         item(strings.copyLink, icon(Icons.link), actions.copyLink),
         if (actions.canUpdate)
           item(
-            strings.webPagesUpdatePage,
+            actions.isApp
+                ? strings.webPagesUpdateApp
+                : strings.webPagesUpdatePage,
             publishToWebIcon(size: ListRowMenu.iconSize),
             actions.update,
           ),
@@ -711,13 +716,16 @@ class WebPageDetailsPanel extends StatelessWidget {
       title: page.title,
       toolbarActions: [
         DetailsPanelToolbarAction(
-          tooltip: strings.publishOpenPage,
+          tooltip:
+              actions.isApp ? strings.publishOpenApp : strings.publishOpenPage,
           icon: icon(Icons.open_in_new),
           onTap: actions.open,
         ),
         if (actions.canUpdate)
           DetailsPanelToolbarAction(
-            tooltip: strings.webPagesUpdatePage,
+            tooltip: actions.isApp
+                ? strings.webPagesUpdateApp
+                : strings.webPagesUpdatePage,
             icon: publishToWebIcon(size: defaultIconSize),
             onTap: actions.update,
           ),

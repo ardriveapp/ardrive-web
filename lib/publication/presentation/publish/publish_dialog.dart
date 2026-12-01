@@ -460,8 +460,11 @@ class PublishDialog extends StatelessWidget {
       builder: (context, state) {
         final strings = appLocalizationsOf(context);
         final cubit = context.read<PublishCubit>();
-        final title =
-            state.isUpdate ? strings.publishUpdateTitle : strings.publishToWeb;
+        final title = state.isUpdate
+            ? (state.isApp
+                ? strings.publishUpdateAppTitle
+                : strings.publishUpdateTitle)
+            : strings.publishToWeb;
         void close() => Navigator.of(context).pop();
         // A file starts with how it is published; a drive or folder starts
         // on the look.
@@ -725,7 +728,9 @@ class PublishDialog extends StatelessWidget {
               ),
               actions: [
                 ModalAction(
-                  title: strings.publishOpenPage,
+                  title: state.isApp
+                      ? strings.publishOpenApp
+                      : strings.publishOpenPage,
                   // The owner's own link opens with no unlock screen.
                   action: () => openUrl(url: state.ownerLink ?? state.link!),
                 ),
@@ -1032,10 +1037,16 @@ class _Progress extends StatelessWidget {
     final steps = [
       if (hasSnapshot && !state.reusesSnapshot)
         (PublicationStep.snapshot, strings.publishStepSnapshot),
-      (PublicationStep.files, strings.publishStepFiles),
+      (
+        PublicationStep.files,
+        state.isApp ? strings.publishStepFilesApp : strings.publishStepFiles
+      ),
       (PublicationStep.publication, strings.publishStepUpload),
       if (state.method == UploadMethod.turbo)
-        (PublicationStep.warmUp, strings.publishStepWarmUp),
+        (
+          PublicationStep.warmUp,
+          state.isApp ? strings.publishStepWarmUpApp : strings.publishStepWarmUp
+        ),
       // The names change last, once the page is up.
       if (naming.isNotEmpty)
         (

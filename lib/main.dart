@@ -476,6 +476,7 @@ class AppState extends State<App> {
             driveDao: context.read<DriveDao>(),
             publicationsCubit: context.read<PublicationsCubit>(),
             profileCubit: context.read<ProfileCubit>(),
+            readTitle: context.read<PublicationRepository>().titleOf,
           ),
         ),
         // Lazy, and inert while names are off.

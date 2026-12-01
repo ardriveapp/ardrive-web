@@ -30,6 +30,18 @@ FileEntry _file(String id, String name, {String? contentType}) => FileEntry(
       lastUpdated: DateTime(2026),
     );
 
+FolderEntry _folder(String id, String name) => FolderEntry(
+      id: id,
+      driveId: _drive.id,
+      name: name,
+      parentFolderId: _drive.rootFolderId,
+      path: '',
+      isGhost: false,
+      isHidden: false,
+      dateCreated: DateTime(2026),
+      lastUpdated: DateTime(2026),
+    );
+
 Publication _filePage(String fileId) => Publication([
       PublishedVersion(
         txId: 'p-$fileId-tx',
@@ -49,6 +61,28 @@ void main() {
         folders: const {},
         files: {for (final file in files) file.id: file},
       );
+
+  test('a folder publication with a title is shown by it', () {
+    final pages = composeWebPages(
+      publications: [
+        Publication([
+          PublishedVersion(
+            txId: 'tx',
+            publicationId: 'p',
+            driveId: _drive.id,
+            scope: const PublicationFolderScope('f'),
+            publishedAt: DateTime(2026),
+          ),
+        ]),
+      ],
+      deployments: const [],
+      drives: {_drive.id: _drive},
+      folders: {'f': _folder('f', 'pa-staging-test-20261201')},
+      titles: const {'tx': 'PA staging test'},
+    );
+    expect(pages.single.title, 'PA staging test');
+    expect(pages.single.folderName, 'pa-staging-test-20261201');
+  });
 
   test("a file page carries its file's content type", () {
     final pages = compose([
