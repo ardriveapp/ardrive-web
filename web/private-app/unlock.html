@@ -23,7 +23,7 @@
 <body>
 <!--
   DOM hooks (loader.js sets data-pa-state on <html>, and `hidden` on the parts):
-    data-pa-state  starting | password | linkonly | link | new-password | network | broken | unsupported | opening
+    data-pa-state  starting | password | linkonly | link | new-password | new-link | network | broken | unsupported | opening
     data-pa-reason (unsupported) why: no-service-worker, no-crypto, register-<Error>, never-active, not-controlled
   Every text is set with textContent from the STRINGS table in loader.js.
 -->
@@ -42,23 +42,26 @@
       <h1 id="pa-heading"></h1>
       <p id="pa-detail"></p>
 
-      <div id="pa-busy" role="status" hidden>
-        <span class="pa-spinner" aria-hidden="true"></span>
-        <span id="pa-busy-label"></span>
-      </div>
-
       <form id="pa-form" hidden>
         <label for="pa-password" id="pa-password-label">Password</label>
         <input id="pa-password" type="password" autocomplete="current-password" aria-describedby="pa-message" required>
         <p id="pa-message" role="alert"></p>
         <label class="pa-check" for="pa-remember"><input id="pa-remember" type="checkbox"> <span id="pa-remember-label">Remember on this device</span></label>
+        <p id="pa-remember-hint"></p>
         <button id="pa-submit" type="submit" class="pa-btn pa-primary">Open</button>
       </form>
+
+      <div id="pa-busy" role="status" hidden>
+        <span class="pa-spinner" aria-hidden="true"></span>
+        <span id="pa-busy-label"></span>
+      </div>
 
       <div id="pa-network" hidden><button id="pa-retry" type="button" class="pa-btn pa-primary">Try again</button></div>
       <div id="pa-forget-row" hidden><button id="pa-forget" type="button">Forget on this device</button></div>
       <div id="pa-failed" hidden><button id="pa-reload" type="button" class="pa-btn pa-primary" onclick="location.reload()">Reload</button></div>
       <div id="pa-unsupported" hidden><button id="pa-copy" type="button" class="pa-btn pa-primary">Copy link</button></div>
+      <div id="pa-copy-fallback" hidden><input id="pa-copy-url" type="text" readonly aria-describedby="pa-copy-hint" aria-label="Link"><p id="pa-copy-hint"></p></div>
+      <div id="pa-details-row" hidden><button id="pa-details" type="button">Copy details</button></div>
     </div>
     <footer id="pa-footer" hidden><span class="pa-logo" aria-hidden="true"></span><a id="pa-footer-link" href="https://ardrive.io" target="_blank" rel="noopener noreferrer"></a></footer>
   </div>

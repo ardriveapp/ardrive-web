@@ -12,6 +12,7 @@
 // It can be slow, cut a connection, answer 503 or 429, mark the data route
 // down, serve the loader's scripts gzipped, and change the worker's bytes.
 // Control: /_ctl/set?slow=KB/s&drop=bytes&fail=N&failStatus=503&down=1&gzip=1&swSuffix=...
+//         failFor=N answers failStatus for N seconds; pubScope=folder serves a publication of another kind
 //         /_ctl/point?label=moves&variant=basic-v3   /_ctl/hits (and clears them)
 //
 //   node tool/private_app/gateway.mjs <fixtureDir> [port]
@@ -65,7 +66,7 @@ const sites = {
 if (fs.existsSync(path.join(fixture, 'sites'))) {
   for (const d of fs.readdirSync(path.join(fixture, 'sites'))) if (!sites[d]) sites[d] = { variant: d, base: '/' };
 }
-const flags = { pubMaxAge: 0, retryAfter: 0, noKdf: 0, noLoader: 0, configDown: 0, configDelay: 0, junk: 0, slow: 0, drop: 0, fail: 0, failStatus: 503, down: 0, gzip: 0, swSuffix: '', infoDown: 0 };
+const flags = { pubMaxAge: 0, retryAfter: 0, noKdf: 0, noLoader: 0, configDown: 0, configDelay: 0, junk: 0, slow: 0, drop: 0, fail: 0, failFor: 0, failUntil: 0, failStatus: 503, down: 0, gzip: 0, swSuffix: '', infoDown: 0 };
 let hits = [];
 let active = 0; // gateway reads in flight now, and the most at once since the last reset
 let peak = 0;
@@ -123,6 +124,10 @@ function raw(req, res, id) {
     res.writeHead(503, CORS);
     return res.end('unavailable');
   }
+  if (flags.failUntil > Date.now()) {
+    res.writeHead(flags.failStatus, { ...CORS, ...(flags.retryAfter ? { 'Retry-After': String(flags.retryAfter) } : {}) });
+    return res.end('unavailable');
+  }
   if (flags.fail > 0) {
     flags.fail--;
     res.writeHead(flags.failStatus, { ...CORS, ...(flags.retryAfter ? { 'Retry-After': String(flags.retryAfter) } : {}) });
@@ -164,7 +169,10 @@ function raw(req, res, id) {
 
 function control(url, res) {
   if (url.pathname === '/_ctl/set') {
-    for (const [k, v] of url.searchParams) flags[k] = k === 'swSuffix' || k === 'title' ? v : Number(v);
+    for (const [k, v] of url.searchParams) {
+      if (k === 'failFor') flags.failUntil = v === '0' ? 0 : Date.now() + Number(v) * 1000; // answer failStatus for this many seconds
+      else flags[k] = k === 'swSuffix' || k === 'title' || k === 'pubScope' ? v : Number(v);
+    }
     return json(res, 200, flags);
   }
   if (url.pathname === '/_ctl/point') {
@@ -244,7 +252,13 @@ function site(req, res, label, url) {
     return sendFile(req, res, path.join(fixture, 'sites', s.variant, 'publication.json'), {
       type: 'application/json',
       cache: flags.pubMaxAge ? 'public, max-age=' + flags.pubMaxAge : 'no-store',
-      transform: (t) => (flags.title ? JSON.stringify({ ...JSON.parse(t), title: flags.title }) : t),
+      transform: (t) => {
+        if (!flags.title && !flags.pubScope) return t;
+        const j = JSON.parse(t);
+        if (flags.title) j.title = flags.title;
+        if (flags.pubScope) j.scope = { ...j.scope, type: flags.pubScope }; // a well-formed publication of another kind
+        return JSON.stringify(j);
+      },
     });
   }
   if (rel === 'sw.js') {
@@ -278,6 +292,7 @@ const server = make((req, res) => {
     if (url.pathname.startsWith('/_ctl/') && control(url, res) !== false) return;
     if (url.pathname === '/ar-io/info') {
       if (flags.infoDown) {
+        hits.push({ infoDown: true });
         res.writeHead(503, CORS);
         return res.end();
       }

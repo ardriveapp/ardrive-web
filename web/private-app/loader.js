@@ -3,11 +3,13 @@
 // worker) and hands only that key to the worker, then reloads into the app.
 //
 // Messages (every one is a request with a reply on the MessageChannel port
-// transferred with it; a reply that does not come in 8 s is a "network" end
-// with a retry, never a hang):
+// transferred with it; a reply that does not come in 8 s (60 s for an unlock,
+// which fetches and opens the sealed block) is a "network" end with a retry,
+// never a hang):
 //
 //   page -> service worker
-//     { t: 'status' }                         -> { unlocked, changed, nav }
+//     { t: 'status' }                         -> { unlocked, changed, nav, remembered, build, fails }
+//         fails: the last 20 failures as 'class:reason' (a status class and a code, never a path, an id or a key).
 //     { t: 'unlock', key, remember, page }    -> { ok: true, remembered }
 //                                              | { ok: false, reason: 'wrong' | 'invalid' | 'network' | 'unlocked' }
 //         key: the publication key, base64url. The password never goes here.
@@ -35,16 +37,24 @@
   const el = (id) => document.getElementById(id);
   const SESSION_KEY = '__pa_k';
   const ASK_MS = 8000;
+  const UNLOCK_MS = 60000; // an unlock fetches and opens the sealed block: the worker is working, not gone
   const KDF_MS = 120000;
+  const LOADER_BUILD = '5c2fab01'; // first 8 hex of the release these files were cut from; shown only in "Copy details", never sent
 
   // Every word the page shows. English only for 3.0; the shape is one table so
   // the other five locales (hi, ja, es, zh, zh-HK) are a lookup later.
   const STRINGS = {
-    heading: { password: 'This app is private', linkonly: 'This app is private', broken: "This app can't be opened", link: 'This app is private', 'new-password': 'This app has a new password', unsupported: 'Open this in a regular browser window', network: "Can't reach the network", starting: '', opening: '' },
-    detail: { password: 'Enter the password to open it.', linkonly: 'This app opens with its link. Ask the person who shared it for the full link.', broken: 'It may be damaged.', link: 'Your link opens it.', 'new-password': 'Ask the person who shared it for the new one.', unsupported: "Private apps don't work in private windows or inside some apps.", network: '', starting: '', opening: '' },
+    heading: { password: 'This app is private', linkonly: 'This app is private', broken: "This app can't be opened", link: 'This app is private', 'new-password': 'This app has a new password', 'new-link': 'This app has changed', unsupported: 'Open this in a regular browser window', network: "Can't reach the network", starting: '', opening: '' },
+    detail: { password: 'Enter the password to open it.', linkonly: 'This app opens with its link. Ask the person who shared it for the full link.', broken: 'It may be damaged.', link: 'Your link opens it.', 'new-password': 'Ask the person who shared it for the new one.', 'new-link': 'Ask the person who shared it for the new link.', unsupported: 'Copy the link, then open it in Safari or Chrome.', network: '', starting: '', opening: '' },
     kicker: 'Private app',
     newPasswordTitled: 'This app has a new password. Ask the person who shared it for the new one.',
+    newLinkTitled: 'This app has changed. Ask the person who shared it for the new link.',
     busy: { starting: 'Loading', opening: 'Opening' },
+    checking: 'Checking the password',
+    hint: 'Anyone using this browser can open it. Forget it from this page or by adding /_pa/lock to the address.',
+    notKept: "This browser didn't keep it. You'll need it again next time.",
+    holdToCopy: 'Press and hold to copy.',
+    details: 'Copy details',
     wrong: "That didn't open this app.",
     network: "Can't reach the network. Try again.",
     kdf: {
@@ -72,17 +82,17 @@
     if (reason) root.dataset.paReason = reason;
     else delete root.dataset.paReason;
     // With an owner title it is the heading, under a small "Private app" caption.
-    const titled = !!ownerTitle && (state === 'password' || state === 'linkonly' || state === 'new-password' || state === 'link');
+    const titled = !!ownerTitle && (state === 'password' || state === 'linkonly' || state === 'new-password' || state === 'new-link' || state === 'link');
     root.toggleAttribute('data-pa-titled', titled);
     el('pa-kicker').hidden = !titled;
     text('pa-kicker-label', titled ? STRINGS.kicker : '');
     text('pa-heading', titled ? ownerTitle : STRINGS.heading[state] || '');
-    text('pa-detail', titled && state === 'new-password' ? STRINGS.newPasswordTitled : STRINGS.detail[state] || '');
+    text('pa-detail', state === 'opening' && notice ? notice : titled && state === 'new-password' ? STRINGS.newPasswordTitled : titled && state === 'new-link' ? STRINGS.newLinkTitled : STRINGS.detail[state] || '');
     text('pa-footer-link', STRINGS.footer);
     el('pa-footer').hidden = state === 'starting' || state === 'opening';
-    el('pa-form').hidden = !(state === 'password' || state === 'linkonly' || state === 'new-password' || state === 'link');
+    el('pa-form').hidden = !(state === 'password' || state === 'linkonly' || state === 'new-password' || state === 'new-link' || state === 'link');
     // An app with no password takes its link, or its bare key, in the same box.
-    const pasted = state === 'linkonly';
+    const pasted = state === 'linkonly' || state === 'new-link';
     el('pa-password').type = pasted ? 'text' : 'password';
     el('pa-password').autocomplete = pasted ? 'off' : 'current-password';
     el('pa-password').spellcheck = false;
@@ -93,13 +103,74 @@
     el('pa-network').hidden = state !== 'network';
     el('pa-unsupported').hidden = state !== 'unsupported';
     const busy = state === 'starting' || state === 'opening';
+    submitBusy = '';
     el('pa-busy').hidden = !busy;
     text('pa-busy-label', busy ? STRINGS.busy[state] : '');
+    // Where the page can say what went wrong, it can hand the details over (nothing is sent anywhere).
+    el('pa-details-row').hidden = !(state === 'network' || state === 'broken' || state === 'unsupported');
+    if (state !== 'network' && state !== 'broken' && state !== 'unsupported') el('pa-copy-fallback').hidden = true;
     // "Forget on this device": only where a key is remembered and the page is not already moving on.
     el('pa-forget-row').hidden = !(remembered && !busy);
   }
   let remembered = false;
+  let notice = ''; // a line shown while the page moves on (the key could not be kept)
+  let submitBusy = ''; // what the form is doing, shown in #pa-busy under it
+  /** The form is working: its words in the status line, and no second submit. Revert with ''. */
+  function setBusy(label) {
+    submitBusy = label;
+    const st = root.dataset.paState;
+    if (st === 'starting' || st === 'opening') return; // those states own the status line
+    el('pa-busy').hidden = !label;
+    text('pa-busy-label', label);
+    el('pa-submit').disabled = !!label;
+  }
+  // What "Copy details" hands over: the reason, the builds, what the worker says it is doing, a status class and a code for its last failures. Never a path, an id or a key.
+  const workerInfo = { state: 'not started', build: '', fails: [] };
+  const noteStatus = (st) => {
+    if (!st || st.timeout) {
+      workerInfo.state = 'no reply';
+      return;
+    }
+    workerInfo.state = st.unlocked ? 'unlocked' : 'locked' + (st.changed ? ', changed' : '');
+    workerInfo.build = typeof st.build === 'string' ? st.build.slice(0, 8) : '';
+    workerInfo.fails = Array.isArray(st.fails) ? st.fails.filter((f) => typeof f === 'string' && f.length < 40).slice(-20) : [];
+  };
+  const detailsText = () =>
+    ['Private app details', 'reason: ' + (root.dataset.paReason || root.dataset.paState), 'loader: ' + LOADER_BUILD, 'worker: ' + workerInfo.state + (workerInfo.build ? ' (' + workerInfo.build + ')' : ''), 'recent: ' + (workerInfo.fails.join(', ') || 'none')].join('\n');
+  /** Puts [value] on the clipboard; where that is not allowed, shows it in a field to copy by hand. */
+  function copyText(value, done) {
+    const manual = () => {
+      el('pa-copy-fallback').hidden = false;
+      text('pa-copy-hint', STRINGS.holdToCopy);
+      const box = el('pa-copy-url');
+      box.value = value;
+      box.focus();
+      box.select();
+    };
+    const fallback = () => {
+      const t = document.createElement('textarea');
+      t.value = value;
+      t.setAttribute('readonly', '');
+      t.style.position = 'fixed';
+      t.style.opacity = '0';
+      document.body.appendChild(t);
+      t.select();
+      let ok = false;
+      try {
+        ok = document.execCommand('copy');
+      } catch (e) {
+        /* nothing more to try */
+      }
+      t.remove();
+      if (ok) done();
+      else manual();
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(value).then(done, fallback);
+    else fallback();
+  }
   function labels() {
+    text('pa-remember-hint', STRINGS.hint);
+    text('pa-details', STRINGS.details);
     text('pa-password-label', STRINGS.password);
     text('pa-remember-label', STRINGS.remember);
     text('pa-submit', STRINGS.open);
@@ -214,6 +285,10 @@
   async function main() {
     labels();
     decorate();
+    el('pa-details').onclick = () => copyText(detailsText(), () => {
+      text('pa-details', STRINGS.copied);
+      setTimeout(() => text('pa-details', STRINGS.details), 2000);
+    });
     setState('starting');
     // The link's key stays in memory, and in the address, until it has been used or refused for good.
     const linkKey = core.linkKeyFromHash(location.hash);
@@ -228,9 +303,9 @@
     }
     const active = await Promise.race([navigator.serviceWorker.ready.then((r) => r.active), new Promise((r) => setTimeout(() => r(null), 10000))]);
     if (!active) return unsupported('never-active');
-    const ask = (msg) =>
+    const ask = (msg, ms) =>
       new Promise((res) => {
-        const timer = setTimeout(() => res({ ok: false, reason: 'network', timeout: true }), ASK_MS);
+        const timer = setTimeout(() => res({ ok: false, reason: 'network', timeout: true }), ms || ASK_MS);
         const ch = new MessageChannel();
         ch.port1.onmessage = (e) => {
           clearTimeout(timer);
@@ -258,6 +333,7 @@
 
     // Guard against a reload loop: only count a reload the worker did not serve.
     const pre = await ask({ t: 'status' });
+    noteStatus(pre);
     if (pre.timeout) return networkEnd('worker');
     const goAt = +sessionStorage.getItem('pa_go') || 0;
     const missed = goAt && (pre.nav || 0) < goAt ? (+sessionStorage.getItem('pa_missed') || 0) + 1 : 0;
@@ -267,7 +343,8 @@
       stripFragment();
       setState('opening');
       sessionStorage.setItem('pa_go', String(Date.now()));
-      location.reload();
+      if (notice) setTimeout(() => location.reload(), 3500); // long enough to read what it says
+      else location.reload();
     };
 
     // "Lock": the worker sends the visitor back here with ?pa=locked; the tab's own key goes too.
@@ -284,11 +361,12 @@
     const tabKey = sget(pid);
     if (tabKey) {
       // This tab unlocked earlier without "remember".
-      const r = await ask({ t: 'unlock', page: true, key: tabKey, remember: false });
+      const r = await ask({ t: 'unlock', page: true, key: tabKey, remember: false }, UNLOCK_MS);
       if (r.ok || r.reason === 'unlocked') return go();
       if (r.reason === 'wrong') sset(pid, null);
     }
     const st = await ask({ t: 'status' });
+    noteStatus(st);
     if (st.timeout) return networkEnd('worker');
     if (st.unlocked) return go();
     remembered = !!st.remembered;
@@ -305,13 +383,15 @@
 
     let pendingLink = linkKey;
     /** What the worker made of a key: 'ok', 'wrong' or 'network'. */
+    let kept = true; // whether the worker kept the last key on the device
     const sendKey = async (key, remember) => {
-      const r = await ask({ t: 'unlock', page: true, key, remember });
+      const r = await ask({ t: 'unlock', page: true, key, remember }, UNLOCK_MS);
+      kept = r.ok ? !!r.remembered : true;
       if (r.ok || r.reason === 'unlocked') return 'ok';
       return r.reason === 'network' ? 'network' : r.reason === 'invalid' ? 'invalid' : 'wrong';
     };
     const noPassword = !parts.passwordSlot;
-    const askState = () => (st.changed ? 'new-password' : noPassword ? 'linkonly' : 'password');
+    const askState = () => (noPassword ? (st.changed ? 'new-link' : 'linkonly') : st.changed ? 'new-password' : 'password');
     /** The key in what was pasted: a bare key, or a link that carries one (#k= or #/?k=). */
     const keyIn = (input) => {
       const t = input.trim();
@@ -320,7 +400,9 @@
       return at >= 0 ? core.linkKeyFromHash(t.slice(at)) : null;
     };
     const finishOk = (key, remember) => {
-      sset(pid, remember ? null : key); // "remember off": the tab keeps it
+      // "Remember off": the tab keeps it. "Remember on" that the browser would not store: the same, and the visitor is told.
+      if (remember && !kept) notice = STRINGS.notKept;
+      sset(pid, remember && kept ? null : key);
       go();
     };
 
@@ -375,7 +457,7 @@
       message('');
       el('pa-password').removeAttribute('aria-invalid');
       const remember = rememberBox.checked && !shared;
-      el('pa-submit').disabled = true;
+      setBusy(noPassword || root.dataset.paState === 'link' ? STRINGS.busy.opening : STRINGS.checking);
       try {
         if (pendingLink && root.dataset.paState === 'link') {
           const r = await sendKey(pendingLink, remember);
@@ -396,6 +478,7 @@
         refuse();
         message(STRINGS.wrong, 'wrong');
       } finally {
+        if (!/^(starting|opening)$/.test(root.dataset.paState)) setBusy('');
         el('pa-submit').disabled = false;
       }
     });
@@ -432,30 +515,13 @@
 
   /** No service worker here. The address is left as it is, key and all: the link is what the visitor can carry to a window that works. */
   function unsupported(reason) {
+    workerInfo.state = 'none';
     setState('unsupported', reason);
     el('pa-copy').onclick = () => {
-      const link = location.href;
-      const done = () => {
+      copyText(location.href, () => {
         text('pa-copy', STRINGS.copied);
         setTimeout(() => text('pa-copy', STRINGS.copy), 2000);
-      };
-      const fallback = () => {
-        const t = document.createElement('textarea');
-        t.value = link;
-        t.setAttribute('readonly', '');
-        t.style.position = 'fixed';
-        t.style.opacity = '0';
-        document.body.appendChild(t);
-        t.select();
-        try {
-          if (document.execCommand('copy')) done();
-        } catch (e) {
-          /* nothing more to try */
-        }
-        t.remove();
-      };
-      if (navigator.clipboard) navigator.clipboard.writeText(link).then(done, fallback);
-      else fallback();
+      });
     };
   }
 
