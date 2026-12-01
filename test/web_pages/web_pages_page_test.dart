@@ -291,15 +291,18 @@ void main() {
     expect(find.byTooltip('Copy link'), findsNothing);
   });
 
-  testWidgets('nothing yet: the empty state goes to public drives',
+  testWidgets('nothing yet: the empty state opens Your drives, unfiltered',
       (tester) async {
     pagesAre(const []);
     await pump(tester);
+    // Left on a filter from earlier: the button must clear it.
+    delegate.showDrivesList(scope: DriveScope.public);
+    expect(delegate.drivesListScope, DriveScope.public);
 
     expect(find.text('Nothing published yet'), findsOneWidget);
     await tester.tap(find.text('Go to your drives'));
     expect(delegate.showingDrivesList, isTrue);
-    expect(delegate.drivesListScope, DriveScope.public);
+    expect(delegate.drivesListScope, DriveScope.all);
   });
 
   /// Publish used to go to Your drives and leave the rest to the reader. It

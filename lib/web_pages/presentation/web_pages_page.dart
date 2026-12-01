@@ -209,9 +209,9 @@ class _WebPagesViewState extends State<WebPagesView> {
     final state = context.watch<WebPagesCubit>().state;
     final drivesKnown = context.watch<DrivesCubit>().state is DrivesLoadSuccess;
 
-    void goToPublicDrives() => context
-        .read<AppRouterDelegate>()
-        .showDrivesList(scope: DriveScope.public);
+    // Public and private pages both come from the user's drives: no filter.
+    void goToDrives() =>
+        context.read<AppRouterDelegate>().showDrivesList(scope: DriveScope.all);
 
     final titleRow = ListPageTitleRow(
       title: ListPageTitleRow.text(context, strings.webPages),
@@ -277,7 +277,7 @@ class _WebPagesViewState extends State<WebPagesView> {
                   title: strings.webPagesNothingYet,
                   message: strings.webPagesNothingYetBody,
                   actionLabel: strings.webPagesGoToDrives,
-                  onAction: goToPublicDrives,
+                  onAction: goToDrives,
                 ),
               ),
             ),

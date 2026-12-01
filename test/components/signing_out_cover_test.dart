@@ -10,7 +10,7 @@ void main() {
   final navigatorKey = GlobalKey<NavigatorState>();
 
   /// As production: one page, with a constant key, whatever it shows.
-  Widget app(Widget page) => ArDriveApp(
+  Widget app(Widget page, {bool scaffold = true}) => ArDriveApp(
         builder: (context) => MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
@@ -21,7 +21,8 @@ void main() {
               pages: [
                 MaterialPage<void>(
                   key: const ValueKey('AppShell'),
-                  child: Scaffold(body: page),
+                  child:
+                      scaffold ? Scaffold(body: page) : Material(child: page),
                 ),
               ],
               onPopPage: (route, result) => route.didPop(result),
@@ -162,5 +163,24 @@ void main() {
     await frames(tester);
     expect(find.byType(SigningOutCover), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  /// The desktop sign-in layout is a plain Material, with no Scaffold for a
+  /// snack bar to show on.
+  testWidgets('a failed sign-out says so where there is no Scaffold',
+      (tester) async {
+    await tester.pumpWidget(app(const Text('sign in'), scaffold: false));
+
+    final failing = SignOutProgress.track<void>(
+      () async => throw StateError('could not clear'),
+    );
+    await expectLater(failing, throwsStateError);
+    await frames(tester);
+
+    expect(tester.takeException(), isNull);
+    expect(find.text("Couldn't sign out. Try again."), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.text("Couldn't sign out. Try again."), findsNothing);
   });
 }

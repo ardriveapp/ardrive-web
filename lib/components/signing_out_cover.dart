@@ -93,6 +93,7 @@ class _SigningOutCoverHostState extends State<SigningOutCoverHost> {
     SignOutProgress.failures.removeListener(_onFailure);
     SignOutProgress.attempts.removeListener(_onActive);
     _timer?.cancel();
+    _dismissToast();
     _remove();
     super.dispose();
   }
@@ -146,17 +147,55 @@ class _SigningOutCoverHostState extends State<SigningOutCoverHost> {
     }
   }
 
-  void _tell() {
-    final context = widget.navigatorKey.currentContext;
-    if (context == null || !context.mounted) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    if (messenger == null) return;
+  OverlayEntry? _toast;
+  Timer? _toastTimer;
 
-    showArDriveToast(
-      messenger,
-      text: appLocalizationsOf(context).signOutFailed,
-      type: ArDriveStatusType.error,
+  /// Says the sign-out did not finish, in the navigator's overlay rather than
+  /// a snack bar: a snack bar needs a Scaffold, and the desktop sign-in
+  /// layout is a plain Material with none.
+  void _tell() {
+    final navigator = widget.navigatorKey.currentState;
+    final context = widget.navigatorKey.currentContext;
+    final overlay = navigator?.overlay;
+    if (overlay == null || context == null || !context.mounted) return;
+
+    _dismissToast();
+    final text = appLocalizationsOf(context).signOutFailed;
+    final entry = OverlayEntry(
+      builder: (context) => Positioned(
+        left: 0,
+        right: 0,
+        bottom: 0,
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(ArDriveSpacing.md),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 400),
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: ArDriveNotice(
+                    type: ArDriveNoticeType.error,
+                    message: text,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
+    _toast = entry;
+    overlay.insert(entry);
+    _toastTimer = Timer(const Duration(seconds: 4), _dismissToast);
+  }
+
+  void _dismissToast() {
+    _toastTimer?.cancel();
+    _toastTimer = null;
+    _toast?.remove();
+    _toast?.dispose();
+    _toast = null;
   }
 
   @override

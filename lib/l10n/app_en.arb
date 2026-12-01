@@ -5446,7 +5446,7 @@
   "webPagesNothingYetBody": "Publish a drive or folder as a web page, public or private.",
   "@webPagesNothingYetBody": {"description": "Web pages empty state body."},
   "webPagesGoToDrives": "Go to your drives",
-  "@webPagesGoToDrives": {"description": "Web pages empty state button: opens the public drives."},
+  "@webPagesGoToDrives": {"description": "Web pages empty state button: opens Your drives, all of them."},
   "navExpandSection": "Show {section}",
   "@navExpandSection": {"description": "Screen reader name of a nav heading's chevron while its rows are hidden.", "placeholders": {"section": {"type": "String"}}},
   "navCollapseSection": "Hide {section}",
