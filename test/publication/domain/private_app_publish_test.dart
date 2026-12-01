@@ -1370,6 +1370,32 @@ void main() {
       expect(release.loaderProblem, isNull);
     });
 
+    test(
+        'a slow later candidate is never waited on once an earlier one decides',
+        () async {
+      final served = everything();
+      var slowAsked = false;
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        crossCheckGatewayUrls: () =>
+            const ['https://two.net', 'https://slow.net'],
+        ownFile: same,
+        client: MockClient((request) async {
+          if (request.url.host == 'slow.net') {
+            slowAsked = true;
+            return Completer<http.Response>().future;
+          }
+          final body = served[request.url.pathSegments.last];
+          if (body == null) return http.Response('no', 404);
+          return http.Response(body is String ? body : jsonEncode(body), 200);
+        }),
+      );
+      final release = await repository.readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, isNull);
+      expect(slowAsked, isFalse);
+    });
+
     test('a failed read of the capabilities is not remembered', () async {
       var down = true;
       final served = everything();

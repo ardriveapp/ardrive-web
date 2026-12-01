@@ -515,12 +515,15 @@ class PrivateAppPlan {
         if (isReservedAppPath(f.path)) f.path,
     ];
 
-    PrivateAppPlanResult blocked(List<AppBlocker> blockers) =>
+    // [earlierUsed]: the earlier revisions the checks accepted. A block that
+    // stops before them lists none.
+    PrivateAppPlanResult blocked(List<AppBlocker> blockers,
+            [List<String> earlierUsed = const []]) =>
         PrivateAppPlanResult(PrivateAppReport(
           blockers: blockers,
           leftOut: walk.leftOut,
           shadowed: shadowed,
-          earlierUsed: walk.earlierUsed,
+          earlierUsed: earlierUsed,
           fileCount: walk.files.length,
         ));
 
@@ -652,7 +655,12 @@ class PrivateAppPlan {
             paths: storedMismatch..sort()),
       if (pendingBlocker != null) pendingBlocker,
     ];
-    if (blockers.isNotEmpty) return blocked(blockers);
+    if (blockers.isNotEmpty) {
+      return blocked(blockers, [
+        for (final p in walk.earlierUsed)
+          if (entries.containsKey(p)) p,
+      ]);
+    }
 
     // Only files the plan lists: one the CTR check left out used no revision.
     final earlierUsed = [

@@ -109,11 +109,15 @@ class PublishedContent {
     this.generatedCard = false,
     this.configTxId,
     this.configSha256,
+    this.manifestSha256,
   });
 
   /// The SHA-256 of the exact bytes of `publication.json` that were parsed,
   /// for checking a second gateway against what was read, not a re-read.
   final List<int>? configSha256;
+
+  /// The SHA-256 of the exact bytes of the manifest that named it.
+  final List<int>? manifestSha256;
 
   /// The transaction its `publication.json` was read from.
   final String? configTxId;
@@ -210,6 +214,7 @@ class PublishedApp {
     this.paths = const {},
     this.configTxId,
     this.configSha256,
+    this.manifestSha256,
   });
 
   /// The transaction its `publication.json` was read from.
@@ -217,6 +222,9 @@ class PublishedApp {
 
   /// The SHA-256 of the exact bytes of `publication.json` that were parsed.
   final List<int>? configSha256;
+
+  /// The SHA-256 of the exact bytes of the manifest that named it.
+  final List<int>? manifestSha256;
 
   /// Its `publication.json` as it was read: [slotsOf] and
   /// [ownerPublicationKey] (with `allowApp`) take the slots and the key from
@@ -398,7 +406,7 @@ class PublicationRepository {
 
   /// Reads back what [version] holds. Throws [PublicationReadException].
   Future<PublishedContent> readContent(String manifestTxId) async {
-    final manifest = await _readJson(manifestTxId);
+    final (manifest, manifestHash) = await _readJsonHashed(manifestTxId);
     final paths = (manifest['paths'] as Map?)?.cast<String, dynamic>() ?? {};
     String? idOf(String path) => (paths[path] as Map?)?['id'] as String?;
     final configId = idOf('publication.json');
@@ -423,6 +431,7 @@ class PublicationRepository {
     return PublishedContent(
       configTxId: configId,
       configSha256: configHash,
+      manifestSha256: manifestHash,
       config: config,
       generatedCard: raw['generatedSocialCard'] == true,
       keywords: keywords is List ? [...keywords.whereType<String>()] : const [],
@@ -439,7 +448,7 @@ class PublicationRepository {
   /// parses a page, and a page's reader refuses an app.
   /// Throws [PublicationReadException].
   Future<PublishedApp> readAppContent(String manifestTxId) async {
-    final manifest = await _readJson(manifestTxId);
+    final (manifest, manifestHash) = await _readJsonHashed(manifestTxId);
     final paths = (manifest['paths'] as Map?)?.cast<String, dynamic>() ?? {};
     String? idOf(String path) => (paths[path] as Map?)?['id'] as String?;
     final configId = idOf('publication.json');
@@ -474,6 +483,7 @@ class PublicationRepository {
     return PublishedApp(
       configTxId: configId,
       configSha256: configHash,
+      manifestSha256: manifestHash,
       settings: settings,
       folderId: scope['folderId'] as String,
       title: settings['title'] as String,
@@ -614,12 +624,18 @@ class PublicationRepository {
     ];
     final differing = <String>[];
     try {
-      final seconds = await _secondOpinion(manifestId);
-      if (seconds.isEmpty) {
-        return "ArDrive couldn't check the app loader against a second "
-            'gateway, so it will not publish an app yet. Try again in a '
-            'minute.';
-      }
+      // A second gateway's manifest is read only when a file still needs
+      // one to decide it, so a stalled candidate costs nothing once an
+      // earlier one has answered.
+      final candidates = _secondCandidates();
+      final manifests = <int, Map<String, dynamic>?>{};
+      Future<Map<String, dynamic>?> manifestAt(int i) async =>
+          manifests.containsKey(i)
+              ? manifests[i]
+              : manifests[i] = await _secondManifest(candidates[i], manifestId);
+      const noSecond = "ArDrive couldn't check the app loader against a "
+          'second gateway, so it will not publish an app yet. Try again in a '
+          'minute.';
       for (final path in files) {
         final mine = await (_ownFile ?? _fetchOwnFile)(path);
         if (mine == null) {
@@ -641,8 +657,10 @@ class PublicationRepository {
         // bytes is a difference, never a read failure.
         var decided = false;
         PublicationReadException? lastFailure;
-        for (final second in seconds) {
-          final entry = second.paths[path];
+        for (var i = 0; i < candidates.length; i++) {
+          final secondPaths = await manifestAt(i);
+          if (secondPaths == null) continue;
+          final entry = secondPaths[path];
           if (entry is! Map || entry['id'] != id) {
             differing.add(path);
             decided = true;
@@ -650,7 +668,7 @@ class PublicationRepository {
           }
           final Uint8List other;
           try {
-            other = await _readFrom(second.gateway, id);
+            other = await _readFrom(candidates[i], id);
           } on PublicationReadException catch (e) {
             lastFailure = e;
             continue;
@@ -659,7 +677,10 @@ class PublicationRepository {
           decided = true;
           break;
         }
-        if (!decided) throw lastFailure!;
+        if (!decided) {
+          if (lastFailure != null) throw lastFailure;
+          return noSecond;
+        }
       }
     } on PublicationReadException catch (e) {
       logger.w('[publication] could not read a loader file: $e');
@@ -674,10 +695,8 @@ class PublicationRepository {
         'or try again later.';
   }
 
-  /// The release manifest as a gateway other than the publication gateway
-  /// serves it, for each of the cross-check gateways that answers, in order.
-  Future<List<({String gateway, Map<String, dynamic> paths})>> _secondOpinion(
-      String manifestId) async {
+  /// The cross-check gateways, in order, other than the publication gateway.
+  List<String> _secondCandidates() {
     final primary = Uri.parse(_gatewayUrl()).host;
     // ardrive.net is an alias of turbo-gateway.com: never each other's
     // second opinion.
@@ -688,26 +707,26 @@ class PublicationRepository {
         'turbo-gateway.com'
       ],
     };
-    final candidates = [
+    return [
       for (final url in _crossCheckGatewayUrls())
         if (!same.contains(Uri.parse(url).host)) url,
     ];
-    final answering = <({String gateway, Map<String, dynamic> paths})>[];
-    for (final gateway in candidates) {
-      try {
-        final value =
-            json.decode(utf8.decode(await _readFrom(gateway, manifestId)));
-        if (value is Map<String, dynamic> && value['paths'] is Map) {
-          answering.add((
-            gateway: gateway,
-            paths: (value['paths'] as Map).cast<String, dynamic>(),
-          ));
-        }
-      } catch (e) {
-        logger.w('[publication] second gateway $gateway failed: $e');
+  }
+
+  /// The release manifest's `paths` as [gateway] serves it, or null when it
+  /// can't be read.
+  Future<Map<String, dynamic>?> _secondManifest(
+      String gateway, String manifestId) async {
+    try {
+      final value =
+          json.decode(utf8.decode(await _readFrom(gateway, manifestId)));
+      if (value is Map<String, dynamic> && value['paths'] is Map) {
+        return (value['paths'] as Map).cast<String, dynamic>();
       }
+    } catch (e) {
+      logger.w('[publication] second gateway $gateway failed: $e');
     }
-    return answering;
+    return null;
   }
 
   /// A file served beside this web app, by its path. Null off the web, and
@@ -904,6 +923,21 @@ class PublicationRepository {
           '$name did not resolve on ${gateway.host}');
     }
     return id;
+  }
+
+  /// A JSON object and the SHA-256 of the exact bytes it was parsed from.
+  Future<(Map<String, dynamic>, List<int>)> _readJsonHashed(String txId) async {
+    final bytes = await _read(txId);
+    final Object? value;
+    try {
+      value = json.decode(utf8.decode(bytes));
+    } on FormatException catch (e) {
+      throw PublicationReadException('$txId is not JSON: ${e.message}');
+    }
+    if (value is! Map<String, dynamic>) {
+      throw PublicationReadException('$txId is not a JSON object');
+    }
+    return (value, await _sha256(bytes));
   }
 
   Future<Map<String, dynamic>> _readJson(String txId) async {

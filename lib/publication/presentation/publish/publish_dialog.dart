@@ -24,6 +24,8 @@ import 'package:ardrive/drive_state/domain/drive_state_publish_cost.dart';
 import 'package:ardrive/drive_state/domain/drive_state_sync_skip_status.dart';
 import 'package:ardrive/misc/resources.dart';
 import 'package:ardrive/models/models.dart';
+import 'package:ardrive/publication/domain/private_app.dart'
+    show AppBlocker, AppBlockerKind;
 import 'package:ardrive/publication/data/publication_repository.dart';
 import 'package:ardrive/publication/data/publication_uploader.dart';
 import 'package:ardrive/publication/domain/file_page.dart';
@@ -492,7 +494,8 @@ class PublishDialog extends StatelessWidget {
                   // primary one.
                   if (state.appReview?.report.canLeaveOut == true)
                     ModalAction.dismiss(
-                        title: strings.publishAppPublishWithoutThem,
+                        title: _leaveOutLabel(
+                            strings, state.appReview!.report.blockers),
                         action: cubit.publishWithoutThem)
                   else
                     ModalAction.dismiss(
@@ -808,6 +811,20 @@ Widget _modal(
     ),
     actions: actions,
   );
+}
+
+/// What the choice does, by what is blocked: earlier versions are used when
+/// that is all there is, the files are left out when none has one, and a mix
+/// is "Publish anyway", each block line saying what happens to its files.
+String _leaveOutLabel(AppLocalizations strings, List<AppBlocker> blockers) {
+  final kinds = {for (final b in blockers) b.kind};
+  if (kinds.length == 1 && kinds.single == AppBlockerKind.newerPending) {
+    return strings.publishAppUseEarlier;
+  }
+  if (kinds.contains(AppBlockerKind.newerPending)) {
+    return strings.publishAppPublishAnyway;
+  }
+  return strings.publishAppPublishWithoutThem;
 }
 
 class _Blocked extends StatelessWidget {

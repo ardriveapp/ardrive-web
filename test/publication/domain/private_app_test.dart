@@ -748,6 +748,20 @@ void main() {
         expect(result.plan!.report.earlierUsed, isEmpty);
       });
 
+      test('a blocked report lists no earlier version a block stopped short of',
+          () async {
+        final structural = drive.app(files: [
+          drive.file('app.js', status: TransactionStatus.pending),
+        ]);
+        final js = structural.files.values.single;
+        final blocked = await _prepare(drive, structural,
+            earlier: {js.id: js.copyWith(dataTxId: _tx('v1'))},
+            leaveOut: {'app.js'});
+        expect(blocked.plan, isNull);
+        expect(_kinds(blocked), [AppBlockerKind.noIndex]);
+        expect(blocked.report.earlierUsed, isEmpty);
+      });
+
       test('a path the owner did not agree to still blocks', () async {
         final result =
             await _prepare(drive, tree, earlier: earlier, leaveOut: {'new.js'});

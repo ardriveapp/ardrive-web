@@ -843,7 +843,8 @@ class PublishCubit extends Cubit<PublishState> {
         : await _refuseUnsoundPrevious(
             settings,
             app?.configTxId ?? _previousContent?.configTxId,
-            app?.configSha256 ?? _previousContent?.configSha256);
+            app?.configSha256 ?? _previousContent?.configSha256,
+            app?.manifestSha256 ?? _previousContent?.manifestSha256);
     if (refused != null) return (PublishBlock.other, refused);
     final key = settings == null
         ? null
@@ -937,8 +938,11 @@ class PublishCubit extends Cubit<PublishState> {
   /// slots of an update come from a file a gateway served, and a gateway
   /// that lies could add or drop one: the file must be signed by the drive's
   /// owner, and be the kind of thing the publication began as.
-  Future<String?> _refuseUnsoundPrevious(Map<String, dynamic> settings,
-      String? configTxId, List<int>? configSha256) async {
+  Future<String?> _refuseUnsoundPrevious(
+      Map<String, dynamic> settings,
+      String? configTxId,
+      List<int>? configSha256,
+      List<int>? manifestSha256) async {
     final what = isApp ? 'app' : 'page';
     final publication = previous;
     if (publication == null) return null;
@@ -979,8 +983,25 @@ class PublishCubit extends Cubit<PublishState> {
         return "This $what's settings couldn't be checked, so it can't be "
             'updated here.';
       }
-      agree = await _deps.repository
-          .bytesAgreeOnSecondGateway(configTxId, configSha256);
+      // The manifest that names the settings is checked too: a gateway that
+      // served an older manifest would point at older, still owner-signed
+      // settings.
+      if (manifestSha256 == null) {
+        return "This $what's settings couldn't be checked, so it can't be "
+            'updated here.';
+      }
+      final manifestAgrees = await _deps.repository
+          .bytesAgreeOnSecondGateway(publication.latest.txId, manifestSha256);
+      if (manifestAgrees == false) {
+        logger.w('[publication] the previous manifest differs between '
+            'gateways');
+        return "This $what's settings differ between gateways, so it can't "
+            'be updated here.';
+      }
+      agree = manifestAgrees == null
+          ? null
+          : await _deps.repository
+              .bytesAgreeOnSecondGateway(configTxId, configSha256);
     } on PublicationReadException catch (e) {
       logger.w('[publication] the previous settings were not re-read: $e');
       return "This $what's settings couldn't be checked against the "

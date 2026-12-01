@@ -626,6 +626,7 @@ void main() {
           PublishedApp(
               configTxId: 'OLDCFG',
               configSha256: const [1],
+              manifestSha256: const [2],
               paths: {'sealed': 'S' * 43},
               settings: settings,
               folderId: _appFolder,
@@ -660,6 +661,7 @@ void main() {
           PublishedApp(
               configTxId: configTxId,
               configSha256: const [1],
+              manifestSha256: const [2],
               paths: {'sealed': 'S' * 43},
               settings: settings,
               folderId: _appFolder,
@@ -777,6 +779,27 @@ void main() {
       await c.close();
     });
 
+    test('a manifest that differs on a second gateway refuses the update',
+        () async {
+      final (settings, _) = await firstVersion();
+      when(() => repository.bytesAgreeOnSecondGateway('OLD', any()))
+          .thenAnswer((_) async => false);
+      final c = await loadedUpdate(settings);
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blockedReason, contains('differ between gateways'));
+      await c.close();
+    });
+
+    test('a manifest no second gateway can confirm is try again', () async {
+      final (settings, _) = await firstVersion();
+      when(() => repository.bytesAgreeOnSecondGateway('OLD', any()))
+          .thenAnswer((_) async => null);
+      final c = await loadedUpdate(settings);
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blockedReason, contains('Try again in a minute'));
+      await c.close();
+    });
+
     test('no second gateway to ask is try again', () async {
       final (settings, _) = await firstVersion();
       when(() => repository.bytesAgreeOnSecondGateway('OLDCFG', any()))
@@ -842,6 +865,7 @@ void main() {
           PublishedApp(
               configTxId: 'OLDCFG',
               configSha256: const [1],
+              manifestSha256: const [2],
               paths: {'sealed': 'S' * 43},
               settings: settings,
               folderId: _appFolder,
@@ -901,6 +925,7 @@ void main() {
           PublishedApp(
               configTxId: 'OLDCFG',
               configSha256: const [1],
+              manifestSha256: const [2],
               paths: {'sealed': 'S' * 43},
               settings: settings,
               folderId: _appFolder,
@@ -1053,6 +1078,7 @@ void main() {
           PublishedApp(
               configTxId: 'OLDCFG',
               configSha256: const [1],
+              manifestSha256: const [2],
               settings: settings,
               folderId: _appFolder,
               title: 'Old title',

@@ -8664,6 +8664,8 @@
   "publishStepFilesApp": "アプリのファイルに署名しています",
   "publishStepWarmUpApp": "アプリを準備しています",
   "publishAppKeyNotRead": "このアプリの鍵を読み取れませんでした。",
+  "publishAppUseEarlier": "以前のバージョンを使う",
+  "publishAppPublishAnyway": "このまま公開",
   "publishAppAndMore": "ほか {count} 件",
   "publishKindPage": "ページ",
   "publishKindPageHint": "フォルダのファイルを閲覧できます。",

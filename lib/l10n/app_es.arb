@@ -8664,6 +8664,8 @@
   "publishStepFilesApp": "Firmando los archivos de la aplicación",
   "publishStepWarmUpApp": "Preparando la aplicación",
   "publishAppKeyNotRead": "No se pudo leer la clave de esta aplicación.",
+  "publishAppUseEarlier": "Usar versiones anteriores",
+  "publishAppPublishAnyway": "Publicar de todos modos",
   "publishAppAndMore": "y {count} más",
   "publishKindPage": "Página",
   "publishKindPageHint": "La gente explora los archivos de la carpeta.",

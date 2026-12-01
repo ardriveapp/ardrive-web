@@ -602,7 +602,21 @@ void main() {
               'Arweave yet. You can publish once it is, usually within an '
               'hour.'),
           findsOneWidget);
-      expect(find.text('Publish without them'), findsOneWidget);
+      expect(find.text('Use earlier versions'), findsOneWidget);
+      expect(find.text('Publish without them'), findsNothing);
+    });
+
+    testWidgets('a mix of blocks says publish anyway', (tester) async {
+      await pumpDialog(
+        tester,
+        pending(const [
+          AppBlocker(AppBlockerKind.newerPending,
+              paths: ['a.js'], count: 1, soft: true),
+          AppBlocker(AppBlockerKind.pendingFiles,
+              paths: ['b.js'], count: 1, soft: true),
+        ]),
+      );
+      expect(find.text('Publish anyway'), findsOneWidget);
     });
 
     testWidgets('the review names the earlier versions used', (tester) async {

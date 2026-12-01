@@ -8664,6 +8664,8 @@
   "publishStepFilesApp": "ऐप की फ़ाइलों पर साइन किया जा रहा है",
   "publishStepWarmUpApp": "ऐप तैयार किया जा रहा है",
   "publishAppKeyNotRead": "इस ऐप की कुंजी पढ़ी नहीं जा सकी।",
+  "publishAppUseEarlier": "पिछले संस्करण उपयोग करें",
+  "publishAppPublishAnyway": "फिर भी पब्लिश करें",
   "publishAppAndMore": "और {count} अन्य",
   "publishKindPage": "पेज",
   "publishKindPageHint": "लोग फ़ोल्डर की फ़ाइलें ब्राउज़ करते हैं।",

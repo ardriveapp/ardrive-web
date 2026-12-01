@@ -8664,6 +8664,8 @@
   "publishStepFilesApp": "正在为应用文件签名",
   "publishStepWarmUpApp": "正在准备应用",
   "publishAppKeyNotRead": "无法读取此应用的密钥。",
+  "publishAppUseEarlier": "使用早期版本",
+  "publishAppPublishAnyway": "仍然发布",
   "publishAppAndMore": "以及另外 {count} 个",
   "publishKindPage": "页面",
   "publishKindPageHint": "人们浏览文件夹中的文件。",
