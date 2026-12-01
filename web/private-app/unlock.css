@@ -424,6 +424,14 @@ label {
   display: none;
 }
 
+#pa-lock-url {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--text-high);
+  user-select: all;
+  -webkit-user-select: all;
+}
+
 /* Where a copy is not allowed: the text itself, to press and hold. */
 #pa-copy-fallback {
   margin-top: 16px;

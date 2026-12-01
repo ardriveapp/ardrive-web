@@ -228,6 +228,7 @@ function site(req, res, label, url) {
   if (p === '/ar-io/info') return json(res, 200, { site: label }, { 'Cache-Control': 'no-store' });
   if (p === '/graphql') return json(res, 200, { data: { site: label } }, { 'Cache-Control': 'no-store' });
   if (!p.startsWith(s.base)) {
+    hits.push({ rootMiss: p }); // a request outside the app's base: a loader URL built from the root would show up here
     res.writeHead(404);
     return res.end('not found');
   }

@@ -1526,14 +1526,18 @@ await guard('X sandbox subdomain', async () => {
   const sb = (p = '/') => site(SB_LABEL, `/${SB_TX}/` + p.replace(/^\//, ''));
   let ctx = await mkContext();
   let page = await ctx.newPage();
+  await hitsNow();
   await page.goto(sb());
   await settle(page);
   const f = await page.evaluate(() => ({ shared: window.__paShared, base: window.__paBase }));
   const offered = await page.isVisible('#pa-remember');
+  const hint = await page.textContent('#pa-lock-url').catch(() => '');
+  const rootMisses = (await hitsNow()).filter((h) => h.rootMiss).map((h) => h.rootMiss);
   const s = await unlock(page, keys.basic.password, true);
   const st = s === 'app' ? await stores(page) : { idb: [] };
   row('X1 a path-form link on the transaction\'s sandbox subdomain is an isolated origin: the remember choice is offered, and a ticked key is remembered (as a CryptoKey)', f.shared === false && f.base === `/${SB_TX}/` && offered && s === 'app' && st.idb.some((r) => String(r.key).startsWith('key|') && r.crypto && r.extractable === false), `${JSON.stringify(f)} offered ${offered} ${s}`);
   await page.reload();
+  row('X1c under a path prefix nothing is asked of the origin root (no root /_pa/loader.js), and the hint names the lock address under the app base', rootMisses.length === 0 && hint === sb('_pa/lock'), JSON.stringify(rootMisses) + ' ' + hint);
   row('X1b ...and it opens again with no form', (await settle(page)) === 'app');
   await ctx.close();
   ctx = await mkContext();

@@ -108,8 +108,10 @@
     setTimeout(function () { if (!window.__paLoaded) fail(); }, 15000);
   }
   if (!seg) return start('/');
-  fetch('/_pa/loader.js', { method: 'HEAD', cache: 'no-store' }).then(
-    function (r) { start(r.ok && /javascript/i.test(r.headers.get('content-type') || '') ? '/' : '/' + seg[1] + '/'); },
+  // Ask under the transaction's own path, never at the root (a gateway has no loader there: a 404 on every load). A
+  // script means a path-form link; anything else (the unlock page answering a route of the app) means a root origin.
+  fetch('/' + seg[1] + '/_pa/loader.js', { method: 'HEAD', cache: 'no-store' }).then(
+    function (r) { start(r.ok && /javascript/i.test(r.headers.get('content-type') || '') ? '/' + seg[1] + '/' : '/'); },
     function () { start('/' + seg[1] + '/'); }
   );
 })();

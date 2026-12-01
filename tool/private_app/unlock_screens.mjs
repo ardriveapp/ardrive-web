@@ -485,7 +485,7 @@ await ctl('configDelay=0');
   const r = await page.evaluate(() => ({ busy: document.getElementById('pa-busy').hidden, disabled: document.getElementById('pa-submit').disabled }));
   row('a refused password puts the form back (status line hidden, Open enabled)', r.busy === true && r.disabled === false, JSON.stringify(r));
   const hint = await page.textContent('#pa-remember-hint');
-  row('the remember choice says who can open it and how to forget it', hint === 'Anyone using this browser can open it. Forget it from this page or by adding /_pa/lock to the address.', hint);
+  row('the remember choice says who can open it and how to forget it', hint === 'Anyone using this browser can open it. To forget it later, open: ' + site('basic', '/_pa/lock'), hint);
   await ctx.close();
 }
 // A slow worker is not "can't reach the network": the unlock waits, with the status line up.

@@ -51,7 +51,7 @@
     newLinkTitled: 'This app has changed. Ask the person who shared it for the new link.',
     busy: { starting: 'Loading', opening: 'Opening' },
     checking: 'Checking the password',
-    hint: 'Anyone using this browser can open it. Forget it from this page or by adding /_pa/lock to the address.',
+    hint: 'Anyone using this browser can open it. To forget it later, open:',
     notKept: "This browser didn't keep it. You'll need it again next time.",
     holdToCopy: 'Press and hold to copy.',
     details: 'Copy details',
@@ -172,6 +172,10 @@
   }
   function labels() {
     text('pa-remember-hint', STRINGS.hint);
+    const lockUrl = document.createElement('span');
+    lockUrl.id = 'pa-lock-url';
+    lockUrl.textContent = location.origin + base + '_pa/lock'; // the address that works here: under the app's base, not the gateway root
+    el('pa-remember-hint').append(' ', lockUrl);
     text('pa-details', STRINGS.details);
     text('pa-password-label', STRINGS.password);
     text('pa-remember-label', STRINGS.remember);
