@@ -40,6 +40,13 @@ class SyncingDriveNotice extends StatefulWidget {
   /// notice floats over without moving.
   final Widget child;
 
+  /// Room a scrolling list keeps below its last row, so that row can always be
+  /// scrolled clear of the notice: the notice's tallest reading on a phone
+  /// (four lines at 390 px: 128, measured) and its inset of 16, with room over for a longer translation. Kept
+  /// whether or not the notice is showing, so the list never jumps when a
+  /// sync starts or ends.
+  static const double clearance = 168;
+
   /// The drive on screen, so the notice appears only when the sync running is
   /// one that actually holds this drive's selection shut.
   final String driveId;

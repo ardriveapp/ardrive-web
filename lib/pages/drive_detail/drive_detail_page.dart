@@ -1335,6 +1335,7 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
           ],
           leadingExtent: _publicationHeaderExtent,
           pinnedInset: PublicationBar.height,
+          bottomClearance: SyncingDriveNotice.clearance,
         ),
       );
     }
@@ -1398,6 +1399,7 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
                             drive: state.currentDrive,
                             items: filteredItems,
                             selectedItem: state.selectedItem,
+                            bottomClearance: SyncingDriveNotice.clearance,
                           )
                 : DriveDetailFolderEmptyCard(
                     promptToAddFiles: state.hasWritePermissions,
@@ -1430,6 +1432,7 @@ class ArDriveItemList extends StatelessWidget {
     this.leadingSlivers,
     this.leadingExtent,
     this.pinnedInset = 0,
+    this.bottomClearance = 0,
   }) : assert(leadingSlivers == null || leadingExtent != null);
 
   final List<ArDriveDataTableItem> items;
@@ -1445,6 +1448,10 @@ class ArDriveItemList extends StatelessWidget {
   final List<Widget>? leadingSlivers;
   final CollapsingHeaderExtent? leadingExtent;
   final double pinnedInset;
+
+  /// Space after the last row, always there, for something floating over the
+  /// list's foot (see [SyncingDriveNotice.clearance]).
+  final double bottomClearance;
 
   Widget _row(BuildContext context, int index) {
     final item = items[index];
@@ -1474,6 +1481,8 @@ class ArDriveItemList extends StatelessWidget {
               itemBuilder: _row,
             ),
           ),
+          if (bottomClearance > 0)
+            SliverToBoxAdapter(child: SizedBox(height: bottomClearance)),
           SliverCollapseTail(
             extent: leadingExtent!,
             pinnedInset: pinnedInset,
@@ -1483,7 +1492,7 @@ class ArDriveItemList extends StatelessWidget {
       );
     }
     return ListView.builder(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: EdgeInsets.only(top: 8, bottom: 8 + bottomClearance),
       controller: controller,
       itemCount: items.length,
       itemBuilder: _row,
