@@ -620,7 +620,10 @@
   const isExecutableType = (type) => essenceOf(type) !== null && !ctrTypeAllowed(type);
 
   /** Audio and video: the only entries that may be streamed before a tag can be checked. */
-  const isMediaStreamType = (type) => /^(audio|video)\//.test(essenceOf(type) || '');
+  const isMediaStreamType = (type) => {
+    const t = essenceOf(type);
+    return t !== null && !t.endsWith('+xml') && /^(audio|video)\//.test(t); // `audio/x+xml` is markup, not a stream
+  };
 
   /** Whether [entry] may be streamed before the whole of it is authenticated. */
   const mayStreamUnauthenticated = (entry) =>
@@ -665,7 +668,7 @@
    */
   function ctrTypeAllowed(type) {
     const t = essenceOf(type);
-    return t !== null && (CTR_TYPES.includes(t) || /^(audio|video|font)\/[^/]+$/.test(t));
+    return t !== null && !t.endsWith('+xml') && (CTR_TYPES.includes(t) || /^(audio|video|font)\/[^/]+$/.test(t)); // any +xml first: it can carry script
   }
 
   /** Why [entry] cannot be served, or null. Depends on the entry alone. */
