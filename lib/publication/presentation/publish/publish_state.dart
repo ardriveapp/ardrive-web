@@ -157,6 +157,8 @@ class PublishState extends Equatable {
     this.appOpens = AppOpensWith.link,
     this.appReview,
     this.ownerLink,
+    this.indexFailed = false,
+    this.appProblem,
   });
 
   /// A private drive or folder page, or a private app (publication.json
@@ -181,6 +183,14 @@ class PublishState extends Equatable {
   /// The app's link as its owner opens it, with the key: [link] is the one
   /// to share, which holds no key when the app opens with a password.
   final String? ownerLink;
+
+  /// The app was published but its first page did not open when read back
+  /// with its key.
+  final bool indexFailed;
+
+  /// Why this release's loader can't be used for an app: said on the look,
+  /// where Next waits, so the review is never reached.
+  final String? appProblem;
 
   /// The password a private page gets with this version, if any. Empty for
   /// none.
@@ -289,7 +299,10 @@ class PublishState extends Equatable {
   bool get lookIsReady =>
       titleIsValid &&
       (!passwordIsWeak || weakPasswordAccepted) &&
-      (!isApp || (appIndex.trim().isNotEmpty && appPasswordIsSet));
+      (!isApp ||
+          (appIndex.trim().isNotEmpty &&
+              appPasswordIsSet &&
+              appProblem == null));
 
   /// An update that gives an app published with a link a password: the link
   /// it was published with still opens it, without the password.
@@ -350,6 +363,8 @@ class PublishState extends Equatable {
     AppOpensWith? appOpens,
     PrivateAppReview? Function()? appReview,
     String? ownerLink,
+    bool? indexFailed,
+    String? appProblem,
   }) =>
       PublishState(
         stage: stage ?? this.stage,
@@ -394,6 +409,8 @@ class PublishState extends Equatable {
         appOpens: appOpens ?? this.appOpens,
         appReview: appReview != null ? appReview() : this.appReview,
         ownerLink: ownerLink ?? this.ownerLink,
+        indexFailed: indexFailed ?? this.indexFailed,
+        appProblem: appProblem ?? this.appProblem,
       );
 
   @override
@@ -440,6 +457,8 @@ class PublishState extends Equatable {
         appOpens,
         appReview,
         ownerLink,
+        indexFailed,
+        appProblem,
       ];
 }
 

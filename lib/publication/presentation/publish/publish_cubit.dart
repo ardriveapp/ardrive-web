@@ -263,6 +263,7 @@ class PublishCubit extends Cubit<PublishState> {
         isUpdate: previous != null,
         isPrivatePage: isPrivatePage,
         isApp: isApp,
+        appProblem: isApp ? _release!.loaderProblem : null,
       );
       if (previous != null) next = await _prefillFrom(previous!, next);
       if (isPrivatePage && previous != null) {
@@ -1670,6 +1671,7 @@ class PublishCubit extends Cubit<PublishState> {
           stage: PublishStage.done,
           link: link,
           ownerLink: ownerLink,
+          indexFailed: run.indexCheck == AppIndexCheck.failed,
           names: outcome));
     } on PublicationFailure catch (e) {
       if (isClosed) {

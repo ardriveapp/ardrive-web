@@ -665,6 +665,9 @@ final _ctrFamily = RegExp(r'^(audio|video|font)/[^/]+$');
 bool isCtrType(Object? type) {
   final essence = typeEssence(type);
   if (essence == null) return false;
+  // An XML type (`audio/x+xml`, an SVG-like `font/...+xml`) is markup a
+  // browser runs, whatever its family: a CTR file has no tag to vouch for it.
+  if (essence.endsWith('+xml')) return false;
   return _ctrTypes.contains(essence) || _ctrFamily.hasMatch(essence);
 }
 

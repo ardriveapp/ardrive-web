@@ -363,13 +363,8 @@ const privateAppLoaderPaths = {
   '_pa/core.js': 'private-app/core.js',
   '_pa/loader.js': 'private-app/loader.js',
   '_pa/kdf-worker.js': 'private-app/kdf-worker.js',
-  '_pa/argon2.umd.min.js': 'js/hash-wasm/argon2.umd.min.js',
-};
-
-/// Referenced when the release has it. The unlock page's look arrives with
-/// it, and a release without it still opens apps.
-const privateAppOptionalLoaderPaths = {
   '_pa/unlock.css': 'private-app/unlock.css',
+  '_pa/argon2.umd.min.js': 'js/hash-wasm/argon2.umd.min.js',
 };
 
 /// The release's page the app's `index.html` is made from.
@@ -400,10 +395,6 @@ String buildPrivateAppManifest(
       throw FormatException('the release has no $source');
     }
     loader[path] = id;
-  }
-  for (final MapEntry(key: path, value: source)
-      in privateAppOptionalLoaderPaths.entries) {
-    if (releaseId(source) case final id?) loader[path] = id;
   }
   for (final path in ['index.html', 'publication.json', 'sealed']) {
     if (!ownPaths.containsKey(path)) {

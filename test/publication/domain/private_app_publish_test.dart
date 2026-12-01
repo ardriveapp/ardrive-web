@@ -89,7 +89,7 @@ PublicationRelease _release({int privateApps = 1, String? unlock}) =>
 
 /// A fake app folder: files by path, all confirmed.
 class _App {
-  _App(Map<String, String> files) {
+  _App(Map<String, String> files, {Map<String, int> sizes = const {}}) {
     var n = 1;
     final byFolder = <String, List<FileEntry>>{};
     for (final MapEntry(:key, :value) in files.entries) {
@@ -104,7 +104,7 @@ class _App {
             name: slash < 0 ? key : key.substring(slash + 1),
             parentFolderId: _appFolderId,
             path: '',
-            size: 10,
+            size: sizes[key] ?? 10,
             lastModifiedDate: DateTime(2026),
             dataContentType: value,
             dataTxId: _tx('data-$id'),
@@ -167,6 +167,15 @@ class _Remembering extends PublicationRepository {
   @override
   void remember(PublishedVersion version, {required String owner}) =>
       remembered.add(version);
+}
+
+class _FixedKey implements FileKeyRing {
+  _FixedKey(this.key);
+
+  final List<int> key;
+
+  @override
+  Future<SecretKey?> keyFor(String fileId) async => SecretKey(key);
 }
 
 class _NoSnapshots implements DriveStateUploader {
@@ -392,15 +401,6 @@ void main() {
         expect(ids, isNot(contains(idOf(loader))),
             reason: '$loader is referenced, not uploaded');
       }
-    });
-
-    test('a release without the optional stylesheet still makes one', () {
-      final text = buildPrivateAppManifest(
-        _releaseManifest(withCss: false),
-        {'index.html': 'I', 'publication.json': 'P', 'sealed': 'S'},
-      );
-      expect((jsonDecode(text)['paths'] as Map).keys,
-          isNot(contains('_pa/unlock.css')));
     });
 
     test('a release without the loader makes none', () {
@@ -884,6 +884,252 @@ void main() {
       final j = job(p, release: _release(privateApps: 0).copyWithoutUnlock());
       expect(() => publisher(_Recording()).itemSizesOf(j),
           throwsA(isA<PublicationFailure>()));
+    });
+  });
+
+  group('the loader is pinned by hash', () {
+    // Each loader file of the release, by its path in the release, and what
+    // it holds.
+    Map<String, String> content() => {
+          for (final path in [
+            ...privateAppLoaderPaths.values,
+          ])
+            path: 'bytes of $path',
+          privateAppUnlockPath: _unlockHtml,
+        };
+
+    Future<PublicationRelease> read(
+      Future<Uint8List?> Function(String path)? own, {
+      Map<String, String>? served,
+    }) {
+      final manifest = _releaseManifest();
+      final paths = (manifest['paths'] as Map).cast<String, dynamic>();
+      final bodies = <String, Object>{
+        _tx('release-manifest'): manifest,
+        _tx('release-index'): '<html></html>',
+        _tx('release-capabilities'): {
+          'publicationVersion': 3,
+          'privateApps': 1,
+        },
+        for (final MapEntry(:key, :value) in (served ?? content()).entries)
+          paths[key]['id'] as String: value,
+      };
+      return PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        client: MockClient((request) async {
+          final body = bodies[request.url.pathSegments.last];
+          if (body == null) return http.Response('no', 404);
+          return http.Response(body is String ? body : jsonEncode(body), 200);
+        }),
+        ownFile: own,
+      ).readRelease(_tx('release-manifest'));
+    }
+
+    Future<Uint8List?> same(String path) async =>
+        Uint8List.fromList(utf8.encode(content()[path]!));
+
+    test('a release whose files are this build\'s has no problem', () async {
+      final release = await read(same);
+      expect(release.loaderProblem, isNull);
+      expect(release.opensPrivateApps, isTrue);
+    });
+
+    test('one file that differs is refused, however small the change',
+        () async {
+      for (final path in [
+        'private-app/sw.js',
+        'private-app/core.js',
+        'private-app/loader.js',
+        'private-app/kdf-worker.js',
+        'js/hash-wasm/argon2.umd.min.js',
+        'private-app/unlock.css',
+      ]) {
+        final release = await read(same,
+            served: {...content(), path: '${content()[path]}!'});
+        expect(release.loaderProblem, contains('not the one in this version'),
+            reason: path);
+      }
+    });
+
+    test('an unlock page that differs is refused', () async {
+      final release = await read(same, served: {
+        ...content(),
+        privateAppUnlockPath: '$_unlockHtml<!-- -->',
+      });
+      expect(release.loaderProblem, isNotNull);
+    });
+
+    test('a build that can not read its own files publishes nothing', () async {
+      final release = await read((path) async => null);
+      expect(release.loaderProblem, contains("couldn't read its own copy"));
+      // The option is offered; the publish says why it won't.
+      expect(release.opensPrivateApps, isTrue);
+    });
+
+    test('this build, with no way to read its own files, does not guess',
+        () async {
+      final release = await read(null);
+      expect(release.loaderProblem, isNotNull);
+    });
+
+    test('a loader file the gateway will not give is a problem, not a pass',
+        () async {
+      final served = content()..remove('private-app/loader.js');
+      final release = await read(same, served: served);
+      expect(release.loaderProblem, contains('from the gateway'));
+    });
+
+    test('the publisher refuses a release with a problem, before signing',
+        () async {
+      final p = await plan(_App(files));
+      final release = PublicationRelease(
+        manifestId: _tx('release-manifest'),
+        manifest: _releaseManifest(),
+        indexHtml: '<html></html>',
+        version: '3.1.0',
+        publicationVersion: 3,
+        privateApps: 1,
+        unlockHtml: _unlockHtml,
+        loaderProblem: 'The loader is not this build\'s.',
+      );
+      final failure = isA<PublicationFailure>()
+          .having((e) => e.canRetry, 'canRetry', isFalse)
+          .having((e) => e.message, 'message', contains('not this build'));
+      final uploader = _Recording();
+      await expectLater(
+          publisher(uploader).publish(job(p, release: release), wallet),
+          throwsA(failure));
+      expect(uploader.posted, isEmpty);
+      expect(
+          () => publisher(_Recording()).itemSizesOf(job(p, release: release)),
+          throwsA(failure));
+    });
+  });
+
+  group('after publishing, the index is read back', () {
+    final fixture = jsonDecode(
+        File('test/publication/fixtures/uploader/uploader-bytes.json')
+            .readAsStringSync()) as Map<String, dynamic>;
+    Map<String, dynamic> caseOf(String name) => (fixture['cases'] as List)
+        .cast<Map<String, dynamic>>()
+        .firstWhere((c) => c['name'] == name);
+
+    /// An app whose index is a real uploader file, a gateway serving [body]
+    /// for it, and the job to publish.
+    Future<(PublicationJob, _Recording, PublicationPublisher)> setUp2(
+      Map<String, dynamic> c, {
+      http.Response Function(String path)? serve,
+    }) async {
+      final key = fromB64u(fixture['key'], what: 'key');
+      final app = _App({'data.json': 'application/json'},
+          sizes: {'data.json': c['size'] as int});
+      final tx = app.tree.files.values.single.dataTxId;
+      final result = await PrivateAppPlan.prepare(
+        tree: app.tree,
+        statuses: app.statuses,
+        lookup: (ids) async => {
+          tx: DataCipherTags(
+              cipher: c['cipher'] as String, iv: c['iv'] as String),
+        },
+        keys: _FixedKey(key),
+        publicationId: _publicationId,
+        driveKey: _driveKey,
+        index: 'data.json',
+        argon2: _fast,
+      );
+      expect(result.report.blockers, isEmpty);
+      final body =
+          base64Url.decode(base64Url.normalize(c['ciphertext'] as String));
+      final uploader = _Recording();
+      final pub = PublicationPublisher(
+        uploader: uploader,
+        driveStateUploader: _NoSnapshots(),
+        repository: PublicationRepository(
+          graphQLRetry: MockGraphQLRetry(),
+          gatewayUrl: () => 'https://turbo-gateway.com',
+        ),
+        gatewayUrl: () => 'https://turbo-gateway.com',
+        client: MockClient((request) async {
+          if (request.url.path == '/raw/$tx') {
+            return serve?.call(request.url.path) ??
+                http.Response.bytes(body, 200);
+          }
+          return http.Response('', 200);
+        }),
+        now: () => DateTime.utc(2026, 11, 30, 12),
+      );
+      return (job(result.plan!), uploader, pub);
+    }
+
+    for (final name in ['gcm, 5000 bytes', 'ctr, 5000 bytes']) {
+      test('$name, from the uploader: it decrypts and is the right length',
+          () async {
+        final (j, _, pub) = await setUp2(caseOf(name));
+        expect(j.indexCheck, AppIndexCheck.notRun);
+        final version = await pub.publish(j, wallet);
+        expect(j.indexCheck, AppIndexCheck.ok);
+        expect(version.indexFailed, isFalse);
+      });
+    }
+
+    test('an index the gateway does not serve says so, and the link is made',
+        () async {
+      final (j, uploader, pub) = await setUp2(caseOf('gcm, 5000 bytes'),
+          serve: (_) => http.Response('', 404));
+      final version = await pub.publish(j, wallet);
+      expect(j.indexCheck, AppIndexCheck.failed);
+      expect(version.indexFailed, isTrue,
+          reason: 'the published view of this session says so');
+      expect(version.txId, j.manifestTxId);
+      expect(uploader.posted, isNotEmpty);
+    });
+
+    test('an index served with an error status says so, whatever the body',
+        () async {
+      final c = caseOf('gcm, 5000 bytes');
+      final body =
+          base64Url.decode(base64Url.normalize(c['ciphertext'] as String));
+      final (j, _, pub) =
+          await setUp2(c, serve: (_) => http.Response.bytes(body, 503));
+      await pub.publish(j, wallet);
+      expect(j.indexCheck, AppIndexCheck.failed);
+    });
+
+    test('an index that does not decrypt says so', () async {
+      final c = Map<String, dynamic>.from(caseOf('gcm, 5000 bytes'));
+      final bytes =
+          base64Url.decode(base64Url.normalize(c['ciphertext'] as String));
+      bytes[10] ^= 1;
+      final (j, _, pub) =
+          await setUp2(c, serve: (_) => http.Response.bytes(bytes, 200));
+      await pub.publish(j, wallet);
+      expect(j.indexCheck, AppIndexCheck.failed);
+    });
+
+    test('an index of another length than the entry says so', () async {
+      // Decrypts fine, but is not the 5000 bytes the details give.
+      final c = Map<String, dynamic>.from(caseOf('gcm, 5000 bytes'));
+      c['size'] = 4999;
+      final (j, _, pub) = await setUp2(c);
+      await pub.publish(j, wallet);
+      expect(j.indexCheck, AppIndexCheck.failed);
+    });
+  });
+
+  group('a block the reader would refuse is not paid for', () {
+    test('a file of negative size', () async {
+      final app = _App({'index.html': 'text/html'}, sizes: {'index.html': -1});
+      final p = await plan(app, index: 'index.html');
+      final failure = isA<PublicationFailure>()
+          .having((e) => e.canRetry, 'canRetry', isFalse)
+          .having((e) => e.message, 'message', contains('read'));
+      expect(
+          () => publisher(_Recording()).itemSizesOf(job(p)), throwsA(failure));
+      final uploader = _Recording();
+      await expectLater(
+          publisher(uploader).publish(job(p), wallet), throwsA(failure));
+      expect(uploader.posted, isEmpty);
     });
   });
 

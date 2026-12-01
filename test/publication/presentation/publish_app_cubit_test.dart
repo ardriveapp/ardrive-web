@@ -612,6 +612,74 @@ void main() {
     });
   });
 
+  group('the index the publisher could not open', () {
+    for (final failed in [true, false]) {
+      test('${failed ? 'is' : 'is not'} said on the done screen', () async {
+        when(() =>
+                publisher.publish(any(), any(), onStep: any(named: 'onStep')))
+            .thenAnswer((i) async {
+          (i.positionalArguments.first as PublicationJob).indexCheck =
+              failed ? AppIndexCheck.failed : AppIndexCheck.ok;
+          return PublishedVersion(
+            txId: 'MANIFEST',
+            publicationId: 'p',
+            driveId: _driveId,
+            scope: const PublicationFolderScope(_appFolder),
+            publishedAt: DateTime.utc(2026),
+            isApp: true,
+            indexFailed: failed,
+          );
+        });
+        final c = cubit();
+        await c.load();
+        await c.review();
+        await c.publish();
+        expect(c.state.stage, PublishStage.done, reason: c.state.failure);
+        expect(c.state.indexFailed, failed);
+        expect(c.state.link, isNotNull, reason: 'the link is made either way');
+        await c.close();
+      });
+    }
+  });
+
+  group('a release whose loader is not this build\'s', () {
+    test('says so on the look, and the review is never reached', () async {
+      when(() => repository.readRelease(any()))
+          .thenAnswer((_) async => const PublicationRelease(
+                manifestId: 'RELEASE_MANIFEST_00000000000000000000000000',
+                manifest: {},
+                indexHtml: '',
+                version: '3.1.0',
+                publicationVersion: 3,
+                privateApps: 1,
+                unlockHtml: '<html></html>',
+                loaderProblem: 'The loader is not this build’s.',
+              ));
+      final c = cubit();
+      await c.load();
+      expect(c.state.stage, PublishStage.look);
+      expect(c.state.appProblem, 'The loader is not this build’s.');
+      expect(c.state.lookIsReady, isFalse);
+      c.next();
+      await c.review();
+      expect(c.state.stage, PublishStage.look);
+      verifyNever(() => estimator.estimate(
+            sizeInBytes: any(named: 'sizeInBytes'),
+            itemSizes: any(named: 'itemSizes'),
+            wallet: any(named: 'wallet'),
+            walletBalance: any(named: 'walletBalance'),
+          ));
+      await c.close();
+    });
+
+    test('a loader that matches says nothing', () async {
+      final c = cubit();
+      await c.load();
+      expect(c.state.appProblem, isNull);
+      await c.close();
+    });
+  });
+
   group('an update starts from what the app was', () {
     Future<(Map<String, dynamic>, Uint8List)> earlier(
         {required String index, String? fallback}) async {

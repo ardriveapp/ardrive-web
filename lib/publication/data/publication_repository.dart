@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart' show GZipDecoder;
+import 'package:cryptography/cryptography.dart' show Sha256;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:ardrive/publication/domain/private_app.dart'
     show DataCipherTags;
 import 'package:ardrive/publication/domain/publication_config.dart';
@@ -32,6 +34,7 @@ class PublishedVersion extends Equatable {
     required this.publishedAt,
     this.minedAtHeight,
     this.isApp = false,
+    this.indexFailed = false,
   });
 
   final String txId;
@@ -52,9 +55,21 @@ class PublishedVersion extends Equatable {
   /// is its folder. The tag is optional, so false means "not known to be".
   final bool isApp;
 
+  /// Known only to the session that published it: an app whose first page
+  /// did not open when the publisher read it back with its own key.
+  final bool indexFailed;
+
   @override
-  List<Object?> get props =>
-      [txId, publicationId, driveId, scope, publishedAt, minedAtHeight, isApp];
+  List<Object?> get props => [
+        txId,
+        publicationId,
+        driveId,
+        scope,
+        publishedAt,
+        minedAtHeight,
+        isApp,
+        indexFailed,
+      ];
 }
 
 /// A publication and its versions, newest first.
@@ -112,6 +127,7 @@ class PublicationRelease {
     this.publicationVersion = 1,
     this.privateApps = 0,
     this.unlockHtml,
+    this.loaderProblem,
   });
 
   final String manifestId;
@@ -130,6 +146,13 @@ class PublicationRelease {
   /// The release's `private-app/unlock.html`, which an app's `index.html` is
   /// made from. Read only when the release declares the loader.
   final String? unlockHtml;
+
+  /// Why the release's loader can't be trusted for an app, or null when each
+  /// of its files is the one this build of ArDrive carries (`web/private-app/*`
+  /// and the Argon2 file, read from the app's own origin) or the check was
+  /// not asked for. A release whose files differ, or that this build can't
+  /// compare, is not one to pin a loader from: the publisher refuses it.
+  final String? loaderProblem;
 
   /// Whether the release carries the private app loader, so that an app
   /// published against it opens. Without it the option is not offered.
@@ -191,13 +214,21 @@ class PublicationRepository {
     required GraphQLRetry graphQLRetry,
     required String Function() gatewayUrl,
     http.Client? client,
+    Future<Uint8List?> Function(String path)? ownFile,
   })  : _graphQLRetry = graphQLRetry,
         _gatewayUrl = gatewayUrl,
-        _client = client ?? http.Client();
+        _client = client ?? http.Client(),
+        _ownFile = ownFile;
 
   final GraphQLRetry _graphQLRetry;
   final String Function() _gatewayUrl;
   final http.Client _client;
+
+  /// A file of this build of the web app, by its path in the build (such as
+  /// `private-app/sw.js`), or null when it can't be had. Where it is not
+  /// given, the web app fetches it from its own origin and any other build
+  /// has none.
+  final Future<Uint8List?> Function(String path)? _ownFile;
 
   /// What this session published, by the wallet that published it: one tab
   /// can sign out and in as someone else.
@@ -484,7 +515,69 @@ class PublicationRepository {
       publicationVersion: publicationVersion,
       privateApps: privateApps,
       unlockHtml: unlockHtml,
+      loaderProblem: privateApps > 0 ? await _loaderProblem(paths) : null,
     );
+  }
+
+  /// Compares each loader file of the release [paths] with the same file in
+  /// this build of the web app, by SHA-256. An app pins the release's loader
+  /// for ever, and the gateway that handed over its transaction IDs is not
+  /// trusted to have named the right ones. Null when they all match; else a
+  /// sentence that says so plainly.
+  Future<String?> _loaderProblem(Map<String, dynamic> paths) async {
+    final files = [
+      ...privateAppLoaderPaths.values,
+      privateAppUnlockPath,
+    ];
+    final differing = <String>[];
+    try {
+      for (final path in files) {
+        final mine = await (_ownFile ?? _fetchOwnFile)(path);
+        if (mine == null) {
+          return "ArDrive couldn't read its own copy of the app loader to "
+              'check the release against it, so it will not publish an app. '
+              'Reload ArDrive and try again.';
+        }
+        final theirs = await _read((paths[path] as Map)['id'] as String);
+        if (!_sameBytes(await _sha256(mine), await _sha256(theirs))) {
+          differing.add(path);
+        }
+      }
+    } on PublicationReadException catch (e) {
+      logger.w('[publication] could not read a loader file: $e');
+      return "ArDrive couldn't read the release's app loader from the "
+          'gateway. Try again in a minute.';
+    }
+    if (differing.isEmpty) return null;
+    logger.w('[publication] the release loader differs from this build: '
+        '${differing.join(', ')}');
+    return 'The release\'s app loader is not the one in this version of '
+        'ArDrive, so ArDrive will not publish an app from it. Update ArDrive '
+        'or try again later.';
+  }
+
+  /// A file served beside this web app, by its path. Null off the web, and
+  /// when the app's own origin doesn't have it.
+  Future<Uint8List?> _fetchOwnFile(String path) async {
+    if (!kIsWeb) return null;
+    try {
+      final response = await _client.get(Uri.base.resolve(path));
+      return response.statusCode == 200 ? response.bodyBytes : null;
+    } catch (e) {
+      logger.w('[publication] could not read own file $path: $e');
+      return null;
+    }
+  }
+
+  static Future<List<int>> _sha256(List<int> bytes) async =>
+      (await Sha256().hash(bytes)).bytes;
+
+  static bool _sameBytes(List<int> a, List<int> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   /// The `Cipher` and `Cipher-IV` tags of each of [txIds] (data
@@ -507,11 +600,11 @@ class PublicationRepository {
     for (var i = 0; i < wanted.length; i += chunkSize) {
       final chunk = wanted.sublist(
           i, i + chunkSize > wanted.length ? wanted.length : i + chunkSize);
-      final TransactionTagsByIds$Query$TransactionConnection transactions;
+      final DataCiphersByIds$Query$TransactionConnection transactions;
       try {
         final response = await _graphQLRetry.execute(
-          TransactionTagsByIdsQuery(
-            variables: TransactionTagsByIdsArguments(
+          DataCiphersByIdsQuery(
+            variables: DataCiphersByIdsArguments(
               ids: chunk,
               first: chunk.length,
             ),
@@ -540,6 +633,7 @@ class PublicationRepository {
         found[id] = DataCipherTags(
           cipher: tags[EntityTag.cipher],
           iv: tags[EntityTag.cipherIv],
+          storedSize: int.tryParse(edge.node.data.size),
         );
       }
     }

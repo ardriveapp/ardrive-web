@@ -11,7 +11,10 @@ String _id(int n) => 'tx$n'.padRight(43, '_');
 /// A gateway that knows [known] by transaction ID, with its tags, and keeps
 /// the IDs of each query it was asked.
 class _Gateway implements GraphQLRetry {
-  _Gateway(this.known, {this.failOnCall, this.extra = const []});
+  _Gateway(this.known,
+      {this.failOnCall, this.extra = const [], this.sizes = const {}});
+
+  final Map<String, String> sizes;
 
   final Map<String, Map<String, String>> known;
   final int? failOnCall;
@@ -27,7 +30,7 @@ class _Gateway implements GraphQLRetry {
     Function(Exception e)? onRetry,
     int maxAttempts = GraphQLRetry.defaultMaxAttempts,
   }) async {
-    final variables = (query as TransactionTagsByIdsQuery).variables;
+    final variables = (query as DataCiphersByIdsQuery).variables;
     final ids = variables.ids!.cast<String>();
     expect(variables.first, ids.length);
     asked.add(ids);
@@ -41,6 +44,7 @@ class _Gateway implements GraphQLRetry {
                 {
                   'node': {
                     'id': id,
+                    'data': {'size': sizes[id] ?? '0'},
                     'tags': [
                       for (final e in known[id]!.entries)
                         {'name': e.key, 'value': e.value},
@@ -77,6 +81,17 @@ void main() {
     expect(found[_id(1)]!.cipher, 'AES256-GCM');
     expect(found[_id(1)]!.iv, 'iv1');
     expect(found[_id(2)]!.cipher, 'AES256-CTR');
+  });
+
+  test('reads the stored length, when the gateway says it', () async {
+    final gateway = _Gateway(
+      {_id(1): _gcm('a'), _id(2): _gcm('b')},
+      sizes: {_id(1): '5016'},
+    );
+    final found = await _repository(gateway).readDataCiphers([_id(1), _id(2)]);
+    expect(found[_id(1)]!.storedSize, 5016);
+    // The test gateway says 0 for what it was not told.
+    expect(found[_id(2)]!.storedSize, 0);
   });
 
   test('an ID the gateway has no node for is absent, the rest are found',
@@ -127,6 +142,7 @@ void main() {
       {
         'node': {
           'id': _id(9),
+          'data': {'size': '0'},
           'tags': [
             {'name': 'Cipher', 'value': 'AES256-GCM'}
           ],
@@ -135,6 +151,7 @@ void main() {
       {
         'node': {
           'id': _id(1),
+          'data': {'size': '0'},
           'tags': [
             {'name': 'Cipher-IV', 'value': 'second'}
           ],
@@ -151,6 +168,7 @@ void main() {
       {
         'node': {
           'id': _id(1),
+          'data': {'size': '0'},
           'tags': [
             {'name': 'Cipher-IV', 'value': 'one'},
             {'name': 'Cipher-IV', 'value': 'two'},
