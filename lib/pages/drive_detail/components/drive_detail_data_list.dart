@@ -363,6 +363,13 @@ Widget _buildDataListContent(
           leadingExtent: collapsingHeader?.extent,
           pinnedInset: collapsingHeader?.pinnedInset ?? 0,
           bottomPadding: SyncingDriveNotice.clearance,
+          // The notice floats over the rows only, not the page buttons under
+          // them. With a collapsing header the footer scrolls with the rows,
+          // so the whole table is wrapped below.
+          wrapBody: collapsingHeader == null
+              ? (body) =>
+                  SyncingDriveNotice(driveId: folder.driveId, child: body)
+              : null,
           headerDivider: PublicationMode.isOn,
           countOnOnePage: PublicationMode.isOn,
           key: ValueKey(
@@ -525,7 +532,9 @@ Widget _buildDataListContent(
             // Floats over the table, and only while a sync is holding
             // multi-select shut.
             Expanded(
-              child: SyncingDriveNotice(driveId: folder.driveId, child: table),
+              child: collapsingHeader == null
+                  ? table
+                  : SyncingDriveNotice(driveId: folder.driveId, child: table),
             ),
           ],
         );

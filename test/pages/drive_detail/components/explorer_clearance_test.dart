@@ -116,4 +116,54 @@ void main() {
     final notice = tester.getRect(find.byType(ArDriveNotice));
     expect(last.bottom, greaterThan(notice.top));
   });
+
+  testWidgets('a paginated table keeps the notice above the page buttons',
+      (tester) async {
+    tester.view.physicalSize = const Size(1200, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final many = [for (var i = 0; i < 60; i++) _Row(i, id: 'row-$i')];
+    whenListen(sync, syncStates.stream,
+        initialState: SyncInProgress(trigger: SyncTrigger.background));
+
+    await tester.pumpWidget(
+      ArDriveTheme(
+        themeData: lightTheme(),
+        child: MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          supportedLocales: const [Locale('en', '')],
+          home: BlocProvider<SyncCubit>.value(
+            value: sync,
+            child: Scaffold(
+              body: ArDriveDataTable<_Row>(
+                columns: [TableColumn('Name', 1, index: 0)],
+                rows: many,
+                buildRow: (row) => TableRowWidget([Text(row.id)]),
+                rowsPerPageText: 'Rows per page',
+                bottomPadding: SyncingDriveNotice.clearance,
+                wrapBody: (body) =>
+                    SyncingDriveNotice(driveId: 'drive', child: body),
+                onChangeMultiSelecting: (_) {},
+                sortRows: (list, column, order) => list,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final notice = tester.getRect(find.byType(ArDriveNotice));
+    final footer = tester.getRect(find.text('Rows per page'));
+    expect(notice.bottom, lessThanOrEqualTo(footer.top),
+        reason: 'the notice is over the rows, not the page controls');
+    expect(footer.bottom, lessThanOrEqualTo(800));
+    // Nothing of the notice is over the footer to hide it from a tap.
+    expect(notice.overlaps(footer), isFalse);
+  });
 }

@@ -173,6 +173,13 @@ class ArDriveDataTable<T extends IndexedItem> extends StatefulWidget {
   /// table's foot. Always the same, so the viewport never jumps.
   final double bottomPadding;
 
+  /// Wraps the scrolling rows, and only them, in the layout with no leading
+  /// slivers: the page controls under the rows stay outside it. For
+  /// something that floats over the rows' foot, such as a notice, which must
+  /// not cover the page buttons. With leading slivers the footer scrolls with
+  /// the rows, and the caller wraps the whole table.
+  final Widget Function(Widget body)? wrapBody;
+
   const ArDriveDataTable({
     super.key,
     required this.columns,
@@ -216,6 +223,7 @@ class ArDriveDataTable<T extends IndexedItem> extends StatefulWidget {
     this.leadingExtent,
     this.pinnedInset = 0,
     this.bottomPadding = 0,
+    this.wrapBody,
   }) : assert(leadingSlivers == null || leadingExtent != null);
 
   @override
@@ -1004,18 +1012,20 @@ class _ArDriveDataTableState<T extends IndexedItem>
                       ArDriveTheme.of(context).themeData.colorTokens.strokeLow,
                 ),
               Expanded(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: MediaQuery.of(context).size.height,
-                  ),
-                  child: ArDriveScrollBar(
-                    controller: _scrollController,
-                    child: ListView.builder(
+                child: (widget.wrapBody ?? (body) => body)(
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: MediaQuery.of(context).size.height,
+                    ),
+                    child: ArDriveScrollBar(
                       controller: _scrollController,
-                      padding: EdgeInsets.only(bottom: widget.bottomPadding),
-                      itemCount: _currentPage.length,
-                      itemBuilder: (context, index) =>
-                          _buildRowItem(index, trailingSlot),
+                      child: ListView.builder(
+                        controller: _scrollController,
+                        padding: EdgeInsets.only(bottom: widget.bottomPadding),
+                        itemCount: _currentPage.length,
+                        itemBuilder: (context, index) =>
+                            _buildRowItem(index, trailingSlot),
+                      ),
                     ),
                   ),
                 ),

@@ -295,9 +295,10 @@ void main() {
       (tester) async {
     pagesAre(const []);
     await pump(tester);
-    // Left on a filter from earlier: the button must clear it.
-    delegate.showDrivesList(scope: DriveScope.public);
-    expect(delegate.drivesListScope, DriveScope.public);
+    // Left on a filter from earlier, with no navigation: the tap must go to
+    // the drives list as well as clear the filter.
+    delegate.drivesListScope = DriveScope.public;
+    expect(delegate.showingDrivesList, isFalse);
 
     expect(find.text('Nothing published yet'), findsOneWidget);
     await tester.tap(find.text('Go to your drives'));
