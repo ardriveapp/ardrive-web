@@ -44,9 +44,11 @@ Future<Color?> dominantColourOfProvider(ImageProvider provider) {
   late final ImageStreamListener listener;
   listener = ImageStreamListener((info, _) {
     stream.removeListener(listener);
-    averageColourOf(info.image).then(done.complete, onError: (_) {
-      done.complete(null);
-    });
+    // The listener is handed its own copy of the image, and owes its
+    // disposal, however the reading ends.
+    averageColourOf(info.image)
+        .then<void>(done.complete, onError: (_) => done.complete(null))
+        .whenComplete(info.dispose);
   }, onError: (_, __) {
     stream.removeListener(listener);
     done.complete(null);

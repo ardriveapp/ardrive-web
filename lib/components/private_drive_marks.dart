@@ -1,5 +1,6 @@
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/material.dart';
 
 /// The lock that says a drive is private, for the places that show a drive's
@@ -86,6 +87,18 @@ class EncryptedUploadNote extends StatelessWidget {
 /// a warning. Anyone given the drive's key can see its contents too, which is
 /// how sharing a private drive works, so it says "people with the key" and
 /// not "only you". Draws nothing for a public drive.
+/// The caption's text style as it is drawn, which is what its fit is measured
+/// with: bold text asked for by the platform widens it.
+@visibleForTesting
+TextStyle privateDriveCaptionStyle(BuildContext context) {
+  final style = ArDriveTypographyNew.of(context).caption(
+    color: ArDriveTheme.of(context).themeData.colorTokens.textMid,
+  );
+  return MediaQuery.boldTextOf(context)
+      ? style.merge(const TextStyle(fontWeight: FontWeight.bold))
+      : style;
+}
+
 class PrivateDriveCaption extends StatelessWidget {
   const PrivateDriveCaption({
     super.key,
@@ -102,10 +115,8 @@ class PrivateDriveCaption extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!isPrivate) return const SizedBox.shrink();
-    final typography = ArDriveTypographyNew.of(context);
-    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
     final words = appLocalizationsOf(context).privateDriveCaption;
-    final style = typography.caption(color: colorTokens.textMid);
+    final style = privateDriveCaptionStyle(context);
     final text = Text(
       words,
       key: const ValueKey('private-drive-caption'),

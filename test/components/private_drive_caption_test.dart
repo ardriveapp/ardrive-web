@@ -96,4 +96,30 @@ void main() {
     expect(find.text(words), findsNothing);
     expect(find.byKey(const ValueKey('private-drive-caption')), findsNothing);
   });
+
+  testWidgets('what is measured is what is drawn, bold text included',
+      (tester) async {
+    late BuildContext context;
+    Future<void> pumpBold(bool bold) async {
+      await tester.pumpWidget(ArDriveTheme(
+        themeData: lightTheme(),
+        child: MaterialApp(
+          builder: (c, child) => MediaQuery(
+            data: MediaQuery.of(c).copyWith(boldText: bold),
+            child: child!,
+          ),
+          home: Builder(builder: (c) {
+            context = c;
+            return const SizedBox();
+          }),
+        ),
+      ));
+    }
+
+    await pumpBold(false);
+    expect(
+        privateDriveCaptionStyle(context).fontWeight, isNot(FontWeight.bold));
+    await pumpBold(true);
+    expect(privateDriveCaptionStyle(context).fontWeight, FontWeight.bold);
+  });
 }

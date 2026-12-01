@@ -13,6 +13,7 @@ import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:bloc_test/bloc_test.dart';
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_gen/gen_l10n/app_localizations.dart';
@@ -64,6 +65,20 @@ Future<ui.Image> _solid(Color colour, {int size = 16}) {
   return done.future;
 }
 
+class _OneImage extends ImageProvider<_OneImage> {
+  _OneImage(this.info);
+
+  final ImageInfo info;
+
+  @override
+  Future<_OneImage> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture(this);
+
+  @override
+  ImageStreamCompleter loadImage(_OneImage key, ImageDecoderCallback decode) =>
+      OneFrameImageStreamCompleter(SynchronousFuture(info));
+}
+
 void main() {
   setUp(() {
     GalleryPhotoColours.store = MemoryKeyValueStore();
@@ -80,6 +95,21 @@ void main() {
         final red =
             await averageColourOf(await _solid(const Color(0xFFC83020)));
         expect(red, const Color(0xFFC83020));
+      });
+    });
+  });
+
+  group('dominantColourOfProvider', () {
+    testWidgets('gives back the image copy it was handed', (tester) async {
+      await tester.runAsync(() async {
+        final image = await _solid(const Color(0xFFC83020));
+        final info = ImageInfo(image: image);
+        final provider = _OneImage(info);
+        final colour = await dominantColourOfProvider(provider);
+        await Future<void>.delayed(Duration.zero);
+        expect(colour, const Color(0xFFC83020));
+        // Only the original's own handle is left open.
+        expect(image.debugGetOpenHandleStackTraces(), hasLength(1));
       });
     });
   });
