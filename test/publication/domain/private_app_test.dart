@@ -601,6 +601,53 @@ void main() {
           ['huge.html', 'huge.svg']);
     });
 
+    test('an XML type in a CTR family is a blocker, audio/mpeg is not',
+        () async {
+      final tree = drive.app(files: [
+        drive.file('index.html'),
+        drive.file('a.xmlaudio', type: 'audio/x+xml'),
+        drive.file('v.xmlvideo', type: 'video/x+xml; charset=utf-8'),
+        drive.file('f.xmlfont', type: 'font/x+XML'),
+        drive.file('ok.mp3', type: 'audio/mpeg'),
+      ]);
+      final answer = drive.indexed(tree);
+      for (final f in tree.files.values.where((f) => f.name != 'index.html')) {
+        answer[f.dataTxId] = DataCipherTags(cipher: 'AES256-CTR', iv: _iv);
+      }
+      final result = await _prepare(drive, tree, lookup: _Lookup(answer));
+      expect(result.plan, isNull);
+      expect(result.report.blocker(AppBlockerKind.ctrType)!.paths,
+          ['a.xmlaudio', 'f.xmlfont', 'v.xmlvideo']);
+      expect(isCtrType('audio/mpeg'), isTrue);
+      expect(isCtrType('audio/x+xml'), isFalse);
+    });
+
+    test('the reader refuses a CTR entry of an XML type, and reads audio/mpeg',
+        () async {
+      final tree = drive.app(files: [
+        drive.file('index.html'),
+        drive.file('clip'),
+      ]);
+      final plan = (await _prepare(drive, tree)).plan!;
+      Object? block(String type) {
+        final json = jsonDecode(canonicalJson(plan.sealedBlock())) as Map;
+        final entry = (json['paths'] as Map)['clip'] as Map;
+        entry['cipher'] = 'AES256-CTR';
+        entry['type'] = type;
+        return json;
+      }
+
+      final config = {
+        'scope': {'type': 'app', 'folderId': _rootId}
+      };
+      expect(readSealedAppBlock(block('audio/mpeg'), config), isNotNull);
+      for (final type in ['audio/x+xml', 'video/x+xml', 'font/x+xml']) {
+        expect(() => readSealedAppBlock(block(type), config),
+            throwsA(isA<SealError>()),
+            reason: type);
+      }
+    });
+
     test('a gzip file on CTR blocks', () async {
       final tree = drive.app(files: [
         drive.file('index.html'),
