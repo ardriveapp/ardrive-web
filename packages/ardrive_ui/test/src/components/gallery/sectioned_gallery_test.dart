@@ -442,6 +442,100 @@ void main() {
         expect(wrappers().evaluate().length, own + tiles);
       });
 
+      testWidgets('reduced motion asked for mid-glide ends the glide now',
+          (tester) async {
+        tester.view.physicalSize = const Size(400, 600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final controller = ArDriveSectionedGalleryController();
+        addTearDown(controller.dispose);
+        final taps = <int>[];
+        await tester.pumpWidget(sized(controller, row: 100, onTap: taps.add));
+        await tester.pumpAndSettle();
+
+        await tester.pumpWidget(sized(controller, row: 160, onTap: taps.add));
+        await tester.pump();
+        await tester.pump(galleryReflowDuration ~/ 3);
+        expect(at(tester, 1), isNot(controller.geometry!.rectOf(1)!.topLeft));
+
+        await tester.pumpWidget(
+            sized(controller, row: 160, reduceMotion: true, onTap: taps.add));
+        expect(at(tester, 1), controller.geometry!.rectOf(1)!.topLeft);
+        // And it takes taps again at once.
+        await tester.tap(find.text('tile 1'));
+        expect(taps, [1]);
+        await tester.pumpAndSettle();
+      });
+
+      testWidgets('a tile the glide left alone is not moved by a retarget',
+          (tester) async {
+        tester.view.physicalSize = const Size(400, 600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final controller = ArDriveSectionedGalleryController();
+        addTearDown(controller.dispose);
+        Finder any(int i) => find.text('tile $i', skipOffstage: false);
+        await tester.pumpWidget(sized(controller, row: 160));
+        await tester.pumpAndSettle();
+        // Tiles at 160 that are too far below the screen to glide, yet near
+        // enough at 100 to be built.
+        final far = <int>[
+          for (var i = 0; i < 30; i++)
+            if (controller.geometry!.rectOf(i)!.top > 950 &&
+                controller.geometry!.rectOf(i)!.top < 1100)
+              i,
+        ];
+        expect(far, isNotEmpty);
+
+        await tester.pumpWidget(sized(controller, row: 100));
+        await tester.pump();
+        await tester.pump(galleryReflowDuration ~/ 3);
+        final built = far.firstWhere((i) => any(i).evaluate().isNotEmpty);
+        final painted = tester.getTopLeft(any(built));
+        expect(painted, controller.geometry!.rectOf(built)!.topLeft,
+            reason: 'drawn where it is laid out');
+
+        await tester.pumpWidget(sized(controller, row: 130));
+        expect((tester.getTopLeft(any(built)) - painted).distance, lessThan(1),
+            reason: 'no jump when the size changes again');
+        await tester.pumpAndSettle();
+      });
+
+      testWidgets('a tile headed off screen is built, so it glides out',
+          (tester) async {
+        tester.view.physicalSize = const Size(400, 600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final controller = ArDriveSectionedGalleryController();
+        addTearDown(controller.dispose);
+        await tester.pumpWidget(sized(controller, row: 100));
+        await tester.pumpAndSettle();
+        // On screen now.
+        final visible = [
+          for (var i = 0; i < 30; i++)
+            if (controller.geometry!.rectOf(i)!.bottom < 600) i,
+        ];
+
+        await tester.pumpWidget(sized(controller, row: 220));
+        // Where each is headed: past what the list builds at rest.
+        final leaving = [
+          for (final i in visible)
+            if (controller.geometry!.rectOf(i)!.top > 600 + 400 &&
+                controller.geometry!.rectOf(i)!.top < 600 + 1100)
+              i,
+        ];
+        expect(leaving, isNotEmpty);
+        await tester.pump();
+        for (final i in leaving) {
+          expect(find.text('tile $i', skipOffstage: false), findsOneWidget,
+              reason: 'tile $i is still there to glide out');
+        }
+        await tester.pumpAndSettle();
+        for (final i in leaving) {
+          expect(find.text('tile $i', skipOffstage: false), findsNothing);
+        }
+      });
+
       testWidgets('reduced motion jumps', (tester) async {
         tester.view.physicalSize = const Size(400, 600);
         tester.view.devicePixelRatio = 1;

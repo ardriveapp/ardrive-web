@@ -465,6 +465,15 @@ class _ArDriveSectionedGalleryState extends State<ArDriveSectionedGallery>
   /// Where the scroll is in the new layout.
   double _toScroll = 0;
 
+  /// The gallery's height, which decides how far from the screen a tile
+  /// still glides (see [_glides]).
+  double _viewport = 0;
+
+  /// Whether a tile that was drawn at [old] takes part in the glide. One that
+  /// was far from the screen just appears where it is headed.
+  bool _glides(Rect old) =>
+      !(old.top > _viewport * 1.5 || old.bottom < -_viewport * 0.5);
+
   /// Every tile's painted place, as of now: its laid-out place in [geometry]
   /// at [scroll], moved back along an unfinished glide.
   Rect? Function(int index) _paintedRects(
@@ -479,7 +488,8 @@ class _ArDriveSectionedGalleryState extends State<ArDriveSectionedGallery>
       if (laid == null) return null;
       final now = laid.shift(Offset(0, -scroll));
       final from = gliding ? earlier(index) : null;
-      if (from == null) return now;
+      // A tile the glide left alone is drawn where it is laid out.
+      if (from == null || !_glides(from)) return now;
       final height = from.height + (now.height - from.height) * t;
       return Rect.fromLTWH(
         from.left + (now.left - from.left) * t,
@@ -507,6 +517,12 @@ class _ArDriveSectionedGalleryState extends State<ArDriveSectionedGallery>
     double gap, {
     required bool reduceMotion,
   }) {
+    // Reduced motion asked for in the middle of a glide: it ends now, the
+    // tiles where they are headed.
+    if (reduceMotion && _fromRect != null) {
+      _fromRect = null;
+      _reflowController.value = 1;
+    }
     // Everything but the size of the tiles.
     final shape = Object.hash(
       gap,
@@ -593,7 +609,10 @@ class _ArDriveSectionedGalleryState extends State<ArDriveSectionedGallery>
       );
       final animate = widget.animateReflow;
       final gliding = _fromRect != null;
-      final viewport = MediaQuery.sizeOf(context).height;
+      final viewport = constraints.maxHeight.isFinite
+          ? constraints.maxHeight
+          : MediaQuery.sizeOf(context).height;
+      _viewport = viewport;
 
       Widget tile(int index, Rect at, Size size) {
         final child = KeyedSubtree(
@@ -619,7 +638,12 @@ class _ArDriveSectionedGalleryState extends State<ArDriveSectionedGallery>
           padding: widget.padding,
           // A little past the screen, so the next row is already built; what
           // loads is decided by the tiles, not by this.
-          cacheExtent: 400,
+          //
+          // While tiles glide it reaches further: a tile headed beyond the
+          // screen is still built, so it glides out of sight instead of
+          // vanishing as the glide starts. It loads nothing there; what
+          // loads is decided by the tiles, from where they are on screen.
+          cacheExtent: gliding ? math.max(400, viewport * 2) : 400,
           semanticChildCount: geometry.lines.length,
           // Every line's height is known, so a long seek lays out only where
           // it lands. Flutter 3.19 can ask past the last line while it finds
@@ -691,7 +715,7 @@ extension on _ArDriveSectionedGalleryState {
   _Glide? _glideFrom(int index, Rect to, double viewport) {
     final old = _fromRect?.call(index);
     if (old == null || to.height <= 0) return null;
-    if (old.top > viewport * 1.5 || old.bottom < -viewport * 0.5) return null;
+    if (!_glides(old)) return null;
     return _Glide(
       offset: Offset(old.left - to.left, old.top - (to.top - _toScroll)),
       scale: old.height / to.height,
