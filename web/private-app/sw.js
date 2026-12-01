@@ -56,7 +56,7 @@ importScripts('_pa/core.js');
   const PROBE_FAIL_TTL_MS = 60000; // a probe that found nothing is not repeated for this long
   const LOCKED_CONFIG_TTL_MS = 60000; // publication.json, asked for while locked, at most this often
   const LOCKED_CONFIG_FAIL_MS = 10000; // ...and after a failure
-  const LOADER_BUILD = '5c2fab01'; // first 8 hex of the release this loader was cut from; only for "Copy details", never sent
+  const LOADER_BUILD = '2026-12-01'; // the date these files last changed (bump with any change); only for "Copy details", never sent
   const NAV_TTL_MAX_MS = 5 * 60 * 1000; // publication.json is asked for at most this often per session
   const FALLBACK_GATEWAY = 'https://ardrive.net'; // last in the order: the saved gateway, the parent of this host, this host, then this
   // What a request outside the app may still reach on the gateway: GET and HEAD of these.
@@ -799,8 +799,10 @@ importScripts('_pa/core.js');
             pruneCache(prevCache);
           } else await forgetNow(true);
         } catch (e) {
-          if (e instanceof CoreError) await forgetNow(false);
-          else if (state) useConfig(held); // nothing could be said: still the version that is held
+          // A block this loader can't read (damaged, or a later format whose own loader is on its way)
+          // says nothing about the key: keep it and the version that is held. Only a verified
+          // "different publication" above forgets it.
+          if (state) useConfig(held);
         }
       });
     };

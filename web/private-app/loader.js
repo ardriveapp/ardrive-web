@@ -39,7 +39,7 @@
   const ASK_MS = 8000;
   const UNLOCK_MS = 60000; // an unlock fetches and opens the sealed block: the worker is working, not gone
   const KDF_MS = 120000;
-  const LOADER_BUILD = '5c2fab01'; // first 8 hex of the release these files were cut from; shown only in "Copy details", never sent
+  const LOADER_BUILD = '2026-12-01'; // the date these files last changed (bump with any change, in sw.js too); shown only in "Copy details", never sent
 
   // Every word the page shows. English only for 3.0; the shape is one table so
   // the other five locales (hi, ja, es, zh, zh-HK) are a lookup later.
@@ -390,7 +390,7 @@
       if (r.ok || r.reason === 'unlocked') return 'ok';
       return r.reason === 'network' ? 'network' : r.reason === 'invalid' ? 'invalid' : 'wrong';
     };
-    const noPassword = !parts.passwordSlot;
+    const noPassword = parts.passwordSlots.length === 0;
     const askState = () => (noPassword ? (st.changed ? 'new-link' : 'linkonly') : st.changed ? 'new-password' : 'password');
     /** The key in what was pasted: a bare key, or a link that carries one (#k= or #/?k=). */
     const keyIn = (input) => {
@@ -406,22 +406,24 @@
       go();
     };
 
-    /** Password first when there is a slot; the input is a raw key only if the slot did not open it (or there is no slot). */
+    /** Password first when there are slots; the input is a raw key only if no slot opened it (or there is no slot). */
     async function openByInput(input, remember) {
       let net = false;
-      if (parts.passwordSlot && input.length > 0) {
-        try {
-          const slot = parts.passwordSlot;
-          const kek = await core.passwordKek(input, slot, deriveInWorker);
-          const key = core.b64uEncode(await core.unwrapKey(kek, slot.iv, slot.wrapped, pid));
-          const r = await sendKey(key, remember);
-          if (r === 'ok') return { result: 'ok', key };
-          if (r === 'invalid') return { result: 'invalid' };
-          if (r === 'network') net = true;
-        } catch (e) {
-          // A slot that did not open is a wrong password; a worker that could not run is not.
-          if (e && e.kind) return { result: 'kdf', kind: e.kind };
-          if (!(e instanceof core.CoreError)) return { result: 'kdf', kind: 'load' };
+      // Every password slot this loader can use, in order (ArweaveFS.md "What a reader accepts").
+      if (input.length > 0) {
+        for (const slot of parts.passwordSlots) {
+          try {
+            const kek = await core.passwordKek(input, slot, deriveInWorker);
+            const key = core.b64uEncode(await core.unwrapKey(kek, slot.iv, slot.wrapped, pid));
+            const r = await sendKey(key, remember);
+            if (r === 'ok') return { result: 'ok', key };
+            if (r === 'invalid') return { result: 'invalid' };
+            if (r === 'network') net = true;
+          } catch (e) {
+            // A slot that did not open is a wrong password for that slot; a worker that could not run is not.
+            if (e && e.kind) return { result: 'kdf', kind: e.kind };
+            if (!(e instanceof core.CoreError)) return { result: 'kdf', kind: 'load' };
+          }
         }
       }
       if (core.looksLikeKey(input)) {
