@@ -66,7 +66,8 @@ export class SealError extends Error {
 }
 
 /**
- * Canonical JSON is RFC 8785 (JCS) for the values this format has: objects
+ * Canonical JSON is RFC 8785 (JCS) for the values this format has, except
+ * that a lone surrogate is escaped where RFC 8785 refuses it: objects
  * with keys sorted by UTF-16 code unit at every depth, no whitespace, strings
  * escaped as `JSON.stringify` does (`"`, `\\`, controls as `\b \t \n \f \r`
  * or lower-case `\u00xx`, a lone surrogate as lower-case `\udxxx`; DEL, U+2028,
