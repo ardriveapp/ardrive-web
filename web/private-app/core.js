@@ -469,6 +469,42 @@
   // ---- paths and requests -----------------------------------------------
 
   /** What the loader keeps: sw.js, publication.json and sealed at the root, and everything under _pa/. */
+  const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567';
+  /** Lowercase RFC 4648 base32 without padding: the way an ar.io gateway names the sandbox of a transaction. */
+  function base32Lower(bytes) {
+    let bits = 0;
+    let value = 0;
+    let out = '';
+    for (const b of bytes) {
+      value = (value << 8) | b;
+      bits += 8;
+      while (bits >= 5) {
+        out += BASE32[(value >>> (bits - 5)) & 31];
+        bits -= 5;
+      }
+      value &= (1 << bits) - 1;
+    }
+    if (bits > 0) out += BASE32[(value << (5 - bits)) & 31];
+    return out;
+  }
+  /** The first host label of a transaction's sandbox: the base32 of its 32 bytes (52 characters). */
+  const sandboxLabel = (txId) => base32Lower(b64uDecode(txId, { bytes: KEY_BYTES, what: 'a transaction id' }));
+  /**
+   * Whether the origin is shared with other publications: a path-form manifest
+   * base (`/<txid>/`) on a host that is not that transaction's sandbox. On a
+   * sandbox (`<base32 of txid>.<gateway>/<txid>/`) the origin belongs to the
+   * one transaction, as an ArNS name's does, and a key may be remembered there.
+   */
+  function isSharedOrigin(hostname, base) {
+    const m = /^\/([A-Za-z0-9_-]{43})\/$/.exec(base);
+    if (!m) return false;
+    try {
+      return String(hostname).split('.')[0].toLowerCase() !== sandboxLabel(m[1]);
+    } catch (e) {
+      return true;
+    }
+  }
+
   const isReservedPath = (rel) => rel === 'sw.js' || rel === 'publication.json' || rel === 'sealed' || rel.startsWith('_pa/');
 
   /**
@@ -951,7 +987,7 @@
     passwordBytes, checkArgon2Params, argon2idWith, passwordKek, ownerKek, unwrapKey,
     parsePublicationText, readPublication, sealedAad, isAppPath, readSealedBlock,
     looksLikeKey, linkKeyFromHash, openSealed, openPublication,
-    essenceOf, isReservedPath, requestKey, resolveRequest, parseRange, responseHeaders, ctrTypeAllowed,
+    essenceOf, base32Lower, sandboxLabel, isSharedOrigin, isReservedPath, requestKey, resolveRequest, parseRange, responseHeaders, ctrTypeAllowed,
     counterBlock, decryptAt, decryptWhole, refuseEntry, isExecutableType, isMediaStreamType, mayStreamUnauthenticated, checkStoredLength, crc32, unpackEntry, servePlan,
   };
 });
