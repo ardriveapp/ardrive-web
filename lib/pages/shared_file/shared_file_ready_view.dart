@@ -97,6 +97,11 @@ class _SharedFileReadyViewState extends State<SharedFileReadyView> {
   /// Whether the resolver is fetching the revision the recipient asked for.
   bool _isChangingRevision = false;
 
+  /// The data transaction whose preview was refused because the metadata that
+  /// says how it is stored had not arrived. Read when the page next builds,
+  /// which it does when the metadata does; no rebuild is asked for here.
+  String? _refusedWithoutMetadata;
+
   /// Whether there is enough in hand to show the file itself.
   ///
   /// Deliberately not [SharedFileLoadSuccess.detailsAreResolved]. That flag
@@ -229,8 +234,15 @@ class _SharedFileReadyViewState extends State<SharedFileReadyView> {
     // The download names the file it saves, so it waits for a name. On the
     // fast path with `n` embedded this is true immediately; with `hid=1` it
     // becomes true a moment later, when the metadata resolves.
-    final canDownload =
-        revision.name.isNotEmpty && revision.dataTxId.isNotEmpty;
+    //
+    // A private link also waits for the metadata. Only the file's own metadata
+    // says whether its data is stored gzipped (`dataContentEncoding`), and the
+    // link's payload does not carry it: downloading before it resolves would
+    // save the gzip bytes as the file, and the MAC would still pass. The page
+    // is already showing its loading state meanwhile.
+    final canDownload = revision.name.isNotEmpty &&
+        revision.dataTxId.isNotEmpty &&
+        (widget.state.fileKey == null || widget.state.detailsAreResolved);
 
     final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
 
@@ -574,6 +586,15 @@ class _SharedFileReadyViewState extends State<SharedFileReadyView> {
     // would put ciphertext on disk under the file's own name.
     final publicIsUnconfirmed = widget.state.detailsResolutionFailed;
 
+    // Whether this revision says how its data is stored. A link does not: the
+    // revision it opens on has no metadata until the read comes back, and a
+    // private file stored gzipped is then refused rather than shown as gzip.
+    // When that happened and the metadata has since arrived, the preview is
+    // built again, once, with it.
+    final storedEncodingKnown = widget.state.detailsAreResolved;
+    final retryWithMetadata =
+        storedEncodingKnown && _refusedWithoutMetadata == revision.dataTxId;
+
     return AnimatedSwitcher(
       // Short, and a fade rather than a slide: the pane is not moving, its
       // contents are being replaced. Long enough not to read as a flicker,
@@ -590,7 +611,9 @@ class _SharedFileReadyViewState extends State<SharedFileReadyView> {
       // re-fetches were the wrong bytes anyway. A public file resolves, so this
       // never changes and one cubit serves the life of the page.
       child: KeyedSubtree(
-        key: ValueKey('${revision.dataTxId}|$publicIsUnconfirmed'),
+        key: ValueKey(
+          '${revision.dataTxId}|$publicIsUnconfirmed|$retryWithMetadata',
+        ),
         child: BlocProvider<FsEntryPreviewCubit>(
           // Keyed on the bytes being previewed.
           //
@@ -610,28 +633,43 @@ class _SharedFileReadyViewState extends State<SharedFileReadyView> {
             cipher: linkDescribesTarget ? payload.cipher : null,
             cipherIv: linkDescribesTarget ? payload.cipherIv : null,
             publicIsUnconfirmed: publicIsUnconfirmed,
+            storedEncodingKnown: storedEncodingKnown,
+            onRefusedWithoutMetadata: () {
+              _refusedWithoutMetadata = revision.dataTxId;
+              // Refused although the metadata is in: ask for the preview again
+              // with it. Not reachable while the cubit is told the metadata as
+              // it arrives; this is the way out if that ever fails.
+              if (mounted && widget.state.detailsAreResolved) {
+                setState(() {});
+              }
+            },
             maybeSelectedItem: item,
             driveDao: context.read<DriveDao>(),
             profileCubit: context.read<ProfileCubit>(),
             arweave: context.read<ArweaveService>(),
             configService: context.read<ConfigService>(),
           ),
-          child: BlocBuilder<FsEntryPreviewCubit, FsEntryPreviewState>(
-            builder: (context, previewState) {
-              final preview = _buildPreviewBody(context, previewState, item);
+          child: _StoredEncodingSync(
+            known: storedEncodingKnown,
+            encoding: item.dataContentEncoding,
+            size: item.size ?? -1,
+            child: BlocBuilder<FsEntryPreviewCubit, FsEntryPreviewState>(
+              builder: (context, previewState) {
+                final preview = _buildPreviewBody(context, previewState, item);
 
-              if (!isInline) {
-                return preview;
-              }
+                if (!isInline) {
+                  return preview;
+                }
 
-              // On a phone the preview is part of a scrolling column, so a state
-              // whose content is one sentence gets the height of one sentence. A
-              // fixed 360 band around it left dead space above and below it and
-              // pushed the drawers under it off the screen.
-              return _previewFillsItsBox(previewState)
-                  ? SizedBox(height: _inlinePreviewHeight, child: preview)
-                  : preview;
-            },
+                // On a phone the preview is part of a scrolling column, so a state
+                // whose content is one sentence gets the height of one sentence. A
+                // fixed 360 band around it left dead space above and below it and
+                // pushed the drawers under it off the screen.
+                return _previewFillsItsBox(previewState)
+                    ? SizedBox(height: _inlinePreviewHeight, child: preview)
+                    : preview;
+              },
+            ),
           ),
         ),
       ),
@@ -1641,4 +1679,51 @@ class _SharedFileCopyButton extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Hands the preview cubit the file's metadata the moment the page has it.
+///
+/// The cubit is made once per preview and the metadata can arrive at any time
+/// after, including while the bytes are still downloading. Without this the
+/// cubit would decide on what it knew when it began.
+class _StoredEncodingSync extends StatefulWidget {
+  const _StoredEncodingSync({
+    required this.known,
+    required this.encoding,
+    required this.size,
+    required this.child,
+  });
+
+  final bool known;
+  final String? encoding;
+  final int size;
+  final Widget child;
+
+  @override
+  State<_StoredEncodingSync> createState() => _StoredEncodingSyncState();
+}
+
+class _StoredEncodingSyncState extends State<_StoredEncodingSync> {
+  @override
+  void initState() {
+    super.initState();
+    _tell();
+  }
+
+  @override
+  void didUpdateWidget(_StoredEncodingSync oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _tell();
+  }
+
+  void _tell() {
+    if (!widget.known) return;
+
+    context
+        .read<FsEntryPreviewCubit>()
+        .learnStoredEncoding(encoding: widget.encoding, size: widget.size);
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

@@ -825,6 +825,14 @@
   "@downloadNetworkErrorDescription": {
     "description": "Description for network error during download"
   },
+  "downloadCannotOpen": "無法開啟此檔案",
+  "@downloadCannotOpen": {
+    "description": "Title of the download failure dialog shown when a file stored gzipped does not unpack to the file it describes"
+  },
+  "downloadCannotOpenDescription": "未儲存任何內容。此檔案的資料與其詳情不符。",
+  "@downloadCannotOpenDescription": {
+    "description": "Says that nothing was saved because the file's stored data cannot be unpacked, and that retrying cannot help"
+  },
   "downloadFileNotFound": "找不到檔案",
   "@downloadFileNotFound": {
     "description": "Title when downloaded file is not found on any gateway"
@@ -2833,6 +2841,10 @@
   "compressTextAndCodeHint": "網站和程式碼佔用的儲存空間更少。",
   "@compressTextAndCodeHint": {
     "description": "Upload options: what compressing text and code means for the files"
+  },
+  "compressTextAndCodePrivateHint": "佔用的儲存空間更少。ArDrive Desktop 和 CLI 暫時無法開啟這些檔案。",
+  "@compressTextAndCodePrivateHint": {
+    "description": "Upload options, private drive: what compressing text and code means, and that ArDrive Desktop and the CLI cannot open the files yet"
   },
   "totalUploadSize": "共 {size}",
   "@totalUploadSize": {

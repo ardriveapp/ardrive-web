@@ -825,6 +825,14 @@
   "@downloadNetworkErrorDescription": {
     "description": "Description for network error during download"
   },
+  "downloadCannotOpen": "यह फ़ाइल खोली नहीं जा सकती",
+  "@downloadCannotOpen": {
+    "description": "Title of the download failure dialog shown when a file stored gzipped does not unpack to the file it describes"
+  },
+  "downloadCannotOpenDescription": "कुछ भी सेव नहीं हुआ। फ़ाइल का डेटा उसके विवरण से मेल नहीं खाता।",
+  "@downloadCannotOpenDescription": {
+    "description": "Says that nothing was saved because the file's stored data cannot be unpacked, and that retrying cannot help"
+  },
   "downloadFileNotFound": "फ़ाइल नहीं मिली",
   "@downloadFileNotFound": {
     "description": "Title when downloaded file is not found on any gateway"
@@ -2833,6 +2841,10 @@
   "compressTextAndCodeHint": "वेबसाइट और कोड के लिए कम स्टोरेज।",
   "@compressTextAndCodeHint": {
     "description": "Upload options: what compressing text and code means for the files"
+  },
+  "compressTextAndCodePrivateHint": "कम स्टोरेज। ArDrive Desktop और CLI अभी इन फ़ाइलों को नहीं खोल सकते।",
+  "@compressTextAndCodePrivateHint": {
+    "description": "Upload options, private drive: what compressing text and code means, and that ArDrive Desktop and the CLI cannot open the files yet"
   },
   "totalUploadSize": "कुल {size}",
   "@totalUploadSize": {

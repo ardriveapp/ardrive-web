@@ -91,6 +91,20 @@ class SharedFileDownloadCubit extends FileDownloadCubit {
   }
 
   Future<void> download() async {
+    // The second guard behind the page's disabled button. A private link's
+    // revision is built from the link alone until its metadata resolves, and
+    // only the metadata says whether the data is stored gzipped. Starting now
+    // would save the gzip bytes as the file, with a passing MAC. Refuse; the
+    // page offers Download again once the details are in.
+    if (fileKey != null && publicIsUnconfirmed) {
+      logger.e(
+        'Refusing to download private shared file ${revision.id}: its '
+        'metadata has not resolved, so its stored encoding is unknown.',
+      );
+      emit(const FileDownloadFailure(FileDownloadFailureReason.unknownError));
+      return;
+    }
+
     _downloadFile(revision).catchError((err) {
       logger.e(
         'Failed to download shared file ${revision.id} with name ${revision.name} (size: ${revision.size})',
@@ -223,6 +237,7 @@ class SharedFileDownloadCubit extends FileDownloadCubit {
           revision.contentType ?? lookupMimeTypeWithDefaultType(revision.name),
       cipher: cipherTag,
       cipherIvString: cipherIvTag,
+      dataContentEncoding: revision.dataContentEncoding,
       fileKey: fileKey,
       isManifest: revision.contentType == ContentType.manifest,
       verifyDownload: verifyDownload,

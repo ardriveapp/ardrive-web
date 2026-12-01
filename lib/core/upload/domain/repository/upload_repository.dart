@@ -149,7 +149,7 @@ class _UploadRepositoryImpl implements UploadRepository {
         licenseDefinitionTxId: licenseStateResolved?.meta.licenseDefinitionTxId,
         licenseAdditionalTags: licenseStateResolved?.params?.toAdditionalTags(),
         assignedName: assignedName,
-        compressDeployment: compressTextAndCode && !private,
+        compressDeployment: compressTextAndCode,
         paidBy: paidBy,
       );
 
@@ -242,7 +242,7 @@ class _UploadRepositoryImpl implements UploadRepository {
           licenseAdditionalTags:
               licenseStateResolved?.params?.toAdditionalTags(),
           assignedName: assignedName,
-          compressDeployment: compressTextAndCode && !private,
+          compressDeployment: compressTextAndCode,
           paidBy: paidBy);
 
       entities.add((fileMetadata, file.ioFile));

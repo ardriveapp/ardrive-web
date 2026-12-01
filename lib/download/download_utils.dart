@@ -3,6 +3,7 @@ import 'package:ardrive/publication/domain/publication_mode.dart';
 import 'package:ardrive/publication/domain/publication_scope.dart';
 import 'package:ardrive/models/daos/drive_dao/drive_dao.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
+import 'package:ardrive/utils/custom_metadata.dart';
 
 abstract class MultiDownloadItem {}
 
@@ -15,6 +16,10 @@ class MultiDownloadFile extends MultiDownloadItem {
   final int size;
   final String? pinnedDataOwnerAddress;
 
+  /// `gzip` when the file's data is stored gzipped (its `dataContentEncoding`
+  /// metadata field). [size] is the decoded length.
+  final String? dataContentEncoding;
+
   MultiDownloadFile({
     required this.driveId,
     required this.fileId,
@@ -23,6 +28,7 @@ class MultiDownloadFile extends MultiDownloadItem {
     required this.size,
     this.contentType,
     this.pinnedDataOwnerAddress,
+    this.dataContentEncoding,
   });
 }
 
@@ -60,6 +66,7 @@ Future<List<MultiDownloadItem>> convertFolderToMultidownloadFileList(
       size: file.size,
       contentType: file.dataContentType,
       pinnedDataOwnerAddress: file.pinnedDataOwnerAddress,
+      dataContentEncoding: dataContentEncodingOf(file.customJsonMetadata),
     ));
   }
 
@@ -111,6 +118,7 @@ Future<List<MultiDownloadItem>> convertSelectionToMultiDownloadFileList(
         size: item.size!,
         contentType: item.contentType,
         pinnedDataOwnerAddress: item.pinnedDataOwnerAddress,
+        dataContentEncoding: item.dataContentEncoding,
       ));
     } else if (item is DriveDataItem) {
       final drive = await arfsRepository.getDriveById(item.driveId);
@@ -145,6 +153,7 @@ Future<List<MultiDownloadItem>> convertSelectionToMultiDownloadFileList(
         size: item.size!,
         contentType: item.contentType,
         pinnedDataOwnerAddress: item.pinnedDataOwnerAddress,
+        dataContentEncoding: item.dataContentEncoding,
       ));
     }
   }

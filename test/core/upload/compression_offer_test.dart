@@ -73,12 +73,10 @@ void main() {
     bool offered(
       List<UploadFile> files, {
       bool switchOn = true,
-      bool isPublic = true,
       int length = 1000,
     }) =>
         offersCompression(
           switchOn: switchOn,
-          isPublic: isPublic,
           files: files,
           lengths: {for (final f in files) f.getIdentifier(): length},
         );
@@ -98,8 +96,9 @@ void main() {
       expect(offered([_file('app.js')], switchOn: false), isFalse);
     });
 
-    test('is not offered on a private drive', () {
-      expect(offered([_file('app.js')], isPublic: false), isFalse);
+    test('is offered whatever the drive: the rule has no privacy input', () {
+      // A private drive is offered it too (the gzip is encrypted after).
+      expect(offered([_file('app.js')]), isTrue);
     });
 
     test('is not offered when nothing in the upload is compressible', () {
@@ -136,7 +135,6 @@ void main() {
       expect(
         offersCompression(
           switchOn: true,
-          isPublic: true,
           files: [_file('app.js')],
           lengths: const {},
         ),
@@ -292,12 +290,17 @@ void main() {
           [false, false]);
     });
 
-    test('a private drive is never compressed, folders or loose files',
+    test('a private drive is compressed when chosen, folders or loose files',
         () async {
       expect(await folderFlags(paths: tree, isPrivate: true, compress: true),
-          [false, false, false]);
+          [true, true, true]);
       expect(await fileFlags(paths: loose, isPrivate: true, compress: true),
-          [false, false]);
+          [true, true]);
+    });
+
+    test('a private drive is not compressed unless chosen', () async {
+      expect(await folderFlags(paths: tree, isPrivate: true),
+          [false, false, false]);
     });
   });
 }

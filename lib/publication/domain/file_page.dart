@@ -32,6 +32,9 @@ SharedFileLinkPayload filePagePayload(PublicationConfig config) {
 /// A private file's ([cipher] set) name, size and type stay out: they are in
 /// its encrypted metadata, which the key in the page's link opens. Its data
 /// cipher and IV are not secret; they are on the data transaction's tags.
+///
+/// Nor is whether the file is stored gzipped: `dataContentEncoding` is in the
+/// same encrypted metadata, and the share page decodes by it.
 Map<String, Object> buildFilePageBlock({
   required FileRevision revision,
   ({String cipher, String cipherIv})? cipher,

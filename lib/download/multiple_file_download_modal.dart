@@ -328,6 +328,10 @@ class _MultipleFilesDownloadState extends State<MultipleFilesDownload> {
                 title = strings.fileFailedToDownload;
                 message = strings.tryAgainDownloadingFile;
                 break;
+              case FileDownloadFailureReason.fileCannotBeOpened:
+                title = strings.downloadCannotOpen;
+                message = strings.downloadCannotOpenDescription;
+                break;
               case FileDownloadFailureReason.networkConnectionError:
                 title = strings.fileFailedToDownload;
                 message = strings.multiDownloadErrorTryAgain;

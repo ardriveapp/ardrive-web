@@ -752,6 +752,44 @@ void main() {
       expect(find.byType(CircularProgressIndicator), findsNothing);
     });
 
+    group('Download waits for the metadata of a private link', () {
+      ArDriveButtonNew downloadButton(WidgetTester tester) =>
+          tester.widget<ArDriveButtonNew>(
+            find.byKey(const ValueKey('sharedFileDownload_data-tx-newest')),
+          );
+
+      SharedFileLoadSuccess named({
+        required bool resolved,
+        SecretKey? fileKey,
+      }) =>
+          SharedFileLoadSuccess(
+            fileRevisions: [fileRevision()],
+            fileKey: fileKey,
+            verification: LinkVerification.pending,
+            detailsAreResolved: resolved,
+          );
+
+      testWidgets(
+          'is disabled while the details resolve, then enabled, so a file '
+          'stored gzipped is never saved as gzip', (tester) async {
+        final key = SecretKey(List.filled(32, 1));
+        await pumpPage(tester, named(resolved: false, fileKey: key));
+
+        expect(downloadButton(tester).isDisabled, isTrue);
+
+        states.add(named(resolved: true, fileKey: key));
+        await tester.pump();
+
+        expect(downloadButton(tester).isDisabled, isFalse);
+      });
+
+      testWidgets('a public link with a name is not held back', (tester) async {
+        await pumpPage(tester, named(resolved: false));
+
+        expect(downloadButton(tester).isDisabled, isFalse);
+      });
+    });
+
     testWidgets('never offers a download it cannot name', (tester) async {
       // The v2 fast path paints before the metadata resolves; a link that hid
       // the file's details leaves the revision a placeholder until then.

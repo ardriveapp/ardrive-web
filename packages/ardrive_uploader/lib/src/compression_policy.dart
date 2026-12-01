@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 
 /// Which files are uploaded gzipped when the uploader chose to compress text
-/// and code (a public drive only), and how.
+/// and code, and how.
 ///
 /// A site on a public drive is served by gateways as a website. A gateway that finds
 /// `Content-Encoding: gzip` on a data item sends it as it is, and the browser

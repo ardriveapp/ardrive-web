@@ -888,11 +888,15 @@
   },
   "compressTextAndCode": "Compress text and code",
   "@compressTextAndCode": {
-    "description": "Upload options: switch that sends the text and code files gzipped (public drives only)"
+    "description": "Upload options: switch that sends the text and code files gzipped"
   },
   "compressTextAndCodeHint": "Smaller storage for websites and code.",
   "@compressTextAndCodeHint": {
     "description": "Upload options: what compressing text and code means for the files"
+  },
+  "compressTextAndCodePrivateHint": "Smaller storage. ArDrive Desktop and the CLI can't open these files yet.",
+  "@compressTextAndCodePrivateHint": {
+    "description": "Upload options, private drive: what compressing text and code means, and that ArDrive Desktop and the CLI cannot open the files yet"
   },
   "totalUploadSize": "{size} total",
   "@totalUploadSize": {
@@ -1360,6 +1364,14 @@
   "downloadNeedsKeyDescription": "Nothing was saved. This file needs an access key, and the link didn't include one. Ask whoever shared it for the key.",
   "@downloadNeedsKeyDescription": {
     "description": "Explains that the download was refused because the file is encrypted and no key was supplied"
+  },
+  "downloadCannotOpen": "This file can't be opened",
+  "@downloadCannotOpen": {
+    "description": "Title of the download failure dialog shown when a file stored gzipped does not unpack to the file it describes"
+  },
+  "downloadCannotOpenDescription": "Nothing was saved. This file's data doesn't match its details.",
+  "@downloadCannotOpenDescription": {
+    "description": "Says that nothing was saved because the file's stored data cannot be unpacked, and that retrying cannot help"
   },
   "downloadFileNotFound": "File not found",
   "@downloadFileNotFound": {

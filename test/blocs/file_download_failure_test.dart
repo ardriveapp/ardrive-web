@@ -1,4 +1,5 @@
 import 'package:ardrive/blocs/file_download/file_download_cubit.dart';
+import 'package:ardrive/core/crypto/stored_encoding.dart';
 import 'package:ardrive/components/file_download_dialog.dart';
 import 'package:ardrive/download/ardrive_downloader.dart';
 import 'package:ardrive/download/download_exceptions.dart';
@@ -88,6 +89,19 @@ void main() {
           ),
         ),
         FileDownloadFailureReason.integrityCheckFailed,
+      );
+    });
+
+    test(
+        'a file stored gzipped that does not unpack is named as one that '
+        'cannot be opened', () {
+      expect(
+        classifyDownloadError(
+          const StoredEncodingException(
+            'the file is marked gzip but its data is not a gzip stream',
+          ),
+        ),
+        FileDownloadFailureReason.fileCannotBeOpened,
       );
     });
 
@@ -204,6 +218,17 @@ void main() {
       // Corrupted bytes are not a routine transport hiccup, and the modal has
       // to look like it: the same error notice as the post-save verdict.
       expect(_alertIcon, findsOneWidget);
+    });
+
+    testWidgets(
+        'a file that cannot be unpacked is not offered a retry, and says '
+        'nothing was saved', (tester) async {
+      await pumpFailure(tester, FileDownloadFailureReason.fileCannotBeOpened);
+
+      expect(find.text("This file can't be opened"), findsOneWidget);
+      expect(find.text('Try again'), findsNothing);
+      expect(find.text('Close'), findsOneWidget);
+      expect(find.textContaining('Nothing was saved'), findsOneWidget);
     });
 
     testWidgets(
