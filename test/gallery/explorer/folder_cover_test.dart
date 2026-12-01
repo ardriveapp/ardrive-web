@@ -32,6 +32,7 @@ class _MockGlobalHideBloc extends MockBloc<GlobalHideEvent, GlobalHideState>
 
 class _Fetcher implements GalleryImageFetcher {
   final fetched = <String>[];
+  final missing = <String>{};
 
   @override
   Future<Uint8List> fetch(
@@ -39,6 +40,7 @@ class _Fetcher implements GalleryImageFetcher {
     required Future<void> cancelWhen,
   }) async {
     fetched.add(target.variant.txId);
+    if (missing.contains(target.variant.txId)) throw const GalleryNotFound();
     return Uint8List.fromList(const [0]);
   }
 }
@@ -139,6 +141,78 @@ void main() {
       expect(await reader.coversOf(folder), isEmpty);
       fail = false;
       expect(await reader.coversOf(folder), hasLength(1));
+    });
+
+    test('a queued read takes the place over: nobody slips in between',
+        () async {
+      final gates = <Completer<void>>[];
+      final reader = FolderCoverReader(
+        readFiles: (_, __) async {
+          final gate = Completer<void>();
+          gates.add(gate);
+          await gate.future;
+          return [img('a')];
+        },
+        typeLabel: _label,
+      );
+      final all = [
+        for (var i = 0; i < 3; i++) reader.coversOf(folderItem('f$i')),
+      ];
+      await Future<void>.delayed(Duration.zero);
+      expect(gates.length, 2, reason: 'the third waits');
+
+      gates[0].complete();
+      await Future<void>.delayed(Duration.zero);
+      expect(gates.length, 3, reason: 'the queued read took the place');
+      expect(reader.gate.running, 2);
+
+      // Asked after the queued one started: it queues, it does not run.
+      final late = reader.coversOf(folderItem('late'));
+      await Future<void>.delayed(Duration.zero);
+      expect(gates.length, 3);
+      expect(reader.gate.running, 2);
+
+      for (var i = 0; i < 4; i++) {
+        await Future<void>.delayed(Duration.zero);
+        for (final g in gates.where((g) => !g.isCompleted).toList()) {
+          g.complete();
+        }
+      }
+      await Future.wait([...all, late]);
+      expect(gates.length, 4);
+      expect(reader.gate.running, 0);
+    });
+
+    test('readers made afresh share one gate, so the cap holds across them',
+        () async {
+      final gate = CoverReadGate();
+      final gates = <Completer<void>>[];
+      FolderCoverReader reader() => FolderCoverReader(
+            gate: gate,
+            readFiles: (_, __) async {
+              final g = Completer<void>();
+              gates.add(g);
+              await g.future;
+              return [img('a')];
+            },
+            typeLabel: _label,
+          );
+      // Two generations of the reader, as a row change makes.
+      final all = [
+        for (var i = 0; i < 2; i++) reader().coversOf(folderItem('a$i')),
+        for (var i = 0; i < 2; i++) reader().coversOf(folderItem('b$i')),
+      ];
+      await Future<void>.delayed(Duration.zero);
+      expect(gates.length, 2);
+      expect(gate.running, 2);
+      while (gates.length < 4 || gates.any((g) => !g.isCompleted)) {
+        for (final g in gates.where((g) => !g.isCompleted).toList()) {
+          g.complete();
+        }
+        await Future<void>.delayed(Duration.zero);
+        expect(gate.running, lessThanOrEqualTo(2));
+      }
+      await Future.wait(all);
     });
 
     test('no more than two reads are in flight, the rest queue', () async {
@@ -301,6 +375,32 @@ void main() {
       expect(fetcher.fetched.toSet(), {'t-a', 't-b', 't-c', 't-d'});
       expect(find.byKey(const ValueKey('gallery-folder-cover-skeleton')),
           findsNothing);
+    });
+
+    testWidgets('a cover cell whose thumbnail is not there asks for the next',
+        (tester) async {
+      fetcher.missing.add('t-small');
+      final file = fileItem('a',
+          name: 'a.jpg',
+          variants: [variant('t-small', 100, 100), variant('t-big', 800, 800)]);
+      await pump(
+        tester,
+        app([
+          folderItem('f1', name: 'Lisbon')
+        ], {
+          'f1': [file]
+        }),
+      );
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pump();
+      await tester.pump();
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pump();
+
+      expect(fetcher.fetched, contains('t-small'));
+      expect(fetcher.fetched, contains('t-big'));
     });
 
     testWidgets('fewer than four leave quiet skeleton cells', (tester) async {

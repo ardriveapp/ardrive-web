@@ -42,14 +42,52 @@ List<FileDataTableItem> pickFolderCovers(
   return ordered.whereType<FileDataTableItem>().take(folderCoverCount).toList();
 }
 
+/// Lets at most [max] cover reads run at once; the rest wait their turn, in
+/// order. One gate is shared by every reader of a gallery, so a reader made
+/// afresh when the rows change does not reset the count.
+class CoverReadGate {
+  CoverReadGate({this.max = 2});
+
+  final int max;
+
+  int _running = 0;
+  final _waiting = <Completer<void>>[];
+
+  /// Reads in flight. For tests.
+  int get running => _running;
+
+  /// Waits for a place; every [enter] is paired with a [leave].
+  Future<void> enter() {
+    if (_running < max) {
+      _running++;
+      return Future.value();
+    }
+    final turn = Completer<void>();
+    _waiting.add(turn);
+    return turn.future;
+  }
+
+  /// Gives the place back: to the next in line when there is one, which
+  /// takes it over as it is (the count does not dip, so nobody slips in
+  /// between), and otherwise to nobody.
+  void leave() {
+    if (_waiting.isNotEmpty) {
+      _waiting.removeAt(0).complete();
+    } else {
+      _running--;
+    }
+  }
+}
+
 /// Reads the images that cover a folder from the local database, never the
-/// network, once per folder: what a folder tile asks when it comes on screen.
+/// network: what a folder tile asks when it comes on screen.
 class FolderCoverReader {
   FolderCoverReader({
     required this.readFiles,
     required this.typeLabel,
     this.sortOf,
-  });
+    CoverReadGate? gate,
+  }) : gate = gate ?? CoverReadGate();
 
   /// Every file directly inside a folder, from the local database.
   final Future<List<FileDataTableItem>> Function(
@@ -61,21 +99,14 @@ class FolderCoverReader {
   final ({int column, TableSort order})? Function(String folderId)? sortOf;
   final String Function(ArDriveDataTableItem) typeLabel;
 
-  /// At most this many folders are read from the database at once; the
-  /// rest wait their turn.
-  static const maxConcurrentReads = 2;
-
-  int _running = 0;
-  final _waiting = <void Function()>[];
-
-  /// Reads in flight, and the most there have been at once. For tests.
-  int get reading => _running;
+  /// At most two folders are read at once, however many readers share it.
+  final CoverReadGate gate;
 
   /// The covers are never kept here: a folder gains images (Make thumbnails,
   /// a sync) and its cover must follow, so each ask reads again. A failed
   /// read is the plain mark for now, and is asked again next time.
   Future<List<FileDataTableItem>> coversOf(FolderDataTableItem folder) async {
-    await _turn();
+    await gate.enter();
     try {
       final sort = sortOf?.call(folder.id);
       return pickFolderCovers(
@@ -88,20 +119,8 @@ class FolderCoverReader {
       // A cover is a nicety: the plain folder mark stands in.
       return const <FileDataTableItem>[];
     } finally {
-      _running--;
-      if (_waiting.isNotEmpty) _waiting.removeAt(0)();
+      gate.leave();
     }
-  }
-
-  Future<void> _turn() {
-    if (_running < maxConcurrentReads) {
-      _running++;
-      return Future.value();
-    }
-    final turn = Completer<void>();
-    // The finishing read hands its place on, so the count stays as it is.
-    _waiting.add(turn.complete);
-    return turn.future;
   }
 }
 
@@ -179,6 +198,9 @@ class _FolderCoverMosaicState extends State<FolderCoverMosaic> {
   @override
   void dispose() {
     _position?.removeListener(_report);
+    for (var i = 0; i < _handles.length; i++) {
+      _handles[i].removeListener(_listeners[i]!);
+    }
     _releaseAll();
     super.dispose();
   }
@@ -188,6 +210,50 @@ class _FolderCoverMosaicState extends State<FolderCoverMosaic> {
       h.release();
     }
     _handles.clear();
+  }
+
+  /// A thumbnail the gateways said is not there is passed over: asking again
+  /// gets the next best, which the loader now chooses without it. As
+  /// [GalleryItemTile] does for a photo.
+  void _onCellChanged(int cell) {
+    if (cell >= _handles.length ||
+        _handles[cell].value.failure != GalleryFailureReason.notFound) {
+      return;
+    }
+    final stale = _handles[cell];
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          cell >= _handles.length ||
+          !identical(_handles[cell], stale)) {
+        return;
+      }
+      setState(() {
+        stale.removeListener(_listeners[cell]!);
+        stale.release();
+        _handles[cell] = _acquireOne(_coverFiles[cell], cell);
+      });
+      _scheduleReport();
+    });
+  }
+
+  final _listeners = <int, VoidCallback>{};
+  List<FileDataTableItem> _coverFiles = const [];
+
+  GalleryImageHandle _acquireOne(FileDataTableItem file, int cell) {
+    final handle = widget.loader.acquire(GalleryImageRequest(
+      fileId: file.fileId,
+      isPrivate: widget.drive.isPrivate,
+      variants: galleryVariantsOf(file),
+      // Never the original: a cover is made from small thumbnails.
+      original: null,
+      tileWidth: _cell,
+      tileHeight: _cell,
+      devicePixelRatio: _dpr,
+    ));
+    void listener() => _onCellChanged(cell);
+    _listeners[cell] = listener;
+    handle.addListener(listener);
+    return handle;
   }
 
   void _scheduleReport() {
@@ -237,18 +303,14 @@ class _FolderCoverMosaicState extends State<FolderCoverMosaic> {
   }
 
   void _acquire(List<FileDataTableItem> covers) {
+    for (var i = 0; i < _handles.length; i++) {
+      _handles[i].removeListener(_listeners[i]!);
+    }
     _releaseAll();
-    for (final file in covers) {
-      _handles.add(widget.loader.acquire(GalleryImageRequest(
-        fileId: file.fileId,
-        isPrivate: widget.drive.isPrivate,
-        variants: galleryVariantsOf(file),
-        // Never the original: a cover is made from small thumbnails.
-        original: null,
-        tileWidth: _cell,
-        tileHeight: _cell,
-        devicePixelRatio: _dpr,
-      )));
+    _listeners.clear();
+    _coverFiles = covers;
+    for (var i = 0; i < covers.length; i++) {
+      _handles.add(_acquireOne(covers[i], i));
     }
   }
 

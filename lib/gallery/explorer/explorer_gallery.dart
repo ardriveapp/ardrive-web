@@ -149,10 +149,14 @@ class _ExplorerGalleryState extends State<ExplorerGallery> {
 
   FolderCoverReader? _covers;
 
+  /// One gate for the gallery's life, shared by every reader it makes.
+  final _coverGate = CoverReadGate();
+
   /// One reader for the gallery's life: it remembers what it read.
   FolderCoverReader? _coversFor(AppLocalizations l10n) {
     if (widget.readFolderFiles == null) return null;
     return _covers ??= FolderCoverReader(
+      gate: _coverGate,
       readFiles: (driveId, folderId) =>
           widget.readFolderFiles!(driveId, folderId),
       sortOf: context.read<DriveDetailCubit>().sortForFolder,
