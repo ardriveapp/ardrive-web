@@ -29,7 +29,12 @@ const appKeyBatch = 200;
 /// The `Cipher` and `Cipher-IV` tags of a data transaction, as the gateway
 /// has them. Either is null when the transaction is indexed without it.
 class DataCipherTags {
-  const DataCipherTags({this.cipher, this.iv});
+  const DataCipherTags({this.cipher, this.iv, this.storedSize});
+
+  /// The length of the transaction's data as the gateway has it, when it
+  /// says: for a file, its ciphertext (and tag), which the publisher checks
+  /// against the file's size.
+  final int? storedSize;
 
   final String? cipher;
   final String? iv;
@@ -82,6 +87,12 @@ enum AppBlockerKind {
 
   /// A gzipped file whose size is over [maxStoredGzipBytes].
   gzipTooLarge,
+
+  /// The gateway says the stored data is not the length the file's details
+  /// give (the plaintext plus the 16-byte tag for AES256-GCM, as long as the
+  /// plaintext for AES256-CTR; for a gzipped file, at most the cap). Such a
+  /// file would be paid for and then refused by the loader.
+  storedSizeMismatch,
 }
 
 class AppBlocker {
@@ -403,6 +414,7 @@ class PrivateAppPlan {
     final ctrType = <String>[];
     final gzipOnCtr = <String>[];
     final gzipTooLarge = <String>[];
+    final storedMismatch = <String>[];
     final noKey = <String>[];
     final entries = <String, SealedAppEntry>{};
     var sinceYield = 0;
@@ -431,6 +443,11 @@ class PrivateAppPlan {
       }
       if (ctr && !isCtrType(type)) {
         ctrType.add(f.path);
+        continue;
+      }
+      if (!_storedSizeFits(tags.storedSize,
+          size: file.size, ctr: ctr, gzip: gzip)) {
+        storedMismatch.add(f.path);
         continue;
       }
       final key = await keys.keyFor(file.id);
@@ -468,6 +485,9 @@ class PrivateAppPlan {
         AppBlocker(AppBlockerKind.gzipOnCtr, paths: gzipOnCtr..sort()),
       if (gzipTooLarge.isNotEmpty)
         AppBlocker(AppBlockerKind.gzipTooLarge, paths: gzipTooLarge..sort()),
+      if (storedMismatch.isNotEmpty)
+        AppBlocker(AppBlockerKind.storedSizeMismatch,
+            paths: storedMismatch..sort()),
     ];
     if (blockers.isNotEmpty) return blocked(blockers);
 
@@ -503,14 +523,41 @@ class PrivateAppPlan {
   }
 }
 
-/// The `Cipher-IV` as 12 bytes, or null when it isn't a canonical one.
+/// Whether the stored length [stored] fits a file of [size]: the plaintext
+/// plus the 16-byte tag for AES256-GCM, the plaintext itself for AES256-CTR,
+/// and for a gzipped file (whose [size] is the decoded length) anything up to
+/// the cap. A gateway that gives no length can't be checked, and passes.
+bool _storedSizeFits(int? stored,
+    {required int size, required bool ctr, required bool gzip}) {
+  if (stored == null) return true;
+  if (gzip) {
+    return stored >= tagBytes && stored <= maxStoredGzipBytes + tagBytes;
+  }
+  return stored == (ctr ? size : size + tagBytes);
+}
+
+/// The `Cipher-IV` as 12 bytes, in canonical base64url, or null when it
+/// isn't 12 bytes. The tag is written as base64url (ArDrive) or as standard
+/// Base64 with `+`, `/` and, when it needs it, `=` (ardrive-core-js, the CLI
+/// and Desktop); either is read, and the sealed block gets the canonical
+/// spelling (docs/ArweaveFS.md, "The sealed block of an app").
 Uint8List? _ivOf(DataCipherTags tags) {
+  final text = tags.iv;
+  if (text == null || !_ivText.hasMatch(text)) return null;
+  // Padding belongs only to a text that is a whole number of quanta.
+  final padding = text.length - text.replaceFirst(RegExp(r'=+$'), '').length;
+  if (padding > 0 && text.length % 4 != 0) return null;
+  final bare = text.substring(0, text.length - padding);
   try {
-    return fromB64u(tags.iv, bytes: ivBytes, what: 'Cipher-IV');
-  } on SealError {
+    final bytes = base64Url.decode(
+        base64Url.normalize(bare.replaceAll('+', '-').replaceAll('/', '_')));
+    return bytes.length == ivBytes ? Uint8List.fromList(bytes) : null;
+  } on FormatException {
     return null;
   }
 }
+
+final _ivText = RegExp(r'^[A-Za-z0-9_+/-]+={0,2}$');
 
 String _typeOf(FileEntry file) {
   final declared = file.dataContentType;

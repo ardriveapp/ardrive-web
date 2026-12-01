@@ -483,6 +483,7 @@ void main() {
         drive.file('noiv.js'),
         drive.file('nocipher.js'),
         drive.file('padded.js'),
+        drive.file('mixed.js'),
       ]);
       final answer = drive.indexed(tree);
       String txOf(String name) =>
@@ -492,12 +493,76 @@ void main() {
           DataCipherTags(cipher: 'AES256-GCM', iv: b64u(List.filled(16, 1)));
       answer[txOf('noiv.js')] = const DataCipherTags(cipher: 'AES256-GCM');
       answer[txOf('nocipher.js')] = DataCipherTags(iv: _iv);
+      // Padding on a text that is already a whole 16 characters is not base64.
       answer[txOf('padded.js')] =
           DataCipherTags(cipher: 'AES256-CTR', iv: '$_iv=');
+      answer[txOf('mixed.js')] =
+          DataCipherTags(cipher: 'AES256-GCM', iv: '${_iv.substring(1)}!');
       final result = await _prepare(drive, tree, lookup: _Lookup(answer));
       expect(result.plan, isNull);
+      expect(result.report.blocker(AppBlockerKind.unsupportedCipher)!.paths, [
+        'cbc.js',
+        'mixed.js',
+        'nocipher.js',
+        'noiv.js',
+        'padded.js',
+        'shortiv.js',
+      ]);
+    });
+
+    test('a Cipher-IV in standard Base64 is read, and written canonically',
+        () async {
+      // ardrive-core-js, the CLI and Desktop write + and /.
+      final bytes = [
+        for (var i = 0; i < 4; i++) ...[0xfb, 0xef, 0xff]
+      ];
+      final standard = base64.encode(bytes);
+      expect(standard, allOf(contains('+'), contains('/')));
+      final tree = drive.app(files: [
+        drive.file('index.html'),
+        drive.file('plain.js'),
+        drive.file('url.js'),
+      ]);
+      final answer = drive.indexed(tree);
+      String txOf(String name) =>
+          tree.files.values.firstWhere((f) => f.name == name).dataTxId;
+      answer[txOf('plain.js')] =
+          DataCipherTags(cipher: 'AES256-GCM', iv: standard);
+      answer[txOf('url.js')] =
+          DataCipherTags(cipher: 'AES256-GCM', iv: b64u(bytes));
+      final plan = (await _prepare(drive, tree, lookup: _Lookup(answer))).plan!;
+      expect(plan.paths['plain.js']!.iv, bytes);
+      expect(plan.paths['url.js']!.iv, bytes);
+      final json = plan.sealedBlock()['paths'] as Map;
+      expect((json['plain.js'] as Map)['iv'], b64u(bytes));
+      expect((json['plain.js'] as Map)['iv'], isNot(contains('+')));
+      expect((json['plain.js'] as Map)['iv'], isNot(contains('/')));
+      // And the reader accepts what was written.
+      expect(
+          () => readSealedAppBlock(
+                  jsonDecode(canonicalJson(plan.sealedBlock())), {
+                'scope': {'type': 'app', 'folderId': _rootId}
+              }),
+          returnsNormally);
+    });
+
+    test('padding is only valid on a text that needs it', () async {
+      // 12 bytes are 16 characters and need none; 11 bytes are 15 and take =.
+      final tree = drive.app(files: [
+        drive.file('index.html'),
+        drive.file('eleven.js'),
+        drive.file('padded.js'),
+      ]);
+      final answer = drive.indexed(tree);
+      String txOf(String name) =>
+          tree.files.values.firstWhere((f) => f.name == name).dataTxId;
+      answer[txOf('eleven.js')] = DataCipherTags(
+          cipher: 'AES256-GCM', iv: base64.encode(List.filled(11, 7)));
+      answer[txOf('padded.js')] =
+          DataCipherTags(cipher: 'AES256-GCM', iv: '$_iv==');
+      final result = await _prepare(drive, tree, lookup: _Lookup(answer));
       expect(result.report.blocker(AppBlockerKind.unsupportedCipher)!.paths,
-          ['cbc.js', 'nocipher.js', 'noiv.js', 'padded.js', 'shortiv.js']);
+          ['eleven.js', 'padded.js']);
     });
 
     test('both ciphers are listed as they are', () async {
@@ -604,6 +669,68 @@ void main() {
         ),
         throwsStateError,
       );
+    });
+  });
+
+  group('the stored length', () {
+    Future<PrivateAppPlanResult> withStored(
+      String type,
+      int? stored, {
+      String cipher = 'AES256-GCM',
+      String? metadata,
+      int size = 10,
+    }) {
+      final drive = _Drive();
+      final tree = drive.app(files: [
+        drive.file('index.html'),
+        drive.file('movie.mp4', type: type, size: size, metadata: metadata),
+      ]);
+      final answer = drive.indexed(tree);
+      final tx =
+          tree.files.values.firstWhere((f) => f.name == 'movie.mp4').dataTxId;
+      answer[tx] = DataCipherTags(cipher: cipher, iv: _iv, storedSize: stored);
+      return _prepare(drive, tree, lookup: _Lookup(answer));
+    }
+
+    test('GCM is the plaintext plus the 16-byte tag', () async {
+      expect((await withStored('text/plain', 26)).plan, isNotNull);
+      final bad = await withStored('text/plain', 25);
+      expect(bad.report.blocker(AppBlockerKind.storedSizeMismatch)!.paths,
+          ['movie.mp4']);
+      expect(bad.plan, isNull);
+      expect((await withStored('text/plain', 10)).plan, isNull);
+    });
+
+    test('CTR is the plaintext itself', () async {
+      expect((await withStored('video/mp4', 10, cipher: 'AES256-CTR')).plan,
+          isNotNull);
+      expect(
+          (await withStored('video/mp4', 26, cipher: 'AES256-CTR'))
+              .report
+              .blocker(AppBlockerKind.storedSizeMismatch),
+          isNotNull);
+    });
+
+    test('a gzipped file is anything up to the cap and its tag', () async {
+      const gz = '{"dataContentEncoding":"gzip"}';
+      expect(
+          (await withStored('text/plain', 100, metadata: gz, size: 5000)).plan,
+          isNotNull);
+      expect(
+          (await withStored('text/plain', maxStoredGzipBytes + 16,
+                  metadata: gz, size: 5000))
+              .plan,
+          isNotNull);
+      expect(
+          (await withStored('text/plain', maxStoredGzipBytes + 17,
+                  metadata: gz, size: 5000))
+              .report
+              .blocker(AppBlockerKind.storedSizeMismatch),
+          isNotNull);
+    });
+
+    test('a gateway that gives no length is not checked', () async {
+      expect((await withStored('text/plain', null)).plan, isNotNull);
     });
   });
 

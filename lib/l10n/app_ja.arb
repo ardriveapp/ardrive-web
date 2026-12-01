@@ -8649,5 +8649,6 @@
   "publishKindApp": "アプリ",
   "publishKindAppHint": "フォルダをウェブサイトとして開きます。",
   "publishAppBlockGzip": "これらの圧縮ファイルはアプリで開けません。圧縮せずにもう一度アップロードしてください：",
-  "publishAppEarlierLink": "以前のリンクを持つ人は、パスワードなしで今も開けます。"
+  "publishAppEarlierLink": "以前のリンクを持つ人は、パスワードなしで今も開けます。",
+  "publishAppBlockStoredSize": "これらのファイルの保存データが詳細と一致しません:"
 }

@@ -17,7 +17,10 @@ import 'package:ardrive/turbo/services/upload_service.dart'
 import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive/publication/domain/publication_config.dart';
 import 'package:ardrive_utils/ardrive_utils.dart' show DrivePrivacyTag;
+import 'package:ardrive_crypto/ardrive_crypto.dart' show cipherBufferImpl;
 import 'package:arweave/arweave.dart';
+import 'package:archive/archive.dart' show GZipDecoder;
+import 'package:cryptography/cryptography.dart' show Mac, SecretBox, SecretKey;
 import 'package:http/http.dart' as http;
 
 /// An image a publication has: new bytes to upload, or files an earlier
@@ -137,6 +140,11 @@ class PublicationJob {
 
   bool get isPrivateApp => privateApp != null;
 
+  /// What reading the app's index back found once it was published: set by
+  /// [PublicationPublisher.publish] for an app. [AppIndexCheck.failed] means
+  /// the link was made but this app, as published, may not open.
+  AppIndexCheck indexCheck = AppIndexCheck.notRun;
+
   /// Whether its parts are signed: from then on it is frozen, and a retry
   /// posts what is left of it rather than signing anew.
   bool get isSigned => _signed != null;
@@ -212,7 +220,8 @@ class PublicationJob {
       .._resumeSnapshot = _resumeSnapshot
       .._signed = _signed
       .._publishedAt = _publishedAt
-      ..names = names;
+      ..names = names
+      ..indexCheck = indexCheck;
     job._posted.addAll(_posted);
     // A bundle already sent stands; what remains goes by the new transport.
     if (_bundleDone) job._posted.addAll(_signed?.map((s) => s.name) ?? []);
@@ -237,6 +246,10 @@ class PublicationJob {
 
   bool get snapshotIsNew => snapshot is NewSnapshot;
 }
+
+/// Whether the app's index file could be fetched and decrypted with the key
+/// the sealed block holds for it, once the app was published.
+enum AppIndexCheck { notRun, ok, failed }
 
 /// The words a publication's own files carry.
 class PublicationLabels {
@@ -425,6 +438,14 @@ class PublicationPublisher {
       }
     }
 
+    if (job.isPrivateApp && job._signed == null) {
+      final problem = job.release.loaderProblem;
+      if (problem != null) {
+        throw PublicationFailure(PublicationStep.files, problem,
+            canRetry: false);
+      }
+    }
+
     // 2. Sign every file, which fixes their IDs, then post them.
     onStep?.call(PublicationStep.files);
     try {
@@ -485,6 +506,14 @@ class PublicationPublisher {
       isApp: job.isPrivateApp,
     );
     _repository.remember(version, owner: job.owner);
+
+    // The app's index, read back with the key the block holds: the one thing
+    // a visitor needs first, and the owner is told if it doesn't open.
+    if (job.isPrivateApp && job.indexCheck != AppIndexCheck.ok) {
+      job.indexCheck = await _checkIndex(job.privateApp!)
+          ? AppIndexCheck.ok
+          : AppIndexCheck.failed;
+    }
 
     // 3. Ask the gateway for the page once, so the first visitor does not
     // wait for it to fetch everything. A failure here changes nothing.
@@ -618,6 +647,64 @@ class PublicationPublisher {
   /// bound to publication.json's identity and text, not to that ID.
   static const _unknownTxId = 'PLACEHOLDER_TRANSACTION_ID_0000000000000000';
 
+  /// Fetches the data of the app's index entry, decrypts it with the key and
+  /// IV the sealed block holds, and checks its length. False on any failure:
+  /// the gateway doesn't serve it, it doesn't decrypt, or it is not the size
+  /// the entry says.
+  Future<bool> _checkIndex(PrivateAppPlan plan) async {
+    final entry = plan.paths[plan.index];
+    if (entry == null) return false;
+    try {
+      final response = await _client
+          .get(Uri.parse('${_gatewayUrl()}/raw/${entry.dataTxId}'))
+          .timeout(const Duration(seconds: 30));
+      if (response.statusCode != 200) return false;
+      var data = response.bodyBytes;
+      final Uint8List plain;
+      if (entry.cipher == 'AES256-GCM') {
+        if (data.length <= tagBytes) return false;
+        final box = SecretBox(
+          data.sublist(0, data.length - tagBytes),
+          nonce: entry.iv,
+          mac: Mac(data.sublist(data.length - tagBytes)),
+        );
+        plain = Uint8List.fromList(await cipherBufferImpl('AES256-GCM')
+            .decrypt(box, secretKey: SecretKey(entry.key)));
+      } else {
+        final box = SecretBox(data, nonce: entry.iv, mac: Mac.empty);
+        plain = Uint8List.fromList(await cipherBufferImpl('AES256-CTR')
+            .decrypt(box, secretKey: SecretKey(entry.key)));
+      }
+      return _decodedLength(plain, entry) == entry.size;
+    } catch (e) {
+      logger.w('[publication] the app index did not read back: $e');
+      return false;
+    }
+  }
+
+  int _decodedLength(Uint8List plain, SealedAppEntry entry) {
+    if (entry.encoding != 'gzip') return plain.length;
+    if (plain.length < 2 || plain[0] != 0x1f || plain[1] != 0x8b) return -1;
+    return GZipDecoder().decodeBytes(plain).length;
+  }
+
+  /// The block as a reader will read it, checked before anything is signed:
+  /// a block this reader refuses would be paid for and never open.
+  void _checkSealedReads(
+      PrivateAppPlan plan, Map<String, Object?> block, Map config) {
+    try {
+      readSealedAppBlock(jsonDecode(canonicalJson(block)), config);
+    } on SealError catch (e) {
+      logger.e('[publication] the app block does not read back: $e');
+      throw const PublicationFailure(
+        PublicationStep.publication,
+        "ArDrive couldn't make a file list for this app that it can read "
+        'back. Nothing was uploaded.',
+        canRetry: false,
+      );
+    }
+  }
+
   static const _badRelease = PublicationFailure(
     PublicationStep.publication,
     'The ArDrive release this app would run from has a private app loader '
@@ -652,6 +739,7 @@ class PublicationPublisher {
       sealedIv: sealedIv,
       publishedAt: job._publishedAt!,
     )) as Map;
+    _checkSealedReads(plan, plan.sealedBlock(), draft);
     final sealed = await Sealing()
         .sealBlock(plan.publicationKey, sealedIv, plan.sealedBlock(), draft);
     _refuseOversizedSealed(sealed.length, app: true);
@@ -677,6 +765,19 @@ class PublicationPublisher {
   List<PublicationItem> _appItemsForSize(
       PublicationJob job, String placeholderId) {
     final plan = job.privateApp!;
+    final problem = job.release.loaderProblem;
+    if (problem != null) {
+      throw PublicationFailure(PublicationStep.files, problem, canRetry: false);
+    }
+    _checkSealedReads(
+        plan,
+        plan.sealedBlock(),
+        jsonDecode(_privatePublicationJson(
+          job,
+          sealedTxId: placeholderId,
+          sealedIv: Uint8List(ivBytes),
+          publishedAt: publicationTimestamp(_now()),
+        )) as Map);
     final sealedSize =
         utf8.encode(canonicalJson(plan.sealedBlock())).length + tagBytes;
     _refuseOversizedSealed(sealedSize, app: true);

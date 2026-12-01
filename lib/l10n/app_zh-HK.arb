@@ -8649,5 +8649,6 @@
   "publishKindApp": "應用程式",
   "publishKindAppHint": "人們將資料夾作為網站開啟。",
   "publishAppBlockGzip": "這些壓縮檔案無法在應用程式中開啟。請不壓縮重新上傳：",
-  "publishAppEarlierLink": "擁有之前連結的人仍可不用密碼開啟。"
+  "publishAppEarlierLink": "擁有之前連結的人仍可不用密碼開啟。",
+  "publishAppBlockStoredSize": "這些檔案的儲存資料與其詳情不一致："
 }

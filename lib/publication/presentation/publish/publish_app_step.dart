@@ -170,6 +170,10 @@ class PublishAppBlocked extends StatelessWidget {
       AppBlockerKind.ctrType => (strings.publishAppBlockCtrType, true),
       AppBlockerKind.gzipOnCtr => (strings.publishAppBlockGzip, true),
       AppBlockerKind.gzipTooLarge => (strings.publishAppBlockGzip, true),
+      AppBlockerKind.storedSizeMismatch => (
+          strings.publishAppBlockStoredSize,
+          true
+        ),
     };
   }
 

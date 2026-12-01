@@ -383,7 +383,7 @@ await guard('5 link that carries the key', async () => {
   const page = await ctx.newPage();
   await page.goto(SANDBOX + '#k=' + keys.basic.publicationKey);
   const sLink = await settle(page);
-  row('5-0 a link with the key shows the remember choice, checked, and the key is still in the address until it is used', sLink === 'link' && (await page.isChecked('#pa-remember')) && page.url().includes('k='), sLink);
+  row('5-0 a link with the key shows the remember choice, unchecked, and the key is still in the address until it is used', sLink === 'link' && !(await page.isChecked('#pa-remember')) && page.url().includes('k='), sLink);
   const s = await openLink(page);
   row('5 link with #k= opens after one click, key removed from the address', s === 'app' && good(await report(page), 'v1') && !page.url().includes('k='), s + ' ' + page.url());
   const again = await ctx.newPage();
