@@ -12,6 +12,7 @@ import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/components/drive_explorer_item_tile.dart'
     show DriveExplorerItemTileTrailing;
 import 'package:ardrive/pages/drive_detail/components/dropdown_item.dart';
+import 'package:ardrive/pages/drive_detail/components/syncing_drive_notice.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
 import 'package:ardrive/pages/drive_detail/models/drive_table_columns.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
@@ -142,7 +143,10 @@ void main() {
     when(() => detailCubit.selectItems(any())).thenAnswer((_) async {});
   });
 
-  tearDown(() => loader.dispose());
+  tearDown(() {
+    loader.dispose();
+    FullScreenPreviewRequest.cancel();
+  });
 
   /// The gallery in the explorer's providers, as a widget the test can
   /// rebuild with new props.
@@ -154,6 +158,9 @@ void main() {
     bool lock = false,
     int? sortColumn,
     TableSort? sortOrder,
+    ScrollController? scroll,
+    double clearance = 0,
+    Widget? above,
   }) =>
       ArDriveTheme(
         themeData: dark
@@ -180,16 +187,26 @@ void main() {
                 ],
                 child: Portal(
                   child: Scaffold(
-                    body: ExplorerGallery(
-                      items: items,
-                      drive: drive,
-                      folderId: 'root',
-                      selectedItem: selected,
-                      multiSelected: multi,
-                      sortColumn: sortColumn,
-                      sortOrder: sortOrder,
-                      lockMultiSelect: lock,
-                    ),
+                    body: Column(children: [
+                      if (above != null) above,
+                      Expanded(
+                        child: SyncingDriveNotice(
+                          driveId: 'drive',
+                          child: ExplorerGallery(
+                            scrollController: scroll,
+                            bottomClearance: clearance,
+                            items: items,
+                            drive: drive,
+                            folderId: 'root',
+                            selectedItem: selected,
+                            multiSelected: multi,
+                            sortColumn: sortColumn,
+                            sortOrder: sortOrder,
+                            lockMultiSelect: lock,
+                          ),
+                        ),
+                      ),
+                    ]),
                   ),
                 ),
               ),
@@ -278,6 +295,76 @@ void main() {
     final two = tester.getRect(tileOf('More trips'));
     expect(one.top, two.top);
     expect(one.height, closeTo(48, 3));
+  });
+
+  group('the foot', () {
+    final many = [
+      for (var i = 0; i < 60; i++)
+        fileItem('g$i',
+            name: 'q${i.toString().padLeft(2, '0')}.jpg',
+            created: oct,
+            variants: wide('g$i')),
+    ];
+
+    Future<ScrollController> pumpFoot(
+      WidgetTester tester, {
+      double clearance = SyncingDriveNotice.clearance,
+    }) async {
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      await pump(
+        tester,
+        app(many, scroll: controller, clearance: clearance),
+        size: const Size(1000, 800),
+      );
+      return controller;
+    }
+
+    testWidgets('the last row scrolls fully clear of the notice',
+        (tester) async {
+      whenListen(syncCubit, const Stream<SyncState>.empty(),
+          initialState: SyncInProgress(trigger: SyncTrigger.background));
+      final controller = await pumpFoot(tester);
+      expect(find.byType(ArDriveNotice), findsOneWidget);
+
+      controller.jumpTo(controller.position.maxScrollExtent);
+      await tester.pump();
+      await tester.pump();
+
+      final last = tester.getRect(tileOf('q59.jpg'));
+      final notice = tester.getRect(find.byType(ArDriveNotice));
+      expect(last.bottom, lessThanOrEqualTo(notice.top));
+      // The loader's scroll timer ends once the scrolling has.
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('the room is the same idle and syncing', (tester) async {
+      final idleController = await pumpFoot(tester);
+      final idle = idleController.position.maxScrollExtent;
+      await tester.pumpWidget(Container());
+
+      whenListen(syncCubit, const Stream<SyncState>.empty(),
+          initialState: SyncInProgress(trigger: SyncTrigger.background));
+      final syncingController = await pumpFoot(tester);
+
+      expect(syncingController.position.maxScrollExtent, idle);
+    });
+
+    testWidgets('without the clearance the last row sits under the notice',
+        (tester) async {
+      whenListen(syncCubit, const Stream<SyncState>.empty(),
+          initialState: SyncInProgress(trigger: SyncTrigger.background));
+      final controller = await pumpFoot(tester, clearance: 0);
+
+      controller.jumpTo(controller.position.maxScrollExtent);
+      await tester.pump();
+      await tester.pump();
+
+      final last = tester.getRect(tileOf('q59.jpg'));
+      final notice = tester.getRect(find.byType(ArDriveNotice));
+      expect(last.bottom, greaterThan(notice.top));
+      await tester.pump(const Duration(seconds: 5));
+    });
   });
 
   group('the loader', () {
@@ -455,6 +542,34 @@ void main() {
       await tester.pump();
 
       verify(() => detailCubit.openDataItem(b)).called(1);
+    });
+
+    testWidgets('Space opens the focused photo in the full-screen preview',
+        (tester) async {
+      await pump(tester, app(all));
+      await mouseTap(tester, tileOf('Pier.jpg'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+
+      verify(() => detailCubit.openDataItem(b)).called(1);
+      expect(FullScreenPreviewRequest.take('b'), isNotNull);
+    });
+
+    testWidgets('Space typed in a text field opens nothing', (tester) async {
+      final field = FocusNode();
+      addTearDown(field.dispose);
+      await pump(
+        tester,
+        app(all, above: TextField(focusNode: field)),
+      );
+      await mouseTap(tester, tileOf('Pier.jpg'));
+      field.requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+
+      verifyNever(() => detailCubit.openDataItem(any()));
+      expect(FullScreenPreviewRequest.take('b'), isNull);
     });
 
     testWidgets('Shift selects the range from the last click', (tester) async {
@@ -935,7 +1050,7 @@ void main() {
 
     /// Two fingers from [focal], [from] apart, moved to [to] apart.
     Future<void> pinch(WidgetTester tester, Offset focal,
-        {required double from, required double to}) async {
+        {required double from, required double to, bool rest = true}) async {
       final one = await tester.startGesture(focal - Offset(from / 2, 0),
           pointer: 1, kind: PointerDeviceKind.touch);
       final two = await tester.startGesture(focal + Offset(from / 2, 0),
@@ -951,6 +1066,7 @@ void main() {
       await one.up();
       await two.up();
       await tester.pump();
+      if (!rest) return;
       await tester.pump();
       // The loader's rest after the scroll a size change makes.
       await tester.pump(const Duration(seconds: 2));
@@ -974,6 +1090,22 @@ void main() {
           from: 100, to: 200);
       expect(rowHeight(tester, 'Alfama.jpg'),
           closeTo(galleryPhoneRowHeights[2], 30));
+    });
+
+    testWidgets('a pinch glides the tiles to their new places, not a jump',
+        (tester) async {
+      await pump(tester, app([a, b, c, d]), size: phone);
+      final centre = tester.getCenter(tileOf('Alfama.jpg'));
+      final first = tester.getTopLeft(tileOf('Pier.jpg'));
+
+      await pinch(tester, centre, from: 100, to: 150, rest: false);
+      // Just changed size: the second photo has not reached its place yet.
+      final during = tester.getTopLeft(tileOf('Pier.jpg'));
+      await tester.pump(const Duration(seconds: 1));
+      final after = tester.getTopLeft(tileOf('Pier.jpg'));
+
+      expect(after, isNot(first));
+      expect(during, isNot(after));
     });
 
     testWidgets('pinching in makes them smaller, and the default is forgotten',
@@ -1169,8 +1301,12 @@ void main() {
       await two.moveTo(focal + const Offset(70, 0));
       // The very frame the size changes in.
       await tester.pump();
+      // The tile is laid out at its new size in this frame, and drawn from
+      // where it was (the glide's first frame), so the photo under the
+      // fingers has not moved and no frame shows a stale offset.
       final after = tester.getRect(tileOf(name));
-      expect(after.height, greaterThan(before.height * 1.4));
+      expect(tester.getSize(tileOf(name)).height,
+          greaterThan(before.height * 1.4));
       expect(after.center.dy, closeTo(focal.dy, 2));
       await one.up();
       await two.up();

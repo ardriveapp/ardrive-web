@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:ardrive/blocs/upload/upload_cubit.dart' show UploadMethod;
 import 'package:ardrive/drive_state/domain/drive_state_creation_service.dart';
 import 'package:ardrive/drive_state/domain/drive_state_uploader.dart';
+import 'package:ardrive/gallery/explorer/explorer_view_mode.dart';
 import 'package:ardrive/publication/data/publication_repository.dart';
 import 'package:ardrive/publication/data/publication_uploader.dart';
 import 'package:ardrive/publication/domain/private_app.dart';
@@ -95,6 +96,7 @@ class PublicationJob {
     required this.files,
     required this.fileCount,
     this.generatedCard = false,
+    this.defaultView = ExplorerViewMode.list,
     required this.labels,
     required this.method,
   })  : assert(
@@ -164,6 +166,14 @@ class PublicationJob {
   /// Whether [social] is the card ArDrive drew, which an update redraws
   /// when what it shows changes; an owner's own card is kept.
   final bool generatedCard;
+
+  /// How visitors first see the page. Written to `publication.json` only for
+  /// the gallery: absent reads as the list.
+  final ExplorerViewMode defaultView;
+
+  /// `publication.json`'s `defaultView`: set for the gallery, null otherwise.
+  String? get defaultViewField =>
+      defaultView == ExplorerViewMode.gallery ? defaultView.name : null;
   final PublicationLabels labels;
   final UploadMethod method;
 
@@ -212,6 +222,7 @@ class PublicationJob {
       files: files,
       fileCount: fileCount,
       generatedCard: generatedCard,
+      defaultView: defaultView,
       labels: labels,
       method: method,
     )
@@ -959,6 +970,7 @@ class PublicationPublisher {
         },
         publishedAt: publishedAt,
         names: job.names,
+        defaultView: job.defaultViewField,
         viewer: (
           release: job.release.version ?? 'unknown',
           manifest: job.release.manifestId,
@@ -1092,6 +1104,7 @@ class PublicationPublisher {
       },
       publishedAt: publishedAt,
       names: job.names,
+      defaultView: job.defaultViewField,
       viewer: (
         release: job.release.version ?? 'unknown',
         manifest: job.release.manifestId,

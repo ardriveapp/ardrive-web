@@ -6611,7 +6611,7 @@
   "@webPagesNothingYet": {
     "description": "Web pages empty state title."
   },
-  "webPagesNothingYetBody": "发布公开网盘或文件夹即可生成网页。任何拥有链接的人都可以查看。",
+  "webPagesNothingYetBody": "将网盘或文件夹发布为网页，公开或私密均可。",
   "@webPagesNothingYetBody": {
     "description": "Web pages empty state body."
   },
@@ -8651,5 +8651,15 @@
   "publishAppBlockGzip": "这些压缩文件无法在应用中打开。请不压缩重新上传：",
   "publishAppEarlierLink": "拥有之前链接的人仍可不用密码打开。",
   "publishAppBlockStoredSize": "这些文件的存储数据与其详情不一致：",
-  "publishAppIndexFailed": "已发布，但 ArDrive 无法打开应用的首页。请等待几分钟后再打开。如果仍无法打开，请发布更新。"
+  "publishAppIndexFailed": "已发布，但 ArDrive 无法打开应用的首页。请等待几分钟后再打开。如果仍无法打开，请发布更新。",
+  "amountSelectBy": "选择方式",
+  "signOutFailed": "无法退出登录。请重试。",
+  "publishVisitorsSee": "访客看到",
+  "visitorAlbumItems": "{count, plural, other{{count} 项}} • 通过公开链接分享",
+  "visitorAlbumDownloadAll": "全部下载",
+  "visitorAlbumSignIn": "登录",
+  "publishPrivateViewHint": "所有人都能看到这个选择。",
+  "galleryHintMessage": "大多是照片？试试图库视图。",
+  "galleryHintTry": "试试",
+  "privateDriveCaption": "已加密。只有持有密钥的人才能查看"
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:ardrive/components/signing_out_cover.dart';
 import 'package:ardrive/turbo/utils/get_signature_headers_for_turbo.dart';
 import 'package:ardrive/arns/data/arns_pending_action_store.dart';
 import 'package:ardrive/arns/data/arns_wallet_store.dart';
@@ -574,7 +575,10 @@ class ArDriveAuthImpl implements ArDriveAuth {
   }
 
   @override
-  Future<void> logout({bool fromAnotherTab = false}) async {
+  Future<void> logout({bool fromAnotherTab = false}) =>
+      SignOutProgress.track(() => _logout(fromAnotherTab: fromAnotherTab));
+
+  Future<void> _logout({required bool fromAnotherTab}) async {
     // Signed Turbo headers belong to the account that signed them.
     TurboSignatureHeadersManager.clearSession();
 

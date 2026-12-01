@@ -27,6 +27,7 @@ import 'package:ardrive/core/activity_tracker.dart';
 import 'package:ardrive/dev_tools/app_dev_tools.dart';
 import 'package:ardrive/dev_tools/shortcut_handler.dart';
 import 'package:ardrive/download/multiple_file_download_modal.dart';
+import 'package:ardrive/gallery/explorer/visitor_album_header.dart';
 import 'package:ardrive/publication/domain/publication_mode.dart';
 import 'package:ardrive/publication/presentation/publication_chrome.dart';
 import 'package:ardrive/misc/resources.dart';
@@ -65,6 +66,7 @@ import 'package:ardrive/gallery/explorer/explorer_view_mode.dart';
 import 'package:ardrive/gallery/explorer/explorer_view_switch.dart';
 import 'package:ardrive/gallery/thumbnails/make_thumbnails_notice.dart';
 import 'package:ardrive/gallery/explorer/explorer_gallery.dart';
+import 'package:ardrive/gallery/explorer/gallery_hint.dart';
 import 'package:ardrive/utils/mobile_screen_orientation.dart';
 import 'package:ardrive/utils/mobile_status_bar.dart';
 import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
@@ -712,6 +714,39 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
     );
   }
 
+  /// What a visitor gets of the album on a shared public drive or folder: not
+  /// signed in, not a publication, not a private drive. Null for everyone
+  /// else, so nothing else about the page changes.
+  ({String title, int count, VoidCallback onDownloadAll})? _visitorAlbum(
+    DriveDetailLoadSuccess state,
+    GlobalHideState hideState,
+  ) {
+    if (PublicationMode.isOn ||
+        state.currentDrive.isPrivate ||
+        context.read<ProfileCubit>().state is ProfileLoggedIn) {
+      return null;
+    }
+
+    final folder = state.folderInView.folder;
+    final title =
+        folder.parentFolderId == null ? state.currentDrive.name : folder.name;
+
+    return (
+      title: title,
+      count: visitorAlbumCount(
+        state.currentFolderContents,
+        showHidden: hideState is ShowingHiddenItems,
+      ),
+      onDownloadAll: () => promptToDownloadMultipleFiles(
+            context,
+            selectedItems: [
+              DriveDataTableItemMapper.fromFolderEntry(folder, 0, false),
+            ],
+            zipName: title,
+          ),
+    );
+  }
+
   /// Whether [state] is at a publication's root, where [PublicationHeader] takes the
   /// breadcrumb row's place.
   bool _atPublicationRoot(DriveDetailLoadSuccess state) =>
@@ -881,6 +916,15 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
+                              if (_visitorAlbum(driveDetailState, hideState)
+                                  case final album?) ...[
+                                VisitorAlbumHeader(
+                                  title: album.title,
+                                  count: album.count,
+                                  onDownloadAll: album.onDownloadAll,
+                                ),
+                                const SizedBox(height: ArDriveSpacing.md),
+                              ],
                               if (_collapsesPublicationHeader(
                                   driveDetailState, hasFiles || hasSubfolders))
                                 ...const <Widget>[]
@@ -915,7 +959,26 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
                                         isPrivate: driveDetailState
                                             .currentDrive.isPrivate,
                                       ),
-                                      const Spacer(),
+                                      // In a private drive the empty space
+                                      // beside the trail says so.
+                                      Expanded(
+                                        child: Padding(
+                                          padding: const EdgeInsets.only(
+                                              left: ArDriveSpacing.md),
+                                          child: Align(
+                                            alignment: AlignmentDirectional
+                                                .centerStart,
+                                            child: PrivateDriveCaption(
+                                              isPrivate: driveDetailState
+                                                      .currentDrive.isPrivate &&
+                                                  !PublicationMode.isOn,
+                                              // Whole, or not at all: never
+                                              // "Encr...".
+                                              hideWhenCut: true,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
                                       if (driveDetailState.multiselect &&
                                           context
                                               .read<DriveDetailCubit>()
@@ -1318,28 +1381,25 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
     if (state.viewMode != ExplorerViewMode.gallery &&
         _collapsesPublicationHeader(state, hasSubfolders || hasFiles) &&
         filteredItems.isNotEmpty) {
-      return ArDriveItemList(
-        controller: _scrollController,
-        drive: state.currentDrive,
-        items: filteredItems,
-        selectedItem: state.selectedItem,
-        leadingSlivers: [
-          _publicationHeaderSliver(
-            state,
-            compact: true,
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            below: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _phoneViewSwitchRow(state),
-                // The same warning the wide table carries, as below.
-                SyncingDriveNotice(driveId: state.currentDrive.id),
-              ],
+      return SyncingDriveNotice(
+        driveId: state.currentDrive.id,
+        child: ArDriveItemList(
+          controller: _scrollController,
+          drive: state.currentDrive,
+          items: filteredItems,
+          selectedItem: state.selectedItem,
+          leadingSlivers: [
+            _publicationHeaderSliver(
+              state,
+              compact: true,
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              below: _phoneViewSwitchRow(state),
             ),
-          ),
-        ],
-        leadingExtent: _publicationHeaderExtent,
-        pinnedInset: PublicationBar.height,
+          ],
+          leadingExtent: _publicationHeaderExtent,
+          pinnedInset: PublicationBar.height,
+          bottomClearance: SyncingDriveNotice.clearance,
+        ),
       );
     }
 
@@ -1371,50 +1431,57 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
                     isPrivate: state.currentDrive.isPrivate,
                     path: state.pathSegments,
                     isShowingHiddenFiles: isShowingHiddenFiles,
+                    albumStrip: switch (_visitorAlbum(state, globalHideState)) {
+                      final album? => VisitorAlbumStrip(
+                          count: album.count,
+                          onDownloadAll: album.onDownloadAll,
+                        ),
+                      null => null,
+                    },
                   ),
                 ),
               ],
             ),
           ),
-        // The same warning the wide table carries. A phone reads a
-        // half-walked drive exactly as a desktop does, and this is the
-        // surface with the least room to work out for itself that a short
-        // list is short because a sync is still running.
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: SyncingDriveNotice(driveId: state.currentDrive.id),
-        ),
+        // The same warning the wide table carries, floating over the list. A
+        // phone reads a half-walked drive exactly as a desktop does, and this
+        // is the surface with the least room to work out for itself that a
+        // short list is short because a sync is still running.
         Expanded(
-          child: (hasSubfolders || hasFiles)
-              ? filteredItems.isEmpty
-                  ? _allItemsHidden(context)
-                  : state.viewMode == ExplorerViewMode.gallery
-                      ? _buildGallery(
-                          context,
-                          items: filteredItems,
-                          folder: state.folderInView.folder,
-                          selectedItem: state.selectedItem,
-                          drive: state.currentDrive,
-                          lockMultiSelect: _multiSelectLocked(
-                              context, state.folderInView.folder.driveId),
-                          scrollController: _scrollController,
-                        )
-                      : ArDriveItemList(
-                          controller: _scrollController,
-                          drive: state.currentDrive,
-                          items: filteredItems,
-                          selectedItem: state.selectedItem,
-                        )
-              : DriveDetailFolderEmptyCard(
-                  promptToAddFiles: state.hasWritePermissions,
-                  isPrivate: state.currentDrive.isPrivate,
-                  driveId: state.currentDrive.id,
-                  parentFolderId: state.folderInView.folder.id,
-                  folderName: state.folderInView.folder.name,
-                  contentsStillArriving: state.contentsStillArriving,
-                  isRootFolder:
-                      state.folderInView.folder.parentFolderId == null,
-                ),
+          child: SyncingDriveNotice(
+            driveId: state.currentDrive.id,
+            child: (hasSubfolders || hasFiles)
+                ? filteredItems.isEmpty
+                    ? _allItemsHidden(context)
+                    : state.viewMode == ExplorerViewMode.gallery
+                        ? _buildGallery(
+                            context,
+                            items: filteredItems,
+                            folder: state.folderInView.folder,
+                            selectedItem: state.selectedItem,
+                            drive: state.currentDrive,
+                            lockMultiSelect: _multiSelectLocked(
+                                context, state.folderInView.folder.driveId),
+                            scrollController: _scrollController,
+                          )
+                        : ArDriveItemList(
+                            controller: _scrollController,
+                            drive: state.currentDrive,
+                            items: filteredItems,
+                            selectedItem: state.selectedItem,
+                            bottomClearance: SyncingDriveNotice.clearance,
+                          )
+                : DriveDetailFolderEmptyCard(
+                    promptToAddFiles: state.hasWritePermissions,
+                    isPrivate: state.currentDrive.isPrivate,
+                    driveId: state.currentDrive.id,
+                    parentFolderId: state.folderInView.folder.id,
+                    folderName: state.folderInView.folder.name,
+                    contentsStillArriving: state.contentsStillArriving,
+                    isRootFolder:
+                        state.folderInView.folder.parentFolderId == null,
+                  ),
+          ),
         ),
       ],
     );
@@ -1435,6 +1502,7 @@ class ArDriveItemList extends StatelessWidget {
     this.leadingSlivers,
     this.leadingExtent,
     this.pinnedInset = 0,
+    this.bottomClearance = 0,
   }) : assert(leadingSlivers == null || leadingExtent != null);
 
   final List<ArDriveDataTableItem> items;
@@ -1450,6 +1518,10 @@ class ArDriveItemList extends StatelessWidget {
   final List<Widget>? leadingSlivers;
   final CollapsingHeaderExtent? leadingExtent;
   final double pinnedInset;
+
+  /// Space after the last row, always there, for something floating over the
+  /// list's foot (see [SyncingDriveNotice.clearance]).
+  final double bottomClearance;
 
   Widget _row(BuildContext context, int index) {
     final item = items[index];
@@ -1479,6 +1551,8 @@ class ArDriveItemList extends StatelessWidget {
               itemBuilder: _row,
             ),
           ),
+          if (bottomClearance > 0)
+            SliverToBoxAdapter(child: SizedBox(height: bottomClearance)),
           SliverCollapseTail(
             extent: leadingExtent!,
             pinnedInset: pinnedInset,
@@ -1488,7 +1562,7 @@ class ArDriveItemList extends StatelessWidget {
       );
     }
     return ListView.builder(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: EdgeInsets.only(top: 8, bottom: 8 + bottomClearance),
       controller: controller,
       itemCount: items.length,
       itemBuilder: _row,
@@ -1654,11 +1728,14 @@ class ArDriveItemListTile extends StatelessWidget {
 /// menu button shares so the two menus line up.
 const double mobileExplorerRowEndPadding = 16;
 
-class MobileFolderNavigation extends StatelessWidget {
+class MobileFolderNavigation extends StatefulWidget {
   final List<BreadCrumbRowInfo> path;
   final String driveName;
   final bool isShowingHiddenFiles;
   final bool isPrivate;
+
+  /// Under the title row: a visitor's count line and Download all.
+  final Widget? albumStrip;
 
   const MobileFolderNavigation({
     super.key,
@@ -1666,13 +1743,75 @@ class MobileFolderNavigation extends StatelessWidget {
     required this.driveName,
     required this.isShowingHiddenFiles,
     required this.isPrivate,
+    this.albumStrip,
   });
 
   @override
+  State<MobileFolderNavigation> createState() => _MobileFolderNavigationState();
+}
+
+class _MobileFolderNavigationState extends State<MobileFolderNavigation> {
+  List<BreadCrumbRowInfo> get path => widget.path;
+  String get driveName => widget.driveName;
+  bool get isPrivate => widget.isPrivate;
+
+  final _titleKey = GlobalKey(debugLabel: 'folder title');
+
+  /// Where the title's text starts, from this bar's left edge: after the back
+  /// arrow and the lock, wherever they are. The private line starts there.
+  double? _titleLeft;
+
+  void _measureTitle() {
+    if (!mounted) return;
+    final title = _titleKey.currentContext?.findRenderObject();
+    final bar = context.findRenderObject();
+    if (title is! RenderBox ||
+        bar is! RenderBox ||
+        !title.attached ||
+        !bar.attached) {
+      return;
+    }
+    final left = title.localToGlobal(Offset.zero, ancestor: bar).dx;
+    if (left != _titleLeft) setState(() => _titleLeft = left);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    // A publication shows what it is, not that its drive is private.
+    final caption = isPrivate && !PublicationMode.isOn;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _measureTitle());
+    final bar = _titleBar(context);
+    if (!caption) return bar;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        bar,
+        // Under the title's text, wherever that starts; not drawn until it
+        // is known, so it never shows at the edge for a frame.
+        Visibility(
+          visible: _titleLeft != null,
+          maintainSize: true,
+          maintainAnimation: true,
+          maintainState: true,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              _titleLeft ?? 0,
+              ArDriveSpacing.xxs,
+              mobileExplorerRowEndPadding,
+              ArDriveSpacing.xs,
+            ),
+            child: const PrivateDriveCaption(isPrivate: true),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _titleBar(BuildContext context) {
     // The list pages' title row height, so the title sits where Your
     // drives' does on a phone.
-    return SizedBox(
+    final titleRow = SizedBox(
       height: listPageTitleMinHeight,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -1726,6 +1865,7 @@ class MobileFolderNavigation extends StatelessWidget {
                               ),
                             Expanded(
                               child: Text(
+                                key: _titleKey,
                                 _pathToName(
                                   path.isEmpty ? driveName : path.last.text,
                                 ),
@@ -1846,6 +1986,14 @@ class MobileFolderNavigation extends StatelessWidget {
           ),
         ],
       ),
+    );
+
+    final strip = widget.albumStrip;
+    if (strip == null) return titleRow;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [titleRow, strip],
     );
   }
 

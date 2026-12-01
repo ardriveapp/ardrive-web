@@ -19,6 +19,7 @@ import 'package:ardrive/drive_state/domain/drive_state_creation_service.dart';
 import 'package:ardrive/drive_state/domain/drive_state_format_version.dart';
 import 'package:ardrive/drive_state/domain/drive_state_publish_cost.dart';
 import 'package:ardrive/drive_state/domain/drive_state_sync_skip_status.dart';
+import 'package:ardrive/gallery/explorer/explorer_view_mode.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/publication/data/publication_repository.dart';
 import 'package:ardrive/entities/constants.dart' show ContentType;
@@ -260,6 +261,13 @@ class PublishCubit extends Cubit<PublishState> {
         // never filled in from the drive's or folder's name.
         title: isPrivatePage ? '' : _clip(scopeName, publicationTitleMax),
         ownerName: await _rememberedOwnerName() ?? '',
+        // Photos open as a gallery; anything else as the list. The owner
+        // changes it in the first step. A private page's settings are in
+        // the clear, so what is inside never picks its default: the owner
+        // chooses the gallery, knowing it shows.
+        defaultView: !isPrivatePage && _contents!.opensMostlyMedia()
+            ? ExplorerViewMode.gallery
+            : ExplorerViewMode.list,
         isUpdate: previous != null,
         isPrivatePage: isPrivatePage,
         isApp: isApp,
@@ -656,6 +664,8 @@ class PublishCubit extends Cubit<PublishState> {
       title: config.title,
       description: config.description,
       ownerName: config.ownerName ?? s.ownerName,
+      // The page as it was published, so an update keeps its view.
+      defaultView: config.defaultView,
       keywords: content.keywords,
       licence: () => license == null
           ? null
@@ -1102,6 +1112,7 @@ class PublishCubit extends Cubit<PublishState> {
       // one.
       social: state.social?.image,
       privatePage: plan,
+      defaultView: state.defaultView,
       snapshot: const NoSnapshot(),
       release: _release!,
       files: const [],
@@ -1126,6 +1137,7 @@ class PublishCubit extends Cubit<PublishState> {
         s.title.trim(),
         s.description.trim(),
         s.ownerName.trim(),
+        s.defaultView.name,
         s.keywords.join('\u0001'),
         s.licence?.toJson().toString(),
         _imageKey(s.icon),
@@ -1211,6 +1223,9 @@ class PublishCubit extends Cubit<PublishState> {
 
   void setDescription(String value) => emit(
       state.copyWith(description: _clip(value, publicationDescriptionMax)));
+
+  void setDefaultView(ExplorerViewMode value) =>
+      emit(state.copyWith(defaultView: value));
 
   void setOwnerName(String value) =>
       emit(state.copyWith(ownerName: _clip(value, publicationOwnerNameMax)));
@@ -1540,6 +1555,7 @@ class PublishCubit extends Cubit<PublishState> {
       ],
       fileCount: summary.fileCount,
       generatedCard: state.social == null,
+      defaultView: state.defaultView,
       labels: _deps.labels,
       method: state.method,
     );

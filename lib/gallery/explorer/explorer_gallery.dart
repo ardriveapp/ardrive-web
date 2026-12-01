@@ -2,17 +2,17 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:ardrive/blocs/drive_detail/drive_detail_cubit.dart';
+import 'package:ardrive/gallery/explorer/folder_cover.dart';
 import 'package:ardrive/gallery/explorer/gallery_item_tile.dart';
 import 'package:ardrive/gallery/explorer/gallery_model.dart';
 import 'package:ardrive/gallery/explorer/gallery_selection.dart';
 import 'package:ardrive/gallery/explorer/gallery_tile_size.dart';
 import 'package:ardrive/gallery/image_loader/gallery_image_loader.dart';
+import 'package:ardrive/gallery/preview/photo_full_screen.dart';
 import 'package:ardrive/models/models.dart';
-import 'package:ardrive/pages/drive_detail/components/full_screen_preview_request.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
 import 'package:ardrive/pages/drive_detail/models/drive_table_columns.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
-import 'package:ardrive/utils/constants.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
@@ -44,6 +44,8 @@ class ExplorerGallery extends StatefulWidget {
     this.sortOrder,
     this.lockMultiSelect = false,
     this.scrollController,
+    this.bottomClearance = 0,
+    this.readFolderFiles,
   });
 
   /// The folder's visible rows, in the cubit's order.
@@ -62,6 +64,17 @@ class ExplorerGallery extends StatefulWidget {
   /// A sync is holding multi-select shut, as it does the list's.
   final bool lockMultiSelect;
   final ScrollController? scrollController;
+
+  /// Scrollable room under the last row, always there, for a notice floating
+  /// over the gallery's foot.
+  final double bottomClearance;
+
+  /// Reads the files directly inside a folder from the local database, for
+  /// folder tiles' covers; without it they show the plain folder mark.
+  final Future<List<FileDataTableItem>> Function(
+    String driveId,
+    String folderId,
+  )? readFolderFiles;
 
   @override
   State<ExplorerGallery> createState() => _ExplorerGalleryState();
@@ -139,6 +152,26 @@ class _ExplorerGalleryState extends State<ExplorerGallery> {
   FocusNode _nodeFor(ArDriveDataTableItem item) =>
       _nodes.putIfAbsent(item.id, () => FocusNode(debugLabel: item.name));
 
+  FolderCoverReader? _covers;
+
+  /// One gate for the gallery's life, shared by every reader it makes.
+  final _coverGate = CoverReadGate();
+
+  /// One reader for the gallery's life: it remembers what it read.
+  FolderCoverReader? _coversFor(AppLocalizations l10n) {
+    if (widget.readFolderFiles == null) return null;
+    return _covers ??= FolderCoverReader(
+      gate: _coverGate,
+      readFiles: (driveId, folderId) =>
+          widget.readFolderFiles!(driveId, folderId),
+      sortOf: context.read<DriveDetailCubit>().sortForFolder,
+      typeLabel: (item) => driveTableTypeLabel(
+        l10n,
+        driveTableType(contentType: item.contentType, name: item.name),
+      ),
+    );
+  }
+
   GalleryModel _modelFor(AppLocalizations l10n) {
     final key = Object.hash(
         widget.sortColumn, widget.sortOrder, Localizations.localeOf(context));
@@ -150,6 +183,9 @@ class _ExplorerGalleryState extends State<ExplorerGallery> {
     }
     _modelKey = key;
     _modelItems = widget.items;
+    // The folder's rows changed (a sync, new thumbnails): folder covers read
+    // again.
+    _covers = null;
     // A drag's range is positions in the old order: it ends with it.
     _endDrag();
     final model = buildGalleryModel(
@@ -227,17 +263,7 @@ class _ExplorerGalleryState extends State<ExplorerGallery> {
     }
     // A photo opens to full screen, as in a photo app; closing it comes
     // back to the grid. Anything else opens in the details panel as before.
-    if (item is FileDataTableItem &&
-        supportedImageTypesInFilePreview.contains(item.contentType)) {
-      // Not tied to this widget: on a phone the details page takes the
-      // gallery's place while the photo is open.
-      FullScreenPreviewRequest.request(
-          fileId: item.id,
-          onClosed: () {
-            if (!cubit.isClosed) cubit.closeDetails();
-          });
-    }
-    cubit.openDataItem(item);
+    if (!openPhotoFullScreen(cubit, item)) cubit.openDataItem(item);
   }
 
   void _longPress(ArDriveDataTableItem item) {
@@ -585,12 +611,14 @@ class _ExplorerGalleryState extends State<ExplorerGallery> {
                 controller: _controller,
                 sections: sections,
                 isPhone: phone,
+                // A pinch between sizes glides the tiles to their new places.
+                animateReflow: phone,
                 targetRowHeight:
                     phone ? galleryPhoneRowHeights[_phoneSize] : null,
                 padding: EdgeInsets.only(
                   left: _paddingLeft,
                   right: phone ? galleryPhoneGutter : trackWidth,
-                  bottom: ArDriveSpacing.md,
+                  bottom: ArDriveSpacing.md + widget.bottomClearance,
                 ),
                 layoutRevision: Object.hashAll(_flat.map((e) => e.id)),
                 aspectRatioOf: (i) => i < folderCount
@@ -612,6 +640,7 @@ class _ExplorerGalleryState extends State<ExplorerGallery> {
                     onOpen: () => _open(item),
                     onSelectForMenu: () => _selectForMenu(item),
                     onLongPress: () => _longPress(item),
+                    folderCovers: _coversFor(l10n),
                   );
                 },
               ),

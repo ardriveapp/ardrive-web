@@ -195,6 +195,7 @@ String buildPrivatePublicationJson({
   Map<String, Object?>? images,
   String? publishedAt,
   List<Object?>? names,
+  String? defaultView,
   ({String release, String manifest})? viewer,
 }) {
   assert(appFolderId == null || folderId == null);
@@ -226,6 +227,7 @@ String buildPrivatePublicationJson({
     if (publishedAt != null && publishedAt.isNotEmpty)
       'publishedAt': publishedAt,
     if (names != null && names.isNotEmpty) 'names': names,
+    if (defaultView != null) 'defaultView': defaultView,
     if (viewer != null)
       'viewer': {'release': viewer.release, 'manifest': viewer.manifest},
   };

@@ -1,3 +1,4 @@
+import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 
@@ -34,7 +35,7 @@ class AmountModeToggle extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Select by',
+          appLocalizationsOf(context).amountSelectBy,
           style: typography.paragraphNormal(
             fontWeight: ArFontWeight.semiBold,
             color: colors.textHigh,

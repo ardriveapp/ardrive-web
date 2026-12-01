@@ -6611,7 +6611,7 @@
   "@webPagesNothingYet": {
     "description": "Web pages empty state title."
   },
-  "webPagesNothingYetBody": "公開ドライブまたはフォルダを公開すると、ウェブページになります。リンクを知っている人は誰でも閲覧できます。",
+  "webPagesNothingYetBody": "ドライブまたはフォルダをウェブページとして公開します。公開も非公開も選べます。",
   "@webPagesNothingYetBody": {
     "description": "Web pages empty state body."
   },
@@ -8651,5 +8651,15 @@
   "publishAppBlockGzip": "これらの圧縮ファイルはアプリで開けません。圧縮せずにもう一度アップロードしてください：",
   "publishAppEarlierLink": "以前のリンクを持つ人は、パスワードなしで今も開けます。",
   "publishAppBlockStoredSize": "これらのファイルの保存データが詳細と一致しません:",
-  "publishAppIndexFailed": "公開しましたが、ArDrive はアプリの最初のページを開けませんでした。数分待ってから開いてください。それでも開かない場合は、更新を公開してください。"
+  "publishAppIndexFailed": "公開しましたが、ArDrive はアプリの最初のページを開けませんでした。数分待ってから開いてください。それでも開かない場合は、更新を公開してください。",
+  "amountSelectBy": "選択方法",
+  "signOutFailed": "サインアウトできませんでした。もう一度お試しください。",
+  "publishVisitorsSee": "訪問者に見せる表示",
+  "visitorAlbumItems": "{count, plural, other{{count} 件}} • 公開リンクで共有",
+  "visitorAlbumDownloadAll": "すべてダウンロード",
+  "visitorAlbumSignIn": "サインイン",
+  "publishPrivateViewHint": "この選択は誰にでも見えます。",
+  "galleryHintMessage": "写真が中心ですか？ギャラリー表示をお試しください。",
+  "galleryHintTry": "試す",
+  "privateDriveCaption": "暗号化済み。鍵を持つ人だけが見られます"
 }

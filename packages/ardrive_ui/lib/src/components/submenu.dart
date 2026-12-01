@@ -250,21 +250,31 @@ class _MenuPanel extends StatelessWidget {
 
     // The app's one menu: the card ArDriveDropdown draws, with its corners,
     // shadow and surface. A Material inside it carries the items' ink.
+    //
+    // The edge is painted over the card, not added to it, so the items sit
+    // where Material's MenuAnchor put them.
     return IntrinsicWidth(
-      child: ArDriveCard(
-        borderRadius: ArDriveRadius.md,
-        boxShadow: BoxShadowCard.shadow80,
-        backgroundColor: dropdown.backgroundColor,
-        contentPadding: EdgeInsets.zero,
-        content: Material(
-          type: MaterialType.transparency,
-          child: Padding(
-            padding: padding,
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: children,
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          border: ArDriveCard.menuEdge(context),
+          borderRadius: BorderRadius.circular(ArDriveRadius.md),
+        ),
+        child: ArDriveCard(
+          borderRadius: ArDriveRadius.md,
+          boxShadow: BoxShadowCard.shadow80,
+          backgroundColor: dropdown.backgroundColor,
+          contentPadding: EdgeInsets.zero,
+          content: Material(
+            type: MaterialType.transparency,
+            child: Padding(
+              padding: padding,
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: children,
+                ),
               ),
             ),
           ),

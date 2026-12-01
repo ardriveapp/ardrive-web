@@ -6611,7 +6611,7 @@
   "@webPagesNothingYet": {
     "description": "Web pages empty state title."
   },
-  "webPagesNothingYetBody": "Publica una unidad pública o una carpeta para crear una página web. Cualquiera que tenga el enlace puede verla.",
+  "webPagesNothingYetBody": "Publica una unidad o carpeta como página web, pública o privada.",
   "@webPagesNothingYetBody": {
     "description": "Web pages empty state body."
   },
@@ -8651,5 +8651,15 @@
   "publishAppBlockGzip": "Estos archivos comprimidos no se pueden abrir en una aplicación. Vuelve a subirlos sin compresión:",
   "publishAppEarlierLink": "Quienes tengan el enlace anterior aún pueden abrirla sin la contraseña.",
   "publishAppBlockStoredSize": "Los datos almacenados de estos archivos no coinciden con sus detalles:",
-  "publishAppIndexFailed": "Publicada, pero ArDrive no pudo abrir la primera página de la aplicación. Espera unos minutos y ábrela. Si sigue sin abrirse, publica una actualización."
+  "publishAppIndexFailed": "Publicada, pero ArDrive no pudo abrir la primera página de la aplicación. Espera unos minutos y ábrela. Si sigue sin abrirse, publica una actualización.",
+  "amountSelectBy": "Seleccionar por",
+  "signOutFailed": "No se pudo cerrar la sesión. Inténtalo de nuevo.",
+  "publishVisitorsSee": "Los visitantes ven",
+  "visitorAlbumItems": "{count, plural, one{1 elemento} other{{count} elementos}} • compartido con un enlace público",
+  "visitorAlbumDownloadAll": "Descargar todo",
+  "visitorAlbumSignIn": "Iniciar sesión",
+  "publishPrivateViewHint": "Todos pueden ver esta elección.",
+  "galleryHintMessage": "¿Sobre todo fotos? Prueba la vista de galería.",
+  "galleryHintTry": "Probar",
+  "privateDriveCaption": "Cifrado. Solo quienes tienen la clave pueden verlos"
 }

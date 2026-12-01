@@ -308,6 +308,7 @@ Every file the publish uploads, other than the Drive State, is a plain data item
 | `publishedAt` | string | no | An ISO 8601 date |
 | `names` | array of strings | no | ArNS names the owner pointed at this version. A hint, checked against a gateway before it is shown. Entries that are not non-empty strings are dropped |
 | `viewer` | object | no | `release` (string) and `manifest` (a 43-character transaction ID): the web app release the page pins |
+| `defaultView` | string | no | `gallery` or `list`: the view the page opens in. Absent, `list` and any other value read as the list. Writers write it only for `gallery`. Additive: it does not change `version` |
 | `generatedSocialCard` | boolean | no | `true` when `social.jpg` is the generated card. Read only by the publishing client |
 
 `snapshot` has `path` (a plain relative path inside the manifest), `txId` (the Drive State's transaction ID) and `tags` (an object whose values are all strings: every tag of the Drive State transaction that an importer reads). A public publication's `snapshot.tags` must not contain `Cipher` or `Cipher-IV`. A private publication's must contain both.
@@ -418,9 +419,9 @@ The paths `sw.js`, `publication.json` and `sealed`, and everything under `_pa/`,
 | `sealed` | object | yes | `path` (a plain relative path), `txId` (the sealed block's transaction ID), `cipher` (`AES256-GCM`) and `iv` |
 | `slots` | array | yes | Objects, below. A writer writes exactly one owner slot and at most one password slot. A reader reads only the first slot of each `type` and ignores types it does not know |
 | `title` | string | yes | May be empty. A reader shows "Private page" for an empty title |
-| `description`, `ownerName`, `keywords`, `license`, `images`, `publishedAt`, `names`, `viewer` | | no | As in version 1 |
+| `description`, `ownerName`, `keywords`, `license`, `images`, `publishedAt`, `names`, `defaultView`, `viewer` | | no | As in version 1 |
 
-A version 3 `publication.json` must not have `rootFolderId`, `snapshot`, `file` or `fileCount`. This holds for an app too, whose sealed list of paths does not show its length except roughly (the sealed block is padded as below). A reader refuses one that does, and one larger than 64 KiB. Nothing in it is secret: it holds no drive, folder or file name, no count of files and no key except wrapped ones. What stays visible: whether the page has a password, and the sizes of `sealed` and `catalog`. The sealed block is padded to a multiple of 4096 bytes, so `sealed` shows the file count only roughly. `catalog` isn't padded: its size still shows roughly how much the page holds.
+A version 3 `publication.json` must not have `rootFolderId`, `snapshot`, `file` or `fileCount`. This holds for an app too, whose sealed list of paths does not show its length except roughly (the sealed block is padded as below). A reader refuses one that does, and one larger than 64 KiB. Nothing in it is secret: it holds no drive, folder or file name, no count of files and no key except wrapped ones. What stays visible: whether the page has a password, `defaultView` when the owner chose `gallery` (a writer never derives it from the contents of a private page: it starts as the list, and `gallery` says the folder is likely photos), and the sizes of `sealed` and `catalog`. The sealed block is padded to a multiple of 4096 bytes, so `sealed` shows the file count only roughly. `catalog` isn't padded: its size still shows roughly how much the page holds.
 
 **Password slot:**
 

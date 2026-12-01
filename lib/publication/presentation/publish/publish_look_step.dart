@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
 import 'package:ardrive/components/license/udl_params_form.dart';
+import 'package:ardrive/gallery/explorer/explorer_view_mode.dart';
 import 'package:ardrive/models/forms/cc.dart';
 import 'package:ardrive/models/forms/udl.dart';
 import 'package:ardrive/models/models.dart';
@@ -149,6 +150,12 @@ class _Form extends StatelessWidget {
           aspect: 1,
         ),
         const SizedBox(height: ArDriveSpacing.lg),
+        // After the pictures, which stay in view without a scroll.
+        // A file page opens as the file does: nothing to choose.
+        if (!cubit.isFile) ...[
+          const _VisitorsSee(),
+          const SizedBox(height: ArDriveSpacing.lg),
+        ],
         _MoreOptions(
           initiallyOpen: state.ownerName.trim().isNotEmpty ||
               state.keywords.isNotEmpty ||
@@ -181,6 +188,72 @@ class _Form extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// "Visitors see: List / Gallery": the view the page opens in. It starts at
+/// the gallery for a folder that is mostly photos and videos; visitors can
+/// still switch, and their choice is kept on their device.
+class _VisitorsSee extends StatelessWidget {
+  const _VisitorsSee();
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = appLocalizationsOf(context);
+    final cubit = context.read<PublishCubit>();
+    final typography = ArDriveTypographyNew.of(context);
+    final colors = ArDriveTheme.of(context).themeData.colorTokens;
+    return BlocBuilder<PublishCubit, PublishState>(
+      buildWhen: (a, b) => a.defaultView != b.defaultView,
+      builder: (context, state) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  strings.publishVisitorsSee,
+                  style: typography.paragraphNormal(
+                    fontWeight: ArFontWeight.semiBold,
+                    color: colors.textHigh,
+                  ),
+                ),
+              ),
+              const SizedBox(width: ArDriveSpacing.md),
+              ArDriveIconSegmentedControl<ExplorerViewMode>(
+                key: const ValueKey('publish-default-view'),
+                selected: state.defaultView,
+                onSelected: cubit.setDefaultView,
+                segments: [
+                  ArDriveIconSegment(
+                    value: ExplorerViewMode.list,
+                    icon: ArDriveIcons.listView().icon,
+                    label: strings.explorerViewList,
+                  ),
+                  ArDriveIconSegment(
+                    value: ExplorerViewMode.gallery,
+                    icon: ArDriveIcons.galleryGrid().icon,
+                    label: strings.explorerViewGallery,
+                  ),
+                ],
+              ),
+            ],
+          ),
+          // A private page's settings are in the clear: this choice says
+          // something about what is inside.
+          if (state.isPrivatePage &&
+              state.defaultView == ExplorerViewMode.gallery)
+            Padding(
+              padding: const EdgeInsets.only(top: ArDriveSpacing.xs),
+              child: Text(
+                strings.publishPrivateViewHint,
+                key: const ValueKey('publish-private-view-hint'),
+                style: typography.paragraphNormal(color: colors.textMid),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
