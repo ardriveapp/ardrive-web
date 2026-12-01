@@ -85,6 +85,10 @@ enum AppBlockerKind {
   /// A gzipped file stored with AES256-CTR. It can't be served in an app.
   gzipOnCtr,
 
+  /// A file whose metadata names a data encoding this reader doesn't know.
+  /// It would be served as it is, undecoded.
+  unknownEncoding,
+
   /// A gzipped file whose size is over [maxStoredGzipBytes].
   gzipTooLarge,
 
@@ -350,6 +354,9 @@ class PrivateAppPlan {
   final String? fallback;
   final PrivateAppReport report;
 
+  /// Keys the previous block had that this version does not define.
+  Map<String, Object?> carriedKeys = const {};
+
   bool get hasPassword => slots.any((s) => s['type'] == 'password');
 
   /// The app link's key: `#/?k=<this>`.
@@ -359,6 +366,9 @@ class PrivateAppPlan {
   /// padded to a multiple of 4096 bytes so its size gives the file count
   /// away only roughly.
   Map<String, Object?> sealedBlock() => padSealedBlock({
+        // Keys of the block this version replaces that this reader does not
+        // define, carried forward unchanged.
+        ...carriedKeys,
         'v': sealedVersion,
         'scope': {'type': 'app', 'folderId': folderId},
         'index': index,
@@ -455,6 +465,7 @@ class PrivateAppPlan {
     final ctrIndex = <String>[];
     final slowLarge = <String>[];
     final gzipOnCtr = <String>[];
+    final unknownEncoding = <String>[];
     final gzipTooLarge = <String>[];
     final storedMismatch = <String>[];
     final noKey = <String>[];
@@ -473,6 +484,10 @@ class PrivateAppPlan {
         continue;
       }
       final type = _typeOf(file);
+      if (_hasUnknownEncoding(file)) {
+        unknownEncoding.add(f.path);
+        continue;
+      }
       final gzip = _encodingOf(file) == 'gzip';
       final ctr = tags.cipher == 'AES256-CTR';
       if (gzip && ctr) {
@@ -534,6 +549,9 @@ class PrivateAppPlan {
         AppBlocker(AppBlockerKind.ctrType, paths: ctrIndex..sort()),
       if (ctrType.isNotEmpty)
         AppBlocker(AppBlockerKind.ctrType, paths: ctrType..sort(), soft: true),
+      if (unknownEncoding.isNotEmpty)
+        AppBlocker(AppBlockerKind.unknownEncoding,
+            paths: unknownEncoding..sort()),
       if (gzipOnCtr.isNotEmpty)
         AppBlocker(AppBlockerKind.gzipOnCtr, paths: gzipOnCtr..sort()),
       if (gzipTooLarge.isNotEmpty)
@@ -646,6 +664,22 @@ String _typeOf(FileEntry file) {
 
 /// `gzip` when the file's metadata says its data is stored gzipped; no other
 /// value is carried.
+/// Whether the file's details name a data encoding other than the ones this
+/// reader decodes.
+bool _hasUnknownEncoding(FileEntry file) {
+  final raw = file.customJsonMetadata;
+  if (raw == null || raw.isEmpty) return false;
+  try {
+    final json = jsonDecode(raw);
+    final value = json is Map ? json[FileEntity.dataContentEncodingKey] : null;
+    return value is String &&
+        value.isNotEmpty &&
+        !knownEncodings.contains(value);
+  } on FormatException {
+    return false;
+  }
+}
+
 String? _encodingOf(FileEntry file) {
   final raw = file.customJsonMetadata;
   if (raw == null || raw.isEmpty) return null;

@@ -32,7 +32,7 @@ import 'package:ardrive/publication/domain/private_app_review.dart';
 import 'package:ardrive/publication/domain/private_page.dart';
 import 'package:ardrive/publication/domain/publication_images.dart';
 import 'package:ardrive/publication/domain/sealed/seal_codec.dart'
-    show SealError, b64u;
+    show SealError, b64u, unknownBlockKeys;
 import 'package:ardrive/publication/domain/sealed/sealing.dart' show Sealing;
 import 'package:ardrive/publication/domain/publication_publisher.dart';
 import 'package:ardrive/publication/domain/publication_scope.dart';
@@ -622,6 +622,12 @@ class PublishCubit extends Cubit<PublishState> {
     // `readContent` throws on an app: it reads a page.
     if (p.latest.isApp) return _prefillFromApp(p, s);
     final content = await _deps.repository.readContent(p.latest.txId);
+    // The scope the file itself names decides how the page opens, not the
+    // tag: one of another kind than the oldest version is not a version.
+    if (content.config.scope.runtimeType != p.versions.last.scope.runtimeType) {
+      throw const PublicationReadException(
+          'publication.json is not of the scope this publication began with');
+    }
     _previousContent = content;
     final config = content.config;
 
@@ -856,9 +862,55 @@ class PublishCubit extends Cubit<PublishState> {
             "can't be updated here.",
       );
     }
+    final carried = await _readCarriedKeys(settings, allowApp: allowApp);
+    if (carried == null) {
+      return (
+        PublishBlock.other,
+        "This ${isApp ? 'app' : 'page'}'s list of files couldn't be read by "
+            "this version of ArDrive, so it can't be updated here.",
+      );
+    }
+    _carriedKeys = carried;
     _publicationKey = key;
     return null;
   }
+
+  /// The keys of the previous sealed block this version does not define,
+  /// written forward so an update loses nothing. Null when the block can't
+  /// be read (an unknown `v` or `scope.type`, or no way to open it): an
+  /// update never guesses at what it would drop.
+  Future<Map<String, Object?>?> _readCarriedKeys(
+    Map<String, dynamic> settings, {
+    required bool allowApp,
+  }) async {
+    final sealedId = allowApp
+        ? _previousApp?.paths['sealed']
+        : _previousContent?.paths['sealed'];
+    if (sealedId == null || _driveKey == null) return null;
+    try {
+      final bytes = await _deps.repository.readData(sealedId);
+      final Map<String, dynamic> json;
+      if (allowApp) {
+        json = (await Sealing().openApp(
+                config: settings, sealedBytes: bytes, driveKey: _driveKey))
+            .block
+            .json;
+      } else {
+        json = (await Sealing().openPage(
+                config: settings, sealedBytes: bytes, driveKey: _driveKey))
+            .block
+            .json;
+      }
+      return unknownBlockKeys(json, settings);
+    } catch (e) {
+      logger.w('[publication] the previous sealed block was refused: $e');
+      return null;
+    }
+  }
+
+  /// What the previous version's sealed block had that this one does not
+  /// define.
+  Map<String, Object?> _carriedKeys = const {};
 
   /// Why the previous version's settings can't be built on, or null. The
   /// slots of an update come from a file a gateway served, and a gateway
@@ -1129,7 +1181,7 @@ class PublishCubit extends Cubit<PublishState> {
       cover: state.cover?.image,
       // Only the owner's own card: an app never gets a generated one.
       social: state.social?.image,
-      privateApp: plan,
+      privateApp: plan..carriedKeys = _carriedKeys,
       snapshot: const NoSnapshot(),
       release: _release!,
       files: const [],
@@ -1161,7 +1213,7 @@ class PublishCubit extends Cubit<PublishState> {
       // Only the owner's own card: a private page never gets a generated
       // one.
       social: state.social?.image,
-      privatePage: plan,
+      privatePage: plan..carriedKeys = _carriedKeys,
       defaultView: state.defaultView,
       snapshot: const NoSnapshot(),
       release: _release!,

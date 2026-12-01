@@ -39,6 +39,10 @@ class PrivatePagePlan {
   /// The drive's root folder, which the sealed block names.
   final String rootFolderId;
 
+  /// Keys the previous block had that this version does not define, carried
+  /// forward unchanged.
+  Map<String, Object?> carriedKeys = const {};
+
   bool get hasPassword => slots.any((s) => s['type'] == 'password');
 
   /// The page link's key: `#/?k=<this>`.
@@ -57,6 +61,7 @@ class PrivatePagePlan {
     required String catalogTxId,
   }) =>
       padSealedBlock({
+        ...carriedKeys,
         'v': sealedVersion,
         'scope': scope,
         'rootFolderId': rootFolderId,

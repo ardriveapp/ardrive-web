@@ -2844,7 +2844,7 @@
   },
   "compressTextAndCodePrivateHint": "佔用的儲存空間更少。ArDrive Desktop、CLI 和舊版 ArDrive 會將這些檔案下載為無法開啟的壓縮檔案。",
   "@compressTextAndCodePrivateHint": {
-    "description": "Upload options, private drive: what compressing text and code means, and that ArDrive Desktop, the CLI and older versions save them unreadable"
+    "description": "Upload options, private drive: what compressing text and code means, and that ArDrive Desktop, the CLI and older ArDrive versions download them as compressed files that won't open"
   },
   "totalUploadSize": "共 {size}",
   "@totalUploadSize": {
@@ -8654,6 +8654,7 @@
   "publishAppOpenPasswordUpdateHint": "新連結需要密碼。擁有之前連結的人仍可開啟。",
   "webPagesAppKeyReadFailed": "無法讀取此應用程式的金鑰。請檢查網絡連線後重試。",
   "webPagesPageKeyReadFailed": "無法讀取此頁面的金鑰。請檢查網絡連線後重試。",
+  "publishAppBlockEncoding": "這些檔案使用了應用程式無法開啟的壓縮方式。請重新上傳，然後發佈：",
   "publishAppAndMore": "以及另外 {count} 個",
   "publishKindPage": "頁面",
   "publishKindPageHint": "人們瀏覽資料夾中的檔案。",

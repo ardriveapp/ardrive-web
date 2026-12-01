@@ -896,7 +896,7 @@
   },
   "compressTextAndCodePrivateHint": "Smaller storage. ArDrive Desktop, the CLI and older ArDrive versions download these as compressed files that won’t open.",
   "@compressTextAndCodePrivateHint": {
-    "description": "Upload options, private drive: what compressing text and code means, and that ArDrive Desktop, the CLI and older versions save them unreadable"
+    "description": "Upload options, private drive: what compressing text and code means, and that ArDrive Desktop, the CLI and older ArDrive versions download them as compressed files that won't open"
   },
   "totalUploadSize": "{size} total",
   "@totalUploadSize": {
@@ -6950,6 +6950,8 @@
   "@webPagesAppKeyReadFailed": {"description": "Shown when copying a private app's link fails because its key could not be read."},
   "webPagesPageKeyReadFailed": "Couldn’t read this page’s key. Check your connection and try again.",
   "@webPagesPageKeyReadFailed": {"description": "Shown when copying a private page's link fails because its key could not be read."},
+  "publishAppBlockEncoding": "These files use a compression an app can’t open. Upload them again, then publish:",
+  "@publishAppBlockEncoding": {"description": "Blocker: files whose details name a data encoding an app can't open. A list of paths follows."},
   "publishAppAndMore": "and {count} more",
   "@publishAppAndMore": {"description": "After a list of files, how many more there are.", "placeholders": {"count": {"type": "int"}}},
   "publishKindPage": "Page",

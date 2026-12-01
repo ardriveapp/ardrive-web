@@ -8,9 +8,9 @@ import { repo } from './_load.mjs';
 const read = (f) => fs.readFileSync(path.join(repo, 'web/private-app', f), 'utf8');
 const [sw, loader, html, css] = ['sw.js', 'loader.js', 'unlock.html', 'unlock.css'].map(read);
 
-test('the loader build is eight hex characters and the page and the worker carry the same one', () => {
-  const a = /const LOADER_BUILD = '([0-9a-f]{8})'/.exec(sw);
-  const b = /const LOADER_BUILD = '([0-9a-f]{8})'/.exec(loader);
+test('the loader build is a date and the page and the worker carry the same one', () => {
+  const a = /const LOADER_BUILD = '(\d{4}-\d{2}-\d{2})'/.exec(sw);
+  const b = /const LOADER_BUILD = '(\d{4}-\d{2}-\d{2})'/.exec(loader);
   assert.ok(a && b);
   assert.equal(a[1], b[1]);
 });

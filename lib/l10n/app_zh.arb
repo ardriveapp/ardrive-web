@@ -2844,7 +2844,7 @@
   },
   "compressTextAndCodePrivateHint": "占用的存储更少。ArDrive Desktop、CLI 和旧版 ArDrive 会将这些文件下载为无法打开的压缩文件。",
   "@compressTextAndCodePrivateHint": {
-    "description": "Upload options, private drive: what compressing text and code means, and that ArDrive Desktop, the CLI and older versions save them unreadable"
+    "description": "Upload options, private drive: what compressing text and code means, and that ArDrive Desktop, the CLI and older ArDrive versions download them as compressed files that won't open"
   },
   "totalUploadSize": "共 {size}",
   "@totalUploadSize": {
@@ -8654,6 +8654,7 @@
   "publishAppOpenPasswordUpdateHint": "新链接需要密码。拥有之前链接的人仍可打开。",
   "webPagesAppKeyReadFailed": "无法读取此应用的密钥。请检查网络连接后重试。",
   "webPagesPageKeyReadFailed": "无法读取此页面的密钥。请检查网络连接后重试。",
+  "publishAppBlockEncoding": "这些文件使用了应用无法打开的压缩方式。请重新上传，然后发布：",
   "publishAppAndMore": "以及另外 {count} 个",
   "publishKindPage": "页面",
   "publishKindPageHint": "人们浏览文件夹中的文件。",

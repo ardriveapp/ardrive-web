@@ -451,7 +451,7 @@ class PublicationPublisher {
     }
 
     if (job.isPrivateApp && job._signed == null) {
-      final problem = job.release.loaderProblem;
+      final problem = job.release.loaderProblem ?? job.release.viewerProblem;
       if (problem != null) {
         throw PublicationFailure(PublicationStep.files, problem,
             canRetry: false);
@@ -783,7 +783,7 @@ class PublicationPublisher {
   List<PublicationItem> _appItemsForSize(
       PublicationJob job, String placeholderId) {
     final plan = job.privateApp!;
-    final problem = job.release.loaderProblem;
+    final problem = job.release.loaderProblem ?? job.release.viewerProblem;
     if (problem != null) {
       throw PublicationFailure(PublicationStep.files, problem, canRetry: false);
     }
@@ -978,7 +978,7 @@ class PublicationPublisher {
         names: job.names,
         defaultView: job.defaultViewField,
         viewer: (
-          release: job.release.version ?? 'unknown',
+          release: job.release.version ?? '',
           manifest: job.release.manifestId,
         ),
       );
@@ -1112,7 +1112,7 @@ class PublicationPublisher {
       names: job.names,
       defaultView: job.defaultViewField,
       viewer: (
-        release: job.release.version ?? 'unknown',
+        release: job.release.version ?? '',
         manifest: job.release.manifestId,
       ),
     );

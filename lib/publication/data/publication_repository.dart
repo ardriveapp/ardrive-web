@@ -169,6 +169,16 @@ class PublicationRelease {
   /// compare, is not one to pin a loader from: the publisher refuses it.
   final String? loaderProblem;
 
+  /// Why an app can't name this release as its viewer: an app writes the
+  /// release's version and manifest ID into its settings, and a release
+  /// without either has nothing to write. Null when it has both.
+  String? get viewerProblem => (version == null ||
+          version!.isEmpty ||
+          !RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(manifestId))
+      ? "ArDrive couldn't read which release of the app loader this is, so "
+          'it will not publish an app yet. Try again in a minute.'
+      : null;
+
   /// Whether the release carries the private app loader, so that an app
   /// published against it opens. Without it the option is not offered.
   bool get opensPrivateApps =>
@@ -550,8 +560,10 @@ class PublicationRepository {
       publicationVersion: publicationVersion,
       privateApps: privateApps,
       unlockHtml: unlockHtml,
-      loaderProblem:
-          privateApps > 0 ? await _loaderProblem(manifestId, paths) : null,
+      loaderProblem: privateApps > 0
+          ? (_viewerProblemOf(manifestId, version) ??
+              await _loaderProblem(manifestId, paths))
+          : null,
     );
     if (release.loaderProblem == null) _releases[manifestId] = release;
     return release;
@@ -802,6 +814,14 @@ class PublicationRepository {
     return bytes;
   }
 
+  static String? _viewerProblemOf(String manifestId, String? version) =>
+      PublicationRelease(
+        manifestId: manifestId,
+        manifest: const {},
+        indexHtml: '',
+        version: version,
+      ).viewerProblem;
+
   static bool _isTxId(String value) =>
       RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(value);
 }
@@ -837,6 +857,8 @@ List<PublishedVersion> _sameScope(List<PublishedVersion> newestFirst) {
   final first = newestFirst.last;
   return [
     for (final v in newestFirst)
-      if (v.scope == first.scope) v,
+      // The kind too: an app version of a page's chain, or the other way
+      // round (a tag that is absent differs from `app`), is not a version.
+      if (v.scope == first.scope && v.isApp == first.isApp) v,
   ];
 }

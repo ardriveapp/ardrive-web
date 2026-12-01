@@ -2844,7 +2844,7 @@
   },
   "compressTextAndCodePrivateHint": "कम स्टोरेज। ArDrive Desktop, CLI और ArDrive के पुराने संस्करण इन्हें संपीड़ित फ़ाइलों के रूप में डाउनलोड करते हैं, जो खुलती नहीं।",
   "@compressTextAndCodePrivateHint": {
-    "description": "Upload options, private drive: what compressing text and code means, and that ArDrive Desktop, the CLI and older versions save them unreadable"
+    "description": "Upload options, private drive: what compressing text and code means, and that ArDrive Desktop, the CLI and older ArDrive versions download them as compressed files that won't open"
   },
   "totalUploadSize": "कुल {size}",
   "@totalUploadSize": {
@@ -8654,6 +8654,7 @@
   "publishAppOpenPasswordUpdateHint": "नए लिंक के लिए पासवर्ड चाहिए। आपका पिछला लिंक रखने वाला अब भी इसे खोल सकता है।",
   "webPagesAppKeyReadFailed": "इस ऐप की कुंजी पढ़ी नहीं जा सकी। अपना कनेक्शन जाँचें और फिर कोशिश करें।",
   "webPagesPageKeyReadFailed": "इस पेज की कुंजी पढ़ी नहीं जा सकी। अपना कनेक्शन जाँचें और फिर कोशिश करें।",
+  "publishAppBlockEncoding": "ये फ़ाइलें ऐसे संपीड़न का उपयोग करती हैं जिसे ऐप नहीं खोल सकता। इन्हें दोबारा अपलोड करें, फिर पब्लिश करें:",
   "publishAppAndMore": "और {count} अन्य",
   "publishKindPage": "पेज",
   "publishKindPageHint": "लोग फ़ोल्डर की फ़ाइलें ब्राउज़ करते हैं।",

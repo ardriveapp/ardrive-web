@@ -2844,7 +2844,7 @@
   },
   "compressTextAndCodePrivateHint": "Menos almacenamiento. ArDrive Desktop, la CLI y las versiones anteriores de ArDrive los descargan como archivos comprimidos que no se abren.",
   "@compressTextAndCodePrivateHint": {
-    "description": "Upload options, private drive: what compressing text and code means, and that ArDrive Desktop, the CLI and older versions save them unreadable"
+    "description": "Upload options, private drive: what compressing text and code means, and that ArDrive Desktop, the CLI and older ArDrive versions download them as compressed files that won't open"
   },
   "totalUploadSize": "{size} en total",
   "@totalUploadSize": {
@@ -8654,6 +8654,7 @@
   "publishAppOpenPasswordUpdateHint": "Los enlaces nuevos necesitan la contraseña. Quien tenga tu enlace anterior aún puede abrirla.",
   "webPagesAppKeyReadFailed": "No se pudo leer la clave de esta aplicación. Comprueba tu conexión e inténtalo de nuevo.",
   "webPagesPageKeyReadFailed": "No se pudo leer la clave de esta página. Comprueba tu conexión e inténtalo de nuevo.",
+  "publishAppBlockEncoding": "Estos archivos usan una compresión que una aplicación no puede abrir. Vuelve a subirlos y luego publica:",
   "publishAppAndMore": "y {count} más",
   "publishKindPage": "Página",
   "publishKindPageHint": "La gente explora los archivos de la carpeta.",

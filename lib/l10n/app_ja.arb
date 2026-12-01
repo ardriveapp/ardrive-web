@@ -2844,7 +2844,7 @@
   },
   "compressTextAndCodePrivateHint": "ストレージを節約できます。ArDrive Desktop、CLI、古い ArDrive バージョンは、これらを開けない圧縮ファイルとしてダウンロードします。",
   "@compressTextAndCodePrivateHint": {
-    "description": "Upload options, private drive: what compressing text and code means, and that ArDrive Desktop, the CLI and older versions save them unreadable"
+    "description": "Upload options, private drive: what compressing text and code means, and that ArDrive Desktop, the CLI and older ArDrive versions download them as compressed files that won't open"
   },
   "totalUploadSize": "合計{size}",
   "@totalUploadSize": {
@@ -8654,6 +8654,7 @@
   "publishAppOpenPasswordUpdateHint": "新しいリンクにはパスワードが必要です。以前のリンクを持つ人は今も開けます。",
   "webPagesAppKeyReadFailed": "このアプリの鍵を読み取れませんでした。接続を確認して、もう一度お試しください。",
   "webPagesPageKeyReadFailed": "このページの鍵を読み取れませんでした。接続を確認して、もう一度お試しください。",
+  "publishAppBlockEncoding": "これらのファイルはアプリが開けない圧縮を使っています。もう一度アップロードしてから公開してください：",
   "publishAppAndMore": "ほか {count} 件",
   "publishKindPage": "ページ",
   "publishKindPageHint": "フォルダのファイルを閲覧できます。",
