@@ -762,8 +762,9 @@ SealedAppEntry _readAppEntry(String path, Object? entry) {
   _need(!entry.containsKey('encoding') || encoding is String,
       '$what.encoding must be a string');
   final fileId = entry['fileId'];
-  _need(!entry.containsKey('fileId') || _isUuid(fileId),
-      '$what.fileId must be a lowercase UUID');
+  // The loader never reads fileId (it is for the owner's client): any string.
+  _need(!entry.containsKey('fileId') || fileId is String,
+      '$what.fileId must be a string');
   if (encoding == 'gzip') {
     // A reader inflates to `size`, so `size` is capped; and a gzip is decoded
     // only after a tag has checked it, which CTR has none of.
