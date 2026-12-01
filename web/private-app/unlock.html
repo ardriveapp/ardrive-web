@@ -3,33 +3,64 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark light">
 <!-- The publisher writes the title and the optional card meta here, so a link preview works. -->
 <title>Private app</title>
-<!-- PR4c: link _pa/unlock.css and fill the string table in loader.js. This page is bare on purpose. -->
+<!-- Style first, so the page never paints bare. On a root origin the stylesheet is at /_pa/; in a path-form link the bootstrap below finds the manifest root and adds it. -->
+<script>
+(function () {
+  if (/^\/[A-Za-z0-9_-]{43}\//.test(location.pathname)) return;
+  var css = document.createElement('link');
+  css.rel = 'stylesheet';
+  css.href = '/_pa/unlock.css';
+  css.id = 'pa-css';
+  document.head.appendChild(css);
+})();
+</script>
+<noscript><link rel="stylesheet" href="/_pa/unlock.css"></noscript>
 </head>
 <body>
 <!--
   DOM hooks (loader.js sets data-pa-state on <html>, and `hidden` on the parts):
     data-pa-state  starting | password | new-password | network | unsupported | opening
     data-pa-reason (unsupported) why: no-service-worker, no-crypto, register-<Error>, never-active, not-controlled
+  Every text is set with textContent from the STRINGS table in loader.js.
 -->
 <main id="pa-root">
-  <h1 id="pa-heading"></h1>
-  <p id="pa-detail"></p>
+  <div class="pa-card">
+    <div class="pa-band" aria-hidden="true"></div>
+    <img id="pa-cover" alt="" hidden referrerpolicy="no-referrer" decoding="async">
+    <div class="pa-body">
+      <svg class="pa-icon pa-icon-lock" viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+      <svg class="pa-icon pa-icon-network" viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 9a14 14 0 0 1 4-2.4M21 9a14 14 0 0 0-8.5-3.9M6.5 12.5a9 9 0 0 1 2.2-1.5M17.5 12.5a9 9 0 0 0-2.4-1.6M10 16a4 4 0 0 1 4 0"/><circle cx="12" cy="19" r="1"/><path d="M4 4l16 16"/></svg>
+      <svg class="pa-icon pa-icon-window" viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18M6.5 7h.01M9 7h.01"/></svg>
 
-  <form id="pa-form" hidden>
-    <label for="pa-password" id="pa-password-label">Password</label>
-    <input id="pa-password" type="password" autocomplete="current-password" required>
-    <label for="pa-remember"><input id="pa-remember" type="checkbox" checked> <span id="pa-remember-label">Remember on this device</span></label>
-    <p id="pa-message" role="alert"></p>
-    <button id="pa-submit" type="submit">Open</button>
-  </form>
+      <noscript><p id="pa-noscript">This app needs JavaScript to open.</p></noscript>
 
-  <div id="pa-network" hidden><button id="pa-retry" type="button">Try again</button></div>
-  <div id="pa-unsupported" hidden><button id="pa-copy" type="button">Copy link</button></div>
-  <footer id="pa-footer"></footer>
+      <p id="pa-kicker" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span id="pa-kicker-label"></span></p>
+      <h1 id="pa-heading"></h1>
+      <p id="pa-detail"></p>
+
+      <div id="pa-busy" role="status" hidden>
+        <span class="pa-spinner" aria-hidden="true"></span>
+        <span id="pa-busy-label"></span>
+      </div>
+
+      <form id="pa-form" hidden>
+        <label for="pa-password" id="pa-password-label">Password</label>
+        <input id="pa-password" type="password" autocomplete="current-password" aria-describedby="pa-message" required>
+        <p id="pa-message" role="alert"></p>
+        <label class="pa-check" for="pa-remember"><input id="pa-remember" type="checkbox" checked> <span id="pa-remember-label">Remember on this device</span></label>
+        <button id="pa-submit" type="submit" class="pa-btn pa-primary">Open</button>
+      </form>
+
+      <div id="pa-network" hidden><button id="pa-retry" type="button" class="pa-btn pa-primary">Try again</button></div>
+      <div id="pa-failed" hidden><button id="pa-reload" type="button" class="pa-btn pa-primary" onclick="location.reload()">Reload</button></div>
+      <div id="pa-unsupported" hidden><button id="pa-copy" type="button" class="pa-btn pa-primary">Copy link</button></div>
+    </div>
+    <footer id="pa-footer" hidden><span class="pa-logo" aria-hidden="true"></span><a id="pa-footer-link" href="https://ardrive.io" target="_blank" rel="noopener noreferrer"></a></footer>
+  </div>
 </main>
-<noscript><p>This app needs JavaScript to open.</p></noscript>
 <script>
 // Where the loader's files are. In a path-form link the manifest is under
 // /<txid>/; on a name or sandbox origin it is the root, and a route of the app
@@ -37,14 +68,31 @@
 (function () {
   var seg = location.pathname.match(/^\/([A-Za-z0-9_-]{43})\//);
   function fail() {
-    var d = document.getElementById('pa-detail');
-    if (d) d.textContent = 'This app could not start. Reload to try again.';
+    // Works without loader.js: plain DOM, its own words.
+    var set = function (id, t) { var e = document.getElementById(id); if (e) e.textContent = t; };
+    set('pa-heading', 'This app could not start');
+    set('pa-detail', 'Reload to try again.');
+    set('pa-footer-link', 'Private on ArDrive');
+    var b = document.getElementById('pa-failed');
+    if (b) b.hidden = false;
+    var f = document.getElementById('pa-footer');
+    if (f) f.hidden = false;
+    var u = document.getElementById('pa-unsupported');
+    if (u) u.hidden = true;
+    var busy = document.getElementById('pa-busy');
+    if (busy) busy.hidden = true;
     document.documentElement.dataset.paState = 'unsupported';
     document.documentElement.dataset.paReason = 'loader-missing';
   }
   function start(base) {
     window.__paBase = base;
     window.__paShared = base !== '/';
+    if (!document.getElementById('pa-css')) {
+      var css = document.createElement('link');
+      css.rel = 'stylesheet';
+      css.href = base + '_pa/unlock.css';
+      document.head.appendChild(css);
+    }
     ['_pa/core.js', '_pa/loader.js'].forEach(function (src) {
       var s = document.createElement('script');
       s.src = base + src;

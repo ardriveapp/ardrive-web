@@ -460,7 +460,8 @@ await guard('9 name moves to a new version', async () => {
   await point('moves', 'basic-v2');
   await page.reload();
   s = await settle(page);
-  const head = await page.evaluate(() => document.getElementById('pa-heading') && document.getElementById('pa-heading').textContent).catch(() => '');
+  // With an owner title the heading is the title and the detail line says it (PR4c).
+  const head = await page.evaluate(() => document.getElementById('pa-heading') && document.getElementById('pa-heading').textContent + ' | ' + document.getElementById('pa-detail').textContent).catch(() => '');
   row('9c a different app behind the name: the form says it has a new password', s.startsWith('modal') && /new password/.test(head || ''), s + ' "' + head + '"');
   if (s.startsWith('modal')) {
     row('9d old password refused', (await unlock(page, keys.basic.password)) === 'modal:' + WRONG);
@@ -863,7 +864,7 @@ await guard('S10 dead ends', async () => {
   await ctl('noLoader=1');
   await page.goto(site('cra'));
   await sleep(2500);
-  const lm = await page.evaluate(() => ({ reason: document.documentElement.dataset.paReason, detail: document.getElementById('pa-detail').textContent, noscript: !!document.querySelector('noscript') }));
+  const lm = await page.evaluate(() => ({ reason: document.documentElement.dataset.paReason, detail: document.getElementById('pa-heading').textContent + ' | ' + document.getElementById('pa-detail').textContent, noscript: !!document.querySelector('noscript') }));
   await ctl('noLoader=0');
   row('S10e loader.js fails to load: a visible failure, and a noscript note is there', lm.reason === 'loader-missing' && /could not start/.test(lm.detail) && lm.noscript, JSON.stringify(lm));
   await ctx.close();

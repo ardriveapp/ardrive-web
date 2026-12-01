@@ -34,6 +34,7 @@ const LOADER = {
   'sw.js': path.join(repo, 'web/private-app/sw.js'),
   '_pa/core.js': path.join(repo, 'web/private-app/core.js'),
   '_pa/loader.js': path.join(repo, 'web/private-app/loader.js'),
+  '_pa/unlock.css': path.join(repo, 'web/private-app/unlock.css'),
   '_pa/kdf-worker.js': path.join(repo, 'web/private-app/kdf-worker.js'),
   '_pa/argon2.umd.min.js': path.join(repo, 'web/js/hash-wasm/argon2.umd.min.js'),
 };
@@ -140,7 +141,7 @@ function raw(req, res, id) {
 
 function control(url, res) {
   if (url.pathname === '/_ctl/set') {
-    for (const [k, v] of url.searchParams) flags[k] = k === 'swSuffix' ? v : Number(v);
+    for (const [k, v] of url.searchParams) flags[k] = k === 'swSuffix' || k === 'title' ? v : Number(v);
     return json(res, 200, flags);
   }
   if (url.pathname === '/_ctl/point') {
@@ -186,14 +187,35 @@ function site(req, res, label, url) {
   if (rel === 'publication.json' && flags.configDelay) {
     return void setTimeout(() => sendFile(req, res, path.join(fixture, 'sites', s.variant, 'publication.json'), { type: 'application/json', cache: 'no-store' }), flags.configDelay);
   }
-  if (rel === 'publication.json') return sendFile(req, res, path.join(fixture, 'sites', s.variant, 'publication.json'), { type: 'application/json', cache: 'no-store' });
+  // Screens test hooks (unlock_screens.mjs): a cover image in the head, and a title for the page to show.
+  if (rel === '_cover.svg' && flags.cover) {
+    res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store' });
+    return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3142c4"/><stop offset="1" stop-color="#d31721"/></linearGradient></defs><rect width="1200" height="630" fill="url(#g)"/></svg>');
+  }
+  if (rel === 'publication.json' && flags.pubDown) {
+    res.writeHead(503, { 'Cache-Control': 'no-store' });
+    return res.end();
+  }
+  if (rel === 'publication.json') {
+    return sendFile(req, res, path.join(fixture, 'sites', s.variant, 'publication.json'), {
+      type: 'application/json',
+      cache: 'no-store',
+      transform: (t) => (flags.title ? JSON.stringify({ ...JSON.parse(t), title: flags.title }) : t),
+    });
+  }
   if (rel === 'sw.js') {
     hits.push({ sw: label });
+    // swDelay (ms): hold the script, so the page stays in its starting state for a screenshot.
+    if (flags.swDelay) return setTimeout(() => sendFile(req, res, LOADER['sw.js'], { type: 'text/javascript' }), flags.swDelay);
     return sendFile(req, res, LOADER['sw.js'], { type: 'text/javascript', transform: (t) => (flags.swSuffix ? t + '\n// ' + flags.swSuffix + '\n' : t) });
   }
-  if (rel.startsWith('_pa/') && LOADER[rel]) return sendFile(req, res, LOADER[rel], { type: 'text/javascript' });
+  if (rel.startsWith('_pa/') && LOADER[rel]) return sendFile(req, res, LOADER[rel], { type: rel.endsWith('.css') ? 'text/css' : 'text/javascript' });
   // The manifest's fallback: anything else is the unlock page.
-  return sendFile(req, res, UNLOCK, { type: 'text/html; charset=utf-8', cache: 'public, max-age=60' });
+  return sendFile(req, res, UNLOCK, {
+    type: 'text/html; charset=utf-8',
+    cache: flags.cover ? 'no-store' : 'public, max-age=60',
+    transform: (t) => (flags.cover ? t.replace('<title>', '<meta property="og:image" content="/_cover.svg">\n<title>') : t),
+  });
 }
 
 const server = http.createServer((req, res) => {

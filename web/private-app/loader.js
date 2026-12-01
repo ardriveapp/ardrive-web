@@ -35,9 +35,14 @@
   const ASK_MS = 8000;
   const KDF_MS = 120000;
 
+  // Every word the page shows. English only for 3.0; the shape is one table so
+  // the other five locales (hi, ja, es, zh, zh-HK) are a lookup later.
   const STRINGS = {
-    heading: { password: 'This app is private', link: 'This app is private', 'new-password': 'This app has a new password', unsupported: 'Open this in a regular browser window', network: "Can't reach the network. Try again.", starting: '', opening: '' },
-    detail: { password: 'Enter the password to open it.', link: '', 'new-password': 'Ask the person who shared it for the new one.', unsupported: "Private apps don't work in private windows or inside some apps.", network: '', starting: '', opening: '' },
+    heading: { password: 'This app is private', link: 'This app is private', 'new-password': 'This app has a new password', unsupported: 'Open this in a regular browser window', network: "Can't reach the network", starting: '', opening: '' },
+    detail: { password: 'Enter the password to open it.', link: 'Your link opens it.', 'new-password': 'Ask the person who shared it for the new one.', unsupported: "Private apps don't work in private windows or inside some apps.", network: '', starting: '', opening: '' },
+    kicker: 'Private app',
+    newPasswordTitled: 'This app has a new password. Ask the person who shared it for the new one.',
+    busy: { starting: 'Loading', opening: 'Opening' },
     wrong: "That didn't open this app.",
     network: "Can't reach the network. Try again.",
     kdf: {
@@ -46,21 +51,73 @@
       memory: "This device doesn't have enough memory to check the password.",
     },
     footer: 'Private on ArDrive',
+    password: 'Password',
+    remember: 'Remember on this device',
+    open: 'Open',
+    retry: 'Try again',
+    copy: 'Copy link',
+    copied: 'Copied',
   };
 
+  let ownerTitle = '';
+  const text = (id, value) => {
+    el(id).textContent = value;
+  };
   function setState(state, reason) {
     root.dataset.paState = state;
     if (reason) root.dataset.paReason = reason;
     else delete root.dataset.paReason;
-    el('pa-heading').textContent = STRINGS.heading[state] || '';
-    el('pa-detail').textContent = STRINGS.detail[state] || '';
-    el('pa-footer').textContent = state === 'starting' || state === 'opening' ? '' : STRINGS.footer;
+    // With an owner title it is the heading, under a small "Private app" caption.
+    const titled = !!ownerTitle && (state === 'password' || state === 'new-password' || state === 'link');
+    root.toggleAttribute('data-pa-titled', titled);
+    el('pa-kicker').hidden = !titled;
+    text('pa-kicker-label', titled ? STRINGS.kicker : '');
+    text('pa-heading', titled ? ownerTitle : STRINGS.heading[state] || '');
+    text('pa-detail', titled && state === 'new-password' ? STRINGS.newPasswordTitled : STRINGS.detail[state] || '');
+    text('pa-footer-link', STRINGS.footer);
+    el('pa-footer').hidden = state === 'starting' || state === 'opening';
     el('pa-form').hidden = !(state === 'password' || state === 'new-password' || state === 'link');
     // A link that carries the key needs no password, only the choice to remember.
     el('pa-password').hidden = el('pa-password-label').hidden = state === 'link';
     el('pa-password').required = state !== 'link';
     el('pa-network').hidden = state !== 'network';
     el('pa-unsupported').hidden = state !== 'unsupported';
+    const busy = state === 'starting' || state === 'opening';
+    el('pa-busy').hidden = !busy;
+    text('pa-busy-label', busy ? STRINGS.busy[state] : '');
+  }
+  function labels() {
+    text('pa-password-label', STRINGS.password);
+    text('pa-remember-label', STRINGS.remember);
+    text('pa-submit', STRINGS.open);
+    text('pa-retry', STRINGS.retry);
+    text('pa-copy', STRINGS.copy);
+  }
+  /** The owner's title and cover, from the head the publisher wrote. Text only
+   * through textContent; the cover only when it is an https URL (or this
+   * origin), loaded once, and hidden again if it does not load. */
+  function decorate(title) {
+    const t = typeof title === 'string' && title ? title : document.title;
+    ownerTitle = t && t.trim() && t !== 'Private app' ? t.trim() : '';
+    const meta = document.querySelector('meta[property="og:image"]');
+    const src = meta && meta.getAttribute('content');
+    if (!src) return;
+    let url;
+    try {
+      url = new URL(src, location.href);
+    } catch (e) {
+      return;
+    }
+    if (url.protocol !== 'https:' && url.origin !== location.origin) return;
+    const img = el('pa-cover');
+    if (img.getAttribute('src')) return; // once: a second load would go through the worker
+    img.onload = () => {
+      img.hidden = false;
+    };
+    img.onerror = () => {
+      img.hidden = true;
+    };
+    img.src = url.href;
   }
   const message = (text, reason) => {
     el('pa-message').textContent = text || '';
@@ -141,6 +198,8 @@
   }
 
   async function main() {
+    labels();
+    decorate();
     setState('starting');
     // The link's key stays in memory, and in the address, until it has been used or refused for good.
     const linkKey = core.linkKeyFromHash(location.hash);
@@ -180,6 +239,7 @@
     }
     const pid = config.publicationId;
     if (typeof config.title === 'string' && config.title) document.title = config.title;
+    decorate(config.title);
 
     // Guard against a reload loop: only count a reload the worker did not serve.
     const pre = await ask({ t: 'status' });
@@ -261,9 +321,18 @@
       return { result: net ? 'network' : 'wrong' };
     }
 
+    const refuse = () => {
+      el('pa-password').setAttribute('aria-invalid', 'true');
+      if (!el('pa-password').hidden) {
+        el('pa-password').focus();
+        el('pa-password').select();
+      }
+    };
+    el('pa-password').addEventListener('input', () => el('pa-password').removeAttribute('aria-invalid'));
     el('pa-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       message('');
+      el('pa-password').removeAttribute('aria-invalid');
       const remember = rememberBox.checked && !shared;
       el('pa-submit').disabled = true;
       try {
@@ -274,12 +343,14 @@
           pendingLink = null; // refused for good: out of the address, on to the password
           stripFragment();
           setState(st.changed ? 'new-password' : 'password');
-          return message(STRINGS.wrong);
+          refuse();
+          return message(STRINGS.wrong, 'wrong');
         }
         const { result, key, kind } = await openByInput(el('pa-password').value, remember);
         if (result === 'ok') return finishOk(key, remember);
         if (result === 'network') return message(STRINGS.network, 'network');
         if (result === 'kdf') return message(STRINGS.kdf[kind] || STRINGS.kdf.load, 'kdf-' + kind);
+        refuse();
         message(STRINGS.wrong, 'wrong');
       } finally {
         el('pa-submit').disabled = false;
@@ -315,7 +386,27 @@
     setState('unsupported', reason);
     el('pa-copy').onclick = () => {
       const link = location.origin + location.pathname;
-      if (navigator.clipboard) navigator.clipboard.writeText(link).catch(() => {});
+      const done = () => {
+        text('pa-copy', STRINGS.copied);
+        setTimeout(() => text('pa-copy', STRINGS.copy), 2000);
+      };
+      const fallback = () => {
+        const t = document.createElement('textarea');
+        t.value = link;
+        t.setAttribute('readonly', '');
+        t.style.position = 'fixed';
+        t.style.opacity = '0';
+        document.body.appendChild(t);
+        t.select();
+        try {
+          if (document.execCommand('copy')) done();
+        } catch (e) {
+          /* nothing more to try */
+        }
+        t.remove();
+      };
+      if (navigator.clipboard) navigator.clipboard.writeText(link).then(done, fallback);
+      else fallback();
     };
   }
 

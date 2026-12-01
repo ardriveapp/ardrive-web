@@ -1,0 +1,391 @@
+// Screenshots and checks of the unlock screens (PR4c), in a real browser.
+//
+//   node tool/private_app/unlock_screens.mjs
+//
+// Environment: PA_PORT (8200-8399, default 8310), PA_WORK, PA_SHOTS (default
+// ~/work/private-apps/pa4c-shots), PA_PLAYWRIGHT, PA_CHROMIUM.
+//
+// Saves every state in dark and light at 360 px and desktop, then checks:
+// no request leaves the stand-in gateway, Enter submits, the focus order, the
+// field's autocomplete, the error is announced, and an accessibility snapshot
+// of each state (written next to the screenshots).
+
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildFixture } from './build_fixture.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repo = path.resolve(here, '../..');
+const home = os.homedir();
+const pw = (() => {
+  for (const dir of [process.env.PA_PLAYWRIGHT, path.join(repo, 'tool/web_e2e/node_modules'), path.join(home, 'src/ardrive-web/tool/web_e2e/node_modules')].filter(Boolean)) {
+    try {
+      return createRequire(path.join(dir, 'x.js'))('playwright-core');
+    } catch (e) { /* next */ }
+  }
+  throw new Error('playwright-core not found; set PA_PLAYWRIGHT');
+})();
+
+const PORT = Number(process.env.PA_PORT || 8310);
+if (PORT < 8200 || PORT > 8399) throw new Error('use ports 8200-8399');
+const WORK = process.env.PA_WORK || path.join(home, 'work/private-apps');
+const SHOTS = process.env.PA_SHOTS || path.join(WORK, 'pa4c-shots');
+const FIXTURE = path.join(WORK, 'pa4c-fixture');
+const site = (label, p = '/') => `http://${label}.gw.localhost:${PORT}${p}`;
+const CTL = `http://localhost:${PORT}/_ctl`;
+const ctl = (q) => fetch(`${CTL}/set?${q}`);
+const point = (label, variant) => fetch(`${CTL}/point?label=${label}&variant=${variant}`);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const rows = [];
+const row = (name, ok, detail = '') => {
+  rows.push({ name, ok, detail });
+  console.log((ok ? 'PASS' : 'FAIL') + '  ' + name + (detail ? '  - ' + detail : ''));
+};
+
+fs.mkdirSync(SHOTS, { recursive: true });
+const keys = buildFixture(FIXTURE, {});
+const gw = spawn(process.execPath, [path.join(here, 'gateway.mjs'), FIXTURE, String(PORT)], { stdio: ['ignore', 'inherit', 'inherit'] });
+const gwPid = gw.pid;
+const stop = () => {
+  try { process.kill(gwPid); } catch (e) { /* gone */ }
+};
+process.on('exit', stop);
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { stop(); process.exit(1); });
+for (let i = 0; i < 50; i++) {
+  try { await fetch(`http://localhost:${PORT}/ar-io/info`); break; } catch (e) { await sleep(100); }
+}
+
+const exec = process.env.PA_CHROMIUM || path.join(home, '.cache/ms-playwright/chromium-1254/chrome-linux-arm64/chrome');
+const browser = await pw.chromium.launch({ headless: true, executablePath: exec });
+
+const SIZES = { phone360: { width: 360, height: 740 }, phone390: { width: 390, height: 844 }, desktop: { width: 1280, height: 800 } };
+const SCHEMES = ['dark', 'light'];
+const state = async (page) => page.evaluate(() => document.documentElement.dataset.paState);
+const until = async (page, want, ms = 20000) => {
+  const t = Date.now();
+  while (Date.now() - t < ms) {
+    if ((await state(page).catch(() => '')) === want) return true;
+    await sleep(100);
+  }
+  return false;
+};
+
+const external = [];
+const allowed = (u) => {
+  const x = new URL(u);
+  return x.hostname === 'localhost' || x.hostname.endsWith('.localhost') || x.protocol === 'data:' || x.protocol === 'blob:';
+};
+
+/** One scenario: open a page per size and scheme, get it into [want], run [shot]. */
+async function scenario(file, want, { prep, setup, sizes = ['phone360', 'desktop'] }) {
+  for (const scheme of SCHEMES) {
+    for (const size of sizes) {
+      const ctx = await browser.newContext({ viewport: SIZES[size], colorScheme: scheme, deviceScaleFactor: 1 });
+      ctx.on('request', (r) => {
+        if (!allowed(r.url())) external.push(r.url());
+      });
+      if (prep) await prep(ctx);
+      const page = await ctx.newPage();
+      await setup(page, ctx);
+      const ok = await until(page, want);
+      if (!ok) row(`${file} reaches ${want} (${scheme} ${size})`, false, String(await state(page).catch(() => '?')));
+      await sleep(250);
+      await page.screenshot({ path: path.join(SHOTS, `${file}-${scheme}-${size}.png`), fullPage: true });
+      if (scheme === 'dark' && size === 'phone360') {
+        const tree = await page.accessibility.snapshot({ interestingOnly: true });
+        fs.writeFileSync(path.join(SHOTS, `${file}.a11y.json`), JSON.stringify(tree, null, 1));
+      }
+      await ctx.close();
+    }
+  }
+  row(`${file}: screenshots saved`, true);
+}
+
+const noInfoLoss = async (page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+
+const seen = {};
+await ctl('swDelay=0&cover=0&title=');
+await scenario('1-starting', 'starting', {
+  setup: async (page) => {
+    await ctl('swDelay=60000');
+    await page.goto(site('basic'));
+  },
+});
+await ctl('swDelay=0');
+
+await scenario('2-password', 'password', { setup: (p) => p.goto(site('basic')) });
+
+// No owner title: the heading says the app is private.
+await ctl('title=%20');
+await scenario('2b-password-untitled', 'password', {
+  setup: async (p) => {
+    await p.goto(site('basic'));
+    await until(p, 'password');
+    if (!seen.un) {
+      seen.un = true;
+      const h = await p.evaluate(() => [document.getElementById('pa-heading').textContent, document.getElementById('pa-kicker').hidden]);
+      row('no owner title: heading stays "This app is private", no caption', h[0] === 'This app is private' && h[1] === true, JSON.stringify(h));
+    }
+  },
+});
+await ctl('title=');
+
+await scenario('3-password-wrong', 'password', {
+  setup: async (page) => {
+    await page.goto(site('basic'));
+    await until(page, 'password');
+    await page.fill('#pa-password', 'not the password');
+    await page.click('#pa-submit');
+    await page.waitForFunction(() => document.getElementById('pa-message').textContent.length > 0, null, { timeout: 30000 });
+  },
+});
+
+await scenario('4-new-password', 'new-password', {
+  setup: async (page, ctx) => {
+    await point('moves', 'basic');
+    await page.goto(site('moves'));
+    await until(page, 'password');
+    await page.fill('#pa-password', keys.basic.password);
+    await page.click('#pa-submit');
+    await page.waitForFunction(() => window.__done, null, { timeout: 40000 });
+    await point('moves', 'basic-v2');
+    await page.reload();
+    await until(page, 'new-password');
+    const t = await page.evaluate(() => [document.getElementById('pa-heading').textContent, document.getElementById('pa-detail').textContent]);
+    if (!seen.np) {
+      seen.np = true;
+      row('new password: heading is the title, detail has both sentences', t[0] === 'Secret app' && t[1] === 'This app has a new password. Ask the person who shared it for the new one.', JSON.stringify(t));
+    }
+  },
+});
+await point('moves', 'basic');
+
+await scenario('5-network', 'network', {
+  setup: async (p) => {
+    await ctl('pubDown=1');
+    await p.goto(site('basic'));
+    await until(p, 'network');
+    await ctl('pubDown=0');
+  },
+});
+
+await scenario('6-regular-window', 'unsupported', {
+  prep: (ctx) => ctx.addInitScript(() => Object.defineProperty(Navigator.prototype, 'serviceWorker', { get: () => undefined })),
+  setup: (p) => p.goto(site('basic')),
+  sizes: ['phone360', 'phone390', 'desktop'],
+});
+
+// Opening: submit the right password and hold the app's own files slow.
+await scenario('7-opening', 'opening', {
+  // The page reloads the moment it is in this state, so the reload is stopped
+  // to hold the screen for the shot (the navigation never commits).
+  prep: (ctx) =>
+    ctx.addInitScript(() => {
+      // The loader writes pa_go right before it reloads.
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k, v) {
+        if (k === 'pa_go') setTimeout(() => window.stop(), 0);
+        return set.call(this, k, v);
+      };
+    }),
+  setup: async (page) => {
+    await ctl('slow=0');
+    await page.goto(site('basic'));
+    await until(page, 'password');
+    await page.fill('#pa-password', keys.basic.password);
+    await page.click('#pa-submit');
+  },
+});
+await ctl('slow=0');
+
+// A link that carries the key: no password field, the remember choice and one button.
+await scenario('9-link', 'link', {
+  setup: (p) => p.goto(site('basic', '/#k=' + keys.basic.publicationKey)),
+});
+{
+  const ctx = await browser.newContext({ viewport: SIZES.phone360 });
+  const page = await ctx.newPage();
+  await page.goto(site('basic', '/#k=' + keys.basic.publicationKey));
+  await until(page, 'link');
+  const r = await page.evaluate(() => ({ pw: document.getElementById('pa-password').getBoundingClientRect().height, label: document.getElementById('pa-password-label').getBoundingClientRect().height, remember: document.getElementById('pa-remember').checked, active: document.activeElement.id, heading: document.getElementById('pa-heading').textContent, hash: location.hash.length }));
+  row('link state: detail line "Your link opens it."', (await page.textContent('#pa-detail')) === 'Your link opens it.');
+  row('link state: no password field or label, remember on, focus on Open, key still in the address until used', r.pw === 0 && r.label === 0 && r.remember && r.active === 'pa-submit' && r.hash > 0, JSON.stringify(r));
+  await page.press('#pa-submit', 'Enter');
+  await page.waitForFunction(() => window.__done, null, { timeout: 40000 }).then(() => row('link state: Open (Enter) opens the app', true), () => row('link state: Open (Enter) opens the app', false));
+  await ctx.close();
+}
+
+// The KDF cannot run: a calm message that never says the password was wrong.
+await scenario('10-kdf-failure', 'password', {
+  setup: async (page) => {
+    await ctl('noKdf=1');
+    await page.goto(site('basic'));
+    await until(page, 'password');
+    await page.fill('#pa-password', keys.basic.password);
+    await page.press('#pa-password', 'Enter');
+    await page.waitForFunction(() => document.getElementById('pa-message').textContent.length > 0, null, { timeout: 30000 });
+    if (!seen.kdf) {
+      seen.kdf = true;
+      const m = await page.evaluate(() => [document.getElementById('pa-message').textContent, document.getElementById('pa-message').dataset.reason, document.getElementById('pa-password').getAttribute('aria-invalid')]);
+      row('KDF failure: calm message, reason kdf-load, never "wrong password", field not marked invalid', m[0] === "Couldn't check the password here. Try again." && m[1] === 'kdf-load' && !/didn't open/.test(m[0]) && m[2] === null, JSON.stringify(m));
+    }
+  },
+});
+await ctl('noKdf=0');
+
+// A shared origin (path-form link): no remember box.
+await scenario('11-shared-origin', 'password', {
+  setup: async (page) => {
+    await page.goto(site('pathform', '/' + 'A'.repeat(43) + '/'));
+    await until(page, 'password');
+    if (!seen.shared) {
+      seen.shared = true;
+      const h = await page.evaluate(() => [document.getElementById('pa-remember').closest('label').getBoundingClientRect().height, window.__paShared]);
+      row('shared origin: the remember box is not there', h[0] === 0 && h[1] === true, JSON.stringify(h));
+    }
+  },
+});
+
+// The loader file is missing: a visible failure, not a blank page.
+await scenario('12-loader-missing', 'unsupported', {
+  setup: async (page) => {
+    await ctl('noLoader=1');
+    await page.goto(site('basic'));
+    await until(page, 'unsupported');
+  },
+});
+await ctl('noLoader=0');
+{
+  const ctx = await browser.newContext({ viewport: SIZES.phone360 });
+  const page = await ctx.newPage();
+  await ctl('noLoader=1');
+  await page.goto(site('basic'));
+  await until(page, 'unsupported');
+  const t = await page.evaluate(() => [document.getElementById('pa-heading').textContent, document.getElementById('pa-detail').textContent, document.getElementById('pa-reload').getBoundingClientRect().height, document.documentElement.dataset.paReason]);
+  row('loader missing: heading, detail and a Reload button', t[0] === 'This app could not start' && t[1] === 'Reload to try again.' && t[2] >= 44 && t[3] === 'loader-missing', JSON.stringify(t));
+  await ctl('noLoader=0');
+  await page.click('#pa-reload');
+  await until(page, 'password');
+  row('loader missing: Reload brings the page back once the loader is served', (await state(page)) === 'password');
+  await ctx.close();
+}
+
+// No script at all.
+for (const scheme of SCHEMES) {
+  for (const size of ['phone360', 'desktop']) {
+    const ctx = await browser.newContext({ viewport: SIZES[size], colorScheme: scheme, javaScriptEnabled: false });
+    const page = await ctx.newPage();
+    await page.goto(site('basic'));
+    await sleep(500);
+    if (!seen.ns) {
+      seen.ns = true;
+      const t = await page.textContent('#pa-noscript');
+      row('no script: the page says it needs JavaScript, with no empty link', t === 'This app needs JavaScript to open.' && (await page.isHidden('#pa-footer')), t);
+    }
+    await page.screenshot({ path: path.join(SHOTS, `13-noscript-${scheme}-${size}.png`), fullPage: true });
+    await ctx.close();
+  }
+}
+row('13-noscript: screenshots saved', true);
+
+// The owner's title and cover, and a hostile title that must stay text.
+await ctl('cover=1&title=' + encodeURIComponent('Marta\'s <img src=x onerror=window.__pwn=1> field notes, a very long title that has to wrap on a phone without breaking the card'));
+await scenario('8-title-cover', 'password', { setup: (p) => p.goto(site('basic')) });
+{
+  const ctx = await browser.newContext({ viewport: SIZES.phone360 });
+  const page = await ctx.newPage();
+  await page.goto(site('basic'));
+  await until(page, 'password');
+  await sleep(500);
+  const r = await page.evaluate(() => ({
+    pwn: window.__pwn === 1,
+    title: document.getElementById('pa-heading').textContent,
+    imgs: document.querySelectorAll('.pa-body img, #pa-heading img').length,
+    cover: document.getElementById('pa-cover').hidden === false && document.getElementById('pa-cover').naturalWidth > 0,
+    overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+  }));
+  row('footer link goes to ardrive.io in a new tab, noopener noreferrer', await page.evaluate(() => { const a = document.getElementById('pa-footer-link'); return a.href === 'https://ardrive.io/' && a.target === '_blank' && a.rel === 'noopener noreferrer'; }));
+  row('title with markup stays text, never runs', !r.pwn && r.imgs === 0 && r.title.startsWith('Marta\'s <img'), JSON.stringify(r.title).slice(0, 60));
+  row('same-origin cover image shows', r.cover);
+  row('long title does not overflow at 360 px', !r.overflow);
+  await ctx.close();
+}
+await ctl('cover=0&title=');
+
+// ---- checks on the password screen ----
+{
+  const ctx = await browser.newContext({ viewport: SIZES.phone360 });
+  ctx.on('request', (r) => {
+    if (!allowed(r.url())) external.push(r.url());
+  });
+  const page = await ctx.newPage();
+  await page.goto(site('basic'));
+  await until(page, 'password');
+  const ac = await page.getAttribute('#pa-password', 'autocomplete');
+  row('password field has autocomplete=current-password', ac === 'current-password', ac);
+  row('remember is checked by default', await page.isChecked('#pa-remember'));
+  row('the owner title is the heading, under a "Private app" caption', (await page.textContent('#pa-heading')) === 'Secret app' && (await page.textContent('#pa-kicker')) === 'Private app' && (await page.textContent('#pa-detail')) === 'Enter the password to open it.' && (await page.textContent('label[for=pa-password]')) === 'Password');
+  row('the error container is an alert', (await page.getAttribute('#pa-message', 'role')) === 'alert');
+  // Focus order: the field is focused on arrival, then remember, Open, the footer link.
+  const order = [];
+  order.push(await page.evaluate(() => document.activeElement.id));
+  for (let i = 0; i < 3; i++) {
+    await page.keyboard.press('Tab');
+    order.push(await page.evaluate(() => document.activeElement.id));
+  }
+  row('focus order: password, remember, open, footer link', order.join(',') === 'pa-password,pa-remember,pa-submit,pa-footer-link', order.join(','));
+  // Targets.
+  const sizes = await page.evaluate(() => ['pa-password', 'pa-submit', 'pa-footer-link'].map((id) => [id, document.getElementById(id).getBoundingClientRect().height]).concat([['remember-row', document.querySelector('.pa-check').getBoundingClientRect().height]]));
+  row('targets are at least 44 px tall', sizes.every(([, h]) => h >= 44), JSON.stringify(sizes));
+  // Focus is visible.
+  await page.focus('#pa-submit');
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  const ring = await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle + ' ' + getComputedStyle(document.activeElement).outlineWidth);
+  row('keyboard focus shows a ring', /solid 2px/.test(ring), ring);
+  // Enter submits, wrong first.
+  await page.fill('#pa-password', 'wrong');
+  await page.press('#pa-password', 'Enter');
+  await page.waitForFunction(() => document.getElementById('pa-message').textContent.length > 0, null, { timeout: 30000 });
+  row('Enter submits; a wrong password says so', (await page.textContent('#pa-message')) === "That didn't open this app.");
+  row('error is attached to the field and focus returns to it', (await page.getAttribute('#pa-password', 'aria-invalid')) === 'true' && (await page.evaluate(() => document.activeElement.id)) === 'pa-password');
+  await page.fill('#pa-password', keys.basic.password);
+  await page.press('#pa-password', 'Enter');
+  await page.waitForFunction(() => window.__done, null, { timeout: 40000 }).then(() => row('Enter submits; the right password opens the app', true), () => row('Enter submits; the right password opens the app', false));
+  await ctx.close();
+}
+// Reduced motion, and no horizontal scroll at 360 on every state.
+{
+  const ctx = await browser.newContext({ viewport: SIZES.phone360, reducedMotion: 'reduce' });
+  const page = await ctx.newPage();
+  await page.goto(site('basic'));
+  await until(page, 'password');
+  row('no horizontal scroll at 360 px', await noInfoLoss(page));
+  await ctx.close();
+}
+// Copy link puts the page's address on the clipboard and says so.
+{
+  const ctx = await browser.newContext({ viewport: SIZES.phone360, permissions: ['clipboard-read', 'clipboard-write'] });
+  await ctx.addInitScript(() => Object.defineProperty(Navigator.prototype, 'serviceWorker', { get: () => undefined }));
+  const page = await ctx.newPage();
+  await page.goto(site('basic', '/some/deep/path'));
+  await until(page, 'unsupported');
+  await page.click('#pa-copy');
+  await sleep(200);
+  const clip = await page.evaluate(() => navigator.clipboard.readText());
+  row('Copy link copies the address, and the button says Copied', clip === site('basic', '/some/deep/path') && (await page.textContent('#pa-copy')) === 'Copied', clip);
+  const hasStyle = await page.evaluate(() => getComputedStyle(document.getElementById('pa-heading')).fontWeight);
+  row('stylesheet loads from a deep path', hasStyle === '700', hasStyle);
+  await ctx.close();
+}
+
+row('no request left the stand-in gateway (all screens)', external.length === 0, external.slice(0, 3).join(' '));
+await browser.close();
+const fail = rows.filter((r) => !r.ok).length;
+fs.writeFileSync(path.join(SHOTS, 'results.json'), JSON.stringify(rows, null, 1));
+console.log(`== unlock screens: ${rows.length - fail} pass, ${fail} fail -> ${SHOTS}`);
+process.exit(fail ? 1 : 0);
