@@ -432,7 +432,8 @@ label {
   display: block;
   width: 100%;
   min-height: 44px;
-  padding: 0 12px;
+  padding: 10px 12px;
+  resize: none;
   border: 1px solid var(--stroke-high);
   border-radius: 6px;
   background: var(--container-l0);

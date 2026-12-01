@@ -138,11 +138,13 @@
   const detailsText = () =>
     ['Private app details', 'reason: ' + (root.dataset.paReason || root.dataset.paState), 'loader: ' + LOADER_BUILD, 'worker: ' + workerInfo.state + (workerInfo.build ? ' (' + workerInfo.build + ')' : ''), 'recent: ' + (workerInfo.fails.join(', ') || 'none')].join('\n');
   /** Puts [value] on the clipboard; where that is not allowed, shows it in a field to copy by hand. */
-  function copyText(value, done) {
+  function copyText(value, done, label) {
     const manual = () => {
       el('pa-copy-fallback').hidden = false;
       text('pa-copy-hint', STRINGS.holdToCopy);
       const box = el('pa-copy-url');
+      box.setAttribute('aria-label', label);
+      box.rows = value.indexOf('\n') >= 0 ? value.split('\n').length : 3;
       box.value = value;
       box.focus();
       box.select();
@@ -288,7 +290,7 @@
     el('pa-details').onclick = () => copyText(detailsText(), () => {
       text('pa-details', STRINGS.copied);
       setTimeout(() => text('pa-details', STRINGS.details), 2000);
-    });
+    }, STRINGS.details);
     setState('starting');
     // The link's key stays in memory, and in the address, until it has been used or refused for good.
     const linkKey = core.linkKeyFromHash(location.hash);
@@ -420,7 +422,7 @@
             const r = await sendKey(key, remember);
             if (r === 'ok') return { result: 'ok', key };
             if (r === 'invalid') return { result: 'invalid' };
-            if (r === 'network') net = true;
+            if (r === 'network') return { result: 'network' }; // the slot opened: the network is the problem, not the password
           } catch (e) {
             // A slot that did not open is a wrong password for that slot; a worker that could not run is not.
             if (e && e.kind) kdfError = kdfError || e.kind;
@@ -526,7 +528,7 @@
       copyText(location.href, () => {
         text('pa-copy', STRINGS.copied);
         setTimeout(() => text('pa-copy', STRINGS.copy), 2000);
-      });
+      }, STRINGS.copy);
     };
   }
 

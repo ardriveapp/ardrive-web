@@ -357,6 +357,7 @@ importScripts('_pa/core.js');
   let penalty = 0; // consecutive pauses, which doubles the next
   let trial = false;
   let trialAt = 0;
+  let trialExpired = -1; // the token of the trial whose time is up
   let trialGen = 0; // counts the trials that have ended
   let trialFailedGen = -1; // the trial that was answered with a 429 or 503
   const trialWaiters = [];
@@ -374,13 +375,17 @@ importScripts('_pa/core.js');
         continue;
       }
       if (penalty === 0) return { mode: 'go' };
-      if (!trial || Date.now() - Math.floor(trialAt) > TRIAL_MAX_MS) {
+      if (!trial || trialExpired === trialAt) {
         trial = true; // (a trial that never answered does not hold the others for ever)
         const at = (trialAt = Date.now() + Math.random()); // its token: only the trial that is current may end it
         // When its time is up the waiters are woken, so one of them can take its place even if its fetch has not settled.
         setTimeout(() => {
-          if (trial && trialAt === at) for (const w of trialWaiters.splice(0)) w();
-        }, TRIAL_MAX_MS + 1);
+          // The timer, not the wall clock, says the trial is old (a clock that is adjusted must not keep a woken waiter waiting).
+          if (trial && trialAt === at) {
+            trialExpired = at;
+            for (const w of trialWaiters.splice(0)) w();
+          }
+        }, TRIAL_MAX_MS);
         return { mode: 'trial', at };
       }
       const gen = trialGen;
@@ -392,8 +397,13 @@ importScripts('_pa/core.js');
   function afterRead(r, mode, at) {
     // A 429, any 5xx and a read that got no answer (or was given up) are one gateway in trouble: all of them pause every read.
     const pause = !r || r.status === 429 || r.status >= 500;
-    if (r && r.ok) penalty = 0;
-    else if (r && !pause) penalty = 0; // it answered, and the answer is a plain no
+    // Only the current trial, or a plain read when no trial is live, may clear the penalty: a late answer from a replaced trial must not open the gate under the replacement.
+    const mayClear = mode === 'trial' ? at === trialAt : !trial;
+    if (r && r.ok) {
+      if (mayClear) penalty = 0;
+    } else if (r && !pause) {
+      if (mayClear) penalty = 0; // it answered, and the answer is a plain no
+    }
     else if (pause) {
       const ra = r ? retryAfterMs(r) : null;
       let ms = jitter(BACKOFF_BASE_MS * 2 ** Math.min(penalty, 6));
@@ -688,10 +698,10 @@ importScripts('_pa/core.js');
     let key;
     try {
       key = await toKey(bytes);
+      const prevCache = cacheName; // before useConfig moves it
       useConfig(fetched.config);
       const block = await openSealedVerified(fetched.config, key, false);
       if (!block) return { ok: false, reason: 'wrong' };
-      const prevCache = cacheName;
       setState(key, !keep, fetched.config, block, page);
       pruneCache(prevCache);
     } catch (e) {

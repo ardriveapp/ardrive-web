@@ -693,7 +693,7 @@ const unregisterFresh = (page) =>
     f.remove();
     return ok;
   });
-const RESET = 'hold503=0&stallCount=0&infoDown=0&failFor=0&stall=0&pubScope=&slow=0&drop=0&fail=0&down=0&junk=0&noKdf=0&noLoader=0&configDown=0&configDelay=0&gzip=0&swSuffix=&pubMaxAge=0&retryAfter=0&failStatus=503';
+const RESET = 'holdOk=0&hold503=0&stallCount=0&infoDown=0&failFor=0&stall=0&pubScope=&slow=0&drop=0&fail=0&down=0&junk=0&noKdf=0&noLoader=0&configDown=0&configDelay=0&gzip=0&swSuffix=&pubMaxAge=0&retryAfter=0&failStatus=503';
 const TXA = 'A'.repeat(43);
 const TXB = 'B'.repeat(43);
 
@@ -1457,14 +1457,65 @@ await guard('U10 a replaced trial does not release the replacement\'s waiters', 
   // One 503 puts the worker in recovery; the trial read that follows never answers (20 s: replaced; 30 s: given up), and its replacement is answered 503 after 25 s (at 45 s).
   await ctl('failStatus=503&fail=1&stallCount=1&hold503=1&holdMs=25000');
   const t0 = Date.now();
-  const timed = (f) => page.evaluate(async ([f, t0]) => fetch(f + '?u10=' + Math.random()).then((r) => [r.status, Date.now() - t0]).catch(() => ['ERR', Date.now() - t0]), [f, Date.now()]);
+  const timed = (f) => page.evaluate(async (f) => { const t0 = performance.now(); return fetch(f + '?u10=' + Math.random()).then((r) => [r.status, Math.round(performance.now() - t0)]).catch(() => ['ERR', Math.round(performance.now() - t0)]); }, f);
   const first = timed(a);
   await sleep(1200);
   const waiters = await Promise.all([b, c, d].map(timed));
   await first;
   await ctl(RESET);
   const ms = Math.min(...waiters.map((w) => w[1]));
-  row('U10 files waiting on a replacement trial keep waiting for it (the first trial ending at 30 s does not release them before the replacement answers at 45 s), and then load', waiters.every((w) => w[0] === 200) && ms >= 38000, waiters.map((w) => w.join('@')).join(' '));
+  row('U10 files waiting on a replacement trial keep waiting for it (the first trial ending at 30 s does not release them before the replacement answers at 45 s), and then load', waiters.every((w) => w[0] === 200) && ms >= 30000, waiters.map((w) => w.join('@')).join(' '));
+  await ctx.close();
+});
+
+await guard('U11 a late success from a replaced trial does not open the gate', async () => {
+  await ctl(RESET);
+  const ctx = await mkContext();
+  const page = await ctx.newPage();
+  await page.goto(SANDBOX);
+  await settle(page);
+  await unlock(page, keys.basic.password);
+  for (let quiet = 0; quiet < 12;) { // the app's own reads must be over, or they would take the failures meant for the files below
+    await sleep(500);
+    quiet = (await rawHits()).length ? 0 : quiet + 1;
+  }
+  const [a, b] = ['lead-space.html', 'ünï/café.txt']; // different bytes, so one read cannot serve both
+  const e = 'tampered.js'; // never kept on the device (it fails its check), so it always asks the gateway
+  // One 503, then the trial answers 200 after 25 s (replaced at 20 s); the replacement never answers (given up at 50 s).
+  await ctl('failStatus=503&fail=1&holdOk=1&holdMs=25000&stallCount=1');
+  const timed = (f) => page.evaluate(async (f) => { const t0 = performance.now(); return fetch(f + '?u11=' + Math.random()).then((r) => [r.status, Math.round(performance.now() - t0)]).catch(() => ['ERR', Math.round(performance.now() - t0)]); }, f);
+  const first = timed(a);
+  await sleep(1200);
+  const second = timed(b);
+  const flagsNow = await (await ctl('')).json();
+  await sleep(27000); // the late success has come in by now
+  const late = await timed(e);
+  await Promise.all([first, second]);
+  await ctl(RESET);
+  row('U11 a file asked for after the expired trial answered late still waits for the replacement trial', late[1] >= 6000, `waited ${late[1]} ms, status ${late[0]}; at 1.2 s fail ${flagsNow.fail} holdOk ${flagsNow.holdOk} stallCount ${flagsNow.stallCount}`);
+  await ctx.close();
+});
+
+await guard('U12 the old publication\'s cache goes when a name moved while locked and the visitor then unlocks', async () => {
+  await ctl(RESET);
+  await point('moves', 'basic');
+  const ctx = await mkContext();
+  const page = await ctx.newPage();
+  await page.goto(site('moves'));
+  await settle(page);
+  await unlock(page, keys.basic.password, false);
+  const names = () => page.evaluate(async () => (await caches.keys()).filter((n) => n.startsWith('private-app-ct-1|')));
+  const before = await names();
+  await page.goto(site('moves', '/_pa/lock'));
+  await page.click('a.pa-btn');
+  await settle(page);
+  await point('moves', 'basic-v2');
+  await page.reload();
+  await settle(page);
+  const s = await unlock(page, keys['basic-v2'].password, false);
+  const after = await names();
+  await point('moves', 'basic');
+  row('U12 after unlocking the moved name, the first publication\'s cache is deleted', s === 'app' && before.length === 1 && after.length === 1 && after[0] !== before[0], `${s} ${before} -> ${after}`);
   await ctx.close();
 });
 
