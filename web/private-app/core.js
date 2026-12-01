@@ -314,7 +314,8 @@
     need(entry.encoding === undefined || typeof entry.encoding === 'string', what + '.encoding must be a string');
     // gzip: capped and GCM; CTR: only the types it may carry (see refuseEntry).
     need(entryRefusal(entry) === null, what + ': ' + entryRefusal(entry));
-    // `fileId` is for the owner's client; the loader does not use it, so it is not checked.
+    // `fileId` is for the owner's client; the loader does not use it, so any string will do.
+    need(entry.fileId === undefined || typeof entry.fileId === 'string', what + '.fileId must be a string');
   }
 
   function readAppBlock(block) {
