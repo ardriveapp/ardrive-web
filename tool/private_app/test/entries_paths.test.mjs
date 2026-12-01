@@ -62,15 +62,18 @@ test('entry validation: what is allowed', () => {
     (b) => { b.paths['assets/logo.png'].encoding = 'br'; },
     (b) => { b.paths['assets/logo.png'].encoding = ''; },
     (b) => { delete b.paths['assets/logo.png'].fileId; },
-    // The loader does not use fileId, so it does not check it.
+    // The loader does not use fileId: any string will do.
     (b) => { b.paths['assets/logo.png'].fileId = '71C2D3E4-F5A6-4B7C-8D9E-0F1A2B3C4D5E'; },
-    (b) => { b.paths['assets/logo.png'].fileId = 7; },
     (b) => { b.paths['assets/logo.png'].extra = { any: 'thing' }; },
     (b) => { b.paths['assets/logo.png'].size = 0; },
     (b) => { b.extra = 1; },
     (b) => { delete b.pad; },
     (b) => { delete b.fallback; },
   ]) assert.ok(core.readSealedBlock(withBlock(change), config));
+});
+
+test('entry validation: a fileId that is not a string is refused, as in the spec', () => {
+  assert.throws(() => core.readSealedBlock(withBlock((b) => { b.paths['assets/logo.png'].fileId = 7; }), config));
 });
 
 test('block validation: index, fallback, shape', () => {
