@@ -1984,7 +1984,7 @@ class _MobileFolderNavigationState extends State<MobileFolderNavigation> {
       ),
     );
 
-    final strip = albumStrip;
+    final strip = widget.albumStrip;
     if (strip == null) return titleRow;
     return Column(
       mainAxisSize: MainAxisSize.min,
