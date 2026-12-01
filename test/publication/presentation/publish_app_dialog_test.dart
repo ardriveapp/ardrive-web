@@ -292,7 +292,7 @@ void main() {
       ),
       AppBlockerKind.ctrIndex: (
         text:
-            'The first page can’t be a large file of this type. Upload it again as a smaller file, then publish:',
+            'These pages open the app, so they can’t be large files of this type. Upload them again as smaller files, then publish:',
         listed: true
       ),
       AppBlockerKind.gzipOnCtr: (

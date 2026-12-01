@@ -8655,7 +8655,7 @@
   "webPagesAppKeyReadFailed": "No se pudo leer la clave de esta aplicación. Comprueba tu conexión e inténtalo de nuevo.",
   "webPagesPageKeyReadFailed": "No se pudo leer la clave de esta página. Comprueba tu conexión e inténtalo de nuevo.",
   "publishAppBlockEncoding": "Estos archivos usan una compresión que una aplicación no puede abrir. Vuelve a subirlos y luego publica:",
-  "publishAppBlockCtrIndex": "La primera página no puede ser un archivo grande de este tipo. Vuelve a subirla como un archivo más pequeño y luego publica:",
+  "publishAppBlockCtrIndex": "Estas páginas abren la app, así que no pueden ser archivos grandes de este tipo. Vuelve a subirlas como archivos más pequeños y luego publica:",
   "publishAppBlockNewerPending": "{count, plural, =1{1 archivo tiene una versión más reciente que aún no está confirmada en Arweave. Podrás publicar cuando lo esté, normalmente en menos de una hora.} other{{count} archivos tienen una versión más reciente que aún no está confirmada en Arweave. Podrás publicar cuando lo esté, normalmente en menos de una hora.}}",
   "publishAppEarlierUsed": "Versión anterior usada: {paths}",
   "publishUpdateAppTitle": "Actualizar aplicación",

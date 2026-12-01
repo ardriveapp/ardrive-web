@@ -174,7 +174,16 @@ class WebPagesCubit extends Cubit<WebPagesState> {
     for (var i = 0; i < wanted.length; i += 2) {
       if (!current()) return;
       final batch = wanted.skip(i).take(2).toList();
-      final titles = await Future.wait(batch.map(read));
+      // One failed read leaves only its row on the folder name: the rest of
+      // the batch, and the batches after it, still go ahead.
+      final titles = await Future.wait(batch.map((txId) async {
+        try {
+          return await read(txId);
+        } catch (e) {
+          logger.w('[web pages] a title could not be read: $e');
+          return null;
+        }
+      }));
       for (var j = 0; j < batch.length; j++) {
         // A failed read is not remembered: asked again with the next list.
         final title = titles[j];

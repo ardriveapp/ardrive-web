@@ -162,6 +162,42 @@ void main() {
     expect(cubit.state.pages.single.title, 'Docs');
   });
 
+  test('one title read that throws leaves the other rows and batches read',
+      () async {
+    await drive('site');
+    for (final id in ['a', 'b', 'c']) {
+      await folder(id, 'site', 'Folder $id');
+    }
+    whenListen(
+      publications,
+      const Stream<PublicationsState>.empty(),
+      initialState: PublicationsState({
+        'site': DrivePublications(publications: [
+          for (final (i, id) in ['a', 'b', 'c'].indexed)
+            _publication('p-$id',
+                driveId: 'site', folderId: id, at: DateTime(2026, 4, i + 1)),
+        ]),
+      }),
+    );
+    final cubit = WebPagesCubit(
+      driveDao: db.driveDao,
+      publicationsCubit: publications,
+      profileCubit: profileCubit,
+      readTitle: (txId) async {
+        if (txId == 'p-b-tx') throw StateError('prefs broke');
+        return 'Title of $txId';
+      },
+    );
+    addTearDown(cubit.close);
+    final state = await cubit.stream.firstWhere((s) =>
+        s.pages.length == 3 &&
+        s.pages.where((p) => p.title.startsWith('Title of')).length == 2);
+    final titles = {for (final p in state.pages) p.folderName: p.title};
+    expect(titles['Folder a'], 'Title of p-a-tx');
+    expect(titles['Folder b'], 'Folder b');
+    expect(titles['Folder c'], 'Title of p-c-tx');
+  });
+
   test('a title that arrives after the owner left is not shown', () async {
     await drive('site');
     await folder('docs', 'site', 'Docs');
