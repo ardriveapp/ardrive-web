@@ -730,6 +730,16 @@ class AppState extends State<App> {
           create: (context) => PublicationRepository(
             graphQLRetry: arweave.graphQLRetry,
             gatewayUrl: () => configService.config.publicationGatewayUrl,
+            // The release's loader is checked against a second gateway: the
+            // data gateway when it is another one.
+            crossCheckGatewayUrls: () {
+              final data =
+                  configService.config.arweaveGatewayForDataRequest.url;
+              return Uri.parse(data).host ==
+                      Uri.parse(configService.config.publicationGatewayUrl).host
+                  ? defaultCrossCheckGatewayUrls
+                  : [data];
+            },
           ),
         ),
         // Names (docs/NAMES.md). Built on first read, which nothing does

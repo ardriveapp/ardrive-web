@@ -20,7 +20,8 @@ import 'package:ardrive/publication/domain/publication_config.dart';
 import 'package:ardrive_utils/ardrive_utils.dart' show DrivePrivacyTag;
 import 'package:ardrive_crypto/ardrive_crypto.dart' show cipherBufferImpl;
 import 'package:arweave/arweave.dart';
-import 'package:archive/archive.dart' show GZipDecoder;
+import 'package:ardrive/core/crypto/stored_encoding.dart'
+    show StoredEncodingException, decodeStoredData;
 import 'package:cryptography/cryptography.dart' show Mac, SecretBox, SecretKey;
 import 'package:http/http.dart' as http;
 
@@ -694,10 +695,15 @@ class PublicationPublisher {
     }
   }
 
+  /// The length a reader gets back, by the decoder readers use; -1 when
+  /// that decoder refuses the stored bytes.
   int _decodedLength(Uint8List plain, SealedAppEntry entry) {
-    if (entry.encoding != 'gzip') return plain.length;
-    if (plain.length < 2 || plain[0] != 0x1f || plain[1] != 0x8b) return -1;
-    return GZipDecoder().decodeBytes(plain).length;
+    try {
+      return decodeStoredData(plain, declared: entry.encoding, size: entry.size)
+          .length;
+    } on StoredEncodingException {
+      return -1;
+    }
   }
 
   /// The block as a reader will read it, checked before anything is signed:

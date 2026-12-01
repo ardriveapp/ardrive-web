@@ -58,7 +58,7 @@ void main() {
 
     expect(
       find.text(
-        'Smaller storage. ArDrive Desktop, the CLI and older versions save these files unreadable.',
+        'Smaller storage. ArDrive Desktop, the CLI and older ArDrive versions download these as compressed files that won’t open.',
       ),
       findsOneWidget,
     );

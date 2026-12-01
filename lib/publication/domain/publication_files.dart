@@ -358,7 +358,7 @@ String buildPublicationManifest(
 /// it can control the origin; the rest are under `_pa/`, which is the
 /// loader's (docs/ArweaveFS.md, "Manifest of a version 3 page").
 ///
-/// `_pa/core.js` is not in the spec's list, but `sw.js`, `kdf-worker.js` and
+/// `_pa/core.js` is in the spec's list; `sw.js`, `kdf-worker.js` and
 /// the unlock page all load it.
 const privateAppLoaderPaths = {
   'sw.js': 'private-app/sw.js',

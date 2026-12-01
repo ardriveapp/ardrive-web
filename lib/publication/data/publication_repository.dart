@@ -19,6 +19,17 @@ import 'package:ardrive_utils/ardrive_utils.dart' show EntityTag, EntityTypeTag;
 import 'package:equatable/equatable.dart';
 import 'package:http/http.dart' as http;
 
+/// How long one read of the release (or of a gateway) may take.
+const releaseReadTimeout = Duration(seconds: 20);
+
+/// ar.io gateways the release's loader is cross-checked against when the
+/// app's data gateway is the publication gateway too.
+const defaultCrossCheckGatewayUrls = [
+  'https://ar-io.net',
+  'https://permagate.io',
+  'https://ar-io.dev',
+];
+
 /// IDs in one `transactions(ids:)` query of a data cipher lookup. Gateways
 /// take more (turbo-gateway 250), but 100 is what the app already asks for.
 const dataCipherChunkSize = 100;
@@ -95,7 +106,11 @@ class PublishedContent {
     required this.paths,
     this.keywords = const [],
     this.generatedCard = false,
+    this.configTxId,
   });
+
+  /// The transaction its `publication.json` was read from.
+  final String? configTxId;
 
   final PublicationConfig config;
 
@@ -177,7 +192,11 @@ class PublishedApp {
     required this.description,
     this.keywords = const [],
     this.paths = const {},
+    this.configTxId,
   });
+
+  /// The transaction its `publication.json` was read from.
+  final String? configTxId;
 
   /// Its `publication.json` as it was read: [slotsOf] and
   /// [ownerPublicationKey] (with `allowApp`) take the slots and the key from
@@ -215,8 +234,11 @@ class PublicationRepository {
     required String Function() gatewayUrl,
     http.Client? client,
     Future<Uint8List?> Function(String path)? ownFile,
+    List<String> Function()? crossCheckGatewayUrls,
   })  : _graphQLRetry = graphQLRetry,
         _gatewayUrl = gatewayUrl,
+        _crossCheckGatewayUrls =
+            crossCheckGatewayUrls ?? (() => defaultCrossCheckGatewayUrls),
         _client = client ?? http.Client(),
         _ownFile = ownFile;
 
@@ -229,6 +251,15 @@ class PublicationRepository {
   /// given, the web app fetches it from its own origin and any other build
   /// has none.
   final Future<Uint8List?> Function(String path)? _ownFile;
+
+  /// Gateways other than the publication gateway, to check the release's
+  /// loader against. Tried in order until one answers.
+  final List<String> Function() _crossCheckGatewayUrls;
+
+  /// Releases read this session, by manifest ID: a manifest is immutable, so
+  /// the next dialog doesn't read it again. Only releases with no loader
+  /// problem are kept, so a gateway that failed once is asked again.
+  final _releases = <String, PublicationRelease>{};
 
   /// What this session published, by the wallet that published it: one tab
   /// can sign out and in as someone else.
@@ -367,6 +398,7 @@ class PublicationRepository {
     final raw = json.decode(text) as Map;
     final keywords = raw['keywords'];
     return PublishedContent(
+      configTxId: configId,
       config: config,
       generatedCard: raw['generatedSocialCard'] == true,
       keywords: keywords is List ? [...keywords.whereType<String>()] : const [],
@@ -413,6 +445,7 @@ class PublicationRepository {
     }
     final keywords = settings['keywords'];
     return PublishedApp(
+      configTxId: configId,
       settings: settings,
       folderId: scope['folderId'] as String,
       title: settings['title'] as String,
@@ -449,6 +482,8 @@ class PublicationRepository {
   /// read through the gateway for the release it points at.
   Future<PublicationRelease> readRelease(String viewer) async {
     final manifestId = _isTxId(viewer) ? viewer : await _resolveName(viewer);
+    final cached = _releases[manifestId];
+    if (cached != null) return cached;
     final manifest = await _readJson(manifestId);
     if (manifest['manifest'] != 'arweave/paths') {
       throw PublicationReadException('$manifestId is not a path manifest');
@@ -507,7 +542,7 @@ class PublicationRepository {
         }
       }
     }
-    return PublicationRelease(
+    final release = PublicationRelease(
       manifestId: manifestId,
       manifest: manifest,
       indexHtml: utf8.decode(await _read(indexId)),
@@ -515,22 +550,33 @@ class PublicationRepository {
       publicationVersion: publicationVersion,
       privateApps: privateApps,
       unlockHtml: unlockHtml,
-      loaderProblem: privateApps > 0 ? await _loaderProblem(paths) : null,
+      loaderProblem:
+          privateApps > 0 ? await _loaderProblem(manifestId, paths) : null,
     );
+    if (release.loaderProblem == null) _releases[manifestId] = release;
+    return release;
   }
 
   /// Compares each loader file of the release [paths] with the same file in
-  /// this build of the web app, by SHA-256. An app pins the release's loader
-  /// for ever, and the gateway that handed over its transaction IDs is not
-  /// trusted to have named the right ones. Null when they all match; else a
-  /// sentence that says so plainly.
-  Future<String?> _loaderProblem(Map<String, dynamic> paths) async {
+  /// this build of the web app, by SHA-256, and with the same release read
+  /// from a second gateway: the same transaction IDs and the same bytes. An
+  /// app pins the release's loader for ever, and the gateway that handed
+  /// over its transaction IDs is not trusted to have named the right ones.
+  /// Null when they all match; else a sentence that says so plainly.
+  Future<String?> _loaderProblem(
+      String manifestId, Map<String, dynamic> paths) async {
     final files = [
       ...privateAppLoaderPaths.values,
       privateAppUnlockPath,
     ];
     final differing = <String>[];
     try {
+      final second = await _secondOpinion(manifestId);
+      if (second == null) {
+        return "ArDrive couldn't check the app loader against a second "
+            'gateway, so it will not publish an app yet. Try again in a '
+            'minute.';
+      }
       for (final path in files) {
         final mine = await (_ownFile ?? _fetchOwnFile)(path);
         if (mine == null) {
@@ -538,22 +584,57 @@ class PublicationRepository {
               'check the release against it, so it will not publish an app. '
               'Reload ArDrive and try again.';
         }
-        final theirs = await _read((paths[path] as Map)['id'] as String);
-        if (!_sameBytes(await _sha256(mine), await _sha256(theirs))) {
+        final id = (paths[path] as Map)['id'] as String;
+        if ((second.paths[path] as Map?)?['id'] != id) {
+          differing.add(path);
+          continue;
+        }
+        final theirs = await _read(id);
+        final other = await _readFrom(second.gateway, id);
+        final hash = await _sha256(mine);
+        if (!_sameBytes(hash, await _sha256(theirs)) ||
+            !_sameBytes(hash, await _sha256(other))) {
           differing.add(path);
         }
       }
     } on PublicationReadException catch (e) {
       logger.w('[publication] could not read a loader file: $e');
       return "ArDrive couldn't read the release's app loader from the "
-          'gateway. Try again in a minute.';
+          'gateways. Try again in a minute.';
     }
     if (differing.isEmpty) return null;
-    logger.w('[publication] the release loader differs from this build: '
-        '${differing.join(', ')}');
+    logger.w('[publication] the release loader differs from this build or '
+        'from the second gateway: ${differing.join(', ')}');
     return 'The release\'s app loader is not the one in this version of '
         'ArDrive, so ArDrive will not publish an app from it. Update ArDrive '
         'or try again later.';
+  }
+
+  /// The release manifest as a gateway other than the publication gateway
+  /// serves it: the first of the cross-check gateways that answers. Null
+  /// when none does.
+  Future<({String gateway, Map<String, dynamic> paths})?> _secondOpinion(
+      String manifestId) async {
+    final primary = Uri.parse(_gatewayUrl()).host;
+    final candidates = [
+      for (final url in _crossCheckGatewayUrls())
+        if (Uri.parse(url).host != primary) url,
+    ];
+    for (final gateway in candidates) {
+      try {
+        final value =
+            json.decode(utf8.decode(await _readFrom(gateway, manifestId)));
+        if (value is Map<String, dynamic> && value['paths'] is Map) {
+          return (
+            gateway: gateway,
+            paths: (value['paths'] as Map).cast<String, dynamic>(),
+          );
+        }
+      } catch (e) {
+        logger.w('[publication] second gateway $gateway failed: $e');
+      }
+    }
+    return null;
   }
 
   /// A file served beside this web app, by its path. Null off the web, and
@@ -640,6 +721,30 @@ class PublicationRepository {
     return found;
   }
 
+  /// The address that signed [txId], or null when the gateway has no node
+  /// for it. Throws [PublicationReadException] when it can't be asked.
+  Future<String?> readTransactionOwner(String txId) async {
+    try {
+      final response = await _graphQLRetry.execute(
+        TransactionOwnersQuery(
+          variables: TransactionOwnersArguments(ids: [txId], first: 1),
+        ),
+      );
+      final data = response.data;
+      if (data == null) {
+        throw const PublicationReadException('GraphQL returned no data');
+      }
+      for (final edge in data.transactions.edges) {
+        if (edge.node.id == txId) return edge.node.owner.address;
+      }
+      return null;
+    } on PublicationReadException {
+      rethrow;
+    } catch (e) {
+      throw PublicationReadException('GraphQL failed: $e');
+    }
+  }
+
   /// Bytes of a file in [driveId] or anywhere else, by its data transaction:
   /// an image the owner chooses from their drive.
   Future<Uint8List> readData(String txId) => _read(txId);
@@ -649,7 +754,7 @@ class PublicationRepository {
     final uri = gateway.replace(host: '$name.${gateway.host}', path: '/');
     final http.Response response;
     try {
-      response = await _client.head(uri);
+      response = await _client.head(uri).timeout(releaseReadTimeout);
     } catch (e) {
       throw PublicationReadException('could not resolve $name: $e');
     }
@@ -674,11 +779,13 @@ class PublicationRepository {
     return value;
   }
 
-  Future<Uint8List> _read(String txId) async {
-    final uri = Uri.parse('${_gatewayUrl()}/raw/$txId');
+  Future<Uint8List> _read(String txId) => _readFrom(_gatewayUrl(), txId);
+
+  Future<Uint8List> _readFrom(String gateway, String txId) async {
+    final uri = Uri.parse('$gateway/raw/$txId');
     final http.Response response;
     try {
-      response = await _client.get(uri);
+      response = await _client.get(uri).timeout(releaseReadTimeout);
     } catch (e) {
       throw PublicationReadException('could not fetch $txId: $e');
     }

@@ -400,7 +400,8 @@ Future<void> showPublishDialog(
         ),
         onSettledAfterClose: (link) {
           if (messenger != null && messenger.mounted) {
-            showPublishSettledNotice(messenger, strings, link);
+            showPublishSettledNotice(messenger, strings, link,
+                isApp: asApp || previous?.latest.isApp == true);
           }
         },
       )..load(),
@@ -414,12 +415,16 @@ Future<void> showPublishDialog(
 void showPublishSettledNotice(
   ScaffoldMessengerState messenger,
   AppLocalizations strings,
-  String? link,
-) {
+  String? link, {
+  bool isApp = false,
+}) {
   showArDriveToast(
     messenger,
-    text:
-        link != null ? strings.publishDoneTitle : strings.publishStoppedNotice,
+    text: link == null
+        ? strings.publishStoppedNotice
+        : isApp
+            ? strings.publishDoneAppTitle
+            : strings.publishDoneTitle,
     type: link != null ? ArDriveStatusType.success : ArDriveStatusType.warning,
     duration: const Duration(seconds: 10),
     actionLabel: link == null ? null : strings.publishOpen,
@@ -478,7 +483,17 @@ class PublishDialog extends StatelessWidget {
               actions: [
                 if (state.blocked == PublishBlock.appFiles) ...[
                   ModalAction.close(title: strings.close, action: close),
-                  ModalAction.dismiss(title: strings.back, action: cubit.back),
+                  // The modal shows three actions at most. When the only
+                  // blockers are files the owner may leave out, the choice
+                  // takes Back's place: a deliberate button, never the
+                  // primary one.
+                  if (state.appReview?.report.canLeaveOut == true)
+                    ModalAction.dismiss(
+                        title: strings.publishAppPublishWithoutThem,
+                        action: cubit.publishWithoutThem)
+                  else
+                    ModalAction.dismiss(
+                        title: strings.back, action: cubit.back),
                   ModalAction(
                       title: strings.publishTryAgain, action: cubit.review),
                 ] else if (cubit.canSyncDrive) ...[
@@ -661,8 +676,12 @@ class PublishDialog extends StatelessWidget {
             return _modal(
               context,
               title: state.method == UploadMethod.ar
-                  ? strings.publishDoneArTitle
-                  : strings.publishDoneTitle,
+                  ? (state.isApp
+                      ? strings.publishDoneAppArTitle
+                      : strings.publishDoneArTitle)
+                  : (state.isApp
+                      ? strings.publishDoneAppTitle
+                      : strings.publishDoneTitle),
               content: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
@@ -683,8 +702,12 @@ class PublishDialog extends StatelessWidget {
                       // it had still opens it.
                       if (state.appAddsPassword) strings.publishAppEarlierLink,
                       state.method == UploadMethod.ar
-                          ? strings.publishDoneArNote
-                          : strings.publishDoneNote,
+                          ? (state.isApp
+                              ? strings.publishDoneAppArNote
+                              : strings.publishDoneArNote)
+                          : (state.isApp
+                              ? strings.publishDoneAppNote
+                              : strings.publishDoneNote),
                     ].join(' '),
                   ),
                   if (state.indexFailed) ...[

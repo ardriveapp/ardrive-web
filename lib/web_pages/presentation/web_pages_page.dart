@@ -471,10 +471,16 @@ class _WebPageActions {
   final WebPage page;
   final WebPageLink link;
 
+  /// Set when the last [_url] found no link because a key could not be read
+  /// (a failed read), rather than because the drive is locked: 'app' or
+  /// 'page'. Null otherwise.
+  String? _keyReadFailed;
+
   /// The link to open or copy: a private file page's carries the file's
   /// key, and a private drive or folder page's the page's key, for its
   /// owner. Null for a private page whose drive this session can't open.
   Future<String?> _url({bool share = false}) async {
+    _keyReadFailed = null;
     if (!page.isPrivate) return link.url;
     final publication = page.publication;
     // An app that opens with a password has a link that is safe to post: only
@@ -530,6 +536,7 @@ class _WebPageActions {
       return (key: key, hasPassword: hasPassword);
     } catch (e) {
       logger.w('[web pages] a private app key could not be read: $e');
+      _keyReadFailed = 'app';
       return null;
     }
   }
@@ -552,6 +559,7 @@ class _WebPageActions {
       return key == null ? null : b64u(key);
     } catch (e) {
       logger.w('[web pages] a private page key could not be read: $e');
+      _keyReadFailed = 'page';
       return null;
     }
   }
@@ -563,8 +571,13 @@ class _WebPageActions {
     final url = await _url(share: true);
     if (url == null) {
       if (!context.mounted) return;
+      final strings = appLocalizationsOf(context);
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
-          content: Text(appLocalizationsOf(context).publishUnlockToCopyLink)));
+          content: Text(switch (_keyReadFailed) {
+        'app' => strings.webPagesAppKeyReadFailed,
+        'page' => strings.webPagesPageKeyReadFailed,
+        _ => strings.publishUnlockToCopyLink,
+      })));
       return;
     }
     await Clipboard.setData(ClipboardData(text: url));

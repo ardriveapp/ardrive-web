@@ -716,6 +716,35 @@ void main() {
       expect(find.text('Unlock the drive to copy its link.'), findsNothing);
     });
 
+    testWidgets('a key that could not be read is not called a locked drive',
+        (tester) async {
+      final copied = <String>[];
+      tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null));
+      when(() => repository.readAppContent(any()))
+          .thenThrow(const PublicationReadException('down'));
+      pagesAre(
+          [row('Team app', publicationOf('the-app', app: true), app: true)]);
+      await pump(tester);
+      await choose(tester, 'Team app');
+      await tester.tap(find.byTooltip('Copy link').first);
+      await tester.pump();
+      await tester.pump();
+      expect(copied, isEmpty);
+      expect(
+          find.text('Couldn’t read this app’s key. Check your connection and '
+              'try again.'),
+          findsOneWidget);
+      expect(find.text('Unlock the drive to copy its link.'), findsNothing);
+    });
+
     testWidgets('a link app has nothing to copy on a locked drive',
         (tester) async {
       final copied = await copyOnLockedDrive(tester, await read());
