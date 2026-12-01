@@ -2842,9 +2842,9 @@
   "@compressTextAndCodeHint": {
     "description": "Upload options: what compressing text and code means for the files"
   },
-  "compressTextAndCodePrivateHint": "佔用的儲存空間更少。ArDrive Desktop 和 CLI 暫時無法開啟這些檔案。",
+  "compressTextAndCodePrivateHint": "佔用的儲存空間更少。ArDrive Desktop、CLI 和舊版本會將這些檔案儲存為無法讀取的內容。",
   "@compressTextAndCodePrivateHint": {
-    "description": "Upload options, private drive: what compressing text and code means, and that ArDrive Desktop and the CLI cannot open the files yet"
+    "description": "Upload options, private drive: what compressing text and code means, and that ArDrive Desktop, the CLI and older versions save them unreadable"
   },
   "totalUploadSize": "共 {size}",
   "@totalUploadSize": {
