@@ -44,6 +44,7 @@ class ExplorerGallery extends StatefulWidget {
     this.sortOrder,
     this.lockMultiSelect = false,
     this.scrollController,
+    this.bottomClearance = 0,
   });
 
   /// The folder's visible rows, in the cubit's order.
@@ -62,6 +63,10 @@ class ExplorerGallery extends StatefulWidget {
   /// A sync is holding multi-select shut, as it does the list's.
   final bool lockMultiSelect;
   final ScrollController? scrollController;
+
+  /// Scrollable room under the last row, always there, for a notice floating
+  /// over the gallery's foot.
+  final double bottomClearance;
 
   @override
   State<ExplorerGallery> createState() => _ExplorerGalleryState();
@@ -590,7 +595,7 @@ class _ExplorerGalleryState extends State<ExplorerGallery> {
                 padding: EdgeInsets.only(
                   left: _paddingLeft,
                   right: phone ? galleryPhoneGutter : trackWidth,
-                  bottom: ArDriveSpacing.md,
+                  bottom: ArDriveSpacing.md + widget.bottomClearance,
                 ),
                 layoutRevision: Object.hashAll(_flat.map((e) => e.id)),
                 aspectRatioOf: (i) => i < folderCount

@@ -169,6 +169,10 @@ class ArDriveDataTable<T extends IndexedItem> extends StatefulWidget {
   /// What the leading slivers pin over the top of the window.
   final double pinnedInset;
 
+  /// Scrollable room after the last row, for something floating over the
+  /// table's foot. Always the same, so the viewport never jumps.
+  final double bottomPadding;
+
   const ArDriveDataTable({
     super.key,
     required this.columns,
@@ -211,6 +215,7 @@ class ArDriveDataTable<T extends IndexedItem> extends StatefulWidget {
     this.leadingSlivers,
     this.leadingExtent,
     this.pinnedInset = 0,
+    this.bottomPadding = 0,
   }) : assert(leadingSlivers == null || leadingExtent != null);
 
   @override
@@ -1007,6 +1012,7 @@ class _ArDriveDataTableState<T extends IndexedItem>
                     controller: _scrollController,
                     child: ListView.builder(
                       controller: _scrollController,
+                      padding: EdgeInsets.only(bottom: widget.bottomPadding),
                       itemCount: _currentPage.length,
                       itemBuilder: (context, index) =>
                           _buildRowItem(index, trailingSlot),
@@ -1177,6 +1183,8 @@ class _ArDriveDataTableState<T extends IndexedItem>
                 ],
               ),
             ),
+            if (widget.bottomPadding > 0)
+              SliverToBoxAdapter(child: SizedBox(height: widget.bottomPadding)),
             SliverCollapseTail(
               extent: widget.leadingExtent!,
               pinnedInset: widget.pinnedInset,

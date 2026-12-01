@@ -50,6 +50,8 @@ Widget _buildGallery(
     sortOrder: sort?.order,
     lockMultiSelect: lockMultiSelect,
     scrollController: scrollController,
+    // Every gallery sits under the sync notice.
+    bottomClearance: SyncingDriveNotice.clearance,
   );
   // A publication shows visitors the folder as published.
   if (PublicationMode.isOn) return gallery;
@@ -334,6 +336,7 @@ Widget _buildDataListContent(
           leadingSlivers: collapsingHeader?.slivers,
           leadingExtent: collapsingHeader?.extent,
           pinnedInset: collapsingHeader?.pinnedInset ?? 0,
+          bottomPadding: SyncingDriveNotice.clearance,
           headerDivider: PublicationMode.isOn,
           countOnOnePage: PublicationMode.isOn,
           key: ValueKey(
