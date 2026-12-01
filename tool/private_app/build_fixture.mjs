@@ -131,6 +131,7 @@ function appFiles({ marker, config, clip, extra = [] }) {
   add('notes.txt', notes, { encoding: 'gzip', stored: zlib.gzipSync(notes) });
   const svg = bigSvg(3 * 1024 * 1024);
   add('big.svg', svg, { encoding: 'gzip', stored: zlib.gzipSync(svg) });
+  add('data/large.bin', ramp(12 * 1024 * 1024), { type: 'application/octet-stream' }); // GCM, not media, over the 8 MiB the worker keeps: read whole once, then cut by range from memory
   // reserved paths the loader shadows
   add('sw.js', Buffer.from('// the app\'s own worker: the loader must not serve this\n'));
   add('publication.json', Buffer.from('{"app":"not the publication"}'));
