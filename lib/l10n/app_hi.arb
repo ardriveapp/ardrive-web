@@ -8597,6 +8597,11 @@
   "beingStoredPermanently": "स्थायी रूप से संग्रहीत हो रहा है",
   "usuallyWithinAnHour": "आमतौर पर एक घंटे के भीतर",
   "viewTransaction": "लेन-देन देखें",
+  "publishVisitorsSee": "आगंतुक देखते हैं",
+  "visitorAlbumItems": "{count, plural, one{1 आइटम} other{{count} आइटम}} • सार्वजनिक लिंक से साझा किया गया",
+  "visitorAlbumDownloadAll": "सभी डाउनलोड करें",
+  "visitorAlbumSignIn": "साइन इन करें",
+  "publishPrivateViewHint": "यह चुनाव सभी को दिखता है।",
   "galleryHintMessage": "ज़्यादातर फ़ोटो? गैलरी व्यू आज़माएँ।",
   "galleryHintTry": "आज़माएँ",
   "privateDriveCaption": "एन्क्रिप्टेड। केवल कुंजी वाले लोग ही इन्हें देख सकते हैं"

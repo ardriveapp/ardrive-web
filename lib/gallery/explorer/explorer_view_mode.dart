@@ -28,6 +28,32 @@ class ExplorerViewModeStore {
     }
   }
 
+  /// The view [driveId] was given on this device, or null when none was: for
+  /// a drive that opens by a rule (a shared album, a publication's default)
+  /// until someone chooses. A choice of the list counts, when it was saved
+  /// with [writeChoice].
+  Future<ExplorerViewMode?> readSaved(String driveId) async {
+    try {
+      final stored = await _store.getString(keyFor(driveId));
+      for (final mode in ExplorerViewMode.values) {
+        if (mode.name == stored) return mode;
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Saves [mode] even when it is the list, for a drive whose default is not
+  /// the list: forgetting the entry would hand the choice back to the rule.
+  Future<void> writeChoice(String driveId, ExplorerViewMode mode) async {
+    try {
+      await _store.putString(keyFor(driveId), mode.name);
+    } catch (_) {
+      // The view still switches; it just is not remembered.
+    }
+  }
+
   /// A list is the default, so choosing it forgets the entry.
   Future<void> write(String driveId, ExplorerViewMode mode) async {
     try {

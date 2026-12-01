@@ -156,6 +156,7 @@ the one ArDrive hands out.
   "license": { "name": "Attribution", "shortName": "CC-BY",
                "definitionTxId": "<licence definition tx id>" },
   "images": { "icon": "icon-512.png", "social": "social.jpg", "cover": "cover.jpg" },
+  "defaultView": "gallery",
   "publishedAt": "2026-10-21T18:02:11Z",
   "names": ["docs_acme"],
   "viewer": { "release": "2.91.0", "manifest": "<release manifest tx id>" }
@@ -174,6 +175,17 @@ the one ArDrive hands out.
   publisher counted, for the owner's published view; `license` covers
   everything in the publication and is shown in its byline (a UDL adds its
   terms as `params`); `keywords` are also `Keyword` tags on the manifest.
+- `defaultView` is optional: `gallery` or `list`, the view the page opens in
+  (the photo gallery or the table). Absent, `list` and any value a reader
+  does not know are the list, so every page published before the field
+  existed opens as it always did, and a page is never refused for it. A
+  visitor can switch, and the view they pick is kept per drive on their
+  device and wins over this one. Writers write it only for `gallery`. It is
+  additive: `version` stays 1 (2 for a file page, 3 for a private page), as
+  for every optional field, because a reader ignores keys it does not know.
+  It is a setting, not a name: a private page carries it in its clear
+  `publication.json` like `title`, and it is not part of what the sealed
+  block is bound to (`sealedAad`), so no key or catalog changes with it.
 - `snapshot.tags` copies every tag the importer reads from the artifact
   (`DriveStateArtifactCandidate`), including `Cipher` and `Cipher-IV` for a
   private drive. The viewer builds the candidate from these instead of
@@ -241,7 +253,9 @@ HTML-escaped):
    name and short address. Its only GraphQL request.
 7. It fetches `./snapshot`, seeds the drive row from `publication.json`, and
    imports with the existing `DriveStateImporter`.
-8. The explorer opens at the scope's root. No sync ever runs.
+8. The explorer opens at the scope's root, in the view the visitor last
+   chose for this drive on this device, or else in `defaultView` (the list
+   when it is absent). No sync ever runs.
 
 **Rule, enforced by a test:** a publication makes requests only to the host
 serving it and the gateway it detected, nothing else.
@@ -505,6 +519,7 @@ On a wide screen the form scrolls on its own and the previews stay in view.
 | Cover | Upload or From this drive | At least 1600 × 400; cropped to 4:1 from the middle; JPEG aiming under 100 KiB |
 | Social card | Upload or From this drive | At least 1200 × 630. Until the owner picks one, the card is drawn from the other fields: the cover (or a background tinted from the icon's colour), the icon, title, description, an exact "N files", and ArDrive's mark; Remove goes back to it |
 | License | menu: none, the Creative Commons licences, UDL (with its terms form) | Optional. For everything in the publication; shown in its byline, linked to its definition |
+| Visitors see | List / Gallery | The view the page opens in (`defaultView`). Starts as Gallery when the folder the page opens on is mostly photos and videos (at least 5 items, at least four in five of them images or videos; a subfolder is an item that is not media), otherwise List; a private page always starts as List. An update starts from the published page's own value, not from the rule. Not offered for a file. Visitors can still switch |
 
 Pictures are decoded by the browser (PNG, JPEG, WebP, GIF, up to 20 MB) and
 cropped to the middle. A picture smaller than it is shown says "This image is
@@ -631,7 +646,10 @@ use) and Dart elsewhere. Decided on 2026-11-17:
   uploaded again, and gets its own design later.
 - **What everyone can see:** the title (empty by default, labelled "Visible to
   everyone"; empty shows "Private page"), the description and images the owner
-  adds, and that the page exists. No generated social card, no file count, no
+  adds, that the page exists, and its `defaultView` when the owner chose
+  Gallery (it says the folder is likely photos). That choice starts as List for
+  a private page whatever it holds, never from its contents, and the dialog
+  says "Everyone can see this choice." once Gallery is picked. No generated social card, no file count, no
   `files.html` or `sitemap.xml`, and `noindex`.
 - **The owner's copies.** Done, the published view and Web pages offer Copy
   link, behind the same reveal control as a share link, and Update. Both need

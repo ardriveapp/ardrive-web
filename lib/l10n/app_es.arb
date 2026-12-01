@@ -8597,6 +8597,11 @@
   "beingStoredPermanently": "Almacenándose de forma permanente",
   "usuallyWithinAnHour": "Normalmente en menos de una hora",
   "viewTransaction": "Ver transacción",
+  "publishVisitorsSee": "Los visitantes ven",
+  "visitorAlbumItems": "{count, plural, one{1 elemento} other{{count} elementos}} • compartido con un enlace público",
+  "visitorAlbumDownloadAll": "Descargar todo",
+  "visitorAlbumSignIn": "Iniciar sesión",
+  "publishPrivateViewHint": "Todos pueden ver esta elección.",
   "galleryHintMessage": "¿Sobre todo fotos? Prueba la vista de galería.",
   "galleryHintTry": "Probar",
   "privateDriveCaption": "Cifrado. Solo quienes tienen la clave pueden verlos"

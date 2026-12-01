@@ -8,6 +8,7 @@ import 'package:ardrive/drive_state/domain/drive_state_entity.dart';
 import 'package:ardrive/drive_state/domain/drive_state_uploader.dart';
 import 'package:ardrive/publication/data/publication_repository.dart';
 import 'package:ardrive/publication/data/publication_uploader.dart';
+import 'package:ardrive/gallery/explorer/explorer_view_mode.dart';
 import 'package:ardrive/publication/domain/publication_config.dart';
 import 'package:ardrive/publication/domain/publication_publisher.dart';
 import 'package:ardrive/turbo/services/upload_service.dart'
@@ -155,8 +156,10 @@ void main() {
     UploadMethod method = UploadMethod.turbo,
     PublicationSnapshotPlan? snapshot,
     PublicationImage? icon,
+    ExplorerViewMode defaultView = ExplorerViewMode.list,
   }) =>
       PublicationJob(
+        defaultView: defaultView,
         publicationId: '5f0c8b5e-7f53-4c31-9a3e-2f1d4c8b6a90',
         driveId: _drive,
         rootFolderId: _root,
@@ -233,6 +236,32 @@ void main() {
       client: MockClient((_) async => http.Response('', 200)),
       now: () => DateTime.utc(2026, 10, 24, 12),
     );
+  });
+
+  /// The `publication.json` a publish of [job] wrote.
+  Future<String> publishedSettings(PublicationJob job) async {
+    await publisher.publish(job, wallet);
+    final posted = {for (final item in uploader.turbo) item.id: item};
+    final paths = (json.decode(_text(uploader.turbo.last))['paths'] as Map)
+        .map((k, v) => MapEntry(k as String, (v as Map)['id'] as String));
+    return _text(posted[paths['publication.json']]!);
+  }
+
+  test('a page published as a gallery writes defaultView, and stays version 1',
+      () async {
+    final text =
+        await publishedSettings(job(defaultView: ExplorerViewMode.gallery));
+
+    expect(json.decode(text)['defaultView'], 'gallery');
+    expect(json.decode(text)['version'], 1);
+    expect(PublicationConfig.parse(text).defaultView, ExplorerViewMode.gallery);
+  });
+
+  test('a page published as a list writes no defaultView', () async {
+    final text = await publishedSettings(job());
+
+    expect(json.decode(text).containsKey('defaultView'), isFalse);
+    expect(PublicationConfig.parse(text).defaultView, ExplorerViewMode.list);
   });
 
   test('Turbo: the snapshot, then images, pages and the manifest last',

@@ -1,6 +1,9 @@
 import 'dart:convert';
 
+import 'package:ardrive/gallery/explorer/explorer_view_mode.dart';
 import 'package:ardrive/publication/domain/publication_config.dart';
+import 'package:ardrive/publication/domain/sealed/seal_codec.dart'
+    show buildPrivatePublicationJson;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../sealed/sealing_vectors.dart' show listOf;
@@ -284,6 +287,43 @@ void main() {
     });
   });
 
+  group('defaultView', () {
+    test('a page without it opens as a list', () {
+      expect(PublicationConfig.fromJson(_publicJson()).defaultView,
+          ExplorerViewMode.list);
+    });
+
+    test('gallery opens as a gallery, list as a list', () {
+      expect(
+        PublicationConfig.fromJson(_publicJson()..['defaultView'] = 'gallery')
+            .defaultView,
+        ExplorerViewMode.gallery,
+      );
+      expect(
+        PublicationConfig.fromJson(_publicJson()..['defaultView'] = 'list')
+            .defaultView,
+        ExplorerViewMode.list,
+      );
+    });
+
+    test('a value this viewer does not know is a list, never a refusal', () {
+      for (final value in ['carousel', 'Gallery', '', 7, null, true, {}]) {
+        expect(
+          PublicationConfig.fromJson(_publicJson()..['defaultView'] = value)
+              .defaultView,
+          ExplorerViewMode.list,
+          reason: '$value',
+        );
+      }
+    });
+
+    test('the version stays 1: a viewer that ignores the key opens it', () {
+      final config = PublicationConfig.fromJson(
+          _publicJson()..['defaultView'] = 'gallery');
+      expect(config.version, 1);
+    });
+  });
+
   group('a private drive or folder page (version 3)', () {
     Map<String, dynamic> page(String name) => jsonDecode(listOf('pages')
         .firstWhere((p) => p['name'] == name)['publicationJson'] as String);
@@ -345,6 +385,42 @@ void main() {
         () => PublicationConfig.parse(jsonEncode(big)),
         _throwsConfig(PublicationConfigError.invalid),
       );
+    });
+
+    test('reads defaultView from the clear settings, and opened keeps it', () {
+      final withField = PublicationConfig.fromJson(
+          page('drive page, link only')..['defaultView'] = 'gallery');
+      expect(withField.defaultView, ExplorerViewMode.gallery);
+      expect(withField.opened(rootFolderId: _rootFolderId).defaultView,
+          ExplorerViewMode.gallery);
+
+      // A page published before the field existed is a list.
+      final without = PublicationConfig.fromJson(page('drive page, link only'));
+      expect(without.defaultView, ExplorerViewMode.list);
+      expect(without.opened(rootFolderId: _rootFolderId).defaultView,
+          ExplorerViewMode.list);
+    });
+
+    test('the writer puts defaultView in the clear settings, and no name', () {
+      final base = page('drive page, link only');
+      String build({String? defaultView}) => buildPrivatePublicationJson(
+            publicationId: base['publicationId'] as String,
+            driveId: base['driveId'] as String,
+            owner: base['owner'] as String,
+            sealedTxId: (base['sealed'] as Map)['txId'] as String,
+            sealedIv: (base['sealed'] as Map)['iv'] as String,
+            slots: (base['slots'] as List).cast<Map<String, Object?>>(),
+            defaultView: defaultView,
+          );
+
+      final gallery = build(defaultView: 'gallery');
+      expect(jsonDecode(gallery)['defaultView'], 'gallery');
+      expect(PublicationConfig.parse(gallery).defaultView,
+          ExplorerViewMode.gallery);
+
+      final plain = build();
+      expect(jsonDecode(plain).containsKey('defaultView'), isFalse);
+      expect(PublicationConfig.parse(plain).defaultView, ExplorerViewMode.list);
     });
 
     test('opened, it names its root folder', () {

@@ -110,6 +110,7 @@ class PublishState extends Equatable {
     this.title = '',
     this.description = '',
     this.ownerName = '',
+    this.defaultView = ExplorerViewMode.list,
     this.keywords = const [],
     this.licence,
     this.icon,
@@ -195,6 +196,10 @@ class PublishState extends Equatable {
   final String title;
   final String description;
   final String ownerName;
+
+  /// How visitors first see the page: the owner's choice, which starts at the
+  /// gallery when the folder is mostly photos and videos.
+  final ExplorerViewMode defaultView;
   final List<String> keywords;
   final PublicationLicence? licence;
   final PickedImage? icon;
@@ -260,6 +265,7 @@ class PublishState extends Equatable {
     String? title,
     String? description,
     String? ownerName,
+    ExplorerViewMode? defaultView,
     List<String>? keywords,
     PublicationLicence? Function()? licence,
     PickedImage? Function()? icon,
@@ -299,6 +305,7 @@ class PublishState extends Equatable {
         title: title ?? this.title,
         description: description ?? this.description,
         ownerName: ownerName ?? this.ownerName,
+        defaultView: defaultView ?? this.defaultView,
         keywords: keywords ?? this.keywords,
         licence: licence != null ? licence() : this.licence,
         icon: icon != null ? icon() : this.icon,
@@ -339,6 +346,7 @@ class PublishState extends Equatable {
         title,
         description,
         ownerName,
+        defaultView,
         keywords,
         licence,
         icon,

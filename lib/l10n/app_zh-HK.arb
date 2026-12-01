@@ -8597,6 +8597,11 @@
   "beingStoredPermanently": "正在永久儲存",
   "usuallyWithinAnHour": "通常在一小時內完成",
   "viewTransaction": "查看交易",
+  "publishVisitorsSee": "訪客看到",
+  "visitorAlbumItems": "{count, plural, other{{count} 項}} • 透過公開連結分享",
+  "visitorAlbumDownloadAll": "全部下載",
+  "visitorAlbumSignIn": "登入",
+  "publishPrivateViewHint": "所有人都能看到這個選擇。",
   "galleryHintMessage": "大多是相片？試試圖庫檢視。",
   "galleryHintTry": "試試",
   "privateDriveCaption": "已加密。只有持有密鑰的人才能查看"

@@ -13,6 +13,7 @@ Future<void> insertPublicationFile(
   int size = 1,
   bool hidden = false,
   String status = TransactionStatus.confirmed,
+  String? contentType,
 }) async {
   final metadataTxId = '${id}Meta';
   final dataTxId = '${id}Data';
@@ -32,6 +33,7 @@ Future<void> insertPublicationFile(
         dataTxId: dataTxId,
         action: RevisionAction.create,
         isHidden: Value(hidden),
+        dataContentType: Value(contentType),
       ));
   await db.into(db.fileEntries).insert(FileEntriesCompanion.insert(
         id: id,
@@ -42,6 +44,7 @@ Future<void> insertPublicationFile(
         size: size,
         lastModifiedDate: DateTime.utc(2026),
         isHidden: Value(hidden),
+        dataContentType: Value(contentType),
         path: '',
       ));
 }
