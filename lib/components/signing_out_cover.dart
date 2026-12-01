@@ -22,6 +22,11 @@ class SignOutProgress {
   /// Counts the sign-outs that failed, so a listener can say so once each.
   static final ValueNotifier<int> failures = ValueNotifier(0);
 
+  /// Counts the sign-outs started. A retry while an earlier one is still
+  /// running leaves [active] true, which notifies no one, so the cover
+  /// listens here to come back after it gave up waiting.
+  static final ValueNotifier<int> attempts = ValueNotifier(0);
+
   static int _running = 0;
 
   /// Runs [signOut], reporting it as active until it ends. A failure is
@@ -29,6 +34,7 @@ class SignOutProgress {
   static Future<T> track<T>(Future<T> Function() signOut) async {
     _running++;
     active.value = true;
+    attempts.value++;
     try {
       return await signOut();
     } catch (_) {
@@ -77,6 +83,7 @@ class _SigningOutCoverHostState extends State<SigningOutCoverHost> {
     super.initState();
     SignOutProgress.active.addListener(_onActive);
     SignOutProgress.failures.addListener(_onFailure);
+    SignOutProgress.attempts.addListener(_onActive);
     if (SignOutProgress.active.value) _onActive();
   }
 
@@ -84,6 +91,7 @@ class _SigningOutCoverHostState extends State<SigningOutCoverHost> {
   void dispose() {
     SignOutProgress.active.removeListener(_onActive);
     SignOutProgress.failures.removeListener(_onFailure);
+    SignOutProgress.attempts.removeListener(_onActive);
     _timer?.cancel();
     _remove();
     super.dispose();

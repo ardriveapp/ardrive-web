@@ -117,6 +117,31 @@ void main() {
     await frames(tester);
   });
 
+  testWidgets('a retry after the timeout is covered again', (tester) async {
+    SigningOutCoverHost.timeout = const Duration(seconds: 2);
+    await tester.pumpWidget(app(const Text('drives')));
+    final first = Completer<void>();
+    final a = SignOutProgress.track(() => first.future);
+    await frames(tester);
+    await tester.pump(const Duration(seconds: 3));
+    await frames(tester);
+    expect(find.byType(SigningOutCover), findsNothing,
+        reason: 'precondition: the first sign-out gave up its cover');
+
+    // Still running, so active stays true; the retry must still cover.
+    final second = Completer<void>();
+    final b = SignOutProgress.track(() => second.future);
+    await frames(tester);
+    expect(find.byType(SigningOutCover), findsOneWidget);
+
+    first.complete();
+    second.complete();
+    await a;
+    await b;
+    await frames(tester);
+    expect(find.byType(SigningOutCover), findsNothing);
+  });
+
   testWidgets('two sign-outs at once remove the cover once, when both end',
       (tester) async {
     await tester.pumpWidget(app(const Text('drives')));

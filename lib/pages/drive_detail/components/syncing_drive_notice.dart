@@ -124,7 +124,14 @@ class _SyncingDriveNoticeState extends State<SyncingDriveNotice> {
     return Stack(
       fit: StackFit.passthrough,
       children: [
-        widget.child,
+        // Ordered after the notice: Flutter sorts keyed and unkeyed siblings
+        // apart, so the content needs a key of its own for the notice's -1 to
+        // put it first.
+        Semantics(
+          sortKey: const OrdinalSortKey(0),
+          container: true,
+          child: widget.child,
+        ),
         if (shown)
           Positioned(
             left: 0,

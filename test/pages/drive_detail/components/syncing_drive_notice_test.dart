@@ -5,6 +5,7 @@ import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_gen/gen_l10n/app_localizations.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -24,7 +25,7 @@ void main() {
 
   tearDown(() async => stateController.close());
 
-  Widget wrap({ArDriveThemeData? theme}) => ArDriveTheme(
+  Widget wrap({ArDriveThemeData? theme, Widget? content}) => ArDriveTheme(
         themeData: theme ?? lightTheme(),
         child: MaterialApp(
           localizationsDelegates: const [
@@ -37,9 +38,9 @@ void main() {
           home: Scaffold(
             body: BlocProvider<SyncCubit>.value(
               value: syncCubit,
-              child: const SyncingDriveNotice(
+              child: SyncingDriveNotice(
                 driveId: 'drive-on-screen',
-                child: SizedBox.expand(),
+                child: content ?? const SizedBox.expand(),
               ),
             ),
           ),
@@ -318,5 +319,35 @@ void main() {
       isTrue,
       reason: 'no scope at all is still an all-drives run',
     );
+  });
+
+  testWidgets('a screen reader hears the notice before the list',
+      (tester) async {
+    final handle = tester.ensureSemantics();
+    await tester.pumpWidget(
+        wrap(content: ListView(children: const [Text('first file')])));
+    stateController.add(SyncInProgress(trigger: SyncTrigger.background));
+    await tester.pumpAndSettle();
+
+    final labels = <String>[];
+    void walk(SemanticsNode node) {
+      if (node.label.isNotEmpty) labels.add(node.label);
+      for (final child in node
+          .debugListChildrenInOrder(DebugSemanticsDumpOrder.traversalOrder)) {
+        walk(child);
+      }
+    }
+
+    var root = tester.getSemantics(find.text('first file'));
+    while (root.parent != null) {
+      root = root.parent!;
+    }
+    walk(root);
+    final notice = labels.indexWhere((l) => l.contains('Still reading'));
+    final file = labels.indexWhere((l) => l.contains('first file'));
+    expect(notice, isNonNegative);
+    expect(file, isNonNegative);
+    expect(notice, lessThan(file), reason: labels.join(' | '));
+    handle.dispose();
   });
 }
