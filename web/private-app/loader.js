@@ -39,7 +39,7 @@
   // the other five locales (hi, ja, es, zh, zh-HK) are a lookup later.
   const STRINGS = {
     heading: { password: 'This app is private', link: 'This app is private', 'new-password': 'This app has a new password', unsupported: 'Open this in a regular browser window', network: "Can't reach the network", starting: '', opening: '' },
-    detail: { password: 'Enter the password to open it.', link: '', 'new-password': 'Ask the person who shared it for the new one.', unsupported: "Private apps don't work in private windows or inside some apps.", network: '', starting: '', opening: '' },
+    detail: { password: 'Enter the password to open it.', link: 'Your link opens it.', 'new-password': 'Ask the person who shared it for the new one.', unsupported: "Private apps don't work in private windows or inside some apps.", network: '', starting: '', opening: '' },
     kicker: 'Private app',
     newPasswordTitled: 'This app has a new password. Ask the person who shared it for the new one.',
     busy: { starting: 'Loading', opening: 'Opening' },

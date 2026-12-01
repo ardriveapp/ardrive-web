@@ -864,7 +864,7 @@ await guard('S10 dead ends', async () => {
   await ctl('noLoader=1');
   await page.goto(site('cra'));
   await sleep(2500);
-  const lm = await page.evaluate(() => ({ reason: document.documentElement.dataset.paReason, detail: document.getElementById('pa-detail').textContent, noscript: !!document.querySelector('noscript') }));
+  const lm = await page.evaluate(() => ({ reason: document.documentElement.dataset.paReason, detail: document.getElementById('pa-heading').textContent + ' | ' + document.getElementById('pa-detail').textContent, noscript: !!document.querySelector('noscript') }));
   await ctl('noLoader=0');
   row('S10e loader.js fails to load: a visible failure, and a noscript note is there', lm.reason === 'loader-missing' && /could not start/.test(lm.detail) && lm.noscript, JSON.stringify(lm));
   await ctx.close();

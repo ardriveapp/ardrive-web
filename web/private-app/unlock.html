@@ -55,6 +55,7 @@
       </form>
 
       <div id="pa-network" hidden><button id="pa-retry" type="button" class="pa-btn pa-primary">Try again</button></div>
+      <div id="pa-failed" hidden><button id="pa-reload" type="button" class="pa-btn pa-primary" onclick="location.reload()">Reload</button></div>
       <div id="pa-unsupported" hidden><button id="pa-copy" type="button" class="pa-btn pa-primary">Copy link</button></div>
     </div>
     <footer id="pa-footer" hidden><span class="pa-logo" aria-hidden="true"></span><a id="pa-footer-link" href="https://ardrive.io" target="_blank" rel="noopener noreferrer"></a></footer>
@@ -67,8 +68,19 @@
 (function () {
   var seg = location.pathname.match(/^\/([A-Za-z0-9_-]{43})\//);
   function fail() {
-    var d = document.getElementById('pa-detail');
-    if (d) d.textContent = 'This app could not start. Reload to try again.';
+    // Works without loader.js: plain DOM, its own words.
+    var set = function (id, t) { var e = document.getElementById(id); if (e) e.textContent = t; };
+    set('pa-heading', 'This app could not start');
+    set('pa-detail', 'Reload to try again.');
+    set('pa-footer-link', 'Private on ArDrive');
+    var b = document.getElementById('pa-failed');
+    if (b) b.hidden = false;
+    var f = document.getElementById('pa-footer');
+    if (f) f.hidden = false;
+    var u = document.getElementById('pa-unsupported');
+    if (u) u.hidden = true;
+    var busy = document.getElementById('pa-busy');
+    if (busy) busy.hidden = true;
     document.documentElement.dataset.paState = 'unsupported';
     document.documentElement.dataset.paReason = 'loader-missing';
   }

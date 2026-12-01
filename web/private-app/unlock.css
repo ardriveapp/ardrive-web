@@ -170,6 +170,7 @@ html[data-pa-titled] .pa-icon {
 
 form,
 #pa-network,
+#pa-failed,
 #pa-unsupported {
   margin-top: 24px;
 }
@@ -274,6 +275,7 @@ label {
   cursor: default;
 }
 #pa-network .pa-btn,
+#pa-failed .pa-btn,
 #pa-unsupported .pa-btn {
   margin-top: 0;
 }

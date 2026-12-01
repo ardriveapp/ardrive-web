@@ -212,6 +212,7 @@ await scenario('9-link', 'link', {
   await page.goto(site('basic', '/#k=' + keys.basic.publicationKey));
   await until(page, 'link');
   const r = await page.evaluate(() => ({ pw: document.getElementById('pa-password').getBoundingClientRect().height, label: document.getElementById('pa-password-label').getBoundingClientRect().height, remember: document.getElementById('pa-remember').checked, active: document.activeElement.id, heading: document.getElementById('pa-heading').textContent, hash: location.hash.length }));
+  row('link state: detail line "Your link opens it."', (await page.textContent('#pa-detail')) === 'Your link opens it.');
   row('link state: no password field or label, remember on, focus on Open, key still in the address until used', r.pw === 0 && r.label === 0 && r.remember && r.active === 'pa-submit' && r.hash > 0, JSON.stringify(r));
   await page.press('#pa-submit', 'Enter');
   await page.waitForFunction(() => window.__done, null, { timeout: 40000 }).then(() => row('link state: Open (Enter) opens the app', true), () => row('link state: Open (Enter) opens the app', false));
@@ -258,6 +259,20 @@ await scenario('12-loader-missing', 'unsupported', {
   },
 });
 await ctl('noLoader=0');
+{
+  const ctx = await browser.newContext({ viewport: SIZES.phone360 });
+  const page = await ctx.newPage();
+  await ctl('noLoader=1');
+  await page.goto(site('basic'));
+  await until(page, 'unsupported');
+  const t = await page.evaluate(() => [document.getElementById('pa-heading').textContent, document.getElementById('pa-detail').textContent, document.getElementById('pa-reload').getBoundingClientRect().height, document.documentElement.dataset.paReason]);
+  row('loader missing: heading, detail and a Reload button', t[0] === 'This app could not start' && t[1] === 'Reload to try again.' && t[2] >= 44 && t[3] === 'loader-missing', JSON.stringify(t));
+  await ctl('noLoader=0');
+  await page.click('#pa-reload');
+  await until(page, 'password');
+  row('loader missing: Reload brings the page back once the loader is served', (await state(page)) === 'password');
+  await ctx.close();
+}
 
 // No script at all.
 for (const scheme of SCHEMES) {
