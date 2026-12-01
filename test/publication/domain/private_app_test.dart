@@ -227,6 +227,7 @@ void main() {
         },
         'slots': plan.slots,
         'privacy': 'private',
+        'viewer': {'release': 'v3.1.0', 'manifest': 'V' * 43},
       };
       final sealed = await sealing.sealBlock(plan.publicationKey,
           Uint8List.fromList(List.filled(12, 7)), block, config);

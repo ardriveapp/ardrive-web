@@ -10,9 +10,15 @@ import 'sealing.dart';
 /// Off the web (tests, mobile): Argon2id in Dart, and unorm's NFC.
 Argon2idKdf argon2id() => _DartArgon2id();
 
-/// unorm differs from the browser and Node in one known place: it reads
-/// U+D7A4, unassigned, as a Hangul syllable. No real password holds it.
-String nfc(String text) => unorm.nfc(text);
+/// NFC as the browser and Node compute it. unorm differs in one known place:
+/// it reads U+D7A4, unassigned, as a Hangul syllable, and so decomposes it and
+/// composes a following jamo into it. U+D7A4 has no decomposition and
+/// composes with nothing, so text is normalised in pieces on either side of
+/// it, and it passes through as it is.
+String nfc(String text) {
+  if (!text.contains('\uD7A4')) return unorm.nfc(text);
+  return text.split('\uD7A4').map(unorm.nfc).join('\uD7A4');
+}
 
 class _DartArgon2id implements Argon2idKdf {
   @override

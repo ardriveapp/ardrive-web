@@ -526,6 +526,7 @@ void main() {
           'iv': b64u(List.filled(12, 1)),
         },
         'slots': plan.slots,
+        'viewer': {'release': 'v3.1.0', 'manifest': 'V' * 43},
       };
       return (settings, plan);
     }
@@ -708,6 +709,7 @@ void main() {
           'iv': b64u(List.filled(12, 1)),
         },
         'slots': slots,
+        'viewer': {'release': 'v3.1.0', 'manifest': 'V' * 43},
       };
       final entry = SealedAppEntry(
         dataTxId: 'D' * 43,

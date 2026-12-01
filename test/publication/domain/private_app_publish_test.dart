@@ -1022,8 +1022,8 @@ void main() {
       http.Response Function(String path)? serve,
     }) async {
       final key = fromB64u(fixture['key'], what: 'key');
-      final app = _App({'data.json': 'application/json'},
-          sizes: {'data.json': c['size'] as int});
+      final app = _App({'data.bin': 'application/octet-stream'},
+          sizes: {'data.bin': c['size'] as int});
       final tx = app.tree.files.values.single.dataTxId;
       final result = await PrivateAppPlan.prepare(
         tree: app.tree,
@@ -1035,7 +1035,7 @@ void main() {
         keys: _FixedKey(key),
         publicationId: _publicationId,
         driveKey: _driveKey,
-        index: 'data.json',
+        index: 'data.bin',
         argon2: _fast,
       );
       expect(result.report.blockers, isEmpty);

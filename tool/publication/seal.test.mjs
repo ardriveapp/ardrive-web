@@ -40,6 +40,9 @@ import {
   sealPlaintext,
   sealedAad,
   unwrapKey,
+  unknownBlockKeys,
+  findDuplicateKey,
+  MAX_SLOTS,
 } from './seal.mjs';
 import {
   APP_VECTORS_PATH,
@@ -147,6 +150,51 @@ test('each page opens by link, typed key, password and owner, to the same block'
     }
     assert.equal(canonicalJson(expected), v.sealedPlaintext);
   }
+});
+
+test('a reader tries every slot it supports, in order, among the first eight', () => {
+  assert.equal(MAX_SLOTS, 8);
+  assert.ok(vectors.readerPages.length >= 10);
+  for (const v of vectors.readerPages) {
+    const config = JSON.parse(v.publicationJson);
+    const expected = JSON.parse(v.sealedPlaintext);
+    const ways = {
+      link: { linkKey: v.linkKey }, key: { input: v.linkKey }, owner: { driveKey: bytes(v.driveKey) }, password: { input: v.password },
+    };
+    for (const via of v.opensVia) {
+      const opened = openPage({ config, sealedBytes: bytes(v.sealed), ...ways[via] });
+      assert.equal(opened.via, via, `${v.name} via ${via}`);
+      assert.deepEqual(opened.block, expected, `${v.name} via ${via}`);
+    }
+    if (!v.opensVia.includes('owner')) {
+      assert.throws(() => openPage({ config, sealedBytes: bytes(v.sealed), ...ways.owner }), (e) => e.code === 'no-match', `${v.name}: owner`);
+    }
+  }
+});
+
+test('canonical JSON is RFC 8785: UTF-16 key order, JSON.stringify strings, whole numbers', () => {
+  assert.ok(vectors.canonicalJson.length >= 7);
+  for (const v of vectors.canonicalJson) assert.equal(canonicalJson(JSON.parse(v.json)), v.canonical, v.name);
+  // Hand-written, not read back: an astral key sorts before U+FF5E, as UTF-16 does and UTF-8 does not.
+  assert.equal(canonicalJson({ '\uff5e': 1, '\u{1f600}': 2 }), '{"\u{1f600}":2,"\uff5e":1}');
+  assert.equal(canonicalJson('<&>\u2028\u2029\u007f\u{1f600}'), '"<&>\u2028\u2029\u007f\u{1f600}"');
+  assert.equal(canonicalJson('\ud800'), '"\\ud800"');
+});
+
+test('a writer that updates a publication carries the keys it does not define forward', () => {
+  assert.ok(vectors.unknownKeys.length >= 4);
+  for (const v of vectors.unknownKeys) {
+    assert.deepEqual(unknownBlockKeys(v.block, { scope: { type: v.scopeType } }), v.unknown, v.name);
+  }
+});
+
+test('a repeated key is found at any depth, after unescaping, and never in a string', () => {
+  assert.equal(findDuplicateKey('{"a":1,"b":{"c":1,"c":2}}'), 'c');
+  assert.equal(findDuplicateKey('{"a":1,"\\u0061":2}'), 'a');
+  assert.equal(findDuplicateKey('[{"a":1},{"a":1}]'), null);
+  assert.equal(findDuplicateKey('{"a":"\\",\"a\\"","b":"a"}'), null);
+  assert.equal(findDuplicateKey('{"a":[{"x":1,"x":1}]}'), 'x');
+  assert.equal(findDuplicateKey(`${'['.repeat(100000)}${']'.repeat(100000)}`), null);
 });
 
 test('an empty password is refused by the writer', () => {
@@ -462,9 +510,11 @@ test('an entry needs a 12-byte iv for both ciphers, a 32-byte key and a known ci
   }
 });
 
-test('an unknown encoding is passed through for the reader to ignore; gzip is the one defined', () => {
-  const block = readSealedBlock(appBlockWith((b) => { b.paths['assets/logo.png'].encoding = 'br'; }), appConfig);
-  assert.equal(block.paths['assets/logo.png'].encoding, 'br');
+test('an unknown encoding is refused, since it changes how the bytes are decoded; gzip is the one defined', () => {
+  for (const encoding of ['br', '', 'GZIP', null, true, 1]) {
+    assert.throws(() => readSealedBlock(appBlockWith((b) => { b.paths['assets/logo.png'].encoding = encoding; }), appConfig), invalid, String(encoding));
+  }
+  readSealedBlock(appBlockWith((b) => { b.paths['assets/logo.png'].encoding = 'gzip'; }), appConfig);
   assert.deepEqual(KNOWN_ENCODINGS, ['gzip']);
 });
 
@@ -550,6 +600,18 @@ test('gzip vectors: exactly one member, CRC32 and ISIZE verified, size capped', 
   }
 });
 
+test('FHCRC is verified when the flag is set, and not otherwise', () => {
+  const text = Buffer.from('header crc check\n'.repeat(4));
+  const member = (hcrc) => {
+    const head = Buffer.from([0x1f, 0x8b, 8, 0x02, 0, 0, 0, 0, 0, 255]);
+    const crc16 = Buffer.alloc(2);
+    crc16.writeUInt16LE((zlib.crc32(head) & 0xffff) ^ hcrc);
+    return Buffer.concat([head, crc16, zlib.deflateRawSync(text), (() => { const t = Buffer.alloc(8); t.writeUInt32LE(zlib.crc32(text)); t.writeUInt32LE(text.length, 4); return t; })()]);
+  };
+  assert.deepEqual(decodeStoredGzip(member(0), { size: text.length }), text);
+  assert.throws(() => decodeStoredGzip(member(1), { size: text.length }), (e) => e instanceof SealError && /header CRC/.test(e.message));
+});
+
 test('a real zlib gzip decodes, and one with trailing garbage does not', () => {
   const data = Buffer.from('hello '.repeat(100));
   const gz = zlib.gzipSync(data, { level: 9 });
@@ -573,9 +635,8 @@ test('the gzip limit is 8 MiB, the same as the writer', () => {
 test('CTR is unauthenticated: an allowlist of data types may be CTR, everything else needs GCM', () => {
   // Written by hand, not read back from the vectors.
   const ctr = ['image/png', 'IMAGE/JPEG', 'image/gif', 'image/webp', 'image/avif', 'image/bmp', 'audio/mpeg', 'audio/x-whatever', 'video/mp4',
-    'Video/WebM; codecs=vp9', 'font/woff2', 'application/pdf', 'application/octet-stream', 'application/zip', 'application/json',
-    'text/plain', 'text/plain; charset=iso-8859-1'];
-  const gcmOnly = ['text/html', 'TEXT/HTML; charset=utf-8', 'application/xhtml+xml', 'text/javascript', 'Application/JavaScript',
+    'Video/WebM; codecs=vp9', 'font/woff2', 'application/pdf', 'application/octet-stream', 'application/zip'];
+  const gcmOnly = ['application/json', 'text/plain', 'text/plain; charset=iso-8859-1', 'application/ld+json', 'text/html', 'TEXT/HTML; charset=utf-8', 'application/xhtml+xml', 'text/javascript', 'Application/JavaScript',
     'application/x-javascript', 'application/x-ecmascript', 'text/jscript', 'text/livescript', 'text/xsl', 'text/x-component',
     'application/xml-dtd', 'text/css', 'application/wasm', 'image/svg+xml', 'application/xml', 'text/xml', 'application/rss+xml',
     'application/atom+xml', 'image/foo+xml', 'text/htmlx', 'image/tiff', 'image/x-icon', 'application/x-shockwave-flash', 'audio', 'font', 'audiobook/x', 'fonts/x', 'videos/x', 'application/audio', 'audio/x+xml', 'video/x+xml', 'font/x+xml', 'AUDIO/X+XML; charset=utf-8'];

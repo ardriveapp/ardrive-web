@@ -36,6 +36,8 @@ import {
   resolveRequest,
   MAX_APP_PATH_BYTES,
   padSealedBlock,
+  parseSealedBlock,
+  unknownBlockKeys,
   sealBlock,
   sealPlaintext,
   sealedAad,
@@ -125,6 +127,11 @@ function nfcVectors() {
     ['composition exclusion stays decomposed', '\u0958'],
     ['already NFC', 'plain ascii 123'],
     ['mixed', 'Ame\u0301lie \u212b \u1100\u1161 \ud83d\ude00'],
+    // U+D7A4 is unassigned, just past the last Hangul syllable: it has no
+    // decomposition and composes with nothing (some libraries read it as a syllable).
+    ['unassigned U+D7A4 is left alone', 'a\ud7a4b'],
+    ['a jamo after U+D7A4 does not compose into it', '\ud7a4\u11a8'],
+    ['the last syllable with a trailing jamo', '\ud7a3\u11a8'],
   ].map(([name, text]) => ({
     name,
     inputUtf8Hex: hex(Buffer.from(text, 'utf8')),
@@ -176,6 +183,43 @@ function sealedBlockFor({ folderId, label, padded = true }) {
     },
   });
   return padded ? padSealedBlock(block) : block;
+}
+
+/**
+ * Pages a reader must open that no current writer makes: the slot rules (a
+ * reader tries every slot it supports, in order, among the first eight) and
+ * `sealed.v` absent or spelled 1.0. Each is a good page with one change.
+ */
+function readerPages(good) {
+  const config = JSON.parse(good.publicationJson);
+  const publicationKey = Buffer.from(good.linkKey, 'base64url');
+  const [pw, owner] = config.slots;
+  const other = (label, password) => passwordSlot({ password, salt: fixed(`reader|${label}|salt`, 16), iv: fixed(`reader|${label}|iv`, 12),
+    ...FAST, publicationKey, publicationId: config.publicationId });
+  const unknown = { type: 'passkey', kdf: 'webauthn', cipher: CIPHER, iv: b64u(fixed('passkey iv', 12)), wrapped: b64u(fixed('passkey', 48)) };
+  const make = (name, slots, { passwordRuns, text, opensVia = ['link', 'key', 'owner', 'password'] } = {}) => {
+    const c = JSON.parse(good.publicationJson);
+    c.slots = slots;
+    let publicationJson = `${JSON.stringify(c, null, 2)}\n`;
+    if (text) publicationJson = text(publicationJson);
+    return { ...good, name, publicationJson, opensVia, ...(passwordRuns != null ? { passwordRuns } : {}) };
+  };
+  const noV = (text) => text.replace(/,\n\s+"v": 1\n/, '\n');
+  if (noV(good.publicationJson) === good.publicationJson) throw new Error('no sealed.v to remove');
+  return [
+    make('a password slot with an unknown kdf, then a good one', [{ ...pw, kdf: 'scrypt' }, pw, owner], { passwordRuns: 1 }),
+    make('a password slot with another cipher, then a good one', [{ ...pw, cipher: 'AES256-CBC' }, pw, owner], { passwordRuns: 1 }),
+    make('a password slot out of bounds, then a good one', [unboundedSlot(good, { t: 7 }), pw, owner], { passwordRuns: 1 }),
+    make('a password slot with a salt of 8 bytes, then a good one', [unboundedSlot(good, { saltBytes: 8 }), pw, owner], { passwordRuns: 1 }),
+    make('a slot of a type nobody knows, then a good one', [unknown, pw, owner], { passwordRuns: 1 }),
+    make('a slot that is not an object, then a good one', [7, null, 'x', pw, owner], { passwordRuns: 1 }),
+    make('two password slots, the second one opens', [other('first', 'another password'), pw, owner], { passwordRuns: 2 }),
+    make('an owner slot of an unknown kdf, then the good one', [pw, { ...owner, kdf: 'hkdf-sha512' }, owner]),
+    // Only the first eight entries are looked at: the owner slot is the ninth.
+    make('the eighth slot is read', [...Array.from({ length: 7 }, () => unknown), pw, owner], { opensVia: ['link', 'key', 'password'] }),
+    make('sealed.v absent: the version is 1', config.slots, { text: noV }),
+    make('sealed.v written as 1.0', config.slots, { text: (t) => t.replace(/"v": 1\n/, '"v": 1.0\n') }),
+  ];
 }
 
 function page({ label, folderId, password, title = '', description, padded = true }) {
@@ -319,9 +363,12 @@ function refusals(good) {
     })),
     { name: 'a password slot with a non-canonical salt is never run', sealed: good.sealed, outOfBounds: true,
       publicationJson: edit((c) => { c.slots[0].salt = looseSpelling(c.slots[0].salt); }), input: good.password, error: 'no-match' },
-    { name: 'only the first password slot is read', sealed: good.sealed,
-      publicationJson: edit((c) => { c.slots = [unboundedSlot(good, { t: 7 }), c.slots[0], c.slots[1]]; }),
+    // A reader looks at the first 8 entries of slots, and no more.
+    { name: 'a good password slot after eight others is never read', sealed: good.sealed, neverRun: true,
+      publicationJson: edit((c) => { c.slots = [...Array.from({ length: 8 }, () => ({ type: 'passkey', kdf: 'webauthn', cipher: CIPHER })), c.slots[0], c.slots[1]]; }),
       input: good.password, error: 'no-match' },
+    { name: 'the only password slot has an unknown kdf', sealed: good.sealed, neverRun: true,
+      publicationJson: edit((c) => { c.slots[0].kdf = 'scrypt'; }), input: good.password, error: 'no-match' },
     // The sealed part is bound to the page: reused under another drive,
     // owner or title, the right key no longer opens it.
     { name: 'driveId changed', sealed: good.sealed, linkKey: good.linkKey, error: 'no-match',
@@ -347,7 +394,55 @@ function refusals(good) {
       publicationJson: edit((c) => { c.scope.folderId = [c.scope.folderId]; }) },
     { name: 'sealed iv is not 12 bytes', sealed: good.sealed,
       publicationJson: edit((c) => { c.sealed.iv = b64u(fixed('long iv', 16)); }), linkKey: good.linkKey, error: 'invalid' },
+    // The sealed block's format version: a reader refuses one it does not know.
+    ...[['2', 2], ['0', 0], ['a string', '1'], ['a fraction', 1.5], ['null', null], ['a boolean', true]].map(([what, v]) => ({
+      name: `sealed.v is ${what}`, sealed: good.sealed, linkKey: good.linkKey, error: 'invalid',
+      publicationJson: edit((c) => { c.sealed.v = v; }),
+    })),
+    // Blocks only the key holder can write. A repeated key is invalid, so no
+    // two readers can differ on which of the two values wins.
+    { name: 'sealed block repeating a key: the second would be valid', publicationJson: good.publicationJson,
+      sealed: sealedText(good.sealedPlaintext.replace(/"rootFolderId":"([^"]+)"/, '"rootFolderId":"ffffffff-ffff-4fff-8fff-ffffffffffff","rootFolderId":"$1"')),
+      linkKey: good.linkKey, error: 'invalid' },
+    { name: 'sealed block repeating a key, the second spelled with an escape', publicationJson: good.publicationJson,
+      sealed: sealedText(good.sealedPlaintext.replace(/"rootFolderId":"([^"]+)"/, '"rootFolderId":"$1","\\u0072ootFolderId":"$1"')),
+      linkKey: good.linkKey, error: 'invalid' },
+    { name: 'sealed block repeating a key two levels down', publicationJson: good.publicationJson,
+      sealed: sealedText(good.sealedPlaintext.replace('"App-Name":"ArDrive-Web"', '"App-Name":"Other","App-Name":"ArDrive-Web"')),
+      linkKey: good.linkKey, error: 'invalid' },
+    { name: 'sealed block that is not UTF-8', publicationJson: good.publicationJson,
+      sealed: b64u(sealPlaintext(Buffer.from(good.linkKey, 'base64url'), Buffer.from(config().sealed.iv, 'base64url'),
+        (() => { const b = Buffer.from(good.sealedPlaintext.replace('"pad":"', '"pad":"@'), 'utf8'); b[b.indexOf('"pad":"') + 7] = 0xff; return b; })(), config())),
+      linkKey: good.linkKey, error: 'invalid' },
   ];
+}
+
+/** RFC 8785 for this format's values: input JSON text, and the one byte string it canonicalises to. */
+function canonicalJsonVectors() {
+  return [
+    ['keys sort by UTF-16 code unit, not by code point', '{"\\uff5e":1,"\\ud83d\\ude00":2,"b":3,"\\u00e9":4,"B":5,"":6}'],
+    ['sorted at every depth', '{"b":[{"d":1,"c":{"z":0,"a":0}}],"a":null}'],
+    ['text that stays literal: < > & DEL U+2028 U+2029 and an astral emoji',
+      '{"title":"R&D <b>draft</b> \\u2028\\u2029 \\ud83d\\ude00 \\u007f"}'],
+    ['escapes: quote, backslash, controls, a lone surrogate',
+      '{"a":"\\"\\\\ \\u0000\\u0001\\b\\t\\n\\u000b\\f\\r\\u001f \\ud800 \\udc00 \\ud83d"}'],
+    ['escaped text is not escaped twice, and "\\/" is "/"', '{"a":"\\u0041\\/\\u00e9\\u00E9"}'],
+    ['whole numbers, however they are written', '{"a":3.0,"b":1e2,"c":-7,"d":9007199254740991,"e":0}'],
+    ['whitespace is dropped', ' { "a" : [ 1 , 2 , { } , [ ] ] , "b" : true , "c" : false } '],
+  ].map(([name, json]) => ({ name, json, canonical: canonicalJson(JSON.parse(json)) }));
+}
+
+/** What a writer that updates a publication carries forward: the top-level keys it does not define. */
+function unknownKeyVectors() {
+  const appScope = { type: 'app', folderId: APP_FOLDER_ID };
+  const driveScope = { type: 'drive' };
+  return [
+    ['an app block with an unknown key', appScope, { v: 1, scope: appScope, index: 'a', paths: {}, pad: '', revision: 2, headers: { x: 1 }, 'x-future': [1, 2] }],
+    ['an app block with only known keys', appScope, { v: 1, scope: appScope, index: 'a', fallback: 'a', paths: {}, pad: ' ', revision: 0 }],
+    ['an app block does not know the drive keys', appScope, { v: 1, scope: appScope, index: 'a', paths: {}, files: {}, catalog: 1 }],
+    ['a drive block with an unknown key', driveScope, { v: 1, scope: driveScope, rootFolderId: ROOT_FOLDER_ID, catalog: {}, files: {}, ciphers: {}, pad: '', revision: 1, future: { a: 1 } }],
+    ['a drive block does not know the app keys', driveScope, { v: 1, scope: driveScope, index: 'a', paths: {}, fallback: 'a' }],
+  ].map(([name, scope, block]) => ({ name, scopeType: scope.type, block, unknown: unknownBlockKeys(block, { scope }) }));
 }
 
 export function buildVectors() {
@@ -368,6 +463,14 @@ export function buildVectors() {
     folderId: FOLDER_ID,
     title: 'Q3 "final" \\ draft\t\u0001\u001f\u007f\u2028 é 😀 \ud800 </script>',
     description: 'Line one\nLine two\r\n\b\f',
+  });
+  // JCS (RFC 8785) text: `<`, `&`, `>`, U+2028, U+2029, DEL and an astral emoji
+  // are written as they are, not escaped, by every implementation.
+  const jcsPage = page({
+    label: 'folder page with JCS text',
+    folderId: FOLDER_ID,
+    title: 'R&D <draft> \u2028\u2029 \ud83d\ude00 \u007f',
+    description: 'Fish & chips > "quotes"',
   });
   // An older writer's block has no pad, and a reader still opens it.
   const unpaddedPage = page({ label: 'drive page, sealed block without pad', padded: false });
@@ -405,11 +508,14 @@ export function buildVectors() {
       wrapped: b64u(wrapKey(wrapCase.kek, wrapCase.iv, wrapCase.publicationKey, wrapCase.publicationId)),
     }],
     nfc: nfcVectors(),
-    sealedAad: [folderPage, awkwardPage].map((p) => {
+    canonicalJson: canonicalJsonVectors(),
+    unknownKeys: unknownKeyVectors(),
+    sealedAad: [folderPage, awkwardPage, jcsPage].map((p) => {
       const c = JSON.parse(p.publicationJson);
       return { name: p.name, publicationJson: p.publicationJson, aadUtf8Hex: hex(Buffer.from(sealedAad(c), 'utf8')) };
     }),
-    pages: [folderPage, drivePage, awkwardPage, unpaddedPage, ...keyShapedPages],
+    pages: [folderPage, drivePage, awkwardPage, jcsPage, unpaddedPage, ...keyShapedPages],
+    readerPages: readerPages(folderPage),
     refusals: refusals(folderPage),
   };
 }
@@ -472,6 +578,7 @@ function appPage({ label, block, password, title = 'Field notes', description })
     title,
     description,
     publishedAt: '2026-11-30T12:00:00.000Z',
+    viewer: { release: 'v3.1.0', manifest: txId('viewer') },
   });
   return {
     name: label,
@@ -495,6 +602,11 @@ const pathOfBytes = (bytes) => `${'a/'.repeat(Math.floor((bytes - 4) / 2))}x`.pa
 function appRefusals(good) {
   const config = JSON.parse(good.publicationJson);
   const base = () => JSON.parse(good.sealedPlaintext);
+  const editConfig = (change) => {
+    const c = JSON.parse(good.publicationJson);
+    change(c);
+    return `${JSON.stringify(c, null, 2)}\n`;
+  };
   const sealed = (text) => b64u(sealPlaintext(
     Buffer.from(good.linkKey, 'base64url'), Buffer.from(config.sealed.iv, 'base64url'), Buffer.from(text, 'utf8'), config,
   ));
@@ -558,6 +670,41 @@ function appRefusals(good) {
     refuse('an entry with no type', (b) => { delete entry(b).type; }),
     refuse('an entry with a control character in its type', (b) => { entry(b).type = 'text/html\r\nSet-Cookie: x=1'; }),
     refuse('an entry whose encoding is not a string', (b) => { entry(b).encoding = true; }),
+    // An encoding changes how the bytes are decoded: one the reader does not know is refused.
+    refuse('an entry with an encoding nobody knows', (b) => { entry(b).encoding = 'br'; }),
+    refuse('an entry with an empty encoding', (b) => { entry(b).encoding = ''; }),
+    refuse('an entry with a null encoding', (b) => { entry(b).encoding = null; }),
+    refuse('an entry with the encoding spelled in capitals', (b) => { entry(b).encoding = 'GZIP'; }),
+    refuse('a GCM video with an unknown encoding', (b) => { b.paths['media/odd.mp4'] = { ...entry(b), type: 'video/mp4', encoding: 'br' }; }),
+    refuse('a CTR application/json entry', (b) => { b.paths['media/intro.mp4'].type = 'application/json'; }),
+    refuse('a CTR text/plain entry', (b) => { b.paths['media/intro.mp4'].type = 'text/plain'; }),
+    refuse('a CTR text/plain entry with a charset', (b) => { b.paths['media/intro.mp4'].type = 'Text/Plain; charset=utf-8'; }),
+    // An app is opened by a loader of a release of the web app, which it must name.
+    { name: 'an app page with no viewer', sealed: good.sealed, linkKey: good.linkKey, error: 'invalid',
+      publicationJson: editConfig((c) => { delete c.viewer; }) },
+    { name: 'an app page whose viewer has no manifest', sealed: good.sealed, linkKey: good.linkKey, error: 'invalid',
+      publicationJson: editConfig((c) => { delete c.viewer.manifest; }) },
+    { name: 'an app page whose viewer manifest is not a transaction ID', sealed: good.sealed, linkKey: good.linkKey, error: 'invalid',
+      publicationJson: editConfig((c) => { c.viewer.manifest = 'v3.1.0'; }) },
+    { name: 'an app page whose viewer has no release', sealed: good.sealed, linkKey: good.linkKey, error: 'invalid',
+      publicationJson: editConfig((c) => { delete c.viewer.release; }) },
+    { name: 'an app page whose viewer release is empty', sealed: good.sealed, linkKey: good.linkKey, error: 'invalid',
+      publicationJson: editConfig((c) => { c.viewer.release = ''; }) },
+    { name: 'an app page whose viewer is a string', sealed: good.sealed, linkKey: good.linkKey, error: 'invalid',
+      publicationJson: editConfig((c) => { c.viewer = 'v3.1.0'; }) },
+    { name: 'sealed.v is 2', sealed: good.sealed, linkKey: good.linkKey, error: 'invalid',
+      publicationJson: editConfig((c) => { c.sealed.v = 2; }) },
+    // The same key twice: the second would be valid, so a reader that took the last would open it.
+    { name: 'an app block repeating index', publicationJson: good.publicationJson, linkKey: good.linkKey, error: 'invalid',
+      sealed: sealed(good.sealedPlaintext.replace('"index":"index.html"', '"index":"missing.html","index":"index.html"')) },
+    { name: 'an app block repeating a key, the second spelled with an escape', publicationJson: good.publicationJson, linkKey: good.linkKey, error: 'invalid',
+      sealed: sealed(good.sealedPlaintext.replace('"index":"index.html"', '"index":"index.html","\\u0069ndex":"index.html"')) },
+    { name: 'an app block repeating a path', publicationJson: good.publicationJson, linkKey: good.linkKey, error: 'invalid',
+      sealed: sealed(good.sealedPlaintext.replace('"assets/logo.png":{', '"assets/logo.png":{"dataTxId":"x"},"assets/logo.png":{')) },
+    { name: 'an app block repeating a key inside an entry', publicationJson: good.publicationJson, linkKey: good.linkKey, error: 'invalid',
+      sealed: sealed(good.sealedPlaintext.replace('"type":"image/png"', '"type":"text/html","type":"image/png"')) },
+    { name: 'an app block repeating v', publicationJson: good.publicationJson, linkKey: good.linkKey, error: 'invalid',
+      sealed: sealed(good.sealedPlaintext.replace(/"v":1\}$/, '"v":2,"v":1}')) },
     refuse('an entry whose fileId is not a string', (b) => { entry(b).fileId = 7; }),
     refuse('a path with a .. segment', (b) => setPath(b, 'assets/../secret.txt')),
     refuse('a path with a . segment', (b) => setPath(b, './index.js')),
@@ -618,7 +765,6 @@ function appEdgePages(good) {
   const logo = (b) => b.paths['assets/logo.png'];
   return [
     variant('no fallback', (b) => { delete b.fallback; }),
-    variant('an unknown encoding is ignored', (b) => { logo(b).encoding = 'br'; }),
     variant('a reserved path is allowed in the block', (b) => { b.paths['sw.js'] = logo(b); b.paths['_pa/loader.js'] = logo(b); b.paths['sealed'] = logo(b); b.paths['publication.json'] = logo(b); }),
     variant('NFC and non-ASCII paths', (b) => { b.paths['caf\u00e9/\u65e5\u672c\u8a9e.html'] = logo(b); b.paths['emoji/\ud83d\ude00.txt'] = logo(b); }),
     variant(`a path of exactly ${MAX_APP_PATH_BYTES} bytes`, (b) => { b.paths[pathOfBytes(MAX_APP_PATH_BYTES)] = logo(b); }),
@@ -628,12 +774,11 @@ function appEdgePages(good) {
     variant('CTR entries of every allowed kind', (b) => {
       const ctr = (type) => ({ ...logo(b), cipher: 'AES256-CTR', type });
       ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp', 'audio/ogg', 'video/webm', 'font/woff2',
-        'application/pdf', 'application/octet-stream', 'application/zip', 'application/json', 'text/plain; charset=utf-8', 'Image/PNG'].forEach((type, i) => {
+        'application/pdf', 'application/octet-stream', 'application/zip', 'Image/PNG'].forEach((type, i) => {
         b.paths[`ctr/${i}.bin`] = ctr(type);
       });
     }),
     variant('GCM audio +xml, served whole after the tag', (b) => { b.paths['media/x.xml'] = { ...logo(b), type: 'audio/x+xml' }; }),
-    variant('GCM video with an unknown encoding', (b) => { b.paths['media/odd.mp4'] = { ...logo(b), type: 'video/mp4', encoding: 'br' }; }),
     variant('GCM entries of types that need the tag first', (b) => {
       ['text/html', 'application/x-javascript', 'application/atom+xml', 'text/htmlx', 'image/svg+xml'].forEach((type, i) => { b.paths[`gcm/${i}.bin`] = { ...logo(b), type }; });
     }),
@@ -641,12 +786,22 @@ function appEdgePages(good) {
     variant('a size of zero', (b) => { logo(b).size = 0; }),
     variant('index in a folder, a path that looks like a dot file', (b) => { b.paths['docs/.well-known/index.html'] = logo(b); b.index = 'docs/.well-known/index.html'; }),
     variant('unknown keys are ignored', (b) => { b.extra = { anything: 1 }; logo(b).extra = true; }),
+    // Reserved for later versions, and ignored by this one whatever they hold.
+    variant('revision, headers and charset are reserved and ignored', (b) => {
+      b.revision = 'not a number'; logo(b).headers = 'junk'; logo(b).charset = 7; b.paths['assets/app.js'].headers = { 'X-Frame-Options': 'DENY' }; b.paths['assets/app.js'].charset = 'utf-8';
+    }),
   ];
 }
 
 /** A gzip member holding [data] in one stored deflate block: no zlib, so the same bytes on every machine. */
-function gzipStored(data, { crc, isize, flags = 0, header = Buffer.alloc(0) } = {}) {
+function gzipStored(data, { crc, isize, flags = 0, header = Buffer.alloc(0), hcrc } = {}) {
   const head = Buffer.from([0x1f, 0x8b, 8, flags, 0, 0, 0, 0, 0, 255]);
+  // FHCRC: the low 16 bits of the CRC32 of every header byte before it.
+  if (hcrc) {
+    const crc16 = Buffer.alloc(2);
+    crc16.writeUInt16LE((zlib.crc32(Buffer.concat([head, header])) & 0xffff) ^ (hcrc === 'bad' ? 1 : 0));
+    header = Buffer.concat([header, crc16]);
+  }
   const block = Buffer.alloc(5);
   block[0] = 1; // BFINAL, stored
   block.writeUInt16LE(data.length, 1);
@@ -671,6 +826,11 @@ function gzipVectors() {
     ['a Latin-1 comment', gzipStored(text, { flags: 0x10, header: Buffer.from([0x63, 0x61, 0x66, 0xe9, 0]) }), text.length, null],
     ['a Latin-1 file name and comment', gzipStored(text, { flags: 0x18, header: Buffer.from([0xe9, 0xff, 0, 0xe8, 0xfe, 0]) }), text.length, null],
     ['empty file', gzipStored(Buffer.alloc(0)), 0, null],
+    // A reader verifies FHCRC when the flag is set.
+    ['FHCRC, correct', gzipStored(text, { flags: 0x02, hcrc: 'good' }), text.length, null],
+    ['FHCRC with a file name, correct', gzipStored(text, { flags: 0x0a, header: Buffer.from('a.txt\0'), hcrc: 'good' }), text.length, null],
+    ['FHCRC, wrong', gzipStored(text, { flags: 0x02, hcrc: 'bad' }), text.length, 'invalid'],
+    ['FHCRC with a file name, wrong', gzipStored(text, { flags: 0x0a, header: Buffer.from('a.txt\0'), hcrc: 'bad' }), text.length, 'invalid'],
     ['wrong CRC32', gzipStored(text, { crc: zlib.crc32(text) ^ 1 }), text.length, 'invalid'],
     ['wrong ISIZE', gzipStored(text, { isize: text.length + 1 }), text.length, 'invalid'],
     ['one byte after the member', Buffer.concat([good, Buffer.from([0])]), text.length, 'invalid'],

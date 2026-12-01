@@ -38,7 +38,9 @@
   const MAX_GZIP_BYTES = 8 * 1024 * 1024;
 
   const SLOT_AAD = 'ArDrive publication slot v1|';
-  const SEALED_AAD = 'ArDrive publication sealed v1|';
+  const sealedAadPrefix = (v) => 'ArDrive publication sealed v' + v + '|';
+  /** A reader looks at this many entries of `slots`, and no more. */
+  const MAX_SLOTS = 8;
   const OWNER_INFO = 'ArDrive publication owner v1|';
 
   /** code: invalid | no-match | out-of-bounds (the seal's) and encoding | auth | unsupported (the data's). */
@@ -183,9 +185,12 @@
   }
 
   /**
-   * The reader's checks on a version 3 publication.json. Only the first slot
-   * of each type is read; a password slot that is malformed or outside the
-   * bounds is never run, and the page can still open by key.
+   * The reader's checks on a version 3 publication.json. It looks at the
+   * first MAX_SLOTS entries of `slots` and keeps, in order, every slot whose
+   * type, kdf and cipher it supports. A slot it does not support, or a
+   * password slot that is malformed or outside the bounds, is skipped and
+   * never run: the page can still open by key or by another slot.
+   * `passwordSlot` and `ownerSlot` are the first of each.
    */
   function readPublication(config) {
     need(isObject(config), 'publication.json must be an object');
@@ -204,50 +209,51 @@
     need(config.description === undefined || typeof config.description === 'string', 'description must be a string');
     for (const key of ['rootFolderId', 'snapshot', 'file', 'fileCount']) need(config[key] === undefined, 'a private page has no ' + key);
 
+    // An app is opened by a loader of a release of the web app, which it must name.
+    if (config.scope.type === 'app') {
+      const v = config.viewer;
+      need(isObject(v) && typeof v.release === 'string' && v.release.length > 0 && isTxId(v.manifest), 'an app must name its viewer release and manifest');
+    }
+
     const s = config.sealed;
     need(isObject(s), 'sealed must be an object');
     need(isPlainPath(s.path), 'sealed.path must be a plain relative path');
     need(isTxId(s.txId), 'sealed.txId must be a transaction ID');
     need(s.cipher === CIPHER, 'sealed.cipher must be ' + CIPHER);
     const sealedIv = b64uDecode(s.iv, { bytes: IV_BYTES, what: 'sealed.iv' });
+    // The sealed block's format version: absent is 1. A version this reader does not know is refused.
+    need(s.v === undefined || (typeof s.v === 'number' && s.v === SEALED_VERSION), 'sealed.v must be ' + SEALED_VERSION);
 
     need(Array.isArray(config.slots), 'slots must be an array');
-    const slots = config.slots.filter(isObject);
-
-    let passwordSlot = null;
-    const p = slots.find((x) => x.type === 'password');
-    if (p) {
+    const passwordSlots = [];
+    const ownerSlots = [];
+    for (const slot of config.slots.slice(0, MAX_SLOTS)) {
+      if (!isObject(slot)) continue;
       try {
-        need(p.kdf === 'argon2id' && p.cipher === CIPHER, 'unknown password slot');
-        checkArgon2Params(p);
-        const salt = b64uDecode(p.salt, { what: 'slot salt' });
-        if (salt.length < ARGON2_BOUNDS.saltBytes[0] || salt.length > ARGON2_BOUNDS.saltBytes[1]) {
-          throw new CoreError('out-of-bounds', 'a slot salt is 16 to 64 bytes');
+        if (slot.type === 'password') {
+          need(slot.kdf === 'argon2id' && slot.cipher === CIPHER, 'unknown password slot');
+          checkArgon2Params(slot);
+          const salt = b64uDecode(slot.salt, { what: 'slot salt' });
+          if (salt.length < ARGON2_BOUNDS.saltBytes[0] || salt.length > ARGON2_BOUNDS.saltBytes[1]) {
+            throw new CoreError('out-of-bounds', 'a slot salt is 16 to 64 bytes');
+          }
+          passwordSlots.push({
+            salt, m: slot.m, t: slot.t, p: slot.p,
+            iv: b64uDecode(slot.iv, { bytes: IV_BYTES, what: 'slot iv' }),
+            wrapped: b64uDecode(slot.wrapped, { bytes: KEY_BYTES + TAG_BYTES, what: 'slot wrapped' }),
+          });
+        } else if (slot.type === 'owner') {
+          need(slot.kdf === 'hkdf-sha256' && slot.cipher === CIPHER, 'unknown owner slot');
+          ownerSlots.push({
+            iv: b64uDecode(slot.iv, { bytes: IV_BYTES, what: 'slot iv' }),
+            wrapped: b64uDecode(slot.wrapped, { bytes: KEY_BYTES + TAG_BYTES, what: 'slot wrapped' }),
+          });
         }
-        passwordSlot = {
-          salt, m: p.m, t: p.t, p: p.p,
-          iv: b64uDecode(p.iv, { bytes: IV_BYTES, what: 'slot iv' }),
-          wrapped: b64uDecode(p.wrapped, { bytes: KEY_BYTES + TAG_BYTES, what: 'slot wrapped' }),
-        };
       } catch (e) {
         if (!(e instanceof CoreError)) throw e;
       }
     }
-
-    let ownerSlot = null;
-    const o = slots.find((x) => x.type === 'owner');
-    if (o) {
-      try {
-        need(o.kdf === 'hkdf-sha256' && o.cipher === CIPHER, 'unknown owner slot');
-        ownerSlot = {
-          iv: b64uDecode(o.iv, { bytes: IV_BYTES, what: 'slot iv' }),
-          wrapped: b64uDecode(o.wrapped, { bytes: KEY_BYTES + TAG_BYTES, what: 'slot wrapped' }),
-        };
-      } catch (e) {
-        if (!(e instanceof CoreError)) throw e;
-      }
-    }
-    return { sealedIv, passwordSlot, ownerSlot };
+    return { sealedIv, passwordSlots, ownerSlots, passwordSlot: passwordSlots[0] || null, ownerSlot: ownerSlots[0] || null };
   }
 
   const scopeOf = (scope) =>
@@ -258,7 +264,7 @@
    * identity and the text everyone sees.
    */
   function sealedAad(config) {
-    return SEALED_AAD + canonicalJson({
+    return sealedAadPrefix(config.sealed && config.sealed.v !== undefined ? config.sealed.v : SEALED_VERSION) + canonicalJson({
       description: config.description === undefined ? '' : config.description,
       driveId: config.driveId,
       owner: config.owner,
@@ -310,8 +316,9 @@
     // 12 bytes for both ciphers: the counter block is iv || be32(n).
     b64uDecode(entry.iv, { bytes: IV_BYTES, what: what + '.iv' });
     b64uDecode(entry.key, { bytes: KEY_BYTES, what: what + '.key' });
-    // An encoding this reader does not know is not an error: the bytes are served as they are.
-    need(entry.encoding === undefined || typeof entry.encoding === 'string', what + '.encoding must be a string');
+    // An encoding changes how the bytes are decoded, so one this reader does
+    // not know cannot be served: the entry is refused, never served as stored.
+    need(entry.encoding === undefined || KNOWN_ENCODINGS.includes(entry.encoding), what + '.encoding must be gzip');
     // gzip: capped and GCM; CTR: only the types it may carry (see refuseEntry).
     need(entryRefusal(entry) === null, what + ': ' + entryRefusal(entry));
     // `fileId` is for the owner's client; the loader does not use it, so any string will do.
@@ -384,6 +391,76 @@
   }
 
   /**
+   * The first key some object of [text] repeats (compared after unescaping),
+   * or null. [text] must be valid JSON. Iterative: a hostile block may nest
+   * deeper than a recursive scan can. seal.mjs findDuplicateKey is the reference.
+   */
+  function findDuplicateKey(text) {
+    const stack = []; // a Set of the keys seen for an object, null for an array
+    let expectKey = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (c === '"') {
+        let j = i + 1;
+        while (text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+        if (expectKey) {
+          const key = JSON.parse(text.slice(i, j + 1));
+          const seen = stack[stack.length - 1];
+          if (seen.has(key)) return key;
+          seen.add(key);
+          expectKey = false;
+        }
+        i = j;
+      } else if (c === '{') {
+        stack.push(new Set());
+        expectKey = true;
+      } else if (c === '[') {
+        stack.push(null);
+        expectKey = false;
+      } else if (c === '}' || c === ']') {
+        stack.pop();
+        expectKey = false;
+      } else if (c === ',') {
+        expectKey = stack.length > 0 && stack[stack.length - 1] !== null;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * The decrypted sealed block's bytes as a value: strict UTF-8 (a byte order
+   * mark is not JSON), valid JSON, no object with a repeated key at any depth.
+   */
+  function parseSealedBlock(bytes) {
+    let text;
+    try {
+      text = dec.decode(bytes);
+    } catch (e) {
+      throw new CoreError('invalid', 'the sealed block is not UTF-8');
+    }
+    let block;
+    try {
+      block = JSON.parse(text);
+    } catch (e) {
+      throw new CoreError('invalid', 'the sealed block is not JSON');
+    }
+    const repeated = findDuplicateKey(text);
+    need(repeated === null, 'the sealed block repeats the key ' + JSON.stringify(repeated));
+    return block;
+  }
+
+  const KNOWN_BLOCK_KEYS = {
+    drive: ['v', 'scope', 'pad', 'revision', 'rootFolderId', 'catalog', 'files', 'ciphers'],
+    app: ['v', 'scope', 'pad', 'revision', 'index', 'fallback', 'paths'],
+  };
+
+  /** The top-level keys of [block] this version does not define: a writer that updates a publication carries them forward. */
+  function unknownBlockKeys(block, config) {
+    const known = KNOWN_BLOCK_KEYS[config.scope.type === 'app' ? 'app' : 'drive'];
+    return Object.fromEntries(Object.entries(block).filter(([key]) => !known.includes(key)));
+  }
+
+  /**
    * Decrypts the sealed part under [publicationKey] and checks the block.
    * Null when the key does not open it; throws 'invalid' when it does and the
    * block breaks the rules. [parts] is readPublication's result.
@@ -397,13 +474,7 @@
       if (e instanceof CoreError && e.code === 'no-match') return null;
       throw e;
     }
-    let block;
-    try {
-      block = JSON.parse(dec.decode(plain));
-    } catch (e) {
-      throw new CoreError('invalid', 'the sealed block is not JSON');
-    }
-    return readSealedBlock(block, config);
+    return readSealedBlock(parseSealedBlock(plain), config);
   }
 
   /**
@@ -441,26 +512,31 @@
         const opened = await attempt(typed, 'key');
         if (opened) return opened;
       }
-      if (parts.passwordSlot && input.length > 0) {
-        // Argon2id can fail without the password being wrong (no memory, no
-        // module). The owner slot is still tried; the failure is thrown if
+      if (input.length > 0) {
+        // Every password slot the reader supports, in order. Argon2id can fail
+        // without the password being wrong (no memory, no module): the next
+        // slot and the owner slot are still tried; the failure is thrown if
         // nothing opens the page.
-        let kek = null;
-        try {
-          kek = await passwordKek(input, parts.passwordSlot, argon2);
-        } catch (e) {
-          if (e instanceof CoreError) throw e;
-          kdfFailure = e;
+        for (const slot of parts.passwordSlots) {
+          let kek = null;
+          try {
+            kek = await passwordKek(input, slot, argon2);
+          } catch (e) {
+            if (e instanceof CoreError) throw e;
+            kdfFailure = e;
+          }
+          const key = kek && (await unwrapped(kek, slot));
+          const opened = key && (await attempt(key, 'password'));
+          if (opened) return opened;
         }
-        const key = kek && (await unwrapped(kek, parts.passwordSlot));
-        const opened = key && (await attempt(key, 'password'));
-        if (opened) return opened;
       }
     }
-    if (driveKey != null && parts.ownerSlot) {
-      const key = await unwrapped(await ownerKek(driveKey, config.publicationId), parts.ownerSlot);
-      const opened = key && (await attempt(key, 'owner'));
-      if (opened) return opened;
+    if (driveKey != null) {
+      for (const slot of parts.ownerSlots) {
+        const key = await unwrapped(await ownerKek(driveKey, config.publicationId), slot);
+        const opened = key && (await attempt(key, 'owner'));
+        if (opened) return opened;
+      }
     }
     if (kdfFailure) throw kdfFailure;
     throw new CoreError('no-match', 'nothing given opens this page');
@@ -695,7 +771,7 @@
 
   const CTR_TYPES = [
     'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp',
-    'application/pdf', 'application/octet-stream', 'application/zip', 'application/json', 'text/plain',
+    'application/pdf', 'application/octet-stream', 'application/zip',
   ];
 
   /**
@@ -985,7 +1061,7 @@
     ARGON2_BOUNDS, KNOWN_DATA_CIPHERS, KNOWN_ENCODINGS,
     CoreError, b64uEncode, b64uDecode, canonicalJson,
     passwordBytes, checkArgon2Params, argon2idWith, passwordKek, ownerKek, unwrapKey,
-    parsePublicationText, readPublication, sealedAad, isAppPath, readSealedBlock,
+    parsePublicationText, readPublication, sealedAad, isAppPath, readSealedBlock, findDuplicateKey, parseSealedBlock, unknownBlockKeys, MAX_SLOTS,
     looksLikeKey, linkKeyFromHash, openSealed, openPublication,
     essenceOf, base32Lower, sandboxLabel, isSharedOrigin, isReservedPath, requestKey, resolveRequest, parseRange, responseHeaders, ctrTypeAllowed,
     counterBlock, decryptAt, decryptWhole, refuseEntry, isExecutableType, isMediaStreamType, mayStreamUnauthenticated, checkStoredLength, crc32, unpackEntry, servePlan,

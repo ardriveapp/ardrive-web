@@ -278,11 +278,94 @@ void sealingVectorTests() {
         reason: name,
       );
       if (v['outOfBounds'] == true ||
-          name.startsWith('only the first') ||
+          v['neverRun'] == true ||
           name.startsWith('an empty password')) {
         expect(spy.runs, isEmpty, reason: name);
       }
     }
+  });
+
+  test('a reader tries every slot it supports, in order, among the first eight',
+      () async {
+    expect(maxSlots, 8);
+    final pages = listOf('readerPages');
+    expect(pages.length, greaterThanOrEqualTo(10));
+    for (final v in pages) {
+      final name = v['name'] as String;
+      final config = jsonDecode(v['publicationJson'] as String);
+      final sealed = bytes(v['sealed'] as String);
+      final expected = jsonDecode(v['sealedPlaintext'] as String);
+      final ways = (v['opensVia'] as List).cast<String>();
+      for (final via in ways) {
+        final spy = SpyArgon2id(Sealing.platformArgon2id());
+        final opened = await Sealing(argon2id: spy).openPage(
+          config: config,
+          sealedBytes: sealed,
+          linkKey: via == 'link' ? v['linkKey'] as String : null,
+          input: via == 'key'
+              ? v['linkKey'] as String
+              : via == 'password'
+                  ? v['password'] as String
+                  : null,
+          driveKey: via == 'owner' ? bytes(v['driveKey'] as String) : null,
+        );
+        expect(opened.via.name, via, reason: '$name via $via');
+        expect(opened.block.json, expected, reason: '$name via $via');
+        if (via == 'password') {
+          expect(spy.runs, hasLength(v['passwordRuns'] as int? ?? 1),
+              reason: '$name: Argon2id runs');
+        }
+      }
+      if (!ways.contains('owner')) {
+        await expectLater(
+          sealing.openPage(
+              config: config,
+              sealedBytes: sealed,
+              driveKey: bytes(v['driveKey'] as String)),
+          throwsA(sealError(SealErrorCode.noMatch)),
+          reason: '$name: owner',
+        );
+      }
+    }
+  });
+
+  test('canonical JSON is RFC 8785: UTF-16 key order, JSON.stringify strings',
+      () {
+    final cases = listOf('canonicalJson');
+    expect(cases.length, greaterThanOrEqualTo(7));
+    for (final v in cases) {
+      expect(canonicalJson(jsonDecode(v['json'] as String)), v['canonical'],
+          reason: v['name'] as String);
+    }
+    // An astral key sorts before U+FF5E, as UTF-16 does and UTF-8 does not.
+    expect(canonicalJson({'\uff5e': 1, '\u{1f600}': 2}),
+        '{"\u{1f600}":2,"\uff5e":1}');
+    expect(canonicalJson('<&>\u2028\u2029\u007f\u{1f600}'),
+        '"<&>\u2028\u2029\u007f\u{1f600}"');
+    expect(canonicalJson('\ud800'), r'"\ud800"');
+  });
+
+  test('a writer that updates a publication carries unknown keys forward', () {
+    final cases = listOf('unknownKeys');
+    expect(cases.length, greaterThanOrEqualTo(4));
+    for (final v in cases) {
+      final config = {
+        'scope': {'type': v['scopeType']},
+      };
+      expect(
+        unknownBlockKeys((v['block'] as Map).cast<String, Object?>(), config),
+        v['unknown'],
+        reason: v['name'] as String,
+      );
+    }
+  });
+
+  test('a repeated key is found at any depth, after unescaping', () {
+    expect(findDuplicateKey('{"a":1,"b":{"c":1,"c":2}}'), 'c');
+    expect(findDuplicateKey(r'{"a":1,"\u0061":2}'), 'a');
+    expect(findDuplicateKey('[{"a":1},{"a":1}]'), isNull);
+    expect(findDuplicateKey(r'{"a":"\",\"a\"","b":"a"}'), isNull);
+    expect(findDuplicateKey('${'[' * 100000}${']' * 100000}'), isNull);
   });
 
   test('a broken link key still lets a password open the page', () async {
