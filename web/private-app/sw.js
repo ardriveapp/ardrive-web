@@ -8,8 +8,23 @@
 // only the publication key (message protocol in loader.js).
 //
 // Scope and reserved paths: the worker is at the root of the manifest, so it
-// controls the whole origin. `sw.js`, `publication.json` and everything under
-// `_pa/` are the loader's own and always go to the network.
+// controls the whole origin. `sw.js`, `publication.json`, `sealed` and
+// everything under `_pa/` are the loader's own and always go to the network.
+//
+// Trust, in one place:
+//  - The app's own scripts run on this origin, so they can read what the
+//    worker keeps here (IndexedDB, Cache API, sessionStorage). A remembered key
+//    is therefore a non-extractable CryptoKey, which a script can use to
+//    decrypt but cannot read out, and it is only remembered on an origin that
+//    belongs to one publication. On a shared origin (a path-form link,
+//    /<txid>/, where other publications run next to this one) nothing is ever
+//    stored: the key lives in this worker's memory and is gone with it.
+//  - The gateway is trusted for availability only. Every byte is checked
+//    against the sealed block or a GCM tag before it is served or cached,
+//    except streamed audio and video and CTR files, which have no tag.
+//  - The shim in the app's pages is a guard against accidents (an app that
+//    unregisters every worker), not a boundary: a script can get a clean copy
+//    of the browser's own functions from a fresh frame.
 importScripts('_pa/core.js');
 
 (function () {
@@ -19,25 +34,29 @@ importScripts('_pa/core.js');
   const CoreError = core.CoreError;
   const SCOPE_URL = self.registration.scope;
   const SCOPE_PATH = new URL(SCOPE_URL).pathname;
-  const SHARED_ORIGIN = location.origin;
+  const ORIGIN = location.origin;
+  // `/<txid>/`: the origin is the gateway's, not this publication's.
+  const SHARED = /^\/[A-Za-z0-9_-]{43}\/$/.test(SCOPE_PATH);
 
-  const VERIFY_MAX = 2 << 20; // CTR files above this stream
   const CACHE_MAX = 8 << 20; // ciphertext up to this size is kept on the device
   const PLAIN_TOTAL_MAX = 64 << 20; // decoded files held in memory
-  const CIPHER_CACHE = 'private-app-ciphertext-1';
   const RETRIES = 3;
   const FALLBACK_GATEWAY = 'https://ardrive.net';
+  // What a request outside the app may still reach on the gateway: GET and HEAD of these.
+  const GATEWAY_ROUTE = /^\/(ar-io\/|graphql$|raw\/|tx\/|chunk\/)/;
+  const NAV_CHECK_SLOW_MS = 800;
+  const NAV_CHECK_QUIET_MS = 60000;
 
   // Whether an upstream read is worth trying again.
   const retryable = (status) => status >= 500 || status === 429;
 
-  let state = null; // { P, session, config, block, fresh }
-  let loading = null; // restore() in flight
-  let reviving = null; // askTabs() unlock in flight
+  let state = null; // { key: CryptoKey, session, config, block, fresh }
   let gatewayCache = null;
-  const plain = new Map(); // dataTxId -> decoded bytes
+  let cacheName = 'private-app-ct-1'; // + the publication's id once it is known
+  const plain = new Map(); // dataTxId|encoding|size -> decoded bytes
   let plainTotal = 0;
   const inflight = new Map();
+  let navCheck = { at: 0, slow: false, running: null };
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // On every response the worker makes. script-src and connect-src are the app's own business.
@@ -47,6 +66,14 @@ importScripts('_pa/core.js');
   };
   const text = (body, status) =>
     new Response(body, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', ...BASE_HEADERS } });
+
+  // One change of the key's state at a time: a forget is not undone by an open that was already running.
+  let chain = Promise.resolve();
+  const serial = (fn) => {
+    const run = chain.then(fn, fn);
+    chain = run.catch(() => {});
+    return run;
+  };
 
   /** The body of [r] as bytes, refused as soon as it passes [max] bytes (read as a stream, so a hostile length cannot fill memory). */
   async function readLimited(r, max) {
@@ -75,7 +102,7 @@ importScripts('_pa/core.js');
     return out;
   }
 
-  // ---- the device's store (IndexedDB), keyed by scope so apps on one origin do not meet ----
+  // ---- the device's store (IndexedDB), keyed by scope ----
   const idb = () =>
     new Promise((res, rej) => {
       const r = indexedDB.open('private-app', 1);
@@ -101,8 +128,34 @@ importScripts('_pa/core.js');
   const kvGet = (k) => kv('readonly', (s) => s.get(K(k)));
   const kvSet = (k, v) => kv('readwrite', (s) => s.put(v, K(k)));
   const kvDel = (k) => kv('readwrite', (s) => s.delete(K(k)));
+  // A store that fails (blocked, full, deleted by the app) is a store with nothing in it, never a reason to lock someone out.
+  const kvGetSafe = (k) => kvGet(k).catch(() => undefined);
+  const kvSetSafe = (k, v) => kvSet(k, v).then(() => true, () => false);
+  const kvDelSafe = (k) => kvDel(k).catch(() => {});
+
+  // ---- the ciphertext copy on the device: only bytes that have been verified are put in ----
+  const ctUrl = (id) => new URL('_pa/ct/' + id, SCOPE_URL).href; // never fetched: a key, not an address
+  const cacheOpen = () => caches.open(cacheName).catch(() => null);
+  async function cacheGet(id) {
+    const c = await cacheOpen();
+    const hit = c && (await c.match(ctUrl(id)).catch(() => null));
+    return hit ? new Uint8Array(await hit.arrayBuffer()) : null;
+  }
+  async function cachePut(id, bytes) {
+    const c = await cacheOpen();
+    if (c && bytes.byteLength <= CACHE_MAX) await c.put(ctUrl(id), new Response(bytes.slice(0))).catch(() => {});
+  }
+  async function cacheDel(id) {
+    const c = await cacheOpen();
+    if (c) await c.delete(ctUrl(id)).catch(() => {});
+  }
+  function useConfig(config) {
+    cacheName = 'private-app-ct-1|' + config.publicationId;
+  }
 
   // ---- the gateway: derived from the host, confirmed, else the one we know ----
+  // A gateway is trusted for availability, not for content (everything it sends is checked), so
+  // what is confirmed is only that the host answers like an ar.io node.
   async function confirms(origin) {
     const c = new AbortController();
     const t = setTimeout(() => c.abort(), 4000);
@@ -110,7 +163,7 @@ importScripts('_pa/core.js');
       const r = await fetch(origin + '/ar-io/info', { cache: 'no-store', signal: c.signal });
       if (!r.ok) return false;
       const j = await r.json();
-      return j !== null && typeof j === 'object';
+      return j !== null && typeof j === 'object' && typeof j.wallet === 'string' && j.wallet.length > 0;
     } catch (e) {
       return false;
     } finally {
@@ -134,15 +187,15 @@ importScripts('_pa/core.js');
     for (let i = 0; i < cands.length; i++) {
       if (await answers[i]) {
         gatewayCache = cands[i];
-        kvSet('gateway', gatewayCache).catch(() => {});
+        kvSetSafe('gateway', gatewayCache);
         return gatewayCache;
       }
     }
-    const saved = await kvGet('gateway').catch(() => null);
+    const saved = await kvGetSafe('gateway');
     return saved || FALLBACK_GATEWAY; // not remembered: ask again next time
   }
 
-  // ---- gateway reads: retried, and small ones kept (still encrypted) on the device ----
+  // ---- gateway reads: retried ----
   async function upstream(id, start, end) {
     const headers = start == null ? {} : { Range: 'bytes=' + start + '-' + end };
     const gw = await gateway();
@@ -159,30 +212,19 @@ importScripts('_pa/core.js');
       await sleep(250 * 2 ** i);
     }
   }
-  /** The stored bytes of a data transaction, whole. [max]: refuse a body longer than this. */
-  async function cipherWhole(id, max, cacheable) {
-    const gw = await gateway();
-    const url = gw + '/raw/' + id;
-    const cache = await caches.open(CIPHER_CACHE).catch(() => null);
-    const hit = cache && (await cache.match(url));
-    if (hit) return new Uint8Array(await hit.arrayBuffer());
-    let buf = null;
+  /** The stored bytes of a data transaction, whole, from the gateway. [max]: refuse a body longer than this. Not cached: the caller verifies first. */
+  async function fetchWhole(id, max) {
     let err = null;
-    for (let i = 0; i < 3 && !buf; i++) {
+    for (let i = 0; i < 3; i++) {
       try {
-        const r = await upstream(id);
-        buf = await readLimited(r, max);
+        return await readLimited(await upstream(id), max);
       } catch (e) {
         if (e instanceof CoreError) throw e;
         err = e;
-        buf = null;
         await sleep(300 * (i + 1));
       }
     }
-    if (!buf) throw err;
-    // Ids are permanent, so a copy never goes stale. Only whole, plausible bodies are kept.
-    if (cache && cacheable && buf.byteLength <= CACHE_MAX) cache.put(url, new Response(buf.slice(0))).catch(() => {});
-    return buf;
+    throw err;
   }
 
   // ---- publication.json ----
@@ -206,73 +248,111 @@ importScripts('_pa/core.js');
   }
 
   // ---- key state ----
-  /** Opens the sealed block under P and makes it the state. Throws CoreError 'no-match' when P does not open it. */
-  async function open(P, session, config, fresh) {
+  /** A non-extractable decrypt-only key from raw bytes, which are wiped. The raw form only ever exists here, briefly. */
+  async function toKey(bytes) {
+    try {
+      return await crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['decrypt']);
+    } finally {
+      bytes.fill(0);
+    }
+  }
+  /**
+   * The sealed block under [key], or null when the key does not open it. The
+   * copy on the device is used only if it opens; a copy that does not is
+   * deleted and the gateway asked. [again]: a null from the gateway is asked
+   * once more (a remembered key that "stopped working" is one bad answer more
+   * often than it is a new password).
+   */
+  async function openSealedVerified(config, key, again) {
     const parts = appParts(config);
-    const sealed = await cipherWhole(config.sealed.txId, core.MAX_SEALED_BYTES, true);
-    const block = await core.openSealed(config, parts, sealed, P);
-    if (!block) throw new CoreError('no-match', 'the key does not open this app');
-    state = { P, session, config, block, fresh: !!fresh };
+    const id = config.sealed.txId;
+    const cached = await cacheGet(id);
+    if (cached) {
+      try {
+        const block = await core.openSealed(config, parts, cached, key);
+        if (block) return block;
+      } catch (e) {
+        if (!(e instanceof CoreError)) throw e;
+      }
+      await cacheDel(id);
+    }
+    for (let i = 0; i < (again ? 2 : 1); i++) {
+      const bytes = await fetchWhole(id, core.MAX_SEALED_BYTES);
+      const block = await core.openSealed(config, parts, bytes, key);
+      if (block) {
+        await cachePut(id, bytes);
+        return block;
+      }
+      if (i === 0 && again) await sleep(300);
+    }
+    return null;
+  }
+  function setState(key, session, config, block, fresh) {
+    state = { key, session, config, block, fresh: !!fresh };
     clearPlain();
-    return state;
   }
   function clearPlain() {
     plain.clear();
     plainTotal = 0;
   }
-  async function forget(changed) {
+  async function forgetNow(changed) {
     state = null;
     clearPlain();
-    await kvDel('key').catch(() => {});
-    if (changed) await kvSet('changed', true).catch(() => {});
+    await kvDelSafe('key');
+    if (changed) await kvSetSafe('changed', true);
   }
-  async function restore() {
-    if (state) return;
-    if (!loading) {
-      loading = (async () => {
-        const rec = await kvGet('key').catch(() => null);
-        if (!rec) return;
-        try {
-          const config = core.parsePublicationText(rec.configText);
-          await open(core.b64uDecode(rec.k, { bytes: core.KEY_BYTES, what: 'a key' }), false, config, false);
-        } catch (e) {
-          // Only a key that no longer opens what it opened is forgotten; a network failure is not.
-          if (e instanceof CoreError && e.code === 'no-match') await forget(true);
-          else if (e instanceof CoreError) await forget(false);
-        }
-      })().finally(() => {
-        loading = null;
-      });
-    }
-    await loading;
+  /** The remembered key, if there is one and it still opens what it opened. */
+  function restore() {
+    if (state) return Promise.resolve();
+    return serial(async () => {
+      if (state) return;
+      const rec = await kvGetSafe('key');
+      if (!rec || !(rec.k instanceof CryptoKey)) return;
+      try {
+        const config = core.parsePublicationText(rec.configText);
+        useConfig(config);
+        const block = await openSealedVerified(config, rec.k, true);
+        if (block) setState(rec.k, false, config, block, false);
+        else await forgetNow(true); // asked twice, and the gateway said so both times
+      } catch (e) {
+        // A network failure leaves the key where it is. A block that breaks the rules is not this key's fault.
+        if (e instanceof CoreError) await forgetNow(false);
+      }
+    });
   }
-  // A tab that unlocked without "remember" holds the key itself; ask it.
-  async function askTabs() {
+  // A tab that unlocked without "remember" holds the key itself; ask it. The reply counts only if it is for this publication, once per tab.
+  async function askTabs(pid) {
     const cs = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     if (!cs.length) return null;
     return new Promise((res) => {
-      let left = cs.length;
+      const answered = new Set();
       const t = setTimeout(() => res(null), 800);
-      for (const c of cs) {
+      cs.forEach((c) => {
         const ch = new MessageChannel();
         ch.port1.onmessage = (e) => {
-          if (e.data && typeof e.data.k === 'string') {
+          if (answered.has(c.id)) return;
+          answered.add(c.id);
+          const d = e.data;
+          if (d && d.pid === pid && typeof d.k === 'string') {
             clearTimeout(t);
-            res(e.data.k);
-          } else if (--left === 0) {
+            res(d.k);
+          } else if (answered.size === cs.length) {
             clearTimeout(t);
             res(null);
           }
         };
-        c.postMessage({ t: 'pa-need-key' }, [ch.port2]);
-      }
+        c.postMessage({ t: 'pa-need-key', pid }, [ch.port2]);
+      });
     });
   }
-  /** Unlocks from a key: the page's `unlock` message, or the answer of a tab. */
-  async function unlock({ key, remember, page }) {
-    let P;
+  /**
+   * Unlocks from a key (base64url). [store]: false for a key a tab handed back,
+   * which must not touch what is on the device. A shared origin never stores.
+   */
+  async function unlockNow(keyText, remember, page, store) {
+    let bytes;
     try {
-      P = core.b64uDecode(key, { bytes: core.KEY_BYTES, what: 'a key' });
+      bytes = core.b64uDecode(keyText, { bytes: core.KEY_BYTES, what: 'a key' });
     } catch (e) {
       return { ok: false, reason: 'wrong' };
     }
@@ -283,31 +363,53 @@ importScripts('_pa/core.js');
       if (e instanceof CoreError) return { ok: false, reason: 'invalid' };
       return { ok: false, reason: 'network' };
     }
+    const keep = remember && !SHARED;
+    let key;
     try {
-      await open(P, !remember, fetched.config, !!page);
+      key = await toKey(bytes);
+      useConfig(fetched.config);
+      const block = await openSealedVerified(fetched.config, key, false);
+      if (!block) return { ok: false, reason: 'wrong' };
+      setState(key, !keep, fetched.config, block, page);
     } catch (e) {
       if (e instanceof CoreError) return { ok: false, reason: e.code === 'no-match' ? 'wrong' : 'invalid' };
       return { ok: false, reason: 'network' };
     }
-    if (remember) await kvSet('key', { k: key, configText: fetched.configText });
-    else await kvDel('key'); // "remember off" never touches the disk
-    await kvDel('changed');
-    return { ok: true };
-  }
-  async function reviveFromTabs() {
-    if (!reviving) {
-      reviving = (async () => {
-        const k = await askTabs();
-        if (k) await unlock({ key: k, remember: false, page: false });
-      })().finally(() => {
-        reviving = null;
-      });
+    // Past this point the app is open. A store that fails only costs the remembering.
+    let remembered = false;
+    if (store) {
+      if (keep) remembered = await kvSetSafe('key', { k: key, configText: fetched.configText });
+      else await kvDelSafe('key'); // "remember off" never touches the disk
+      await kvDelSafe('changed');
     }
-    await reviving;
+    return { ok: true, remembered };
+  }
+  /** `unlock` message. Refused while a key is held: a page of the app cannot swap or downgrade it. */
+  function onUnlock(m) {
+    if (typeof m.key !== 'string' || typeof m.remember !== 'boolean') return Promise.resolve({ ok: false, reason: 'wrong' });
+    return serial(async () => {
+      if (state) return { ok: false, reason: 'unlocked' };
+      return unlockNow(m.key, m.remember, !!m.page, true);
+    });
+  }
+  function reviveFromTabs() {
+    if (SHARED) return Promise.resolve(); // no tab holds a key for a shared origin
+    return serial(async () => {
+      if (state) return;
+      let pid;
+      try {
+        pid = (await fetchConfig(3000)).config.publicationId;
+      } catch (e) {
+        return;
+      }
+      const k = await askTabs(pid);
+      if (k) await unlockNow(k, false, false, false);
+    });
   }
 
   self.addEventListener('install', () => self.skipWaiting());
   self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+  // Only these. Any script of the app can post here too, so nothing in this list may be able to lock someone out or replace the key.
   self.addEventListener('message', (e) => {
     const port = e.ports[0];
     const m = e.data || {};
@@ -316,12 +418,9 @@ importScripts('_pa/core.js');
       (async () => {
         if (m.t === 'status') {
           await restore();
-          port.postMessage({ unlocked: !!state, changed: !!(await kvGet('changed').catch(() => false)), nav: (await kvGet('nav').catch(() => 0)) || 0 });
+          port.postMessage({ unlocked: !!state, changed: !!(await kvGetSafe('changed')), nav: (await kvGetSafe('nav')) || 0 });
         } else if (m.t === 'unlock') {
-          port.postMessage(await unlock(m));
-        } else if (m.t === 'forget') {
-          await forget(false);
-          port.postMessage({ ok: true });
+          port.postMessage(await onUnlock(m));
         }
       })().catch(() => port.postMessage({ ok: false, reason: 'network' })),
     );
@@ -330,7 +429,7 @@ importScripts('_pa/core.js');
   // ---- requests ----
   self.addEventListener('fetch', (e) => {
     const url = new URL(e.request.url);
-    if (url.origin !== SHARED_ORIGIN) return;
+    if (url.origin !== ORIGIN) return;
     e.respondWith(handle(e.request, url).catch(() => text('Private app loader error', 500)));
   });
 
@@ -344,6 +443,41 @@ importScripts('_pa/core.js');
     return p + url.search + url.hash;
   }
 
+  /** A name can move to a new version: notice it on navigation. A slow or failing gateway is asked in the background, not waited for on every page. */
+  async function checkNameMove() {
+    const quiet = navCheck.slow && Date.now() - navCheck.at < NAV_CHECK_QUIET_MS;
+    const run = async () => {
+      const t0 = Date.now();
+      try {
+        const { config, configText } = await fetchConfig(3000);
+        navCheck = { at: Date.now(), slow: Date.now() - t0 > NAV_CHECK_SLOW_MS, running: null };
+        if (!state || (config.sealed.txId === state.config.sealed.txId && config.publicationId === state.config.publicationId)) return;
+        await serial(async () => {
+          if (!state) return;
+          useConfig(config);
+          try {
+            const block = await openSealedVerified(config, state.key, true);
+            if (block) {
+              const keep = !state.session;
+              const key = state.key;
+              setState(key, state.session, config, block, false);
+              if (keep) await kvSetSafe('key', { k: key, configText });
+            } else await forgetNow(true);
+          } catch (e) {
+            if (e instanceof CoreError) await forgetNow(false);
+          }
+        });
+      } catch (e) {
+        navCheck = { at: Date.now(), slow: true, running: null }; // offline or slow: keep serving what we have
+      }
+    };
+    if (quiet) {
+      if (!navCheck.running) navCheck.running = run();
+      return;
+    }
+    await run();
+  }
+
   async function handle(req, url) {
     const nav = req.mode === 'navigate';
     const raw = rawOf(url);
@@ -354,37 +488,20 @@ importScripts('_pa/core.js');
     await restore();
     if (!state && !nav) await reviveFromTabs();
     if (state && nav) {
-      // "Remember off": the key lives only as long as a tab that holds it.
-      if (state.session) {
+      // "Remember off": the key lives only as long as a tab that holds it (on a shared origin, as long as this worker).
+      if (state.session && !SHARED) {
         if (state.fresh) state.fresh = false;
-        else if (!(await askTabs())) state = null;
+        else if (!(await askTabs(state.config.publicationId))) state = null;
       }
-      // A name can move to a new version: notice it on navigation, without waiting on a slow gateway.
-      if (state) {
-        try {
-          const { config, configText } = await fetchConfig(3000);
-          if (config.sealed.txId !== state.config.sealed.txId || config.publicationId !== state.config.publicationId) {
-            try {
-              await open(state.P, state.session, config, false);
-              if (!state.session) await kvSet('key', { k: core.b64uEncode(state.P), configText });
-            } catch (e) {
-              if (e instanceof CoreError && e.code === 'no-match') await forget(true);
-              else if (!(e instanceof CoreError)) throw e;
-            }
-          }
-        } catch (e) {
-          /* offline or slow: keep serving what we have */
-        }
-      }
+      if (state) await checkNameMove();
     }
     if (!state) return nav ? fetch(req) : text('Locked', 503); // navigation: the gateway answers with the unlock page
     const hit = core.resolveRequest(state.block, raw, { navigate: nav });
-    if (hit.kind === 'notfound') return nav ? text('Not found', 404) : fetch(req); // the gateway's own routes (/ar-io/info, /graphql) keep working
-    if (core.isReservedPath(hit.key)) return nav ? text('Not found', 404) : fetch(req);
+    if (hit.kind === 'notfound' || core.isReservedPath(hit.key)) return nav ? text('Not found', 404) : passThrough(req, url, raw);
     const entry = Object.prototype.hasOwnProperty.call(state.block.paths, hit.key) ? state.block.paths[hit.key] : null;
     if (!entry) return text('Not found', 404);
     if (req.method !== 'GET' && req.method !== 'HEAD') return text('Method not allowed', 405);
-    if (nav) kvSet('nav', Date.now()).catch(() => {});
+    if (nav) kvSetSafe('nav', Date.now());
     try {
       return await serve(entry, req);
     } catch (e) {
@@ -394,24 +511,51 @@ importScripts('_pa/core.js');
     }
   }
 
-  // Runs in the app's pages: answers key requests from this worker, and keeps the app from replacing or removing it.
-  const SHIM =
-    "<script>(()=>{const s=navigator.serviceWorker;if(!s)return;s.addEventListener('message',e=>{if(e.data&&e.data.t==='pa-need-key'&&e.ports[0]){let k=null;try{k=sessionStorage.getItem('__pa_k')}catch(_){}e.ports[0].postMessage({k})}});s.startMessages();try{if(/^#(?:\\/?\\?)?(?:[^#]*&)?k=[A-Za-z0-9_-]{43}(?:&|$)/.test(location.hash))history.replaceState(null,'',location.pathname+location.search)}catch(_){}ServiceWorkerRegistration.prototype.unregister=()=>Promise.resolve(false);s.register=()=>Promise.reject(new DOMException('Service workers are not available in a private app','SecurityError'));})();<\/script>";
+  /** What is not the app's goes to the gateway only if it is a gateway route and a read; the rest is a 404 and never leaves the browser. */
+  function passThrough(req, url, raw) {
+    if ((req.method === 'GET' || req.method === 'HEAD') && (GATEWAY_ROUTE.test(url.pathname) || GATEWAY_ROUTE.test(raw))) return fetch(req);
+    return text('Not found', 404);
+  }
+
+  // The shim runs in the app's pages, at the top of the head. It answers this worker's request for a tab's key
+  // (not on a shared origin, where no tab keeps one), strips a key left in the address, and stops an app that
+  // registers or unregisters workers by accident. It is a guard against accidents, not a boundary: the app's
+  // scripts can get the browser's own functions from a fresh frame, and anything it hides from them is not secret.
+  const shimFor = (pid) =>
+    "<script>(()=>{const s=navigator.serviceWorker;if(!s)return;const P=" + JSON.stringify(pid) + ",SH=" + (SHARED ? 'true' : 'false') +
+    ";s.addEventListener('message',e=>{if(e.data&&e.data.t==='pa-need-key'&&e.ports[0]){let k=null;if(!SH&&e.data.pid===P){try{const j=JSON.parse(sessionStorage.getItem('__pa_k'));if(j&&j.pid===P&&typeof j.k==='string')k=j.k}catch(_){}}e.ports[0].postMessage({pid:P,k})}});s.startMessages();" +
+    "try{if(/^#(?:\\/?\\?)?(?:[^#]*&)?k=[A-Za-z0-9_-]{43}(?:&|$)/.test(location.hash))history.replaceState(null,'',location.pathname+location.search)}catch(_){}" +
+    "ServiceWorkerRegistration.prototype.unregister=()=>Promise.resolve(false);s.register=()=>Promise.reject(new DOMException('Service workers are not available in a private app','SecurityError'));})();<\/script>";
   const utf8 = new TextDecoder('utf-8', { fatal: true });
   const encoder = new TextEncoder();
 
+  /** Where a tag opens, outside HTML comments: the first `<head`, or null. */
+  function headTagOutsideComments(html) {
+    const comments = [];
+    const c = /<!--[\s\S]*?(?:-->|$)/g;
+    let m;
+    while ((m = c.exec(html))) comments.push([m.index, m.index + m[0].length]);
+    const h = /<head(?=[\s>\/])[^>]*>/gi;
+    while ((m = h.exec(html))) {
+      if (!comments.some(([a, b]) => m.index >= a && m.index < b)) return m;
+    }
+    return null;
+  }
+
   /** The page with the shim at the top of its head, after any doctype. Bytes that are not UTF-8 are left alone. */
-  function withShim(bytes) {
+  function withShim(bytes, pid) {
     let html;
     try {
       html = utf8.decode(bytes);
     } catch (e) {
       return bytes;
     }
+    const shim = shimFor(pid);
+    const head = headTagOutsideComments(html);
     let out;
-    if (/<head(?=[\s>\/])[^>]*>/i.test(html)) out = html.replace(/<head(?=[\s>\/])[^>]*>/i, (h) => h + SHIM);
-    else if (/^\s*<!doctype[^>]*>/i.test(html)) out = html.replace(/^\s*<!doctype[^>]*>/i, (d) => d + SHIM);
-    else out = SHIM + html;
+    if (head) out = html.slice(0, head.index + head[0].length) + shim + html.slice(head.index + head[0].length);
+    else if (/^\s*<!doctype[^>]*>/i.test(html)) out = html.replace(/^\s*<!doctype[^>]*>/i, (d) => d + shim);
+    else out = shim + html;
     return encoder.encode(out);
   }
 
@@ -486,39 +630,60 @@ importScripts('_pa/core.js');
 
   /** The file whole and verified: its tag (GCM) checked, then unpacked if gzip, and checked against its size. */
   function getPlain(ent) {
-    if (plain.has(ent.dataTxId)) return Promise.resolve(plain.get(ent.dataTxId));
-    if (!inflight.has(ent.dataTxId)) {
+    // Keyed by everything that decides what the bytes are, so the same transaction under another entry is not the same file.
+    const memo = ent.dataTxId + '|' + (ent.encoding || '') + '|' + ent.size + '|' + ent.cipher;
+    if (plain.has(memo)) return Promise.resolve(plain.get(memo));
+    if (!inflight.has(memo)) {
       inflight.set(
-        ent.dataTxId,
+        memo,
         (async () => {
           core.refuseEntry(ent);
-          const tag = ent.cipher === 'AES256-GCM' ? core.TAG_BYTES : 0;
+          const gcm = ent.cipher === 'AES256-GCM';
+          const tag = gcm ? core.TAG_BYTES : 0;
           // A gzip file's stored length is not its size; a plain one's is exact.
           const max = (ent.encoding === 'gzip' ? core.MAX_STORED_GZIP_BYTES : ent.size) + tag;
-          const stored = await cipherWhole(ent.dataTxId, max, true);
-          core.checkStoredLength(ent, stored.length);
-          const decrypted = await core.decryptWhole(ent, stored);
-          const out = await core.unpackEntry(ent, decrypted);
+          const open = async (stored) => {
+            core.checkStoredLength(ent, stored.length);
+            return core.unpackEntry(ent, await core.decryptWhole(ent, stored));
+          };
+          let out = null;
+          // The copy on the device counts only if it passes the tag; one that does not is deleted and fetched again.
+          const cached = gcm ? await cacheGet(ent.dataTxId) : null;
+          if (cached) {
+            try {
+              out = await open(cached);
+            } catch (e) {
+              if (!(e instanceof CoreError)) throw e;
+              await cacheDel(ent.dataTxId);
+            }
+          }
+          if (!out) {
+            const stored = await fetchWhole(ent.dataTxId, max);
+            out = await open(stored); // a failure is thrown here, before anything is kept
+            if (gcm) await cachePut(ent.dataTxId, stored); // only GCM has a tag to have passed
+          }
           if (out.length <= CACHE_MAX) {
             if (plainTotal + out.length > PLAIN_TOTAL_MAX) clearPlain();
-            plain.set(ent.dataTxId, out);
+            plain.set(memo, out);
             plainTotal += out.length;
           }
           return out;
-        })().finally(() => inflight.delete(ent.dataTxId)),
+        })().finally(() => inflight.delete(memo)),
       );
     }
-    return inflight.get(ent.dataTxId);
+    return inflight.get(memo);
   }
 
   async function serve(ent, req) {
     core.refuseEntry(ent);
+    const isHtml = /^text\/html\s*(;|$)/i.test(ent.type);
     // The validated type (charset for text), nosniff, and a download for a type that does not parse.
-    const head = { 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', ...core.responseHeaders(ent), ...BASE_HEADERS };
+    const head = { 'Cache-Control': 'no-store', ...core.responseHeaders(ent), ...BASE_HEADERS };
+    if (!isHtml) head['Accept-Ranges'] = 'bytes';
     const isHead = req.method === 'HEAD';
     const plan = core.servePlan(ent);
-    const rangeHeader = req.headers.get('range');
-    const range = core.parseRange(rangeHeader, ent.size);
+    // A page is rewritten (the shim), so its length is not `size`: it is always answered whole, which RFC 9110 allows.
+    const range = isHtml ? { kind: 'full' } : core.parseRange(req.headers.get('range'), ent.size);
     if (range.kind === 'unsatisfiable') return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */' + ent.size, ...BASE_HEADERS } });
     const partial = range.kind === 'range';
     const start = partial ? range.start : 0;
@@ -531,8 +696,8 @@ importScripts('_pa/core.js');
       return new Response(isHead ? null : streamPlain(ent, start, end), { status, headers: head });
     }
     const pt = await getPlain(ent);
-    if (/^text\/html\s*(;|$)/i.test(ent.type) && !partial) {
-      const page = withShim(pt);
+    if (isHtml) {
+      const page = withShim(pt, state.config.publicationId);
       head['Content-Length'] = String(page.byteLength);
       return new Response(isHead ? null : page, { status: 200, headers: head });
     }

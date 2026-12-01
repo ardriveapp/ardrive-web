@@ -202,6 +202,81 @@ await scenario('7-opening', 'opening', {
 });
 await ctl('slow=0');
 
+// A link that carries the key: no password field, the remember choice and one button.
+await scenario('9-link', 'link', {
+  setup: (p) => p.goto(site('basic', '/#k=' + keys.basic.publicationKey)),
+});
+{
+  const ctx = await browser.newContext({ viewport: SIZES.phone360 });
+  const page = await ctx.newPage();
+  await page.goto(site('basic', '/#k=' + keys.basic.publicationKey));
+  await until(page, 'link');
+  const r = await page.evaluate(() => ({ pw: document.getElementById('pa-password').getBoundingClientRect().height, label: document.getElementById('pa-password-label').getBoundingClientRect().height, remember: document.getElementById('pa-remember').checked, active: document.activeElement.id, heading: document.getElementById('pa-heading').textContent, hash: location.hash.length }));
+  row('link state: no password field or label, remember on, focus on Open, key still in the address until used', r.pw === 0 && r.label === 0 && r.remember && r.active === 'pa-submit' && r.hash > 0, JSON.stringify(r));
+  await page.press('#pa-submit', 'Enter');
+  await page.waitForFunction(() => window.__done, null, { timeout: 40000 }).then(() => row('link state: Open (Enter) opens the app', true), () => row('link state: Open (Enter) opens the app', false));
+  await ctx.close();
+}
+
+// The KDF cannot run: a calm message that never says the password was wrong.
+await scenario('10-kdf-failure', 'password', {
+  setup: async (page) => {
+    await ctl('noKdf=1');
+    await page.goto(site('basic'));
+    await until(page, 'password');
+    await page.fill('#pa-password', keys.basic.password);
+    await page.press('#pa-password', 'Enter');
+    await page.waitForFunction(() => document.getElementById('pa-message').textContent.length > 0, null, { timeout: 30000 });
+    if (!seen.kdf) {
+      seen.kdf = true;
+      const m = await page.evaluate(() => [document.getElementById('pa-message').textContent, document.getElementById('pa-message').dataset.reason, document.getElementById('pa-password').getAttribute('aria-invalid')]);
+      row('KDF failure: calm message, reason kdf-load, never "wrong password", field not marked invalid', m[0] === "Couldn't check the password here. Try again." && m[1] === 'kdf-load' && !/didn't open/.test(m[0]) && m[2] === null, JSON.stringify(m));
+    }
+  },
+});
+await ctl('noKdf=0');
+
+// A shared origin (path-form link): no remember box.
+await scenario('11-shared-origin', 'password', {
+  setup: async (page) => {
+    await page.goto(site('pathform', '/' + 'A'.repeat(43) + '/'));
+    await until(page, 'password');
+    if (!seen.shared) {
+      seen.shared = true;
+      const h = await page.evaluate(() => [document.getElementById('pa-remember').closest('label').getBoundingClientRect().height, window.__paShared]);
+      row('shared origin: the remember box is not there', h[0] === 0 && h[1] === true, JSON.stringify(h));
+    }
+  },
+});
+
+// The loader file is missing: a visible failure, not a blank page.
+await scenario('12-loader-missing', 'unsupported', {
+  setup: async (page) => {
+    await ctl('noLoader=1');
+    await page.goto(site('basic'));
+    await until(page, 'unsupported');
+  },
+});
+await ctl('noLoader=0');
+
+// No script at all.
+for (const scheme of SCHEMES) {
+  for (const size of ['phone360', 'desktop']) {
+    const ctx = await browser.newContext({ viewport: SIZES[size], colorScheme: scheme, javaScriptEnabled: false });
+    const page = await ctx.newPage();
+    await page.goto(site('basic'));
+    await sleep(500);
+    if (!seen.ns) {
+      seen.ns = true;
+      const t = await page.textContent('#pa-noscript');
+      row('no script: the page says it needs JavaScript, with no empty link', t === 'This app needs JavaScript to open.' && (await page.isHidden('#pa-footer')), t);
+    }
+    await page.screenshot({ path: path.join(SHOTS, `13-noscript-${scheme}-${size}.png`), fullPage: true });
+    await ctx.close();
+  }
+}
+row('13-noscript: screenshots saved', true);
+
 // The owner's title and cover, and a hostile title that must stay text.
 await ctl('cover=1&title=' + encodeURIComponent('Marta\'s <img src=x onerror=window.__pwn=1> field notes, a very long title that has to wrap on a phone without breaking the card'));
 await scenario('8-title-cover', 'password', { setup: (p) => p.goto(site('basic')) });

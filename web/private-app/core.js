@@ -94,7 +94,10 @@
   async function gcmOpen(keyBytes, iv, data, aad) {
     if (data.length < TAG_BYTES) throw new CoreError('no-match', 'ciphertext is too short');
     try {
-      const key = await subtle.importKey('raw', keyBytes, 'AES-GCM', false, ['decrypt']);
+      // A CryptoKey (a loader keeps its remembered key non-extractable) is used as it is.
+      const key = typeof CryptoKey !== 'undefined' && keyBytes instanceof CryptoKey
+        ? keyBytes
+        : await subtle.importKey('raw', keyBytes, 'AES-GCM', false, ['decrypt']);
       const params = { name: 'AES-GCM', iv, tagLength: 128 };
       if (aad != null) params.additionalData = enc.encode(aad);
       return new Uint8Array(await subtle.decrypt(params, key, data));

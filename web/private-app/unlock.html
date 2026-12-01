@@ -6,19 +6,18 @@
 <meta name="color-scheme" content="dark light">
 <!-- The publisher writes the title and the optional card meta here, so a link preview works. -->
 <title>Private app</title>
-<!-- The script below adds _pa/unlock.css from where the manifest lives (a deep link or a path-form link is not at the root). It is first in the head so the page never paints unstyled. -->
+<!-- Style first, so the page never paints bare. On a root origin the stylesheet is at /_pa/; in a path-form link the bootstrap below finds the manifest root and adds it. -->
 <script>
-// Where the loader's files are: the page is served at any path of the manifest
-// (a deep link), and in a path-form link the manifest is under /<txid>/.
 (function () {
-  var m = location.pathname.match(/^\/([A-Za-z0-9_-]{43})\//);
-  window.__paBase = m ? '/' + m[1] + '/' : '/';
+  if (/^\/[A-Za-z0-9_-]{43}\//.test(location.pathname)) return;
   var css = document.createElement('link');
   css.rel = 'stylesheet';
-  css.href = window.__paBase + '_pa/unlock.css';
+  css.href = '/_pa/unlock.css';
+  css.id = 'pa-css';
   document.head.appendChild(css);
 })();
 </script>
+<noscript><link rel="stylesheet" href="/_pa/unlock.css"></noscript>
 </head>
 <body>
 <!--
@@ -35,6 +34,8 @@
       <svg class="pa-icon pa-icon-lock" viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
       <svg class="pa-icon pa-icon-network" viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 9a14 14 0 0 1 4-2.4M21 9a14 14 0 0 0-8.5-3.9M6.5 12.5a9 9 0 0 1 2.2-1.5M17.5 12.5a9 9 0 0 0-2.4-1.6M10 16a4 4 0 0 1 4 0"/><circle cx="12" cy="19" r="1"/><path d="M4 4l16 16"/></svg>
       <svg class="pa-icon pa-icon-window" viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18M6.5 7h.01M9 7h.01"/></svg>
+
+      <noscript><p id="pa-noscript">This app needs JavaScript to open.</p></noscript>
 
       <p id="pa-kicker" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span id="pa-kicker-label"></span></p>
       <h1 id="pa-heading"></h1>
@@ -56,18 +57,44 @@
       <div id="pa-network" hidden><button id="pa-retry" type="button" class="pa-btn pa-primary">Try again</button></div>
       <div id="pa-unsupported" hidden><button id="pa-copy" type="button" class="pa-btn pa-primary">Copy link</button></div>
     </div>
-    <footer id="pa-footer"><span class="pa-logo" aria-hidden="true"></span><a id="pa-footer-link" href="https://ardrive.io" target="_blank" rel="noopener noreferrer"></a></footer>
+    <footer id="pa-footer" hidden><span class="pa-logo" aria-hidden="true"></span><a id="pa-footer-link" href="https://ardrive.io" target="_blank" rel="noopener noreferrer"></a></footer>
   </div>
 </main>
 <script>
-// The loader's scripts go last, so the DOM they set text into is parsed.
+// Where the loader's files are. In a path-form link the manifest is under
+// /<txid>/; on a name or sandbox origin it is the root, and a route of the app
+// may itself start with 43 characters. Only the first has no loader at the root.
 (function () {
-  ['_pa/core.js', '_pa/loader.js'].forEach(function (src) {
-    var s = document.createElement('script');
-    s.src = window.__paBase + src;
-    s.async = false;
-    document.head.appendChild(s);
-  });
+  var seg = location.pathname.match(/^\/([A-Za-z0-9_-]{43})\//);
+  function fail() {
+    var d = document.getElementById('pa-detail');
+    if (d) d.textContent = 'This app could not start. Reload to try again.';
+    document.documentElement.dataset.paState = 'unsupported';
+    document.documentElement.dataset.paReason = 'loader-missing';
+  }
+  function start(base) {
+    window.__paBase = base;
+    window.__paShared = base !== '/';
+    if (!document.getElementById('pa-css')) {
+      var css = document.createElement('link');
+      css.rel = 'stylesheet';
+      css.href = base + '_pa/unlock.css';
+      document.head.appendChild(css);
+    }
+    ['_pa/core.js', '_pa/loader.js'].forEach(function (src) {
+      var s = document.createElement('script');
+      s.src = base + src;
+      s.async = false;
+      s.onerror = fail;
+      document.head.appendChild(s);
+    });
+    setTimeout(function () { if (!window.__paLoaded) fail(); }, 15000);
+  }
+  if (!seg) return start('/');
+  fetch('/_pa/loader.js', { method: 'HEAD', cache: 'no-store' }).then(
+    function (r) { start(r.ok && /javascript/i.test(r.headers.get('content-type') || '') ? '/' : '/' + seg[1] + '/'); },
+    function () { start('/' + seg[1] + '/'); }
+  );
 })();
 </script>
 </body>
