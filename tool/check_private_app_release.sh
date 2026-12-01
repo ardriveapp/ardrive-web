@@ -8,7 +8,8 @@
 #
 #   bash tool/check_private_app_release.sh manifest <manifest-id> [gateway]
 #     After an upload: the uploaded manifest lists every loader file and the
-#     capabilities file, and the capabilities it serves say "privateApps" >= 1.
+#     capabilities file, each loader file it serves is byte-identical to web/,
+#     and the capabilities it serves say "privateApps" >= 1.
 #
 # The app offers private apps only when the pinned release lists the
 # capability (docs/PUBLICATIONS.md, "The release gate"), so a release that
@@ -47,7 +48,7 @@ case "${1:-}" in
   manifest)
     id="${2:?manifest id}"
     gw="${3:-https://turbo-gateway.com}"
-    manifest=$(curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -m 60 "$gw/raw/$id") \
+    manifest=$(curl -fsSL --compressed --retry 5 --retry-delay 10 --retry-all-errors -m 60 "$gw/raw/$id") \
       || fail "could not read manifest $id from $gw"
     for f in "${LOADER_FILES[@]}" "$CAPS"; do
       printf '%s' "$manifest" | node -e '
@@ -55,6 +56,13 @@ case "${1:-}" in
         const p = process.argv[1];
         if (!m.paths || !m.paths[p] || !/^[A-Za-z0-9_-]{43}$/.test(m.paths[p].id)) process.exit(1);
       ' "$f" || fail "manifest $id does not list $f"
+    done
+    tmp=$(mktemp)
+    trap 'rm -f "$tmp"' EXIT
+    for f in "${LOADER_FILES[@]}"; do
+      curl -fsSL --compressed --retry 5 --retry-delay 10 --retry-all-errors -m 60 -o "$tmp" "$gw/$id/$f" \
+        || fail "could not read $f from manifest $id"
+      cmp -s "$tmp" "web/$f" || fail "manifest $id serves a $f that differs from web/$f"
     done
     caps=$(curl -fsSL --compressed --retry 5 --retry-delay 10 --retry-all-errors -m 60 "$gw/$id/$CAPS") \
       || fail "could not read $CAPS from manifest $id"
