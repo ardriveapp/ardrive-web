@@ -1227,6 +1227,29 @@ void main() {
       expect(release.loaderProblem, contains('Try again'));
     });
 
+    test('a failed read of version.json is not remembered', () async {
+      var down = true;
+      final served = everything();
+      served[_tx('release-capabilities')] = {'publicationVersion': 3};
+      final versionId = _tx('release-version');
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        client: MockClient((request) async {
+          final id = request.url.pathSegments.last;
+          if (id == versionId && down) return http.Response('busy', 503);
+          final body = served[id];
+          if (body == null) return http.Response('no', 404);
+          return http.Response(body is String ? body : jsonEncode(body), 200);
+        }),
+      );
+      expect((await repository.readRelease(_tx('release-manifest'))).version,
+          isNull);
+      down = false;
+      expect((await repository.readRelease(_tx('release-manifest'))).version,
+          '3.1.0');
+    });
+
     test('a failed read of the capabilities is not remembered', () async {
       var down = true;
       final served = everything();

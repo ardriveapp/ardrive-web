@@ -505,10 +505,12 @@ class PublicationRepository {
     }
     final versionId = (paths['version.json'] as Map?)?['id'] as String?;
     String? version;
+    var incomplete = false;
     if (versionId != null) {
       try {
         version = (await _readJson(versionId))['version'] as String?;
       } catch (e) {
+        if (e is PublicationReadException) incomplete = true;
         logger.w('[publication] the release has an unreadable version.json');
       }
     }
@@ -516,7 +518,6 @@ class PublicationRepository {
     var privateApps = 0;
     // A read that failed (a 503, a timeout) says nothing about what the
     // release supports: such a release is not remembered.
-    var incomplete = false;
     final capabilitiesId =
         (paths[publicationCapabilitiesPath] as Map?)?['id'] as String?;
     if (capabilitiesId != null) {
@@ -772,6 +773,32 @@ class PublicationRepository {
       }
     }
     return found;
+  }
+
+  /// Whether [txId]'s bytes are the same on the publication gateway and on a
+  /// cross-check gateway: true when identical, false when they differ, null
+  /// when no second gateway could be read. A transaction's ID is signed over
+  /// its bytes, so what the gateways agree on is what was signed. Throws
+  /// [PublicationReadException] when the publication gateway can't be read.
+  Future<bool?> bytesAgreeOnSecondGateway(String txId) async {
+    final mine = await _read(txId);
+    final primary = Uri.parse(_gatewayUrl()).host;
+    final same = {
+      primary,
+      if (primary == 'ardrive.net' || primary == 'turbo-gateway.com') ...const [
+        'ardrive.net',
+        'turbo-gateway.com'
+      ],
+    };
+    for (final url in _crossCheckGatewayUrls()) {
+      if (same.contains(Uri.parse(url).host)) continue;
+      try {
+        return _sameBytes(mine, await _readFrom(url, txId));
+      } on PublicationReadException catch (e) {
+        logger.w('[publication] second gateway $url failed: $e');
+      }
+    }
+    return null;
   }
 
   /// The address that signed [txId], or null when the gateway has no node

@@ -943,6 +943,14 @@ class PublishCubit extends Cubit<PublishState> {
     if (configTxId == null) {
       return "This $what's settings couldn't be checked, so it can't be updated here.";
     }
+    // The settings must be those of this publication, before any key or slot
+    // is read from them.
+    if (settings['publicationId'] != publication.id) {
+      logger.w('[publication] the previous settings are of another '
+          'publication');
+      return "This $what's settings aren't those of this $what, so it can't "
+          'be updated here.';
+    }
     final String? signer;
     try {
       signer = await _deps.repository.readTransactionOwner(configTxId);
@@ -960,6 +968,25 @@ class PublishCubit extends Cubit<PublishState> {
       logger.w('[publication] the previous settings were signed by $signer');
       return "This $what's settings weren't signed by this drive's owner, "
           "so it can't be updated here.";
+    }
+    // Who signed it is not enough: a gateway could still hand back other
+    // bytes than were signed. A second gateway must serve the same ones.
+    final bool? agree;
+    try {
+      agree = await _deps.repository.bytesAgreeOnSecondGateway(configTxId);
+    } on PublicationReadException catch (e) {
+      logger.w('[publication] the previous settings were not re-read: $e');
+      return "This $what's settings couldn't be checked against the "
+          'gateway. Try again in a minute.';
+    }
+    if (agree == null) {
+      return "This $what's settings couldn't be checked against a second "
+          'gateway. Try again in a minute.';
+    }
+    if (!agree) {
+      logger.w('[publication] the previous settings differ between gateways');
+      return "This $what's settings differ between gateways, so it can't be "
+          'updated here.';
     }
     final oldest = publication.versions.last;
     final scope = settings['scope'];

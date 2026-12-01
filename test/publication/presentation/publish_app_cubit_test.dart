@@ -179,6 +179,8 @@ void main() {
         .thenAnswer((_) async => _release());
     when(() => repository.readTransactionOwner(any()))
         .thenAnswer((_) async => fakeUserJson.walletAddress);
+    when(() => repository.bytesAgreeOnSecondGateway(any()))
+        .thenAnswer((_) async => true);
     when(() => repository.readDataCiphers(any())).thenAnswer((i) async => {
           for (final id in i.positionalArguments.first as Iterable<String>)
             if (cipherTags[id] != null) id: cipherTags[id]!,
@@ -717,6 +719,36 @@ void main() {
       final c = await loadedUpdate(other);
       expect(c.state.stage, PublishStage.blocked);
       expect(c.state.blockedReason, contains('began as'));
+      await c.close();
+    });
+
+    test('settings that differ on a second gateway refuse the update',
+        () async {
+      final (settings, _) = await firstVersion();
+      when(() => repository.bytesAgreeOnSecondGateway('OLDCFG'))
+          .thenAnswer((_) async => false);
+      final c = await loadedUpdate(settings);
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blockedReason, contains('differ between gateways'));
+      await c.close();
+    });
+
+    test('no second gateway to ask is try again', () async {
+      final (settings, _) = await firstVersion();
+      when(() => repository.bytesAgreeOnSecondGateway('OLDCFG'))
+          .thenAnswer((_) async => null);
+      final c = await loadedUpdate(settings);
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blockedReason, contains('Try again in a minute'));
+      await c.close();
+    });
+
+    test('settings of another publication are refused', () async {
+      final (settings, _) = await firstVersion();
+      final c = await loadedUpdate(
+          {...settings, 'publicationId': 'someone-elses-publication'});
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blockedReason, contains("aren't those of this"));
       await c.close();
     });
 
