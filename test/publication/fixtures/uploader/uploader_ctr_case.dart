@@ -1,7 +1,7 @@
 // The 'ctr, 5000 bytes' case of uploader-bytes.json as constants, for the
-// browser test, which can't read files. Copied from the JSON by
-// packages/ardrive_crypto/test/uploader_byte_fixtures_test.dart's writer; a
-// test there checks it is current. Don't edit.
+// browser test, which can't read files. Written by
+// packages/ardrive_crypto/test/uploader_byte_fixtures_test.dart's writer with
+// the JSON; a test there checks it is current. Don't edit.
 
 const uploaderFixtureKey = 'BRAbJjE8R1JdaHN-iZSfqrXAy9bh7PcCDRgjLjlET1o';
 const uploaderCtrCaseIv = 'CidEYX6buNXyDyxJ';

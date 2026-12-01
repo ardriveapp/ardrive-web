@@ -135,9 +135,17 @@ void _readGzipHeader(InputStream input) {
   input.readByte(); // extra flags
   input.readByte(); // OS
   if (flags & 0x04 != 0) input.readBytes(input.readUint16());
-  if (flags & 0x08 != 0) input.readString();
-  if (flags & 0x10 != 0) input.readString();
+  // FNAME and FCOMMENT are Latin-1 (RFC 1952), not UTF-8: skip the bytes.
+  if (flags & 0x08 != 0) _skipZeroTerminated(input);
+  if (flags & 0x10 != 0) _skipZeroTerminated(input);
   if (flags & 0x02 != 0) input.readUint16();
+}
+
+void _skipZeroTerminated(InputStream input) {
+  while (true) {
+    if (input.isEOS) throw const FormatException('unterminated header field');
+    if (input.readByte() == 0) return;
+  }
 }
 
 class _LimitExceeded implements Exception {

@@ -114,6 +114,24 @@ void main() {
           ),
         });
       }
+      // The constants the browser test reads come from the same case, in the
+      // same run, so the two cannot drift.
+      final ctrCase = cases.firstWhere((c) => c['name'] == 'ctr, 5000 bytes');
+      File(
+        '../../test/publication/fixtures/uploader/uploader_ctr_case.dart',
+      ).writeAsStringSync(
+        '''// The 'ctr, 5000 bytes' case of uploader-bytes.json as constants, for the
+// browser test, which can't read files. Written by
+// packages/ardrive_crypto/test/uploader_byte_fixtures_test.dart's writer with
+// the JSON; a test there checks it is current. Don't edit.
+
+const uploaderFixtureKey = '${utils.encodeBytesToBase64(key)}';
+const uploaderCtrCaseIv = '${ctrCase['iv']}';
+const uploaderCtrCaseSize = ${ctrCase['size']};
+const uploaderCtrCaseCiphertext =
+    '${ctrCase['ciphertext']}';
+''',
+      );
       fixtureFile.parent.createSync(recursive: true);
       fixtureFile.writeAsStringSync(
         '${const JsonEncoder.withIndent('  ').convert({
@@ -256,19 +274,34 @@ void main() {
       final spec = specs.firstWhere((s) => s.name == 'ctr, 5000 bytes');
       final c = (file['cases'] as List)
           .firstWhere((c) => c['name'] == spec.name) as Map<String, dynamic>;
-      try {
-        final stream = await AesCtrStream.fromKeyData(key);
-        final out = await _collect(
-          Stream.value(spec.plaintext())
-              .transform(stream.encryptTransformerForTest(spec.iv)),
-        );
-        expect(out, utils.decodeBase64ToBytes(c['ciphertext']));
-      } catch (e) {
-        if (e is TestFailure) rethrow;
-        markTestSkipped('WebCrypto native library is not loadable here: $e');
+      // Only the library lookup may skip the test: a real encryption of one
+      // byte is what first loads it. Anything after that must fail the test.
+      if (!await _webCryptoAvailable(key)) {
+        markTestSkipped('WebCrypto native library is not loadable here');
+        return;
       }
+      final stream = await AesCtrStream.fromKeyData(key);
+      final out = await _collect(
+        Stream.value(spec.plaintext())
+            .transform(stream.encryptTransformerForTest(spec.iv)),
+      );
+      expect(out, utils.decodeBase64ToBytes(c['ciphertext']));
     });
   });
+}
+
+Future<bool> _webCryptoAvailable(Uint8List keyBytes) async {
+  try {
+    final aesCtr = await AesCtrStream.fromKeyData(keyBytes);
+    final encrypted = await aesCtr.encryptStream(
+      Stream.value(Uint8List.fromList(const [0])),
+      1,
+    );
+    await encrypted.stream.drain<void>();
+    return true;
+  } catch (_) {
+    return false;
+  }
 }
 
 class _Spec {
