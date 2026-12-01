@@ -213,11 +213,69 @@ await scenario('9-link', 'link', {
   await until(page, 'link');
   const r = await page.evaluate(() => ({ pw: document.getElementById('pa-password').getBoundingClientRect().height, label: document.getElementById('pa-password-label').getBoundingClientRect().height, remember: document.getElementById('pa-remember').checked, active: document.activeElement.id, heading: document.getElementById('pa-heading').textContent, hash: location.hash.length }));
   row('link state: detail line "Your link opens it."', (await page.textContent('#pa-detail')) === 'Your link opens it.');
-  row('link state: no password field or label, remember on, focus on Open, key still in the address until used', r.pw === 0 && r.label === 0 && r.remember && r.active === 'pa-submit' && r.hash > 0, JSON.stringify(r));
+  row('link state: no password field or label, remember off by default, focus on Open, key still in the address until used', r.pw === 0 && r.label === 0 && r.remember === false && r.active === 'pa-submit' && r.hash > 0, JSON.stringify(r));
   await page.press('#pa-submit', 'Enter');
   await page.waitForFunction(() => window.__done, null, { timeout: 40000 }).then(() => row('link state: Open (Enter) opens the app', true), () => row('link state: Open (Enter) opens the app', false));
   await ctx.close();
 }
+
+// An app with no password: it opens with its link, and the box takes a link or a key.
+await scenario('16-linkonly', 'linkonly', {
+  setup: async (p) => {
+    await p.goto(site('linkonly'));
+    await until(p, 'linkonly');
+    if (!seen.lo) {
+      seen.lo = true;
+      const t = await p.evaluate(() => [document.getElementById('pa-heading').textContent, document.getElementById('pa-detail').textContent, document.getElementById('pa-password-label').textContent, document.getElementById('pa-password').type]);
+      row('link-only app: never asks for a password; "Link or key" box, plain text', t[0] === 'Secret app' && t[1] === 'This app opens with its link. Ask the person who shared it for the full link.' && t[2] === 'Link or key' && t[3] === 'text', JSON.stringify(t));
+    }
+  },
+});
+
+// The block breaks the rules: its own screen, no "wrong password".
+await scenario('17-broken', 'broken', {
+  setup: async (p) => {
+    await p.goto(site('refuse-ctr-js', '/#k=' + keys['refuse-ctr-js'].publicationKey));
+    await until(p, 'link');
+    await p.click('#pa-submit');
+    await until(p, 'broken');
+    if (!seen.br) {
+      seen.br = true;
+      const t = await p.evaluate(() => [document.getElementById('pa-heading').textContent, document.getElementById('pa-detail').textContent, document.getElementById('pa-form').hidden, document.getElementById('pa-message').textContent]);
+      row('damaged app: "This app can\'t be opened" / "It may be damaged.", no form, no "didn\'t open"', t[0] === "This app can't be opened" && t[1] === 'It may be damaged.' && t[2] === true && t[3] === '', JSON.stringify(t));
+    }
+  },
+});
+
+// A key is remembered but cannot be opened (the gateway is down): the unlock page offers to forget it.
+await scenario('18-forget', 'password', {
+  setup: async (p) => {
+    await ctl('down=0');
+    await p.goto(site('basic'));
+    await until(p, 'password');
+    await p.fill('#pa-password', keys.basic.password);
+    await p.check('#pa-remember');
+    await p.click('#pa-submit');
+    await p.waitForFunction(() => window.__done, null, { timeout: 40000 });
+    await p.evaluate(async () => {
+      for (const n of await caches.keys()) await caches.delete(n);
+      const f = document.createElement('iframe');
+      document.body.appendChild(f);
+      await f.contentWindow.ServiceWorkerRegistration.prototype.unregister.call(await navigator.serviceWorker.getRegistration());
+    });
+    await ctl('down=1');
+    await p.reload();
+    await until(p, 'password', 30000);
+    await p.waitForSelector('#pa-forget', { state: 'visible', timeout: 5000 }).catch(() => {});
+    if (!seen.fg) {
+      seen.fg = true;
+      const v = await p.evaluate(() => { const b = document.getElementById('pa-forget').getBoundingClientRect(); return [b.height, document.getElementById('pa-forget').textContent]; });
+      row('forget control: shown, 44 px tall, "Forget on this device"', v[0] >= 44 && v[1] === 'Forget on this device', JSON.stringify(v));
+    }
+    await ctl('down=0');
+  },
+});
+await ctl('down=0');
 
 // The KDF cannot run: a calm message that never says the password was wrong.
 await scenario('10-kdf-failure', 'password', {
@@ -327,7 +385,7 @@ await ctl('cover=0&title=');
   await until(page, 'password');
   const ac = await page.getAttribute('#pa-password', 'autocomplete');
   row('password field has autocomplete=current-password', ac === 'current-password', ac);
-  row('remember is checked by default', await page.isChecked('#pa-remember'));
+  row('remember is off by default (the visitor opts in)', !(await page.isChecked('#pa-remember')));
   row('the owner title is the heading, under a "Private app" caption', (await page.textContent('#pa-heading')) === 'Secret app' && (await page.textContent('#pa-kicker')) === 'Private app' && (await page.textContent('#pa-detail')) === 'Enter the password to open it.' && (await page.textContent('label[for=pa-password]')) === 'Password');
   row('the error container is an alert', (await page.getAttribute('#pa-message', 'role')) === 'alert');
   // Focus order: the field is focused on arrival, then remember, Open, the footer link.

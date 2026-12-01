@@ -68,7 +68,8 @@ const probe = async (page) => {
       const s = document.documentElement.dataset.paState;
       if (s === 'unsupported') return 'fail:' + document.documentElement.dataset.paReason;
       if (s === 'link') return 'link';
-      if (s === 'password' || s === 'new-password') return 'modal:' + document.getElementById('pa-message').textContent;
+      if (s === 'broken') return 'broken';
+      if (s === 'password' || s === 'linkonly' || s === 'new-password') return 'modal:' + document.getElementById('pa-message').textContent;
       if (s === 'network') return 'network';
       return '';
     });
@@ -92,7 +93,7 @@ const unlock = async (page, password, remember = true) => {
   const t = Date.now();
   while (Date.now() - t < 30000) {
     const s = await probe(page);
-    if (s === 'app' || s.startsWith('fail') || s === 'network' || (s.startsWith('modal:') && s.length > 6)) return s;
+    if (s === 'app' || s === 'broken' || s.startsWith('fail') || s === 'network' || (s.startsWith('modal:') && s.length > 6)) return s;
     await sleep(100);
   }
   return 'timeout';
@@ -109,7 +110,9 @@ const openLink = async (page, remember = true) => {
 };
 const report = (page) => page.evaluate(() => window.__report);
 const good = (r, marker) => r && r.config === marker && r.lazy === 'lazy-chunk-ok' && r.img === 48 && r.css === 'rgb(12, 34, 56) true' && r.controlled === true;
+const only = process.env.PA_ONLY ? new RegExp(process.env.PA_ONLY) : null; // PA_ONLY=T7 runs only the scenarios whose name matches
 const guard = async (scenario, fn) => {
+  if (only && !only.test(scenario)) return;
   try {
     await fn();
   } catch (e) {
@@ -225,7 +228,7 @@ await guard('1 first visit', async () => {
   const gh = await fetchIn(page, 'index.html');
   row('1h html is verified whole, not streamed', gh.serve === 'whole', gh.serve);
   const hits = await hitsNow();
-  row('1i gateway: ranged reads for the big files, only the data route (no tag lookups)', hits.every((h) => h.raw || h.sw || (h.site && !/graphql|\/tx\//.test(h.path))), `ranged ${hits.filter((h) => h.range).length}, whole ${hits.filter((h) => h.raw && !h.range).length}`);
+  row('1i gateway: ranged reads for the big files, only the data route (no tag lookups)', hits.every((h) => h.raw || h.sw || h.pub || h.info || (h.site && !/graphql|\/tx\//.test(h.path))), `ranged ${hits.filter((h) => h.range).length}, whole ${hits.filter((h) => h.raw && !h.range).length}`);
 
   let t1 = Date.now();
   await page.reload();
@@ -383,7 +386,7 @@ await guard('5 link that carries the key', async () => {
   const page = await ctx.newPage();
   await page.goto(SANDBOX + '#k=' + keys.basic.publicationKey);
   const sLink = await settle(page);
-  row('5-0 a link with the key shows the remember choice, checked, and the key is still in the address until it is used', sLink === 'link' && (await page.isChecked('#pa-remember')) && page.url().includes('k='), sLink);
+  row('5-0 a link with the key shows the remember choice, unticked (the visitor opts in), and the key is still in the address until it is used', sLink === 'link' && !(await page.isChecked('#pa-remember')) && page.url().includes('k='), sLink);
   const s = await openLink(page);
   row('5 link with #k= opens after one click, key removed from the address', s === 'app' && good(await report(page), 'v1') && !page.url().includes('k='), s + ' ' + page.url());
   const again = await ctx.newPage();
@@ -513,12 +516,18 @@ await guard('N2 the seal', async () => {
 
 await guard('N14 refused at open', async () => {
   for (const [label, what] of [['refuse-ctr-js', 'N14a a CTR entry of type application/x-javascript over 2 MiB'], ['refuse-type', 'N14b an entry whose type does not parse (it would download as an attachment, so it never opens)']]) {
-    const ctx = await mkContext();
-    const page = await ctx.newPage();
+    let ctx = await mkContext();
+    let page = await ctx.newPage();
     await page.goto(site(label, '#k=' + keys[label].publicationKey));
-    let s = await openLink(page);
-    const viaPassword = s.startsWith('modal') ? await unlock(page, 'pw') : s;
-    row(what + ' is refused at open: not the app, by link or by password', s.startsWith('modal') && viaPassword === 'modal:' + WRONG, s + ' / ' + viaPassword);
+    const s = await openLink(page);
+    const t = await page.evaluate(() => [document.documentElement.dataset.paState, document.getElementById('pa-heading').textContent, document.getElementById('pa-detail').textContent, document.getElementById('pa-message').textContent]);
+    await ctx.close();
+    ctx = await mkContext();
+    page = await ctx.newPage();
+    await page.goto(site(label));
+    await settle(page);
+    const viaPassword = await unlock(page, 'pw');
+    row(what + ' is refused at open, by link and by password, with a screen of its own ("can\'t be opened", not "wrong password")', s === 'broken' && viaPassword === 'broken' && t[0] === 'broken' && t[1] === "This app can't be opened" && t[2] === 'It may be damaged.' && t[3] === '', `${s} / ${viaPassword} / ${JSON.stringify(t)}`);
     await ctx.close();
   }
 });
@@ -673,7 +682,7 @@ const unregisterFresh = (page) =>
     f.remove();
     return ok;
   });
-const RESET = 'slow=0&drop=0&fail=0&down=0&junk=0&noKdf=0&noLoader=0&configDown=0&configDelay=0&gzip=0&swSuffix=';
+const RESET = 'slow=0&drop=0&fail=0&down=0&junk=0&noKdf=0&noLoader=0&configDown=0&configDelay=0&gzip=0&swSuffix=&pubMaxAge=0&retryAfter=0&failStatus=503';
 const TXA = 'A'.repeat(43);
 const TXB = 'B'.repeat(43);
 
@@ -707,6 +716,8 @@ await guard('S1 shared origin', async () => {
   await a.reload();
   const again2 = await settle(a);
   row('S1d on a shared origin the app keeps opening on later navigations while the worker lives (the key is in its memory)', again === 'app' && again2 === 'app', `${again} ${again2}`);
+  const stAfter = await stores(b);
+  row('S1f on a shared origin nothing is written to IndexedDB at all (no key, no nav, no gateway)', stAfter.idb.length === 0, JSON.stringify(stAfter.idb));
   await ctx.close();
 });
 
@@ -888,6 +899,216 @@ await guard('S11 slow settings', async () => {
   }
   await ctl(RESET);
   row('S11 a slow publication.json is waited for at most twice, not on every page', s === 'app' && Math.max(times[0], times[1]) > 2000 && times[2] < 1800, `${times.join(' / ')} ms`);
+  await ctx.close();
+});
+
+
+// ---------------------------------------------------------------------------
+// Red team round: what the loader says and does when it cannot, and the worker's own upkeep.
+await guard('T1 unsupported keeps the key', async () => {
+  await ctl(RESET);
+  const ctx = await mkContext();
+  await ctx.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, 'serviceWorker', { get: () => undefined });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: (t) => { window.__copied = t; return Promise.resolve(); } } });
+  });
+  const page = await ctx.newPage();
+  await page.goto(site('linkonly', '/#k=' + keys.linkonly.publicationKey));
+  const s = await settle(page);
+  await page.click('#pa-copy');
+  await sleep(200);
+  const copied = await page.evaluate(() => window.__copied);
+  row('T1 a link-only app in a browser with no worker: the key stays in the address, and Copy link copies the whole link', s.startsWith('fail:') && page.url().includes('#k=' + keys.linkonly.publicationKey) && copied === site('linkonly', '/#k=' + keys.linkonly.publicationKey), `${s} copied ${copied}`);
+  await ctx.close();
+});
+
+await guard('T2 link-only app', async () => {
+  await ctl(RESET);
+  let ctx = await mkContext();
+  let page = await ctx.newPage();
+  await page.goto(site('linkonly'));
+  await settle(page);
+  const t = await page.evaluate(() => ({ state: document.documentElement.dataset.paState, heading: document.getElementById('pa-heading').textContent, detail: document.getElementById('pa-detail').textContent, label: document.getElementById('pa-password-label').textContent, type: document.getElementById('pa-password').type }));
+  const none = !/password/i.test(t.heading + t.detail + t.label);
+  row('T2a an app with no password never asks for one: it says it opens with its link, and the box is "Link or key"', t.state === 'linkonly' && t.detail === 'This app opens with its link. Ask the person who shared it for the full link.' && t.label === 'Link or key' && t.type === 'text' && none, JSON.stringify(t));
+  row('T2b garbage in the box is refused with the usual words', (await unlock(page, 'not a link')) === 'modal:' + WRONG);
+  const full = await unlock(page, 'see ' + site('linkonly', '/#k=' + keys.linkonly.publicationKey));
+  row('T2c a full link pasted into the box opens it', full === 'app', full);
+  await ctx.close();
+  ctx = await mkContext();
+  page = await ctx.newPage();
+  await page.goto(site('linkonly'));
+  await settle(page);
+  const bare = await unlock(page, keys.linkonly.publicationKey);
+  row('T2d a bare key pasted into the box opens it', bare === 'app', bare);
+  await ctx.close();
+  ctx = await mkContext();
+  page = await ctx.newPage();
+  await page.goto(site('linkonly', '/#/?k=' + keys.linkonly.publicationKey));
+  const viaLink = await openLink(page);
+  row('T2e the link itself still opens it, with the remember choice', viaLink === 'app', viaLink);
+  await ctx.close();
+});
+
+await guard('T4 a name moves to a site that is not this app', async () => {
+  await ctl(RESET);
+  for (const [variant, what] of [['plain', 'a plain site (publication.json is a 404)'], ['garbage', 'a site whose publication.json is a 200 that is not a publication']]) {
+    await point('moves', 'basic');
+    const ctx = await mkContext();
+    const page = await ctx.newPage();
+    await page.goto(site('moves'));
+    await settle(page);
+    let s = await unlock(page, keys.basic.password);
+    await point('moves', variant);
+    // A gateway that answered slowly is asked in the background, so the move can take one more page load to be seen.
+    for (let i = 0; i < 3; i++) {
+      await page.reload();
+      const there = await page.waitForFunction(() => document.getElementById('plain') && window.__plain === true, null, { timeout: 8000 }).then(() => true, () => false);
+      if (there) break;
+      await settle(page, { ms: 3000 });
+    }
+    const dbg = await page.evaluate(() => document.documentElement.outerHTML.slice(0, 160));
+    if (process.env.PA_DEBUG) console.log('DBG', page.url(), dbg);
+    const r = await page.evaluate(async () => ({ plain: !!document.getElementById('plain'), sub: window.__plain === true, reg: !!(await navigator.serviceWorker.getRegistration()) }));
+    await sleep(300);
+    const reg2 = await page.evaluate(async () => !!(await navigator.serviceWorker.getRegistration()));
+    const st = await stores(page);
+    row(`T4 the name now points at ${what}: its pages and its own requests load, the worker steps aside and the key is forgotten`, s === 'app' && r.plain && r.sub && reg2 === false && !st.idb.some((x) => String(x.key).startsWith('key|')), `${s} ${JSON.stringify(r)} registered ${reg2}`);
+    await ctx.close();
+  }
+  await point('moves', 'basic');
+  // Only a definite answer moves anything: a 5xx keeps serving.
+  const ctx = await mkContext();
+  const page = await ctx.newPage();
+  await page.goto(site('moves'));
+  await settle(page);
+  await unlock(page, keys.basic.password);
+  await ctl('configDown=1');
+  await page.reload();
+  const s2 = await settle(page);
+  await ctl(RESET);
+  row('T4c a 503 from publication.json keeps serving the app', s2 === 'app' && good(await report(page), 'v1'), s2);
+  await ctx.close();
+});
+
+await guard('T5 publication.json is asked for rarely', async () => {
+  await ctl(RESET);
+  await ctl('pubMaxAge=300');
+  const ctx = await mkContext();
+  const page = await ctx.newPage();
+  await page.goto(SANDBOX);
+  await settle(page);
+  await unlock(page, keys.basic.password);
+  await hitsNow();
+  for (let i = 0; i < 3; i++) {
+    await page.reload();
+    await settle(page);
+  }
+  const asks = (await hitsNow()).filter((h) => h.pub).length;
+  await ctl(RESET);
+  const ru = await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).updateViaCache);
+  row('T5 with a gateway that says it is fresh for 5 minutes, three page loads ask for publication.json at most once; the worker registers with updateViaCache none', asks <= 1 && ru === 'none', `${asks} asks, updateViaCache ${ru}`);
+  await ctx.close();
+});
+
+await guard('T6 forget on this device', async () => {
+  await ctl(RESET);
+  let ctx = await mkContext();
+  let page = await ctx.newPage();
+  await page.goto(SANDBOX);
+  await settle(page);
+  await unlock(page, keys.basic.password);
+  const hasKey = async () => (await stores(page)).idb.some((r) => String(r.key).startsWith('key|'));
+  const had = await hasKey();
+  // A frame, a fetch and an image cannot do it.
+  const frame = await page.evaluate(() => new Promise((res) => { const f = document.createElement('iframe'); f.src = '/_pa/lock'; f.onload = () => setTimeout(() => res(true), 500); document.body.appendChild(f); }));
+  const viaFetch = await fetchIn(page, '/_pa/lock');
+  const still = await page.evaluate(async () => (await (await fetch('config.json')).json()).marker).catch((e) => 'ERR ' + e.message);
+  row('T6a a frame or a fetch of /_pa/lock forgets nothing (a 404); the app keeps working and the key stays', had && frame && viaFetch.status === 404 && still === 'v1' && (await hasKey()), `fetch ${viaFetch.status}, ${still}`);
+  // A top-level visit does.
+  await page.goto(site('basic', '/_pa/lock'));
+  const s = await settle(page);
+  const gone = !(await hasKey());
+  await page.reload();
+  const s2 = await settle(page);
+  row('T6b visiting /_pa/lock forgets the key on this device and shows the unlock screen, which stays locked', had && s.startsWith('modal') && gone && s2.startsWith('modal') && !page.url().includes('pa=locked'), `${s} ${s2} ${page.url()}`);
+  // The control on the unlock page, when a key is remembered but could not be opened (no network).
+  await page.fill('#pa-password', keys.basic.password);
+  await page.setChecked('#pa-remember', true);
+  await page.click('#pa-submit');
+  await settle(page, { not: s2 });
+  await page.evaluate(async () => { for (const n of await caches.keys()) await caches.delete(n); });
+  await unregisterFresh(page);
+  await ctl('down=1');
+  await page.reload();
+  await settle(page, { ms: 20000 });
+  const shown = await page.isVisible('#pa-forget');
+  await ctl('down=0');
+  await page.click('#pa-forget');
+  const s3 = await settle(page);
+  row('T6c the unlock page offers "Forget on this device" when a key is remembered but cannot be opened, and it works', shown && s3.startsWith('modal') && !(await hasKey()), `${shown} ${s3}`);
+  await ctx.close();
+});
+
+await guard('T7 gateway upkeep', async () => {
+  await ctl(RESET);
+  const ctx = await mkContext();
+  const page = await ctx.newPage();
+  await page.goto(SANDBOX);
+  await settle(page);
+  await hitsNow();
+  await unlock(page, keys.basic.password);
+  const first = (await hitsNow()).filter((h) => h.info).length;
+  await sleep(1500);
+  await unregisterFresh(page);
+  await hitsNow();
+  await page.reload();
+  await settle(page);
+  await sleep(1500);
+  const again = (await hitsNow()).filter((h) => h.info).length;
+  row('T7a the first visit looks for the gateway; a worker that wakes uses the saved one without asking again', first >= 1 && again === 0, `first visit ${first} probe(s), after a wake ${again}`);
+  // The files below are not in the app's own pages, so each is a fresh read.
+  const files = Object.keys(app.basic.paths);
+  const t0 = Date.now();
+  await ctl('fail=1&retryAfter=2');
+  await fetchIn(page, 'notes.txt');
+  const slowMs = Date.now() - t0;
+  await ctl(RESET);
+  const t1 = Date.now();
+  await ctl('fail=1');
+  await fetchIn(page, 'ünï/café.txt');
+  const fastMs = Date.now() - t1;
+  await ctl(RESET);
+  row('T7b Retry-After is honoured (2 s asked for), and a plain 503 retries at the short default', slowMs >= 1800 && slowMs < 6000 && fastMs < 1500, `with Retry-After ${slowMs} ms, without ${fastMs} ms`);
+  await hitsNow();
+  await ctl('fail=60');
+  const capped = await fetchIn(page, 'lead-space.html');
+  const id = app.basic.paths['lead-space.html'].dataTxId.slice(0, 6);
+  const tries = (await hitsNow()).filter((h) => h.raw === id).length;
+  await ctl(RESET);
+  row('T7c retries of one file are capped (one try and four retries), then it fails', capped.status >= 400 && tries <= 5 && tries >= 2, `${capped.status}, ${tries} reads`);
+  const many = files.filter((f) => f.startsWith('uploader/')).concat(['docs/index.html', 'big.svg', 'bad-gzip.txt', 'tampered.js', 'br-video.mp4']);
+  await hitsNow();
+  const base0 = (await (await fetch(`http://localhost:${PORT}/_ctl/stats?reset=1`)).json()).active; // reads the gateway still counts as open from before
+  await ctl('slow=40');
+  const outs = await page.evaluate(async (fs) => (await Promise.all(fs.map((f) => fetch(f + '?x=' + Math.random()).then((r) => r.status + ':' + r.headers.get('x-private-app-serve')).catch(() => 'ERR')))), many);
+  await ctl(RESET);
+  const stats = await (await fetch(`http://localhost:${PORT}/_ctl/stats`)).json();
+  const readHits = (await hitsNow()).filter((h) => h.raw);
+  row('T7d at most 6 gateway reads at once, with more asked for', stats.peak - base0 <= 6 && stats.peak - base0 >= 2 && many.length >= 10, `peak ${stats.peak} over ${base0} already open, ${readHits.length} reads for ${new Set(readHits.map((h) => h.raw)).size} files, ranged ${readHits.filter((h) => h.range).length}, ${many.length} files, ${outs.join(' ')}`);
+  void id;
+  await ctx.close();
+});
+
+await guard('T10 a type with a leading space', async () => {
+  await ctl(RESET);
+  const ctx = await mkContext();
+  const page = await ctx.newPage();
+  await page.goto(SANDBOX);
+  await settle(page);
+  await unlock(page, keys.basic.password);
+  const f = await fetchIn(page, 'lead-space.html');
+  row('T10 a page whose type is " text/html" is a page for the shim too (served with it, as text/html)', f.status === 200 && /pa-need-key/.test(buf(f).toString()) && f.type === 'text/html; charset=utf-8', `${f.status} ${f.type}`);
   await ctx.close();
 });
 

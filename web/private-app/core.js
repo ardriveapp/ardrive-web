@@ -314,7 +314,7 @@
     need(entry.encoding === undefined || typeof entry.encoding === 'string', what + '.encoding must be a string');
     // gzip: capped and GCM; CTR: only the types it may carry (see refuseEntry).
     need(entryRefusal(entry) === null, what + ': ' + entryRefusal(entry));
-    need(entry.fileId === undefined || isUuid(entry.fileId), what + '.fileId must be a lowercase UUID');
+    // `fileId` is for the owner's client; the loader does not use it, so it is not checked.
   }
 
   function readAppBlock(block) {
@@ -947,7 +947,7 @@
     passwordBytes, checkArgon2Params, argon2idWith, passwordKek, ownerKek, unwrapKey,
     parsePublicationText, readPublication, sealedAad, isAppPath, readSealedBlock,
     looksLikeKey, linkKeyFromHash, openSealed, openPublication,
-    isReservedPath, requestKey, resolveRequest, parseRange, responseHeaders, ctrTypeAllowed,
+    essenceOf, isReservedPath, requestKey, resolveRequest, parseRange, responseHeaders, ctrTypeAllowed,
     counterBlock, decryptAt, decryptWhole, refuseEntry, isExecutableType, isMediaStreamType, mayStreamUnauthenticated, checkStoredLength, crc32, unpackEntry, servePlan,
   };
 });

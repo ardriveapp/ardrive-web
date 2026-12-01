@@ -22,7 +22,7 @@
 <body>
 <!--
   DOM hooks (loader.js sets data-pa-state on <html>, and `hidden` on the parts):
-    data-pa-state  starting | password | new-password | network | unsupported | opening
+    data-pa-state  starting | password | linkonly | link | new-password | network | broken | unsupported | opening
     data-pa-reason (unsupported) why: no-service-worker, no-crypto, register-<Error>, never-active, not-controlled
   Every text is set with textContent from the STRINGS table in loader.js.
 -->
@@ -50,11 +50,12 @@
         <label for="pa-password" id="pa-password-label">Password</label>
         <input id="pa-password" type="password" autocomplete="current-password" aria-describedby="pa-message" required>
         <p id="pa-message" role="alert"></p>
-        <label class="pa-check" for="pa-remember"><input id="pa-remember" type="checkbox" checked> <span id="pa-remember-label">Remember on this device</span></label>
+        <label class="pa-check" for="pa-remember"><input id="pa-remember" type="checkbox"> <span id="pa-remember-label">Remember on this device</span></label>
         <button id="pa-submit" type="submit" class="pa-btn pa-primary">Open</button>
       </form>
 
       <div id="pa-network" hidden><button id="pa-retry" type="button" class="pa-btn pa-primary">Try again</button></div>
+      <div id="pa-forget-row" hidden><button id="pa-forget" type="button">Forget on this device</button></div>
       <div id="pa-failed" hidden><button id="pa-reload" type="button" class="pa-btn pa-primary" onclick="location.reload()">Reload</button></div>
       <div id="pa-unsupported" hidden><button id="pa-copy" type="button" class="pa-btn pa-primary">Copy link</button></div>
     </div>

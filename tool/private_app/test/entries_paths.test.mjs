@@ -51,8 +51,6 @@ test('entry validation: every field', () => {
     'key with a plus': set('key', `+${'A'.repeat(42)}`),
     'encoding a number': set('encoding', 1),
     'encoding null': set('encoding', null),
-    'fileId upper case': set('fileId', '71C2D3E4-F5A6-4B7C-8D9E-0F1A2B3C4D5E'),
-    'fileId not a string': set('fileId', 7),
     'entry null': (b) => { b.paths['assets/logo.png'] = null; },
     'entry an array': (b) => { b.paths['assets/logo.png'] = [txId]; },
   };
@@ -64,6 +62,9 @@ test('entry validation: what is allowed', () => {
     (b) => { b.paths['assets/logo.png'].encoding = 'br'; },
     (b) => { b.paths['assets/logo.png'].encoding = ''; },
     (b) => { delete b.paths['assets/logo.png'].fileId; },
+    // The loader does not use fileId, so it does not check it.
+    (b) => { b.paths['assets/logo.png'].fileId = '71C2D3E4-F5A6-4B7C-8D9E-0F1A2B3C4D5E'; },
+    (b) => { b.paths['assets/logo.png'].fileId = 7; },
     (b) => { b.paths['assets/logo.png'].extra = { any: 'thing' }; },
     (b) => { b.paths['assets/logo.png'].size = 0; },
     (b) => { b.extra = 1; },

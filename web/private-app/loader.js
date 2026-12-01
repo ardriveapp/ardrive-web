@@ -38,8 +38,8 @@
   // Every word the page shows. English only for 3.0; the shape is one table so
   // the other five locales (hi, ja, es, zh, zh-HK) are a lookup later.
   const STRINGS = {
-    heading: { password: 'This app is private', link: 'This app is private', 'new-password': 'This app has a new password', unsupported: 'Open this in a regular browser window', network: "Can't reach the network", starting: '', opening: '' },
-    detail: { password: 'Enter the password to open it.', link: 'Your link opens it.', 'new-password': 'Ask the person who shared it for the new one.', unsupported: "Private apps don't work in private windows or inside some apps.", network: '', starting: '', opening: '' },
+    heading: { password: 'This app is private', linkonly: 'This app is private', broken: "This app can't be opened", link: 'This app is private', 'new-password': 'This app has a new password', unsupported: 'Open this in a regular browser window', network: "Can't reach the network", starting: '', opening: '' },
+    detail: { password: 'Enter the password to open it.', linkonly: 'This app opens with its link. Ask the person who shared it for the full link.', broken: 'It may be damaged.', link: 'Your link opens it.', 'new-password': 'Ask the person who shared it for the new one.', unsupported: "Private apps don't work in private windows or inside some apps.", network: '', starting: '', opening: '' },
     kicker: 'Private app',
     newPasswordTitled: 'This app has a new password. Ask the person who shared it for the new one.',
     busy: { starting: 'Loading', opening: 'Opening' },
@@ -52,6 +52,8 @@
     },
     footer: 'Private on ArDrive',
     password: 'Password',
+    linkOrKey: 'Link or key',
+    forget: 'Forget on this device',
     remember: 'Remember on this device',
     open: 'Open',
     retry: 'Try again',
@@ -68,7 +70,7 @@
     if (reason) root.dataset.paReason = reason;
     else delete root.dataset.paReason;
     // With an owner title it is the heading, under a small "Private app" caption.
-    const titled = !!ownerTitle && (state === 'password' || state === 'new-password' || state === 'link');
+    const titled = !!ownerTitle && (state === 'password' || state === 'linkonly' || state === 'new-password' || state === 'link');
     root.toggleAttribute('data-pa-titled', titled);
     el('pa-kicker').hidden = !titled;
     text('pa-kicker-label', titled ? STRINGS.kicker : '');
@@ -76,7 +78,13 @@
     text('pa-detail', titled && state === 'new-password' ? STRINGS.newPasswordTitled : STRINGS.detail[state] || '');
     text('pa-footer-link', STRINGS.footer);
     el('pa-footer').hidden = state === 'starting' || state === 'opening';
-    el('pa-form').hidden = !(state === 'password' || state === 'new-password' || state === 'link');
+    el('pa-form').hidden = !(state === 'password' || state === 'linkonly' || state === 'new-password' || state === 'link');
+    // An app with no password takes its link, or its bare key, in the same box.
+    const pasted = state === 'linkonly';
+    el('pa-password').type = pasted ? 'text' : 'password';
+    el('pa-password').autocomplete = pasted ? 'off' : 'current-password';
+    el('pa-password').spellcheck = false;
+    text('pa-password-label', pasted ? STRINGS.linkOrKey : STRINGS.password);
     // A link that carries the key needs no password, only the choice to remember.
     el('pa-password').hidden = el('pa-password-label').hidden = state === 'link';
     el('pa-password').required = state !== 'link';
@@ -85,13 +93,17 @@
     const busy = state === 'starting' || state === 'opening';
     el('pa-busy').hidden = !busy;
     text('pa-busy-label', busy ? STRINGS.busy[state] : '');
+    // "Forget on this device": only where a key is remembered and the page is not already moving on.
+    el('pa-forget-row').hidden = !(remembered && !busy);
   }
+  let remembered = false;
   function labels() {
     text('pa-password-label', STRINGS.password);
     text('pa-remember-label', STRINGS.remember);
     text('pa-submit', STRINGS.open);
     text('pa-retry', STRINGS.retry);
     text('pa-copy', STRINGS.copy);
+    text('pa-forget', STRINGS.forget);
   }
   /** The owner's title and cover, from the head the publisher wrote. Text only
    * through textContent; the cover only when it is an https URL (or this
@@ -208,7 +220,7 @@
 
     let reg;
     try {
-      reg = await navigator.serviceWorker.register(base + 'sw.js', { scope: base });
+      reg = await navigator.serviceWorker.register(base + 'sw.js', { scope: base, updateViaCache: 'none' });
     } catch (e) {
       return unsupported('register-' + (e && e.name));
     }
@@ -235,7 +247,8 @@
       parts = core.readPublication(config);
       if (config.scope.type !== 'app') throw new Error('not an app');
     } catch (e) {
-      return networkEnd('config');
+      // Settings that are there and are not an app's are a damaged app; settings that are not there are the network.
+      return e instanceof core.CoreError || (e && e.message === 'not an app') ? brokenEnd() : networkEnd('config');
     }
     const pid = config.publicationId;
     if (typeof config.title === 'string' && config.title) document.title = config.title;
@@ -248,13 +261,18 @@
     const missed = goAt && (pre.nav || 0) < goAt ? (+sessionStorage.getItem('pa_missed') || 0) + 1 : 0;
     sessionStorage.setItem('pa_missed', String(missed));
     const go = () => {
-      if (missed >= 2) return unsupported('not-controlled');
+      if (missed >= 2) return unsupported('not-controlled'); // the key stays in the address: the link is all the visitor has
       stripFragment();
       setState('opening');
       sessionStorage.setItem('pa_go', String(Date.now()));
       location.reload();
     };
 
+    // "Lock": the worker sends the visitor back here with ?pa=locked; the tab's own key goes too.
+    if (/(^|[?&])pa=locked(&|$)/.test(location.search)) {
+      sset(pid, null);
+      history.replaceState(null, '', location.pathname + location.hash);
+    }
     navigator.serviceWorker.addEventListener('message', (e) => {
       if (e.data && e.data.t === 'pa-need-key' && e.ports[0]) e.ports[0].postMessage({ pid, k: e.data.pid === pid ? sget(pid) : null });
     });
@@ -271,8 +289,12 @@
     const st = await ask({ t: 'status' });
     if (st.timeout) return networkEnd('worker');
     if (st.unlocked) return go();
+    remembered = !!st.remembered;
+    el('pa-forget').onclick = () => {
+      location.href = base + '_pa/lock';
+    };
 
-    // The checkbox: on by default, and not there at all on a shared origin.
+    // The checkbox: off until the visitor ticks it (a private page is the same), and not there at all on a shared origin.
     const rememberBox = el('pa-remember');
     const rememberRow = rememberBox.closest('label') || rememberBox;
     rememberRow.hidden = shared;
@@ -284,7 +306,16 @@
     const sendKey = async (key, remember) => {
       const r = await ask({ t: 'unlock', page: true, key, remember });
       if (r.ok || r.reason === 'unlocked') return 'ok';
-      return r.reason === 'network' ? 'network' : 'wrong';
+      return r.reason === 'network' ? 'network' : r.reason === 'invalid' ? 'invalid' : 'wrong';
+    };
+    const noPassword = !parts.passwordSlot;
+    const askState = () => (st.changed ? 'new-password' : noPassword ? 'linkonly' : 'password');
+    /** The key in what was pasted: a bare key, or a link that carries one (#k= or #/?k=). */
+    const keyIn = (input) => {
+      const t = input.trim();
+      if (core.looksLikeKey(t)) return t;
+      const at = t.indexOf('#');
+      return at >= 0 ? core.linkKeyFromHash(t.slice(at)) : null;
     };
     const finishOk = (key, remember) => {
       sset(pid, remember ? null : key); // "remember off": the tab keeps it
@@ -301,6 +332,7 @@
           const key = core.b64uEncode(await core.unwrapKey(kek, slot.iv, slot.wrapped, pid));
           const r = await sendKey(key, remember);
           if (r === 'ok') return { result: 'ok', key };
+          if (r === 'invalid') return { result: 'invalid' };
           if (r === 'network') net = true;
         } catch (e) {
           // A slot that did not open is a wrong password; a worker that could not run is not.
@@ -319,6 +351,13 @@
         }
       }
       return { result: net ? 'network' : 'wrong' };
+    }
+    /** An app with no password: what was pasted is a link or a key. */
+    async function openByLinkOrKey(input, remember) {
+      const key = keyIn(input);
+      if (!key) return { result: 'wrong' };
+      const r = await sendKey(key, remember);
+      return r === 'ok' ? { result: 'ok', key } : { result: r };
     }
 
     const refuse = () => {
@@ -340,14 +379,16 @@
           const r = await sendKey(pendingLink, remember);
           if (r === 'ok') return finishOk(pendingLink, remember);
           if (r === 'network') return networkEnd('link');
+          if (r === 'invalid') return brokenEnd();
           pendingLink = null; // refused for good: out of the address, on to the password
           stripFragment();
-          setState(st.changed ? 'new-password' : 'password');
+          setState(askState());
           refuse();
           return message(STRINGS.wrong, 'wrong');
         }
-        const { result, key, kind } = await openByInput(el('pa-password').value, remember);
+        const { result, key, kind } = noPassword ? await openByLinkOrKey(el('pa-password').value, remember) : await openByInput(el('pa-password').value, remember);
         if (result === 'ok') return finishOk(key, remember);
+        if (result === 'invalid') return brokenEnd();
         if (result === 'network') return message(STRINGS.network, 'network');
         if (result === 'kdf') return message(STRINGS.kdf[kind] || STRINGS.kdf.load, 'kdf-' + kind);
         refuse();
@@ -363,6 +404,7 @@
         const r = await sendKey(pendingLink, false);
         if (r === 'ok') return finishOk(pendingLink, false);
         if (r === 'network') return networkEnd('link');
+        if (r === 'invalid') return brokenEnd();
         pendingLink = null;
         stripFragment();
       } else {
@@ -371,7 +413,7 @@
         return;
       }
     }
-    setState(st.changed ? 'new-password' : 'password');
+    setState(askState());
     el('pa-password').focus();
   }
 
@@ -381,11 +423,16 @@
     el('pa-retry').onclick = () => location.reload();
   }
 
+  /** The app's own settings or blocks break the rules: nothing here can open it, and trying again will not help. */
+  function brokenEnd() {
+    setState('broken');
+  }
+
+  /** No service worker here. The address is left as it is, key and all: the link is what the visitor can carry to a window that works. */
   function unsupported(reason) {
-    stripFragment();
     setState('unsupported', reason);
     el('pa-copy').onclick = () => {
-      const link = location.origin + location.pathname;
+      const link = location.href;
       const done = () => {
         text('pa-copy', STRINGS.copied);
         setTimeout(() => text('pa-copy', STRINGS.copy), 2000);

@@ -140,6 +140,8 @@ function appFiles({ marker, config, clip, extra = [] }) {
   // hostile data a reader must not serve
   add('bad-gzip.txt', Buffer.from('this says gzip and is not'), { encoding: 'gzip' });
   // An unknown encoding: the bytes are served as they are, whole (a video is streamed only with no encoding).
+  // A page whose type has a leading space: the worker and the headers must read it as HTML alike.
+  add('lead-space.html', Buffer.from('<!doctype html><html><head><title>lead</title></head><body>lead space</body></html>'), { type: ' text/html' });
   add('br-video.mp4', ramp(3000), { type: 'video/mp4', encoding: 'br' });
   add('tampered.js', Buffer.from('window.__tampered = true;'), { tamper: true });
   for (const e of extra) add(e.path, e.plain, e);
@@ -255,6 +257,8 @@ export function buildFixture(out, { clip } = {}) {
   keys['basic-v2'] = buildApp(out, 'basic-v2', { marker: 'v2', password: 'a different password', clip });
   keys.cra = buildApp(out, 'cra', { marker: 'cra', config: { unregisterAll: true }, password: 'pw', clip });
   keys.pwa = buildApp(out, 'pwa', { marker: 'pwa', config: { ownSw: true }, password: 'pw', clip });
+  // An app with no password: its link, or its key, is the only way in.
+  keys.linkonly = buildApp(out, 'linkonly', { marker: 'lo', password: null, clip });
   // A password that is itself shaped like a key: it must never be sent as one while a slot exists.
   keys.keyshaped = buildApp(out, 'keyshaped', { marker: 'ks', password: b64u(rand(32)), clip });
   // publication.json with a changed title: the sealed block must not open (it is bound to the title).

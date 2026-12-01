@@ -54,9 +54,12 @@ const sites = {
   // Two publications under one host: a shared origin, as on a gateway's own host.
   pathform: { variant: 'basic', base: `/${TX}/`, extra: [{ variant: 'cra', base: `/${TX2}/` }] },
   keyshaped: { variant: 'keyshaped', base: '/' },
+  linkonly: { variant: 'linkonly', base: '/' },
 };
-const flags = { noKdf: 0, noLoader: 0, configDown: 0, configDelay: 0, junk: 0, slow: 0, drop: 0, fail: 0, failStatus: 503, down: 0, gzip: 0, swSuffix: '', infoDown: 0 };
+const flags = { pubMaxAge: 0, retryAfter: 0, noKdf: 0, noLoader: 0, configDown: 0, configDelay: 0, junk: 0, slow: 0, drop: 0, fail: 0, failStatus: 503, down: 0, gzip: 0, swSuffix: '', infoDown: 0 };
 let hits = [];
+let active = 0; // gateway reads in flight now, and the most at once since the last reset
+let peak = 0;
 
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': '*', 'Access-Control-Allow-Headers': '*' };
 const json = (res, status, body, extra = {}) => {
@@ -80,6 +83,16 @@ function sendFile(req, res, file, { type, cache = 'public, max-age=7776000', tra
 }
 
 function raw(req, res, id) {
+  active++;
+  peak = Math.max(peak, active);
+  let done = false;
+  const end = () => { if (!done) { done = true; active--; } };
+  const finish = res.end.bind(res);
+  res.end = (...a) => {
+    end();
+    return finish(...a);
+  };
+  res.on('close', end);
   const f = path.join(fixture, 'data', id);
   const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
   hits.push({ raw: id.slice(0, 6), range: req.headers.range || null });
@@ -103,7 +116,7 @@ function raw(req, res, id) {
   }
   if (flags.fail > 0) {
     flags.fail--;
-    res.writeHead(flags.failStatus, CORS);
+    res.writeHead(flags.failStatus, { ...CORS, ...(flags.retryAfter ? { 'Retry-After': String(flags.retryAfter) } : {}) });
     return res.end('unavailable');
   }
   const s = range ? Number(range[1]) : 0;
@@ -127,12 +140,13 @@ function raw(req, res, id) {
     const tick = () => {
       if (res.destroyed) return;
       if (cut && o >= cut) return res.destroy();
-      if (o >= buf.length) return res.end();
       res.write(buf.subarray(o, Math.min(o + step, cut || buf.length, buf.length)));
       o += step;
+      if (o >= buf.length) return res.end(); // the last piece is the end: a reader is done when it has it
       setTimeout(tick, wait);
     };
-    return tick();
+    // The wait comes before each piece, so a small file is as slow as its size says.
+    return void setTimeout(tick, wait);
   }
   res.writeHead(range ? 206 : 200, head);
   if (req.method === 'HEAD') return res.end();
@@ -147,6 +161,11 @@ function control(url, res) {
   if (url.pathname === '/_ctl/point') {
     sites[url.searchParams.get('label')].variant = url.searchParams.get('variant');
     return json(res, 200, 'ok');
+  }
+  if (url.pathname === '/_ctl/stats') {
+    const out = { peak, active };
+    if (url.searchParams.get('reset')) peak = active;
+    return json(res, 200, out);
   }
   if (url.pathname === '/_ctl/hits') {
     const out = hits;
@@ -196,10 +215,26 @@ function site(req, res, label, url) {
     res.writeHead(503, { 'Cache-Control': 'no-store' });
     return res.end();
   }
+  if (s.variant === 'plain' || s.variant === 'garbage') {
+    // A plain site behind the name now: no publication, no loader, no unlock page, and its own pages.
+    // ('garbage': its publication.json is a 200 that is not a publication.)
+    if (rel === 'publication.json' && s.variant === 'garbage') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end('<h1>hello</h1>');
+    }
+    if (rel === 'publication.json' || rel === 'sw.js' || rel.startsWith('_pa/')) {
+      res.writeHead(404);
+      return res.end('not found');
+    }
+    if (rel === 'plain.json') return json(res, 200, { plain: true }, { 'Cache-Control': 'no-store' });
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end('<!doctype html><title>Plain site</title><h1 id="plain">plain site</h1><script>fetch("plain.json").then(function(r){return r.json()}).then(function(j){window.__plain=j.plain})</script>');
+  }
+  if (rel === 'publication.json') hits.push({ pub: label });
   if (rel === 'publication.json') {
     return sendFile(req, res, path.join(fixture, 'sites', s.variant, 'publication.json'), {
       type: 'application/json',
-      cache: 'no-store',
+      cache: flags.pubMaxAge ? 'public, max-age=' + flags.pubMaxAge : 'no-store',
       transform: (t) => (flags.title ? JSON.stringify({ ...JSON.parse(t), title: flags.title }) : t),
     });
   }
@@ -233,6 +268,7 @@ const server = http.createServer((req, res) => {
         res.writeHead(503, CORS);
         return res.end();
       }
+      hits.push({ info: true });
       return json(res, 200, { wallet: 'stand-in', release: 'test' }, { ...CORS, 'Cache-Control': 'no-store' });
     }
     if (url.pathname === '/graphql') return json(res, 200, { data: { apex: true } }, CORS);
