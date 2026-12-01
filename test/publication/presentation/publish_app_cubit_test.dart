@@ -612,12 +612,42 @@ void main() {
     });
   });
 
+  group('the index the publisher could not open', () {
+    for (final failed in [true, false]) {
+      test('${failed ? 'is' : 'is not'} said on the done screen', () async {
+        when(() =>
+                publisher.publish(any(), any(), onStep: any(named: 'onStep')))
+            .thenAnswer((i) async {
+          (i.positionalArguments.first as PublicationJob).indexCheck =
+              failed ? AppIndexCheck.failed : AppIndexCheck.ok;
+          return PublishedVersion(
+            txId: 'MANIFEST',
+            publicationId: 'p',
+            driveId: _driveId,
+            scope: const PublicationFolderScope(_appFolder),
+            publishedAt: DateTime.utc(2026),
+            isApp: true,
+            indexFailed: failed,
+          );
+        });
+        final c = cubit();
+        await c.load();
+        await c.review();
+        await c.publish();
+        expect(c.state.stage, PublishStage.done, reason: c.state.failure);
+        expect(c.state.indexFailed, failed);
+        expect(c.state.link, isNotNull, reason: 'the link is made either way');
+        await c.close();
+      });
+    }
+  });
+
   group('a release whose loader is not this build\'s', () {
     test('says so on the look, and the review is never reached', () async {
       when(() => repository.readRelease(any()))
-          .thenAnswer((_) async => PublicationRelease(
+          .thenAnswer((_) async => const PublicationRelease(
                 manifestId: 'RELEASE_MANIFEST_00000000000000000000000000',
-                manifest: const {},
+                manifest: {},
                 indexHtml: '',
                 version: '3.1.0',
                 publicationVersion: 3,
