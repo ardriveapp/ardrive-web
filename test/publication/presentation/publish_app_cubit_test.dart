@@ -177,6 +177,8 @@ void main() {
     when(() => profile.logoutIfWalletMismatch()).thenAnswer((_) async => false);
     when(() => repository.readRelease(any()))
         .thenAnswer((_) async => _release());
+    when(() => repository.readTransactionOwner(any()))
+        .thenAnswer((_) async => fakeUserJson.walletAddress);
     when(() => repository.readDataCiphers(any())).thenAnswer((i) async => {
           for (final id in i.positionalArguments.first as Iterable<String>)
             if (cipherTags[id] != null) id: cipherTags[id]!,
@@ -401,12 +403,20 @@ void main() {
       await c.close();
     });
 
-    test('files not confirmed yet are left out, and listed', () async {
+    test('files not confirmed yet stop the publish until the owner chooses',
+        () async {
       await file('ffffffff-0000-4000-8000-000000000009', 'late.js', _appFolder,
           status: TransactionStatus.pending);
       final c = cubit();
       await c.load();
       await c.review();
+      expect(c.state.stage, PublishStage.blocked);
+      final report = c.state.appReview!.report;
+      expect(report.canLeaveOut, isTrue);
+      expect(report.blockers.single.kind, AppBlockerKind.pendingFiles);
+      expect(report.blockers.single.paths, ['late.js']);
+
+      await c.publishWithoutThem();
       expect(c.state.stage, PublishStage.review, reason: c.state.failure);
       expect(c.state.appReview!.report.leftOut.pending, ['late.js']);
       await c.close();
@@ -546,6 +556,7 @@ void main() {
       final (settings, first) = await firstVersion();
       when(() => repository.readAppContent('OLD')).thenAnswer((_) async =>
           PublishedApp(
+              configTxId: 'OLDCFG',
               settings: settings,
               folderId: _appFolder,
               title: 'Old title',
@@ -570,11 +581,97 @@ void main() {
       await c.close();
     });
 
+    Future<PublishCubit> loadedUpdate(
+      Map<String, dynamic> settings, {
+      Publication? previous,
+      String? configTxId = 'OLDCFG',
+    }) async {
+      when(() => repository.readAppContent('OLD')).thenAnswer((_) async =>
+          PublishedApp(
+              configTxId: configTxId,
+              settings: settings,
+              folderId: _appFolder,
+              title: 't',
+              description: ''));
+      final c = cubit(previous: previous ?? previousOf());
+      await c.load();
+      return c;
+    }
+
+    test('settings signed by someone else are never built on', () async {
+      final (settings, _) = await firstVersion();
+      when(() => repository.readTransactionOwner('OLDCFG'))
+          .thenAnswer((_) async => 'someone-else');
+      final c = await loadedUpdate(settings);
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blockedReason, contains("weren't signed by this drive"));
+      await c.close();
+    });
+
+    test('settings whose signer is unknown are refused, not skipped', () async {
+      final (settings, _) = await firstVersion();
+      when(() => repository.readTransactionOwner('OLDCFG'))
+          .thenAnswer((_) async => null);
+      expect((await loadedUpdate(settings)).state.stage, PublishStage.blocked);
+      expect((await loadedUpdate(settings, configTxId: null)).state.stage,
+          PublishStage.blocked);
+    });
+
+    test('a signer that can not be asked is "try again"', () async {
+      final (settings, _) = await firstVersion();
+      when(() => repository.readTransactionOwner('OLDCFG'))
+          .thenThrow(const PublicationReadException('down'));
+      final c = await loadedUpdate(settings);
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blockedReason, contains('Try again'));
+      await c.close();
+    });
+
+    test('settings of another scope than the oldest version are refused',
+        () async {
+      final (settings, _) = await firstVersion();
+      final other = {
+        ...settings,
+        'scope': {'type': 'folder', 'folderId': _appFolder},
+      };
+      final c = await loadedUpdate(other);
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blockedReason, contains('began as'));
+      await c.close();
+    });
+
+    test('a latest version that is not of the oldest kind is refused',
+        () async {
+      final (settings, _) = await firstVersion();
+      final mixed = Publication([
+        PublishedVersion(
+          txId: 'OLD',
+          publicationId: _publicationId,
+          driveId: _driveId,
+          scope: const PublicationFolderScope(_appFolder),
+          publishedAt: DateTime.utc(2026, 11, 2),
+          isApp: true,
+        ),
+        PublishedVersion(
+          txId: 'FIRST',
+          publicationId: _publicationId,
+          driveId: _driveId,
+          scope: const PublicationFolderScope(_appFolder),
+          publishedAt: DateTime.utc(2026, 11, 1),
+        ),
+      ]);
+      final c = await loadedUpdate(settings, previous: mixed);
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blockedReason, contains('began as'));
+      await c.close();
+    });
+
     test('an app with a password keeps it, and can not drop it', () async {
       final (settings, _) =
           await firstVersion(password: 'a long password here!');
       when(() => repository.readAppContent('OLD')).thenAnswer((_) async =>
           PublishedApp(
+              configTxId: 'OLDCFG',
               settings: settings,
               folderId: _appFolder,
               title: 't',
@@ -596,6 +693,7 @@ void main() {
       final (settings, _) = await firstVersion();
       when(() => repository.readAppContent('OLD')).thenAnswer((_) async =>
           PublishedApp(
+              configTxId: 'OLDCFG',
               settings: settings,
               folderId: _appFolder,
               title: 't',
@@ -744,6 +842,7 @@ void main() {
         {Uint8List? sealed}) async {
       when(() => repository.readAppContent('OLD')).thenAnswer((_) async =>
           PublishedApp(
+              configTxId: 'OLDCFG',
               settings: settings,
               folderId: _appFolder,
               title: 'Old title',

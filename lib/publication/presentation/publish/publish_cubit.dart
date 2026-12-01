@@ -830,6 +830,11 @@ class PublishCubit extends Cubit<PublishState> {
     final app = _previousApp;
     final Map<String, dynamic>? settings = app?.settings ?? sealed?.settings;
     final allowApp = app != null;
+    final refused = settings == null
+        ? null
+        : await _refuseUnsoundPrevious(
+            settings, app?.configTxId ?? _previousContent?.configTxId);
+    if (refused != null) return (PublishBlock.other, refused);
     final key = settings == null
         ? null
         : await ownerPublicationKey(settings, _driveKey!, allowApp: allowApp);
@@ -852,6 +857,50 @@ class PublishCubit extends Cubit<PublishState> {
       );
     }
     _publicationKey = key;
+    return null;
+  }
+
+  /// Why the previous version's settings can't be built on, or null. The
+  /// slots of an update come from a file a gateway served, and a gateway
+  /// that lies could add or drop one: the file must be signed by the drive's
+  /// owner, and be the kind of thing the publication began as.
+  Future<String?> _refuseUnsoundPrevious(
+      Map<String, dynamic> settings, String? configTxId) async {
+    final what = isApp ? 'app' : 'page';
+    final publication = previous;
+    if (publication == null) return null;
+    if (configTxId == null) {
+      return "This $what's settings couldn't be checked, so it can't be updated here.";
+    }
+    final String? signer;
+    try {
+      signer = await _deps.repository.readTransactionOwner(configTxId);
+    } on PublicationReadException catch (e) {
+      logger.w('[publication] the previous settings owner was not read: $e');
+      return "This $what's settings couldn't be checked against the "
+          'gateway. Try again in a minute.';
+    }
+    if (signer != drive.ownerAddress) {
+      logger.w('[publication] the previous settings were signed by $signer');
+      return "This $what's settings weren't signed by this drive's owner, "
+          "so it can't be updated here.";
+    }
+    final oldest = publication.versions.last;
+    final scope = settings['scope'];
+    final scopeType = scope is Map ? scope['type'] : null;
+    final expected = oldest.isApp
+        ? 'app'
+        : switch (oldest.scope) {
+            PublicationDriveScope() => 'drive',
+            PublicationFolderScope() => 'folder',
+            PublicationFileScope() => 'file',
+          };
+    if (publication.latest.isApp != oldest.isApp || scopeType != expected) {
+      logger.w('[publication] the previous settings are of another kind: '
+          '$scopeType, not $expected');
+      return "This $what's settings aren't those of the $what it began as, "
+          "so it can't be updated here.";
+    }
     return null;
   }
 
@@ -1040,6 +1089,7 @@ class PublishCubit extends Cubit<PublishState> {
         publicationKey: _previousSlots == null ? _newAppKey : _publicationKey,
         previousSlots: _previousSlots ?? _newAppOwnerSlots,
         password: password.isEmpty ? null : password,
+        leaveOutUnconfirmed: _leaveOutUnconfirmed,
       );
     } on PublicationReadException catch (e) {
       logger.w('[publication] the files\' ciphers could not be read: $e');
@@ -1331,6 +1381,19 @@ class PublishCubit extends Cubit<PublishState> {
   Future<ui.Image> mark() async => _mark ??= await _deps.cardMark();
 
   // Review.
+
+  /// The owner chose to publish an app without the files that are not
+  /// confirmed yet, or can't be checked for changes. Never the default: it
+  /// is set only by [publishWithoutThem].
+  bool _leaveOutUnconfirmed = false;
+
+  /// Publish the app without the files its soft blockers name, which the
+  /// review then lists under Left out.
+  Future<void> publishWithoutThem() async {
+    if (!isApp) return;
+    _leaveOutUnconfirmed = true;
+    return review();
+  }
 
   Future<void> review() async {
     if (!state.lookIsReady) {
