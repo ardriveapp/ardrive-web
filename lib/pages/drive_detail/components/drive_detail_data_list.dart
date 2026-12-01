@@ -27,6 +27,31 @@ bool _multiSelectLocked(BuildContext context, String driveId) =>
     ) ||
     !context.watch<ActivityTracker>().isMultiSelectEnabled;
 
+/// Reads the files in a folder from the local database, for folder covers.
+/// None when the database is not there.
+Future<List<FileDataTableItem>> Function(String, String)? _folderFilesReader(
+  BuildContext context,
+) {
+  final DriveDao dao;
+  try {
+    dao = context.read<DriveDao>();
+  } catch (_) {
+    return null;
+  }
+  return (driveId, folderId) async {
+    final rows = await dao
+        .filesInFolderWithLicenseAndRevisionTransactions(
+          driveId: driveId,
+          parentFolderId: folderId,
+        )
+        .get();
+    return [
+      for (var i = 0; i < rows.length; i++)
+        DriveDataTableItemMapper.toFileDataTableItem(rows[i], i, true),
+    ];
+  };
+}
+
 /// The folder shown as a gallery, in the sort the reader gave it in the list.
 Widget _buildGallery(
   BuildContext context, {
@@ -52,6 +77,7 @@ Widget _buildGallery(
     scrollController: scrollController,
     // Every gallery sits under the sync notice.
     bottomClearance: SyncingDriveNotice.clearance,
+    readFolderFiles: _folderFilesReader(context),
   );
   // A publication shows visitors the folder as published.
   if (PublicationMode.isOn) return gallery;
@@ -487,6 +513,15 @@ Widget _buildDataListContent(
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            // A one-time hint, for a folder that is mostly photos. A
+            // publication's list is the publisher's choice, and is left be.
+            if (collapsingHeader == null && !PublicationMode.isOn)
+              GalleryHint(
+                items: filteredItems,
+                onTry: () => context
+                    .read<DriveDetailCubit>()
+                    .setViewMode(ExplorerViewMode.gallery),
+              ),
             // Floats over the table, and only while a sync is holding
             // multi-select shut.
             Expanded(

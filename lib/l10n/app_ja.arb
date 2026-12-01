@@ -8598,5 +8598,8 @@
   "usuallyWithinAnHour": "通常は1時間以内",
   "viewTransaction": "トランザクションを表示",
   "amountSelectBy": "選択方法",
-  "signOutFailed": "サインアウトできませんでした。もう一度お試しください。"
+  "signOutFailed": "サインアウトできませんでした。もう一度お試しください。",
+  "galleryHintMessage": "写真が中心ですか？ギャラリー表示をお試しください。",
+  "galleryHintTry": "試す",
+  "privateDriveCaption": "暗号化済み。鍵を持つ人だけが見られます"
 }

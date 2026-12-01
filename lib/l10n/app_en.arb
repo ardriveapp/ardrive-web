@@ -6851,5 +6851,11 @@
   "amountSelectBy": "Select by",
   "@amountSelectBy": {"description": "Label above the Storage or currency switch in the Add credits dialog."},
   "signOutFailed": "Couldn't sign out. Try again.",
-  "@signOutFailed": {"description": "Toast when signing out failed or did not finish."}
+  "@signOutFailed": {"description": "Toast when signing out failed or did not finish."},
+  "galleryHintMessage": "Mostly photos? Try gallery view.",
+  "@galleryHintMessage": {"description": "A one-time hint in the list of a folder that is mostly photos"},
+  "galleryHintTry": "Try it",
+  "@galleryHintTry": {"description": "The hint's action: switch the folder to gallery view"},
+  "privateDriveCaption": "Encrypted. Only people with the key can see these",
+  "@privateDriveCaption": {"description": "Beside the folder's name in a private drive: its contents are encrypted, and anyone given the drive's key can see them"}
 }

@@ -8598,5 +8598,8 @@
   "usuallyWithinAnHour": "आमतौर पर एक घंटे के भीतर",
   "viewTransaction": "लेन-देन देखें",
   "amountSelectBy": "इसके अनुसार चुनें",
-  "signOutFailed": "साइन आउट नहीं हो सका। फिर से कोशिश करें।"
+  "signOutFailed": "साइन आउट नहीं हो सका। फिर से कोशिश करें।",
+  "galleryHintMessage": "ज़्यादातर फ़ोटो? गैलरी व्यू आज़माएँ।",
+  "galleryHintTry": "आज़माएँ",
+  "privateDriveCaption": "एन्क्रिप्टेड। केवल कुंजी वाले लोग ही इन्हें देख सकते हैं"
 }
