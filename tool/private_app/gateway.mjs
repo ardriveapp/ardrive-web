@@ -92,20 +92,23 @@ function sendFile(req, res, file, { type, cache = 'public, max-age=7776000', tra
   res.end(req.method === 'HEAD' ? undefined : body);
 }
 
-function raw(req, res, id) {
-  active++;
-  peak = Math.max(peak, active);
-  let done = false;
-  const end = () => { if (!done) { done = true; active--; } };
-  const finish = res.end.bind(res);
-  res.end = (...a) => {
-    end();
-    return finish(...a);
-  };
-  res.on('close', end);
+function raw(req, res, id, resumed) {
+  // Accounting happens once per request; a held response comes back here without being counted again.
+  if (!resumed) {
+    active++;
+    peak = Math.max(peak, active);
+    let done = false;
+    const end = () => { if (!done) { done = true; active--; } };
+    const finish = res.end.bind(res);
+    res.end = (...a) => {
+      end();
+      return finish(...a);
+    };
+    res.on('close', end);
+  }
   const f = path.join(fixture, 'data', id);
   const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
-  hits.push({ raw: id.slice(0, 6), range: req.headers.range || null });
+  if (!resumed) hits.push({ raw: id.slice(0, 6), range: req.headers.range || null });
   if (!fs.existsSync(f)) {
     res.writeHead(404, CORS);
     return res.end('not found');
@@ -147,7 +150,7 @@ function raw(req, res, id) {
   if (flags.holdOk > 0 && !req._held) {
     flags.holdOk--; // this many reads are answered normally, but only after holdMs
     req._held = true;
-    return void setTimeout(() => raw(req, res, id), flags.holdMs || 15000);
+    return void setTimeout(() => raw(req, res, id, true), flags.holdMs || 15000);
   }
   if (flags.stallCount > 0) {
     flags.stallCount--; // this many reads never answer

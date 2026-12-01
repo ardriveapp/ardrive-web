@@ -696,17 +696,21 @@ importScripts('_pa/core.js');
     }
     const keep = remember && !SHARED;
     let key;
+    const prevCache = cacheName; // the cache of the publication held before this attempt (useConfig moves the name)
+    let opened = false;
     try {
       key = await toKey(bytes);
-      const prevCache = cacheName; // before useConfig moves it
       useConfig(fetched.config);
       const block = await openSealedVerified(fetched.config, key, false);
       if (!block) return { ok: false, reason: 'wrong' };
       setState(key, !keep, fetched.config, block, page);
+      opened = true;
       pruneCache(prevCache);
     } catch (e) {
       if (e instanceof CoreError) return { ok: false, reason: e.code === 'no-match' ? 'wrong' : 'invalid' };
       return { ok: false, reason: 'network' };
+    } finally {
+      if (!opened) cacheName = prevCache; // a refused attempt leaves the name where it was: only a success keeps the new one
     }
     // Past this point the app is open. A store that fails only costs the remembering.
     let remembered = false;

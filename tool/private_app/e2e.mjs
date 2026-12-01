@@ -1512,10 +1512,11 @@ await guard('U12 the old publication\'s cache goes when a name moved while locke
   await point('moves', 'basic-v2');
   await page.reload();
   await settle(page);
+  const wrong = await unlock(page, 'A'.repeat(43), false); // a key-shaped wrong answer reaches the worker, which opens the new block and refuses it: that must not move the cache name
   const s = await unlock(page, keys['basic-v2'].password, false);
   const after = await names();
   await point('moves', 'basic');
-  row('U12 after unlocking the moved name, the first publication\'s cache is deleted', s === 'app' && before.length === 1 && after.length === 1 && after[0] !== before[0], `${s} ${before} -> ${after}`);
+  row('U12 after a wrong password and then the right one on the moved name, the first publication\'s cache is deleted', wrong.startsWith('modal') && s === 'app' && before.length === 1 && after.length === 1 && after[0] !== before[0], `${wrong} ${s} ${before} -> ${after}`);
   await ctx.close();
 });
 
