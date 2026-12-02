@@ -47,7 +47,8 @@
         <input id="pa-password" type="password" autocomplete="current-password" aria-describedby="pa-message" required>
         <p id="pa-message" role="alert"></p>
         <label class="pa-check" for="pa-remember"><input id="pa-remember" type="checkbox"> <span id="pa-remember-label">Remember on this device</span></label>
-        <p id="pa-remember-hint"></p>
+        <p id="pa-remember-hint" hidden></p>
+        <div id="pa-forget-link-row" aria-live="polite" hidden><button id="pa-forget-link" type="button">Copy forget link</button></div>
         <button id="pa-submit" type="submit" class="pa-btn pa-primary">Open</button>
       </form>
 

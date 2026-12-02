@@ -62,7 +62,7 @@ for (let i = 0; i < 50; i++) {
 const exec = process.env.PA_CHROMIUM || path.join(home, '.cache/ms-playwright/chromium-1254/chrome-linux-arm64/chrome');
 const browser = await pw.chromium.launch({ headless: true, executablePath: exec });
 
-const SIZES = { phone360: { width: 360, height: 740 }, phone390: { width: 390, height: 844 }, desktop: { width: 1280, height: 800 } };
+const SIZES = { phone320: { width: 320, height: 700 }, phone360: { width: 360, height: 740 }, phone390: { width: 390, height: 844 }, desktop: { width: 1280, height: 800 } };
 const SCHEMES = ['dark', 'light'];
 const state = async (page) => page.evaluate(() => document.documentElement.dataset.paState);
 const until = async (page, want, ms = 20000) => {
@@ -303,7 +303,8 @@ await scenario('11-shared-origin', 'password', {
     if (!seen.shared) {
       seen.shared = true;
       const h = await page.evaluate(() => [document.getElementById('pa-remember').closest('label').getBoundingClientRect().height, window.__paShared, document.getElementById('pa-remember-hint').getBoundingClientRect().height]);
-      row('shared origin: the remember box and its hint are not there', h[0] === 0 && h[1] === true && h[2] === 0, JSON.stringify(h));
+      const fl = await page.evaluate(() => document.getElementById('pa-forget-link-row').getBoundingClientRect().height);
+      row('shared origin: the remember box, its hint and "Copy forget link" are not there', h[0] === 0 && h[1] === true && h[2] === 0 && fl === 0, JSON.stringify([...h, fl]));
     }
   },
 });
@@ -484,8 +485,15 @@ await ctl('configDelay=0');
   await page.waitForFunction(() => document.getElementById('pa-message').textContent.length > 0, null, { timeout: 30000 });
   const r = await page.evaluate(() => ({ busy: document.getElementById('pa-busy').hidden, disabled: document.getElementById('pa-submit').disabled }));
   row('a refused password puts the form back (status line hidden, Open enabled)', r.busy === true && r.disabled === false, JSON.stringify(r));
+  // The hint and "Copy forget link" are there while the box is ticked, and gone when it is not.
+  const vis = () => page.evaluate(() => [!document.getElementById('pa-remember-hint').hidden, !document.getElementById('pa-forget-link-row').hidden]);
+  const off = await vis();
+  await page.check('#pa-remember');
+  const on = await vis();
   const hint = await page.textContent('#pa-remember-hint');
-  row('the remember choice says who can open it and how to forget it', hint === 'Anyone using this browser can open it. To forget it later, open: ' + site('basic', '/_pa/lock'), hint);
+  await page.uncheck('#pa-remember');
+  const off2 = await vis();
+  row('the hint and "Copy forget link" show while remember is ticked and hide when it is not', JSON.stringify([off, on, off2]) === '[[false,false],[true,true],[false,false]]' && hint === 'Anyone using this browser can open it.', JSON.stringify([off, on, off2]) + ' ' + hint);
   await ctx.close();
 }
 // A slow worker is not "can't reach the network": the unlock waits, with the status line up.
@@ -647,6 +655,33 @@ await scenario('23-not-kept', 'opening', {
   await ctl('down=0');
   await ctx.close();
 }
+
+// "Remember on this device" ticked: the hint and "Copy forget link", at 320, 360 and desktop widths, dark and light.
+await scenario('25-remember-ticked', 'password', {
+  setup: async (page) => {
+    await page.goto(site('basic'));
+    await until(page, 'password');
+    await page.check('#pa-remember');
+    await sleep(150);
+  },
+  sizes: ['phone320', 'phone360', 'desktop'],
+});
+{
+  const ctx = await browser.newContext({ viewport: SIZES.phone320, permissions: PERM });
+  const page = await ctx.newPage();
+  await page.goto(site('basic'));
+  await until(page, 'password');
+  await page.check('#pa-remember');
+  const fit = await page.evaluate(() => ({ over: document.documentElement.scrollWidth > document.documentElement.clientWidth, btn: document.getElementById('pa-forget-link').getBoundingClientRect().height, right: document.getElementById('pa-forget-link').getBoundingClientRect().right <= document.documentElement.clientWidth }));
+  await page.click('#pa-forget-link');
+  await sleep(200);
+  const clip = await page.evaluate(() => navigator.clipboard.readText());
+  const label = await page.textContent('#pa-forget-link');
+  const live = await page.getAttribute('#pa-forget-link-row', 'aria-live');
+  row('320 px: "Copy forget link" fits (no sideways scroll, at least 44 px tall); it copies the lock address and says Copied (the row is aria-live)', !fit.over && fit.right && fit.btn >= 44 && clip === site('basic', '/_pa/lock') && label === 'Copied' && live === 'polite', JSON.stringify({ ...fit, label, live, ok: clip === site('basic', '/_pa/lock') }));
+  await ctx.close();
+}
+await ctl('title=');
 
 row('no request left the stand-in gateway (all screens)', external.length === 0, external.slice(0, 3).join(' '));
 await browser.close();

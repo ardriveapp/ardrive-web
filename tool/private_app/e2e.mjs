@@ -131,6 +131,8 @@ const fetchIn = (page, url, init) =>
     return { status: r.status, type: r.headers.get('content-type'), cr: r.headers.get('content-range'), ar: r.headers.get('accept-ranges'), serve: r.headers.get('x-private-app-serve'), ce: r.headers.get('content-encoding'), nosniff: r.headers.get('x-content-type-options'), csp: r.headers.get('content-security-policy'), bytes: Array.from(b) };
   }, [url, init]);
 const buf = (r) => Buffer.from(r.bytes);
+// A stand-in clipboard that records what the page copies (the real one needs permissions Firefox does not grant).
+const STUB = "(() => { window.__copied = null; const w = (v) => { window.__copied = v; return Promise.resolve(); }; try { Object.defineProperty(navigator, 'clipboard', { value: { writeText: w, readText: () => Promise.resolve(window.__copied) }, configurable: true }); } catch (e) { /* the browser's own is kept */ } })();";
 
 // ---- start the world ----
 fs.mkdirSync(WORK, { recursive: true });
@@ -1658,6 +1660,35 @@ await guard('U14 the status answer does not wait for a gateway that is down', as
   await ctx.close();
 });
 
+await guard('U15 Copy forget link', async () => {
+  await ctl(RESET);
+  const ctx = await mkContext();
+  const page = await ctx.newPage();
+  await page.addInitScript(STUB);
+  await page.goto(SANDBOX);
+  await settle(page);
+  const shownOff = (await page.isVisible('#pa-remember-hint')) || (await page.isVisible('#pa-forget-link'));
+  await page.setChecked('#pa-remember', true);
+  const shownOn = (await page.isVisible('#pa-remember-hint')) && (await page.isVisible('#pa-forget-link'));
+  const hintText = await page.textContent('#pa-remember-hint');
+  await page.click('#pa-forget-link');
+  const copied = await page.evaluate(() => window.__copied);
+  const label = await page.textContent('#pa-forget-link');
+  await page.setChecked('#pa-remember', false);
+  const hiddenAgain = !(await page.isVisible('#pa-remember-hint')) && !(await page.isVisible('#pa-forget-link'));
+  row('U15a the hint and "Copy forget link" show only while "Remember on this device" is ticked', !shownOff && shownOn && hiddenAgain && hintText === 'Anyone using this browser can open it.', `${shownOff} ${shownOn} ${hiddenAgain} "${hintText}"`);
+  row('U15b "Copy forget link" copies the lock address under the app base and says Copied', copied === site('basic', '/_pa/lock') && label === 'Copied', `${copied} "${label}"`);
+  const s = await unlock(page, keys.basic.password, true);
+  const hadKey = (await stores(page)).idb.some((x) => String(x.key).startsWith('key|'));
+  await page.goto(copied);
+  const ask = await page.textContent('#pa-heading').catch(() => '');
+  await page.click('a.pa-btn');
+  const after = await settle(page);
+  const gone = !(await stores(page)).idb.some((x) => String(x.key).startsWith('key|'));
+  row('U15c opening the copied address asks first, and pressing Forget removes the remembered key', s === 'app' && hadKey && ask === 'Forget on this device?' && after.startsWith('modal') && gone, `${s} key ${hadKey}; "${ask}"; ${after}; gone ${gone}`);
+  await ctx.close();
+});
+
 await guard('X sandbox subdomain', async () => {
   await ctl(RESET);
   const SB_TX = 'pRQ4er2E3FpW1gnLSqibGJhdwHeyNbiEBNVOPWWCRac';
@@ -1666,11 +1697,14 @@ await guard('X sandbox subdomain', async () => {
   let ctx = await mkContext();
   let page = await ctx.newPage();
   await hitsNow();
+  await page.addInitScript(STUB);
   await page.goto(sb());
   await settle(page);
   const f = await page.evaluate(() => ({ shared: window.__paShared, base: window.__paBase }));
   const offered = await page.isVisible('#pa-remember');
-  const hint = await page.textContent('#pa-lock-url').catch(() => '');
+  await page.setChecked('#pa-remember', true);
+  await page.click('#pa-forget-link');
+  const hint = await page.evaluate(() => window.__copied); // what "Copy forget link" copied
   const rootMisses = (await hitsNow()).filter((h) => h.rootMiss).map((h) => h.rootMiss); // the first load
   const s = await unlock(page, keys.basic.password, true);
   const st = s === 'app' ? await stores(page) : { idb: [] };
@@ -1678,7 +1712,7 @@ await guard('X sandbox subdomain', async () => {
   await page.reload();
   await settle(page);
   rootMisses.push(...(await hitsNow()).filter((h) => h.rootMiss).map((h) => h.rootMiss)); // and through the unlock and the reload
-  row('X1c under a path prefix nothing is asked of the origin root (no root /_pa/loader.js), and the hint names the lock address under the app base', rootMisses.length === 0 && hint === sb('_pa/lock'), JSON.stringify(rootMisses) + ' ' + hint);
+  row('X1c under a path prefix nothing is asked of the origin root (no root /_pa/loader.js), and "Copy forget link" copies the lock address under the app base', rootMisses.length === 0 && hint === sb('_pa/lock'), JSON.stringify(rootMisses) + ' ' + hint);
   row('X1b ...and it opens again with no form', (await settle(page)) === 'app');
   await ctx.close();
   ctx = await mkContext();

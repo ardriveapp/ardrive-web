@@ -51,7 +51,8 @@
     newLinkTitled: 'This app has changed. Ask the person who shared it for the new link.',
     busy: { starting: 'Loading', opening: 'Opening' },
     checking: 'Checking the password',
-    hint: 'Anyone using this browser can open it. To forget it later, open:',
+    hint: 'Anyone using this browser can open it.',
+    forgetLink: 'Copy forget link',
     notKept: "This browser didn't keep it. You'll need it again next time.",
     holdToCopy: 'Press and hold to copy.',
     details: 'Copy details',
@@ -172,10 +173,7 @@
   }
   function labels() {
     text('pa-remember-hint', STRINGS.hint);
-    const lockUrl = document.createElement('span');
-    lockUrl.id = 'pa-lock-url';
-    lockUrl.textContent = location.origin + base + '_pa/lock'; // the address that works here: under the app's base, not the gateway root
-    el('pa-remember-hint').append(' ', lockUrl);
+    text('pa-forget-link', STRINGS.forgetLink);
     text('pa-details', STRINGS.details);
     text('pa-password-label', STRINGS.password);
     text('pa-remember-label', STRINGS.remember);
@@ -386,8 +384,22 @@
     const rememberBox = el('pa-remember');
     const rememberRow = rememberBox.closest('label') || rememberBox;
     rememberRow.hidden = shared;
-    el('pa-remember-hint').hidden = shared;
     if (shared) rememberBox.checked = false;
+    // What it means to remember, and the way out of it, are shown while the box is ticked (never on a shared origin, where nothing is kept).
+    const syncRemember = () => {
+      const on = !shared && rememberBox.checked;
+      el('pa-remember-hint').hidden = !on;
+      el('pa-forget-link-row').hidden = !on;
+    };
+    rememberBox.addEventListener('change', syncRemember);
+    syncRemember();
+    // The address that forgets the key under this app's base (not the gateway root), copied, never shown.
+    el('pa-forget-link').onclick = () => {
+      copyText(location.origin + base + '_pa/lock', () => {
+        text('pa-forget-link', STRINGS.copied);
+        setTimeout(() => text('pa-forget-link', STRINGS.forgetLink), 2000);
+      }, STRINGS.forgetLink);
+    };
     el('pa-retry').onclick = () => location.reload();
 
     let pendingLink = linkKey;

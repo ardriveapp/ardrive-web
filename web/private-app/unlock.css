@@ -424,12 +424,28 @@ label {
   display: none;
 }
 
-#pa-lock-url {
-  display: block;
-  overflow-wrap: anywhere;
+/* "Copy forget link": a small link-style button under the hint, 44 px to touch, aligned with the hint text. */
+#pa-forget-link-row {
+  margin: 0 0 4px 32px;
+}
+#pa-forget-link {
+  min-height: 44px;
+  padding: 10px 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+  font: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+  text-align: left;
+  cursor: pointer;
+}
+#pa-forget-link:hover {
   color: var(--text-high);
-  user-select: all;
-  -webkit-user-select: all;
+}
+#pa-forget-link-row[hidden],
+#pa-remember-hint[hidden] {
+  display: none;
 }
 
 /* Where a copy is not allowed: the text itself, to press and hold. */
