@@ -215,6 +215,12 @@ test('--go refuses without a release, and a release is read and checked before i
     gateway: GW, independent: ['https://tamper.test'],
     fetchBytes: async (u) => (u.startsWith('https://tamper.test/raw/') && !u.endsWith(good.manifestId) ? Buffer.from('// changed') : good.fetchBytes(u)),
   }), /differs from this branch/);
+  // A witness that answers and then never finishes its body is given up on at the deadline, and the next one is asked.
+  const slow = await readRelease(good.manifestId, {
+    gateway: GW, independent: ['https://hang.test', 'https://up2.test'], witnessMs: 50,
+    fetchBytes: (u) => (u.startsWith('https://hang.test') ? new Promise(() => {}) : good.fetchBytes(u)),
+  });
+  assert.equal(slow.witness, 'https://up2.test');
   // The first witness is down: the next one is asked.
   const next = await readRelease(good.manifestId, {
     gateway: GW, independent: ['https://down.test', 'https://up.test'],

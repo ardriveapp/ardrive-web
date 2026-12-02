@@ -118,48 +118,50 @@ function raw(req, res, id, resumed) {
     res.writeHead(416, { ...CORS, 'Content-Range': `bytes */${size}` });
     return res.end();
   }
-  if (flags.junk > 0) {
-    flags.junk--; // a wrong 200 where the data should be
-    res.writeHead(200, { ...CORS, 'Content-Type': 'application/octet-stream' });
-    return res.end(Buffer.alloc(80, 7));
-  }
-  if (flags.stall === 1) {
-    flags.stall = 0; // one read that never answers (headers held back)
-    return;
-  }
-  if ((flags.stall === 2 || flags.bodyStalls > 0) && size > 100) {
-    if (flags.stall === 2) flags.stall = 0;
-    else flags.bodyStalls--; // one read that sends a few bytes and then nothing
-    const from = range ? Number(range[1]) : 0;
-    res.writeHead(range ? 206 : 200, { ...CORS, 'Content-Type': 'application/octet-stream', 'Content-Length': size - from, ...(range ? { 'Content-Range': `bytes ${from}-${size - 1}/${size}` } : {}) });
-    res.write(fs.readFileSync(f).subarray(from, from + 10));
-    return;
-  }
-  if (flags.down) {
-    res.writeHead(503, CORS);
-    return res.end('unavailable');
-  }
-  if (flags.failUntil > Date.now()) {
-    res.writeHead(flags.failStatus, { ...CORS, ...(flags.retryAfter ? { 'Retry-After': String(flags.retryAfter) } : {}) });
-    return res.end('unavailable');
-  }
-  if (flags.fail > 0) {
-    flags.fail--;
-    res.writeHead(flags.failStatus, { ...CORS, ...(flags.retryAfter ? { 'Retry-After': String(flags.retryAfter) } : {}) });
-    return res.end('unavailable');
-  }
-  if (flags.holdOk > 0 && !req._held) {
-    flags.holdOk--; // this many reads are answered normally, but only after holdMs
-    req._held = true;
-    return void setTimeout(() => raw(req, res, id, true), flags.holdMs || 15000);
-  }
-  if (flags.stallCount > 0) {
-    flags.stallCount--; // this many reads never answer
-    return;
-  }
-  if (flags.hold503 > 0) {
-    flags.hold503--; // this many reads are answered 503, but only after holdMs
-    return void setTimeout(() => { res.writeHead(503, CORS); res.end(); }, flags.holdMs || 15000);
+  // A held response resumes here with its fault already decided: it takes no flag again (a stall armed meanwhile is not its).
+  if (!resumed) {
+    if (flags.junk > 0) {
+      flags.junk--; // a wrong 200 where the data should be
+      res.writeHead(200, { ...CORS, 'Content-Type': 'application/octet-stream' });
+      return res.end(Buffer.alloc(80, 7));
+    }
+    if (flags.stall === 1) {
+      flags.stall = 0; // one read that never answers (headers held back)
+      return;
+    }
+    if ((flags.stall === 2 || flags.bodyStalls > 0) && size > 100) {
+      if (flags.stall === 2) flags.stall = 0;
+      else flags.bodyStalls--; // one read that sends a few bytes and then nothing
+      const from = range ? Number(range[1]) : 0;
+      res.writeHead(range ? 206 : 200, { ...CORS, 'Content-Type': 'application/octet-stream', 'Content-Length': size - from, ...(range ? { 'Content-Range': `bytes ${from}-${size - 1}/${size}` } : {}) });
+      res.write(fs.readFileSync(f).subarray(from, from + 10));
+      return;
+    }
+    if (flags.down) {
+      res.writeHead(503, CORS);
+      return res.end('unavailable');
+    }
+    if (flags.failUntil > Date.now()) {
+      res.writeHead(flags.failStatus, { ...CORS, ...(flags.retryAfter ? { 'Retry-After': String(flags.retryAfter) } : {}) });
+      return res.end('unavailable');
+    }
+    if (flags.fail > 0) {
+      flags.fail--;
+      res.writeHead(flags.failStatus, { ...CORS, ...(flags.retryAfter ? { 'Retry-After': String(flags.retryAfter) } : {}) });
+      return res.end('unavailable');
+    }
+    if (flags.holdOk > 0) {
+      flags.holdOk--; // this many reads are answered normally, but only after holdMs
+      return void setTimeout(() => raw(req, res, id, true), flags.holdMs || 15000);
+    }
+    if (flags.stallCount > 0) {
+      flags.stallCount--; // this many reads never answer
+      return;
+    }
+    if (flags.hold503 > 0) {
+      flags.hold503--; // this many reads are answered 503, but only after holdMs
+      return void setTimeout(() => { res.writeHead(503, CORS); res.end(); }, flags.holdMs || 15000);
+    }
   }
   const s = range ? Number(range[1]) : 0;
   const e = range ? (range[2] === '' ? size - 1 : Math.min(Number(range[2]), size - 1)) : size - 1;

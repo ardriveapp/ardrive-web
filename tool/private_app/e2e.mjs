@@ -467,13 +467,21 @@ await guard('9 name moves to a new version', async () => {
   let s = await unlock(page, keys.basic.password);
   row('9a root-of-domain form (an ArNS name) opens', s === 'app' && good(await report(page), 'v1'), s);
   await point('moves', 'basic-v3');
-  await page.reload();
-  s = await settle(page);
-  let r = s === 'app' ? await report(page) : null;
+  // A gateway that answered slowly is asked in the background, so the move can take one more page load to be seen.
+  let r = null;
+  for (let i = 0; i < 3; i++) {
+    await page.reload();
+    s = await settle(page);
+    r = s === 'app' ? await report(page) : null;
+    if (r && r.config === 'v3') break;
+  }
   row('9b new version, same publication: updates with no form', s === 'app' && good(r, 'v3'), s + ' ' + (r ? r.config : ''));
   await point('moves', 'basic-v2');
-  await page.reload();
-  s = await settle(page);
+  for (let i = 0; i < 3; i++) {
+    await page.reload();
+    s = await settle(page);
+    if (s.startsWith('modal')) break;
+  }
   // With an owner title the heading is the title and the detail line says it (PR4c).
   const head = await page.evaluate(() => document.getElementById('pa-heading') && document.getElementById('pa-heading').textContent + ' | ' + document.getElementById('pa-detail').textContent).catch(() => '');
   row('9c a different app behind the name: the form says it has a new password', s.startsWith('modal') && /new password/.test(head || ''), s + ' "' + head + '"');
@@ -1018,28 +1026,36 @@ await guard('T4 a name moves to a site that is not this app', async () => {
     const page2 = await ctx2.newPage();
     await page2.goto(site('moves'));
     await settle(page2);
-    await unlock(page2, keys.basic.password);
+    const u2 = await unlock(page2, keys.basic.password);
+    const had2 = (await stores(page2)).idb.some((x) => String(x.key).startsWith('key|')); // the key is there to be removed
     await ctl('pubScope=folder');
-    await page2.reload();
-    await settle(page2, { ms: 8000 });
-    await sleep(500);
+    for (let i = 0; i < 3; i++) { // (the move can take one more page load to be seen when the gateway was slow)
+      await page2.reload();
+      await settle(page2, { ms: 8000 });
+      await sleep(500);
+      if (!(await stores(page2).catch(() => ({ idb: [] }))).idb.some((x) => String(x.key).startsWith('key|'))) break;
+    }
     await ctl(RESET);
     const st2 = await stores(page2).catch(() => ({ idb: [{ key: 'key|?' }] }));
-    row('T4e the name now answers a well-formed publication of another kind (scope.type is not app): the key is forgotten', !st2.idb.some((x) => String(x.key).startsWith('key|')), JSON.stringify(st2.idb.map((x) => x.key)));
+    row('T4e the name now answers a well-formed publication of another kind (scope.type is not app): the key was remembered and is forgotten', u2 === 'app' && had2 && !st2.idb.some((x) => String(x.key).startsWith('key|')), JSON.stringify(st2.idb.map((x) => x.key)));
     await ctx2.close();
     // A file page (version 2, a different shape with no sealed block) is another kind of publication too: not "damaged".
     const ctx3 = await mkContext();
     const page3 = await ctx3.newPage();
     await page3.goto(site('moves'));
     await settle(page3);
-    await unlock(page3, keys.basic.password);
+    const u3 = await unlock(page3, keys.basic.password);
+    const had3 = (await stores(page3)).idb.some((x) => String(x.key).startsWith('key|'));
     await ctl('pubVersion=2&pubScope=file');
-    await page3.reload();
-    await settle(page3, { ms: 8000 });
-    await sleep(500);
+    for (let i = 0; i < 3; i++) {
+      await page3.reload();
+      await settle(page3, { ms: 8000 });
+      await sleep(500);
+      if (!(await stores(page3).catch(() => ({ idb: [] }))).idb.some((x) => String(x.key).startsWith('key|'))) break;
+    }
     await ctl(RESET);
     const st3 = await stores(page3).catch(() => ({ idb: [{ key: 'key|?' }] }));
-    row('T4g the name now answers a version 2 file page: the key is forgotten, as for any publication that is not an app', !st3.idb.some((x) => String(x.key).startsWith('key|')), JSON.stringify(st3.idb.map((x) => x.key)));
+    row('T4g the name now answers a version 2 file page: the key was remembered and is forgotten, as for any publication that is not an app', u3 === 'app' && had3 && !st3.idb.some((x) => String(x.key).startsWith('key|')), JSON.stringify(st3.idb.map((x) => x.key)));
     await ctx3.close();
   }
   // Only a definite answer moves anything: a 5xx keeps serving.
@@ -1212,16 +1228,23 @@ await guard('T10 a type with a leading space', async () => {
 
 // ---------------------------------------------------------------------------
 // The gateway upkeep, the shared pause, ranged reads and the one big file (final loader fixes).
+// The worker's store, read and written from the page. Every failure (no store, an aborted transaction, a failed request) rejects, and the database is closed either way.
 const idbPut = (page, k, v) =>
   page.evaluate(([k, v]) => new Promise((res, rej) => {
     const r = indexedDB.open('private-app');
     r.onerror = () => rej(r.error);
     r.onsuccess = () => {
       const db = r.result;
-      const tx = db.transaction('kv', 'readwrite');
-      if (v === undefined) tx.objectStore('kv').delete(k); else tx.objectStore('kv').put(v, k);
-      tx.oncomplete = () => { db.close(); res(true); };
-      tx.onerror = () => rej(tx.error);
+      try {
+        const tx = db.transaction('kv', 'readwrite');
+        if (v === undefined) tx.objectStore('kv').delete(k); else tx.objectStore('kv').put(v, k);
+        tx.oncomplete = () => { db.close(); res(true); };
+        tx.onerror = () => { db.close(); rej(tx.error); };
+        tx.onabort = () => { db.close(); rej(tx.error || new Error('aborted')); };
+      } catch (e) {
+        db.close();
+        rej(e);
+      }
     };
   }), [k, v]);
 const idbGet = (page, k) =>
@@ -1230,8 +1253,14 @@ const idbGet = (page, k) =>
     r.onerror = () => rej(r.error);
     r.onsuccess = () => {
       const db = r.result;
-      const q = db.transaction('kv').objectStore('kv').get(k);
-      q.onsuccess = () => { db.close(); res(q.result); };
+      try {
+        const q = db.transaction('kv').objectStore('kv').get(k);
+        q.onsuccess = () => { db.close(); res(q.result); };
+        q.onerror = () => { db.close(); rej(q.error); };
+      } catch (e) {
+        db.close();
+        rej(e);
+      }
     };
   }), k);
 const rawHits = async () => (await hitsNow()).filter((h) => h.raw);
@@ -1264,22 +1293,31 @@ await guard('U1 the saved gateway', async () => {
   const r = await fetchIn(page, 'ünï/café.txt?u1c=' + Math.random());
   const healed = await idbGet(page, 'gateway|/');
   row('U1c a saved gateway that does not answer is replaced by the one found (parent of this host), and the file still loads', r.status === 200 && healed && healed.url === APEX, `${r.status} ${healed && healed.url}`);
-  // No gateway answers as an ar.io node: the probe is not repeated on every wake.
+  // No gateway answers as an ar.io node: the worker falls back to https://ardrive.net (routed here to the fixture gateway), and the failed probe is not repeated on every wake.
+  // (The default gateway, https://ardrive.net, is not reachable from the harness and neither a browser route nor a request event sees a worker's fetches here, so what is checked is the probe: once on the first wake, none on the second, and a read that needs a gateway still ends in an error, not a hang.)
   await ctl('infoDown=1');
   await idbPut(page, 'gateway|/', undefined);
   await idbPut(page, 'probefail|/', undefined);
+  const dropFiles = () => page.evaluate(async () => { // everything on the device but the sealed block (which the worker needs to stay open): a file read must go to a gateway
+    const sealed = (await (await fetch('/publication.json', { cache: 'no-store' })).json()).sealed.txId;
+    for (const n of await caches.keys()) { const c = await caches.open(n); for (const rq of await c.keys()) if (!rq.url.endsWith('/' + sealed)) await c.delete(rq); }
+  });
+  await dropFiles();
   await unregisterFresh(page);
-  await page.reload();
-  await settle(page);
   await hitsNow();
-  const r1 = await fetchIn(page, 'assets/bg.png?u1d=' + Math.random());
-  await unregisterFresh(page);
   await page.reload();
   await settle(page);
-  const r2 = await fetchIn(page, 'assets/logo.png?u1d=' + Math.random());
-  const probes = (await hitsNow()).filter((x) => x.infoDown).length;
+  const r1 = await fetchIn(page, 'ünï/café.txt?u1d=' + Math.random());
+  const probes1 = (await hitsNow()).filter((x) => x.infoDown).length;
+  await dropFiles();
+  await unregisterFresh(page);
+  await hitsNow();
+  await page.reload();
+  await settle(page);
+  const r2 = await fetchIn(page, 'lead-space.html?u1d=' + Math.random());
+  const probes2 = (await hitsNow()).filter((x) => x.infoDown).length;
   await ctl(RESET);
-  row('U1d with no gateway confirmed, reads still go to the first candidate, and the failed probe is remembered across wakes (one probe, not one per wake)', r1.status === 200 && r2.status === 200 && probes <= 2, `${r1.status} ${r2.status}, ${probes} probe(s)`);
+  row('U1d with no gateway confirmed, the first wake probes (once) and the second does not probe again, and a read that needs a gateway ends in an error, not a hang', probes1 >= 1 && probes2 === 0 && r1.status >= 400 && r2.status >= 400, `${r1.status} ${r2.status}, probes ${probes1} then ${probes2}`);
   await ctx.close();
 });
 
@@ -1421,7 +1459,7 @@ await guard('U7 a failed page is a styled page', async () => {
   row('U7 a page that cannot be loaded says so in the unlock page style, with a Try again button', /Couldn.t load this page/.test(heading) && btn === 'Try again' && sheet === '12px', `${resp && resp.status()} "${heading}" "${btn}" ${sheet}`);
   const sub = await fetchIn(page, 'ünï/café.txt?u7b=' + Math.random()).catch(() => ({ status: 0 }));
   await ctl(RESET);
-  row('U7b ...and a file the page asks for keeps a plain status', sub.status === 0 || sub.status >= 400, String(sub.status));
+  row('U7b ...and a file the page asks for keeps a plain status (text/plain, not the styled page)', sub.status === 0 || (sub.status >= 400 && /^text\/plain/.test(sub.type || '')), `${sub.status} ${sub.type}`);
   await ctx.close();
 });
 
@@ -1504,9 +1542,11 @@ await guard('U11 a late success from a replaced trial does not open the gate', a
   const flagsNow = await (await ctl('')).json();
   await sleep(27000); // the late success has come in by now
   const late = await timed(e);
-  await Promise.all([first, second]);
+  const [aDone, bDone] = await Promise.all([first, second]);
   await ctl(RESET);
-  row('U11 a file asked for after the expired trial answered late still waits for the replacement trial', late[1] >= 6000, `waited ${late[1]} ms, status ${late[0]}; at 1.2 s fail ${flagsNow.fail} holdOk ${flagsNow.holdOk} stallCount ${flagsNow.stallCount}`);
+  // The held 200 must have reached the worker while the replacement trial was in flight: after the 20 s the first trial is replaced, and before the replacement ended.
+  const lateSuccess = aDone[0] === 200 && aDone[1] >= 20500 && aDone[1] < 1200 + bDone[1];
+  row('U11 the expired trial answered 200 late, during the replacement trial, and a file asked for after that still waits for the replacement', lateSuccess && late[1] >= 6000, `held 200 at ${aDone[0]}@${aDone[1]} ms, replacement ended at ${1200 + bDone[1]} ms; waited ${late[1]} ms, status ${late[0]}; at 1.2 s fail ${flagsNow.fail} holdOk ${flagsNow.holdOk} stallCount ${flagsNow.stallCount}`);
   await ctx.close();
 });
 
@@ -1527,10 +1567,11 @@ await guard('U12 the old publication\'s cache goes when a name moved while locke
   await page.reload();
   await settle(page);
   const wrong = await unlock(page, 'A'.repeat(43), false); // a key-shaped wrong answer reaches the worker, which opens the new block and refuses it: that must not move the cache name
+  const between = await names(); // the first publication's cache is still there after the refused attempt
   const s = await unlock(page, keys['basic-v2'].password, false);
   const after = await names();
   await point('moves', 'basic');
-  row('U12 after a wrong password and then the right one on the moved name, the first publication\'s cache is deleted', wrong.startsWith('modal') && s === 'app' && before.length === 1 && after.length === 1 && after[0] !== before[0], `${wrong} ${s} ${before} -> ${after}`);
+  row('U12 after a wrong password and then the right one on the moved name, the first publication\'s cache is deleted', wrong.startsWith('modal') && between.includes(before[0]) && s === 'app' && before.length === 1 && after.length === 1 && after[0] !== before[0], `${wrong} ${s} ${before} -> ${between} -> ${after}`);
   await ctx.close();
 });
 
@@ -1549,6 +1590,7 @@ await guard('U13 a stalled body counts against the gateway, and only consecutive
   const get = (f) => fetchIn(page, f + '?u13=' + Math.random()).catch(() => ({ status: 0, bytes: [] }));
   // The counts live in the worker's memory, and Firefox ends a worker that has had no event for about 30 s (a stalled body is one long wait): a status ask every 4 s keeps this one, and what it counted, alive.
   const keep = setInterval(() => { failsOf().catch(() => {}); }, 4000);
+  try {
   // One stalled body, then a good read, then another stalled body: not consecutive.
   await ctl('bodyStalls=1');
   const w1 = await get('media/big.wav');
@@ -1557,13 +1599,23 @@ await guard('U13 a stalled body counts against the gateway, and only consecutive
   const w2 = await get('media/big.wav');
   const f1 = await failsOf();
   row('U13a a stalled body is a failure (class:reason "net:stall"), and stalls with a good read between are not "gateway-out"', f1.filter((x) => x === 'net:stall').length >= 2 && !f1.includes('net:gateway-out') && w1.status === 200 && good.status === 200 && w2.status === 200, JSON.stringify(f1));
+  // A range read of one piece that stalls and then completes (it ends when the bytes owed are in, not when the body ends) is a delivery too: a later stall is not "consecutive".
+  const rangeGet = () => fetchIn(page, 'media/big.wav?u13c=' + Math.random(), { headers: { Range: 'bytes=0-111' } }).catch(() => ({ status: 0, bytes: [] })); // 112 bytes: whole cipher blocks, so the last read ends the range with no wait for the end of the body
+  await ctl('bodyStalls=1');
+  const c1 = await rangeGet();
+  await ctl('bodyStalls=1');
+  const c2 = await rangeGet();
+  const f3 = await failsOf();
+  row('U13c a one-piece range read that completes after a stall resets the count: two such stalls apart do not exclude the gateway', c1.status === 206 && c2.status === 206 && c1.bytes.length === 112 && c2.bytes.length === 112 && !f3.includes('net:gateway-out'), JSON.stringify(f3));
   // Two stalls with nothing delivered between them exclude the gateway (both bodies stall at once).
   await ctl('bodyStalls=2');
   const both = await Promise.all([get('media/big.wav'), get('media/long.wav')]);
   const f2 = await failsOf();
-  clearInterval(keep);
   await ctl(RESET);
   row('U13b two stalled bodies in a row exclude the gateway ("net:gateway-out"; the reads that follow go to the default gateway, which the harness cannot reach)', f2.includes('net:gateway-out') && both.length === 2, JSON.stringify(f2));
+  } finally {
+    clearInterval(keep); // also when a step above threw: nothing keeps the harness running
+  }
   await ctx.close();
 });
 

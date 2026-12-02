@@ -543,7 +543,8 @@ await scenario('22-copy-fallback', 'unsupported', {
     if (!seen.cf) {
       seen.cf = true;
       const t = await page.evaluate(() => [document.getElementById('pa-detail').textContent, document.getElementById('pa-copy-url').value, document.getElementById('pa-copy-url').readOnly, document.getElementById('pa-copy-hint').textContent, document.getElementById('pa-copy-url').getBoundingClientRect().height]);
-      row('unsupported: detail says to open it in Safari or Chrome; a refused copy shows the link in a readonly field with "Press and hold to copy."', t[0] === 'Copy the link, then open it in Safari or Chrome.' && t[1].startsWith(site('basic', '/#k=')) && t[2] && t[3] === 'Press and hold to copy.' && t[4] >= 44, JSON.stringify(t).slice(0, 200));
+      const fullLink = t[1] === site('basic', '/#k=' + keys.basic.publicationKey); // the whole link, key included (a bare prefix would not open the app)
+      row('unsupported: detail says to open it in Safari or Chrome; a refused copy shows the link in a readonly field with "Press and hold to copy."', t[0] === 'Copy the link, then open it in Safari or Chrome.' && fullLink && t[2] && t[3] === 'Press and hold to copy.' && t[4] >= 44, JSON.stringify([t[0], fullLink, t[2], t[3], t[4]]));
     }
   },
   sizes: ['phone360', 'desktop'],
@@ -578,13 +579,14 @@ await scenario('22-copy-fallback', 'unsupported', {
   // The worker's failures are class:reason only.
   const ctx = await browser.newContext({ viewport: SIZES.phone360 });
   const page = await ctx.newPage();
-  await ctl('failStatus=503&down=1');
   await page.goto(site('basic'));
   await until(page, 'password');
-  await ctl('down=0&failStatus=503');
-  await page.evaluate(async () => { await fetch('config.json').catch(() => 0); });
+  // A known failure: the worker is asked to open with publication.json down, which it notes as net:config.
+  await ctl('configDown=1');
+  await page.evaluate(() => new Promise((res) => { const ch = new MessageChannel(); ch.port1.onmessage = () => res(); navigator.serviceWorker.controller.postMessage({ t: 'unlock', key: 'A'.repeat(43), remember: false, page: false }, [ch.port2]); }));
+  await ctl('configDown=0');
   const st = await page.evaluate(() => new Promise((res) => { const ch = new MessageChannel(); ch.port1.onmessage = (e) => res(e.data); navigator.serviceWorker.controller.postMessage({ t: 'status' }, [ch.port2]); }));
-  row('the worker status carries a build and failures as "class:reason" only', typeof st.build === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(st.build) && Array.isArray(st.fails) && st.fails.length <= 20 && st.fails.every((f) => /^[a-z0-9]+:[a-z-]+$/.test(f)), JSON.stringify(st));
+  row('the worker status carries a build and failures as "class:reason" only, and reports the failure that was forced (net:config)', typeof st.build === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(st.build) && Array.isArray(st.fails) && st.fails.includes('net:config') && st.fails.length <= 20 && st.fails.every((f) => /^[a-z0-9]+:[a-z-]+$/.test(f)), JSON.stringify(st));
   await ctx.close();
 }
 // "Remember" that the browser would not keep: the visitor is told, and the tab holds the key for now.

@@ -425,17 +425,18 @@ export async function go(plan, opts, deps = {}) {
 }
 
 // ---- verify ----
-async function getBytes(url, { head = false } = {}) {
+async function getBytes(url, { head = false, signal, tries = 4 } = {}) {
   let last;
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < tries; i++) {
     try {
-      const r = await fetch(url, { method: head ? 'HEAD' : 'GET', redirect: 'follow' });
+      const r = await fetch(url, { method: head ? 'HEAD' : 'GET', redirect: 'follow', signal });
       if (r.status === 200) return head ? Number(r.headers.get('content-length')) : Buffer.from(await r.arrayBuffer());
       last = `HTTP ${r.status}`;
       if (r.status === 404 && i >= 1) break;
     } catch (e) {
       last = String(e.message || e).slice(0, 80);
     }
+    if (signal && signal.aborted) break;
     await sleep(1500 * (i + 1));
   }
   throw new Error(`${url.replace(/^https?:\/\//, '')}: ${last}`);
@@ -469,7 +470,22 @@ export const INDEPENDENT_GATEWAYS = ['https://ar-io.net', 'https://permagate.io'
  * gateway (never [gateway] itself). The first that answers is the witness; it must list the same loader and unlock ids and
  * serve this branch's bytes for each pinned transaction. A disagreement refuses; no answer at all refuses with "try again".
  */
-async function crossCheckRelease(manifestId, pinned, { gateway, fetchBytes, independent }) {
+const WITNESS_MS = 30000;
+/** [fn] with one deadline over the whole read, headers and body: when it runs out the read is aborted and the witness counts as unavailable. */
+function within(fn, ms) {
+  const ac = new AbortController();
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      ac.abort();
+      reject(new Error('timeout'));
+    }, ms);
+  });
+  return Promise.race([fn(ac.signal), deadline]).finally(() => clearTimeout(timer));
+}
+
+async function crossCheckRelease(manifestId, pinned, { gateway, fetchBytes: fetchAny, independent, witnessMs = WITNESS_MS }) {
+  const fetchBytes = (url) => within((signal) => fetchAny(url, { signal, tries: 1 }), witnessMs);
   const same = (g) => g.replace(/\/+$/, '') === gateway.replace(/\/+$/, '');
   const unavailable = [];
   for (const gw of independent.filter((g) => !same(g))) {
@@ -498,7 +514,7 @@ async function crossCheckRelease(manifestId, pinned, { gateway, fetchBytes, inde
   die(`no independent gateway answered for release ${manifestId} (tried ${independent.filter((g) => !same(g)).join(', ')}); try again`);
 }
 
-export async function readRelease(manifestId, { gateway = GATEWAY, fetchBytes = getBytes, independent = INDEPENDENT_GATEWAYS } = {}) {
+export async function readRelease(manifestId, { gateway = GATEWAY, fetchBytes = getBytes, independent = INDEPENDENT_GATEWAYS, witnessMs } = {}) {
   if (!TX43.test(manifestId || '')) die('--release is a manifest id of 43 characters');
   let manifest;
   try {
@@ -523,7 +539,7 @@ export async function readRelease(manifestId, { gateway = GATEWAY, fetchBytes = 
   const witness = await crossCheckRelease(
     manifestId,
     { ...Object.fromEntries(Object.entries(LOADER_FILES).map(([p, [file]]) => [releasePathOf(p), { id: loaderIds[p], file: path.join(repo, file) }])), 'private-app/unlock.html': { id: idOf('private-app/unlock.html'), file: UNLOCK_HTML } },
-    { gateway, fetchBytes, independent },
+    { gateway, fetchBytes, independent, witnessMs },
   );
   idOf('publication-capabilities.json');
   const caps = JSON.parse((await fetchBytes(`${gateway}/${manifestId}/publication-capabilities.json`)).toString('utf8'));
