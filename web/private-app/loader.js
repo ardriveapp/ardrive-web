@@ -240,7 +240,7 @@
   };
 
   /** Argon2id in a dedicated worker, one derivation at a time, ended when done. Rejects with an Error whose `kind` is load, timeout or memory. */
-  function deriveInWorker(params) {
+  function deriveInWorker(params, deadline) {
     return new Promise((resolve, reject) => {
       let worker;
       const done = (fn, v) => {
@@ -248,7 +248,9 @@
         if (worker) worker.terminate();
         fn(v);
       };
-      const timer = setTimeout(() => done(reject, Object.assign(new Error('kdf timeout'), { kind: 'timeout' })), KDF_MS);
+      // One derivation may take KDF_MS, and never past the deadline of the whole attempt (every slot shares it).
+      const left = deadline == null ? KDF_MS : Math.max(1, Math.min(KDF_MS, deadline - performance.now()));
+      const timer = setTimeout(() => done(reject, Object.assign(new Error('kdf timeout'), { kind: 'timeout' })), left);
       try {
         worker = new Worker(base + '_pa/kdf-worker.js');
       } catch (e) {
@@ -417,11 +419,16 @@
     async function openByInput(input, remember) {
       let net = false;
       let kdfError = null; // a slot whose key could not be derived here: the error is kept, the other ways are still tried
+      const deadline = performance.now() + KDF_MS; // one deadline for every slot together: eight slots that hang are not eight waits
       // Every password slot this loader can use, in order (ArweaveFS.md "What a reader accepts").
       if (input.length > 0) {
         for (const slot of parts.passwordSlots) {
+          if (performance.now() >= deadline) {
+            kdfError = kdfError || 'timeout';
+            break;
+          }
           try {
-            const kek = await core.passwordKek(input, slot, deriveInWorker);
+            const kek = await core.passwordKek(input, slot, (p) => deriveInWorker(p, deadline));
             const key = core.b64uEncode(await core.unwrapKey(kek, slot.iv, slot.wrapped, pid));
             const r = await sendKey(key, remember);
             if (r === 'ok') return { result: 'ok', key };
@@ -439,7 +446,8 @@
           core.b64uDecode(input, { bytes: core.KEY_BYTES, what: 'a key' });
           const r = await sendKey(input, remember);
           if (r === 'ok') return { result: 'ok', key: input };
-          if (r === 'network') net = true;
+          // The network is what failed last, whatever a slot's derivation said before: the visitor is told to retry, not that the password could not be checked here.
+          if (r === 'network') return { result: 'network' };
         } catch (e) {
           /* not the canonical spelling of 32 bytes: it was only a password */
         }

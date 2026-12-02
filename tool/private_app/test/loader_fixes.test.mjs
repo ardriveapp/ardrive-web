@@ -42,3 +42,28 @@ test('a gateway answer that is not used has its body cancelled', () => {
   assert.match(sw, /!res\.ok && res\.body\) res\.body\.cancel\(\)/);
   assert.match(sw, /r\.body\.cancel\(\)\.catch\(\(\) => \{\}\); \/\/ refused/);
 });
+
+test('the slot loop shares one deadline, and a network failure on the raw key wins over an earlier derivation error', () => {
+  assert.match(loader, /const deadline = performance\.now\(\) \+ KDF_MS/);
+  assert.match(loader, /deriveInWorker\(p, deadline\)/);
+  assert.match(loader, /Math\.min\(KDF_MS, deadline - performance\.now\(\)\)/);
+  assert.match(loader, /if \(r === 'network'\) return \{ result: 'network' \};\n\s*\} catch \(e\) \{\n\s*\/\* not the canonical/);
+});
+
+test('a read picks its gateway once it is admitted, not before it waits', () => {
+  const upstream = sw.slice(sw.indexOf('async function upstream'), sw.indexOf('/** The stored bytes of a data transaction'));
+  assert.ok(upstream.indexOf('await beforeRead()') < upstream.indexOf('await gateway()'));
+});
+
+test('a good configuration read at unlock clears the first missing-publication mark', () => {
+  assert.match(sw, /fetched = await fetchConfig\(8000\);\n\s*goneFirst = 0;/);
+});
+
+test('a streamed range that delivers every byte owed resets the stall count, before it closes', () => {
+  assert.match(sw, /if \(left <= 0 \|\| \(done && pos > end\)\) \{[\s\S]{0,400}softFails\.delete\(meta\.gw\)/);
+});
+
+test('a whole-file read writes the cache only for the publication it began under', () => {
+  assert.match(sw, /const cname = cacheName;/);
+  assert.match(sw, /gcm && gen === generation\) await cachePut\(ent\.dataTxId, stored, cname\)/);
+});

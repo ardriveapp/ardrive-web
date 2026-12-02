@@ -210,18 +210,18 @@ importScripts('_pa/core.js');
 
   // ---- the ciphertext copy on the device: only bytes that have been verified are put in ----
   const ctUrl = (id) => new URL('_pa/ct/' + id, SCOPE_URL).href; // never fetched: a key, not an address
-  const cacheOpen = () => caches.open(cacheName).catch(() => null);
-  async function cacheGet(id) {
-    const c = await cacheOpen();
+  const cacheOpen = (name) => caches.open(name || cacheName).catch(() => null);
+  async function cacheGet(id, name) {
+    const c = await cacheOpen(name);
     const hit = c && (await c.match(ctUrl(id)).catch(() => null));
     return hit ? new Uint8Array(await hit.arrayBuffer()) : null;
   }
-  async function cachePut(id, bytes) {
-    const c = await cacheOpen();
+  async function cachePut(id, bytes, name) {
+    const c = await cacheOpen(name);
     if (c && bytes.byteLength <= CACHE_MAX) await c.put(ctUrl(id), new Response(bytes.slice(0))).catch(() => {});
   }
-  async function cacheDel(id) {
-    const c = await cacheOpen();
+  async function cacheDel(id, name) {
+    const c = await cacheOpen(name);
     if (c) await c.delete(ctUrl(id)).catch(() => {});
   }
   /**
@@ -469,11 +469,11 @@ importScripts('_pa/core.js');
     for (let i = 0; ; i++) {
       let r = null;
       let err = null;
-      const gw = await gateway();
       // The wait for a pause is inside the slot: a read that waits for the trial must not be what keeps the trial from a slot.
       const one = async () => {
         const { mode, at } = await beforeRead();
         if (mode === 'skip') return { mode, err: new Error('gateway paused') };
+        const gw = await gateway(); // chosen once the read is admitted: a gateway the others gave up on while this one waited is not where it goes
         let res = null;
         let error = null;
         const ac = new AbortController();
@@ -709,6 +709,7 @@ importScripts('_pa/core.js');
     let fetched;
     try {
       fetched = await fetchConfig(8000);
+      goneFirst = 0; // a publication that reads is not a missing one: the first miss no longer counts
     } catch (e) {
       noteFailure('net', 'config');
       if (e instanceof CoreError || e instanceof Gone || e instanceof Different || e instanceof Damaged) return { ok: false, reason: 'invalid' };
@@ -1096,6 +1097,11 @@ importScripts('_pa/core.js');
               }
             }
             if (left <= 0 || (done && pos > end)) {
+              // Every byte owed was delivered: the gateway delivered, whatever stalled before (not on a short read or a cancel, which never get here).
+              if (cur) {
+                const meta = aborts.get(cur);
+                if (meta && !meta.stalled) softFails.delete(meta.gw);
+              }
               if (reader) reader.cancel().catch(() => {});
               try { ctrl.close(); } catch (e) { /* the page already went away */ }
               return;
@@ -1126,6 +1132,7 @@ importScripts('_pa/core.js');
     // Keyed by everything that decides what the bytes are, so the same transaction under another entry is not the same file.
     const memo = ent.dataTxId + '|' + (ent.encoding || '') + '|' + ent.size + '|' + ent.cipher + '|' + ent.key + '|' + ent.iv;
     const gen = generation;
+    const cname = cacheName; // the namespace this read began in: a read that outlives a change of publication writes nowhere else
     if (plain.has(memo)) return Promise.resolve(plain.get(memo));
     if (big && big.memo === memo) {
       touchBig();
@@ -1146,19 +1153,19 @@ importScripts('_pa/core.js');
           };
           let out = null;
           // The copy on the device counts only if it passes the tag; one that does not is deleted and fetched again.
-          const cached = gcm ? await cacheGet(ent.dataTxId) : null;
+          const cached = gcm ? await cacheGet(ent.dataTxId, cname) : null;
           if (cached) {
             try {
               out = await open(cached);
             } catch (e) {
               if (!(e instanceof CoreError)) throw e;
-              await cacheDel(ent.dataTxId);
+              await cacheDel(ent.dataTxId, cname);
             }
           }
           if (!out) {
             const stored = await fetchWhole(ent.dataTxId, max);
             out = await open(stored); // a failure is thrown here, before anything is kept
-            if (gcm) await cachePut(ent.dataTxId, stored); // only GCM has a tag to have passed
+            if (gcm && gen === generation) await cachePut(ent.dataTxId, stored, cname); // only GCM has a tag to have passed, and only for the publication this read began under
           }
           if (gen !== generation) return out; // locked or moved while this ran: served to the request that asked, kept for no other
           if (out.length <= CACHE_MAX) {
