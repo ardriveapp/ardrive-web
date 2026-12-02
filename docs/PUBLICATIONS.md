@@ -686,7 +686,7 @@ A private app is a private folder served as a website: the folder's files stay t
 
 | Decision | What it is | What changing it costs |
 |---|---|---|
-| `Publication-Kind: app` | An optional tag on the Publication transaction of an app, so Web pages can tell an app from a folder page without reading `publication.json` | Drop the tag and the list reads each `publication.json`. No format change |
+| `Publication-Kind: app` | An optional tag on the Publication transaction of an app, so Web pages can tell an app from a folder page without reading `publication.json`. A reader uses it for display and filtering only; `scope.type` in `publication.json` decides how a page opens, and the tag must not change between versions of one publication (docs/ArweaveFS.md, Versions) | Drop the tag and the list reads each `publication.json`. No format change |
 | The loader is pinned in the release | An app's manifest references the loader's files (`sw.js`, `_pa/*`, the Argon2 module) by transaction ID, from the web app release that new pages pin. It is not uploaded for each publication. A published version runs the loader of its time for ever, as pages run their viewer | Uploading it with each publication costs a few hundred KiB each time, and nothing else changes |
 | The `privateApps` capability | The release's `publication-capabilities.json` gains `"privateApps": 1` next to `publicationVersion`, and the app option is offered only when the release new pages pin has it. The same gate as `opensPrivatePages` | None: a number in a file |
 | Remember on this device | Off by default, and the visitor opts in, as for a page of the viewer (D6, decided 2026-11-30). A remembered key lets the app's own scripts use it to decrypt, so it is opt-in. With it off the key lasts for the tab | A default on the unlock page |
@@ -702,7 +702,7 @@ A private app is a private folder served as a website: the folder's files stay t
 
 **What is public** is what a private page makes public: the title, the description, the images the owner set, and that the app exists, plus the size of the sealed list. No file name, folder name or file count appears in the manifest, `publication.json`, `index.html` or a tag.
 
-**Trust.** A gateway serves the unlock page and the loader, so a hostile gateway could serve a changed loader and read the key. This is the same trust as a private file page. The loader's transactions are listed in the manifest, so anyone can compare them on another gateway. The loader's transaction IDs and the unlock page are read from the gateway when you publish, so a hostile gateway at that moment could pin a changed loader into that version permanently. ArDrive compares each of those files by SHA-256 with its own copy in this build and refuses to publish on a difference; that is the same trust as pages and as ArDrive itself. The gateway is trusted for confidentiality, freshness and name resolution, not for availability only.
+**Trust.** A gateway serves the unlock page and the loader, so a hostile gateway could serve a changed loader and read the key. This is the same trust as a private file page. The loader's transactions are listed in the manifest, so anyone can compare them on another gateway. The loader's transaction IDs and the unlock page are read from the gateway when you publish, so a gateway that is hostile at that moment is trusted: it chooses what the owner's client sees, and it could pin a changed loader into that version permanently. ArDrive compares each of those files by SHA-256 with its own copy in this build and refuses to publish on a difference. That check only catches a gateway that serves different bytes for the same transaction ID. It does not make a hostile gateway safe, and it says nothing about what a gateway serves a visitor later. It is the same trust as pages and as ArDrive itself. The gateway is trusted for confidentiality, freshness and name resolution, not for availability only.
 
 **What it protects, and what it does not.** An app opened at its own origin (a sandbox subdomain of a gateway, or an ArNS name, `<name>.<gateway>`) is isolated from every other publication by the browser's same-origin rules. An app opened by **path**, on a gateway domain it shares with other publications (`https://<gateway>/<manifest>/`), is not: it has the same origin as a sibling publication on that domain. Its script can then fetch the sibling's pages while that sibling is unlocked in the same browser, because the sibling's service worker serves the decrypted content to any same-origin request. Only a sandbox subdomain or an ArNS name isolates an app, so a name is the recommended way to open one (see A name gives the app a stable origin).
 
@@ -791,6 +791,39 @@ loader, and the private app option is offered only when the release lists it), a
 when the release lists version 2 or later; otherwise it reads "Available after
 the next ArDrive release". Delivery: once a production release carries the
 marker, bump `staging.json`'s pinned viewer and its `configVersion`.
+
+The publish dialog also hashes the pinned release's loader files against its
+own copy and against a second gateway, so a build offers private apps only
+against a release with the same loader. Any change to `web/private-app/*`,
+`unlock.html` or the Argon2 file therefore needs a new release pinned before
+apps can be published again. Every app pins its loader files by transaction ID
+for ever, so a loader fix reaches an app only when its owner updates it.
+
+#### Releasing private apps
+
+`tool/check_private_app_release.sh` runs in both deploy workflows. Before the
+upload it checks that the build carries every loader file, byte for byte, and
+lists `privateApps`. After a production deploy it checks the uploaded
+manifest.
+
+1. Dev is green, including `node tool/private_app/e2e.mjs chromium normal` and
+   `firefox normal`. If the loader files changed, set `LOADER_BUILD` in
+   `sw.js` and `loader.js` to the date.
+2. Run "Staging build to Arweave" on dev and take the manifest ID from the
+   job summary.
+3. Set `publicationViewer` in `staging.json` to that ID and raise its
+   `configVersion`, or stored configs keep the old one. Merge to dev and
+   confirm which staging deploy finished last.
+4. On staging: publish an app by link and by password, open each signed out in
+   a fresh profile, update one, and seek in a video.
+5. Release dev to master with a merge commit. `production.yaml` deploys and
+   points the `ardrive` name at the new manifest. The name can take up to an
+   hour to move (`x-arns-resolved-id` on `ardrive.ardrive.net`), and until it
+   does the app option stays hidden.
+6. On production with a test wallet: publish an app, open it on two gateways,
+   and update it.
+7. To roll back, point the `ardrive` name at the previous manifest. Published
+   apps keep working, since they pin their own loader files.
 
 ### Not built
 

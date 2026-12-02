@@ -4,19 +4,32 @@
 //
 //   node tool/private_app/publish_mainnet.mjs <appDir> --name <label>
 //        [--password <pw> | --password-env <VAR>] [--index index.html] [--spa]
-//        [--title <text>] [--serve [port]] [--go --max-winc <winc>]
+//        [--title <text>] [--serve [port]]
+//        [--go --max-winc <winc> --release <manifestId> [--release-gateway <url>]]
 //   node tool/private_app/publish_mainnet.mjs --verify <manifestId> [--deep]
 //
 // Without --go nothing is paid and no wallet or credential is read: the app
 // is encrypted and sealed under ~/work/private-apps/mainnet/<label>/, the plan
 // is printed, and a preview fixture is written that tool/private_app/
 // gateway.mjs serves (--serve starts it; the preview link is in
-// <label>/preview-link.txt, never printed, because it carries the key).
+// <label>/preview-link.txt, never printed, because it carries the key). The
+// preview's publication.json carries a placeholder viewer.manifest (it names
+// no release) because it is never uploaded; --go never writes one.
+//
+// --go needs --release <manifestId>: the web release that opens the app
+// (viewer.manifest of publication.json, docs/ArweaveFS.md). The release's
+// manifest is read from the gateway (--release-gateway, default turbo-gateway)
+// and refused unless it lists every loader file and unlock.html byte-identical
+// to this branch's copies (as tool/check_private_app_release.sh does), says
+// privateApps >= 1 in publication-capabilities.json, and has a version in
+// version.json, which becomes viewer.release. The manifest and the pinned loader
+// transactions are read again on an independent gateway (ar-io.net, permagate.io,
+// ar-io.dev; never the release gateway) and must agree; if none answers, it refuses. The app's manifest points at the
+// release's own loader transactions; the loader is not uploaded again.
 //
 // With --go the items are uploaded through Turbo, in this order: every
-// ciphertext file, the sealed block, publication.json, the loader files
-// (sw.js, _pa/*, taken from this branch because no release carries them
-// yet), index.html (the unlock page with the title written in), and the path
+// ciphertext file, the sealed block, publication.json, index.html (the unlock
+// page with the title written in), and the path
 // manifest (tagged as the Publication entity). A balance and a quote come
 // first, and the upload stops when the quote is over --max-winc. An
 // interrupted run resumes: what was uploaded is in <label>/uploads.json.
@@ -26,7 +39,9 @@
 //
 // --verify fetches the manifest, publication.json and the sealed block from
 // the gateway, opens the block with the saved key, and checks every entry's
-// stored size and the index's decryption (--deep: every file's).
+// stored size and the index's decryption (--deep: every file's), that the
+// loader files it points at are byte-identical to this branch's copies, and
+// that viewer names a release (not the preview's placeholder).
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -62,7 +77,7 @@ const APP_TAGS = { 'App-Name': 'ArDrive-Web', 'App-Platform': 'Web', 'App-Versio
 const ARFS_VERSION = '0.15';
 const MANIFEST_TYPE = 'application/x.arweave-manifest+json';
 
-/** The loader's files, by their path in the app's manifest: this branch's copies. */
+/** The loader's files, by their path in the app's manifest: this branch's copies, which a release must serve unchanged. */
 export const LOADER_FILES = {
   'sw.js': ['web/private-app/sw.js', 'text/javascript'],
   '_pa/core.js': ['web/private-app/core.js', 'text/javascript'],
@@ -72,6 +87,11 @@ export const LOADER_FILES = {
   '_pa/argon2.umd.min.js': ['web/js/hash-wasm/argon2.umd.min.js', 'text/javascript'],
 };
 const UNLOCK_HTML = path.join(repo, 'web/private-app/unlock.html');
+
+/** Where a release serves [appPath] (a path in the app's manifest): sw.js -> private-app/sw.js, _pa/X -> private-app/X, the Argon2 module under js/hash-wasm. */
+export const releasePathOf = (appPath) =>
+  appPath === '_pa/argon2.umd.min.js' ? 'js/hash-wasm/argon2.umd.min.js' : appPath.startsWith('_pa/') ? 'private-app/' + appPath.slice(4) : 'private-app/' + appPath;
+const TX43 = /^[A-Za-z0-9_-]{43}$/;
 
 const rand = (n) => crypto.randomBytes(n);
 const txid = () => b64u(rand(32));
@@ -238,7 +258,7 @@ export function buildPlan({ appDir, label, root, password, index = 'index.html',
  * The sealed block and publication.json for [plan], with [ids] (path -> real
  * data tx id; the placeholders when absent). Validated as a reader would.
  */
-export function assemble(plan, { ids = {}, owner = plan.placeholderOwner, sealedIv = rand(12), sealedTxId = txid(), publishedAt = new Date().toISOString() } = {}) {
+export function assemble(plan, { release = null, ids = {}, owner = plan.placeholderOwner, sealedIv = rand(12), sealedTxId = txid(), publishedAt = new Date().toISOString() } = {}) {
   const scope = { type: 'app', folderId: plan.appFolderId };
   const paths = {};
   for (const f of plan.files) paths[f.path] = { dataTxId: ids[f.path] || f.placeholder, ...f.entry };
@@ -254,6 +274,8 @@ export function assemble(plan, { ids = {}, owner = plan.placeholderOwner, sealed
     slots: plan.slot ? [plan.slot] : [],
     title: plan.title,
     publishedAt,
+    // --go: the release that opens the app. The preview is never uploaded, so it may carry a placeholder (it names no release).
+    viewer: release ? { release: release.version, manifest: release.manifest } : { release: 'branch', manifest: b64u(crypto.createHash('sha256').update('branch loader').digest()) },
   });
   // The loader's own reader must accept it, as it would after a real publish.
   const config = JSON.parse(publicationJson);
@@ -273,17 +295,16 @@ function writePreview(plan, dir) {
   writeSecret(path.join(dir, 'preview/keys.json'), JSON.stringify({ [plan.label]: { publicationKey: plan.publicationKey, password: null } }, null, 1));
 }
 
-/** Everything --go uploads, in order, with the stored size of each (sizes do not depend on the real ids). */
-export function itemsOf(plan) {
-  const a = assemble(plan);
+/** Everything --go uploads, in order (the loader is not among it: --go points at a release's), with the stored size of each (sizes do not depend on the real ids). */
+export function itemsOf(plan, release = null) {
+  const a = assemble(plan, { release });
   const indexHtml = Buffer.from(buildIndexHtml(fs.readFileSync(UNLOCK_HTML, 'utf8'), { title: plan.title }));
-  const loader = Object.entries(LOADER_FILES).map(([p, [file, type]]) => ({ kind: 'loader', name: p, type, bytes: fs.statSync(path.join(repo, file)).size }));
+  // The loader is the release's own: it is not uploaded, so it is not an item and not in the quote.
   const manifest = Buffer.byteLength(buildManifest(Object.fromEntries(Object.keys(LOADER_FILES).map((p) => [p, txid()])), { 'index.html': txid(), 'publication.json': txid(), sealed: txid() }));
   return [
     ...plan.files.map((f) => ({ kind: 'data', name: f.path, type: 'application/octet-stream', bytes: f.storedBytes })),
     { kind: 'sealed', name: 'sealed', type: 'application/octet-stream', bytes: a.sealedBytes.length },
     { kind: 'publication', name: 'publication.json', type: 'application/json', bytes: Buffer.byteLength(a.publicationJson) },
-    ...loader,
     { kind: 'index', name: 'index.html', type: 'text/html; charset=utf-8', bytes: indexHtml.length },
     { kind: 'manifest', name: 'manifest', type: MANIFEST_TYPE, bytes: manifest },
   ];
@@ -320,7 +341,8 @@ async function quote(turbo, items) {
 
 /** [deps] ({ jwk, turbo }) stands in for the wallet and Turbo in tests; a real run reads the wallet here, and nowhere else. */
 export async function go(plan, opts, deps = {}) {
-  const items = itemsOf(plan);
+  const release = opts.release || die('--go needs --release <manifestId> (the web release that opens the app)');
+  const items = itemsOf(plan, release);
   const total = items.reduce((n, i) => n + i.bytes, 0);
   const jwk = deps.jwk || loadWallet();
   const turbo = deps.turbo || turboSdk().TurboFactory.authenticated({ privateKey: jwk });
@@ -364,14 +386,13 @@ export async function go(plan, opts, deps = {}) {
   }
   // 2. the sealed block, with the real ids
   const sealedIv = Buffer.from(state.sealedIv, 'base64url');
-  const sealedOnly = assemble(plan, { ids: dataIds, owner, sealedIv, sealedTxId: state.sealedTxId || txid(), publishedAt: state.publishedAt });
+  const sealedOnly = assemble(plan, { release, ids: dataIds, owner, sealedIv, sealedTxId: state.sealedTxId || txid(), publishedAt: state.publishedAt });
   const sealedId = await upload('sealed', sealedOnly.sealedBytes, 'application/octet-stream', part);
   // 3. publication.json names the sealed block's real id
-  const a = assemble(plan, { ids: dataIds, owner, sealedIv, sealedTxId: sealedId, publishedAt: state.publishedAt });
+  const a = assemble(plan, { release, ids: dataIds, owner, sealedIv, sealedTxId: sealedId, publishedAt: state.publishedAt });
   const pubId = await upload('publication.json', Buffer.from(a.publicationJson), 'application/json', part);
-  // 4. the loader
-  const loaderIds = {};
-  for (const [p, [file, type]] of Object.entries(LOADER_FILES)) loaderIds[p] = await upload(`loader:${p}`, fs.readFileSync(path.join(repo, file)), type, []);
+  // 4. the loader: the release's own transactions, not uploaded again
+  const loaderIds = release.loaderIds;
   // 5. index.html
   const indexId = await upload('index.html', Buffer.from(buildIndexHtml(fs.readFileSync(UNLOCK_HTML, 'utf8'), { title: plan.title })), 'text/html; charset=utf-8', part);
   // 6. the manifest
@@ -387,6 +408,7 @@ export async function go(plan, opts, deps = {}) {
     publicationJsonId: pubId,
     indexId,
     loader: loaderIds,
+    release: { version: release.version, manifest: release.manifest },
     publicationId: plan.publicationId,
     driveId: plan.driveId,
     appFolderId: plan.appFolderId,
@@ -403,17 +425,18 @@ export async function go(plan, opts, deps = {}) {
 }
 
 // ---- verify ----
-async function getBytes(url, { head = false } = {}) {
+async function getBytes(url, { head = false, signal, tries = 4 } = {}) {
   let last;
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < tries; i++) {
     try {
-      const r = await fetch(url, { method: head ? 'HEAD' : 'GET', redirect: 'follow' });
+      const r = await fetch(url, { method: head ? 'HEAD' : 'GET', redirect: 'follow', signal });
       if (r.status === 200) return head ? Number(r.headers.get('content-length')) : Buffer.from(await r.arrayBuffer());
       last = `HTTP ${r.status}`;
       if (r.status === 404 && i >= 1) break;
     } catch (e) {
       last = String(e.message || e).slice(0, 80);
     }
+    if (signal && signal.aborted) break;
     await sleep(1500 * (i + 1));
   }
   throw new Error(`${url.replace(/^https?:\/\//, '')}: ${last}`);
@@ -432,6 +455,103 @@ function decryptStored(entry, stored) {
     plain = Buffer.concat([d.update(stored), d.final()]);
   }
   return entry.encoding === 'gzip' ? decodeStoredGzip(plain, { size: entry.size }) : plain;
+}
+
+/**
+ * The release that will open the app: its manifest read from [gateway], refused unless every loader file and
+ * unlock.html it serves is byte-identical to this branch's copy, publication-capabilities.json says privateApps >= 1
+ * and version.json has a version. [fetchBytes] stands in for the gateway in tests.
+ * Returns { version, manifest, loaderIds } (app path -> the release's transaction id).
+ */
+export const INDEPENDENT_GATEWAYS = ['https://ar-io.net', 'https://permagate.io', 'https://ar-io.dev'];
+
+/**
+ * One gateway cannot vouch for itself: the release manifest and the bytes behind its ids are read again on an independent
+ * gateway (never [gateway] itself). The first that answers is the witness; it must list the same loader and unlock ids and
+ * serve this branch's bytes for each pinned transaction. A disagreement refuses; no answer at all refuses with "try again".
+ */
+const WITNESS_MS = 30000;
+/** [fn] with one deadline over the whole read, headers and body: when it runs out the read is aborted and the witness counts as unavailable. */
+function within(fn, ms) {
+  const ac = new AbortController();
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      ac.abort();
+      reject(new Error('timeout'));
+    }, ms);
+  });
+  return Promise.race([fn(ac.signal), deadline]).finally(() => clearTimeout(timer));
+}
+
+async function crossCheckRelease(manifestId, pinned, { gateway, fetchBytes: fetchAny, independent, witnessMs = WITNESS_MS }) {
+  const fetchBytes = (url) => within((signal) => fetchAny(url, { signal, tries: 1 }), witnessMs);
+  const same = (g) => g.replace(/\/+$/, '') === gateway.replace(/\/+$/, '');
+  const unavailable = [];
+  for (const gw of independent.filter((g) => !same(g))) {
+    let theirs;
+    try {
+      theirs = JSON.parse((await fetchBytes(`${gw}/raw/${manifestId}`)).toString('utf8'));
+    } catch (e) {
+      unavailable.push(gw);
+      continue;
+    }
+    for (const [rp, { id, file }] of Object.entries(pinned)) {
+      const their = theirs && theirs.paths && theirs.paths[rp] && theirs.paths[rp].id;
+      if (their !== id) die(`release ${manifestId}: ${gw} lists ${rp} as another transaction than ${gateway} does; refusing`);
+      let body;
+      try {
+        body = await fetchBytes(`${gw}/raw/${id}`);
+      } catch (e) {
+        unavailable.push(gw);
+        body = null;
+        break;
+      }
+      if (sha256(body) !== sha256(fs.readFileSync(file))) die(`release ${manifestId}: ${gw} serves a ${rp} that differs from this branch's copy; refusing`);
+    }
+    if (!unavailable.includes(gw)) return gw;
+  }
+  die(`no independent gateway answered for release ${manifestId} (tried ${independent.filter((g) => !same(g)).join(', ')}); try again`);
+}
+
+export async function readRelease(manifestId, { gateway = GATEWAY, fetchBytes: fetchAny = getBytes, independent = INDEPENDENT_GATEWAYS, witnessMs, primaryMs = WITNESS_MS } = {}) {
+  // The release gateway's own reads have the same deadline over headers and body: a 200 that never finishes is "try again", not a hang.
+  const fetchBytes = (url) => within((signal) => fetchAny(url, { signal }), primaryMs).catch((e) => {
+    throw new Error(`${url.replace(/^https?:\/\//, '').slice(0, 90)}: ${e.message}; try again`);
+  });
+  if (!TX43.test(manifestId || '')) die('--release is a manifest id of 43 characters');
+  let manifest;
+  try {
+    manifest = JSON.parse((await fetchBytes(`${gateway}/raw/${manifestId}`)).toString('utf8'));
+  } catch (e) {
+    die(`could not read release manifest ${manifestId} from ${gateway}; try again`);
+  }
+  const idOf = (rp) => {
+    const id = manifest && manifest.paths && manifest.paths[rp] && manifest.paths[rp].id;
+    return TX43.test(id || '') ? id : die(`release ${manifestId} does not list ${rp}`);
+  };
+  const loaderIds = {};
+  for (const [p, [file]] of Object.entries(LOADER_FILES)) {
+    const rp = releasePathOf(p);
+    loaderIds[p] = idOf(rp);
+    const body = await fetchBytes(`${gateway}/${manifestId}/${rp}`);
+    if (sha256(body) !== sha256(fs.readFileSync(path.join(repo, file)))) die(`release ${manifestId} serves a ${rp} that differs from this branch's copy`);
+  }
+  idOf('private-app/unlock.html');
+  const unlock = await fetchBytes(`${gateway}/${manifestId}/private-app/unlock.html`);
+  if (sha256(unlock) !== sha256(fs.readFileSync(UNLOCK_HTML))) die(`release ${manifestId} serves a private-app/unlock.html that differs from this branch's copy`);
+  const witness = await crossCheckRelease(
+    manifestId,
+    { ...Object.fromEntries(Object.entries(LOADER_FILES).map(([p, [file]]) => [releasePathOf(p), { id: loaderIds[p], file: path.join(repo, file) }])), 'private-app/unlock.html': { id: idOf('private-app/unlock.html'), file: UNLOCK_HTML } },
+    { gateway, fetchBytes: fetchAny, independent, witnessMs },
+  );
+  idOf('publication-capabilities.json');
+  const caps = JSON.parse((await fetchBytes(`${gateway}/${manifestId}/publication-capabilities.json`)).toString('utf8'));
+  if (!Number.isInteger(caps.privateApps) || caps.privateApps < 1) die(`release ${manifestId} does not list privateApps`);
+  idOf('version.json');
+  const version = JSON.parse((await fetchBytes(`${gateway}/${manifestId}/version.json`)).toString('utf8')).version;
+  if (typeof version !== 'string' || !version) die(`release ${manifestId}: version.json has no version`);
+  return { version, manifest: manifestId, loaderIds, witness };
 }
 
 export async function verify(manifestId, { root = defaultRoot(), gateway = GATEWAY, deep = false, log = console.log } = {}) {
@@ -457,11 +577,12 @@ export async function verify(manifestId, { root = defaultRoot(), gateway = GATEW
     const body = await getBytes(`${gateway}/raw/${manifest.paths[p].id}`);
     ok(sha256(body) === sha256(fs.readFileSync(path.join(repo, file))), `${p} differs from this branch's copy`);
   }
-  log('loader files match this branch');
+  log("loader files match this branch's copies (a release serves them unchanged)");
   const config = JSON.parse((await getBytes(`${gateway}/raw/${manifest.paths['publication.json'].id}`)).toString('utf8'));
   readPrivatePublication(config);
   ok(config.sealed.txId === manifest.paths.sealed.id, 'publication.json names the manifest\'s sealed block');
   ok(config.scope?.type === 'app', 'scope is app');
+  ok(typeof config.viewer?.release === 'string' && config.viewer.release !== 'branch' && TX43.test(config.viewer?.manifest || ''), 'viewer names a release (not the preview placeholder)');
   const sealedBytes = await getBytes(`${gateway}/raw/${config.sealed.txId}`);
   const opened = openPage({ config, sealedBytes, linkKey: saved.linkKey });
   const block = opened.block;
@@ -503,7 +624,7 @@ export async function verify(manifestId, { root = defaultRoot(), gateway = GATEW
 // ---- command line ----
 function parseArgs(argv) {
   const o = { _: [] };
-  const valued = new Set(['--name', '--password', '--password-env', '--index', '--max-winc', '--title', '--verify', '--out-root', '--gateway']);
+  const valued = new Set(['--name', '--password', '--password-env', '--index', '--max-winc', '--title', '--verify', '--out-root', '--gateway', '--release', '--release-gateway']);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (valued.has(a)) o[a.slice(2).replace(/-(\w)/g, (_, c) => c.toUpperCase())] = argv[++i] ?? die(`${a} needs a value`);
@@ -537,10 +658,13 @@ export async function main(argv) {
   const appDir = o._[0] ? path.resolve(o._[0]) : die('usage: publish_mainnet.mjs <appDir> --name <label> [--password <pw>] [--index index.html] [--spa] [--go --max-winc <winc>] | --verify <manifestId>');
   if (!o.name) die('--name <label> is required');
   if (o.go && !/^\d+$/.test(o.maxWinc || '')) die('--go needs --max-winc <winc> (a whole number)');
+  if (o.go && !o.release) die('--go needs --release <manifestId>: the web release that opens the app (viewer.manifest)');
   if (o.password != null && o.passwordEnv) die('give --password or --password-env, not both');
   const password = o.passwordEnv ? (process.env[o.passwordEnv] ?? die(`${o.passwordEnv} is not set`)) : o.password;
   const plan = buildPlan({ appDir, label: o.name, root, password, index: o.index || 'index.html', spa: !!o.spa, title: o.title, reuse: !!o.go });
-  const items = itemsOf(plan);
+  const release = o.go ? await readRelease(o.release, { gateway: o.releaseGateway || GATEWAY }) : null;
+  if (release) console.log(`release  ${release.version} (${release.manifest}), loader files and unlock.html match this branch (also read on ${release.witness})`);
+  const items = itemsOf(plan, release);
   const total = items.reduce((n, i) => n + i.bytes, 0);
   const dataBytes = plan.files.reduce((n, f) => n + f.storedBytes, 0);
   const plainBytes = plan.files.reduce((n, f) => n + f.plainBytes, 0);
@@ -552,7 +676,6 @@ export async function main(argv) {
   const by = (k) => items.filter((i) => i.kind === k);
   console.log(`  ${by('data').length} ciphertext files, ${by('data').reduce((n, i) => n + i.bytes, 0)} bytes`);
   for (const k of ['sealed', 'publication', 'index', 'manifest']) for (const i of by(k)) console.log(`  ${i.name} ${i.bytes} bytes`);
-  for (const i of by('loader')) console.log(`  ${i.name} ${i.bytes} bytes (loader, this branch's copy)`);
   if (!o.go) {
     const cost = o.noQuote ? null : await estimate(items);
     console.log(cost == null ? 'cost     (the public quote was not reachable)' : `cost     about ${cost} winc (${credits(cost)}), the public Turbo quote for these sizes`);
@@ -569,7 +692,7 @@ export async function main(argv) {
     }
     return;
   }
-  await go(plan, o);
+  await go(plan, { ...o, release });
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

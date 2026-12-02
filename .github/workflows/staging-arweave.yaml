@@ -62,6 +62,11 @@ jobs:
         with:
           node-version: '24.22.1'
 
+      # A release that lists privateApps must carry the loader it was built
+      # with, byte for byte (docs/PUBLICATIONS.md, "The release gate").
+      - name: Check the private app loader is in the build
+        run: bash tool/check_private_app_release.sh build build/web
+
       # The action has no upload-only mode (it always updates an ArNS name),
       # so this runs the CLI at an exact version. --incremental reuses files
       # this wallet already uploaded, so a run pays mostly for main.dart.js.

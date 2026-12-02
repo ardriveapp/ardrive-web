@@ -38,7 +38,7 @@ const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
 const SLOT_AAD = 'ArDrive publication slot v1|';
-const SEALED_AAD = 'ArDrive publication sealed v1|';
+const sealedAadPrefix = (v) => `ArDrive publication sealed v${v}|`;
 const OWNER_INFO = 'ArDrive publication owner v1|';
 
 // base64url without padding, as ArFS writes keys and IVs.
@@ -65,7 +65,14 @@ export class SealError extends Error {
   }
 }
 
-/** Sorted keys at every depth, no whitespace: one byte string per value. */
+/**
+ * Canonical JSON is RFC 8785 (JCS) for the values this format has, except
+ * that a lone surrogate is escaped where RFC 8785 refuses it: objects
+ * with keys sorted by UTF-16 code unit at every depth, no whitespace, strings
+ * escaped as `JSON.stringify` does (`"`, `\\`, controls as `\b \t \n \f \r`
+ * or lower-case `\u00xx`, a lone surrogate as lower-case `\udxxx`; DEL, U+2028,
+ * U+2029, `<`, `&` and astral characters stay as they are) and integers.
+ */
 export function canonicalJson(value) {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
   if (value && typeof value === 'object') {
@@ -206,6 +213,8 @@ export function buildPrivatePublicationJson({
   names,
   viewer,
 }) {
+  // An app's loader is a release of the web app, so the page must name it.
+  if (appFolderId) need(isViewerRef(viewer), 'an app must name its viewer release and manifest');
   const config = {
     version: PRIVATE_PUBLICATION_VERSION,
     publicationId,
@@ -216,7 +225,7 @@ export function buildPrivatePublicationJson({
     privacy: 'private',
     owner,
     ...(ownerName ? { ownerName } : {}),
-    sealed: { path: 'sealed', txId: sealed.txId, cipher: CIPHER, iv: sealed.iv },
+    sealed: { path: 'sealed', txId: sealed.txId, cipher: CIPHER, iv: sealed.iv, v: SEALED_VERSION },
     slots,
     title,
     ...(description ? { description } : {}),
@@ -258,7 +267,7 @@ const scopeOf = (scope) =>
  * drive, owner, scope, title or description does not open.
  */
 export function sealedAad(config) {
-  return SEALED_AAD + canonicalJson({
+  return sealedAadPrefix(config.sealed?.v ?? SEALED_VERSION) + canonicalJson({
     description: config.description ?? '',
     driveId: config.driveId,
     owner: config.owner,
@@ -294,14 +303,46 @@ export const sealBlock = (publicationKey, iv, block, config) =>
 export const sealPlaintext = (publicationKey, iv, plaintext, config) =>
   gcmEncrypt(publicationKey, iv, plaintext, sealedAad(config));
 
-const PASSWORD_SLOT = (slot) => slot.type === 'password';
-const OWNER_SLOT = (slot) => slot.type === 'owner';
+/** A reader reads at most this many entries of `slots`; the rest are ignored. */
+export const MAX_SLOTS = 8;
+
+/** `viewer`: the web app release a page pins, `release` (a string) and `manifest` (a transaction ID). */
+const isViewerRef = (v) => isObject(v) && typeof v.release === 'string' && v.release.length > 0 && typeof v.manifest === 'string' && TX_ID.test(v.manifest);
+
+/** One password slot as a reader runs it. Throws SealError when it is unknown, malformed or outside the bounds. */
+function readPasswordSlot(p) {
+  need(p.kdf === 'argon2id' && p.cipher === CIPHER, 'unknown password slot');
+  checkArgon2Params(p);
+  const salt = fromB64u(p.salt, { what: 'slot salt' });
+  if (salt.length < ARGON2_BOUNDS.saltBytes[0] || salt.length > ARGON2_BOUNDS.saltBytes[1]) {
+    throw new SealError('out-of-bounds', 'a slot salt is 16 to 64 bytes');
+  }
+  return {
+    salt,
+    m: p.m,
+    t: p.t,
+    p: p.p,
+    iv: fromB64u(p.iv, { bytes: IV_BYTES, what: 'slot iv' }),
+    wrapped: fromB64u(p.wrapped, { bytes: KEY_BYTES + TAG_BYTES, what: 'slot wrapped' }),
+  };
+}
+
+function readOwnerSlot(o) {
+  need(o.kdf === 'hkdf-sha256' && o.cipher === CIPHER, 'unknown owner slot');
+  return {
+    iv: fromB64u(o.iv, { bytes: IV_BYTES, what: 'slot iv' }),
+    wrapped: fromB64u(o.wrapped, { bytes: KEY_BYTES + TAG_BYTES, what: 'slot wrapped' }),
+  };
+}
 
 /**
  * The reader's checks on a version 3 publication.json, beyond JSON parsing.
- * Only the first slot of each type is read; a password slot that is
- * malformed or outside the bounds is never run, and the page can still open
- * by key.
+ * A reader looks at the first MAX_SLOTS entries of `slots` and keeps, in
+ * order, every slot whose type, kdf and cipher it supports. A slot it does not
+ * support, or a password slot that is malformed or outside the bounds, is
+ * skipped and never run: the page can still open by key or by another slot.
+ * `passwordSlot` and `ownerSlot` are the first of each, for callers that read
+ * one.
  */
 export function readPrivatePublication(config) {
   need(isObject(config), 'publication.json must be an object');
@@ -321,6 +362,8 @@ export function readPrivatePublication(config) {
   for (const key of ['rootFolderId', 'snapshot', 'file', 'fileCount']) {
     need(config[key] === undefined, `a private page has no ${key}`);
   }
+  // An app is opened by a loader of a release of the web app, which it must name.
+  if (config.scope.type === 'app') need(isViewerRef(config.viewer), 'an app must name its viewer release and manifest');
 
   const s = config.sealed;
   need(isObject(s), 'sealed must be an object');
@@ -328,47 +371,22 @@ export function readPrivatePublication(config) {
   need(typeof s.txId === 'string' && TX_ID.test(s.txId), 'sealed.txId must be a transaction ID');
   need(s.cipher === CIPHER, `sealed.cipher must be ${CIPHER}`);
   const sealedIv = fromB64u(s.iv, { bytes: IV_BYTES, what: 'sealed.iv' });
+  // The sealed block's format version: absent is 1. A version this reader does not know is refused.
+  need(s.v === undefined || (typeof s.v === 'number' && s.v === SEALED_VERSION), `sealed.v must be ${SEALED_VERSION}`);
 
   need(Array.isArray(config.slots), 'slots must be an array');
-  const slots = config.slots.filter(isObject);
-
-  let passwordSlot = null;
-  const p = slots.find(PASSWORD_SLOT);
-  if (p) {
+  const passwordSlots = [];
+  const ownerSlots = [];
+  for (const slot of config.slots.slice(0, MAX_SLOTS)) {
+    if (!isObject(slot)) continue;
     try {
-      need(p.kdf === 'argon2id' && p.cipher === CIPHER, 'unknown password slot');
-      checkArgon2Params(p);
-      const salt = fromB64u(p.salt, { what: 'slot salt' });
-      if (salt.length < ARGON2_BOUNDS.saltBytes[0] || salt.length > ARGON2_BOUNDS.saltBytes[1]) {
-        throw new SealError('out-of-bounds', 'a slot salt is 16 to 64 bytes');
-      }
-      passwordSlot = {
-        salt,
-        m: p.m,
-        t: p.t,
-        p: p.p,
-        iv: fromB64u(p.iv, { bytes: IV_BYTES, what: 'slot iv' }),
-        wrapped: fromB64u(p.wrapped, { bytes: KEY_BYTES + TAG_BYTES, what: 'slot wrapped' }),
-      };
+      if (slot.type === 'password') passwordSlots.push(readPasswordSlot(slot));
+      else if (slot.type === 'owner') ownerSlots.push(readOwnerSlot(slot));
     } catch (e) {
       if (!(e instanceof SealError)) throw e;
     }
   }
-
-  let ownerSlot = null;
-  const o = slots.find(OWNER_SLOT);
-  if (o) {
-    try {
-      need(o.kdf === 'hkdf-sha256' && o.cipher === CIPHER, 'unknown owner slot');
-      ownerSlot = {
-        iv: fromB64u(o.iv, { bytes: IV_BYTES, what: 'slot iv' }),
-        wrapped: fromB64u(o.wrapped, { bytes: KEY_BYTES + TAG_BYTES, what: 'slot wrapped' }),
-      };
-    } catch (e) {
-      if (!(e instanceof SealError)) throw e;
-    }
-  }
-  return { sealedIv, passwordSlot, ownerSlot };
+  return { sealedIv, passwordSlots, ownerSlots, passwordSlot: passwordSlots[0] ?? null, ownerSlot: ownerSlots[0] ?? null };
 }
 
 /** The ciphers whose IV a reader checks; any other is ignored and looked up as usual. */
@@ -392,7 +410,7 @@ export const MAX_APP_PATHS = 20000;
 /** A path in an app's `paths`, in UTF-8 bytes. */
 export const MAX_APP_PATH_BYTES = 1024;
 
-/** The data encodings an app entry can name. Any other value is ignored. */
+/** The data encodings an app entry can name. An entry with any other value is refused. */
 export const KNOWN_ENCODINGS = Object.freeze(['gzip']);
 
 /**
@@ -419,11 +437,12 @@ export function typeEssence(type) {
 
 // The only types an AES256-CTR entry may have. CTR is not authenticated:
 // whoever serves the bytes can change any bit, so it is limited to what a
-// browser shows as data and never runs or renders as a document.
+// browser shows as data and never runs or renders as a document. JSON and
+// plain text are not on it: an app's own script reads them as its data and
+// acts on what they say (a config, a list of URLs), so they need the tag.
 const CTR_TYPES = new Set([
   'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp',
-  'application/pdf', 'application/octet-stream', 'application/zip', 'application/json',
-  'text/plain',
+  'application/pdf', 'application/octet-stream', 'application/zip',
 ]);
 
 /** Whether an AES256-CTR entry may have this type (an allowlist: `audio/*`, `video/*`, `font/*` and the set above). */
@@ -451,8 +470,7 @@ export const isMediaStreamType = (type) => {
 
 /**
  * Whether a loader may stream [entry] to the page before the whole of it is
- * authenticated: AES256-GCM, audio or video, and no `encoding` at all. An
- * entry with an unknown `encoding` is served whole, after the tag.
+ * authenticated: AES256-GCM, audio or video, and no `encoding` at all.
  */
 export const mayStreamUnauthenticated = (entry) =>
   entry.cipher === 'AES256-GCM' && entry.encoding === undefined && isMediaStreamType(entry.type);
@@ -508,9 +526,9 @@ function readAppEntry(path, entry) {
   // counter block is iv || 4-byte big-endian counter.
   fromB64u(entry.iv, { bytes: IV_BYTES, what: `${what}.iv` });
   fromB64u(entry.key, { bytes: KEY_BYTES, what: `${what}.key` });
-  // An encoding this reader does not know is not an error: the bytes are
-  // served as they are. A value that is not a string is no encoding at all.
-  need(entry.encoding === undefined || typeof entry.encoding === 'string', `${what}.encoding must be a string`);
+  // An encoding changes how the bytes are decoded, so a reader that does not
+  // know it cannot serve the entry: it is refused, never served as stored.
+  need(entry.encoding === undefined || KNOWN_ENCODINGS.includes(entry.encoding), `${what}.encoding must be gzip`);
   if (entry.encoding === 'gzip') {
     // A reader inflates to `size`, so `size` is capped; and a gzip is decoded
     // only after a tag has checked it (CTR has none).
@@ -541,6 +559,87 @@ function readAppBlock(block) {
     'fallback must be a key of paths',
   );
   return block;
+}
+
+/**
+ * The first key some object of [text] repeats (compared after unescaping, so
+ * `"a"` and `"\\u0061"` are one key), or null. [text] must be valid JSON. An
+ * iterative scan: a hostile block may nest deeper than a recursive one can.
+ */
+export function findDuplicateKey(text) {
+  const stack = []; // a Set of the keys seen for an object, null for an array
+  let expectKey = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+      if (expectKey) {
+        const key = JSON.parse(text.slice(i, j + 1));
+        const seen = stack[stack.length - 1];
+        if (seen.has(key)) return key;
+        seen.add(key);
+        expectKey = false;
+      }
+      i = j;
+    } else if (c === '{') {
+      stack.push(new Set());
+      expectKey = true;
+    } else if (c === '[') {
+      stack.push(null);
+      expectKey = false;
+    } else if (c === '}' || c === ']') {
+      stack.pop();
+      expectKey = false;
+    } else if (c === ',') {
+      expectKey = stack.length > 0 && stack[stack.length - 1] !== null;
+    }
+  }
+  return null;
+}
+
+const UTF8_STRICT = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+/**
+ * The decrypted sealed block's bytes as a value: strict UTF-8 (a byte order
+ * mark is not JSON), valid JSON, and no object with a repeated key at any
+ * depth. A repeated key is invalid, so no two readers can differ on which of
+ * two values wins.
+ */
+export function parseSealedBlock(bytes) {
+  let text;
+  try {
+    text = UTF8_STRICT.decode(bytes);
+  } catch {
+    throw new SealError('invalid', 'the sealed block is not UTF-8');
+  }
+  let block;
+  try {
+    block = JSON.parse(text);
+  } catch {
+    throw new SealError('invalid', 'the sealed block is not JSON');
+  }
+  const repeated = findDuplicateKey(text);
+  need(repeated === null, `the sealed block repeats the key ${JSON.stringify(repeated)}`);
+  return block;
+}
+
+/** The top-level keys of a sealed block that a reader of this version defines, for any scope. */
+const KNOWN_BLOCK_KEYS = {
+  common: ['v', 'scope', 'pad', 'revision'],
+  drive: ['rootFolderId', 'catalog', 'files', 'ciphers'],
+  app: ['index', 'fallback', 'paths'],
+};
+
+/**
+ * The keys of [block] this version does not define. A writer that updates a
+ * publication carries them into the new block unchanged. A writer that cannot
+ * read the block (a `v` or `scope.type` it does not know) cannot get here:
+ * readSealedBlock refuses it, and so does the update.
+ */
+export function unknownBlockKeys(block, config) {
+  const known = new Set([...KNOWN_BLOCK_KEYS.common, ...KNOWN_BLOCK_KEYS[config.scope.type === 'app' ? 'app' : 'drive']]);
+  return Object.fromEntries(Object.entries(block).filter(([key]) => !known.has(key)));
 }
 
 /** The checks on the decrypted sealed block. It must describe the page it came with. */
@@ -598,7 +697,7 @@ function keyFrom(text) {
  * opens a block that breaks the rules.
  */
 export function openPage({ config, sealedBytes, linkKey, input, driveKey }) {
-  const { sealedIv, passwordSlot, ownerSlot } = readPrivatePublication(config);
+  const { sealedIv, passwordSlots, ownerSlots } = readPrivatePublication(config);
   need(sealedBytes.length <= MAX_SEALED_BYTES, 'the sealed part is too large');
   const aad = sealedAad(config);
 
@@ -610,13 +709,7 @@ export function openPage({ config, sealedBytes, linkKey, input, driveKey }) {
       if (e instanceof SealError && e.code === 'no-match') return null;
       throw e;
     }
-    let block;
-    try {
-      block = JSON.parse(plain.toString('utf8'));
-    } catch {
-      throw new SealError('invalid', 'the sealed block is not JSON');
-    }
-    return { publicationKey: key, block: readSealedBlock(block, config) };
+    return { publicationKey: key, block: readSealedBlock(parseSealedBlock(plain), config) };
   };
   const unwrapped = (kek, slot) => {
     try {
@@ -639,26 +732,31 @@ export function openPage({ config, sealedBytes, linkKey, input, driveKey }) {
       const opened = attempt(typed);
       if (opened) return { ...opened, via: 'key' };
     }
-    if (passwordSlot && input.length > 0) {
-      // Argon2id can fail without the password being wrong (no memory, no
-      // module). The owner slot is still tried, and the failure is what is
+    if (input.length > 0) {
+      // Every password slot the reader supports, in order. Argon2id can fail
+      // without the password being wrong (no memory, no module): the next
+      // slot and the owner slot are still tried, and the failure is what is
       // thrown if nothing opens the page.
-      let kek = null;
-      try {
-        kek = passwordKek(input, passwordSlot);
-      } catch (e) {
-        if (e instanceof SealError) throw e;
-        kdfFailure = e;
+      for (const slot of passwordSlots) {
+        let kek = null;
+        try {
+          kek = passwordKek(input, slot);
+        } catch (e) {
+          if (e instanceof SealError) throw e;
+          kdfFailure = e;
+        }
+        const key = kek && unwrapped(kek, slot);
+        const opened = key && attempt(key);
+        if (opened) return { ...opened, via: 'password' };
       }
-      const key = kek && unwrapped(kek, passwordSlot);
-      const opened = key && attempt(key);
-      if (opened) return { ...opened, via: 'password' };
     }
   }
-  if (driveKey != null && ownerSlot) {
-    const key = unwrapped(ownerKek(driveKey, config.publicationId), ownerSlot);
-    const opened = key && attempt(key);
-    if (opened) return { ...opened, via: 'owner' };
+  if (driveKey != null) {
+    for (const slot of ownerSlots) {
+      const key = unwrapped(ownerKek(driveKey, config.publicationId), slot);
+      const opened = key && attempt(key);
+      if (opened) return { ...opened, via: 'owner' };
+    }
   }
   if (kdfFailure) throw kdfFailure;
   throw new SealError('no-match', 'nothing given opens this page');
@@ -779,7 +877,12 @@ export function decodeStoredGzip(stored, { size }) {
   if (flags & 0x04) at += 2 + (stored[at] | (stored[at + 1] << 8));
   if (flags & 0x08) skipZ();
   if (flags & 0x10) skipZ();
-  if (flags & 0x02) at += 2;
+  if (flags & 0x02) {
+    need(at + 2 <= stored.length, 'a truncated gzip header');
+    // FHCRC: the low 16 bits of the CRC32 of every header byte before it.
+    need(stored.readUInt16LE(at) === (zlib.crc32(stored.subarray(0, at)) & 0xffff), 'the gzip header CRC does not match');
+    at += 2;
+  }
   need(at < stored.length, 'a truncated gzip header');
   let result;
   try {

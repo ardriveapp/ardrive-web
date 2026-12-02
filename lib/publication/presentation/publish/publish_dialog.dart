@@ -24,6 +24,8 @@ import 'package:ardrive/drive_state/domain/drive_state_publish_cost.dart';
 import 'package:ardrive/drive_state/domain/drive_state_sync_skip_status.dart';
 import 'package:ardrive/misc/resources.dart';
 import 'package:ardrive/models/models.dart';
+import 'package:ardrive/publication/domain/private_app.dart'
+    show AppBlocker, AppBlockerKind;
 import 'package:ardrive/publication/data/publication_repository.dart';
 import 'package:ardrive/publication/data/publication_uploader.dart';
 import 'package:ardrive/publication/domain/file_page.dart';
@@ -400,7 +402,8 @@ Future<void> showPublishDialog(
         ),
         onSettledAfterClose: (link) {
           if (messenger != null && messenger.mounted) {
-            showPublishSettledNotice(messenger, strings, link);
+            showPublishSettledNotice(messenger, strings, link,
+                isApp: asApp || previous?.latest.isApp == true);
           }
         },
       )..load(),
@@ -414,12 +417,16 @@ Future<void> showPublishDialog(
 void showPublishSettledNotice(
   ScaffoldMessengerState messenger,
   AppLocalizations strings,
-  String? link,
-) {
+  String? link, {
+  bool isApp = false,
+}) {
   showArDriveToast(
     messenger,
-    text:
-        link != null ? strings.publishDoneTitle : strings.publishStoppedNotice,
+    text: link == null
+        ? strings.publishStoppedNotice
+        : isApp
+            ? strings.publishDoneAppTitle
+            : strings.publishDoneTitle,
     type: link != null ? ArDriveStatusType.success : ArDriveStatusType.warning,
     duration: const Duration(seconds: 10),
     actionLabel: link == null ? null : strings.publishOpen,
@@ -455,8 +462,11 @@ class PublishDialog extends StatelessWidget {
       builder: (context, state) {
         final strings = appLocalizationsOf(context);
         final cubit = context.read<PublishCubit>();
-        final title =
-            state.isUpdate ? strings.publishUpdateTitle : strings.publishToWeb;
+        final title = state.isUpdate
+            ? (state.isApp
+                ? strings.publishUpdateAppTitle
+                : strings.publishUpdateTitle)
+            : strings.publishToWeb;
         void close() => Navigator.of(context).pop();
         // A file starts with how it is published; a drive or folder starts
         // on the look.
@@ -478,7 +488,18 @@ class PublishDialog extends StatelessWidget {
               actions: [
                 if (state.blocked == PublishBlock.appFiles) ...[
                   ModalAction.close(title: strings.close, action: close),
-                  ModalAction.dismiss(title: strings.back, action: cubit.back),
+                  // The modal shows three actions at most. When the only
+                  // blockers are files the owner may leave out, the choice
+                  // takes Back's place: a deliberate button, never the
+                  // primary one.
+                  if (state.appReview?.report.canLeaveOut == true)
+                    ModalAction.dismiss(
+                        title: _leaveOutLabel(
+                            strings, state.appReview!.report.blockers),
+                        action: cubit.publishWithoutThem)
+                  else
+                    ModalAction.dismiss(
+                        title: strings.back, action: cubit.back),
                   ModalAction(
                       title: strings.publishTryAgain, action: cubit.review),
                 ] else if (cubit.canSyncDrive) ...[
@@ -661,8 +682,12 @@ class PublishDialog extends StatelessWidget {
             return _modal(
               context,
               title: state.method == UploadMethod.ar
-                  ? strings.publishDoneArTitle
-                  : strings.publishDoneTitle,
+                  ? (state.isApp
+                      ? strings.publishDoneAppArTitle
+                      : strings.publishDoneArTitle)
+                  : (state.isApp
+                      ? strings.publishDoneAppTitle
+                      : strings.publishDoneTitle),
               content: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
@@ -683,8 +708,12 @@ class PublishDialog extends StatelessWidget {
                       // it had still opens it.
                       if (state.appAddsPassword) strings.publishAppEarlierLink,
                       state.method == UploadMethod.ar
-                          ? strings.publishDoneArNote
-                          : strings.publishDoneNote,
+                          ? (state.isApp
+                              ? strings.publishDoneAppArNote
+                              : strings.publishDoneArNote)
+                          : (state.isApp
+                              ? strings.publishDoneAppNote
+                              : strings.publishDoneNote),
                     ].join(' '),
                   ),
                   if (state.indexFailed) ...[
@@ -702,7 +731,9 @@ class PublishDialog extends StatelessWidget {
               ),
               actions: [
                 ModalAction(
-                  title: strings.publishOpenPage,
+                  title: state.isApp
+                      ? strings.publishOpenApp
+                      : strings.publishOpenPage,
                   // The owner's own link opens with no unlock screen.
                   action: () => openUrl(url: state.ownerLink ?? state.link!),
                 ),
@@ -780,6 +811,20 @@ Widget _modal(
     ),
     actions: actions,
   );
+}
+
+/// What the choice does, by what is blocked: earlier versions are used when
+/// that is all there is, the files are left out when none has one, and a mix
+/// is "Publish anyway", each block line saying what happens to its files.
+String _leaveOutLabel(AppLocalizations strings, List<AppBlocker> blockers) {
+  final kinds = {for (final b in blockers) b.kind};
+  if (kinds.length == 1 && kinds.single == AppBlockerKind.newerPending) {
+    return strings.publishAppUseEarlier;
+  }
+  if (kinds.contains(AppBlockerKind.newerPending)) {
+    return strings.publishAppPublishAnyway;
+  }
+  return strings.publishAppPublishWithoutThem;
 }
 
 class _Blocked extends StatelessWidget {
@@ -1009,10 +1054,16 @@ class _Progress extends StatelessWidget {
     final steps = [
       if (hasSnapshot && !state.reusesSnapshot)
         (PublicationStep.snapshot, strings.publishStepSnapshot),
-      (PublicationStep.files, strings.publishStepFiles),
+      (
+        PublicationStep.files,
+        state.isApp ? strings.publishStepFilesApp : strings.publishStepFiles
+      ),
       (PublicationStep.publication, strings.publishStepUpload),
       if (state.method == UploadMethod.turbo)
-        (PublicationStep.warmUp, strings.publishStepWarmUp),
+        (
+          PublicationStep.warmUp,
+          state.isApp ? strings.publishStepWarmUpApp : strings.publishStepWarmUp
+        ),
       // The names change last, once the page is up.
       if (naming.isNotEmpty)
         (

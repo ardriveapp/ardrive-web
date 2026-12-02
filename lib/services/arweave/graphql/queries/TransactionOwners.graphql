@@ -1,0 +1,14 @@
+# Who signed each of some transactions, in one request. No fragment:
+# fragments are slow on old ranges on some gateways.
+query TransactionOwners($ids: [ID!], $first: Int) {
+  transactions(ids: $ids, first: $first) {
+    edges {
+      node {
+        id
+        owner {
+          address
+        }
+      }
+    }
+  }
+}

@@ -415,6 +415,11 @@ class _PasswordState extends State<PublishPasswordField> {
           PasswordStrengthMeter(strength: assessNewPassword(password)),
           _Hint(strings.publishPasswordPermanent, color: colors.textMid),
         ],
+        if (state.passwordHasUnsupportedCharacters) ...[
+          const SizedBox(height: 8),
+          _Hint(strings.publishPasswordUnsupportedCharacters,
+              color: colors.textMid),
+        ],
         if (state.passwordIsWeak) ...[
           const SizedBox(height: 8),
           ArDriveCheckBox(
@@ -895,7 +900,9 @@ class _Previews extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _Label(strings.publishPagePreview),
+        _Label(context.read<PublishCubit>().state.isApp
+            ? strings.publishKindApp
+            : strings.publishPagePreview),
         const _HeaderPreview(),
         // A private page shares a card only when its owner picked one.
         if (!context.read<PublishCubit>().state.isPrivatePage ||

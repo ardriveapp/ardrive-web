@@ -126,6 +126,7 @@ body {
 html[data-pa-state='password'] .pa-icon-lock,
 html[data-pa-state='linkonly'] .pa-icon-lock,
 html[data-pa-state='new-password'] .pa-icon-lock,
+html[data-pa-state='new-link'] .pa-icon-lock,
 html[data-pa-state='network'] .pa-icon-network,
 html[data-pa-state='broken'] .pa-icon-window,
 html[data-pa-state='unsupported'] .pa-icon-window {
@@ -386,11 +387,13 @@ label {
 }
 
 /* "Forget on this device": a small link-style control, 44 px to touch. */
-#pa-forget-row {
+#pa-forget-row,
+#pa-details-row {
   margin-top: 16px;
   text-align: center;
 }
-#pa-forget {
+#pa-forget,
+#pa-details {
   min-height: 44px;
   padding: 10px 8px;
   border: 0;
@@ -401,9 +404,62 @@ label {
   text-decoration: underline;
   cursor: pointer;
 }
-#pa-forget:hover {
+#pa-forget:hover,
+#pa-details:hover {
   color: var(--text-high);
 }
-#pa-forget-row[hidden] {
+#pa-forget-row[hidden],
+#pa-details-row[hidden],
+#pa-copy-fallback[hidden] {
   display: none;
+}
+
+/* The hint under "Remember on this device". */
+#pa-remember-hint {
+  margin: 0 0 0 32px;
+  color: var(--text-mid);
+  font-size: 13px;
+}
+#pa-remember-hint:empty {
+  display: none;
+}
+
+#pa-lock-url {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--text-high);
+  user-select: all;
+  -webkit-user-select: all;
+}
+
+/* Where a copy is not allowed: the text itself, to press and hold. */
+#pa-copy-fallback {
+  margin-top: 16px;
+}
+#pa-copy-url {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  resize: none;
+  border: 1px solid var(--stroke-high);
+  border-radius: 6px;
+  background: var(--container-l0);
+  color: var(--text-high);
+  font: inherit;
+  font-size: 16px;
+  user-select: all;
+  -webkit-user-select: all;
+}
+#pa-copy-hint {
+  margin: 8px 0 0;
+  color: var(--text-mid);
+  font-size: 13px;
+}
+
+/* A button that is a link (the page the worker itself writes). */
+a.pa-btn {
+  text-align: center;
+  line-height: 48px;
+  text-decoration: none;
 }

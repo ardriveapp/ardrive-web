@@ -9,6 +9,7 @@ import 'package:ardrive/core/crypto/crypto.dart' show DriveKey;
 import 'package:ardrive/core/arfs/repository/file_repository.dart';
 import 'package:ardrive/core/arfs/repository/folder_repository.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
+import 'package:http/http.dart' as http;
 import 'package:ardrive/arns/domain/arns_nameable_item.dart';
 import 'package:ardrive/arns/domain/arns_names.dart';
 import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog_cubit.dart';
@@ -22,6 +23,7 @@ import 'package:ardrive/drive_state/domain/drive_state_sync_skip_status.dart';
 import 'package:ardrive/gallery/explorer/explorer_view_mode.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/publication/data/publication_repository.dart';
+import 'package:ardrive/publication/domain/password_charset.dart';
 import 'package:ardrive/entities/constants.dart' show ContentType;
 import 'package:ardrive/publication/domain/file_page.dart';
 import 'package:ardrive/publication/domain/publication_config.dart';
@@ -32,7 +34,7 @@ import 'package:ardrive/publication/domain/private_app_review.dart';
 import 'package:ardrive/publication/domain/private_page.dart';
 import 'package:ardrive/publication/domain/publication_images.dart';
 import 'package:ardrive/publication/domain/sealed/seal_codec.dart'
-    show SealError, b64u;
+    show SealError, b64u, maxSlots, unknownBlockKeys;
 import 'package:ardrive/publication/domain/sealed/sealing.dart' show Sealing;
 import 'package:ardrive/publication/domain/publication_publisher.dart';
 import 'package:ardrive/publication/domain/publication_scope.dart';
@@ -222,6 +224,7 @@ class PublishCubit extends Cubit<PublishState> {
   String get scopeName => file?.name ?? folder?.name ?? drive.name;
 
   Future<void> load() async {
+    _leaveOut = const {};
     emit(const PublishState(stage: PublishStage.loading));
     if (isFile) return _loadFile();
     try {
@@ -622,6 +625,12 @@ class PublishCubit extends Cubit<PublishState> {
     // `readContent` throws on an app: it reads a page.
     if (p.latest.isApp) return _prefillFromApp(p, s);
     final content = await _deps.repository.readContent(p.latest.txId);
+    // The scope the file itself names decides how the page opens, not the
+    // tag: one of another kind than the oldest version is not a version.
+    if (content.config.scope.runtimeType != p.versions.last.scope.runtimeType) {
+      throw const PublicationReadException(
+          'publication.json is not of the scope this publication began with');
+    }
     _previousContent = content;
     final config = content.config;
 
@@ -830,6 +839,14 @@ class PublishCubit extends Cubit<PublishState> {
     final app = _previousApp;
     final Map<String, dynamic>? settings = app?.settings ?? sealed?.settings;
     final allowApp = app != null;
+    final refused = settings == null
+        ? null
+        : await _refuseUnsoundPrevious(
+            settings,
+            app?.configTxId ?? _previousContent?.configTxId,
+            app?.configSha256 ?? _previousContent?.configSha256,
+            app?.manifestSha256 ?? _previousContent?.manifestSha256);
+    if (refused != null) return (PublishBlock.other, refused);
     final key = settings == null
         ? null
         : await ownerPublicationKey(settings, _driveKey!, allowApp: allowApp);
@@ -851,7 +868,184 @@ class PublishCubit extends Cubit<PublishState> {
             "can't be updated here.",
       );
     }
+    final (carried, retry) =
+        await _readCarriedKeys(settings, allowApp: allowApp);
+    if (retry) {
+      return (
+        PublishBlock.other,
+        "This ${isApp ? 'app' : 'page'}'s list of files couldn't be read from "
+            'the gateway. Try again in a minute.',
+      );
+    }
+    if (carried == null) {
+      return (
+        PublishBlock.other,
+        "This ${isApp ? 'app' : 'page'}'s list of files couldn't be read by "
+            "this version of ArDrive, so it can't be updated here.",
+      );
+    }
+    _carriedKeys = carried;
     _publicationKey = key;
+    return null;
+  }
+
+  /// The keys of the previous sealed block this version does not define,
+  /// written forward so an update loses nothing. Null when the block can't
+  /// be read (an unknown `v` or `scope.type`, or no way to open it): an
+  /// update never guesses at what it would drop.
+  Future<(Map<String, Object?>?, bool)> _readCarriedKeys(
+    Map<String, dynamic> settings, {
+    required bool allowApp,
+  }) async {
+    final sealedId = allowApp
+        ? _previousApp?.paths['sealed']
+        : _previousContent?.paths['sealed'];
+    if (sealedId == null || _driveKey == null) return (null, false);
+    try {
+      final bytes = await _deps.repository.readData(sealedId);
+      final Map<String, dynamic> json;
+      if (allowApp) {
+        json = (await Sealing().openApp(
+                config: settings, sealedBytes: bytes, driveKey: _driveKey))
+            .block
+            .json;
+      } else {
+        json = (await Sealing().openPage(
+                config: settings, sealedBytes: bytes, driveKey: _driveKey))
+            .block
+            .json;
+      }
+      return (unknownBlockKeys(json, settings), false);
+    } on PublicationReadException catch (e) {
+      logger.w('[publication] the previous sealed block was not read: $e');
+      return (null, true);
+    } on TimeoutException catch (e) {
+      logger.w('[publication] the previous sealed block timed out: $e');
+      return (null, true);
+    } on http.ClientException catch (e) {
+      logger.w('[publication] the previous sealed block was not read: $e');
+      return (null, true);
+    } catch (e) {
+      logger.w('[publication] the previous sealed block was refused: $e');
+      return (null, false);
+    }
+  }
+
+  /// What the previous version's sealed block had that this one does not
+  /// define.
+  Map<String, Object?> _carriedKeys = const {};
+
+  /// Why the previous version's settings can't be built on, or null. The
+  /// slots of an update come from a file a gateway served, and a gateway
+  /// that lies could add or drop one: the file must be signed by the drive's
+  /// owner, and be the kind of thing the publication began as.
+  Future<String?> _refuseUnsoundPrevious(
+      Map<String, dynamic> settings,
+      String? configTxId,
+      List<int>? configSha256,
+      List<int>? manifestSha256) async {
+    final what = isApp ? 'app' : 'page';
+    final publication = previous;
+    if (publication == null) return null;
+    if (configTxId == null) {
+      return "This $what's settings couldn't be checked, so it can't be updated here.";
+    }
+    // The settings must be those of this publication, before any key or slot
+    // is read from them.
+    if (settings['publicationId'] != publication.id) {
+      logger.w('[publication] the previous settings are of another '
+          'publication');
+      return "This $what's settings aren't those of this $what, so it can't "
+          'be updated here.';
+    }
+    final String? signer;
+    try {
+      signer = await _deps.repository.readTransactionOwner(configTxId);
+    } on PublicationReadException catch (e) {
+      logger.w('[publication] the previous settings owner was not read: $e');
+      return "This $what's settings couldn't be checked against the "
+          'gateway. Try again in a minute.';
+    }
+    if (signer == null) {
+      // Not indexed yet, such as a version just published: not a stranger's.
+      return "This $what's last version isn't confirmed yet. Try again in a "
+          'minute.';
+    }
+    if (signer != drive.ownerAddress) {
+      logger.w('[publication] the previous settings were signed by $signer');
+      return "This $what's settings weren't signed by this drive's owner, "
+          "so it can't be updated here.";
+    }
+    // Who signed it is not enough: a gateway could still hand back other
+    // bytes than were signed. A second gateway must serve the same ones.
+    final bool? agree;
+    try {
+      if (configSha256 == null) {
+        return "This $what's settings couldn't be checked, so it can't be "
+            'updated here.';
+      }
+      // The manifest that names the settings is checked too: a gateway that
+      // served an older manifest would point at older, still owner-signed
+      // settings.
+      if (manifestSha256 == null) {
+        return "This $what's settings couldn't be checked, so it can't be "
+            'updated here.';
+      }
+      final manifestAgrees = await _deps.repository
+          .bytesAgreeOnSecondGateway(publication.latest.txId, manifestSha256);
+      if (manifestAgrees == false) {
+        logger.w('[publication] the previous manifest differs between '
+            'gateways');
+        return "This $what's settings differ between gateways, so it can't "
+            'be updated here.';
+      }
+      agree = manifestAgrees == null
+          ? null
+          : await _deps.repository
+              .bytesAgreeOnSecondGateway(configTxId, configSha256);
+    } on PublicationReadException catch (e) {
+      logger.w('[publication] the previous settings were not re-read: $e');
+      return "This $what's settings couldn't be checked against the "
+          'gateway. Try again in a minute.';
+    }
+    if (agree == null) {
+      return "This $what's settings couldn't be checked against a second "
+          'gateway. Try again in a minute.';
+    }
+    if (!agree) {
+      logger.w('[publication] the previous settings differ between gateways');
+      return "This $what's settings differ between gateways, so it can't be "
+          'updated here.';
+    }
+    final oldest = publication.versions.last;
+    final scope = settings['scope'];
+    final scopeType = scope is Map ? scope['type'] : null;
+    final expected = oldest.isApp
+        ? 'app'
+        : switch (oldest.scope) {
+            PublicationDriveScope() => 'drive',
+            PublicationFolderScope() => 'folder',
+            PublicationFileScope() => 'file',
+          };
+    // The scope's own ID is the publication's (`Publication-Scope` or
+    // `Publication-File-Id`): a file that names another folder or file is
+    // another publication's.
+    final expectedId = switch (oldest.scope) {
+      PublicationDriveScope() => null,
+      PublicationFolderScope(:final folderId) => folderId,
+      PublicationFileScope(:final fileId) => fileId,
+    };
+    final namedId =
+        scope is Map ? (scope['folderId'] ?? scope['fileId']) : null;
+    final sameId = expectedId == null ? namedId == null : namedId == expectedId;
+    if (publication.latest.isApp != oldest.isApp ||
+        scopeType != expected ||
+        !sameId) {
+      logger.w('[publication] the previous settings are of another kind: '
+          '$scopeType, not $expected');
+      return "This $what's settings aren't those of the $what it began as, "
+          "so it can't be updated here.";
+    }
     return null;
   }
 
@@ -1020,6 +1214,7 @@ class PublishCubit extends Cubit<PublishState> {
     final files = _deps.files ??
         FileRepository(_deps.driveDao, FolderRepository(_deps.driveDao));
     final statuses = await appFileStatuses(tree, files);
+    final earlier = await appEarlierRevisions(tree, statuses, _deps.driveDao);
     final index = state.appIndex.trim().replaceFirst(RegExp(r'^/+'), '');
     final password = state.hasPassword || state.appOpens == AppOpensWith.link
         ? ''
@@ -1040,6 +1235,8 @@ class PublishCubit extends Cubit<PublishState> {
         publicationKey: _previousSlots == null ? _newAppKey : _publicationKey,
         previousSlots: _previousSlots ?? _newAppOwnerSlots,
         password: password.isEmpty ? null : password,
+        leaveOut: _leaveOut,
+        earlier: earlier,
       );
     } on PublicationReadException catch (e) {
       logger.w('[publication] the files\' ciphers could not be read: $e');
@@ -1079,7 +1276,7 @@ class PublishCubit extends Cubit<PublishState> {
       cover: state.cover?.image,
       // Only the owner's own card: an app never gets a generated one.
       social: state.social?.image,
-      privateApp: plan,
+      privateApp: plan..carriedKeys = _carriedKeys,
       snapshot: const NoSnapshot(),
       release: _release!,
       files: const [],
@@ -1111,7 +1308,7 @@ class PublishCubit extends Cubit<PublishState> {
       // Only the owner's own card: a private page never gets a generated
       // one.
       social: state.social?.image,
-      privatePage: plan,
+      privatePage: plan..carriedKeys = _carriedKeys,
       defaultView: state.defaultView,
       snapshot: const NoSnapshot(),
       release: _release!,
@@ -1189,6 +1386,8 @@ class PublishCubit extends Cubit<PublishState> {
   }
 
   void back() {
+    // What the owner agreed to leave out was for the files as they were.
+    _leaveOut = const {};
     switch (state.stage) {
       case PublishStage.itself:
         emit(state.copyWith(stage: PublishStage.how));
@@ -1332,9 +1531,48 @@ class PublishCubit extends Cubit<PublishState> {
 
   // Review.
 
+  /// The owner chose to publish an app without the files that are not
+  /// confirmed yet, or can't be checked for changes. Never the default: it
+  /// is set only by [publishWithoutThem].
+  Set<String> _leaveOut = const {};
+
+  /// Publish the app without the files its soft blockers name, which the
+  /// review then lists under Left out.
+  Future<void> publishWithoutThem() async {
+    // A second press while the first review runs would start another.
+    if (!isApp || state.stage != PublishStage.blocked) return;
+    final asked = state.appReview?.report.blockers ?? const <AppBlocker>[];
+    _leaveOut = {
+      ..._leaveOut,
+      for (final b in asked)
+        if (b.soft) ...b.paths,
+    };
+    return review();
+  }
+
   Future<void> review() async {
     if (!state.lookIsReady) {
       emit(state.copyWith(stage: PublishStage.look));
+      return;
+    }
+    // A password slot after the first [maxSlots] could never be read, and an
+    // update never drops a slot to make room.
+    final addsPassword = isPrivatePage &&
+        state.isUpdate &&
+        !state.hasPassword &&
+        state.password.isNotEmpty &&
+        (!isApp || state.appOpens == AppOpensWith.password);
+    if (addsPassword && (_previousSlots?.length ?? 0) >= maxSlots) {
+      // Nothing priced before may be published after this: the look it was
+      // priced for asked for a password that can't be added.
+      _job = null;
+      emit(state.copyWith(
+        clearCost: true,
+        stage: PublishStage.failed,
+        failure: 'This ${isApp ? 'app' : 'page'} has too many access entries '
+            'to add a password.',
+        canRetry: false,
+      ));
       return;
     }
     // Whatever was priced before may not match what the owner sees.

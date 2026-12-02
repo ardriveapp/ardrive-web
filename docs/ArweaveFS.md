@@ -263,7 +263,7 @@ Keyword?: <a word the owner chose>   (repeated)
 { arweave/paths manifest }
 ```
 
-`Publication-Kind: app` is written on the Publication transaction of a private app page (see Private publications) and on no other. Its `Publication-Scope` is the app's folder ID. The tag lets a list tell an app from a folder page from the tags alone, without fetching `publication.json`. It is optional, no reader may depend on it, and a reader ignores tags it does not know. *Decided 2026-11-30: without the tag a list would read each `publication.json` to find the scope.*
+`Publication-Kind: app` is written on the Publication transaction of a private app page (see Private publications) and on no other. Its `Publication-Scope` is the app's folder ID. The tag lets a list tell an app from a folder page from the tags alone, without fetching `publication.json`. It is optional, and a reader ignores tags it does not know. **A reader may use it for display, for filtering, and to compare the versions of one publication**: to label an app in a list, to leave apps out of a list of pages, and in the version rule above, which drops a transaction whose tag differs from the oldest version's. It never decides how an eligible version is opened or what the page may do: `scope.type` in `publication.json` does that, and the tag is not bound to anything. *Decided 2026-11-30: without the tag a list would read each `publication.json` to find the scope.*
 
 `Publication-Version` is written to the same number as the `publication.json` `version`. No reader reads the tag and nothing checks it against the JSON. It exists for future compatibility. The `version` in `publication.json` is what a reader acts on. Neither is related to the ArFS version.
 
@@ -337,7 +337,8 @@ A reader drops a version that:
 
 - has no `Unix-Time` tag that parses as an integer;
 - has `Publication-Scope: file` without `Publication-File-Id`;
-- has a `Publication-Scope` different from the oldest version's, since it is then not a version of that publication.
+- has a `Publication-Scope` different from the oldest version's, since it is then not a version of that publication;
+- has a `Publication-Kind` different from the oldest version's (a tag against none is different), or, once its `publication.json` is read, a `scope.type` different from the oldest version's. A publication never changes from a folder page into an app or back. Whoever signs such a transaction, it is not a version of that publication. An owner who wants the other kind makes a new publication.
 
 Any `Publication-Scope` value other than `drive` and `file` is read as a folder ID. It is not validated.
 
@@ -406,6 +407,15 @@ The paths `sw.js`, `publication.json` and `sealed`, and everything under `_pa/`,
 
 `index.html` is **not** reserved, but the manifest's `index.html` is the unlock page, so it is the page everyone gets until the app is unlocked. After unlock the loader never serves the unlock page again. The app gets its own entries: `/` is the block's `index` entry, and `/index.html` is the app's own `index.html` entry if it lists one, otherwise it is not found (it is not the unlock page and not the `index`). An app whose `index` is `index.html` gets one file at both. The loader's files are not uploaded for each app: they are the files of one release of the ArDrive web app, referenced by transaction ID, so a new publication gets the loader of the release current when it was made and keeps it for ever. Which release that is, and whether it has the loader at all, is the `privateApps` capability of the release (see [PUBLICATIONS.md](PUBLICATIONS.md), "Private apps"). *Decided 2026-11-30 and easy to change: referencing the loader from the pinned release, rather than uploading it with every publication.*
 
+#### Loader releases and revocation
+
+The loader is code that runs with the app's key, and a published version keeps the loader it was made with for ever. So:
+
+- **Old apps cannot be patched.** A flaw found in a loader is fixed in a new release, and every page already published keeps the old loader: its manifest names those transactions, and a manifest cannot change.
+- **The owner fixes an app by republishing.** An update re-plans the app from its folder as it is then and seals a new block, with the same publication key and slots and a manifest that names the loader of the release current at that time. There is no operation that keeps the old sealed block: the review lists the files, what is left out and what will not open before anything is paid for, and an update carries forward any key of the old block this version does not define. Links that name a publication by ArNS name then move to the new version; a link by transaction ID keeps opening the old one.
+- **The only lever for transaction-ID links is the gateways.** A gateway operator can block the loader's transaction IDs, which stops that loader on that gateway for every app made against the same release, not only the flawed one. There is no revocation list inside the format and none is planned: a reader of the sealed block could not trust one more than it trusts the loader that reads it.
+- **Loader N reads every sealed block a loader of an earlier `privateApps` level wrote.** A change to the sealed block is additive or it is a new `sealed.v`. A loader never stops reading what an earlier one accepted, and the bounds and lists above only widen. The one exception is a refusal this specification adds for safety (an `encoding` the loader does not know, JSON and text as CTR, an app without `viewer`, a gzip whose header CRC is wrong): a block written before the rule and refused after it is the safe outcome, and there was no such block when the rule was made. A second exception is the slot limit: the reader before this change tried every slot, and a reader now looks at the first 8 only, so a password in slot 9 or later no longer opens the publication, though the link key still does. Only staging and development private pages could have had one, and the publisher never wrote more than 8.
+
 #### publication.json, version 3
 
 | Key | Type | Required | Rule |
@@ -416,10 +426,11 @@ The paths `sw.js`, `publication.json` and `sealed`, and everything under `_pa/`,
 | `scope` | object | yes | `{"type":"drive"}`, `{"type":"folder","folderId":"<uuid>"}` or `{"type":"app","folderId":"<uuid>"}`. The folder ID is already public in `Publication-Scope` |
 | `privacy` | string | yes | `private`. A version 3 page is always private |
 | `owner` | string | yes | As in version 1 |
-| `sealed` | object | yes | `path` (a plain relative path), `txId` (the sealed block's transaction ID), `cipher` (`AES256-GCM`) and `iv` |
-| `slots` | array | yes | Objects, below. A writer writes exactly one owner slot and at most one password slot. A reader reads only the first slot of each `type` and ignores types it does not know |
+| `sealed` | object | yes | `path` (a plain relative path), `txId` (the sealed block's transaction ID), `cipher` (`AES256-GCM`), `iv` and `v`. `v` is an integer, the version of the sealed block's format and of its associated data (below). It is optional and 1 when absent, and a writer writes `"v": 1` explicitly. A reader refuses a `v` it does not know, and reads no other field of the page |
+| `slots` | array | yes | Objects, below. A writer today writes one owner slot and at most one password slot, and may write more slots of a type it already writes in later versions. A reader looks at the first 8 entries and **tries every slot whose `type`, `kdf` and `cipher` it supports, in order**. It skips a slot it does not support, one it cannot read and a password slot outside the bounds, and goes on to the next: none of them makes the page unreadable. Entries after the eighth are not read |
 | `title` | string | yes | May be empty. A reader shows "Private page" for an empty title |
-| `description`, `ownerName`, `keywords`, `license`, `images`, `publishedAt`, `names`, `defaultView`, `viewer` | | no | As in version 1 |
+| `viewer` | object | no; **yes for `scope.type` `app`** | As in version 1. For an app a reader refuses a page without `viewer.release` (a non-empty string) and `viewer.manifest` (a 43-character transaction ID): they say which release of the web app, and so which loader, opens the page (see Loader releases and revocation) |
+| `description`, `ownerName`, `keywords`, `license`, `images`, `publishedAt`, `names`, `defaultView` | | no | As in version 1 |
 
 A version 3 `publication.json` must not have `rootFolderId`, `snapshot`, `file` or `fileCount`. This holds for an app too, whose sealed list of paths does not show its length except roughly (the sealed block is padded as below). A reader refuses one that does, and one larger than 64 KiB. Nothing in it is secret: it holds no drive, folder or file name, no count of files and no key except wrapped ones. What stays visible: whether the page has a password, `defaultView` when the owner chose `gallery` (a writer never derives it from the contents of a private page: it starts as the list, and `gallery` says the folder is likely photos), and the sizes of `sealed` and `catalog`. The sealed block is padded to a multiple of 4096 bytes, so `sealed` shows the file count only roughly. `catalog` isn't padded: its size still shows roughly how much the page holds.
 
@@ -430,11 +441,11 @@ A version 3 `publication.json` must not have `rootFolderId`, `snapshot`, `file` 
   "cipher": "AES256-GCM", "iv": "…", "wrapped": "…" }
 ```
 
-1. Normalise the password to Unicode NFC and encode it as UTF-8. A password is at least one character after normalising; otherwise any password is allowed, and the writer warns about weak ones. A writer refuses an empty password and a reader never tries one.
+1. Normalise the password to Unicode NFC (15.1, as for a path under "From a request to a `paths` key") and encode it as UTF-8. A password is at least one character after normalising; otherwise any password is allowed, and the writer warns about weak ones. A writer refuses an empty password and a reader never tries one.
 2. Run Argon2id (RFC 9106, version 0x13) over it with the slot's `salt` (at least 16 random bytes), memory `m` in KiB, `t` passes and `p` lanes, with no secret and no associated data, for 32 bytes.
 3. Those 32 bytes are the key that wraps: `wrapped` is the AES-256-GCM encryption of the publication key under it, with the slot's `iv` and the associated data `ArDrive publication slot v1|<publicationId>` in UTF-8.
 
-A reader never runs a password slot with `m` outside 8192 to 131072, `t` outside 1 to 6, `p` outside 1 to 4, a salt outside 16 to 64 bytes, or any field it cannot read. The page can still open by key. Writers use a 16-byte salt and `m` 65536, `t` 3, `p` 1 unless a release raises them. The slot's associated data does not cover these settings. It doesn't need to: changing one changes the key that wraps.
+A reader never runs a password slot with `m` outside 8192 to 131072, `t` outside 1 to 6, `p` outside 1 to 4, a salt outside 16 to 64 bytes, or any field it cannot read. It skips such a slot, and the page can still open by key or by another slot. **The bounds only widen**: a later loader may raise a maximum or lower a minimum and never the reverse, so a slot a writer made inside today's bounds is run by every later reader. Writers use a 16-byte salt and `m` 65536, `t` 3, `p` 1 unless a release raises them. The slot's associated data does not cover these settings. It doesn't need to: changing one changes the key that wraps.
 
 **Owner slot:**
 
@@ -446,9 +457,13 @@ The key that wraps is HKDF-SHA256 (RFC 5869) over the drive key (32 bytes; a rea
 
 #### The sealed block
 
-The `sealed` path holds AES-256-GCM, under the publication key, with `sealed.iv`, of a JSON object in UTF-8. Writers write it with sorted keys and no whitespace; readers accept any JSON. A reader refuses a sealed part larger than 32 MiB before decrypting it.
+The `sealed` path holds AES-256-GCM, under the publication key, with `sealed.iv`, of a JSON object in UTF-8. Writers write it as canonical JSON (below); readers accept any JSON that follows the rules below. A reader refuses a sealed part larger than 32 MiB before decrypting it.
 
-Its associated data binds it to the page: `ArDrive publication sealed v1|` followed by this header as JSON with sorted keys and no whitespace, in UTF-8:
+**Canonical JSON** is RFC 8785 (JCS) for the values this format has (objects, arrays, strings, integers, booleans and null), with one difference: a lone surrogate is escaped, where RFC 8785 refuses it, so a JCS library that refuses one cannot stand in for this serialisation as it is. The rules: no whitespace; object keys sorted by UTF-16 code unit at every depth (so an astral character, whose first unit is D800 to DBFF, sorts before U+E000 to U+FFFF, the reverse of UTF-8 order); strings escaped as ECMAScript's `JSON.stringify` does: `"` and `\`, the controls as `\b \t \n \f \r` or `\u00xx` in lower case, and a lone surrogate as `\udxxx` in lower case, and everything else as it is, in UTF-8: U+007F, U+2028, U+2029, `<`, `>`, `&` and astral characters are never escaped; integers in decimal with no sign for zero, fraction or exponent. A reader checks no number outside what it needs. The vectors hold a title with `<`, `&`, U+2028 and an emoji, and keys that sort differently by code point and by code unit.
+
+**What a reader accepts.** The decrypted bytes are strict UTF-8 with no byte order mark and one JSON value. **A duplicate key in any object of the block is invalid**, compared after unescaping (`"a"` and `"\u0061"` are one key), and a reader refuses the block. A reader whose JSON parser does not report duplicates checks for them itself before it accepts the block, as the three readers in this repository do.
+
+Its associated data binds it to the page: `ArDrive publication sealed v<v>|`, where `<v>` is `sealed.v` of `publication.json` in decimal (1 when absent), followed by this header as canonical JSON in UTF-8:
 
 ```json
 {"description":"<description, or empty>","driveId":"…","owner":"…","publicationId":"…","scope":{…},"title":"…"}
@@ -460,15 +475,18 @@ A reader refuses a sealed block that breaks these rules. `rootFolderId`, `catalo
 
 | Key | Type | Rule |
 |---|---|---|
-| `v` | integer | 1. A reader refuses other values |
+| `v` | integer | 1, and equal to `sealed.v` of `publication.json`. A reader refuses other values |
 | `scope` | object | Equal to `publication.json`'s `scope` |
+| `revision` | integer | Reserved, optional. A later version may write the count of times the publication was updated. A reader ignores it, whatever it holds. No writer gives it another meaning |
 | `rootFolderId` | string | The drive's root folder: a lowercase UUID |
 | `catalog` | object | `path` (a plain relative path), `txId`, `key` (the catalog key, 32 bytes) and `tags` (string values: the tags an importer reads, as `snapshot.tags` in version 1, with `Cipher: AES256-GCM` and a 12-byte `Cipher-IV` describing the catalog's encryption) |
 | `files` | object | Lowercase file ID to file key (32 bytes), for every file in the catalog. The number of entries is the page's file count |
 | `ciphers` | object | Transaction ID to `{"cipher", "iv"}`: the `Cipher` and `Cipher-IV` tags of each file's data and thumbnails. For `AES256-GCM` and `AES256-CTR` the `iv` must be canonical base64url. An entry with another cipher is ignored, and a transaction missing here is looked up as usual. A writer may leave it empty |
 | `pad` | string | Optional padding, so the sealed part's size shows the file count only roughly. A writer adds ASCII spaces, as many as bring the canonical JSON's UTF-8 length up to the next multiple of 4096 bytes (none when it already is one). A reader ignores `pad`, whatever it holds, and accepts a block without it, as older writers wrote |
 
-A reader ignores keys it does not know.
+**Extension rules.** A reader ignores keys it does not know, in the block and in an entry, with one limit: **a field a reader may ignore must not change how bytes are decoded or authenticated.** Anything that does (an entry's `encoding` or `cipher`, the sealed block's `v`, a page's `scope.type`) is therefore either known or a refusal, never skipped. A later version may add a field that only describes (a header to send, a revision count) and may not add one that a reader ignoring it would serve wrongly.
+
+A writer that updates a publication reads the old block first and **carries every top-level key of it that it does not define forward** into the new block, unchanged, so a field a later writer added is not lost by an older one. If it cannot read the old block, because its `sealed.v` or its `scope.type` is one the writer does not know, it refuses to update: it must not write a block that drops what it cannot see. (`unknownBlockKeys` in `tool/publication/seal.mjs` is the reference, and the vectors hold it.) Unknown fields inside an entry are not carried: an entry is made again from the drive's own file.
 
 #### The sealed block of an app
 
@@ -476,10 +494,11 @@ For `scope.type` `app` the block has no `rootFolderId`, `catalog` or `files`, an
 
 | Key | Type | Rule |
 |---|---|---|
-| `v` | integer | 1 |
+| `v` | integer | 1, and equal to `sealed.v` |
 | `scope` | object | Equal to `publication.json`'s `scope`, `type` `app` |
+| `revision` | integer | Reserved, as above |
 | `index` | string | A key of `paths`. The file served at `/` and only there: a directory is served from its own `<directory>/index.html`, as below |
-| `fallback` | string | Optional. A key of `paths`. Served, with status 200, for a navigation (a request whose `Request.mode` is `navigate`) to a path that is not in `paths`. A request for a subresource (a script, a stylesheet, an image, `fetch`) never gets it. Absent: such a navigation is a 404 |
+| `fallback` | string | Optional. A key of `paths`. Served, with status 200, for a navigation to a path that is not in `paths`. A request for a subresource (a script, a stylesheet, an image, `fetch`) never gets it. Absent: such a navigation is a 404 |
 | `paths` | object | At most 20,000 entries; a writer warns above 5,000. A key is a relative path: well-formed UTF-8 in Unicode NFC, no leading `/`, no empty, `.` or `..` segment, no `\`, `?`, `#` or control character (C0, DEL, C1), at most 1,024 bytes. A key that is not NFC is refused rather than normalised, so no two keys can be one path. A value is an entry, below |
 | `pad` | string | As above |
 
@@ -493,25 +512,25 @@ An entry:
 | `cipher` | string | yes | `AES256-GCM` or `AES256-CTR`. An entry with another cipher is refused: the loader makes no tag lookups. An `AES256-CTR` entry whose `type` is not on the short list of data types is refused (see Which entries may be CTR) |
 | `iv` | string | yes | The data transaction's `Cipher-IV` tag: 12 bytes, for both ciphers, in **canonical base64url** (no padding, URL alphabet). The tag itself may be written as standard Base64 (ardrive-core-js does): a writer converts it, and a loader refuses an `iv` that is not canonical |
 | `key` | string | yes | The file's ArFS key: 32 bytes |
-| `encoding` | string | no | `gzip`: the stored data is gzip, encrypted after compression (File, above). It requires `AES256-GCM` and a `size` of at most 8 MiB; an entry that breaks either is refused. No other value is defined: a reader ignores one it does not know and serves the bytes as they are. A value that is not a string is refused |
+| `encoding` | string | no | `gzip`: the stored data is gzip, encrypted after compression (File, above). It requires `AES256-GCM` and a `size` of at most 8 MiB; an entry that breaks either is refused. No other value is defined, and **an entry with any other value, or one that is not a string, is refused**, with the whole app: an encoding changes how the bytes are decoded, so a reader that does not know it cannot serve the entry, and must not serve the stored bytes as the file |
+| `headers`, `charset` | | no | Reserved for later versions (response headers the loader would add; a character set for a text type). Today's readers ignore them, whatever they hold, and a writer does not write them |
 | `fileId` | string | no | The ArFS file ID, for the owner's client. The loader never reads it, so a reader checks only that it is a string, and does not check its form |
 
-The block is bound to the page by the same associated data as any other, with `scope` `{"folderId":"…","type":"app"}`.
+The block is bound to the page by the same associated data as any other, with `scope` `{"folderId":"…","type":"app"}`. Every other rule of the sealed block (canonical JSON, duplicate keys, the extension rules) applies to it.
 
 **Counters.** A reader can start at any byte of both ciphers. An ArFS `Cipher-IV` is 12 bytes, and the 16-byte counter block of block `n` is the IV followed by `n` as a 32-bit big-endian integer. For `AES256-CTR`, `n` starts at 0 at the first byte of the data. `AES256-GCM` data is the same stream with `n` starting at 2 (blocks 0 and 1 belong to the tag), followed by the 16-byte tag. A reader checks a GCM file's tag over the whole file before serving it, except a media file, which it may stream before the tag can be checked. It never serves a file that fails the check.
 
-**Compression.** As under File: a reader decodes an entry only when `encoding` is `gzip` **and** the decrypted data starts with `1f 8b` **and** the decoded length equals `size`, with the gzip framing checks (one member, nothing after it, CRC32 and ISIZE verified) and the 8 MiB limit. If `encoding` is `gzip` and any of the others fails, the request fails; the stored bytes are never served as the file. A gzip entry is never streamed, and a range is applied to the decoded bytes.
+**Compression.** As under File: a reader decodes an entry only when `encoding` is `gzip` **and** the decrypted data starts with `1f 8b` **and** the decoded length equals `size`, with the gzip framing checks (one member, nothing after it, CRC32 and ISIZE verified, and **the header CRC verified if the FHCRC flag is set**: the low 16 bits of the CRC32 of every header byte before it) and the 8 MiB limit. If `encoding` is `gzip` and any of the others fails, the request fails; the stored bytes are never served as the file. A gzip entry is never streamed, and a range is applied to the decoded bytes.
 
 **Which entries may be CTR.** `AES256-CTR` has no tag, so nothing checks that its bytes are the ones the owner uploaded: whoever serves them can change any bit. So CTR is an allowlist, not a list of what is forbidden. Compare the entry's type essence (the part before any `;`, trimmed and lowercased, which must be a strict `type/subtype` of two HTTP tokens), and allow a CTR entry only for:
 
 - `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif`, `image/bmp`;
 - `audio/*`, `video/*`, `font/*`, except any type whose subtype ends in `+xml` (`audio/x+xml` is XML a browser can render);
-- `application/pdf`, `application/octet-stream`, `application/zip`, `application/json`;
-- `text/plain`.
+- `application/pdf`, `application/octet-stream`, `application/zip`.
 
-Every other type, including every `+xml` type (SVG, XHTML, Atom...), HTML, XML, XSL, any spelling of JavaScript (`application/x-javascript`, `text/jscript`...), CSS, WebAssembly, `text/x-component`, and any type nobody listed, is treated as one a browser may run or render as a document, and must be an `AES256-GCM` entry, served only after the tag has been checked over the whole of it. A CTR entry with `encoding` `gzip` is refused.
+`application/json` and `text/plain` are **not** on the list: an app's own script reads them and acts on what they say (a configuration, a list of addresses), so a change of any bit changes what the app does. They must be `AES256-GCM`. Every other type, including every `+xml` type (SVG, XHTML, Atom...), HTML, XML, XSL, any spelling of JavaScript (`application/x-javascript`, `text/jscript`...), CSS, WebAssembly, `text/x-component`, and any type nobody listed, is treated as one a browser may run or render as a document, and must be an `AES256-GCM` entry, served only after the tag has been checked over the whole of it. A CTR entry with `encoding` `gzip` is refused.
 
-**These refusals apply when the block is read.** A block with a CTR entry of a type off the list, a CTR entry with `encoding` `gzip`, a gzip entry over 8 MiB, or a type that does not parse, is refused when it is opened, with the whole app, and not request by request. An `AES256-GCM` entry is streamed to the page before its tag is checked only when its type is `audio/*` or `video/*` **and it is not a `+xml` type and it has no `encoding` field at all**; an entry with any `encoding`, including one the loader does not know, is served whole, after the tag, and every other GCM entry likewise.
+**These refusals apply when the block is read.** A block with a CTR entry of a type off the list, a CTR entry with `encoding` `gzip`, an `encoding` other than `gzip`, a gzip entry over 8 MiB, or a type that does not parse, is refused when it is opened, with the whole app, and not request by request. An entry with an `encoding` the loader does not know is refused in the same way. An `AES256-GCM` entry is streamed to the page, with its tag never checked, only when its type is `audio/*` or `video/*` **and it is not a `+xml` type and it has no `encoding` field at all**; an entry with `encoding` `gzip` is served whole, after the tag, and every other GCM entry likewise.
 
 **What a response carries.** A loader serves every response with `X-Content-Type-Options: nosniff` and `Content-Type` set to the entry's type essence, with `; charset=utf-8` added for `text/*`: never the type string as written, and never a type the loader did not validate. A type that does not parse is never served as anything but `application/octet-stream` with `Content-Disposition: attachment`; a block with such a type is refused at open, so this is a second wall.
 
@@ -525,13 +544,27 @@ The browser parses the URL before a service worker sees it, and that parsing is 
 2. Percent-decode **once**, as UTF-8. A `%` that is not followed by two hexadecimal digits, or a result that is not valid UTF-8, is refused. A `%` produced by the decoding is a character of the name and is not decoded again (`/a%2520b` is the name `a%20b`).
 3. The path must now start with `/`, which is dropped; otherwise refuse.
 4. If nothing is left, the key is the block's `index`. If what is left ends in `/`, append `index.html`: `docs/` is `docs/index.html`. `index` applies to `/` only: a trailing-slash path other than the root never returns the `index` entry, it is `<dir>/index.html` or not found.
-5. Normalise to Unicode NFC.
+5. Normalise to Unicode NFC (see below).
 6. Refuse the key unless it is a valid `paths` key (the rules for a `paths` key above). So `..`, `.` and empty segments, `\`, `?`, `#` and control characters, written raw or percent-encoded, are refused (`/%2e%2e/x`, `/a%5Cb`, `//a`, `/a%3Fb`, `/a%00`).
 7. Look the key up as an **own property** of `paths` (a `Map`, or `Object.hasOwn`), never through the prototype: `/constructor`, `/__proto__` and `/toString` are not found unless the block lists them.
 
-A key found is served. A path that is refused, or whose key is not found, is a 404, except that a **navigation** (a request whose `Request.mode` is `navigate`) to a key that was *not found* gets the `fallback` entry if the block has one. A refused path never gets the fallback. The request vectors (`requests` in `vectors-app.json`) hold these steps for a block with and without a `fallback`, in two lists. `cases` are raw strings, for the function that implements the steps (double-encoded, dots, backslash, doubled slash, query, fragment, prototype names, trailing slash). `browserCases` are URLs, as `request.url` holds them: the loader runs the steps on `new URL(url).pathname + search + hash`, so the expected results are what a service worker really receives. Hold the loader to both.
+**Unicode version.** NFC means the normalization of **Unicode 15.1**. Unicode's stability policy fixes the normalization of every character assigned by then for ever, so text made of those characters is normalised the same everywhere. A character assigned later may be normalised by a newer platform and left alone by an older one, and a path or a password that holds one may then be refused by one reader and read by another: a writer keeps to characters assigned by 15.1 in a path. A writer also refuses a **password** that holds a code point 15.1 did not assign (for example U+113C2 U+113C2, which Unicode 16 composes to U+113C5 and 15.1 leaves alone), since the same password would make different keys on different runtimes. It checks a table of the code points 15.1 assigned that is checked in (`tool/publication/gen_unicode_assigned.mjs`), not the runtime's own Unicode version, which varies in browsers. An unassigned code point is left as it is (it has no decomposition and composes with nothing). One library gets this wrong: `unorm` (the Dart package the VM build uses) reads U+D7A4, which is unassigned, as a Hangul syllable, and decomposes it and composes a jamo into it; the reader here normalises either side of a U+D7A4 separately. The vectors hold U+D7A4 and the last syllable, U+D7A3.
+
+A key found is served. A path that is refused, or whose key is not found, is a 404, except that a **navigation** to a key that was *not found* gets the `fallback` entry if the block has one. **A request is a navigation when its `Request.mode` is `navigate`** or, for a reader that is not a browser, when it carries `Sec-Fetch-Mode: navigate`. Nothing else decides it: not the `Accept` header, not `Sec-Fetch-Dest`, not the path's extension. A refused path never gets the fallback. The request vectors (`requests` in `vectors-app.json`) hold these steps for a block with and without a `fallback`, in two lists. `cases` are raw strings, for the function that implements the steps (double-encoded, dots, backslash, doubled slash, query, fragment, prototype names, trailing slash). `browserCases` are URLs, as `request.url` holds them: the loader runs the steps on `new URL(url).pathname + search + hash`, so the expected results are what a service worker really receives. Hold the loader to both.
 
 **What the loader needs from the owner's client**, because it looks nothing up: the `cipher` and `iv` of every entry, which the drive does not store, so the writer reads each data transaction's `Cipher` and `Cipher-IV` tags. A transaction the gateway has not indexed yet (a Turbo upload in the last hour can be one) has no tags to read; the writer waits and does not write an entry the loader cannot open.
+
+#### What the loader needs from a gateway
+
+The loader reads everything from one AR.IO gateway and checks everything it receives, but it relies on these behaviours of that gateway. When one is missing the loader does not become unsafe; it fails in the way listed.
+
+| The loader relies on | Where | If it is missing |
+|---|---|---|
+| **The sandbox label scheme.** A transaction is also served at `https://<label>.<gateway host>/<tx id>/`, where `<label>` is the lowercase base32 (RFC 4648, no padding) of the 32 bytes of the transaction ID, so that one manifest has an origin of its own | `isSharedOrigin` in `web/private-app/core.js` | The page is at a path on the gateway's own host. The loader treats the origin as shared: it stores no key, the visitor types the password again each time the browser stops the worker, and the app shares an origin with every other publication on that host (see What it protects) |
+| **`/ar-io/info` with a `wallet`.** `GET <gateway>/ar-io/info` answers 200 with JSON whose `wallet` is a non-empty string. This is how the loader recognises an AR.IO node, for the host it was served from and for that host without its first label | the service worker | The loader cannot tell which host is a gateway. It reads from the first candidate that has not failed recently, then `https://ardrive.net`, and a file that none of them serves fails on its own. A gateway that turns the endpoint off, or a proxy that rewrites it, is not recognised and is read from only as one of those candidates. What it serves still passes the loader's checks |
+| **`/raw/<tx id>` with `Range`.** `GET <gateway>/raw/<tx id>` returns the stored bytes of the data transaction, unprocessed, and answers `Range: bytes=a-b` with 206 and exactly that range | the service worker | No `/raw/`: nothing loads. A gateway that answers a range with 200 and the whole body: a read from the start works, and a seek (audio, video, a range request) fails with "the gateway ignored the range" |
+| **A manifest `fallback`.** The manifest's `fallback` is the unlock page, so a deep link (`/docs/page`) shows it before the worker controls the origin | the manifest, written by the owner's client | A deep link to a path of the app that is not the root is a 404 until the visitor has opened the root and unlocked once. The root and the unlock itself are unaffected |
+| **CORS exposing `Content-Range`.** The gateway's `Access-Control-Expose-Headers` lists `Content-Range`, so a worker on another origin (an ArNS name or a sandbox) can read it | the service worker | The loader cannot check that the answer starts where it asked. A GCM file read whole still fails its tag. A streamed response (CTR, or GCM audio and video) is not authenticated, so an answer for another range is served as noise in place of the bytes asked for |
 
 #### The catalog
 
@@ -557,7 +590,11 @@ A private app keeps the files out of reach of anyone without the publication key
 - **A gateway can roll a visitor back** to an older version of the app, by serving an older manifest for a link or a name.
 - **HTML and SVG in the folder run with the app's origin**, and so with everything above: they are the app, not content shown by it.
 - **A path-form page can be framed.** At `https://<gateway>/<manifest tx id>/` the origin is shared, and another page on the same domain can frame it while its worker is alive.
-- **A name that lapses or is transferred** gives its next owner the origin, so their worker can use a key remembered there.
+- **A name that lapses or is transferred** gives its next owner the origin, so their worker can use a key remembered there. A key remembered on an ArNS-name origin is therefore usable by that name's future owners, for as long as the visitor's browser keeps it.
+- **Password guessing offline never stops.** `publication.json` and the slot's wrapped key are public and permanent, so anyone can try passwords against them for ever, with hardware that only gets cheaper. Argon2id slows each guess and nothing stops the guessing. A password protects an app for as long as it is strong, and not longer than the cheapest attack on it; the link key, which is 256 random bits, does not have this limit.
+- **Whoever holds the key can forge an app under it.** The publication key opens the sealed block, and also encrypts it: a holder can write a block of their own, with other paths, under the same key and the same associated data, and a gateway that serves it passes every check the loader makes. What binds an app to its owner is the owner's signature on the transactions, and a visitor who opens an app by link, with no name, does not check it. Share the key only with people who may speak for the app.
+- **A link or a password opens every later revision of the files it includes.** A file's key belongs to its file ID and does not change when the file does, so the sealed block of a later version, or any later revision of a file already in scope, is open to a holder of an earlier key. Taking access back means new file IDs, which is a new publication (see Keys).
+- **The loader's hash check at publish is narrow.** When it publishes, ArDrive reads the release's manifest from its publication gateway and from a second, independent gateway, requires the same transaction IDs for the loader files and the unlock page from both, and compares the bytes each serves with its own copies by SHA-256. A second gateway it cannot reach, or any difference, blocks the publish. That catches one gateway that is hostile at publish time, not two that agree, and says nothing about what any gateway serves a visitor later. It is the trust the owner already puts in their gateway and in the ArDrive build.
 
 ### Owner
 

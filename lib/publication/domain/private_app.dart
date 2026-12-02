@@ -9,6 +9,7 @@ import 'package:ardrive/publication/domain/private_page.dart';
 import 'package:ardrive/publication/domain/sealed/seal_codec.dart';
 import 'package:ardrive/publication/domain/sealed/sealing.dart';
 import 'package:ardrive/utils/mime_lookup.dart';
+import 'package:drift/drift.dart' show Value;
 
 /// A private app: a private folder served as a website, from its own
 /// encrypted files (docs/PUBLICATIONS.md, "Private apps"; the sealed block is
@@ -82,8 +83,16 @@ enum AppBlockerKind {
   /// served in an app; the owner names the files.
   ctrType,
 
+  /// The index or the fallback is a large file of a type that can't be
+  /// checked for changes. The app can't open without it: never soft.
+  ctrIndex,
+
   /// A gzipped file stored with AES256-CTR. It can't be served in an app.
   gzipOnCtr,
+
+  /// A file whose metadata names a data encoding this reader doesn't know.
+  /// It would be served as it is, undecoded.
+  unknownEncoding,
 
   /// A gzipped file whose size is over [maxStoredGzipBytes].
   gzipTooLarge,
@@ -93,12 +102,26 @@ enum AppBlockerKind {
   /// plaintext for AES256-CTR; for a gzipped file, at most the cap). Such a
   /// file would be paid for and then refused by the loader.
   storedSizeMismatch,
+
+  /// Files whose latest revision is not confirmed on Arweave yet. A soft
+  /// block: the owner may publish without them.
+  pendingFiles,
+
+  /// Files whose latest revision is pending but that have a confirmed
+  /// earlier one. Soft: the owner may publish that earlier revision.
+  newerPending,
 }
 
 class AppBlocker {
-  const AppBlocker(this.kind, {this.paths = const [], this.count});
+  const AppBlocker(this.kind,
+      {this.paths = const [], this.count, this.soft = false});
 
   final AppBlockerKind kind;
+
+  /// The owner may choose to leave these files out and publish: a pending
+  /// file, or a file of a type that can't be checked for changes. Never the
+  /// index or the fallback, which the app can't open without.
+  final bool soft;
 
   /// The files concerned, by path. A collision lists each path that more
   /// than one file has once in NFC.
@@ -112,6 +135,7 @@ class AppLeftOut {
     this.hidden = const [],
     this.pending = const [],
     this.failed = const [],
+    this.ctrType = const [],
   });
 
   /// Hidden files, and every file under a hidden folder.
@@ -123,7 +147,12 @@ class AppLeftOut {
   /// Files whose latest revision failed.
   final List<String> failed;
 
-  bool get isEmpty => hidden.isEmpty && pending.isEmpty && failed.isEmpty;
+  /// Large files of a type that can't be checked for changes, which the
+  /// owner chose to leave out.
+  final List<String> ctrType;
+
+  bool get isEmpty =>
+      hidden.isEmpty && pending.isEmpty && failed.isEmpty && ctrType.isEmpty;
 }
 
 /// What the owner is told before publishing: what blocks it, what is left
@@ -134,9 +163,18 @@ class PrivateAppReport {
     this.leftOut = const AppLeftOut(),
     this.shadowed = const [],
     this.fileCount = 0,
+    this.slowLarge = const [],
+    this.earlierUsed = const [],
   });
 
   final List<AppBlocker> blockers;
+
+  /// Files listed at their last confirmed revision, by the owner's choice.
+  final List<String> earlierUsed;
+
+  /// Non-media files over [slowAppFileBytes] that the app serves: they load
+  /// slowly, which is a warning and no more.
+  final List<String> slowLarge;
   final AppLeftOut leftOut;
 
   /// Paths of files that are not served, because the loader's own files are
@@ -148,6 +186,9 @@ class PrivateAppReport {
   final int fileCount;
 
   bool get canPublish => blockers.isEmpty;
+
+  /// Everything that stops the publish is a thing the owner may leave out.
+  bool get canLeaveOut => blockers.isNotEmpty && blockers.every((b) => b.soft);
 
   /// A writer warns above this many files, which the format allows.
   bool get isLarge => fileCount > warnAppPaths;
@@ -171,13 +212,23 @@ class AppWalk {
     required this.files,
     required this.leftOut,
     required this.blockers,
+    this.earlierUsed = const [],
+    this.waiting = const [],
   });
+
+  /// Paths of files waiting on the owner's choice (a pending newer version
+  /// with a confirmed earlier one): not missing, so never "no index".
+  final List<String> waiting;
 
   final List<AppFile> files;
   final AppLeftOut leftOut;
 
   /// Collisions and unservable paths.
   final List<AppBlocker> blockers;
+
+  /// Files whose latest revision is pending and whose last confirmed
+  /// revision is listed instead, because the owner chose to.
+  final List<String> earlierUsed;
 }
 
 /// Walks [root], the app folder, for the files it serves.
@@ -187,7 +238,18 @@ class AppWalk {
 /// [TransactionStatus] of each file's latest revision by file ID; a file
 /// with none counts as pending, so a gap never lets an unconfirmed file in.
 /// Names are put in NFC, and two files at one path are a collision.
-AppWalk walkAppFolder(FolderNode root, Map<String, String> statuses) {
+///
+/// A file whose latest revision is pending but that has a confirmed earlier
+/// one ([earlier], by file ID) is never silently dropped: it is a soft
+/// blocker, and only a path in [leaveOut] lists the earlier revision.
+AppWalk walkAppFolder(
+  FolderNode root,
+  Map<String, String> statuses, {
+  Map<String, FileEntry> earlier = const {},
+  Set<String> leaveOut = const {},
+}) {
+  final newerPending = <String>[];
+  final earlierUsed = <String>[];
   final hidden = <String>[];
   final pending = <String>[];
   final failed = <String>[];
@@ -211,15 +273,25 @@ AppWalk walkAppFolder(FolderNode root, Map<String, String> statuses) {
         failed.add(path);
         continue;
       }
+      var listed = file;
       if (status != TransactionStatus.confirmed) {
-        pending.add(path);
-        continue;
+        final before = earlier[file.id];
+        if (before == null) {
+          pending.add(path);
+          continue;
+        }
+        if (!leaveOut.contains(path)) {
+          newerPending.add(path);
+          continue;
+        }
+        listed = before;
+        earlierUsed.add(path);
       }
       if (!names.every(servable) || !isAppPath(path)) {
         unservable.add(path);
         continue;
       }
-      included.add(AppFile(path, file));
+      included.add(AppFile(path, listed));
     }
     for (final folder in node.subfolders) {
       visit(
@@ -261,7 +333,14 @@ AppWalk walkAppFolder(FolderNode root, Map<String, String> statuses) {
         ),
       if (unservable.isNotEmpty)
         AppBlocker(AppBlockerKind.unservablePath, paths: unservable..sort()),
+      if (newerPending.isNotEmpty)
+        AppBlocker(AppBlockerKind.newerPending,
+            paths: newerPending..sort(),
+            count: newerPending.length,
+            soft: true),
     ],
+    earlierUsed: earlierUsed..sort(),
+    waiting: [...newerPending],
   );
 }
 
@@ -286,6 +365,40 @@ Future<Map<String, String>> appFileStatuses(
 
   await visit(root);
   return statuses;
+}
+
+/// For each file under [root] whose latest revision is pending (by
+/// [statuses]), its newest revision whose transactions are both confirmed,
+/// as the file entry the app would list, by file ID. Files with none are
+/// absent.
+Future<Map<String, FileEntry>> appEarlierRevisions(
+  FolderNode root,
+  Map<String, String> statuses,
+  DriveDao driveDao,
+) async {
+  final found = <String, FileEntry>{};
+  for (final file in root.getRecursiveFiles()) {
+    if (file.isHidden || statuses[file.id] != TransactionStatus.pending) {
+      continue;
+    }
+    final revisions = await driveDao
+        .latestFileRevisionsByFileIdWithLicenseAndTransactions(
+            driveId: file.driveId, fileId: file.id)
+        .get();
+    for (final r in revisions) {
+      if (fileStatusFromTransactions(r.metadataTx, r.dataTx) ==
+          TransactionStatus.confirmed) {
+        found[file.id] = file.copyWith(
+          size: r.size,
+          dataTxId: r.dataTxId,
+          dataContentType: Value(r.dataContentType),
+          customJsonMetadata: Value(r.customJsonMetadata),
+        );
+        break;
+      }
+    }
+  }
+  return found;
 }
 
 /// The result of [PrivateAppPlan.prepare]: the plan when nothing blocks the
@@ -326,6 +439,9 @@ class PrivateAppPlan {
   final String? fallback;
   final PrivateAppReport report;
 
+  /// Keys the previous block had that this version does not define.
+  Map<String, Object?> carriedKeys = const {};
+
   bool get hasPassword => slots.any((s) => s['type'] == 'password');
 
   /// The app link's key: `#/?k=<this>`.
@@ -335,6 +451,9 @@ class PrivateAppPlan {
   /// padded to a multiple of 4096 bytes so its size gives the file count
   /// away only roughly.
   Map<String, Object?> sealedBlock() => padSealedBlock({
+        // Keys of the block this version replaces that this reader does not
+        // define, carried forward unchanged.
+        ...carriedKeys,
         'v': sealedVersion,
         'scope': {'type': 'app', 'folderId': folderId},
         'index': index,
@@ -359,6 +478,10 @@ class PrivateAppPlan {
   /// With no blocker, [publicationKey] (an update's, or a fresh one) and the
   /// slots are made: [previousSlots] are carried forward, and [password] is
   /// added when they have none.
+  ///
+  /// Files not confirmed on Arweave yet, and large files of a type that can't
+  /// be checked for changes, are soft blockers: a path in [leaveOut] is one
+  /// the owner chose to publish without. A path not in it blocks again.
   static Future<PrivateAppPlanResult> prepare({
     required FolderNode tree,
     required Map<String, String> statuses,
@@ -371,6 +494,8 @@ class PrivateAppPlan {
     Uint8List? publicationKey,
     List<Map<String, Object?>>? previousSlots,
     String? password,
+    Set<String> leaveOut = const {},
+    Map<String, FileEntry> earlier = const {},
     Sealing? sealing,
     Argon2Settings argon2 = argon2Defaults,
   }) async {
@@ -380,7 +505,8 @@ class PrivateAppPlan {
       throw ArgumentError(
           'previousSlots and publicationKey are given together or not at all');
     }
-    final walk = walkAppFolder(tree, statuses);
+    final walk =
+        walkAppFolder(tree, statuses, earlier: earlier, leaveOut: leaveOut);
     final indexPath = nfcOf(index);
     final fallbackPath = fallback == null ? null : nfcOf(fallback);
     final byPath = {for (final f in walk.files) f.path: f};
@@ -389,30 +515,51 @@ class PrivateAppPlan {
         if (isReservedAppPath(f.path)) f.path,
     ];
 
-    PrivateAppPlanResult blocked(List<AppBlocker> blockers) =>
+    // [earlierUsed]: the earlier revisions the checks accepted. A block that
+    // stops before them lists none.
+    PrivateAppPlanResult blocked(List<AppBlocker> blockers,
+            [List<String> earlierUsed = const []]) =>
         PrivateAppPlanResult(PrivateAppReport(
           blockers: blockers,
           leftOut: walk.leftOut,
           shadowed: shadowed,
+          earlierUsed: earlierUsed,
           fileCount: walk.files.length,
         ));
 
+    final pendingAsked = [
+      for (final p in walk.leftOut.pending)
+        if (!leaveOut.contains(p)) p,
+    ];
+    final pendingBlocker = pendingAsked.isNotEmpty
+        ? AppBlocker(AppBlockerKind.pendingFiles,
+            paths: pendingAsked, count: pendingAsked.length, soft: true)
+        : null;
     final structural = [
       ...walk.blockers,
       if (walk.files.length > maxAppPaths)
         AppBlocker(AppBlockerKind.tooManyFiles, count: walk.files.length),
-      if (!byPath.containsKey(indexPath))
+      if (!byPath.containsKey(indexPath) && !walk.waiting.contains(indexPath))
         AppBlocker(AppBlockerKind.noIndex, paths: [indexPath]),
-      if (fallbackPath != null && !byPath.containsKey(fallbackPath))
+      if (fallbackPath != null &&
+          !byPath.containsKey(fallbackPath) &&
+          !walk.waiting.contains(fallbackPath))
         AppBlocker(AppBlockerKind.fallbackMissing, paths: [fallbackPath]),
     ];
-    if (structural.isNotEmpty) return blocked(structural);
+    if (structural.isNotEmpty) {
+      return blocked(
+          [...structural, if (pendingBlocker != null) pendingBlocker]);
+    }
 
     final found = await lookup([for (final f in walk.files) f.file.dataTxId]);
     final notIndexed = <String>[];
     final unsupported = <String>[];
     final ctrType = <String>[];
+    final ctrLeftOut = <String>[];
+    final ctrIndex = <String>[];
+    final slowLarge = <String>[];
     final gzipOnCtr = <String>[];
+    final unknownEncoding = <String>[];
     final gzipTooLarge = <String>[];
     final storedMismatch = <String>[];
     final noKey = <String>[];
@@ -431,6 +578,10 @@ class PrivateAppPlan {
         continue;
       }
       final type = _typeOf(file);
+      if (_hasUnknownEncoding(file)) {
+        unknownEncoding.add(f.path);
+        continue;
+      }
       final gzip = _encodingOf(file) == 'gzip';
       final ctr = tags.cipher == 'AES256-CTR';
       if (gzip && ctr) {
@@ -442,7 +593,13 @@ class PrivateAppPlan {
         continue;
       }
       if (ctr && !isCtrType(type)) {
-        ctrType.add(f.path);
+        if (f.path == indexPath || f.path == fallbackPath) {
+          ctrIndex.add(f.path);
+        } else if (leaveOut.contains(f.path)) {
+          ctrLeftOut.add(f.path);
+        } else {
+          ctrType.add(f.path);
+        }
         continue;
       }
       if (!_storedSizeFits(tags.storedSize,
@@ -454,6 +611,9 @@ class PrivateAppPlan {
       if (key == null) {
         noKey.add(f.path);
         continue;
+      }
+      if (!ctr && file.size > slowAppFileBytes && !_isMediaType(type)) {
+        slowLarge.add(f.path);
       }
       entries[f.path] = SealedAppEntry(
         dataTxId: file.dataTxId,
@@ -479,8 +639,13 @@ class PrivateAppPlan {
             paths: unsupported..sort()),
       if (noKey.isNotEmpty)
         AppBlocker(AppBlockerKind.noKey, paths: noKey..sort()),
+      if (ctrIndex.isNotEmpty)
+        AppBlocker(AppBlockerKind.ctrIndex, paths: ctrIndex..sort()),
       if (ctrType.isNotEmpty)
-        AppBlocker(AppBlockerKind.ctrType, paths: ctrType..sort()),
+        AppBlocker(AppBlockerKind.ctrType, paths: ctrType..sort(), soft: true),
+      if (unknownEncoding.isNotEmpty)
+        AppBlocker(AppBlockerKind.unknownEncoding,
+            paths: unknownEncoding..sort()),
       if (gzipOnCtr.isNotEmpty)
         AppBlocker(AppBlockerKind.gzipOnCtr, paths: gzipOnCtr..sort()),
       if (gzipTooLarge.isNotEmpty)
@@ -488,15 +653,34 @@ class PrivateAppPlan {
       if (storedMismatch.isNotEmpty)
         AppBlocker(AppBlockerKind.storedSizeMismatch,
             paths: storedMismatch..sort()),
+      if (pendingBlocker != null) pendingBlocker,
     ];
-    if (blockers.isNotEmpty) return blocked(blockers);
+    if (blockers.isNotEmpty) {
+      return blocked(blockers, [
+        for (final p in walk.earlierUsed)
+          if (entries.containsKey(p)) p,
+      ]);
+    }
 
+    // Only files the plan lists: one the CTR check left out used no revision.
+    final earlierUsed = [
+      for (final p in walk.earlierUsed)
+        if (entries.containsKey(p)) p,
+    ];
+    final leftOut = AppLeftOut(
+      hidden: walk.leftOut.hidden,
+      pending: walk.leftOut.pending,
+      failed: walk.leftOut.failed,
+      ctrType: ctrLeftOut..sort(),
+    );
     final key = publicationKey ?? secureRandomBytes(keyBytes);
     return PrivateAppPlanResult(
       PrivateAppReport(
-        leftOut: walk.leftOut,
+        leftOut: leftOut,
         shadowed: shadowed,
+        earlierUsed: earlierUsed,
         fileCount: entries.length,
+        slowLarge: slowLarge..sort(),
       ),
       PrivateAppPlan._(
         folderId: tree.folder.id,
@@ -514,13 +698,27 @@ class PrivateAppPlan {
         index: indexPath,
         fallback: fallbackPath,
         report: PrivateAppReport(
-          leftOut: walk.leftOut,
+          leftOut: leftOut,
           shadowed: shadowed,
+          earlierUsed: earlierUsed,
           fileCount: entries.length,
+          slowLarge: slowLarge,
         ),
       ),
     );
   }
+}
+
+/// A file over this many bytes that is not media loads slowly in an app: it
+/// is read whole and decrypted before the page can use it.
+const slowAppFileBytes = 32 * 1024 * 1024;
+
+bool _isMediaType(Object? type) {
+  final essence = typeEssence(type);
+  return essence != null &&
+      (essence.startsWith('image/') ||
+          essence.startsWith('audio/') ||
+          essence.startsWith('video/'));
 }
 
 /// Whether the stored length [stored] fits a file of [size]: the plaintext
@@ -572,6 +770,22 @@ String _typeOf(FileEntry file) {
 
 /// `gzip` when the file's metadata says its data is stored gzipped; no other
 /// value is carried.
+/// Whether the file's details name a data encoding other than the ones this
+/// reader decodes.
+bool _hasUnknownEncoding(FileEntry file) {
+  final raw = file.customJsonMetadata;
+  if (raw == null || raw.isEmpty) return false;
+  try {
+    final json = jsonDecode(raw);
+    final value = json is Map ? json[FileEntity.dataContentEncodingKey] : null;
+    return value is String &&
+        value.isNotEmpty &&
+        !knownEncodings.contains(value);
+  } on FormatException {
+    return false;
+  }
+}
+
 String? _encodingOf(FileEntry file) {
   final raw = file.customJsonMetadata;
   if (raw == null || raw.isEmpty) return null;

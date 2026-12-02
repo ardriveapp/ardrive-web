@@ -627,6 +627,17 @@ void main() {
       expect(find.widgetWithText(SnackBarAction, 'Open'), findsOneWidget);
     });
 
+    testWidgets('says the app is published, when it is one', (tester) async {
+      final (messenger, strings) = await host(tester);
+      showPublishSettledNotice(
+          messenger, strings, 'https://ardrive.net/MANIFEST/',
+          isApp: true);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 750));
+
+      expect(find.text('Your app is published'), findsOneWidget);
+    });
+
     testWidgets('says how to try again when it stopped', (tester) async {
       final (messenger, strings) = await host(tester);
       showPublishSettledNotice(messenger, strings, null);

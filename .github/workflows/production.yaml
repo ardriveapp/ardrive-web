@@ -58,6 +58,12 @@ jobs:
           flutter config --enable-web
           flutter build web --release --dart-define=environment=production --pwa-strategy=none --no-web-resources-cdn --source-maps --dart2js-optimization=O2
 
+      # A release that lists privateApps must carry the loader it was built
+      # with, byte for byte (docs/PUBLICATIONS.md, "The release gate"). Before
+      # Firebase, which goes live first.
+      - name: Check the private app loader is in the build
+        run: bash tool/check_private_app_release.sh build build/web
+
       # Disribute to Firebase
       - uses: FirebaseExtended/action-hosting-deploy@v0
         with:
@@ -104,6 +110,14 @@ jobs:
           MANIFEST_ID: ${{ steps.arweave.outputs.tx-id }}
         run: |
           echo "Production on Arweave ($GITHUB_SHA): [$MANIFEST_ID](https://turbo-gateway.com/$MANIFEST_ID/)" >> "$GITHUB_STEP_SUMMARY"
+
+      # The app offers private apps once this release is live, so a manifest
+      # without the loader must not go unnoticed. The deploy has happened by
+      # now; a failure here means: repoint the name back and fix the release.
+      - name: Check the private app loader is in the manifest
+        env:
+          MANIFEST_ID: ${{ steps.arweave.outputs.tx-id }}
+        run: bash tool/check_private_app_release.sh manifest "$MANIFEST_ID"
 
       # A miss here does not undo the deploy, so it is reported, not fatal.
       - name: Warm the gateways

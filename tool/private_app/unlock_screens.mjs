@@ -302,8 +302,8 @@ await scenario('11-shared-origin', 'password', {
     await until(page, 'password');
     if (!seen.shared) {
       seen.shared = true;
-      const h = await page.evaluate(() => [document.getElementById('pa-remember').closest('label').getBoundingClientRect().height, window.__paShared]);
-      row('shared origin: the remember box is not there', h[0] === 0 && h[1] === true, JSON.stringify(h));
+      const h = await page.evaluate(() => [document.getElementById('pa-remember').closest('label').getBoundingClientRect().height, window.__paShared, document.getElementById('pa-remember-hint').getBoundingClientRect().height]);
+      row('shared origin: the remember box and its hint are not there', h[0] === 0 && h[1] === true && h[2] === 0, JSON.stringify(h));
     }
   },
 });
@@ -438,6 +438,213 @@ await ctl('cover=0&title=');
   row('Copy link copies the address, and the button says Copied', clip === site('basic', '/some/deep/path') && (await page.textContent('#pa-copy')) === 'Copied', clip);
   const hasStyle = await page.evaluate(() => getComputedStyle(document.getElementById('pa-heading')).fontWeight);
   row('stylesheet loads from a deep path', hasStyle === '700', hasStyle);
+  await ctx.close();
+}
+
+// ---- the final loader fixes: busy, hint, notices, copy fallbacks and details ----
+const PERM = ['clipboard-read', 'clipboard-write'];
+// Submitting shows what the page is doing, in the status line, and failing puts it back.
+await scenario('19-checking-password', 'password', {
+  setup: async (page) => {
+    await page.goto(site('basic'));
+    await until(page, 'password');
+    await ctl('configDelay=6000');
+    await page.fill('#pa-password', keys.basic.password);
+    await page.click('#pa-submit');
+    await page.waitForFunction(() => !document.getElementById('pa-busy').hidden, null, { timeout: 5000 });
+    if (!seen.chk) {
+      seen.chk = true;
+      const b = await page.evaluate(() => ({ text: document.getElementById('pa-busy-label').textContent, role: document.getElementById('pa-busy').getAttribute('role'), disabled: document.getElementById('pa-submit').disabled }));
+      row('submit with a password: "Checking the password" in the status line, Open disabled', b.text === 'Checking the password' && b.role === 'status' && b.disabled, JSON.stringify(b));
+    }
+  },
+});
+await ctl('configDelay=0');
+await scenario('19b-opening-link', 'link', {
+  setup: async (page) => {
+    await page.goto(site('basic', '/#k=' + keys.basic.publicationKey));
+    await until(page, 'link');
+    await ctl('configDelay=6000');
+    await page.click('#pa-submit');
+    await page.waitForFunction(() => !document.getElementById('pa-busy').hidden, null, { timeout: 5000 });
+    if (!seen.opl) {
+      seen.opl = true;
+      row('submit with a link key: "Opening" in the status line', (await page.textContent('#pa-busy-label')) === 'Opening');
+    }
+  },
+});
+await ctl('configDelay=0');
+{
+  const ctx = await browser.newContext({ viewport: SIZES.phone360 });
+  const page = await ctx.newPage();
+  await page.goto(site('basic'));
+  await until(page, 'password');
+  await page.fill('#pa-password', 'wrong');
+  await page.press('#pa-password', 'Enter');
+  await page.waitForFunction(() => document.getElementById('pa-message').textContent.length > 0, null, { timeout: 30000 });
+  const r = await page.evaluate(() => ({ busy: document.getElementById('pa-busy').hidden, disabled: document.getElementById('pa-submit').disabled }));
+  row('a refused password puts the form back (status line hidden, Open enabled)', r.busy === true && r.disabled === false, JSON.stringify(r));
+  const hint = await page.textContent('#pa-remember-hint');
+  row('the remember choice says who can open it and how to forget it', hint === 'Anyone using this browser can open it. To forget it later, open: ' + site('basic', '/_pa/lock'), hint);
+  await ctx.close();
+}
+// A slow worker is not "can't reach the network": the unlock waits, with the status line up.
+{
+  const ctx = await browser.newContext({ viewport: SIZES.phone360 });
+  const page = await ctx.newPage();
+  await page.goto(site('basic'));
+  await until(page, 'password');
+  await ctl('slow=1.5'); // the sealed block takes about 11 s to arrive: the worker is working, and says nothing until it is done
+  await page.fill('#pa-password', keys.basic.password);
+  await page.click('#pa-submit');
+  await sleep(9500);
+  await ctl('slow=0');
+  const st = await page.evaluate(() => [document.documentElement.dataset.paState, document.getElementById('pa-message').textContent, document.getElementById('pa-busy').hidden]);
+  row('a worker still working after 9 s (past the old 8 s) is waited for, not called a network failure', st[0] !== 'network' && st[1] === '' && st[2] === false, JSON.stringify(st));
+  await page.waitForFunction(() => window.__done, null, { timeout: 60000 }).then(() => row('...and the app opens when it is done', true), () => row('...and the app opens when it is done', false));
+  await ctx.close();
+}
+// A link-only app whose name moved: ask for the new link, not a password.
+await scenario('21-new-link', 'new-link', {
+  setup: async (page) => {
+    await point('moves', 'linkonly');
+    await page.goto(site('moves', '/#k=' + keys.linkonly.publicationKey));
+    await until(page, 'link');
+    await page.check('#pa-remember');
+    await page.click('#pa-submit');
+    await page.waitForFunction(() => window.__done, null, { timeout: 40000 });
+    await point('moves', 'basic-v2');
+    await page.reload();
+    await until(page, 'new-password');
+    await point('moves', 'linkonly');
+    await page.reload();
+    await until(page, 'new-link');
+    if (!seen.nl) {
+      seen.nl = true;
+      const t = await page.evaluate(() => [document.getElementById('pa-heading').textContent, document.getElementById('pa-detail').textContent, document.getElementById('pa-password-label').textContent]);
+      row('a changed link-only app says "has changed", asks for the new link (never a new password)', /This app has changed/.test(t.join(' ')) && /new link/.test(t[1]) && !/password/.test(t[0] + t[1]) && t[2] === 'Link or key', JSON.stringify(t));
+    }
+  },
+});
+await point('moves', 'basic');
+// Copy link where the clipboard is refused: the link itself, to press and hold.
+await scenario('22-copy-fallback', 'unsupported', {
+  prep: (ctx) =>
+    ctx.addInitScript(() => {
+      Object.defineProperty(Navigator.prototype, 'serviceWorker', { get: () => undefined });
+      Object.defineProperty(Navigator.prototype, 'clipboard', { get: () => undefined });
+      document.execCommand = () => false;
+    }),
+  setup: async (page) => {
+    await page.goto(site('basic', '/#k=' + keys.basic.publicationKey));
+    await until(page, 'unsupported');
+    await page.click('#pa-copy');
+    await page.waitForSelector('#pa-copy-url', { state: 'visible', timeout: 3000 });
+    if (!seen.cf) {
+      seen.cf = true;
+      const t = await page.evaluate(() => [document.getElementById('pa-detail').textContent, document.getElementById('pa-copy-url').value, document.getElementById('pa-copy-url').readOnly, document.getElementById('pa-copy-hint').textContent, document.getElementById('pa-copy-url').getBoundingClientRect().height]);
+      const fullLink = t[1] === site('basic', '/#k=' + keys.basic.publicationKey); // the whole link, key included (a bare prefix would not open the app)
+      row('unsupported: detail says to open it in Safari or Chrome; a refused copy shows the link in a readonly field with "Press and hold to copy."', t[0] === 'Copy the link, then open it in Safari or Chrome.' && fullLink && t[2] && t[3] === 'Press and hold to copy.' && t[4] >= 44, JSON.stringify([t[0], fullLink, t[2], t[3], t[4]]));
+    }
+  },
+  sizes: ['phone360', 'desktop'],
+});
+// Copy details, on the error screens: the reason, the builds, the worker state and a class and a code per failure. Nothing else.
+{
+  const ctx = await browser.newContext({ viewport: SIZES.phone360, permissions: PERM });
+  const page = await ctx.newPage();
+  await ctl('pubDown=1');
+  await page.goto(site('basic'));
+  await until(page, 'network');
+  await ctl('pubDown=0');
+  await page.click('#pa-details');
+  await sleep(200);
+  const clip = await page.evaluate(() => navigator.clipboard.readText());
+  row('network screen: "Copy details" copies the reason, the loader build, the worker state and recent failures', /^Private app details\nreason: config\nloader: \d{4}-\d{2}-\d{2}\nworker: [^\n]+\nrecent: [^\n]+$/.test(clip) && !/http|\//.test(clip.replace(/\n/g, ' ').replace(/Private app details/, '')) , JSON.stringify(clip));
+  await ctx.close();
+}
+{
+  const ctx = await browser.newContext({ viewport: SIZES.phone360, permissions: PERM });
+  await ctx.addInitScript(() => Object.defineProperty(Navigator.prototype, 'serviceWorker', { get: () => undefined }));
+  const page = await ctx.newPage();
+  await page.goto(site('basic'));
+  await until(page, 'unsupported');
+  await page.click('#pa-details');
+  await sleep(200);
+  const clip = await page.evaluate(() => navigator.clipboard.readText());
+  row('unsupported screen: "Copy details" says why (the worker could not register) and that there is no worker', /reason: register-TypeError\nloader: \d{4}-\d{2}-\d{2}\nworker: none/.test(clip), JSON.stringify(clip));
+  await ctx.close();
+}
+{
+  // The worker's failures are class:reason only.
+  const ctx = await browser.newContext({ viewport: SIZES.phone360 });
+  const page = await ctx.newPage();
+  await page.goto(site('basic'));
+  await until(page, 'password');
+  // A known failure: the worker is asked to open with publication.json down, which it notes as net:config.
+  await ctl('configDown=1');
+  await page.evaluate(() => new Promise((res) => { const ch = new MessageChannel(); ch.port1.onmessage = () => res(); navigator.serviceWorker.controller.postMessage({ t: 'unlock', key: 'A'.repeat(43), remember: false, page: false }, [ch.port2]); }));
+  await ctl('configDown=0');
+  const st = await page.evaluate(() => new Promise((res) => { const ch = new MessageChannel(); ch.port1.onmessage = (e) => res(e.data); navigator.serviceWorker.controller.postMessage({ t: 'status' }, [ch.port2]); }));
+  row('the worker status carries a build and failures as "class:reason" only, and reports the failure that was forced (net:config)', typeof st.build === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(st.build) && Array.isArray(st.fails) && st.fails.includes('net:config') && st.fails.length <= 20 && st.fails.every((f) => /^[a-z0-9]+:[a-z-]+$/.test(f)), JSON.stringify(st));
+  await ctx.close();
+}
+// "Remember" that the browser would not keep: the visitor is told, and the tab holds the key for now.
+await scenario('23-not-kept', 'opening', {
+  prep: (ctx) =>
+    ctx.addInitScript(() => {
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k, v) {
+        if (k === 'pa_go') setTimeout(() => window.stop(), 0);
+        return set.call(this, k, v);
+      };
+    }),
+  setup: async (page) => {
+    // A database of a newer version already there: the worker's store cannot be opened, so nothing can be kept.
+    await page.goto(site('basic', '/_pa/unlock.css'));
+    await page.evaluate(() => new Promise((res, rej) => { const r = indexedDB.open('private-app', 7); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => { r.result.close(); res(true); }; r.onerror = () => rej(r.error); }));
+    await page.goto(site('basic'));
+    await until(page, 'password');
+    await page.fill('#pa-password', keys.basic.password);
+    await page.check('#pa-remember');
+    await page.click('#pa-submit');
+    await page.waitForFunction(() => document.documentElement.dataset.paState === 'opening', null, { timeout: 30000 });
+    if (!seen.nk) {
+      seen.nk = true;
+      const t = await page.evaluate(() => [document.getElementById('pa-detail').textContent, !!sessionStorage.getItem('__pa_k')]);
+      row('remember on but not kept: "This browser didn\'t keep it. You\'ll need it again next time.", and the tab holds the key', t[0] === "This browser didn't keep it. You'll need it again next time." && t[1] === true, JSON.stringify(t));
+      // The worker agrees: the key is not remembered (it lives with this tab), whatever the unlock said first.
+      const mem = await page.evaluate(() => new Promise((res) => { const ch = new MessageChannel(); ch.port1.onmessage = (e) => res(e.data.remembered); navigator.serviceWorker.controller.postMessage({ t: 'status' }, [ch.port2]); }));
+      row('remember on but not kept: the worker status does not say remembered', mem === false, String(mem));
+    }
+  },
+});
+// A page the worker cannot load, styled like the unlock page.
+{
+  const ctx = await browser.newContext({ viewport: SIZES.phone360 });
+  const page = await ctx.newPage();
+  await page.goto(site('basic'));
+  await until(page, 'password');
+  await page.fill('#pa-password', keys.basic.password);
+  await page.press('#pa-password', 'Enter');
+  await page.waitForFunction(() => window.__done, null, { timeout: 40000 });
+  await page.evaluate(async () => { for (const n of await caches.keys()) await caches.delete(n); });
+  await ctl('down=1');
+  await page.goto(site('basic', '/lead-space.html'), { waitUntil: 'domcontentloaded' }).catch(() => {});
+  await page.waitForSelector('#pa-reload', { timeout: 30000 }).catch(() => {});
+  await sleep(300);
+  for (const scheme of SCHEMES) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.screenshot({ path: path.join(SHOTS, `24-load-failed-${scheme}-phone360.png`), fullPage: true });
+  }
+  await page.setViewportSize(SIZES.desktop);
+  for (const scheme of SCHEMES) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.screenshot({ path: path.join(SHOTS, `24-load-failed-${scheme}-desktop.png`), fullPage: true });
+  }
+  const t = await page.evaluate(() => [document.getElementById('pa-heading').textContent, document.getElementById('pa-detail').textContent, document.getElementById('pa-reload').textContent]);
+  row('a page that cannot be loaded: styled, "Couldn\'t load this page.", "Check your connection and try again.", Try again', t[0] === "Couldn't load this page." && t[1] === 'Check your connection and try again.' && t[2] === 'Try again', JSON.stringify(t));
+  await ctl('down=0');
   await ctx.close();
 }
 

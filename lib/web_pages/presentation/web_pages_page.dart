@@ -471,10 +471,16 @@ class _WebPageActions {
   final WebPage page;
   final WebPageLink link;
 
+  /// Set when the last [_url] found no link because a key could not be read
+  /// (a failed read), rather than because the drive is locked: 'app' or
+  /// 'page'. Null otherwise.
+  String? _keyReadFailed;
+
   /// The link to open or copy: a private file page's carries the file's
   /// key, and a private drive or folder page's the page's key, for its
   /// owner. Null for a private page whose drive this session can't open.
   Future<String?> _url({bool share = false}) async {
+    _keyReadFailed = null;
     if (!page.isPrivate) return link.url;
     final publication = page.publication;
     // An app that opens with a password has a link that is safe to post: only
@@ -526,10 +532,14 @@ class _WebPageActions {
             app.settings, await driveKey.key.extractBytes(),
             allowApp: true);
         key = bytes == null ? null : b64u(bytes);
+        // The drive is open but its key doesn't open the app's owner slot:
+        // a failed read, not a locked drive.
+        if (bytes == null) _keyReadFailed = 'app';
       }
       return (key: key, hasPassword: hasPassword);
     } catch (e) {
       logger.w('[web pages] a private app key could not be read: $e');
+      _keyReadFailed = 'app';
       return null;
     }
   }
@@ -549,9 +559,11 @@ class _WebPageActions {
       if (settings == null) return null;
       final key = await ownerPublicationKey(
           settings, await driveKey.key.extractBytes());
+      if (key == null) _keyReadFailed = 'page';
       return key == null ? null : b64u(key);
     } catch (e) {
       logger.w('[web pages] a private page key could not be read: $e');
+      _keyReadFailed = 'page';
       return null;
     }
   }
@@ -563,8 +575,13 @@ class _WebPageActions {
     final url = await _url(share: true);
     if (url == null) {
       if (!context.mounted) return;
+      final strings = appLocalizationsOf(context);
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
-          content: Text(appLocalizationsOf(context).publishUnlockToCopyLink)));
+          content: Text(switch (_keyReadFailed) {
+        'app' => strings.webPagesAppKeyReadFailed,
+        'page' => strings.webPagesPageKeyReadFailed,
+        _ => strings.publishUnlockToCopyLink,
+      })));
       return;
     }
     await Clipboard.setData(ClipboardData(text: url));
@@ -581,6 +598,8 @@ class _WebPageActions {
   }
 
   bool get canUpdate => page.publication != null;
+
+  bool get isApp => page.kind == WebPageKind.app;
 
   /// The published view, as Publish to web opens it, with Update in it.
   Future<void> update() async {
@@ -652,11 +671,14 @@ class WebPageMenu extends StatelessWidget {
     return ListRowMenu(
       label: strings.showMenu,
       items: [
-        item(strings.publishOpenPage, icon(Icons.open_in_new), actions.open),
+        item(actions.isApp ? strings.publishOpenApp : strings.publishOpenPage,
+            icon(Icons.open_in_new), actions.open),
         item(strings.copyLink, icon(Icons.link), actions.copyLink),
         if (actions.canUpdate)
           item(
-            strings.webPagesUpdatePage,
+            actions.isApp
+                ? strings.webPagesUpdateApp
+                : strings.webPagesUpdatePage,
             publishToWebIcon(size: ListRowMenu.iconSize),
             actions.update,
           ),
@@ -698,13 +720,16 @@ class WebPageDetailsPanel extends StatelessWidget {
       title: page.title,
       toolbarActions: [
         DetailsPanelToolbarAction(
-          tooltip: strings.publishOpenPage,
+          tooltip:
+              actions.isApp ? strings.publishOpenApp : strings.publishOpenPage,
           icon: icon(Icons.open_in_new),
           onTap: actions.open,
         ),
         if (actions.canUpdate)
           DetailsPanelToolbarAction(
-            tooltip: strings.webPagesUpdatePage,
+            tooltip: actions.isApp
+                ? strings.webPagesUpdateApp
+                : strings.webPagesUpdatePage,
             icon: publishToWebIcon(size: defaultIconSize),
             onTap: actions.update,
           ),

@@ -53,12 +53,16 @@ const maxSealedBytes = 32 * 1024 * 1024;
 /// as usual.
 const knownDataCiphers = ['AES256-GCM', 'AES256-CTR'];
 
+/// A reader looks at this many entries of `slots`, and no more.
+const maxSlots = 8;
+
 const keyBytes = 32;
 const ivBytes = 12;
 const tagBytes = 16;
 
 const slotAadPrefix = 'ArDrive publication slot v1|';
-const sealedAadPrefix = 'ArDrive publication sealed v1|';
+String sealedAadPrefix(Object version) =>
+    'ArDrive publication sealed v$version|';
 const ownerInfoPrefix = 'ArDrive publication owner v1|';
 
 enum SealErrorCode {
@@ -199,6 +203,13 @@ String buildPrivatePublicationJson({
   ({String release, String manifest})? viewer,
 }) {
   assert(appFolderId == null || folderId == null);
+  // An app is opened by a loader of a release of the web app, which it must
+  // name.
+  if (appFolderId != null && appFolderId.isNotEmpty) {
+    _need(
+        viewer != null && viewer.release.isNotEmpty && _isTxId(viewer.manifest),
+        'an app must name its viewer release and manifest');
+  }
   final config = <String, Object?>{
     'version': privatePublicationVersion,
     'publicationId': publicationId,
@@ -216,6 +227,7 @@ String buildPrivatePublicationJson({
       'txId': sealedTxId,
       'cipher': sealCipher,
       'iv': sealedIv,
+      'v': sealedVersion,
     },
     'slots': slots,
     'title': title,
@@ -257,7 +269,7 @@ Map<String, Object?> _scopeOf(Map scope) =>
 /// identity and the text everyone sees. A sealed part reused under another
 /// drive, owner, scope, title or description does not open.
 String sealedAad(Map config) =>
-    sealedAadPrefix +
+    sealedAadPrefix(_sealedVersionOf(config)) +
     canonicalJson({
       'description': config['description'] ?? '',
       'driveId': config['driveId'],
@@ -266,6 +278,15 @@ String sealedAad(Map config) =>
       'scope': _scopeOf(config['scope'] as Map),
       'title': config['title'],
     });
+
+/// `sealed.v` of a publication.json: absent is 1.
+Object _sealedVersionOf(Map config) {
+  final sealed = config['sealed'];
+  if (sealed is Map && sealed.containsKey('v')) {
+    return _wholeNumber(sealed['v']) ?? sealed['v'] ?? 'null';
+  }
+  return sealedVersion;
+}
 
 class PasswordSlot {
   const PasswordSlot({
@@ -294,25 +315,35 @@ class PrivatePublication {
     required this.config,
     required this.publicationId,
     required this.sealedIv,
-    required this.passwordSlot,
-    required this.ownerSlot,
+    required this.passwordSlots,
+    required this.ownerSlots,
   });
 
   final Map<String, dynamic> config;
   final String publicationId;
   final Uint8List sealedIv;
 
-  /// The first password slot, or null when there is none or it is
-  /// malformed or out of bounds. Such a page still opens by key.
-  final PasswordSlot? passwordSlot;
+  /// Every password slot this reader supports, in order, among the first
+  /// [maxSlots] entries of `slots`. A slot of an unknown kdf or cipher, or
+  /// malformed, or outside the bounds, is skipped and never run. Such a page
+  /// still opens by key or by another slot.
+  final List<PasswordSlot> passwordSlots;
 
-  /// The first owner slot, or null as for [passwordSlot].
-  final OwnerSlot? ownerSlot;
+  /// Every owner slot this reader supports, in order, as for [passwordSlots].
+  final List<OwnerSlot> ownerSlots;
+
+  /// The first of [passwordSlots], or null.
+  PasswordSlot? get passwordSlot => passwordSlots.firstOrNull;
+
+  /// The first of [ownerSlots], or null.
+  OwnerSlot? get ownerSlot => ownerSlots.firstOrNull;
 }
 
 /// The reader's checks on a version 3 publication.json, beyond JSON
-/// parsing. Only the first slot of each type is read; a password slot that
-/// is malformed or outside the bounds is never run.
+/// parsing. The first [maxSlots] entries of `slots` are looked at and every
+/// slot of a supported type, kdf and cipher is kept, in order; any other, and
+/// a password slot that is malformed or outside the bounds, is skipped and
+/// never run.
 ///
 /// A page is a drive or folder page, or, with [allowApp], also a private
 /// app's. The viewer, which has no loader, never allows one, so it never
@@ -352,6 +383,17 @@ PrivatePublication readPrivatePublication(
     _need(!config.containsKey(key), 'a private page has no $key');
   }
 
+  if (scope['type'] == 'app') {
+    final viewer = config['viewer'];
+    _need(
+      viewer is Map &&
+          viewer['release'] is String &&
+          (viewer['release'] as String).isNotEmpty &&
+          _isTxId(viewer['manifest']),
+      'an app must name its viewer release and manifest',
+    );
+  }
+
   final sealed = config['sealed'];
   _need(sealed is Map, 'sealed must be an object');
   sealed as Map;
@@ -360,53 +402,27 @@ PrivatePublication readPrivatePublication(
   _need(_isTxId(sealed['txId']), 'sealed.txId must be a transaction ID');
   _need(sealed['cipher'] == sealCipher, 'sealed.cipher must be $sealCipher');
   final sealedIv = fromB64u(sealed['iv'], bytes: ivBytes, what: 'sealed.iv');
+  // The sealed block's format version: absent is 1. A version this reader
+  // does not know is refused.
+  _need(
+    !sealed.containsKey('v') || _wholeNumber(sealed['v']) == sealedVersion,
+    'sealed.v must be $sealedVersion',
+  );
 
   final slotList = config['slots'];
   _need(slotList is List, 'slots must be an array');
-  final slots = (slotList as List).whereType<Map>().toList();
-
-  PasswordSlot? passwordSlot;
-  final p = slots.where((s) => s['type'] == 'password').firstOrNull;
-  if (p != null) {
+  final passwordSlots = <PasswordSlot>[];
+  final ownerSlots = <OwnerSlot>[];
+  for (final slot in (slotList as List).take(maxSlots)) {
+    if (slot is! Map) continue;
     try {
-      _need(p['kdf'] == 'argon2id' && p['cipher'] == sealCipher,
-          'unknown password slot');
-      checkArgon2Settings(p['m'], p['t'], p['p']);
-      final salt = fromB64u(p['salt'], what: 'slot salt');
-      if (salt.length < argon2SaltBytesBounds.$1 ||
-          salt.length > argon2SaltBytesBounds.$2) {
-        throw const SealError(
-            SealErrorCode.outOfBounds, 'a slot salt is 16 to 64 bytes');
+      if (slot['type'] == 'password') {
+        passwordSlots.add(_readPasswordSlot(slot));
+      } else if (slot['type'] == 'owner') {
+        ownerSlots.add(_readOwnerSlot(slot));
       }
-      passwordSlot = PasswordSlot(
-        salt: salt,
-        settings: Argon2Settings(
-          m: _wholeNumber(p['m'])!,
-          t: _wholeNumber(p['t'])!,
-          p: _wholeNumber(p['p'])!,
-        ),
-        iv: fromB64u(p['iv'], bytes: ivBytes, what: 'slot iv'),
-        wrapped: fromB64u(p['wrapped'],
-            bytes: keyBytes + tagBytes, what: 'slot wrapped'),
-      );
     } on SealError {
-      passwordSlot = null;
-    }
-  }
-
-  OwnerSlot? ownerSlot;
-  final o = slots.where((s) => s['type'] == 'owner').firstOrNull;
-  if (o != null) {
-    try {
-      _need(o['kdf'] == 'hkdf-sha256' && o['cipher'] == sealCipher,
-          'unknown owner slot');
-      ownerSlot = OwnerSlot(
-        iv: fromB64u(o['iv'], bytes: ivBytes, what: 'slot iv'),
-        wrapped: fromB64u(o['wrapped'],
-            bytes: keyBytes + tagBytes, what: 'slot wrapped'),
-      );
-    } on SealError {
-      ownerSlot = null;
+      // Unknown, malformed or out of bounds: skipped, never run.
     }
   }
 
@@ -414,8 +430,41 @@ PrivatePublication readPrivatePublication(
     config: config,
     publicationId: config['publicationId'] as String,
     sealedIv: sealedIv,
-    passwordSlot: passwordSlot,
-    ownerSlot: ownerSlot,
+    passwordSlots: passwordSlots,
+    ownerSlots: ownerSlots,
+  );
+}
+
+PasswordSlot _readPasswordSlot(Map p) {
+  _need(p['kdf'] == 'argon2id' && p['cipher'] == sealCipher,
+      'unknown password slot');
+  checkArgon2Settings(p['m'], p['t'], p['p']);
+  final salt = fromB64u(p['salt'], what: 'slot salt');
+  if (salt.length < argon2SaltBytesBounds.$1 ||
+      salt.length > argon2SaltBytesBounds.$2) {
+    throw const SealError(
+        SealErrorCode.outOfBounds, 'a slot salt is 16 to 64 bytes');
+  }
+  return PasswordSlot(
+    salt: salt,
+    settings: Argon2Settings(
+      m: _wholeNumber(p['m'])!,
+      t: _wholeNumber(p['t'])!,
+      p: _wholeNumber(p['p'])!,
+    ),
+    iv: fromB64u(p['iv'], bytes: ivBytes, what: 'slot iv'),
+    wrapped: fromB64u(p['wrapped'],
+        bytes: keyBytes + tagBytes, what: 'slot wrapped'),
+  );
+}
+
+OwnerSlot _readOwnerSlot(Map o) {
+  _need(o['kdf'] == 'hkdf-sha256' && o['cipher'] == sealCipher,
+      'unknown owner slot');
+  return OwnerSlot(
+    iv: fromB64u(o['iv'], bytes: ivBytes, what: 'slot iv'),
+    wrapped: fromB64u(o['wrapped'],
+        bytes: keyBytes + tagBytes, what: 'slot wrapped'),
   );
 }
 
@@ -595,7 +644,8 @@ const warnAppPaths = 5000;
 /// A path in an app's `paths`, in UTF-8 bytes.
 const maxAppPathBytes = 1024;
 
-/// The data encodings an app entry can name. Any other value is ignored.
+/// The data encodings an app entry can name. An entry with any other value is
+/// refused.
 const knownEncodings = ['gzip'];
 
 // C0, DEL and C1.
@@ -654,11 +704,12 @@ String? typeEssence(Object? type) {
 
 // The only types an AES256-CTR entry may have. CTR is not authenticated, so
 // it is limited to what a browser shows as data and never runs or renders as
-// a document.
+// a document. JSON and plain text are not on it: an app's own script reads
+// them as its data and acts on what they say, so they need the tag.
 const _ctrTypes = {
   'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif',
   'image/bmp', 'application/pdf', 'application/octet-stream',
-  'application/zip', 'application/json', 'text/plain', //
+  'application/zip', //
 };
 
 final _ctrFamily = RegExp(r'^(audio|video|font)/[^/]+$');
@@ -726,7 +777,7 @@ class SealedAppEntry {
   /// The file's ArFS key, 32 bytes.
   final Uint8List key;
 
-  /// `gzip`, or null: absent, or a value this reader does not know.
+  /// `gzip`, or null when absent.
   final String? encoding;
   final String? fileId;
 
@@ -758,11 +809,11 @@ SealedAppEntry _readAppEntry(String path, Object? entry) {
   // 12 bytes for both ciphers: the counter block is iv || 4-byte counter.
   final iv = fromB64u(entry['iv'], bytes: ivBytes, what: '$what.iv');
   final key = fromB64u(entry['key'], bytes: keyBytes, what: '$what.key');
-  // An encoding this reader does not know is not an error: the bytes are
-  // served as they are. A value that is not a string is no encoding at all.
+  // An encoding changes how the bytes are decoded, so one this reader does
+  // not know cannot be served: the entry is refused, never served as stored.
   final encoding = entry['encoding'];
-  _need(!entry.containsKey('encoding') || encoding is String,
-      '$what.encoding must be a string');
+  _need(!entry.containsKey('encoding') || knownEncodings.contains(encoding),
+      '$what.encoding must be gzip');
   final fileId = entry['fileId'];
   // The loader never reads fileId (it is for the owner's client): any string.
   _need(!entry.containsKey('fileId') || fileId is String,
@@ -784,7 +835,7 @@ SealedAppEntry _readAppEntry(String path, Object? entry) {
     cipher: cipher as String,
     iv: iv,
     key: key,
-    encoding: knownEncodings.contains(encoding) ? encoding as String : null,
+    encoding: encoding as String?,
     fileId: fileId as String?,
   );
 }
@@ -847,3 +898,101 @@ SealedAppBlock readSealedAppBlock(Object? block, Map config) {
 /// [text] in Unicode NFC, as this platform computes it (the browser's own in
 /// a browser). The form an app's paths are written in.
 String nfcOf(String text) => platform.nfc(text);
+
+/// The first key some object of [text] repeats (compared after unescaping, so
+/// `"a"` and `"\u0061"` are one key), or null. [text] must be valid JSON. An
+/// iterative scan: a hostile block may nest deeper than a recursive one can.
+/// `seal.mjs` `findDuplicateKey` is the reference.
+String? findDuplicateKey(String text) {
+  final stack = <Set<String>?>[]; // keys seen for an object, null for an array
+  var expectKey = false;
+  for (var i = 0; i < text.length; i++) {
+    final c = text.codeUnitAt(i);
+    if (c == 0x22) {
+      var j = i + 1;
+      while (text.codeUnitAt(j) != 0x22) {
+        j += text.codeUnitAt(j) == 0x5c ? 2 : 1;
+      }
+      if (expectKey) {
+        final key = jsonDecode(text.substring(i, j + 1)) as String;
+        final seen = stack.last!;
+        if (!seen.add(key)) return key;
+        expectKey = false;
+      }
+      i = j;
+    } else if (c == 0x7b) {
+      stack.add(<String>{});
+      expectKey = true;
+    } else if (c == 0x5b) {
+      stack.add(null);
+      expectKey = false;
+    } else if (c == 0x7d || c == 0x5d) {
+      stack.removeLast();
+      expectKey = false;
+    } else if (c == 0x2c) {
+      expectKey = stack.isNotEmpty && stack.last != null;
+    }
+  }
+  return null;
+}
+
+/// The decrypted sealed block's bytes as a value: strict UTF-8 (a byte order
+/// mark is not JSON), valid JSON, and no object with a repeated key at any
+/// depth. A repeated key is invalid, so no two readers can differ on which of
+/// two values wins.
+Object? parseSealedBlock(Uint8List bytes) {
+  // Dart's UTF-8 decoder drops a leading byte order mark, which JavaScript
+  // keeps and JSON.parse refuses. Refused here too, so a block has one
+  // spelling.
+  if (bytes.length >= 3 &&
+      bytes[0] == 0xef &&
+      bytes[1] == 0xbb &&
+      bytes[2] == 0xbf) {
+    _invalid('the sealed block is not JSON');
+  }
+  final String text;
+  try {
+    text = utf8.decode(bytes);
+  } on FormatException {
+    _invalid('the sealed block is not UTF-8');
+  }
+  final Object? block;
+  try {
+    block = jsonDecode(text);
+  } on FormatException {
+    _invalid('the sealed block is not JSON');
+  }
+  final repeated = findDuplicateKey(text);
+  _need(repeated == null,
+      'the sealed block repeats the key ${jsonEncode(repeated)}');
+  return block;
+}
+
+/// The top-level keys of a sealed block that a reader of this version
+/// defines, by kind of page.
+const _knownBlockKeys = {
+  'drive': [
+    'v',
+    'scope',
+    'pad',
+    'revision',
+    'rootFolderId',
+    'catalog',
+    'files',
+    'ciphers'
+  ],
+  'app': ['v', 'scope', 'pad', 'revision', 'index', 'fallback', 'paths'],
+};
+
+/// The keys of [block] this version does not define. A writer that updates a
+/// publication carries them into the new block unchanged. A writer that
+/// cannot read the block (a `v` or `scope.type` it does not know) cannot get
+/// here: the reader refuses it, and so does the update.
+Map<String, Object?> unknownBlockKeys(Map<String, Object?> block, Map config) {
+  final known = _knownBlockKeys[
+      (config['scope'] as Map)['type'] == 'app' ? 'app' : 'drive']!;
+  return {
+    for (final MapEntry(:key, :value) in block.entries)
+      if (!known.contains(key)) key: value,
+  };
+}

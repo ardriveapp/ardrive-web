@@ -97,7 +97,10 @@ class PublishAppSettings extends StatelessWidget {
           ),
           hint(state.appOpens == AppOpensWith.link
               ? strings.publishAppOpenLinkHint
-              : strings.publishAppOpenPasswordHint),
+              : state.isUpdate
+                  // The link it was published with still opens it.
+                  ? strings.publishAppOpenPasswordUpdateHint
+                  : strings.publishAppOpenPasswordHint),
           if (state.appOpens == AppOpensWith.password) ...[
             const SizedBox(height: ArDriveSpacing.sm),
             const PublishPasswordField(required: true),
@@ -177,10 +180,21 @@ class PublishAppBlocked extends StatelessWidget {
       AppBlockerKind.unsupportedCipher => (strings.publishAppBlockCipher, true),
       AppBlockerKind.noKey => (strings.publishAppBlockNoKey, true),
       AppBlockerKind.ctrType => (strings.publishAppBlockCtrType, true),
+      AppBlockerKind.ctrIndex => (strings.publishAppBlockCtrIndex, true),
+      AppBlockerKind.unknownEncoding => (strings.publishAppBlockEncoding, true),
       AppBlockerKind.gzipOnCtr => (strings.publishAppBlockGzip, true),
       AppBlockerKind.gzipTooLarge => (strings.publishAppBlockGzip, true),
       AppBlockerKind.storedSizeMismatch => (
           strings.publishAppBlockStoredSize,
+          true
+        ),
+      AppBlockerKind.newerPending => (
+          strings.publishAppBlockNewerPending(
+              blocker.count ?? blocker.paths.length),
+          true
+        ),
+      AppBlockerKind.pendingFiles => (
+          strings.publishAppBlockPending(blocker.count ?? blocker.paths.length),
           true
         ),
     };
@@ -284,6 +298,8 @@ class PublishAppReview extends StatelessWidget {
         strings.publishAppLeftOutPending(leftOut.pending.length),
       if (leftOut != null && leftOut.failed.isNotEmpty)
         strings.publishLeftOutFailed(leftOut.failed.length),
+      if (leftOut != null && leftOut.ctrType.isNotEmpty)
+        strings.publishAppLeftOutCtr(leftOut.ctrType.length),
     ];
     final opensWith =
         state.hasPassword || state.appOpens == AppOpensWith.password
@@ -381,6 +397,23 @@ class PublishAppReview extends StatelessWidget {
           const SizedBox(height: ArDriveSpacing.md),
           Text(strings.publishAppWorkerNote,
               style: typography.paragraphNormal(color: colors.textMid)),
+        ],
+        if (report != null && report.earlierUsed.isNotEmpty) ...[
+          const SizedBox(height: ArDriveSpacing.md),
+          Text(
+              strings.publishAppEarlierUsed([
+                ...report.earlierUsed.take(appReviewListLimit),
+                if (report.earlierUsed.length > appReviewListLimit)
+                  strings.publishAppAndMore(
+                      report.earlierUsed.length - appReviewListLimit),
+              ].join(', ')),
+              style: typography.paragraphNormal(color: colors.textMid)),
+        ],
+        if (report != null && report.slowLarge.isNotEmpty) ...[
+          const SizedBox(height: ArDriveSpacing.md),
+          Text(strings.publishAppSlowLarge,
+              style: typography.paragraphNormal(color: colors.textMid)),
+          ..._pathLines(context, strings, report.slowLarge),
         ],
         if (report != null && report.isLarge) ...[
           const SizedBox(height: ArDriveSpacing.md),

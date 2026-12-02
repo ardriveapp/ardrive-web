@@ -177,6 +177,10 @@ void main() {
     when(() => profile.logoutIfWalletMismatch()).thenAnswer((_) async => false);
     when(() => repository.readRelease(any()))
         .thenAnswer((_) async => _release());
+    when(() => repository.readTransactionOwner(any()))
+        .thenAnswer((_) async => fakeUserJson.walletAddress);
+    when(() => repository.bytesAgreeOnSecondGateway(any(), any()))
+        .thenAnswer((_) async => true);
     when(() => repository.readDataCiphers(any())).thenAnswer((i) async => {
           for (final id in i.positionalArguments.first as Iterable<String>)
             if (cipherTags[id] != null) id: cipherTags[id]!,
@@ -401,14 +405,82 @@ void main() {
       await c.close();
     });
 
-    test('files not confirmed yet are left out, and listed', () async {
+    test('files not confirmed yet stop the publish until the owner chooses',
+        () async {
       await file('ffffffff-0000-4000-8000-000000000009', 'late.js', _appFolder,
           status: TransactionStatus.pending);
       final c = cubit();
       await c.load();
       await c.review();
+      expect(c.state.stage, PublishStage.blocked);
+      final report = c.state.appReview!.report;
+      expect(report.canLeaveOut, isTrue);
+      expect(report.blockers.single.kind, AppBlockerKind.pendingFiles);
+      expect(report.blockers.single.paths, ['late.js']);
+
+      await c.publishWithoutThem();
       expect(c.state.stage, PublishStage.review, reason: c.state.failure);
       expect(c.state.appReview!.report.leftOut.pending, ['late.js']);
+      await c.close();
+    });
+
+    test('a pending newer version of a published file is never dropped',
+        () async {
+      const id = 'ffffffff-0000-4000-8000-00000000000a';
+      await file(id, 'main.js', _appFolder);
+      // Version 2, uploaded and not confirmed yet.
+      for (final tx in ['${id}Meta2', '${id}Data2']) {
+        await db.into(db.networkTransactions).insert(
+            NetworkTransactionsCompanion.insert(
+                id: tx, status: const Value(TransactionStatus.pending)));
+      }
+      await db.into(db.fileRevisions).insert(FileRevisionsCompanion.insert(
+            fileId: id,
+            driveId: _driveId,
+            name: 'main.js',
+            parentFolderId: _appFolder,
+            size: 2,
+            lastModifiedDate: DateTime.utc(2026),
+            dateCreated: Value(DateTime.utc(2027)),
+            metadataTxId: '${id}Meta2',
+            dataTxId: '${id}Data2',
+            action: RevisionAction.uploadNewVersion,
+          ));
+      const newest = Value('${id}Data2');
+      await (db.update(db.fileEntries)..where((f) => f.id.equals(id)))
+          .write(const FileEntriesCompanion(dataTxId: newest));
+      cipherTags['${id}Data'] =
+          DataCipherTags(cipher: 'AES256-GCM', iv: b64u(List.filled(12, 3)));
+      final priced = capture();
+      final c = cubit();
+      await c.load();
+      await c.review();
+      expect(c.state.stage, PublishStage.blocked);
+      final report = c.state.appReview!.report;
+      expect(report.blocker(AppBlockerKind.newerPending)!.paths, ['main.js']);
+
+      await c.publishWithoutThem();
+      expect(c.state.stage, PublishStage.review, reason: c.state.failure);
+      expect(priced.last.privateApp!.paths['main.js']!.dataTxId, '${id}Data');
+      expect(c.state.appReview!.report.earlierUsed, ['main.js']);
+      await c.close();
+    });
+
+    test('Publish without them pressed twice starts one review', () async {
+      await file('ffffffff-0000-4000-8000-00000000000b', 'late.js', _appFolder,
+          status: TransactionStatus.pending);
+      final priced = capture();
+      final c = cubit();
+      await c.load();
+      await c.review();
+      expect(c.state.stage, PublishStage.blocked);
+      await Future.wait([c.publishWithoutThem(), c.publishWithoutThem()]);
+      expect(c.state.stage, PublishStage.review, reason: c.state.failure);
+      // One review, so one pricing of the job.
+      expect(priced, hasLength(1));
+      final pricings = priced.length;
+      await c.publishWithoutThem();
+      expect(priced.length, pricings, reason: 'not blocked any more');
       await c.close();
     });
 
@@ -491,7 +563,7 @@ void main() {
 
   group('an update', () {
     Future<(Map<String, dynamic>, PrivateAppPlan)> firstVersion(
-        {String? password}) async {
+        {String? password, Map<String, Object?>? extraBlockKeys}) async {
       final ring = await FileKeys(driveDao: db.driveDao)
           .forDrive(_driveId, cipherKey: fakeUserJson.cipherKey);
       final tree = await db.driveDao.getFolderTree(_driveId, _appFolder);
@@ -526,7 +598,31 @@ void main() {
           'iv': b64u(List.filled(12, 1)),
         },
         'slots': plan.slots,
+        'viewer': {'release': 'v3.1.0', 'manifest': 'V' * 43},
       };
+      // The sealed list the earlier version published, which an update opens
+      // to carry forward what this reader does not define.
+      final sealed = await Sealing().sealBlock(
+          plan.publicationKey,
+          Uint8List.fromList(List.filled(12, 1)),
+          padSealedBlock({
+            'v': 1,
+            'scope': {'type': 'app', 'folderId': _appFolder},
+            'index': 'index.html',
+            'paths': {
+              'index.html': SealedAppEntry(
+                dataTxId: 'D' * 43,
+                size: 1,
+                type: 'text/html',
+                cipher: 'AES256-GCM',
+                iv: Uint8List.fromList(List.filled(12, 3)),
+                key: Uint8List.fromList(List.filled(32, 5)),
+              ).toJson(),
+            },
+            ...?extraBlockKeys,
+          }),
+          settings);
+      when(() => repository.readData('S' * 43)).thenAnswer((_) async => sealed);
       return (settings, plan);
     }
 
@@ -546,6 +642,10 @@ void main() {
       final (settings, first) = await firstVersion();
       when(() => repository.readAppContent('OLD')).thenAnswer((_) async =>
           PublishedApp(
+              configTxId: 'OLDCFG',
+              configSha256: const [1],
+              manifestSha256: const [2],
+              paths: {'sealed': 'S' * 43},
               settings: settings,
               folderId: _appFolder,
               title: 'Old title',
@@ -570,11 +670,221 @@ void main() {
       await c.close();
     });
 
+    Future<PublishCubit> loadedUpdate(
+      Map<String, dynamic> settings, {
+      Publication? previous,
+      String? configTxId = 'OLDCFG',
+    }) async {
+      when(() => repository.readAppContent('OLD')).thenAnswer((_) async =>
+          PublishedApp(
+              configTxId: configTxId,
+              configSha256: const [1],
+              manifestSha256: const [2],
+              paths: {'sealed': 'S' * 43},
+              settings: settings,
+              folderId: _appFolder,
+              title: 't',
+              description: ''));
+      final c = cubit(previous: previous ?? previousOf());
+      await c.load();
+      return c;
+    }
+
+    test('keys this reader does not define are written forward', () async {
+      final (settings, first) = await firstVersion(extraBlockKeys: {
+        'future': {'a': 1},
+        'x-note': 'kept',
+      });
+      final priced = capture();
+      final c = await loadedUpdate(settings);
+      expect(c.state.stage, PublishStage.look, reason: c.state.blockedReason);
+      await c.review();
+      expect(c.state.stage, PublishStage.review, reason: c.state.failure);
+      final block = priced.last.privateApp!.sealedBlock();
+      expect(block['future'], {'a': 1});
+      expect(block['x-note'], 'kept');
+      expect(block['v'], 1, reason: 'the keys it defines are this reader\'s');
+      expect(first, isNotNull);
+      await c.close();
+    });
+
+    test('a list this version can not read refuses the update', () async {
+      final (settings, first) = await firstVersion();
+      final unknown = await Sealing().sealBlock(
+          first.publicationKey,
+          Uint8List.fromList(List.filled(12, 1)),
+          padSealedBlock({
+            'v': 99,
+            'scope': {'type': 'app', 'folderId': _appFolder},
+            'index': 'index.html',
+            'paths': <String, Object?>{},
+          }),
+          settings);
+      when(() => repository.readData('S' * 43))
+          .thenAnswer((_) async => unknown);
+      final c = await loadedUpdate(settings);
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blockedReason, contains("can't be updated here"));
+      await c.close();
+    });
+
+    test('settings signed by someone else are never built on', () async {
+      final (settings, _) = await firstVersion();
+      when(() => repository.readTransactionOwner('OLDCFG'))
+          .thenAnswer((_) async => 'someone-else');
+      final c = await loadedUpdate(settings);
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blockedReason, contains("weren't signed by this drive"));
+      await c.close();
+    });
+
+    test('a signer not indexed yet is "try again", not an accusation',
+        () async {
+      final (settings, _) = await firstVersion();
+      when(() => repository.readTransactionOwner('OLDCFG'))
+          .thenAnswer((_) async => null);
+      final c = await loadedUpdate(settings);
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blockedReason, contains("isn't confirmed yet"));
+      expect(c.state.blockedReason, isNot(contains('signed')));
+      await c.close();
+      expect((await loadedUpdate(settings, configTxId: null)).state.stage,
+          PublishStage.blocked);
+    });
+
+    test('a failed read of the earlier list is "try again", not the format',
+        () async {
+      final (settings, _) = await firstVersion();
+      when(() => repository.readData('S' * 43))
+          .thenThrow(const PublicationReadException('down'));
+      final c = await loadedUpdate(settings);
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blockedReason, contains('Try again in a minute'));
+      await c.close();
+    });
+
+    test('a signer that can not be asked is "try again"', () async {
+      final (settings, _) = await firstVersion();
+      when(() => repository.readTransactionOwner('OLDCFG'))
+          .thenThrow(const PublicationReadException('down'));
+      final c = await loadedUpdate(settings);
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blockedReason, contains('Try again'));
+      await c.close();
+    });
+
+    test('settings of another scope than the oldest version are refused',
+        () async {
+      final (settings, _) = await firstVersion();
+      final other = {
+        ...settings,
+        'scope': {'type': 'folder', 'folderId': _appFolder},
+      };
+      final c = await loadedUpdate(other);
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blockedReason, contains('began as'));
+      await c.close();
+    });
+
+    test('settings that differ on a second gateway refuse the update',
+        () async {
+      final (settings, _) = await firstVersion();
+      when(() => repository.bytesAgreeOnSecondGateway('OLDCFG', any()))
+          .thenAnswer((_) async => false);
+      final c = await loadedUpdate(settings);
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blockedReason, contains('differ between gateways'));
+      await c.close();
+    });
+
+    test('a manifest that differs on a second gateway refuses the update',
+        () async {
+      final (settings, _) = await firstVersion();
+      when(() => repository.bytesAgreeOnSecondGateway('OLD', any()))
+          .thenAnswer((_) async => false);
+      final c = await loadedUpdate(settings);
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blockedReason, contains('differ between gateways'));
+      await c.close();
+    });
+
+    test('a manifest no second gateway can confirm is try again', () async {
+      final (settings, _) = await firstVersion();
+      when(() => repository.bytesAgreeOnSecondGateway('OLD', any()))
+          .thenAnswer((_) async => null);
+      final c = await loadedUpdate(settings);
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blockedReason, contains('Try again in a minute'));
+      await c.close();
+    });
+
+    test('no second gateway to ask is try again', () async {
+      final (settings, _) = await firstVersion();
+      when(() => repository.bytesAgreeOnSecondGateway('OLDCFG', any()))
+          .thenAnswer((_) async => null);
+      final c = await loadedUpdate(settings);
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blockedReason, contains('Try again in a minute'));
+      await c.close();
+    });
+
+    test('settings of another publication are refused', () async {
+      final (settings, _) = await firstVersion();
+      final c = await loadedUpdate(
+          {...settings, 'publicationId': 'someone-elses-publication'});
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blockedReason, contains("aren't those of this"));
+      await c.close();
+    });
+
+    test('settings naming another folder than the publication are refused',
+        () async {
+      final (settings, _) = await firstVersion();
+      final other = {
+        ...settings,
+        'scope': {'type': 'app', 'folderId': 'someone-elses-folder'},
+      };
+      final c = await loadedUpdate(other);
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blockedReason, contains('began as'));
+      await c.close();
+    });
+
+    test('a latest version that is not of the oldest kind is refused',
+        () async {
+      final (settings, _) = await firstVersion();
+      final mixed = Publication([
+        PublishedVersion(
+          txId: 'OLD',
+          publicationId: _publicationId,
+          driveId: _driveId,
+          scope: const PublicationFolderScope(_appFolder),
+          publishedAt: DateTime.utc(2026, 11, 2),
+          isApp: true,
+        ),
+        PublishedVersion(
+          txId: 'FIRST',
+          publicationId: _publicationId,
+          driveId: _driveId,
+          scope: const PublicationFolderScope(_appFolder),
+          publishedAt: DateTime.utc(2026, 11, 1),
+        ),
+      ]);
+      final c = await loadedUpdate(settings, previous: mixed);
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blockedReason, contains('began as'));
+      await c.close();
+    });
+
     test('an app with a password keeps it, and can not drop it', () async {
       final (settings, _) =
           await firstVersion(password: 'a long password here!');
       when(() => repository.readAppContent('OLD')).thenAnswer((_) async =>
           PublishedApp(
+              configTxId: 'OLDCFG',
+              configSha256: const [1],
+              manifestSha256: const [2],
+              paths: {'sealed': 'S' * 43},
               settings: settings,
               folderId: _appFolder,
               title: 't',
@@ -592,10 +902,49 @@ void main() {
       await c.close();
     });
 
+    test('a password is refused when its slot would be past the readable ones',
+        () async {
+      final (settings, _) = await firstVersion();
+      final crowded = {
+        ...settings,
+        'slots': [
+          ...settings['slots'] as List,
+          for (var i = 0; i < 7; i++) {'type': 'future', 'n': i},
+        ],
+      };
+      expect((crowded['slots'] as List), hasLength(8));
+      final priced = capture();
+      final c = await loadedUpdate(crowded);
+      expect(c.state.stage, PublishStage.look, reason: c.state.blockedReason);
+      // Priced for a link first, so a job and a cost exist to go stale.
+      await c.review();
+      expect(c.state.stage, PublishStage.review, reason: c.state.failure);
+      expect(c.state.cost, isNotNull);
+      c.back();
+      priced.clear();
+      c.setAppOpens(AppOpensWith.password);
+      c.setPassword('correct horse battery staple wobble');
+      await c.review();
+      expect(c.state.stage, PublishStage.failed);
+      expect(c.state.failure, contains('too many access entries'));
+      expect(priced, isEmpty, reason: 'nothing was priced');
+      // Publish can't send a job priced before: there is none, and no cost.
+      expect(c.state.cost, isNull);
+      await c.publish();
+      expect(c.state.stage, PublishStage.failed);
+      verifyNever(
+          () => publisher.publish(any(), any(), onStep: any(named: 'onStep')));
+      await c.close();
+    });
+
     test('a password can be added once, to an app that had none', () async {
       final (settings, _) = await firstVersion();
       when(() => repository.readAppContent('OLD')).thenAnswer((_) async =>
           PublishedApp(
+              configTxId: 'OLDCFG',
+              configSha256: const [1],
+              manifestSha256: const [2],
+              paths: {'sealed': 'S' * 43},
               settings: settings,
               folderId: _appFolder,
               title: 't',
@@ -708,6 +1057,7 @@ void main() {
           'iv': b64u(List.filled(12, 1)),
         },
         'slots': slots,
+        'viewer': {'release': 'v3.1.0', 'manifest': 'V' * 43},
       };
       final entry = SealedAppEntry(
         dataTxId: 'D' * 43,
@@ -744,6 +1094,9 @@ void main() {
         {Uint8List? sealed}) async {
       when(() => repository.readAppContent('OLD')).thenAnswer((_) async =>
           PublishedApp(
+              configTxId: 'OLDCFG',
+              configSha256: const [1],
+              manifestSha256: const [2],
               settings: settings,
               folderId: _appFolder,
               title: 'Old title',
@@ -779,13 +1132,11 @@ void main() {
       await c.close();
     });
 
-    test('a list that cannot be read leaves the defaults, and still opens',
-        () async {
+    test('a list that cannot be read is why an update is refused', () async {
       final (settings, _) = await earlier(index: 'other.html');
       final c = await opened(settings);
-      expect(c.state.stage, PublishStage.look);
-      expect(c.state.appIndex, 'index.html');
-      expect(c.state.appSinglePage, isTrue);
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blockedReason, contains("can't be updated here"));
       await c.close();
     });
   });

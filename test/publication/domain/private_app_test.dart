@@ -131,8 +131,12 @@ Future<PrivateAppPlanResult> _prepare(
   String? fallback,
   Uint8List? publicationKey,
   List<Map<String, Object?>>? previousSlots,
+  Set<String> leaveOut = const {},
+  Map<String, FileEntry> earlier = const {},
 }) =>
     PrivateAppPlan.prepare(
+      leaveOut: leaveOut,
+      earlier: earlier,
       tree: tree,
       statuses: drive.statuses,
       lookup: (lookup ?? _Lookup(drive.indexed(tree))).call,
@@ -227,6 +231,7 @@ void main() {
         },
         'slots': plan.slots,
         'privacy': 'private',
+        'viewer': {'release': 'v3.1.0', 'manifest': 'V' * 43},
       };
       final sealed = await sealing.sealBlock(plan.publicationKey,
           Uint8List.fromList(List.filled(12, 7)), block, config);
@@ -241,13 +246,12 @@ void main() {
     test('only gzip is carried as an encoding', () async {
       final tree = drive.app(files: [
         drive.file('index.html'),
-        drive.file('a.js', metadata: '{"dataContentEncoding":"br"}'),
         drive.file('b.js', metadata: '{"dataContentEncoding":7}'),
         drive.file('c.js', metadata: 'not json'),
         drive.file('d.js', metadata: '{"other":"gzip"}'),
       ]);
       final plan = (await _prepare(drive, tree)).plan!;
-      for (final path in ['a.js', 'b.js', 'c.js', 'd.js']) {
+      for (final path in ['b.js', 'c.js', 'd.js']) {
         expect(plan.paths[path]!.encoding, isNull, reason: path);
       }
     });
@@ -293,7 +297,13 @@ void main() {
         drive.file('broken.js', status: TransactionStatus.failed),
       ]);
       final lookup = _Lookup(drive.indexed(tree));
-      final result = await _prepare(drive, tree, lookup: lookup);
+      final blocked = await _prepare(drive, tree);
+      // Pending files are a soft block: the owner chooses to leave them out.
+      expect(blocked.plan, isNull);
+      expect(blocked.report.canLeaveOut, isTrue);
+      expect(blocked.report.blockers.single.kind, AppBlockerKind.pendingFiles);
+      final result =
+          await _prepare(drive, tree, lookup: lookup, leaveOut: {'new.js'});
       expect(result.plan!.paths.keys, ['index.html']);
       expect(result.report.leftOut.pending, ['new.js']);
       expect(result.report.leftOut.failed, ['broken.js']);
@@ -599,6 +609,204 @@ void main() {
       // huge.bin has a type that does not parse, so it is a binary file.
       expect(result.report.blocker(AppBlockerKind.ctrType)!.paths,
           ['huge.html', 'huge.svg']);
+    });
+
+    test(
+        'a CTR file of an unchecked type is a soft block the owner can leave out',
+        () async {
+      final tree = drive.app(files: [
+        drive.file('index.html'),
+        drive.file('huge.html', type: 'text/html'),
+      ]);
+      final answer = drive.indexed(tree);
+      for (final f
+          in tree.files.values.where((f) => f.name.startsWith('huge'))) {
+        answer[f.dataTxId] = DataCipherTags(cipher: 'AES256-CTR', iv: _iv);
+      }
+      final blocked = await _prepare(drive, tree, lookup: _Lookup(answer));
+      expect(blocked.plan, isNull);
+      expect(blocked.report.canLeaveOut, isTrue);
+      final chosen = await _prepare(drive, tree,
+          lookup: _Lookup(answer), leaveOut: {'huge.html'});
+      expect(chosen.plan!.paths.keys, ['index.html']);
+      expect(chosen.report.leftOut.ctrType, ['huge.html']);
+    });
+
+    test('an index that is of an unchecked type can not be left out', () async {
+      final tree = drive.app(files: [
+        drive.file('index.html', type: 'text/html'),
+      ]);
+      final answer = {
+        for (final f in tree.files.values)
+          f.dataTxId: DataCipherTags(cipher: 'AES256-CTR', iv: _iv),
+      };
+      final result = await _prepare(drive, tree,
+          lookup: _Lookup(answer), leaveOut: {'index.html'});
+      expect(result.plan, isNull);
+      expect(result.report.canLeaveOut, isFalse);
+    });
+
+    test('a pending file the owner did not agree to still blocks', () async {
+      final tree = drive.app(files: [
+        drive.file('index.html'),
+        drive.file('old.js', status: TransactionStatus.pending),
+        drive.file('later.js', status: TransactionStatus.pending),
+      ]);
+      final result = await _prepare(drive, tree, leaveOut: {'old.js'});
+      expect(result.plan, isNull);
+      expect(result.report.blockers.single.paths, ['later.js']);
+    });
+
+    group('a newer version that is pending', () {
+      late FolderNode tree;
+      late String jsId;
+      late Map<String, FileEntry> earlier;
+
+      setUp(() {
+        tree = drive.app(files: [
+          drive.file('index.html'),
+          drive.file('app.js', status: TransactionStatus.pending),
+          drive.file('new.js', status: TransactionStatus.pending),
+        ]);
+        final js = tree.files.values.firstWhere((f) => f.name == 'app.js');
+        jsId = js.id;
+        earlier = {
+          js.id: js.copyWith(dataTxId: _tx('data-v1'), size: 7),
+        };
+      });
+
+      test('blocks softly, never silently dropping the file', () async {
+        final result = await _prepare(drive, tree, earlier: earlier);
+        expect(result.plan, isNull);
+        final kinds = {for (final b in result.report.blockers) b.kind};
+        expect(
+            kinds, {AppBlockerKind.newerPending, AppBlockerKind.pendingFiles});
+        expect(result.report.blocker(AppBlockerKind.newerPending)!.paths,
+            ['app.js']);
+        expect(result.report.canLeaveOut, isTrue);
+        expect(result.report.leftOut.pending, ['new.js']);
+      });
+
+      test('the choice lists the last confirmed revision, and says so',
+          () async {
+        final answer = drive.indexed(tree);
+        answer[_tx('data-v1')] = DataCipherTags(cipher: 'AES256-GCM', iv: _iv);
+        final result = await _prepare(drive, tree,
+            lookup: _Lookup(answer),
+            earlier: earlier,
+            leaveOut: {'app.js', 'new.js'});
+        final plan = result.plan!;
+        expect(plan.paths.keys, containsAll(['index.html', 'app.js']));
+        expect(plan.paths['app.js']!.dataTxId, _tx('data-v1'));
+        expect(plan.paths['app.js']!.size, 7);
+        expect(result.report.earlierUsed, ['app.js']);
+        expect(plan.paths.keys, isNot(contains('new.js')),
+            reason: 'no confirmed revision: left out as before');
+        expect(result.report.leftOut.pending, ['new.js']);
+        expect(jsId, isNotEmpty);
+      });
+
+      test('a pending index with an earlier revision is offered, not missing',
+          () async {
+        final tree = drive.app(files: [
+          drive.file('index.html', status: TransactionStatus.pending),
+          drive.file('app.js'),
+        ]);
+        final index =
+            tree.files.values.firstWhere((f) => f.name == 'index.html');
+        final before = {
+          index.id: index.copyWith(dataTxId: _tx('index-v1')),
+        };
+        final blocked = await _prepare(drive, tree, earlier: before);
+        expect(blocked.plan, isNull);
+        expect(_kinds(blocked), [AppBlockerKind.newerPending]);
+        expect(blocked.report.canLeaveOut, isTrue);
+
+        final answer = drive.indexed(tree);
+        answer[_tx('index-v1')] = DataCipherTags(cipher: 'AES256-GCM', iv: _iv);
+        final chosen = await _prepare(drive, tree,
+            lookup: _Lookup(answer), earlier: before, leaveOut: {'index.html'});
+        expect(chosen.plan!.paths['index.html']!.dataTxId, _tx('index-v1'));
+      });
+
+      test('a file the CTR check left out is not reported as an earlier one',
+          () async {
+        final tree = drive.app(files: [
+          drive.file('index.html'),
+          drive.file('big.html',
+              status: TransactionStatus.pending, type: 'text/html'),
+        ]);
+        final big = tree.files.values.firstWhere((f) => f.name == 'big.html');
+        final before = {big.id: big.copyWith(dataTxId: _tx('big-v1'))};
+        final answer = drive.indexed(tree);
+        answer[_tx('big-v1')] = DataCipherTags(cipher: 'AES256-CTR', iv: _iv);
+        final result = await _prepare(drive, tree,
+            lookup: _Lookup(answer), earlier: before, leaveOut: {'big.html'});
+        expect(result.plan, isNotNull);
+        expect(result.plan!.paths.keys, ['index.html']);
+        expect(result.report.earlierUsed, isEmpty);
+        expect(result.plan!.report.earlierUsed, isEmpty);
+      });
+
+      test('a blocked report lists no earlier version a block stopped short of',
+          () async {
+        final structural = drive.app(files: [
+          drive.file('app.js', status: TransactionStatus.pending),
+        ]);
+        final js = structural.files.values.single;
+        final blocked = await _prepare(drive, structural,
+            earlier: {js.id: js.copyWith(dataTxId: _tx('v1'))},
+            leaveOut: {'app.js'});
+        expect(blocked.plan, isNull);
+        expect(_kinds(blocked), [AppBlockerKind.noIndex]);
+        expect(blocked.report.earlierUsed, isEmpty);
+      });
+
+      test('a path the owner did not agree to still blocks', () async {
+        final result =
+            await _prepare(drive, tree, earlier: earlier, leaveOut: {'new.js'});
+        expect(result.plan, isNull);
+        expect(result.report.blocker(AppBlockerKind.newerPending)!.paths,
+            ['app.js']);
+      });
+    });
+
+    test('a pending index is not a soft block: the app has none', () async {
+      final tree = drive.app(files: [
+        drive.file('index.html', status: TransactionStatus.pending),
+        drive.file('app.js'),
+      ]);
+      final result = await _prepare(drive, tree, leaveOut: {'index.html'});
+      expect(result.plan, isNull);
+      expect(_kinds(result), [AppBlockerKind.noIndex]);
+      expect(result.report.canLeaveOut, isFalse);
+    });
+
+    test('a file with an encoding this reader does not know is a hard block',
+        () async {
+      final tree = drive.app(files: [
+        drive.file('index.html'),
+        drive.file('a.js', metadata: jsonEncode({'dataContentEncoding': 'br'})),
+      ]);
+      final result = await _prepare(drive, tree, leaveOut: {'a.js'});
+      expect(result.plan, isNull);
+      expect(_kinds(result), [AppBlockerKind.unknownEncoding]);
+      expect(result.report.canLeaveOut, isFalse);
+      expect(result.report.blockers.single.paths, ['a.js']);
+    });
+
+    test('a large non-media GCM file is a warning, not a block', () async {
+      const big = 33 * 1024 * 1024;
+      final tree = drive.app(files: [
+        drive.file('index.html'),
+        drive.file('data.json', type: 'application/json', size: big),
+        drive.file('movie.mp4', type: 'video/mp4', size: big),
+        drive.file('small.json', type: 'application/json', size: 1024),
+      ]);
+      final result = await _prepare(drive, tree);
+      expect(result.plan, isNotNull);
+      expect(result.report.slowLarge, ['data.json']);
+      expect(result.report.canPublish, isTrue);
     });
 
     test('an XML type in a CTR family is a blocker, audio/mpeg is not',

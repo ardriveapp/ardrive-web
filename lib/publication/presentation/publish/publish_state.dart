@@ -214,6 +214,15 @@ class PublishState extends Equatable {
       password.isNotEmpty &&
       assessNewPassword(password).index < PasswordStrength.fair.index;
 
+  /// A new password with a character that Unicode 15.1 did not assign: a
+  /// newer platform may normalise it differently from an older one, so the
+  /// same password would make different keys. Refused.
+  bool get passwordHasUnsupportedCharacters =>
+      isPrivatePage &&
+      (!isApp || appOpens == AppOpensWith.password) &&
+      !hasPassword &&
+      !isAssignedInUnicode151(password);
+
   final PublishStage stage;
 
   /// A file's choice on [PublishStage.how].
@@ -303,6 +312,7 @@ class PublishState extends Equatable {
   /// only once the owner confirmed it.
   bool get lookIsReady =>
       titleIsValid &&
+      !passwordHasUnsupportedCharacters &&
       (!passwordIsWeak || weakPasswordAccepted) &&
       (!isApp ||
           (appIndex.trim().isNotEmpty &&
@@ -342,6 +352,7 @@ class PublishState extends Equatable {
     Color? Function()? iconTint,
     bool? reusesSnapshot,
     DriveStatePublishCost? cost,
+    bool clearCost = false,
     UploadMethod? method,
     PublicationStep? step,
     String? failure,
@@ -389,7 +400,7 @@ class PublishState extends Equatable {
         social: social != null ? social() : this.social,
         iconTint: iconTint != null ? iconTint() : this.iconTint,
         reusesSnapshot: reusesSnapshot ?? this.reusesSnapshot,
-        cost: cost ?? this.cost,
+        cost: clearCost ? null : (cost ?? this.cost),
         method: method ?? this.method,
         step: step ?? this.step,
         failure: failure ?? this.failure,

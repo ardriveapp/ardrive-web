@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:ardrive/core/crypto/stored_encoding.dart' as stored;
 import 'package:ardrive/publication/domain/sealed/seal_codec.dart';
 import 'package:ardrive/publication/domain/sealed/sealing.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -112,13 +113,18 @@ void sealingAppVectorTests() {
         expect(b64u(value.iv), raw['iv']);
         expect(b64u(value.key), raw['key']);
         expect(value.fileId, raw['fileId']);
-        // A known encoding is kept, any other is ignored.
-        expect(value.encoding, raw['encoding'] == 'gzip' ? 'gzip' : null,
+        // gzip is the one encoding there is: any other is refused.
+        expect(value.encoding, raw['encoding'], reason: '$name $key');
+        expect(
+            value.toJson()
+              ..remove('extra')
+              ..remove('headers')
+              ..remove('charset'),
+            Map.of(raw)
+              ..remove('extra')
+              ..remove('headers')
+              ..remove('charset'),
             reason: '$name $key');
-        if (raw['encoding'] == null || raw['encoding'] == 'gzip') {
-          expect(value.toJson()..remove('extra'), Map.of(raw)..remove('extra'),
-              reason: '$name $key');
-        }
       }
     }
   });
@@ -161,6 +167,10 @@ void sealingAppVectorTests() {
         title: config['title'] as String,
         description: config['description'] as String?,
         publishedAt: config['publishedAt'] as String?,
+        viewer: (
+          release: (config['viewer'] as Map)['release'] as String,
+          manifest: (config['viewer'] as Map)['manifest'] as String,
+        ),
       );
       expect(json, v['publicationJson'], reason: name);
 
@@ -279,9 +289,38 @@ void sealingAppVectorTests() {
         reads(
             {'encoding': 'gzip', 'cipher': 'AES256-CTR', 'type': 'video/mp4'}),
         isFalse);
-    // Not a gzip entry: any size, and an unknown encoding is ignored.
+    // Not a gzip entry: any size. An encoding that is not gzip is refused,
+    // since it would change how the bytes are decoded.
     expect(reads({'size': maxStoredGzipBytes + 1}), isTrue);
-    expect(reads({'encoding': 'br', 'size': maxStoredGzipBytes + 1}), isTrue);
+    for (final encoding in ['br', '', 'GZIP', null, true, 1]) {
+      expect(reads({'encoding': encoding, 'size': 1}), isFalse,
+          reason: '$encoding');
+    }
+  });
+
+  test('gzip vectors: one member; CRC32, ISIZE, FHCRC and size are checked',
+      () {
+    final cases = appListOf('gzip');
+    expect(cases.length, greaterThanOrEqualTo(20));
+    for (final v in cases) {
+      final name = v['name'] as String;
+      final data = bytes(v['stored'] as String);
+      if (v['error'] != null) {
+        expect(
+          () => stored.decodeStoredData(data,
+              declared: 'gzip', size: v['size'] as int),
+          throwsA(isA<stored.StoredEncodingException>()),
+          reason: name,
+        );
+      } else {
+        expect(
+          b64u(stored.decodeStoredData(data,
+              declared: 'gzip', size: v['size'] as int)),
+          v['plaintext'],
+          reason: name,
+        );
+      }
+    }
   });
 
   test('a CTR entry has a type CTR may carry; a type must parse', () {
@@ -304,12 +343,13 @@ void sealingAppVectorTests() {
       'application/pdf',
       'application/octet-stream',
       'application/zip',
-      'application/json',
-      'text/plain; charset=utf-8',
     ]) {
       expect(reads(ok), isTrue, reason: ok);
     }
     for (final bad in [
+      'application/json',
+      'text/plain',
+      'text/plain; charset=utf-8',
       'text/html',
       'image/svg+xml',
       'application/xhtml+xml',

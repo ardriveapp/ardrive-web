@@ -110,6 +110,132 @@ void main() {
     return cubit.stream.firstWhere((s) => s.loaded);
   }
 
+  test('a publication with a title is shown by it, once it is read', () async {
+    await drive('site');
+    await folder('docs', 'site', 'Docs');
+    whenListen(
+      publications,
+      const Stream<PublicationsState>.empty(),
+      initialState: PublicationsState({
+        'site': DrivePublications(publications: [
+          _publication('p-docs',
+              driveId: 'site', folderId: 'docs', at: DateTime(2026, 4)),
+        ]),
+      }),
+    );
+    final cubit = WebPagesCubit(
+      driveDao: db.driveDao,
+      publicationsCubit: publications,
+      profileCubit: profileCubit,
+      readTitle: (txId) async => txId == 'p-docs-tx' ? 'Field guide' : null,
+    );
+    addTearDown(cubit.close);
+    await cubit.stream.firstWhere(
+        (s) => s.pages.isNotEmpty && s.pages.first.title == 'Field guide');
+    expect(cubit.state.pages.single.folderName, 'Docs');
+  });
+
+  test('a title read that throws leaves the folder name, unhandled nowhere',
+      () async {
+    await drive('site');
+    await folder('docs', 'site', 'Docs');
+    whenListen(
+      publications,
+      const Stream<PublicationsState>.empty(),
+      initialState: PublicationsState({
+        'site': DrivePublications(publications: [
+          _publication('p-docs',
+              driveId: 'site', folderId: 'docs', at: DateTime(2026, 4)),
+        ]),
+      }),
+    );
+    final cubit = WebPagesCubit(
+      driveDao: db.driveDao,
+      publicationsCubit: publications,
+      profileCubit: profileCubit,
+      readTitle: (txId) async => throw StateError('prefs broke'),
+    );
+    addTearDown(cubit.close);
+    final pages = (await loaded(cubit)).pages;
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(pages.single.title, 'Docs');
+    expect(cubit.state.pages.single.title, 'Docs');
+  });
+
+  test('one title read that throws leaves the other rows and batches read',
+      () async {
+    await drive('site');
+    for (final id in ['a', 'b', 'c']) {
+      await folder(id, 'site', 'Folder $id');
+    }
+    whenListen(
+      publications,
+      const Stream<PublicationsState>.empty(),
+      initialState: PublicationsState({
+        'site': DrivePublications(publications: [
+          for (final (i, id) in ['a', 'b', 'c'].indexed)
+            _publication('p-$id',
+                driveId: 'site', folderId: id, at: DateTime(2026, 4, i + 1)),
+        ]),
+      }),
+    );
+    final cubit = WebPagesCubit(
+      driveDao: db.driveDao,
+      publicationsCubit: publications,
+      profileCubit: profileCubit,
+      readTitle: (txId) async {
+        if (txId == 'p-b-tx') throw StateError('prefs broke');
+        return 'Title of $txId';
+      },
+    );
+    addTearDown(cubit.close);
+    final state = await cubit.stream.firstWhere((s) =>
+        s.pages.length == 3 &&
+        s.pages.where((p) => p.title.startsWith('Title of')).length == 2);
+    final titles = {for (final p in state.pages) p.folderName: p.title};
+    expect(titles['Folder a'], 'Title of p-a-tx');
+    expect(titles['Folder b'], 'Folder b');
+    expect(titles['Folder c'], 'Title of p-c-tx');
+  });
+
+  test('a title that arrives after the owner left is not shown', () async {
+    await drive('site');
+    await folder('docs', 'site', 'Docs');
+    whenListen(
+      publications,
+      const Stream<PublicationsState>.empty(),
+      initialState: PublicationsState({
+        'site': DrivePublications(publications: [
+          _publication('p-docs',
+              driveId: 'site', folderId: 'docs', at: DateTime(2026, 4)),
+        ]),
+      }),
+    );
+    final login = StreamController<ProfileState>();
+    whenListen(
+      profileCubit,
+      login.stream,
+      initialState: ProfileLoggedIn(user: fakeUserJson, useTurbo: false),
+    );
+    final release = Completer<String?>();
+    final cubit = WebPagesCubit(
+      driveDao: db.driveDao,
+      publicationsCubit: publications,
+      profileCubit: profileCubit,
+      readTitle: (txId) => release.future,
+    );
+    addTearDown(cubit.close);
+    await loaded(cubit);
+    // Sign out while the title is still being read.
+    login.add(ProfileCheckingAvailability());
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(cubit.state.pages, isEmpty);
+    release.complete('Field guide');
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    expect(cubit.state.pages, isEmpty);
+    await login.close();
+  });
+
   test('publications and deployments in one list, newest first', () async {
     await drive('site');
     await drive('blog');

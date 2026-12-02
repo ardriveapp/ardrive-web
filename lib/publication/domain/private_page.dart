@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:ardrive/drive_state/domain/drive_state_creation_service.dart';
 import 'package:ardrive/drive_state/domain/drive_state_entity.dart';
+import 'package:ardrive/publication/domain/password_charset.dart';
 import 'package:ardrive/publication/domain/sealed/seal_codec.dart';
 import 'package:ardrive/publication/domain/sealed/sealing.dart';
 import 'package:arweave/arweave.dart';
@@ -39,6 +40,10 @@ class PrivatePagePlan {
   /// The drive's root folder, which the sealed block names.
   final String rootFolderId;
 
+  /// Keys the previous block had that this version does not define, carried
+  /// forward unchanged.
+  Map<String, Object?> carriedKeys = const {};
+
   bool get hasPassword => slots.any((s) => s['type'] == 'password');
 
   /// The page link's key: `#/?k=<this>`.
@@ -57,6 +62,7 @@ class PrivatePagePlan {
     required String catalogTxId,
   }) =>
       padSealedBlock({
+        ...carriedKeys,
         'v': sealedVersion,
         'scope': scope,
         'rootFolderId': rootFolderId,
@@ -136,6 +142,16 @@ Future<List<Map<String, Object?>>> pageSlots({
         ];
   final hasPassword = slots.any((s) => s['type'] == 'password');
   if (password != null && password.isNotEmpty && !hasPassword) {
+    if (!isAssignedInUnicode151(password)) {
+      throw const SealError(SealErrorCode.invalid,
+          'the password has a character Unicode 15.1 did not assign');
+    }
+    // Readers look at the first [maxSlots] only: a password slot after
+    // them could never be used, and no slot is dropped to make room.
+    if (slots.length >= maxSlots) {
+      throw const SealError(SealErrorCode.invalid,
+          'there is no room for a password slot among the existing slots');
+    }
     slots.add(await seal.passwordSlot(
       password: password,
       salt: secureRandomBytes(argon2SaltBytesBounds.$1),

@@ -330,7 +330,10 @@ class _PublishedViewState extends State<PublishedView> {
             Row(
               children: [
                 Expanded(
-                  child: Text(strings.publishPageKeyNotRead,
+                  child: Text(
+                      _isApp
+                          ? strings.publishAppKeyNotRead
+                          : strings.publishPageKeyNotRead,
                       style:
                           typography.paragraphNormal(color: colors.textHigh)),
                 ),
@@ -420,7 +423,7 @@ class _PublishedViewState extends State<PublishedView> {
         ),
         if (_canOpen)
           ModalAction(
-            title: strings.publishOpenPage,
+            title: _isApp ? strings.publishOpenApp : strings.publishOpenPage,
             action: () => openUrl(url: _link(latest.txId)),
           ),
       ],

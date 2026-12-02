@@ -112,6 +112,10 @@ List<WebPage> composeWebPages({
   required Map<String, Drive> drives,
   required Map<String, FolderEntry> folders,
   Map<String, FileEntry> files = const {},
+
+  /// The titles the publications carry, by the transaction of their latest
+  /// version. One that has a title is shown by it.
+  Map<String, String> titles = const {},
 }) {
   final pages = <WebPage>[];
 
@@ -151,7 +155,7 @@ List<WebPage> composeWebPages({
     pages.add(WebPage(
       kind: latest.isApp ? WebPageKind.app : WebPageKind.publication,
       id: publication.id,
-      title: folder?.name ?? drive.name,
+      title: titles[latest.txId] ?? folder?.name ?? drive.name,
       driveId: drive.id,
       driveName: drive.name,
       folderName: folder?.name,

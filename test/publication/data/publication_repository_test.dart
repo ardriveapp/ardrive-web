@@ -7,7 +7,7 @@ import 'package:json_annotation/json_annotation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 PublishedVersion _v(String tx, String id,
-        {int? height, int time = 0, String? folder}) =>
+        {int? height, int time = 0, String? folder, bool app = false}) =>
     PublishedVersion(
       txId: tx,
       publicationId: id,
@@ -17,6 +17,7 @@ PublishedVersion _v(String tx, String id,
           : PublicationFolderScope(folder),
       publishedAt: DateTime.fromMillisecondsSinceEpoch(time * 1000),
       minedAtHeight: height,
+      isApp: app,
     );
 
 void main() {
@@ -47,6 +48,19 @@ void main() {
       _v('moved', 'A', height: 2, folder: 'elsewhere'),
     ]).single;
     expect(p.versions.map((v) => v.txId), ['first']);
+  });
+
+  test('a version of another kind is not a version, absent or app', () {
+    final p = groupPublications([
+      _v('first', 'A', height: 1),
+      _v('app', 'A', height: 2, app: true),
+    ]).single;
+    expect(p.versions.map((v) => v.txId), ['first']);
+    final q = groupPublications([
+      _v('first', 'B', height: 1, app: true),
+      _v('plain', 'B', height: 2),
+    ]).single;
+    expect(q.versions.map((v) => v.txId), ['first']);
   });
 
   group('publicationsOfOwner', () {

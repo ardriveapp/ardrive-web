@@ -42,7 +42,9 @@ class WebPagesCubit extends Cubit<WebPagesState> {
     required DriveDao driveDao,
     required PublicationsCubit publicationsCubit,
     required ProfileCubit profileCubit,
+    Future<String?> Function(String manifestTxId)? readTitle,
   })  : _driveDao = driveDao,
+        _readTitle = readTitle,
         _publications = publicationsCubit,
         super(const WebPagesState()) {
     _owner = profileCubit.stream
@@ -53,6 +55,14 @@ class WebPagesCubit extends Cubit<WebPagesState> {
   }
 
   final DriveDao _driveDao;
+  final Future<String?> Function(String manifestTxId)? _readTitle;
+
+  /// Titles read so far, by the manifest they were read from.
+  final _titles = <String, String>{};
+
+  /// Changes with the owner and with every new set of sources: a title read
+  /// that finishes under an older one is kept but never emitted.
+  int _generation = 0;
   final PublicationsCubit _publications;
   late final StreamSubscription<String?> _owner;
   StreamSubscription<WebPagesState>? _pages;
@@ -60,6 +70,7 @@ class WebPagesCubit extends Cubit<WebPagesState> {
   void _watch(String? owner) {
     _pages?.cancel();
     _pages = null;
+    _generation++;
     emit(const WebPagesState());
     if (owner == null) return;
 
@@ -75,13 +86,24 @@ class WebPagesCubit extends Cubit<WebPagesState> {
         // again: wait for a pause, and drop a composition that a newer one
         // has made stale.
         .debounceTime(const Duration(milliseconds: 200))
-        .switchMap((sources) => Stream.fromFuture(
-            _compose(owner, sources.$1, sources.$2, sources.$3)))
-        .listen(
-          emit,
-          onError: (Object e) =>
-              logger.w('[web pages] could not list web pages: $e'),
-        );
+        .switchMap((sources) {
+      final generation = ++_generation;
+      return Stream.fromFuture(
+          _compose(owner, sources.$1, sources.$2, sources.$3).then((state) {
+        // Not awaited: the list shows at once. A failure leaves the folder
+        // names, and is logged rather than left unhandled.
+        _fetchTitles(state, generation,
+                () => _compose(owner, sources.$1, sources.$2, sources.$3))
+            .catchError((Object e) {
+          logger.w('[web pages] titles could not be read: $e');
+        });
+        return state;
+      }));
+    }).listen(
+      emit,
+      onError: (Object e) =>
+          logger.w('[web pages] could not list web pages: $e'),
+    );
   }
 
   Future<WebPagesState> _compose(
@@ -125,8 +147,55 @@ class WebPagesCubit extends Cubit<WebPagesState> {
         drives: drives,
         folders: {for (final f in folders) f.id: f},
         files: files,
+        titles: _titles,
       ),
     );
+  }
+
+  /// Reads the titles of the rows that show a folder's name, in the
+  /// background, and composes the list again once they are in. A title that
+  /// can't be read leaves the name as it was.
+  Future<void> _fetchTitles(
+    WebPagesState state,
+    int generation,
+    Future<WebPagesState> Function() compose,
+  ) async {
+    final read = _readTitle;
+    if (read == null) return;
+    bool current() => !isClosed && generation == _generation;
+    var found = false;
+    // Every listed row not known yet, two reads at a time: the reader keeps
+    // what it finds on this device, so a row is read once ever.
+    final wanted = {
+      for (final page in state.pages)
+        if (page.publication?.latest.txId case final txId?)
+          if (!_titles.containsKey(txId)) txId,
+    }.toList();
+    for (var i = 0; i < wanted.length; i += 2) {
+      if (!current()) return;
+      final batch = wanted.skip(i).take(2).toList();
+      // One failed read leaves only its row on the folder name: the rest of
+      // the batch, and the batches after it, still go ahead.
+      final titles = await Future.wait(batch.map((txId) async {
+        try {
+          return await read(txId);
+        } catch (e) {
+          logger.w('[web pages] a title could not be read: $e');
+          return null;
+        }
+      }));
+      for (var j = 0; j < batch.length; j++) {
+        // A failed read is not remembered: asked again with the next list.
+        final title = titles[j];
+        if (title != null) {
+          _titles[batch[j]] = title;
+          found = true;
+        }
+      }
+    }
+    if (!found || !current()) return;
+    final composed = await compose();
+    if (current()) emit(composed);
   }
 
   /// Reads the publications again after a failure.

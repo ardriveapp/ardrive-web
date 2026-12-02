@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { test } from 'node:test';
-import { argon2Node, argon2Wasm, bytes, core, hashwasm, readJson, repo } from './_load.mjs';
+import { argon2Node, argon2Wasm, bytes, core, hashwasm, readJson, repo, rejectsWith } from './_load.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -140,6 +140,39 @@ test('out-of-bounds slots would open their page if a reader ran them, and core.j
     const opened = await core.openPublication({ config, sealedBytes: bytes(v.sealed), input: core.b64uEncode(key) });
     assert.equal(opened.via, 'key', v.name);
   }
+});
+
+test('slots: every slot the reader supports is tried in order among the first eight; skipped slots never run', async () => {
+  assert.ok(phase1.readerPages.length >= 10);
+  for (const v of phase1.readerPages) {
+    const config = core.parsePublicationText(v.publicationJson);
+    const sealedBytes = bytes(v.sealed);
+    const expected = JSON.parse(v.sealedPlaintext);
+    const ways = { link: { linkKey: v.linkKey }, key: { input: v.linkKey }, owner: { driveKey: bytes(v.driveKey) }, password: { input: v.password } };
+    for (const via of v.opensVia) {
+      let runs = 0;
+      const spy = async (x) => { runs++; return argon2Node(x); };
+      const opened = await core.openPublication({ config, sealedBytes, argon2: spy, ...ways[via] });
+      assert.equal(opened.via, via, `${v.name} via ${via}`);
+      assert.deepEqual(opened.block, expected, `${v.name} via ${via}`);
+      if (via === 'password') assert.equal(runs, v.passwordRuns ?? 1, `${v.name}: Argon2id runs`);
+    }
+    if (!v.opensVia.includes('owner')) await rejectsWith(core.openPublication({ config, sealedBytes, ...ways.owner }), 'no-match', v.name);
+  }
+  for (const v of phase1.refusals.filter((r) => r.neverRun)) {
+    let runs = 0;
+    const spy = async (x) => { runs++; return argon2Node(x); };
+    await assert.rejects(core.openPublication({ config: core.parsePublicationText(v.publicationJson), sealedBytes: bytes(v.sealed), input: v.input, argon2: spy }), (e) => e.code === v.error, v.name);
+    assert.equal(runs, 0, v.name);
+  }
+});
+
+test('canonical JSON vectors (RFC 8785)', () => {
+  for (const v of phase1.canonicalJson) assert.equal(core.canonicalJson(JSON.parse(v.json)), v.canonical, v.name);
+});
+
+test('unknown top-level keys of a block are what a writer carries forward', () => {
+  for (const v of phase1.unknownKeys) assert.deepEqual(core.unknownBlockKeys(v.block, { scope: { type: v.scopeType } }), v.unknown, v.name);
 });
 
 test('a broken link key still lets a password open the page', async () => {

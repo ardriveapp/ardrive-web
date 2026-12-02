@@ -12,6 +12,7 @@
 // It can be slow, cut a connection, answer 503 or 429, mark the data route
 // down, serve the loader's scripts gzipped, and change the worker's bytes.
 // Control: /_ctl/set?slow=KB/s&drop=bytes&fail=N&failStatus=503&down=1&gzip=1&swSuffix=...
+//         failFor=N answers failStatus for N seconds; pubScope=folder serves a publication of another kind
 //         /_ctl/point?label=moves&variant=basic-v3   /_ctl/hits (and clears them)
 //
 //   node tool/private_app/gateway.mjs <fixtureDir> [port]
@@ -65,7 +66,7 @@ const sites = {
 if (fs.existsSync(path.join(fixture, 'sites'))) {
   for (const d of fs.readdirSync(path.join(fixture, 'sites'))) if (!sites[d]) sites[d] = { variant: d, base: '/' };
 }
-const flags = { pubMaxAge: 0, retryAfter: 0, noKdf: 0, noLoader: 0, configDown: 0, configDelay: 0, junk: 0, slow: 0, drop: 0, fail: 0, failStatus: 503, down: 0, gzip: 0, swSuffix: '', infoDown: 0 };
+const flags = { bodyStalls: 0, holdOk: 0, hold503: 0, holdMs: 0, stallCount: 0, stall: 0, pubMaxAge: 0, retryAfter: 0, noKdf: 0, noLoader: 0, configDown: 0, configDelay: 0, junk: 0, slow: 0, drop: 0, fail: 0, failFor: 0, failUntil: 0, failStatus: 503, down: 0, gzip: 0, swSuffix: '', infoDown: 0 };
 let hits = [];
 let active = 0; // gateway reads in flight now, and the most at once since the last reset
 let peak = 0;
@@ -91,20 +92,23 @@ function sendFile(req, res, file, { type, cache = 'public, max-age=7776000', tra
   res.end(req.method === 'HEAD' ? undefined : body);
 }
 
-function raw(req, res, id) {
-  active++;
-  peak = Math.max(peak, active);
-  let done = false;
-  const end = () => { if (!done) { done = true; active--; } };
-  const finish = res.end.bind(res);
-  res.end = (...a) => {
-    end();
-    return finish(...a);
-  };
-  res.on('close', end);
+function raw(req, res, id, resumed) {
+  // Accounting happens once per request; a held response comes back here without being counted again.
+  if (!resumed) {
+    active++;
+    peak = Math.max(peak, active);
+    let done = false;
+    const end = () => { if (!done) { done = true; active--; } };
+    const finish = res.end.bind(res);
+    res.end = (...a) => {
+      end();
+      return finish(...a);
+    };
+    res.on('close', end);
+  }
   const f = path.join(fixture, 'data', id);
   const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || '');
-  hits.push({ raw: id.slice(0, 6), range: req.headers.range || null });
+  if (!resumed) hits.push({ raw: id.slice(0, 6), range: req.headers.range || null });
   if (!fs.existsSync(f)) {
     res.writeHead(404, CORS);
     return res.end('not found');
@@ -114,19 +118,53 @@ function raw(req, res, id) {
     res.writeHead(416, { ...CORS, 'Content-Range': `bytes */${size}` });
     return res.end();
   }
-  if (flags.junk > 0) {
-    flags.junk--; // a wrong 200 where the data should be
-    res.writeHead(200, { ...CORS, 'Content-Type': 'application/octet-stream' });
-    return res.end(Buffer.alloc(80, 7));
-  }
-  if (flags.down) {
-    res.writeHead(503, CORS);
-    return res.end('unavailable');
-  }
-  if (flags.fail > 0) {
-    flags.fail--;
-    res.writeHead(flags.failStatus, { ...CORS, ...(flags.retryAfter ? { 'Retry-After': String(flags.retryAfter) } : {}) });
-    return res.end('unavailable');
+  // A held response resumes here with its fault already decided: it takes no flag again (a stall armed meanwhile is not its).
+  if (!resumed) {
+    if (flags.junk > 0) {
+      flags.junk--; // a wrong 200 where the data should be
+      hits.push({ junk: id.slice(0, 6) });
+      res.writeHead(200, { ...CORS, 'Content-Type': 'application/octet-stream' });
+      return res.end(Buffer.alloc(80, 7));
+    }
+    if (flags.stall === 1) {
+      flags.stall = 0; // one read that never answers (headers held back)
+      return;
+    }
+    if ((flags.stall === 2 || flags.bodyStalls > 0) && size > 100) {
+      if (flags.stall === 2) flags.stall = 0;
+      else flags.bodyStalls--; // one read that sends a few bytes and then nothing
+      // The headers of the range asked for, as a healthy answer has them; then at most ten bytes of that span, and the body is left open.
+      const from = range ? Number(range[1]) : 0;
+      const upto = range ? (range[2] === '' ? size - 1 : Math.min(Number(range[2]), size - 1)) : size - 1;
+      res.writeHead(range ? 206 : 200, { ...CORS, 'Content-Type': 'application/octet-stream', 'Content-Length': upto - from + 1, ...(range ? { 'Content-Range': `bytes ${from}-${upto}/${size}` } : {}) });
+      res.write(fs.readFileSync(f).subarray(from, Math.min(from + 10, upto + 1)));
+      return;
+    }
+    if (flags.down) {
+      res.writeHead(503, { ...CORS, ...(flags.retryAfter ? { 'Retry-After': String(flags.retryAfter) } : {}) });
+      return res.end('unavailable');
+    }
+    if (flags.failUntil > Date.now()) {
+      res.writeHead(flags.failStatus, { ...CORS, ...(flags.retryAfter ? { 'Retry-After': String(flags.retryAfter) } : {}) });
+      return res.end('unavailable');
+    }
+    if (flags.fail > 0) {
+      flags.fail--;
+      res.writeHead(flags.failStatus, { ...CORS, ...(flags.retryAfter ? { 'Retry-After': String(flags.retryAfter) } : {}) });
+      return res.end('unavailable');
+    }
+    if (flags.holdOk > 0) {
+      flags.holdOk--; // this many reads are answered normally, but only after holdMs
+      return void setTimeout(() => raw(req, res, id, true), flags.holdMs || 15000);
+    }
+    if (flags.stallCount > 0) {
+      flags.stallCount--; // this many reads never answer
+      return;
+    }
+    if (flags.hold503 > 0) {
+      flags.hold503--; // this many reads are answered 503, but only after holdMs
+      return void setTimeout(() => { res.writeHead(503, CORS); res.end(); }, flags.holdMs || 15000);
+    }
   }
   const s = range ? Number(range[1]) : 0;
   const e = range ? (range[2] === '' ? size - 1 : Math.min(Number(range[2]), size - 1)) : size - 1;
@@ -164,7 +202,10 @@ function raw(req, res, id) {
 
 function control(url, res) {
   if (url.pathname === '/_ctl/set') {
-    for (const [k, v] of url.searchParams) flags[k] = k === 'swSuffix' || k === 'title' ? v : Number(v);
+    for (const [k, v] of url.searchParams) {
+      if (k === 'failFor') flags.failUntil = v === '0' ? 0 : Date.now() + Number(v) * 1000; // answer failStatus for this many seconds
+      else flags[k] = k === 'swSuffix' || k === 'title' || k === 'pubScope' ? v : Number(v);
+    }
     return json(res, 200, flags);
   }
   if (url.pathname === '/_ctl/point') {
@@ -196,6 +237,7 @@ function site(req, res, label, url) {
   if (p === '/ar-io/info') return json(res, 200, { site: label }, { 'Cache-Control': 'no-store' });
   if (p === '/graphql') return json(res, 200, { data: { site: label } }, { 'Cache-Control': 'no-store' });
   if (!p.startsWith(s.base)) {
+    hits.push({ rootMiss: p }); // a request outside the app's base: a loader URL built from the root would show up here
     res.writeHead(404);
     return res.end('not found');
   }
@@ -213,6 +255,7 @@ function site(req, res, label, url) {
     return res.end('down');
   }
   if (rel === 'publication.json' && flags.configDelay) {
+    hits.push({ pubSlow: label }); // a read of the delayed publication.json
     return void setTimeout(() => sendFile(req, res, path.join(fixture, 'sites', s.variant, 'publication.json'), { type: 'application/json', cache: 'no-store' }), flags.configDelay);
   }
   // Screens test hooks (unlock_screens.mjs): a cover image in the head, and a title for the page to show.
@@ -244,7 +287,14 @@ function site(req, res, label, url) {
     return sendFile(req, res, path.join(fixture, 'sites', s.variant, 'publication.json'), {
       type: 'application/json',
       cache: flags.pubMaxAge ? 'public, max-age=' + flags.pubMaxAge : 'no-store',
-      transform: (t) => (flags.title ? JSON.stringify({ ...JSON.parse(t), title: flags.title }) : t),
+      transform: (t) => {
+        if (!flags.title && !flags.pubScope && !flags.pubVersion) return t;
+        const j = JSON.parse(t);
+        if (flags.title) j.title = flags.title;
+        if (flags.pubScope) j.scope = { ...j.scope, type: flags.pubScope }; // a well-formed publication of another kind
+        if (flags.pubVersion) { j.version = flags.pubVersion; delete j.sealed; delete j.slots; j.privacy = 'public'; } // a public page of version 1 or 2: no sealed block
+        return JSON.stringify(j);
+      },
     });
   }
   if (rel === 'sw.js') {
@@ -278,6 +328,7 @@ const server = make((req, res) => {
     if (url.pathname.startsWith('/_ctl/') && control(url, res) !== false) return;
     if (url.pathname === '/ar-io/info') {
       if (flags.infoDown) {
+        hits.push({ infoDown: true });
         res.writeHead(503, CORS);
         return res.end();
       }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -16,13 +17,17 @@ import 'package:ardrive/publication/domain/publication_files.dart';
 import 'package:ardrive/publication/domain/publication_publisher.dart';
 import 'package:ardrive/publication/domain/sealed/seal_codec.dart';
 import 'package:ardrive/publication/domain/sealed/sealing.dart';
+import 'package:archive/archive.dart' show GZipEncoder;
+import 'package:ardrive/entities/file_entity.dart' show FileEntity;
 import 'package:arweave/arweave.dart';
 import 'package:arweave/utils.dart' show decodeBase64ToString;
 import 'package:cryptography/cryptography.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../test_utils/utils.dart';
 
@@ -57,6 +62,7 @@ Map<String, dynamic> _releaseManifest({
       'index': {'path': 'index.html'},
       'paths': {
         'index.html': {'id': _tx('release-index')},
+        'version.json': {'id': _tx('release-version')},
         'main.dart.js': {'id': _tx('release-main')},
         'publication-capabilities.json': {'id': _tx('release-capabilities')},
         if (withLoader) ...{
@@ -89,7 +95,8 @@ PublicationRelease _release({int privateApps = 1, String? unlock}) =>
 
 /// A fake app folder: files by path, all confirmed.
 class _App {
-  _App(Map<String, String> files, {Map<String, int> sizes = const {}}) {
+  _App(Map<String, String> files,
+      {Map<String, int> sizes = const {}, String? metadata}) {
     var n = 1;
     final byFolder = <String, List<FileEntry>>{};
     for (final MapEntry(:key, :value) in files.entries) {
@@ -108,6 +115,7 @@ class _App {
             lastModifiedDate: DateTime(2026),
             dataContentType: value,
             dataTxId: _tx('data-$id'),
+            customJsonMetadata: metadata,
             isHidden: false,
             dateCreated: DateTime(2026),
             lastUpdated: DateTime(2026),
@@ -907,6 +915,7 @@ void main() {
       final bodies = <String, Object>{
         _tx('release-manifest'): manifest,
         _tx('release-index'): '<html></html>',
+        _tx('release-version'): {'version': '3.1.0'},
         _tx('release-capabilities'): {
           'publicationVersion': 3,
           'privateApps': 1,
@@ -980,6 +989,638 @@ void main() {
       expect(release.loaderProblem, contains('from the gateway'));
     });
 
+    // The release as two gateways serve it: [hosts] maps a gateway's host to
+    // what it serves (by transaction ID), or null for one that is down.
+    PublicationRepository twoGateways(
+      Map<String, Map<String, Object>?> hosts, {
+      List<String> second = const ['https://two.net'],
+    }) {
+      return PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        crossCheckGatewayUrls: () => second,
+        ownFile: same,
+        client: MockClient((request) async {
+          final served = hosts[request.url.host];
+          if (served == null) throw http.ClientException('down');
+          final body = served[request.url.pathSegments.last];
+          if (body == null) return http.Response('no', 404);
+          return http.Response(body is String ? body : jsonEncode(body), 200);
+        }),
+      );
+    }
+
+    Map<String, Object> everything({Map<String, String> loader = const {}}) {
+      final manifest = _releaseManifest();
+      final paths = (manifest['paths'] as Map).cast<String, dynamic>();
+      return {
+        _tx('release-manifest'): manifest,
+        _tx('release-index'): '<html></html>',
+        _tx('release-version'): {'version': '3.1.0'},
+        _tx('release-capabilities'): {
+          'publicationVersion': 3,
+          'privateApps': 1,
+        },
+        for (final MapEntry(:key, :value) in {...content(), ...loader}.entries)
+          paths[key]['id'] as String: value,
+      };
+    }
+
+    test('a second gateway that serves the same release agrees', () async {
+      final release = await twoGateways({
+        'g.net': everything(),
+        'two.net': everything(),
+      }).readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, isNull);
+    });
+
+    test('a second gateway with other bytes for a loader file refuses it',
+        () async {
+      final release = await twoGateways({
+        'g.net': everything(),
+        'two.net': everything(loader: {
+          'private-app/core.js': 'other bytes',
+        }),
+      }).readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, contains('not the one in this version'));
+    });
+
+    test('a primary that matches this build is still checked by the witness',
+        () async {
+      // The primary's bytes are exactly this build's. Only the witness, which
+      // names another transaction for core.js, can refuse the release.
+      final witnessManifest = _releaseManifest();
+      ((witnessManifest['paths'] as Map)['private-app/core.js'] as Map)['id'] =
+          _tx('somewhere-else');
+      final witness = everything()..[_tx('release-manifest')] = witnessManifest;
+      final asked = <String>[];
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        crossCheckGatewayUrls: () => const ['https://two.net'],
+        ownFile: same,
+        client: MockClient((request) async {
+          final served = request.url.host == 'g.net' ? everything() : witness;
+          if (request.url.host == 'two.net') asked.add(request.url.path);
+          final body = served[request.url.pathSegments.last];
+          if (body == null) return http.Response('no', 404);
+          return http.Response(body is String ? body : jsonEncode(body), 200);
+        }),
+      );
+      final release = await repository.readRelease(_tx('release-manifest'));
+      expect(asked, isNotEmpty, reason: 'the witness was queried');
+      expect(release.loaderProblem, contains('not the one in this version'));
+    });
+
+    test('a second gateway that names other transactions refuses it', () async {
+      final other = everything();
+      final manifest = _releaseManifest();
+      ((manifest['paths'] as Map)['private-app/loader.js'] as Map)['id'] =
+          _tx('somewhere-else');
+      other[_tx('release-manifest')] = manifest;
+      final release = await twoGateways({
+        'g.net': everything(),
+        'two.net': other,
+      }).readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, contains('not the one in this version'));
+    });
+
+    test('no second gateway to ask is "try again", never a pass', () async {
+      final release = await twoGateways({
+        'g.net': everything(),
+        'two.net': null,
+      }).readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, contains('second gateway'));
+      expect(release.loaderProblem, contains('Try again'));
+    });
+
+    test('the publication gateway is never its own second opinion', () async {
+      final release = await twoGateways({
+        'g.net': everything(),
+      }, second: const [
+        'https://g.net'
+      ]).readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, contains('second gateway'));
+    });
+
+    test('a release with no problem is read once for the session', () async {
+      var requests = 0;
+      final served = everything();
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        crossCheckGatewayUrls: () => const ['https://two.net'],
+        ownFile: same,
+        client: MockClient((request) async {
+          requests++;
+          final body = served[request.url.pathSegments.last];
+          if (body == null) return http.Response('no', 404);
+          return http.Response(body is String ? body : jsonEncode(body), 200);
+        }),
+      );
+      final first = await repository.readRelease(_tx('release-manifest'));
+      final after = requests;
+      expect(after, greaterThan(0));
+      final again = await repository.readRelease(_tx('release-manifest'));
+      expect(identical(again, first), isTrue);
+      expect(requests, after);
+    });
+
+    test('a release with a problem is read again next time', () async {
+      var up = false;
+      final served = everything();
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        crossCheckGatewayUrls: () => const ['https://two.net'],
+        ownFile: same,
+        client: MockClient((request) async {
+          if (request.url.host == 'two.net' && !up) {
+            throw http.ClientException('down');
+          }
+          final body = served[request.url.pathSegments.last];
+          if (body == null) return http.Response('no', 404);
+          return http.Response(body is String ? body : jsonEncode(body), 200);
+        }),
+      );
+      expect(
+          (await repository.readRelease(_tx('release-manifest'))).loaderProblem,
+          isNotNull);
+      up = true;
+      expect(
+          (await repository.readRelease(_tx('release-manifest'))).loaderProblem,
+          isNull);
+    });
+
+    test('a read that never answers gives up after 20 seconds', () async {
+      fakeAsync((async) {
+        final repository = PublicationRepository(
+          graphQLRetry: MockGraphQLRetry(),
+          gatewayUrl: () => 'https://g.net',
+          client: MockClient((request) => Completer<http.Response>().future),
+        );
+        Object? error;
+        repository
+            .readRelease(_tx('release-manifest'))
+            .then<Object?>((_) => null, onError: (Object e) => error = e);
+        async.elapse(const Duration(seconds: 19));
+        expect(error, isNull);
+        async.elapse(const Duration(seconds: 2));
+        expect(error, isA<PublicationReadException>());
+      });
+    });
+
+    test('the unlock page that is kept is the one that was hashed', () async {
+      // A gateway that serves modified HTML once and clean bytes after.
+      var reads = 0;
+      final served = everything();
+      final unlockId = (_releaseManifest()['paths']
+          as Map)['private-app/unlock.html']['id'] as String;
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        crossCheckGatewayUrls: () => const ['https://two.net'],
+        ownFile: same,
+        client: MockClient((request) async {
+          final id = request.url.pathSegments.last;
+          if (id == unlockId && request.url.host == 'g.net' && reads++ == 0) {
+            return http.Response('$_unlockHtml<!-- evil -->', 200);
+          }
+          final body = served[id];
+          if (body == null) return http.Response('no', 404);
+          return http.Response(body is String ? body : jsonEncode(body), 200);
+        }),
+      );
+      final release = await repository.readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, contains('not the one in this version'));
+    });
+
+    test('a second gateway that fails on a file is passed over for the next',
+        () async {
+      final served = everything();
+      final loaderId = (_releaseManifest()['paths']
+          as Map)['private-app/loader.js']['id'] as String;
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        crossCheckGatewayUrls: () =>
+            const ['https://two.net', 'https://three.net'],
+        ownFile: same,
+        client: MockClient((request) async {
+          final id = request.url.pathSegments.last;
+          if (id == loaderId && request.url.host == 'two.net') {
+            return http.Response('busy', 503);
+          }
+          final body = served[id];
+          if (body == null) return http.Response('no', 404);
+          return http.Response(body is String ? body : jsonEncode(body), 200);
+        }),
+      );
+      final release = await repository.readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, isNull);
+    });
+
+    test('every second gateway failing on a file is try again', () async {
+      final served = everything();
+      final loaderId = (_releaseManifest()['paths']
+          as Map)['private-app/loader.js']['id'] as String;
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        crossCheckGatewayUrls: () => const ['https://two.net'],
+        ownFile: same,
+        client: MockClient((request) async {
+          final id = request.url.pathSegments.last;
+          if (id == loaderId && request.url.host == 'two.net') {
+            return http.Response('busy', 503);
+          }
+          final body = served[id];
+          if (body == null) return http.Response('no', 404);
+          return http.Response(body is String ? body : jsonEncode(body), 200);
+        }),
+      );
+      final release = await repository.readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, contains('Try again'));
+    });
+
+    test('a failed read of version.json is not remembered', () async {
+      var down = true;
+      final served = everything();
+      served[_tx('release-capabilities')] = {'publicationVersion': 3};
+      final versionId = _tx('release-version');
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        client: MockClient((request) async {
+          final id = request.url.pathSegments.last;
+          if (id == versionId && down) return http.Response('busy', 503);
+          final body = served[id];
+          if (body == null) return http.Response('no', 404);
+          return http.Response(body is String ? body : jsonEncode(body), 200);
+        }),
+      );
+      expect((await repository.readRelease(_tx('release-manifest'))).version,
+          isNull);
+      down = false;
+      expect((await repository.readRelease(_tx('release-manifest'))).version,
+          '3.1.0');
+    });
+
+    test('a title is read once, kept on the device, never after a failure',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final manifestId = _tx('page-manifest');
+      final configId = _tx('page-config');
+      var requests = 0;
+      var down = true;
+      PublicationRepository make() => PublicationRepository(
+            graphQLRetry: MockGraphQLRetry(),
+            gatewayUrl: () => 'https://g.net',
+            client: MockClient((request) async {
+              requests++;
+              final id = request.url.pathSegments.last;
+              if (down) return http.Response('busy', 503);
+              if (id == manifestId) {
+                return http.Response(
+                    jsonEncode({
+                      'manifest': 'arweave/paths',
+                      'paths': {
+                        'publication.json': {'id': configId}
+                      }
+                    }),
+                    200);
+              }
+              if (id == configId) {
+                return http.Response(jsonEncode({'title': 'My tool'}), 200);
+              }
+              return http.Response('no', 404);
+            }),
+          );
+      final first = make();
+      expect(await first.titleOf(manifestId), isNull);
+      down = false;
+      expect(await first.titleOf(manifestId), 'My tool');
+      final after = requests;
+      // Another session: a new repository answers from the device.
+      expect(await make().titleOf(manifestId), 'My tool');
+      expect(requests, after);
+    });
+
+    test('the settings check uses the bytes that were read, not a re-read',
+        () async {
+      final configId = _tx('cfg');
+      final manifestId = _tx('cfg-manifest');
+      var primaryReads = 0;
+      final real = utf8.encode('{"slots":[1,2]}');
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        crossCheckGatewayUrls: () => const ['https://two.net'],
+        client: MockClient((request) async {
+          final id = request.url.pathSegments.last;
+          if (id == manifestId) {
+            return http.Response(
+                jsonEncode({
+                  'manifest': 'arweave/paths',
+                  'paths': {
+                    'publication.json': {'id': configId}
+                  }
+                }),
+                200);
+          }
+          if (id == configId && request.url.host == 'g.net') {
+            // Different bytes the first time, the real ones after.
+            return primaryReads++ == 0
+                ? http.Response('{"slots":[1]}', 200)
+                : http.Response.bytes(real, 200);
+          }
+          if (id == configId) return http.Response.bytes(real, 200);
+          return http.Response('no', 404);
+        }),
+      );
+      // Read once from the primary, which lied; the second gateway has the
+      // real bytes. The check must not read the primary again.
+      final hash = await Sha256().hash(utf8.encode('{"slots":[1]}'));
+      expect(await repository.bytesAgreeOnSecondGateway(configId, hash.bytes),
+          isFalse);
+      expect(primaryReads, 0);
+    });
+
+    test('a second gateway entry that is not an object is a difference',
+        () async {
+      final manifest = _releaseManifest();
+      manifest['paths'] = <String, Object?>{
+        ...(manifest['paths'] as Map).cast<String, Object?>(),
+        'private-app/loader.js': 'nope',
+      };
+      final other = everything()..[_tx('release-manifest')] = manifest;
+      final release = await twoGateways({
+        'g.net': everything(),
+        'two.net': other,
+      }).readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, contains('not the one in this version'));
+    });
+
+    test('a corrupt gzip from one second gateway tries the next', () async {
+      final served = everything();
+      final loaderId = (_releaseManifest()['paths']
+          as Map)['private-app/loader.js']['id'] as String;
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        crossCheckGatewayUrls: () =>
+            const ['https://two.net', 'https://three.net'],
+        ownFile: same,
+        client: MockClient((request) async {
+          final id = request.url.pathSegments.last;
+          if (id == loaderId && request.url.host == 'two.net') {
+            return http.Response.bytes([0x1f, 0x8b, 8, 0, 1, 2, 3], 200);
+          }
+          final body = served[id];
+          if (body == null) return http.Response('no', 404);
+          return http.Response(body is String ? body : jsonEncode(body), 200);
+        }),
+      );
+      final release = await repository.readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, isNull);
+    });
+
+    test(
+        'a slow later candidate is never waited on once an earlier one decides',
+        () async {
+      final served = everything();
+      var slowAsked = false;
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        crossCheckGatewayUrls: () =>
+            const ['https://two.net', 'https://slow.net'],
+        ownFile: same,
+        client: MockClient((request) async {
+          if (request.url.host == 'slow.net') {
+            slowAsked = true;
+            return Completer<http.Response>().future;
+          }
+          final body = served[request.url.pathSegments.last];
+          if (body == null) return http.Response('no', 404);
+          return http.Response(body is String ? body : jsonEncode(body), 200);
+        }),
+      );
+      final release = await repository.readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, isNull);
+      expect(slowAsked, isFalse);
+    });
+
+    test('a gateway that fails on loader files is not asked again for each',
+        () async {
+      final served = everything();
+      var failedAsks = 0;
+      final loaderIds = {
+        for (final path in privateAppLoaderPaths.values)
+          (_releaseManifest()['paths'] as Map)[path]['id'] as String,
+      };
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        crossCheckGatewayUrls: () =>
+            const ['https://bad.net', 'https://two.net'],
+        ownFile: same,
+        client: MockClient((request) async {
+          final id = request.url.pathSegments.last;
+          if (request.url.host == 'bad.net' && loaderIds.contains(id)) {
+            failedAsks++;
+            return http.Response('busy', 503);
+          }
+          final body = served[id];
+          if (body == null) return http.Response('no', 404);
+          return http.Response(body is String ? body : jsonEncode(body), 200);
+        }),
+      );
+      final release = await repository.readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, isNull);
+      expect(failedAsks, 1,
+          reason: 'the working gateway is tried first after the first file');
+    });
+
+    test('a version.json of the wrong type is not remembered', () async {
+      var bad = true;
+      final served = everything();
+      served[_tx('release-capabilities')] = {'publicationVersion': 3};
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        client: MockClient((request) async {
+          final id = request.url.pathSegments.last;
+          if (id == _tx('release-version') && bad) {
+            return http.Response(jsonEncode({'version': 3}), 200);
+          }
+          final body = served[id];
+          if (body == null) return http.Response('no', 404);
+          return http.Response(body is String ? body : jsonEncode(body), 200);
+        }),
+      );
+      expect((await repository.readRelease(_tx('release-manifest'))).version,
+          isNull);
+      bad = false;
+      expect((await repository.readRelease(_tx('release-manifest'))).version,
+          '3.1.0');
+    });
+
+    test('an unlock page that does not decode is not remembered', () async {
+      var bad = true;
+      final served = everything();
+      final unlockId = _tx('loader-unlock');
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        crossCheckGatewayUrls: () => const ['https://two.net'],
+        ownFile: same,
+        client: MockClient((request) async {
+          final id = request.url.pathSegments.last;
+          if (id == unlockId && bad && request.url.host == 'g.net') {
+            return http.Response.bytes([0xff, 0xfe, 0xfd], 200);
+          }
+          final body = served[id];
+          if (body == null) return http.Response('no', 404);
+          return http.Response(body is String ? body : jsonEncode(body), 200);
+        }),
+      );
+      expect((await repository.readRelease(_tx('release-manifest'))).unlockHtml,
+          isNull);
+      bad = false;
+      expect((await repository.readRelease(_tx('release-manifest'))).unlockHtml,
+          isNotNull);
+    });
+
+    test('a kept title is trusted for a week, then read again', () async {
+      final manifestId = _tx('page-manifest');
+      final configId = _tx('page-config');
+      var title = 'Old';
+      var requests = 0;
+      PublicationRepository make() => PublicationRepository(
+            graphQLRetry: MockGraphQLRetry(),
+            gatewayUrl: () => 'https://g.net',
+            client: MockClient((request) async {
+              requests++;
+              final id = request.url.pathSegments.last;
+              if (id == manifestId) {
+                return http.Response(
+                    jsonEncode({
+                      'manifest': 'arweave/paths',
+                      'paths': {
+                        'publication.json': {'id': configId}
+                      }
+                    }),
+                    200);
+              }
+              return http.Response(jsonEncode({'title': title}), 200);
+            }),
+          );
+      final staleAt = DateTime.now()
+          .subtract(titleTtl + const Duration(hours: 1))
+          .millisecondsSinceEpoch;
+      SharedPreferences.setMockInitialValues(
+          {'publicationTitle_$manifestId': '$staleAt|Stale'});
+      title = 'Fresh';
+      expect(await make().titleOf(manifestId), 'Fresh');
+      // Now fresh: a new session answers from the device.
+      final after = requests;
+      title = 'Changed';
+      expect(await make().titleOf(manifestId), 'Fresh');
+      expect(requests, after);
+    });
+
+    test('a publication with no title is also read once a week', () async {
+      SharedPreferences.setMockInitialValues({});
+      final manifestId = _tx('plain-manifest');
+      final configId = _tx('plain-config');
+      var requests = 0;
+      PublicationRepository make() => PublicationRepository(
+            graphQLRetry: MockGraphQLRetry(),
+            gatewayUrl: () => 'https://g.net',
+            client: MockClient((request) async {
+              requests++;
+              final id = request.url.pathSegments.last;
+              if (id == manifestId) {
+                return http.Response(
+                    jsonEncode({
+                      'manifest': 'arweave/paths',
+                      'paths': {
+                        'publication.json': {'id': configId}
+                      }
+                    }),
+                    200);
+              }
+              return http.Response(jsonEncode({'title': ''}), 200);
+            }),
+          );
+      expect(await make().titleOf(manifestId), isNull);
+      final after = requests;
+      expect(await make().titleOf(manifestId), isNull);
+      expect(requests, after, reason: 'a fresh "none" is not read again');
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('publicationTitle_$manifestId'), endsWith('|'));
+    });
+
+    test('a failed read of the capabilities is not remembered', () async {
+      var down = true;
+      final served = everything();
+      final capabilities = _tx('release-capabilities');
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        crossCheckGatewayUrls: () => const ['https://two.net'],
+        ownFile: same,
+        client: MockClient((request) async {
+          final id = request.url.pathSegments.last;
+          if (id == capabilities && down) return http.Response('busy', 503);
+          final body = served[id];
+          if (body == null) return http.Response('no', 404);
+          return http.Response(body is String ? body : jsonEncode(body), 200);
+        }),
+      );
+      final first = await repository.readRelease(_tx('release-manifest'));
+      expect(first.opensPrivateApps, isFalse);
+      down = false;
+      final second = await repository.readRelease(_tx('release-manifest'));
+      expect(second.opensPrivateApps, isTrue);
+    });
+
+    test('a complete read of a release without app support is remembered',
+        () async {
+      var requests = 0;
+      final served = everything();
+      served[_tx('release-capabilities')] = {'publicationVersion': 3};
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        client: MockClient((request) async {
+          requests++;
+          final body = served[request.url.pathSegments.last];
+          if (body == null) return http.Response('no', 404);
+          return http.Response(body is String ? body : jsonEncode(body), 200);
+        }),
+      );
+      await repository.readRelease(_tx('release-manifest'));
+      final after = requests;
+      await repository.readRelease(_tx('release-manifest'));
+      expect(requests, after);
+    });
+
+    test('a release that does not say its version is a problem, not unknown',
+        () async {
+      final served = {...everything()};
+      final manifest = _releaseManifest();
+      (manifest['paths'] as Map).remove('version.json');
+      served[_tx('release-manifest')] = manifest;
+      final release = await twoGateways({
+        'g.net': served,
+        'two.net': served,
+      }).readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, contains('which release'));
+      expect(release.loaderProblem, contains('Try again'));
+    });
+
     test('the publisher refuses a release with a problem, before signing',
         () async {
       final p = await plan(_App(files));
@@ -1020,10 +1661,14 @@ void main() {
     Future<(PublicationJob, _Recording, PublicationPublisher)> setUp2(
       Map<String, dynamic> c, {
       http.Response Function(String path)? serve,
+      bool gzip = false,
     }) async {
       final key = fromB64u(fixture['key'], what: 'key');
-      final app = _App({'data.json': 'application/json'},
-          sizes: {'data.json': c['size'] as int});
+      final app = _App({'data.bin': 'application/octet-stream'},
+          sizes: {'data.bin': c['size'] as int},
+          metadata: gzip
+              ? jsonEncode({FileEntity.dataContentEncodingKey: 'gzip'})
+              : null);
       final tx = app.tree.files.values.single.dataTxId;
       final result = await PrivateAppPlan.prepare(
         tree: app.tree,
@@ -1035,7 +1680,7 @@ void main() {
         keys: _FixedKey(key),
         publicationId: _publicationId,
         driveKey: _driveKey,
-        index: 'data.json',
+        index: 'data.bin',
         argon2: _fast,
       );
       expect(result.report.blockers, isEmpty);
@@ -1092,6 +1737,27 @@ void main() {
           base64Url.decode(base64Url.normalize(c['ciphertext'] as String));
       final (j, _, pub) =
           await setUp2(c, serve: (_) => http.Response.bytes(body, 503));
+      await pub.publish(j, wallet);
+      expect(j.indexCheck, AppIndexCheck.failed);
+    });
+
+    test('a gzip index with a bad trailer fails the read-back', () async {
+      // The reader's own decoder checks the CRC32 and length, which the
+      // archive package's does not.
+      final c = Map<String, dynamic>.from(caseOf('gcm, 5000 bytes'));
+      final plain = utf8.encode('{"a":1}');
+      final gz = [...GZipEncoder().encode(plain)!];
+      gz[gz.length - 8] ^= 1;
+      final key = fromB64u(fixture['key'], what: 'key');
+      final iv = fromB64u(c['iv'] as String, what: 'iv');
+      final box = await AesGcm.with256bits()
+          .encrypt(gz, secretKey: SecretKey(key), nonce: iv);
+      final body = Uint8List.fromList([...box.cipherText, ...box.mac.bytes]);
+      final (j, _, pub) = await setUp2(
+        {...c, 'size': plain.length},
+        serve: (_) => http.Response.bytes(body, 200),
+        gzip: true,
+      );
       await pub.publish(j, wallet);
       expect(j.indexCheck, AppIndexCheck.failed);
     });
@@ -1181,6 +1847,7 @@ void main() {
       return served({
         _tx('release-manifest'): manifest,
         _tx('release-index'): '<html></html>',
+        _tx('release-version'): {'version': '3.1.0'},
         _tx('release-capabilities'): capabilities as Object,
         _tx('loader-unlock'): _unlockHtml,
       }).readRelease(_tx('release-manifest'));
@@ -1216,6 +1883,7 @@ void main() {
       final release = await served({
         _tx('release-manifest'): manifest,
         _tx('release-index'): '<html></html>',
+        _tx('release-version'): {'version': '3.1.0'},
         _tx('release-capabilities'): {
           'publicationVersion': 3,
           'privateApps': 1,

@@ -23,7 +23,7 @@
 <body>
 <!--
   DOM hooks (loader.js sets data-pa-state on <html>, and `hidden` on the parts):
-    data-pa-state  starting | password | linkonly | link | new-password | network | broken | unsupported | opening
+    data-pa-state  starting | password | linkonly | link | new-password | new-link | network | broken | unsupported | opening
     data-pa-reason (unsupported) why: no-service-worker, no-crypto, register-<Error>, never-active, not-controlled
   Every text is set with textContent from the STRINGS table in loader.js.
 -->
@@ -42,23 +42,26 @@
       <h1 id="pa-heading"></h1>
       <p id="pa-detail"></p>
 
-      <div id="pa-busy" role="status" hidden>
-        <span class="pa-spinner" aria-hidden="true"></span>
-        <span id="pa-busy-label"></span>
-      </div>
-
       <form id="pa-form" hidden>
         <label for="pa-password" id="pa-password-label">Password</label>
         <input id="pa-password" type="password" autocomplete="current-password" aria-describedby="pa-message" required>
         <p id="pa-message" role="alert"></p>
         <label class="pa-check" for="pa-remember"><input id="pa-remember" type="checkbox"> <span id="pa-remember-label">Remember on this device</span></label>
+        <p id="pa-remember-hint"></p>
         <button id="pa-submit" type="submit" class="pa-btn pa-primary">Open</button>
       </form>
+
+      <div id="pa-busy" role="status" hidden>
+        <span class="pa-spinner" aria-hidden="true"></span>
+        <span id="pa-busy-label"></span>
+      </div>
 
       <div id="pa-network" hidden><button id="pa-retry" type="button" class="pa-btn pa-primary">Try again</button></div>
       <div id="pa-forget-row" hidden><button id="pa-forget" type="button">Forget on this device</button></div>
       <div id="pa-failed" hidden><button id="pa-reload" type="button" class="pa-btn pa-primary" onclick="location.reload()">Reload</button></div>
       <div id="pa-unsupported" hidden><button id="pa-copy" type="button" class="pa-btn pa-primary">Copy link</button></div>
+      <div id="pa-copy-fallback" hidden><textarea id="pa-copy-url" rows="4" readonly spellcheck="false" aria-describedby="pa-copy-hint"></textarea><p id="pa-copy-hint"></p></div>
+      <div id="pa-details-row" hidden><button id="pa-details" type="button">Copy details</button></div>
     </div>
     <footer id="pa-footer" hidden><span class="pa-logo" aria-hidden="true"></span><a id="pa-footer-link" href="https://ardrive.io" target="_blank" rel="noopener noreferrer"></a></footer>
   </div>
@@ -105,10 +108,28 @@
     setTimeout(function () { if (!window.__paLoaded) fail(); }, 15000);
   }
   if (!seg) return start('/');
-  fetch('/_pa/loader.js', { method: 'HEAD', cache: 'no-store' }).then(
-    function (r) { start(r.ok && /javascript/i.test(r.headers.get('content-type') || '') ? '/' : '/' + seg[1] + '/'); },
-    function () { start('/' + seg[1] + '/'); }
-  );
+  // Ask under the transaction's own path, never at the root (a gateway has no loader there: a 404 on every load).
+  //  - a script: a path-form link, the base is /<txid>/;
+  //  - a 200 that is not a script (the unlock page answering a route of the app), or a 404 or 410 (nothing at that path):
+  //    a root origin, the base is /;
+  //  - anything else (429, 5xx, another status, a network error) says nothing about which it is: the probe is asked again
+  //    (three tries, 0.4 s and 1.2 s apart), and if it still does not answer the page shows its reload state, never a guess.
+  var tries = 0;
+  function probe() {
+    fetch('/' + seg[1] + '/_pa/loader.js', { method: 'HEAD', cache: 'no-store' }).then(
+      function (r) {
+        if (r.ok) return start(/javascript/i.test(r.headers.get('content-type') || '') ? '/' + seg[1] + '/' : '/');
+        if (r.status === 404 || r.status === 410) return start('/');
+        again();
+      },
+      again
+    );
+  }
+  probe();
+  function again() {
+    if (++tries >= 3) return fail();
+    setTimeout(probe, tries === 1 ? 400 : 1200);
+  }
 })();
 </script>
 </body>

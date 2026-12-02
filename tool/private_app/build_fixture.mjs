@@ -131,6 +131,7 @@ function appFiles({ marker, config, clip, extra = [] }) {
   add('notes.txt', notes, { encoding: 'gzip', stored: zlib.gzipSync(notes) });
   const svg = bigSvg(3 * 1024 * 1024);
   add('big.svg', svg, { encoding: 'gzip', stored: zlib.gzipSync(svg) });
+  add('data/large.bin', ramp(12 * 1024 * 1024), { type: 'application/octet-stream' }); // GCM, not media, over the 8 MiB the worker keeps: read whole once, then cut by range from memory
   // reserved paths the loader shadows
   add('sw.js', Buffer.from('// the app\'s own worker: the loader must not serve this\n'));
   add('publication.json', Buffer.from('{"app":"not the publication"}'));
@@ -139,10 +140,8 @@ function appFiles({ marker, config, clip, extra = [] }) {
   add('ünï/café.txt', Buffer.from('café\n'));
   // hostile data a reader must not serve
   add('bad-gzip.txt', Buffer.from('this says gzip and is not'), { encoding: 'gzip' });
-  // An unknown encoding: the bytes are served as they are, whole (a video is streamed only with no encoding).
   // A page whose type has a leading space: the worker and the headers must read it as HTML alike.
   add('lead-space.html', Buffer.from('<!doctype html><html><head><title>lead</title></head><body>lead space</body></html>'), { type: ' text/html' });
-  add('br-video.mp4', ramp(3000), { type: 'video/mp4', encoding: 'br' });
   add('tampered.js', Buffer.from('window.__tampered = true;'), { tamper: true });
   for (const e of extra) add(e.path, e.plain, e);
   return files;
@@ -236,6 +235,8 @@ export function buildApp(out, name, { marker, config = {}, password, argon2 = FA
   const publicationJson = buildPrivatePublicationJson({
     publicationId, driveId, appFolderId, owner, sealed: { txId: sealedTx, iv: b64u(sealedIv) }, slots, title,
     publishedAt: '2026-11-30T12:00:00.000Z',
+    // The loader here is this branch's copy, not a release: a placeholder the rule asks for.
+    viewer: { release: 'fixture', manifest: b64u(crypto.createHash('sha256').update('fixture loader').digest()) },
   });
   const dir = path.join(out, 'sites', name);
   fs.mkdirSync(dir, { recursive: true });
@@ -276,6 +277,8 @@ export function buildFixture(out, { clip } = {}) {
   // Entries the loader refuses when it opens the block: the whole app does not open.
   keys['refuse-ctr-js'] = buildApp(out, 'refuse-ctr-js', { marker: 'r1', password: 'pw', clip, extra: [{ path: 'big.js', plain: crypto.randomBytes(2.5 * 1024 * 1024), type: 'application/x-javascript', cipher: 'AES256-CTR' }] });
   keys['refuse-type'] = buildApp(out, 'refuse-type', { marker: 'r2', password: 'pw', clip, extra: [{ path: 'odd.bin', plain: Buffer.from('x'), type: 'not a type', cipher: 'AES256-GCM' }] });
+  // An encoding nobody knows changes how the bytes are decoded: the whole app is refused.
+  keys['refuse-encoding'] = buildApp(out, 'refuse-encoding', { marker: 'r3', password: 'pw', clip, extra: [{ path: 'odd.mp4', plain: ramp(3000), type: 'video/mp4', cipher: 'AES256-GCM', encoding: 'br' }] });
   fs.writeFileSync(path.join(out, 'keys.json'), JSON.stringify(keys, null, 1));
   return keys;
 }

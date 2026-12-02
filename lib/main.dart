@@ -476,6 +476,7 @@ class AppState extends State<App> {
             driveDao: context.read<DriveDao>(),
             publicationsCubit: context.read<PublicationsCubit>(),
             profileCubit: context.read<ProfileCubit>(),
+            readTitle: context.read<PublicationRepository>().titleOf,
           ),
         ),
         // Lazy, and inert while names are off.
@@ -730,6 +731,23 @@ class AppState extends State<App> {
           create: (context) => PublicationRepository(
             graphQLRetry: arweave.graphQLRetry,
             gatewayUrl: () => configService.config.publicationGatewayUrl,
+            // The release's loader is checked against an independent gateway.
+            // ardrive.net is an alias of turbo-gateway.com, so neither is a
+            // second opinion on the other; the data gateway is used only if
+            // it is none of those and not the publication gateway.
+            crossCheckGatewayUrls: () {
+              final data =
+                  configService.config.arweaveGatewayForDataRequest.url;
+              final dataHost = Uri.parse(data).host;
+              final same = {
+                'ardrive.net',
+                'turbo-gateway.com',
+                Uri.parse(configService.config.publicationGatewayUrl).host,
+              };
+              return same.contains(dataHost)
+                  ? defaultCrossCheckGatewayUrls
+                  : [data, ...defaultCrossCheckGatewayUrls];
+            },
           ),
         ),
         // Names (docs/NAMES.md). Built on first read, which nothing does

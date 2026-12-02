@@ -20,7 +20,8 @@ import 'package:ardrive/publication/domain/publication_config.dart';
 import 'package:ardrive_utils/ardrive_utils.dart' show DrivePrivacyTag;
 import 'package:ardrive_crypto/ardrive_crypto.dart' show cipherBufferImpl;
 import 'package:arweave/arweave.dart';
-import 'package:archive/archive.dart' show GZipDecoder;
+import 'package:ardrive/core/crypto/stored_encoding.dart'
+    show StoredEncodingException, decodeStoredData;
 import 'package:cryptography/cryptography.dart' show Mac, SecretBox, SecretKey;
 import 'package:http/http.dart' as http;
 
@@ -450,9 +451,9 @@ class PublicationPublisher {
     }
 
     if (job.isPrivateApp && job._signed == null) {
-      final problem = job.release.loaderProblem;
+      final problem = job.release.loaderProblem ?? job.release.viewerProblem;
       if (problem != null) {
-        throw PublicationFailure(PublicationStep.files, problem,
+        throw PublicationFailure(PublicationStep.files, _closeAndRetry(problem),
             canRetry: false);
       }
     }
@@ -694,10 +695,15 @@ class PublicationPublisher {
     }
   }
 
+  /// The length a reader gets back, by the decoder readers use; -1 when
+  /// that decoder refuses the stored bytes.
   int _decodedLength(Uint8List plain, SealedAppEntry entry) {
-    if (entry.encoding != 'gzip') return plain.length;
-    if (plain.length < 2 || plain[0] != 0x1f || plain[1] != 0x8b) return -1;
-    return GZipDecoder().decodeBytes(plain).length;
+    try {
+      return decodeStoredData(plain, declared: entry.encoding, size: entry.size)
+          .length;
+    } on StoredEncodingException {
+      return -1;
+    }
   }
 
   /// The block as a reader will read it, checked before anything is signed:
@@ -777,9 +783,10 @@ class PublicationPublisher {
   List<PublicationItem> _appItemsForSize(
       PublicationJob job, String placeholderId) {
     final plan = job.privateApp!;
-    final problem = job.release.loaderProblem;
+    final problem = job.release.loaderProblem ?? job.release.viewerProblem;
     if (problem != null) {
-      throw PublicationFailure(PublicationStep.files, problem, canRetry: false);
+      throw PublicationFailure(PublicationStep.files, _closeAndRetry(problem),
+          canRetry: false);
     }
     _checkSealedReads(
         plan,
@@ -926,6 +933,11 @@ class PublicationPublisher {
     ];
   }
 
+  /// A release problem is read once, when the dialog opens, so trying again
+  /// inside it changes nothing: the owner closes it and starts again.
+  String _closeAndRetry(String problem) =>
+      '$problem Close this and open Publish to web again.';
+
   PublicationItem _part(PublicationJob job, String name, Uint8List data) =>
       PublicationItem(
         name: name,
@@ -972,7 +984,7 @@ class PublicationPublisher {
         names: job.names,
         defaultView: job.defaultViewField,
         viewer: (
-          release: job.release.version ?? 'unknown',
+          release: job.release.version ?? '',
           manifest: job.release.manifestId,
         ),
       );
@@ -1106,7 +1118,7 @@ class PublicationPublisher {
       names: job.names,
       defaultView: job.defaultViewField,
       viewer: (
-        release: job.release.version ?? 'unknown',
+        release: job.release.version ?? '',
         manifest: job.release.manifestId,
       ),
     );
