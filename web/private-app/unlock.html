@@ -108,12 +108,28 @@
     setTimeout(function () { if (!window.__paLoaded) fail(); }, 15000);
   }
   if (!seg) return start('/');
-  // Ask under the transaction's own path, never at the root (a gateway has no loader there: a 404 on every load). A
-  // script means a path-form link; anything else (the unlock page answering a route of the app) means a root origin.
-  fetch('/' + seg[1] + '/_pa/loader.js', { method: 'HEAD', cache: 'no-store' }).then(
-    function (r) { start(r.ok && /javascript/i.test(r.headers.get('content-type') || '') ? '/' + seg[1] + '/' : '/'); },
-    function () { start('/' + seg[1] + '/'); }
-  );
+  // Ask under the transaction's own path, never at the root (a gateway has no loader there: a 404 on every load).
+  //  - a script: a path-form link, the base is /<txid>/;
+  //  - a 200 that is not a script (the unlock page answering a route of the app), or a 404 or 410 (nothing at that path):
+  //    a root origin, the base is /;
+  //  - anything else (429, 5xx, another status, a network error) says nothing about which it is: the probe is asked again
+  //    (three tries, 0.4 s and 1.2 s apart), and if it still does not answer the page shows its reload state, never a guess.
+  var tries = 0;
+  function probe() {
+    fetch('/' + seg[1] + '/_pa/loader.js', { method: 'HEAD', cache: 'no-store' }).then(
+      function (r) {
+        if (r.ok) return start(/javascript/i.test(r.headers.get('content-type') || '') ? '/' + seg[1] + '/' : '/');
+        if (r.status === 404 || r.status === 410) return start('/');
+        again();
+      },
+      again
+    );
+  }
+  probe();
+  function again() {
+    if (++tries >= 3) return fail();
+    setTimeout(probe, tries === 1 ? 400 : 1200);
+  }
 })();
 </script>
 </body>

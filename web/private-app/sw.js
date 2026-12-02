@@ -109,6 +109,11 @@ importScripts('_pa/core.js');
     return run;
   };
 
+  /** The gateway of [r] delivered what was asked in full and nobody cancelled: its stall count starts again. */
+  const delivered = (r) => {
+    const meta = aborts.get(r);
+    if (meta && !meta.stalled) softFails.delete(meta.gw);
+  };
   const aborts = new WeakMap(); // response -> { ac: the controller that can end its read, gw: the gateway it came from }
   /**
    * One read of a body, ended (an abort, so a failed read) if nothing comes for STALL_MS. A stall is the gateway's
@@ -125,9 +130,7 @@ importScripts('_pa/core.js');
       meta.ac.abort();
     }, STALL_MS) : null;
     try {
-      const out = await reader.read();
-      if (out.done && meta && !meta.stalled) softFails.delete(meta.gw); // a body read to its end: the gateway delivered
-      return out;
+      return await reader.read(); // (a stall is counted here; the stall count is cleared by the caller that confirms full, uncancelled delivery: delivered())
     } finally {
       clearTimeout(t);
     }
@@ -160,6 +163,7 @@ importScripts('_pa/core.js');
       }
       total += value.length;
     }
+    if (len > 0 ? total === len : true) delivered(r); // the whole body arrived (a length that disagrees is not a delivery)
     if (direct) return total === direct.length ? direct : direct.slice(0, total);
     const out = new Uint8Array(total);
     let at = 0;
@@ -243,9 +247,8 @@ importScripts('_pa/core.js');
       /* a cache that cannot be pruned is only bigger */
     }
   }
-  function useConfig(config) {
-    cacheName = 'private-app-ct-1|' + config.publicationId;
-  }
+  /** The ciphertext cache of a publication: its id in the name. */
+  const cacheNameFor = (config) => 'private-app-ct-1|' + config.publicationId;
 
   // ---- the gateway: derived from the host, confirmed, else the one we know ----
   // What is confirmed is only that the host answers like an ar.io node; what it sends is checked.
@@ -589,7 +592,8 @@ importScripts('_pa/core.js');
   async function openSealedVerified(config, key, again) {
     const parts = appParts(config);
     const id = config.sealed.txId;
-    const cached = await cacheGet(id);
+    const cname = cacheNameFor(config); // this candidate's own cache: the active namespace changes only when it is committed (setState)
+    const cached = await cacheGet(id, cname);
     if (cached) {
       try {
         const block = await core.openSealed(config, parts, cached, key);
@@ -597,13 +601,13 @@ importScripts('_pa/core.js');
       } catch (e) {
         if (!(e instanceof CoreError)) throw e;
       }
-      await cacheDel(id);
+      await cacheDel(id, cname);
     }
     for (let i = 0; i < (again ? 2 : 1); i++) {
       const bytes = await fetchWhole(id, core.MAX_SEALED_BYTES);
       const block = await core.openSealed(config, parts, bytes, key);
       if (block) {
-        await cachePut(id, bytes);
+        await cachePut(id, bytes, cname);
         return block;
       }
       if (i === 0 && again) await sleep(300);
@@ -611,7 +615,8 @@ importScripts('_pa/core.js');
     return null;
   }
   function setState(key, session, config, block, fresh) {
-    state = { key, session, config, block, fresh: !!fresh };
+    cacheName = cacheNameFor(config); // committed: this is the active namespace now
+    state = { key, session, config, block, fresh: !!fresh, cacheName };
     generation++;
     clearPlain();
   }
@@ -656,7 +661,6 @@ importScripts('_pa/core.js');
       if (!rec || !(rec.k instanceof CryptoKey)) return;
       try {
         const config = core.parsePublicationText(rec.configText);
-        useConfig(config);
         const block = await openSealedVerified(config, rec.k, true);
         if (block) setState(rec.k, false, config, block, false);
         else await forgetNow(true); // asked twice, and the gateway said so both times
@@ -717,27 +721,24 @@ importScripts('_pa/core.js');
     }
     const keep = remember && !SHARED;
     let key;
-    const prevCache = cacheName; // the cache of the publication held before this attempt (useConfig moves the name)
-    let opened = false;
+    const prevCache = cacheName; // the cache of the publication held before this attempt
+    let remembered = false;
     try {
       key = await toKey(bytes);
-      useConfig(fetched.config);
       const block = await openSealedVerified(fetched.config, key, false);
       if (!block) return { ok: false, reason: 'wrong' };
-      setState(key, !keep, fetched.config, block, page);
-      opened = true;
+      // Whether the key was kept is known before anything can see the unlock: the session flag follows the storage result, so a store
+      // that refuses is a key that lives with this tab (a new tab asks for it), and the status never says it is remembered.
+      if (store && keep) remembered = await kvSetSafe('key', { k: key, configText: fetched.configText });
+      setState(key, !remembered, fetched.config, block, page);
       pruneCache(prevCache);
     } catch (e) {
       if (e instanceof CoreError) return { ok: false, reason: e.code === 'no-match' ? 'wrong' : 'invalid' };
       return { ok: false, reason: 'network' };
-    } finally {
-      if (!opened) cacheName = prevCache; // a refused attempt leaves the name where it was: only a success keeps the new one
     }
     // Past this point the app is open. A store that fails only costs the remembering.
-    let remembered = false;
     if (store) {
-      if (keep) remembered = await kvSetSafe('key', { k: key, configText: fetched.configText });
-      else await kvDelSafe('key'); // "remember off" never touches the disk
+      if (!keep) await kvDelSafe('key'); // "remember off" never touches the disk
       await setChanged(false);
     }
     return { ok: true, remembered };
@@ -865,9 +866,7 @@ importScripts('_pa/core.js');
       if (!state || (config.sealed.txId === state.config.sealed.txId && config.publicationId === state.config.publicationId)) return;
       await serial(async () => {
         if (!state) return;
-        const held = state.config;
         const prevCache = cacheName;
-        useConfig(config);
         try {
           const block = await openSealedVerified(config, state.key, true);
           if (block) {
@@ -881,7 +880,7 @@ importScripts('_pa/core.js');
           // A block this loader can't read (damaged, or a later format whose own loader is on its way)
           // says nothing about the key: keep it and the version that is held. Only a verified
           // "different publication" above forgets it.
-          if (state) useConfig(held);
+          // (nothing was switched before the commit, so there is nothing to put back)
         }
       });
     };
@@ -929,7 +928,7 @@ importScripts('_pa/core.js');
       kvSetSafe('nav', navMem);
     }
     try {
-      return await serve(entry, req);
+      return await serve(entry, req, state);
     } catch (e) {
       noteFailure(e instanceof CoreError ? 'core' : 'net', e instanceof CoreError ? String(e.code || 'core') : 'serve');
       if (e instanceof CoreError && e.code === 'refused') return text('This file cannot be served', 403);
@@ -938,14 +937,6 @@ importScripts('_pa/core.js');
     }
   }
 
-  /**
-   * `/_pa/lock`: forget the key on this device and go back to the unlock screen. Only a
-   * top-level navigation from a page of this origin does it (typing the address has no
-   * referrer, and a link on another site is refused: both are a 404); a frame, an image
-   * or a fetch of that address is a 404 too.
-   * (A script of the app can navigate the page there too, and it could already delete
-   * what is stored: this takes nothing from it that it did not have.)
-   */
   /** The page that sent the visitor here is on this origin (the unlock page, or the app's own link): a link on another site cannot sign anyone out. */
   function sameOriginReferrer(req) {
     try {
@@ -954,10 +945,22 @@ importScripts('_pa/core.js');
       return false;
     }
   }
+  /**
+   * `/_pa/lock`, the contract of this endpoint, by who asks:
+   *  - a top-level navigation (GET, mode navigate, destination document) from a page of this origin (the unlock page's
+   *    own link, or a link inside the app): the key is forgotten and the visitor is redirected (303) to the unlock screen;
+   *  - a navigation with no referrer (the address typed, a bookmark, or a link that hides its referrer): nothing is
+   *    forgotten; the answer is a 200 page that asks "Forget on this device?", whose button is a same-origin link and so
+   *    forgets when pressed;
+   *  - a navigation from another origin (a link on another site): 404, nothing is forgotten;
+   *  - a frame, an image, a fetch or any other method: 404.
+   * (A script of the app can navigate the page there too, and it could already delete what is stored: this takes
+   * nothing from it that it did not have.)
+   */
   async function lock(req) {
     if (req.method !== 'GET' || req.mode !== 'navigate' || req.destination !== 'document') return text('Not found', 404);
     if (!sameOriginReferrer(req)) {
-      // Typed into the address bar, or from a bookmark (no referrer at all): ask first, because a link on another site that hides its referrer looks the same. Another site's page is a 404.
+      // No referrer at all (typed, a bookmark, a link that hides it): ask first, because a link on another site that hides its referrer looks the same. A referrer from another origin is a 404.
       if (!req.referrer || req.referrer === 'about:client') return shellPage(200, 'password', 'Forget on this device?', 'You will need the password or the link again.', `<a class="pa-btn pa-primary" href="${SCOPE_URL}_pa/lock">Forget</a>`);
       return text('Not found', 404);
     }
@@ -1056,15 +1059,25 @@ importScripts('_pa/core.js');
               // Pieces of CHUNK_BYTES, aligned to it (so a block boundary too), never "to the end": a seek costs one piece, not the rest of the file.
               to = Math.min(end, from - (from % CHUNK_BYTES) + CHUNK_BYTES - 1);
               const r = await upstream(ent.dataTxId, from, to, budget);
-              const cr = /^bytes (\d+)-/.exec(r.headers.get('content-range') || '');
-              if ((r.status !== 206 && (from > 0 || to < ent.size - 1)) || (cr && Number(cr[1]) !== from)) {
+              // The whole Content-Range must be the piece asked for (it may end early, never late); a 200 only stands for the whole transaction.
+              const cr = /^bytes (\d+)-(\d+)\/(?:\d+|\*)$/.exec(r.headers.get('content-range') || '');
+              const wrongRange = r.status === 206 ? !cr || Number(cr[1]) !== from || Number(cr[2]) < from || Number(cr[2]) > to : from > 0 || to < ent.size - 1;
+              if (wrongRange) {
                 if (r.body) r.body.cancel().catch(() => {}); // refused: its body is let go before the retry
                 throw new Error(r.status !== 206 ? 'the gateway ignored the range' : 'the gateway answered another range');
               }
               reader = r.body.getReader();
               cur = r;
             }
-            const { done, value } = await readStall(reader, cur);
+            let { done, value } = await readStall(reader, cur);
+            if (value) {
+              const room = to + 1 - (pos + carry.length); // bytes this piece may still give (what is in hand counts: pos plus the carry is the next byte expected)
+              if (value.length > room) {
+                value = value.subarray(0, Math.max(0, room)); // a body longer than the piece is cut at the piece
+                done = true;
+                reader.cancel().catch(() => {});
+              }
+            }
             let buf = carry;
             if (value) {
               buf = new Uint8Array(carry.length + value.length);
@@ -1075,6 +1088,7 @@ importScripts('_pa/core.js');
               carry = buf;
               throw new Error('short read');
             }
+            const pieceWhole = done && !gone(ctrl); // the piece arrived in full and nobody has cancelled
             const usable = done ? buf.length : buf.length - (buf.length % 16);
             carry = buf.slice(usable);
             fails = 0;
@@ -1098,15 +1112,15 @@ importScripts('_pa/core.js');
             }
             if (left <= 0 || (done && pos > end)) {
               // Every byte owed was delivered: the gateway delivered, whatever stalled before (not on a short read or a cancel, which never get here).
-              if (cur) {
-                const meta = aborts.get(cur);
-                if (meta && !meta.stalled) softFails.delete(meta.gw);
-              }
+              if (cur && !gone(ctrl)) delivered(cur);
               if (reader) reader.cancel().catch(() => {});
               try { ctrl.close(); } catch (e) { /* the page already went away */ }
               return;
             }
-            if (done) reader = null; // this piece is whole: the next one is asked for
+            if (done) {
+              if (pieceWhole) delivered(cur); // (a cancelled read that resolved "done" is not a delivery)
+              reader = null; // this piece is whole: the next one is asked for
+            }
             if (usable) return;
           } catch (e) {
             if (reader) reader.cancel().catch(() => {});
@@ -1128,11 +1142,11 @@ importScripts('_pa/core.js');
   }
 
   /** The file whole and verified: its tag (GCM) checked, then unpacked if gzip, and checked against its size. */
-  function getPlain(ent) {
+  function getPlain(ent, snapCache) {
     // Keyed by everything that decides what the bytes are, so the same transaction under another entry is not the same file.
     const memo = ent.dataTxId + '|' + (ent.encoding || '') + '|' + ent.size + '|' + ent.cipher + '|' + ent.key + '|' + ent.iv;
     const gen = generation;
-    const cname = cacheName; // the namespace this read began in: a read that outlives a change of publication writes nowhere else
+    const cname = snapCache || cacheName; // the cache of the publication snapshot that supplied this entry: a read that outlives a change of publication writes nowhere else
     if (plain.has(memo)) return Promise.resolve(plain.get(memo));
     if (big && big.memo === memo) {
       touchBig();
@@ -1180,7 +1194,7 @@ importScripts('_pa/core.js');
     return inflight.get(memo);
   }
 
-  async function serve(ent, req) {
+  async function serve(ent, req, snap) {
     core.refuseEntry(ent);
     const isHtml = core.essenceOf(ent.type) === 'text/html'; // the same reading of a type as the headers use
     // The validated type (charset for text), nosniff, and a download for a type that does not parse.
@@ -1201,7 +1215,7 @@ importScripts('_pa/core.js');
       head['Content-Length'] = String(end - start + 1);
       return new Response(isHead ? null : streamPlain(ent, start, end, req.signal), { status, headers: head });
     }
-    const pt = await getPlain(ent);
+    const pt = await getPlain(ent, snap.cacheName);
     if (isHtml) {
       const page = withShim(pt, state.config.publicationId);
       head['Content-Length'] = String(page.byteLength);

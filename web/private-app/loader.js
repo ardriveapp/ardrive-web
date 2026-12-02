@@ -534,7 +534,7 @@
 
   /** No service worker here. The address is left as it is, key and all: the link is what the visitor can carry to a window that works. */
   function unsupported(reason) {
-    workerInfo.state = 'none';
+    if (workerInfo.state === 'not started') workerInfo.state = 'none'; // no worker has replied; one that did keeps what it said
     setState('unsupported', reason);
     el('pa-copy').onclick = () => {
       copyText(location.href, () => {

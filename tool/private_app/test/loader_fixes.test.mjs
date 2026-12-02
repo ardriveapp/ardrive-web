@@ -52,7 +52,10 @@ test('the slot loop shares one deadline, and a network failure on the raw key wi
 
 test('a read picks its gateway once it is admitted, not before it waits', () => {
   const upstream = sw.slice(sw.indexOf('async function upstream'), sw.indexOf('/** The stored bytes of a data transaction'));
-  assert.ok(upstream.indexOf('await beforeRead()') < upstream.indexOf('await gateway()'));
+  const read = upstream.indexOf('await beforeRead()');
+  const picked = upstream.indexOf('await gateway()');
+  assert.ok(read >= 0 && picked >= 0, 'both operations are there');
+  assert.ok(read < picked);
 });
 
 test('a good configuration read at unlock clears the first missing-publication mark', () => {
@@ -60,10 +63,34 @@ test('a good configuration read at unlock clears the first missing-publication m
 });
 
 test('a streamed range that delivers every byte owed resets the stall count, before it closes', () => {
-  assert.match(sw, /if \(left <= 0 \|\| \(done && pos > end\)\) \{[\s\S]{0,400}softFails\.delete\(meta\.gw\)/);
+  assert.match(sw, /if \(left <= 0 \|\| \(done && pos > end\)\) \{[\s\S]{0,400}delivered\(cur\)/);
+  assert.ok(!/reader\.read\(\);?[^\n]*\n[^\n]*softFails/.test(sw), 'readStall itself clears nothing');
 });
 
 test('a whole-file read writes the cache only for the publication it began under', () => {
-  assert.match(sw, /const cname = cacheName;/);
+  assert.match(sw, /const cname = snapCache \|\| cacheName;/);
+  assert.match(sw, /getPlain\(ent, snap\.cacheName\)/);
   assert.match(sw, /gcm && gen === generation\) await cachePut\(ent\.dataTxId, stored, cname\)/);
+});
+
+test('the key is stored before the unlock is visible, and the session flag follows the storage result', () => {
+  const at = sw.indexOf('async function unlockNow');
+  const body = sw.slice(at, sw.indexOf('/** `unlock` message', at));
+  const write = body.indexOf("remembered = await kvSetSafe('key'");
+  const commit = body.indexOf('setState(key, !remembered');
+  assert.ok(write >= 0 && commit >= 0 && write < commit);
+});
+
+test('a streamed piece is checked against its whole Content-Range and cut at the piece', () => {
+  assert.match(sw, /Number\(cr\[2\]\) > to/);
+  assert.match(sw, /value = value\.subarray\(0, Math\.max\(0, room\)\)/);
+});
+
+test('the path probe retries a transient answer and picks the root only for a clear "nothing there"', () => {
+  assert.match(html, /r\.status === 404 \|\| r\.status === 410\) return start\('\/'\)/);
+  assert.match(html, /if \(\+\+tries >= 3\) return fail\(\)/);
+});
+
+test('an unsupported screen keeps the status of a worker that replied', () => {
+  assert.match(loader, /if \(workerInfo\.state === 'not started'\) workerInfo\.state = 'none'/);
 });
