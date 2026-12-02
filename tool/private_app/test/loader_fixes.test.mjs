@@ -94,3 +94,8 @@ test('the path probe retries a transient answer and picks the root only for a cl
 test('an unsupported screen keeps the status of a worker that replied', () => {
   assert.match(loader, /if \(workerInfo\.state === 'not started'\) workerInfo\.state = 'none'/);
 });
+
+test('the status answer does not wait for the remembered key to open past RESTORE_WAIT_MS', () => {
+  assert.match(sw, /const RESTORE_WAIT_MS = 5000/);
+  assert.match(sw, /await Promise\.race\(\[restore\(\), sleep\(RESTORE_WAIT_MS\)\]\)/);
+});

@@ -617,7 +617,7 @@ await guard('11 gateway faults', async () => {
   await ctl('slow=200');
   const ms = await firstByte();
   row('11a slow gateway (200 KB/s, 5 MB file): first bytes arrive at once', ms < 1500, ms + ' ms to first bytes; the whole file would take 26 s');
-  await page.reload();
+  await page.reload({ waitUntil: 'domcontentloaded', timeout: 90000 }); // (the slow gateway is the point: the media would take 26 s, and the load event waits for it)
   let s = await settle(page, { ms: 60000 });
   let r = s === 'app' ? await report(page) : null;
   row('11b slow gateway: audio still loads and seeks', s === 'app' && /^dur 60/.test(r.audio) && /^dur 34/.test(r.audio2), r ? [r.audio, r.audio2, r.video].join(' | ') : s);
@@ -908,16 +908,20 @@ await guard('S11 slow settings', async () => {
   await settle(page);
   await unlock(page, keys.basic.password);
   await ctl('configDelay=2500');
+  await hitsNow();
   const times = [];
   let s;
   for (let i = 0; i < 3; i++) {
-    const t = Date.now();
+    const t = performance.now(); // monotonic: the wall clock of this machine steps by seconds, and a step reads as a fast or a slow page
     await page.reload();
     s = await settle(page);
-    times.push(Date.now() - t);
+    times.push(Math.round(performance.now() - t));
   }
   await ctl(RESET);
-  row('S11 a slow publication.json is waited for at most twice, not on every page', s === 'app' && Math.max(times[0], times[1]) > 2000 && times[2] < 1800, `${times.join(' / ')} ms`);
+  // What is claimed is how often the slow answer is asked for, not how long one page took: when an earlier check was slow the worker asks in the
+  // background and the page does not wait at all (so the waits are not counted), but the asks still are.
+  const slowReads = (await hitsNow()).filter((h) => h.pubSlow).length;
+  row('S11 a slow publication.json is asked for at most twice over three page loads (and the third does not wait for it)', s === 'app' && slowReads >= 1 && slowReads <= 2 && times[2] < 1800, `${times.join(' / ')} ms, ${slowReads} slow read(s)`);
   await ctx.close();
 });
 
@@ -1029,10 +1033,10 @@ await guard('T4 a name moves to a site that is not this app', async () => {
     const u2 = await unlock(page2, keys.basic.password);
     const had2 = (await stores(page2)).idb.some((x) => String(x.key).startsWith('key|')); // the key is there to be removed
     await ctl('pubScope=folder');
-    for (let i = 0; i < 3; i++) { // (the move can take one more page load to be seen when the gateway was slow)
+    for (let i = 0; i < 4; i++) { // (the move can take one more page load to be seen when the gateway was slow, and the worker forgets in the background)
       await page2.reload();
       await settle(page2, { ms: 8000 });
-      await sleep(500);
+      await sleep(1500);
       if (!(await stores(page2).catch(() => ({ idb: [] }))).idb.some((x) => String(x.key).startsWith('key|'))) break;
     }
     await ctl(RESET);
@@ -1047,10 +1051,10 @@ await guard('T4 a name moves to a site that is not this app', async () => {
     const u3 = await unlock(page3, keys.basic.password);
     const had3 = (await stores(page3)).idb.some((x) => String(x.key).startsWith('key|'));
     await ctl('pubVersion=2&pubScope=file');
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 4; i++) {
       await page3.reload();
       await settle(page3, { ms: 8000 });
-      await sleep(500);
+      await sleep(1500);
       if (!(await stores(page3).catch(() => ({ idb: [] }))).idb.some((x) => String(x.key).startsWith('key|'))) break;
     }
     await ctl(RESET);
@@ -1426,9 +1430,12 @@ await guard('U5 the cache is pruned when the name moves', async () => {
   await point('moves', 'basic-v3');
   await page.reload();
   const opened = await settle(page);
-  await sleep(1500);
-  const after = await names();
   const stale = (o) => Object.values(o).flat().filter((x) => x === 'Z'.repeat(43)).length;
+  let after = await names();
+  for (let i = 0; i < 16 && stale(after) > 0; i++) { // the worker prunes in the background, after the new version is open
+    await sleep(500);
+    after = await names();
+  }
   const keptAfter = new Set(Object.values(after).flat());
   await point('moves', 'basic');
   row('U5 after the name moves to a new version (which opens), cached ciphertext the new block does not name is deleted and what both versions name stays', opened === 'app' && stale(before) >= 1 && stale(after) === 0 && keptBefore.length > 0 && keptBefore.every((x) => keptAfter.has(x)), `${opened}; ${stale(before)} stale before, ${stale(after)} after; ${keptBefore.length} shared kept before, ${keptBefore.filter((x) => keptAfter.has(x)).length} after`);
@@ -1624,6 +1631,27 @@ await guard('U13 a stalled body counts against the gateway, and only consecutive
   } finally {
     clearInterval(keep); // also when a step above threw: nothing keeps the harness running
   }
+  await ctx.close();
+});
+
+await guard('U14 the status answer does not wait for a gateway that is down', async () => {
+  await ctl(RESET);
+  const ctx = await mkContext();
+  const page = await ctx.newPage();
+  await page.goto(SANDBOX);
+  await settle(page);
+  await unlock(page, keys.basic.password, true);
+  await page.evaluate(async () => { for (const n of await caches.keys()) await caches.delete(n); });
+  await unregisterFresh(page);
+  // The sealed block cannot be read and the gateway says to wait 10 s on every try: opening the remembered key takes far longer than the page waits for the worker.
+  await ctl('down=1&retryAfter=10');
+  const t0 = performance.now();
+  await page.reload();
+  const st = await settle(page, { ms: 40000 });
+  const took = Math.round(performance.now() - t0);
+  const shown = await page.isVisible('#pa-forget').catch(() => false);
+  await ctl(RESET);
+  row('U14 a remembered key that cannot be opened (gateway down, slow to recover): the page shows the password screen with "Forget on this device" and does not call it a network failure', st.startsWith('modal') && shown, `${st} forget ${shown} after ${took} ms`);
   await ctx.close();
 });
 

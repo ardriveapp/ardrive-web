@@ -140,7 +140,7 @@ function raw(req, res, id, resumed) {
       return;
     }
     if (flags.down) {
-      res.writeHead(503, CORS);
+      res.writeHead(503, { ...CORS, ...(flags.retryAfter ? { 'Retry-After': String(flags.retryAfter) } : {}) });
       return res.end('unavailable');
     }
     if (flags.failUntil > Date.now()) {
@@ -254,6 +254,7 @@ function site(req, res, label, url) {
     return res.end('down');
   }
   if (rel === 'publication.json' && flags.configDelay) {
+    hits.push({ pubSlow: label }); // a read of the delayed publication.json
     return void setTimeout(() => sendFile(req, res, path.join(fixture, 'sites', s.variant, 'publication.json'), { type: 'application/json', cache: 'no-store' }), flags.configDelay);
   }
   // Screens test hooks (unlock_screens.mjs): a cover image in the head, and a title for the page to show.
