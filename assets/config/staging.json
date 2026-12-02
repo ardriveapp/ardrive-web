@@ -1,5 +1,5 @@
 {
-  "configVersion": 14,
+  "configVersion": 15,
   "defaultArweaveGatewayUrl": "https://turbo-gateway.com",
   "defaultArweaveGatewayForDataRequest": {
     "label": "Turbo Gateway",
@@ -12,7 +12,7 @@
   "allowedDataItemSizeForTurbo": 100000,
   "stripePublishableKey": "pk_live_51JUAtwC8apPOWkDLMQqNF9sPpfneNSPnwX8YZ8y1FNDl6v94hZIwzgFSYl27bWE4Oos8CLquunUswKrKcaDhDO6m002Yj9AeKj",
   "enableSyncFromDriveState": true,
-  "publicationViewer": "xJzXY-_NE9l-cpSha8eNOmDNncZeTViBtYDJS9D6j-Y",
+  "publicationViewer": "NVrIVQzCAVkRo3uxyZzbx5b295WMDt2HEg_kS2r-yLY",
   "publicationGatewayUrl": "https://ardrive.net",
   "enableDriveStatePublishing": true,
   "enableArNS": true,
