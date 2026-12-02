@@ -1530,6 +1530,38 @@ void main() {
       expect(requests, after);
     });
 
+    test('a publication with no title is also read once a week', () async {
+      SharedPreferences.setMockInitialValues({});
+      final manifestId = _tx('plain-manifest');
+      final configId = _tx('plain-config');
+      var requests = 0;
+      PublicationRepository make() => PublicationRepository(
+            graphQLRetry: MockGraphQLRetry(),
+            gatewayUrl: () => 'https://g.net',
+            client: MockClient((request) async {
+              requests++;
+              final id = request.url.pathSegments.last;
+              if (id == manifestId) {
+                return http.Response(
+                    jsonEncode({
+                      'manifest': 'arweave/paths',
+                      'paths': {
+                        'publication.json': {'id': configId}
+                      }
+                    }),
+                    200);
+              }
+              return http.Response(jsonEncode({'title': ''}), 200);
+            }),
+          );
+      expect(await make().titleOf(manifestId), isNull);
+      final after = requests;
+      expect(await make().titleOf(manifestId), isNull);
+      expect(requests, after, reason: 'a fresh "none" is not read again');
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('publicationTitle_$manifestId'), endsWith('|'));
+    });
+
     test('a failed read of the capabilities is not remembered', () async {
       var down = true;
       final served = everything();

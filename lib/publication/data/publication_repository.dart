@@ -834,8 +834,8 @@ class PublicationRepository {
   Future<String?> titleOf(String manifestTxId) async {
     if (_titles.containsKey(manifestTxId)) return _titles[manifestTxId];
     // The read isn't verified against a second gateway, so a kept title
-    // lives for [titleTtl] and is read again after that. Only a title is
-    // kept: "none" is not, so a stale answer can't stick.
+    // lives for [titleTtl] and is read again after that, "none" included
+    // (kept as `<ms>|`), so a row costs at most one read a week.
     final key = 'publicationTitle_$manifestTxId';
     try {
       final stored = (await SharedPreferences.getInstance()).getString(key);
@@ -844,10 +844,9 @@ class PublicationRepository {
         final at = int.tryParse(stored.substring(0, split));
         final title = stored.substring(split + 1);
         if (at != null &&
-            title.isNotEmpty &&
             DateTime.now().millisecondsSinceEpoch - at <
                 titleTtl.inMilliseconds) {
-          return _titles[manifestTxId] = title;
+          return _titles[manifestTxId] = title.isEmpty ? null : title;
         }
       }
     } catch (e) {
@@ -862,10 +861,8 @@ class PublicationRepository {
       final title = settings is Map ? settings['title'] : null;
       final text = title is String && title.trim().isNotEmpty ? title : null;
       try {
-        if (text != null) {
-          await (await SharedPreferences.getInstance())
-              .setString(key, '${DateTime.now().millisecondsSinceEpoch}|$text');
-        }
+        await (await SharedPreferences.getInstance()).setString(
+            key, '${DateTime.now().millisecondsSinceEpoch}|${text ?? ''}');
       } catch (e) {
         logger.w('[publication] a title could not be stored: $e');
       }
