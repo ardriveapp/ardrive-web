@@ -99,3 +99,13 @@ test('the status answer does not wait for the remembered key to open past RESTOR
   assert.match(sw, /const RESTORE_WAIT_MS = 5000/);
   assert.match(sw, /const opening = restore\(\)\.catch\(\(\) => \{\}\);\s+await Promise\.race\(\[opening, sleep\(RESTORE_WAIT_MS\)\]\)/);
 });
+
+test('waits that only matter while the worker runs use the monotonic clock (a wall-clock step back must not hold them)', () => {
+  assert.match(sw, /const tick = \(\) => performance\.now\(\)/);
+  const nav = sw.slice(sw.indexOf('async function checkNameMove'), sw.indexOf('async function handle('));
+  assert.ok(!nav.includes('Date.now()'), 'the name-move check');
+  const restoreAt = sw.indexOf('function restore()');
+  assert.ok(!sw.slice(restoreAt, restoreAt + 1800).includes('Date.now()'), 'restore');
+  const pause = sw.slice(sw.indexOf('async function beforeRead'), sw.indexOf('/** At most MAX_FETCHES'));
+  assert.ok(!pause.includes('Date.now()'), 'the shared pause');
+});

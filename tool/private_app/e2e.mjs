@@ -78,8 +78,8 @@ const probe = async (page) => {
   }
 };
 const settle = async (page, { not, ms = 25000 } = {}) => {
-  const t = Date.now();
-  while (Date.now() - t < ms) {
+  const t = performance.now();
+  while (performance.now() - t < ms) {
     const s = await probe(page);
     if (s && s !== not) return s;
     await sleep(100);
@@ -90,8 +90,8 @@ const unlock = async (page, password, remember = true) => {
   await page.fill('#pa-password', password);
   if (await page.isVisible('#pa-remember')) await page.setChecked('#pa-remember', remember);
   await page.click('#pa-submit');
-  const t = Date.now();
-  while (Date.now() - t < 30000) {
+  const t = performance.now();
+  while (performance.now() - t < 30000) {
     const s = await probe(page);
     if (s === 'app' || s === 'broken' || s.startsWith('fail') || s === 'network' || (s.startsWith('modal:') && s.length > 6)) return s;
     await sleep(100);
@@ -196,10 +196,10 @@ await guard('1 first visit', async () => {
   row('1b wrong password is refused with the page\'s words', (await unlock(page, 'nope')) === 'modal:' + WRONG);
   const swErrors = [];
   page.on('console', (m) => { if (/ServiceWorker intercepted|NS_ERROR_/.test(m.text())) swErrors.push(m.text().slice(0, 140)); });
-  const t0 = Date.now();
+  const t0 = performance.now();
   s = await unlock(page, keys.basic.password);
   const r = s === 'app' ? await report(page) : null;
-  row('1c right password (Argon2id m=64 MiB, t=3) runs the app (css, image, lazy import, fetch)', s === 'app' && good(r, 'v1'), s === 'app' ? `${Date.now() - t0} ms; ` + JSON.stringify(r) : s);
+  row('1c right password (Argon2id m=64 MiB, t=3) runs the app (css, image, lazy import, fetch)', s === 'app' && good(r, 'v1'), s === 'app' ? `${performance.now() - t0} ms; ` + JSON.stringify(r) : s);
   if (s !== 'app') return ctx.close();
   row('1d the key left the address bar', !page.url().includes('k='));
   row('1e audio: metadata + seek to 80% (AES256-CTR, real layout)', /^dur 60\.0 seeked 48\.0/.test(r.audio), String(r.audio));
@@ -243,10 +243,10 @@ await guard('1 first visit', async () => {
   const hits = await hitsNow();
   row('1i gateway: ranged reads for the big files, only the data route (no tag lookups)', hits.every((h) => h.raw || h.sw || h.pub || h.info || (h.site && !/graphql|\/tx\//.test(h.path))), `ranged ${hits.filter((h) => h.range).length}, whole ${hits.filter((h) => h.raw && !h.range).length}`);
 
-  let t1 = Date.now();
+  let t1 = performance.now();
   await page.reload();
   s = await settle(page);
-  row('2 reload opens the app with no form', s === 'app' && good(await report(page), 'v1'), `${s} ${Date.now() - t1} ms`);
+  row('2 reload opens the app with no form', s === 'app' && good(await report(page), 'v1'), `${s} ${performance.now() - t1} ms`);
   await page.goto(SANDBOX + 'about');
   s = await settle(page);
   const rr = s === 'app' ? await report(page) : null;
@@ -514,9 +514,9 @@ await guard('N2 the seal', async () => {
   const p3 = await c2.newPage();
   await p3.goto(site('slot-bounds'));
   await settle(p3);
-  const t0 = Date.now();
+  const t0 = performance.now();
   s = await unlock(p3, 'pw');
-  row('N3c a password slot with m above the bound is not run (refused at once), the page still works by key', s === 'modal:' + WRONG && Date.now() - t0 < 3000, `${s} ${Date.now() - t0} ms`);
+  row('N3c a password slot with m above the bound is not run (refused at once), the page still works by key', s === 'modal:' + WRONG && performance.now() - t0 < 3000, `${s} ${performance.now() - t0} ms`);
   await p3.close();
   const p4 = await c2.newPage();
   await p4.goto(site('slot-bounds', '#k=' + keys['slot-bounds'].publicationKey));
@@ -585,10 +585,10 @@ for (const [label, what] of [['cra', 'app tries to unregister every service work
     let allApp = true;
     let sawModal = false;
     for (let i = 0; i < 3; i++) {
-      const t = Date.now();
+      const t = performance.now();
       await page.reload();
       s = await settle(page);
-      times.push(Date.now() - t);
+      times.push(performance.now() - t);
       if (s !== 'app') allApp = false;
       if (s.startsWith('modal')) sawModal = true;
     }
@@ -638,10 +638,10 @@ await guard('11 gateway faults', async () => {
   row('11d2 gateway answers 429 twice: retried, still exact', (await hash()) === wantHash);
   await ctl('failStatus=503');
   await ctl('down=1');
-  const tDown = Date.now();
+  const tDown = performance.now();
   await page.reload();
   s = await settle(page, { ms: 90000 });
-  const msDown = Date.now() - tDown;
+  const msDown = performance.now() - tDown;
   r = s === 'app' ? await report(page) : null;
   // The page, its script and style come from the local copy at once; only the media, which is never kept, has nothing to read.
   row('11e gateway data fully down: the app itself opens from the encrypted local copy, in time, and the media step ends (an error, or the browser media cache, never a hang)', s === 'app' && good(r, 'v1') && msDown < 40000 && typeof r.audio === 'string', `${s} ${msDown} ms; audio: ${r && r.audio}`);
@@ -800,10 +800,13 @@ await guard('S2 remembered key', async () => {
   await ctl('junk=1');
   await page.reload();
   s = await settle(page);
+  const reads6 = (await hitsNow()).filter((h) => h.raw || h.junk).map((h) => (h.junk ? 'JUNK:' : '') + (h.raw || h.junk) + (h.range ? '@' + h.range : '')).slice(0, 8).join(' ');
   const left = await (await ctl('')).json();
   await ctl('junk=0');
   const st2 = await stores(page);
-  row('S6 the gateway answers the sealed block with a wrong 200 once: the remembered key is not forgotten, the app opens', s === 'app' && good(await report(page), 'v1') && st2.idb.some((r) => String(r.key).startsWith('key|')), `${s}; junk left ${left.junk}`);
+  const rep6 = s === 'app' ? await report(page) : null;
+  const kept6 = st2.idb.some((r) => String(r.key).startsWith('key|'));
+  row('S6 the gateway answers the sealed block with a wrong 200 once: the remembered key is not forgotten, the app opens', s === 'app' && good(rep6, 'v1') && kept6, `${s}; junk left ${left.junk}; key kept ${kept6}; report ${rep6 ? JSON.stringify({ config: rep6.config, lazy: rep6.lazy, img: rep6.img, css: rep6.css, controlled: rep6.controlled }) : 'none'}; first reads: ${reads6}; worker: ${s === 'app' ? '-' : await page.evaluate(() => new Promise((res) => { const ch = new MessageChannel(); setTimeout(() => res('no reply'), 3000); (navigator.serviceWorker.controller || { postMessage() { res('no controller'); } }).postMessage({ t: 'status' }, [ch.port2]); ch.port1.onmessage = (e) => res(JSON.stringify(e.data)); })).catch((e) => String(e))}`);
   // an IDB failure
   const del = await page.evaluate(() => new Promise((res) => { const q = indexedDB.deleteDatabase('private-app'); q.onsuccess = () => res('deleted'); q.onerror = () => res('error'); q.onblocked = () => res('blocked'); }));
   const mid = await page.evaluate(async () => (await (await fetch('config.json')).json()).marker).catch((e) => 'ERR ' + e.message);
@@ -1154,10 +1157,10 @@ await guard('T6 forget on this device', async () => {
   await page.evaluate(async () => { for (const n of await caches.keys()) await caches.delete(n); });
   await unregisterFresh(page);
   await ctl('down=1');
-  const t6 = Date.now();
+  const t6 = performance.now();
   await page.reload();
   await settle(page, { ms: 20000 });
-  if (process.env.PA_DEBUG) console.log('DBG6t', Date.now() - t6, JSON.stringify(await hitsNow()).slice(0, 600));
+  if (process.env.PA_DEBUG) console.log('DBG6t', performance.now() - t6, JSON.stringify(await hitsNow()).slice(0, 600));
   const shown = await page.isVisible('#pa-forget');
   if (process.env.PA_DEBUG) console.log('DBG6c', await page.evaluate(() => [document.documentElement.dataset.paState, document.documentElement.dataset.paReason, document.getElementById('pa-forget-row').hidden, document.getElementById('pa-heading').textContent].join('|')));
   await ctl('down=0');
@@ -1186,15 +1189,15 @@ await guard('T7 gateway upkeep', async () => {
   row('T7a the first visit looks for the gateway; a worker that wakes uses the saved one without asking again (not even in the background)', first >= 1 && again === 0, `first visit ${first} probe(s), after a wake ${again}`);
   // The files below are not in the app's own pages, so each is a fresh read.
   const files = Object.keys(app.basic.paths);
-  const t0 = Date.now();
+  const t0 = performance.now();
   await ctl('fail=1&retryAfter=2');
   await fetchIn(page, 'notes.txt');
-  const slowMs = Date.now() - t0;
+  const slowMs = performance.now() - t0;
   await ctl(RESET);
-  const t1 = Date.now();
+  const t1 = performance.now();
   await ctl('fail=1');
   await fetchIn(page, 'ünï/café.txt');
-  const fastMs = Date.now() - t1;
+  const fastMs = performance.now() - t1;
   await ctl(RESET);
   row('T7b Retry-After is honoured (2 s asked for), and a plain 503 retries at the short default', slowMs >= 1800 && slowMs < 6000 && fastMs < 1500, `with Retry-After ${slowMs} ms, without ${fastMs} ms`);
   await hitsNow();
@@ -1337,9 +1340,9 @@ await guard('U2 one pause for all, and the app opens through it', async () => {
     await sleep(2500);
     await rawHits();
     if (failure) await ctl(failure);
-    const t0 = Date.now();
+    const t0 = performance.now();
     const outs = await page.evaluate(async (fs) => await Promise.all(fs.map((f) => fetch(f + '?u2=' + Math.random()).then((r) => r.status).catch(() => 'ERR'))), FILES12);
-    const ms = Date.now() - t0;
+    const ms = performance.now() - t0;
     const reads = (await rawHits()).length;
     await ctl(RESET);
     return { ctx, page, ms, reads, outs };
@@ -1485,18 +1488,18 @@ await guard('U8 a gateway that stalls, and one that fails hard', async () => {
   await sleep(1500);
   // A read that never answers is given up after about 30 s and tried again, and the rest are not held.
   await ctl('stall=1');
-  const t0 = Date.now();
+  const t0 = performance.now();
   const first = fetchIn(page, 'ünï/café.txt?u8=' + Math.random()).catch(() => ({ status: 0 }));
   await sleep(1000);
   const other = await Promise.race([fetchIn(page, 'assets/bg.png?u8=' + Math.random()), sleep(15000).then(() => null)]);
   const r1 = await first;
-  const ms = Date.now() - t0;
+  const ms = performance.now() - t0;
   row('U8a a read with no answer is given up after 30 s and retried (the file loads), while another read is not held', r1.status === 200 && ms >= 20000 && ms < 60000 && other && other.status === 200, `${r1.status} after ${ms} ms; other ${other && other.status}`);
   // A body that goes quiet is given up after about 20 s and resumed.
   await ctl('stall=2');
-  const t1 = Date.now();
+  const t1 = performance.now();
   const w = await fetchIn(page, 'media/big.wav?u8=' + Math.random()).catch(() => ({ status: 0, bytes: [] }));
-  const ms2 = Date.now() - t1;
+  const ms2 = performance.now() - t1;
   row('U8b a body that stalls for 20 s is given up and resumed: the file is exact', w.status === 200 && buf(w).equals(buildWav(34)) && ms2 >= 18000 && ms2 < 55000, `${w.status} ${ms2} ms`);
   // A gateway that answers 502 to everything: all the files together cost a bounded number of reads, not five each.
   await rawHits();
@@ -1520,7 +1523,7 @@ await guard('U10 a replaced trial does not release the replacement\'s waiters', 
   const [a, b, c, d] = FILES12;
   // One 503 puts the worker in recovery; the trial read that follows never answers (20 s: replaced; 30 s: given up), and its replacement is answered 503 after 25 s (at 45 s).
   await ctl('failStatus=503&fail=1&stallCount=1&hold503=1&holdMs=25000');
-  const t0 = Date.now();
+  const t0 = performance.now();
   const timed = (f) => page.evaluate(async (f) => { const t0 = performance.now(); return fetch(f + '?u10=' + Math.random()).then((r) => [r.status, Math.round(performance.now() - t0)]).catch(() => ['ERR', Math.round(performance.now() - t0)]); }, f);
   const first = timed(a);
   await sleep(1200);

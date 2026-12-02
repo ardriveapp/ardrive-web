@@ -122,6 +122,7 @@ function raw(req, res, id, resumed) {
   if (!resumed) {
     if (flags.junk > 0) {
       flags.junk--; // a wrong 200 where the data should be
+      hits.push({ junk: id.slice(0, 6) });
       res.writeHead(200, { ...CORS, 'Content-Type': 'application/octet-stream' });
       return res.end(Buffer.alloc(80, 7));
     }

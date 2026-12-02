@@ -94,6 +94,10 @@ importScripts('_pa/core.js');
   class Damaged extends Error {} // an answer that does not read as a publication: nothing can be said, the key stays
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Intervals that only matter while this worker runs (how long ago a check was, until when a gateway is left alone) are measured on the
+  // monotonic clock: the wall clock steps (NTP, a changed setting), and a step back would hold every such wait for as long as the step.
+  // Only what is stored on the device and read back later (when a gateway was last confirmed) uses wall time.
+  const tick = () => performance.now();
   // On every response the worker makes. script-src and connect-src are the app's own business.
   const BASE_HEADERS = {
     'X-Content-Type-Options': 'nosniff',
@@ -315,9 +319,10 @@ importScripts('_pa/core.js');
     return gatewayPending;
   }
   async function resolveGateway() {
-    const now = Date.now();
+    const now = Date.now(); // wall: compared with what was stored
+    const mono = tick(); // monotonic: what is only held in memory
     const saved = await savedGateway();
-    const failing = (g) => failedGateways.get(g) > now;
+    const failing = (g) => failedGateways.get(g) > mono;
     if (saved && !failing(saved.url)) {
       gatewayCache = saved.url;
       gatewayAt = saved.at;
@@ -325,20 +330,20 @@ importScripts('_pa/core.js');
       return saved.url;
     }
     const order = gatewayOrder(saved && saved.url);
-    const failedAt = probeFailedUntil || (await kvGetSafe('probefail')) || 0;
+    const storedFail = (await kvGetSafe('probefail')) || 0; // wall time, from an earlier wake
     // The rule when nothing is confirmed: a saved gateway with an active failure is not chosen (its deadline applies here too);
     // the parent and this host were never confirmed as gateways (this host may answer with the unlock page), so the default,
     // which is one, is used rather than them.
     const unconfirmed = () => (saved && !failing(saved.url) ? saved.url : FALLBACK_GATEWAY);
-    if (failedAt > now) return unconfirmed();
+    if (probeFailedUntil > mono || storedFail > now) return unconfirmed();
     // One that failed lately (it may answer /ar-io/info and still fail /raw) is not asked about again until its deadline has passed.
-    const found = await probeGateway(order.filter((g) => g !== FALLBACK_GATEWAY && !(failedGateways.get(g) > now)));
+    const found = await probeGateway(order.filter((g) => g !== FALLBACK_GATEWAY && !failing(g)));
     if (found) {
       remember(found);
       return found;
     }
-    probeFailedUntil = now + PROBE_FAIL_TTL_MS;
-    kvSetSafe('probefail', probeFailedUntil);
+    probeFailedUntil = mono + PROBE_FAIL_TTL_MS;
+    kvSetSafe('probefail', now + PROBE_FAIL_TTL_MS);
     return unconfirmed(); // not remembered
   }
   /** Asks the saved gateway only, once, in the background. */
@@ -362,7 +367,7 @@ importScripts('_pa/core.js');
     if (soft && (softFails.set(url, (softFails.get(url) || 0) + 1), softFails.get(url) < 2)) return;
     softFails.delete(url);
     noteFailure('net', 'gateway-out');
-    failedGateways.set(url, Date.now() + PROBE_FAIL_TTL_MS);
+    failedGateways.set(url, tick() + PROBE_FAIL_TTL_MS);
     if (gatewayCache === url) gatewayCache = null;
   }
 
@@ -386,7 +391,7 @@ importScripts('_pa/core.js');
    */
   async function beforeRead() {
     for (;;) {
-      const wait = pausedUntil - Date.now();
+      const wait = pausedUntil - tick();
       if (wait > 0) {
         await sleep(wait + 1);
         continue;
@@ -394,7 +399,7 @@ importScripts('_pa/core.js');
       if (penalty === 0) return { mode: 'go' };
       if (!trial || trialExpired === trialAt) {
         trial = true; // (a trial that never answered does not hold the others for ever)
-        const at = (trialAt = Date.now() + Math.random()); // its token: only the trial that is current may end it
+        const at = (trialAt = tick() + Math.random()); // its token: only the trial that is current may end it
         // When its time is up the waiters are woken, so one of them can take its place even if its fetch has not settled.
         setTimeout(() => {
           // The timer, not the wall clock, says the trial is old (a clock that is adjusted must not keep a woken waiter waiting).
@@ -426,7 +431,7 @@ importScripts('_pa/core.js');
       let ms = jitter(BACKOFF_BASE_MS * 2 ** Math.min(penalty, 6));
       if (ra !== null) ms = Math.max(ms, ra);
       penalty++;
-      pausedUntil = Math.max(pausedUntil, Date.now() + Math.min(ms, RETRY_AFTER_MAX_MS));
+      pausedUntil = Math.max(pausedUntil, tick() + Math.min(ms, RETRY_AFTER_MAX_MS));
     }
     if (mode === 'trial' && at === trialAt) {
       // (a trial that was replaced after its time ran out changes nothing here: the replacement's waiters keep waiting on the replacement)
@@ -655,7 +660,7 @@ importScripts('_pa/core.js');
   function restore() {
     if (state) return Promise.resolve();
     if (restoring) return restoring;
-    if (Date.now() < restoreRetryAt) return Promise.resolve();
+    if (tick() < restoreRetryAt) return Promise.resolve();
     restoring = serial(async () => {
       if (state) return;
       const rec = await kvGetSafe('key');
@@ -668,7 +673,7 @@ importScripts('_pa/core.js');
       } catch (e) {
         // A network failure leaves the key where it is. A block that breaks the rules is not this key's fault.
         if (e instanceof CoreError) await forgetNow(false);
-        else restoreRetryAt = Date.now() + 3000;
+        else restoreRetryAt = tick() + 3000;
       }
     }).finally(() => {
       restoring = null;
@@ -757,7 +762,7 @@ importScripts('_pa/core.js');
     return serial(async () => {
       if (state) return;
       // Locked, every request of the page would ask for publication.json: it is asked for at most once a minute (a failure too, for a few seconds).
-      const now = Date.now();
+      const now = tick();
       if (!lockedCfg || now - lockedCfg.at > (lockedCfg.pid ? LOCKED_CONFIG_TTL_MS : LOCKED_CONFIG_FAIL_MS)) {
         let pid = null;
         try {
@@ -765,7 +770,7 @@ importScripts('_pa/core.js');
         } catch (e) {
           noteFailure('net', 'config');
         }
-        lockedCfg = { at: Date.now(), pid };
+        lockedCfg = { at: tick(), pid };
       }
       const pid = lockedCfg.pid;
       if (!pid) return;
@@ -846,30 +851,30 @@ importScripts('_pa/core.js');
    * a timeout or a 5xx keeps serving what is there.
    */
   async function checkNameMove() {
-    const now = Date.now();
+    const now = tick();
     if (now - navCheck.at < navCheck.ttl) return;
     const quiet = navCheck.slow && now - navCheck.at < NAV_CHECK_QUIET_MS;
     const run = async () => {
-      const t0 = Date.now();
+      const t0 = tick();
       let got;
       try {
         got = await fetchConfig(3000);
       } catch (e) {
         // Only a definite answer moves anything: no publication at all, or one that is not an app's. A damaged answer, a timeout or a 5xx says nothing about the site, and the key stays.
         noteFailure(e instanceof Gone || e instanceof Different ? '4xx' : 'net', e instanceof Gone || e instanceof Different ? 'moved' : 'config');
-        if (e instanceof Gone && !(goneFirst && Date.now() - goneFirst >= GONE_TWICE_MS)) {
+        if (e instanceof Gone && !(goneFirst && tick() - goneFirst >= GONE_TWICE_MS)) {
           // One 404 is not a moved name (a gateway has bad moments): serve what is held, and ask again after a while.
-          if (!goneFirst) goneFirst = Date.now();
-          navCheck = { at: Date.now(), ttl: GONE_TWICE_MS + 2000, slow: false, running: null };
+          if (!goneFirst) goneFirst = tick();
+          navCheck = { at: tick(), ttl: GONE_TWICE_MS + 2000, slow: false, running: null };
         } else if (e instanceof Gone || e instanceof Different) {
-          navCheck = { at: Date.now(), ttl: 0, slow: false, running: null };
+          navCheck = { at: tick(), ttl: 0, slow: false, running: null };
           await siteGone();
-        } else navCheck = { at: Date.now(), ttl: 30000, slow: true, running: null }; // offline, slow or unreadable: keep serving what we have
+        } else navCheck = { at: tick(), ttl: 30000, slow: true, running: null }; // offline, slow or unreadable: keep serving what we have
         return;
       }
       const { config, configText } = got;
       goneFirst = 0;
-      navCheck = { at: Date.now(), ttl: got.ttl, slow: Date.now() - t0 > NAV_CHECK_SLOW_MS, running: null };
+      navCheck = { at: tick(), ttl: got.ttl, slow: tick() - t0 > NAV_CHECK_SLOW_MS, running: null };
       if (!state || (config.sealed.txId === state.config.sealed.txId && config.publicationId === state.config.publicationId)) return;
       await serial(async () => {
         if (!state) return;
