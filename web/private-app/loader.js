@@ -39,7 +39,7 @@
   const ASK_MS = 8000;
   const UNLOCK_MS = 60000; // an unlock fetches and opens the sealed block: the worker is working, not gone
   const KDF_MS = 120000;
-  const LOADER_BUILD = '2026-12-02'; // the date these files last changed (bump with any change, in sw.js too); shown only in "Copy details", never sent
+  const LOADER_BUILD = '2026-12-03'; // the date these files last changed (bump with any change, in sw.js too); shown only in "Copy details", never sent
 
   // Every word the page shows. English only for 3.0; the shape is one table so
   // the other five locales (hi, ja, es, zh, zh-HK) are a lookup later.
