@@ -787,8 +787,11 @@ importScripts('_pa/core.js');
           // Opening the remembered key may wait on a gateway that is down (retries, pauses): the page only asks "is it open, is a key kept",
           // and answers "network" if this takes longer than it waits. The answer is given after RESTORE_WAIT_MS with what is known (not unlocked,
           // a key is kept); the opening goes on in the background.
-          await Promise.race([restore(), sleep(RESTORE_WAIT_MS)]);
+          // A failed opening is answered as "not unlocked"; waiting on it after the answer keeps the worker alive while it finishes.
+          const opening = restore().catch(() => {});
+          await Promise.race([opening, sleep(RESTORE_WAIT_MS)]);
           port.postMessage({ unlocked: !!state, changed: await getChanged(), nav: navMem || (await kvGetSafe('nav')) || 0, remembered: state ? !state.session : !!(await kvGetSafe('key')), build: LOADER_BUILD, fails: failures.map((f) => f.c + ':' + f.r) });
+          await opening;
         } else if (m.t === 'unlock') {
           port.postMessage(await onUnlock(m));
         }

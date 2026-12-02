@@ -97,5 +97,5 @@ test('an unsupported screen keeps the status of a worker that replied', () => {
 
 test('the status answer does not wait for the remembered key to open past RESTORE_WAIT_MS', () => {
   assert.match(sw, /const RESTORE_WAIT_MS = 5000/);
-  assert.match(sw, /await Promise\.race\(\[restore\(\), sleep\(RESTORE_WAIT_MS\)\]\)/);
+  assert.match(sw, /const opening = restore\(\)\.catch\(\(\) => \{\}\);\s+await Promise\.race\(\[opening, sleep\(RESTORE_WAIT_MS\)\]\)/);
 });
