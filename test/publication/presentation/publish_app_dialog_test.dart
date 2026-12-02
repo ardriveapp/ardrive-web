@@ -536,6 +536,21 @@ void main() {
     });
   });
 
+  testWidgets('a password with a character Unicode 15.1 lacks is refused',
+      (tester) async {
+    final state = _app.copyWith(
+        appOpens: AppOpensWith.password, password: '\u{113C2}\u{113C2}');
+    expect(state.passwordHasUnsupportedCharacters, isTrue);
+    expect(state.lookIsReady, isFalse);
+    await pumpSettings(tester, state);
+    expect(
+        find.text('This password uses characters that can’t be used yet. '
+            'Choose another.'),
+        findsOneWidget);
+    expect(_app.copyWith(password: 'plain').passwordHasUnsupportedCharacters,
+        isFalse);
+  });
+
   testWidgets(
       'an update that adds a password says the earlier link still opens',
       (tester) async {

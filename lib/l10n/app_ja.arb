@@ -8666,6 +8666,7 @@
   "publishAppKeyNotRead": "このアプリの鍵を読み取れませんでした。",
   "publishAppUseEarlier": "以前のバージョンを使う",
   "publishAppPublishAnyway": "このまま公開",
+  "publishPasswordUnsupportedCharacters": "このパスワードには、まだ使えない文字が含まれています。別のものを選んでください。",
   "publishAppAndMore": "ほか {count} 件",
   "publishKindPage": "ページ",
   "publishKindPageHint": "フォルダのファイルを閲覧できます。",

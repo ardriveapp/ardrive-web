@@ -6974,6 +6974,8 @@
   "@publishAppUseEarlier": {"description": "Button on the blocked step of a private app when every block is a file with a newer version not confirmed yet: publish with their earlier versions."},
   "publishAppPublishAnyway": "Publish anyway",
   "@publishAppPublishAnyway": {"description": "Button on the blocked step of a private app when the blocks are of mixed kinds; each block line says what happens to its files."},
+  "publishPasswordUnsupportedCharacters": "This password uses characters that can’t be used yet. Choose another.",
+  "@publishPasswordUnsupportedCharacters": {"description": "Under the password field: the password has a character a writer refuses (not assigned in Unicode 15.1)."},
   "publishAppAndMore": "and {count} more",
   "@publishAppAndMore": {"description": "After a list of files, how many more there are.", "placeholders": {"count": {"type": "int"}}},
   "publishKindPage": "Page",

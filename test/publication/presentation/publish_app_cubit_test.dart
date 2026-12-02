@@ -466,6 +466,24 @@ void main() {
       await c.close();
     });
 
+    test('Publish without them pressed twice starts one review', () async {
+      await file('ffffffff-0000-4000-8000-00000000000b', 'late.js', _appFolder,
+          status: TransactionStatus.pending);
+      final priced = capture();
+      final c = cubit();
+      await c.load();
+      await c.review();
+      expect(c.state.stage, PublishStage.blocked);
+      await Future.wait([c.publishWithoutThem(), c.publishWithoutThem()]);
+      expect(c.state.stage, PublishStage.review, reason: c.state.failure);
+      // One review, so one pricing of the job.
+      expect(priced.map((j) => j.publicationId).toSet(), hasLength(1));
+      final pricings = priced.length;
+      await c.publishWithoutThem();
+      expect(priced.length, pricings, reason: 'not blocked any more');
+      await c.close();
+    });
+
     test('a gateway that cannot answer is not "not indexed"', () async {
       when(() => repository.readDataCiphers(any()))
           .thenThrow(const PublicationReadException('down'));

@@ -8666,6 +8666,7 @@
   "publishAppKeyNotRead": "इस ऐप की कुंजी पढ़ी नहीं जा सकी।",
   "publishAppUseEarlier": "पिछले संस्करण उपयोग करें",
   "publishAppPublishAnyway": "फिर भी पब्लिश करें",
+  "publishPasswordUnsupportedCharacters": "इस पासवर्ड में ऐसे वर्ण हैं जिनका अभी उपयोग नहीं हो सकता। कोई और चुनें।",
   "publishAppAndMore": "और {count} अन्य",
   "publishKindPage": "पेज",
   "publishKindPageHint": "लोग फ़ोल्डर की फ़ाइलें ब्राउज़ करते हैं।",

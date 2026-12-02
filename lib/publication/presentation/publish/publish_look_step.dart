@@ -415,6 +415,11 @@ class _PasswordState extends State<PublishPasswordField> {
           PasswordStrengthMeter(strength: assessNewPassword(password)),
           _Hint(strings.publishPasswordPermanent, color: colors.textMid),
         ],
+        if (state.passwordHasUnsupportedCharacters) ...[
+          const SizedBox(height: 8),
+          _Hint(strings.publishPasswordUnsupportedCharacters,
+              color: colors.textMid),
+        ],
         if (state.passwordIsWeak) ...[
           const SizedBox(height: 8),
           ArDriveCheckBox(

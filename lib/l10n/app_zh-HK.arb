@@ -8666,6 +8666,7 @@
   "publishAppKeyNotRead": "無法讀取此應用程式的金鑰。",
   "publishAppUseEarlier": "使用早期版本",
   "publishAppPublishAnyway": "仍然發佈",
+  "publishPasswordUnsupportedCharacters": "此密碼包含目前還不能使用的字元。請選擇其他密碼。",
   "publishAppAndMore": "以及另外 {count} 個",
   "publishKindPage": "頁面",
   "publishKindPageHint": "人們瀏覽資料夾中的檔案。",

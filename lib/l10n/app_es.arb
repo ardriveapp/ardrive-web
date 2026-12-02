@@ -8666,6 +8666,7 @@
   "publishAppKeyNotRead": "No se pudo leer la clave de esta aplicación.",
   "publishAppUseEarlier": "Usar versiones anteriores",
   "publishAppPublishAnyway": "Publicar de todos modos",
+  "publishPasswordUnsupportedCharacters": "Esta contraseña usa caracteres que aún no se pueden usar. Elige otra.",
   "publishAppAndMore": "y {count} más",
   "publishKindPage": "Página",
   "publishKindPageHint": "La gente explora los archivos de la carpeta.",

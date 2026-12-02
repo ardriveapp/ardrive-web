@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:ardrive/drive_state/domain/drive_state_creation_service.dart';
 import 'package:ardrive/drive_state/domain/drive_state_entity.dart';
+import 'package:ardrive/publication/domain/password_charset.dart';
 import 'package:ardrive/publication/domain/sealed/seal_codec.dart';
 import 'package:ardrive/publication/domain/sealed/sealing.dart';
 import 'package:arweave/arweave.dart';
@@ -141,6 +142,10 @@ Future<List<Map<String, Object?>>> pageSlots({
         ];
   final hasPassword = slots.any((s) => s['type'] == 'password');
   if (password != null && password.isNotEmpty && !hasPassword) {
+    if (!isAssignedInUnicode151(password)) {
+      throw const SealError(SealErrorCode.invalid,
+          'the password has a character Unicode 15.1 did not assign');
+    }
     // Readers look at the first [maxSlots] only: a password slot after
     // them could never be used, and no slot is dropped to make room.
     if (slots.length >= maxSlots) {

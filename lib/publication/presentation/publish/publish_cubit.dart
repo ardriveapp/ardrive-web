@@ -23,6 +23,7 @@ import 'package:ardrive/drive_state/domain/drive_state_sync_skip_status.dart';
 import 'package:ardrive/gallery/explorer/explorer_view_mode.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/publication/data/publication_repository.dart';
+import 'package:ardrive/publication/domain/password_charset.dart';
 import 'package:ardrive/entities/constants.dart' show ContentType;
 import 'package:ardrive/publication/domain/file_page.dart';
 import 'package:ardrive/publication/domain/publication_config.dart';
@@ -1538,7 +1539,8 @@ class PublishCubit extends Cubit<PublishState> {
   /// Publish the app without the files its soft blockers name, which the
   /// review then lists under Left out.
   Future<void> publishWithoutThem() async {
-    if (!isApp) return;
+    // A second press while the first review runs would start another.
+    if (!isApp || state.stage != PublishStage.blocked) return;
     final asked = state.appReview?.report.blockers ?? const <AppBlocker>[];
     _leaveOut = {
       ..._leaveOut,
