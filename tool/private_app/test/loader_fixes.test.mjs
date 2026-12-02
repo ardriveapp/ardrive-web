@@ -109,3 +109,10 @@ test('waits that only matter while the worker runs use the monotonic clock (a wa
   const pause = sw.slice(sw.indexOf('async function beforeRead'), sw.indexOf('/** At most MAX_FETCHES'));
   assert.ok(!pause.includes('Date.now()'), 'the shared pause');
 });
+
+test('the stored probe cooldown is read once per worker and held on the monotonic clock, at most PROBE_FAIL_TTL_MS', () => {
+  assert.match(sw, /if \(!probeFailRead\) \{/);
+  assert.match(sw, /Math\.min\(PROBE_FAIL_TTL_MS, stored - now\)/);
+  assert.match(sw, /if \(probeFailedUntil > tick\(\)\) return unconfirmed\(\);/);
+  assert.ok(!/storedFail > now/.test(sw), 'the wall-clock deadline is not compared on every discovery');
+});

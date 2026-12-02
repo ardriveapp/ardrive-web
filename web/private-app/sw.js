@@ -293,7 +293,8 @@ importScripts('_pa/core.js');
     return null;
   }
   let gatewayAt = 0; // when the gateway in use was last confirmed
-  let probeFailedUntil = 0; // a probe that found nothing is not repeated before this
+  let probeFailedUntil = 0; // a probe that found nothing is not repeated before this (monotonic)
+  let probeFailRead = false; // the stored deadline (wall time, from an earlier wake) is read once per worker
   const failedGateways = new Map(); // gateway -> until: one that did not answer lately is last in line
   let gatewayPending = null;
   const savedGateway = async () => {
@@ -330,20 +331,26 @@ importScripts('_pa/core.js');
       return saved.url;
     }
     const order = gatewayOrder(saved && saved.url);
-    const storedFail = (await kvGetSafe('probefail')) || 0; // wall time, from an earlier wake
+    if (!probeFailRead) {
+      // Read once and turned into a monotonic deadline, at most PROBE_FAIL_TTL_MS away: a wall clock that steps back cannot hold discovery.
+      probeFailRead = true;
+      const stored = await kvGetSafe('probefail');
+      const left = typeof stored === 'number' ? Math.min(PROBE_FAIL_TTL_MS, stored - now) : 0;
+      if (left > 0) probeFailedUntil = Math.max(probeFailedUntil, mono + left);
+    }
     // The rule when nothing is confirmed: a saved gateway with an active failure is not chosen (its deadline applies here too);
     // the parent and this host were never confirmed as gateways (this host may answer with the unlock page), so the default,
     // which is one, is used rather than them.
     const unconfirmed = () => (saved && !failing(saved.url) ? saved.url : FALLBACK_GATEWAY);
-    if (probeFailedUntil > mono || storedFail > now) return unconfirmed();
+    if (probeFailedUntil > tick()) return unconfirmed();
     // One that failed lately (it may answer /ar-io/info and still fail /raw) is not asked about again until its deadline has passed.
     const found = await probeGateway(order.filter((g) => g !== FALLBACK_GATEWAY && !failing(g)));
     if (found) {
       remember(found);
       return found;
     }
-    probeFailedUntil = mono + PROBE_FAIL_TTL_MS;
-    kvSetSafe('probefail', now + PROBE_FAIL_TTL_MS);
+    probeFailedUntil = tick() + PROBE_FAIL_TTL_MS;
+    kvSetSafe('probefail', Date.now() + PROBE_FAIL_TTL_MS); // wall time, for the next worker
     return unconfirmed(); // not remembered
   }
   /** Asks the saved gateway only, once, in the background. */
