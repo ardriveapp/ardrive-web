@@ -532,6 +532,9 @@ class _WebPageActions {
             app.settings, await driveKey.key.extractBytes(),
             allowApp: true);
         key = bytes == null ? null : b64u(bytes);
+        // The drive is open but its key doesn't open the app's owner slot:
+        // a failed read, not a locked drive.
+        if (bytes == null) _keyReadFailed = 'app';
       }
       return (key: key, hasPassword: hasPassword);
     } catch (e) {
@@ -556,6 +559,7 @@ class _WebPageActions {
       if (settings == null) return null;
       final key = await ownerPublicationKey(
           settings, await driveKey.key.extractBytes());
+      if (key == null) _keyReadFailed = 'page';
       return key == null ? null : b64u(key);
     } catch (e) {
       logger.w('[web pages] a private page key could not be read: $e');

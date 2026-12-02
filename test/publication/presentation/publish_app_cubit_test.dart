@@ -477,7 +477,7 @@ void main() {
       await Future.wait([c.publishWithoutThem(), c.publishWithoutThem()]);
       expect(c.state.stage, PublishStage.review, reason: c.state.failure);
       // One review, so one pricing of the job.
-      expect(priced.map((j) => j.publicationId).toSet(), hasLength(1));
+      expect(priced, hasLength(1));
       final pricings = priced.length;
       await c.publishWithoutThem();
       expect(priced.length, pricings, reason: 'not blocked any more');

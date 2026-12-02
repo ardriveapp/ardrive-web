@@ -32,6 +32,9 @@ import 'package:flutter_gen/gen_l10n/app_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
+import 'package:ardrive/core/crypto/crypto.dart' show DriveKey;
+import 'package:cryptography/cryptography.dart' show SecretKey;
+import '../test_utils/fake_user.dart';
 import '../test_utils/mocks.dart';
 import 'package:drift/drift.dart' show Selectable;
 import 'package:provider/provider.dart';
@@ -732,6 +735,41 @@ void main() {
           .setMockMethodCallHandler(SystemChannels.platform, null));
       when(() => repository.readAppContent(any()))
           .thenThrow(const PublicationReadException('down'));
+      pagesAre(
+          [row('Team app', publicationOf('the-app', app: true), app: true)]);
+      await pump(tester);
+      await choose(tester, 'Team app');
+      await tester.tap(find.byTooltip('Copy link').first);
+      await tester.pump();
+      await tester.pump();
+      expect(copied, isEmpty);
+      expect(
+          find.text('Couldn’t read this app’s key. Check your connection and '
+              'try again.'),
+          findsOneWidget);
+      expect(find.text('Unlock the drive to copy its link.'), findsNothing);
+    });
+
+    testWidgets(
+        'an open drive whose key does not open the app is a read failure',
+        (tester) async {
+      final app = (await tester.runAsync(() => read()))!;
+      when(() => profile.state)
+          .thenReturn(ProfileLoggedIn(user: fakeUserJson, useTurbo: false));
+      when(() => driveDao.getDriveKey(any(), fakeUserJson.cipherKey))
+          .thenAnswer(
+              (_) async => DriveKey(SecretKey(List.filled(32, 1)), false));
+      final copied = <String>[];
+      tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null));
+      when(() => repository.readAppContent(any())).thenAnswer((_) async => app);
       pagesAre(
           [row('Team app', publicationOf('the-app', app: true), app: true)]);
       await pump(tester);

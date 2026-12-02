@@ -1396,6 +1396,37 @@ void main() {
       expect(slowAsked, isFalse);
     });
 
+    test('a gateway that fails on loader files is not asked again for each',
+        () async {
+      final served = everything();
+      var failedAsks = 0;
+      final loaderIds = {
+        for (final path in privateAppLoaderPaths.values)
+          (_releaseManifest()['paths'] as Map)[path]['id'] as String,
+      };
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        crossCheckGatewayUrls: () =>
+            const ['https://bad.net', 'https://two.net'],
+        ownFile: same,
+        client: MockClient((request) async {
+          final id = request.url.pathSegments.last;
+          if (request.url.host == 'bad.net' && loaderIds.contains(id)) {
+            failedAsks++;
+            return http.Response('busy', 503);
+          }
+          final body = served[id];
+          if (body == null) return http.Response('no', 404);
+          return http.Response(body is String ? body : jsonEncode(body), 200);
+        }),
+      );
+      final release = await repository.readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, isNull);
+      expect(failedAsks, 1,
+          reason: 'the working gateway is tried first after the first file');
+    });
+
     test('a failed read of the capabilities is not remembered', () async {
       var down = true;
       final served = everything();

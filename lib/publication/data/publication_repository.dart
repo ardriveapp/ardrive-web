@@ -633,6 +633,7 @@ class PublicationRepository {
           manifests.containsKey(i)
               ? manifests[i]
               : manifests[i] = await _secondManifest(candidates[i], manifestId);
+      int? preferred;
       const noSecond = "ArDrive couldn't check the app loader against a "
           'second gateway, so it will not publish an app yet. Try again in a '
           'minute.';
@@ -657,7 +658,14 @@ class PublicationRepository {
         // bytes is a difference, never a read failure.
         var decided = false;
         PublicationReadException? lastFailure;
-        for (var i = 0; i < candidates.length; i++) {
+        // The gateway that answered the last file goes first, so one that
+        // stalls costs its timeout once, not for every file.
+        final order = [
+          if (preferred != null) preferred,
+          for (var i = 0; i < candidates.length; i++)
+            if (i != preferred) i,
+        ];
+        for (final i in order) {
           final secondPaths = await manifestAt(i);
           if (secondPaths == null) continue;
           final entry = secondPaths[path];
@@ -673,6 +681,7 @@ class PublicationRepository {
             lastFailure = e;
             continue;
           }
+          preferred = i;
           if (!_sameBytes(hash, await _sha256(other))) differing.add(path);
           decided = true;
           break;
