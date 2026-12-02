@@ -613,6 +613,9 @@ await scenario('23-not-kept', 'opening', {
       seen.nk = true;
       const t = await page.evaluate(() => [document.getElementById('pa-detail').textContent, !!sessionStorage.getItem('__pa_k')]);
       row('remember on but not kept: "This browser didn\'t keep it. You\'ll need it again next time.", and the tab holds the key', t[0] === "This browser didn't keep it. You'll need it again next time." && t[1] === true, JSON.stringify(t));
+      // The worker agrees: the key is not remembered (it lives with this tab), whatever the unlock said first.
+      const mem = await page.evaluate(() => new Promise((res) => { const ch = new MessageChannel(); ch.port1.onmessage = (e) => res(e.data.remembered); navigator.serviceWorker.controller.postMessage({ t: 'status' }, [ch.port2]); }));
+      row('remember on but not kept: the worker status does not say remembered', mem === false, String(mem));
     }
   },
 });

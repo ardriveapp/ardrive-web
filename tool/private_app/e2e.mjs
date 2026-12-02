@@ -1273,7 +1273,7 @@ await guard('U1 the saved gateway', async () => {
   await settle(page);
   await unlock(page, keys.basic.password);
   const saved = await idbGet(page, 'gateway|/');
-  row('U1a the gateway is saved with the time it was confirmed', saved && saved.url === APEX && Math.abs(Date.now() - saved.at) < 60000, JSON.stringify(saved));
+  row('U1a the gateway is saved with the time it was confirmed', !!saved && saved.url === APEX && Math.abs(Date.now() - saved.at) < 60000, JSON.stringify(saved));
   // A saved gateway a day old is asked again, and only that one.
   await idbPut(page, 'gateway|/', { url: APEX, at: 0 });
   await unregisterFresh(page);
@@ -1283,7 +1283,7 @@ await guard('U1 the saved gateway', async () => {
   await sleep(6500);
   const h = await hitsNow();
   const after = await idbGet(page, 'gateway|/');
-  row('U1b a saved gateway older than 24 h is asked again, once and only it, and its time is renewed', h.filter((x) => x.info).length === 1 && after && after.at > Date.now() - 60000, `${h.filter((x) => x.info).length} probe(s), at ${after && after.at}`);
+  row('U1b a saved gateway older than 24 h is asked again, once and only it, and its time is renewed', h.filter((x) => x.info).length === 1 && !!after && after.at > Date.now() - 60000, `${h.filter((x) => x.info).length} probe(s), at ${after && after.at}`);
   // A saved gateway that fails is looked for again, and the read still succeeds.
   await idbPut(page, 'gateway|/', { url: 'http://127.0.0.1:9', at: Date.now() });
   await unregisterFresh(page);
@@ -1292,7 +1292,7 @@ await guard('U1 the saved gateway', async () => {
   await hitsNow();
   const r = await fetchIn(page, 'ünï/café.txt?u1c=' + Math.random());
   const healed = await idbGet(page, 'gateway|/');
-  row('U1c a saved gateway that does not answer is replaced by the one found (parent of this host), and the file still loads', r.status === 200 && healed && healed.url === APEX, `${r.status} ${healed && healed.url}`);
+  row('U1c a saved gateway that does not answer is replaced by the one found (parent of this host), and the file still loads', r.status === 200 && !!healed && healed.url === APEX, `${r.status} ${healed && healed.url}`);
   // No gateway answers as an ar.io node: the worker falls back to https://ardrive.net (routed here to the fixture gateway), and the failed probe is not repeated on every wake.
   // (The default gateway, https://ardrive.net, is not reachable from the harness and neither a browser route nor a request event sees a worker's fetches here, so what is checked is the probe: once on the first wake, none on the second, and a read that needs a gateway still ends in an error, not a hang.)
   await ctl('infoDown=1');
@@ -1317,7 +1317,7 @@ await guard('U1 the saved gateway', async () => {
   const r2 = await fetchIn(page, 'lead-space.html?u1d=' + Math.random());
   const probes2 = (await hitsNow()).filter((x) => x.infoDown).length;
   await ctl(RESET);
-  row('U1d with no gateway confirmed, the first wake probes (once) and the second does not probe again, and a read that needs a gateway ends in an error, not a hang', probes1 >= 1 && probes2 === 0 && r1.status >= 400 && r2.status >= 400, `${r1.status} ${r2.status}, probes ${probes1} then ${probes2}`);
+  row('U1d with no gateway confirmed, the first wake probes (once) and the second does not probe again, and a read that needs a gateway ends in an error, not a hang', probes1 === 1 && probes2 === 0 && r1.status >= 400 && r2.status >= 400, `${r1.status} ${r2.status}, probes ${probes1} then ${probes2}`);
   await ctx.close();
 });
 
@@ -1419,14 +1419,19 @@ await guard('U5 the cache is pruned when the name moves', async () => {
     for (const n of await caches.keys()) await (await caches.open(n)).put(new URL('/_pa/ct/' + 'Z'.repeat(43), location.href).href, new Response(new Uint8Array(32)));
   });
   const before = await names();
+  // Ciphertext both versions name: what pruning must keep.
+  const idsOf = (v) => new Set(Object.values(app[v].paths).map((e) => e.dataTxId));
+  const inBoth = new Set([...idsOf('basic')].filter((id) => idsOf('basic-v3').has(id)));
+  const keptBefore = Object.values(before).flat().filter((x) => inBoth.has(x));
   await point('moves', 'basic-v3');
   await page.reload();
-  await settle(page);
+  const opened = await settle(page);
   await sleep(1500);
   const after = await names();
   const stale = (o) => Object.values(o).flat().filter((x) => x === 'Z'.repeat(43)).length;
+  const keptAfter = new Set(Object.values(after).flat());
   await point('moves', 'basic');
-  row('U5 after the name moves to a new version, cached ciphertext the new block does not name is deleted', stale(before) >= 1 && stale(after) === 0, `${stale(before)} stale before, ${stale(after)} after; caches ${Object.keys(after).length}`);
+  row('U5 after the name moves to a new version (which opens), cached ciphertext the new block does not name is deleted and what both versions name stays', opened === 'app' && stale(before) >= 1 && stale(after) === 0 && keptBefore.length > 0 && keptBefore.every((x) => keptAfter.has(x)), `${opened}; ${stale(before)} stale before, ${stale(after)} after; ${keptBefore.length} shared kept before, ${keptBefore.filter((x) => keptAfter.has(x)).length} after`);
   await ctx.close();
 });
 
@@ -1601,12 +1606,15 @@ await guard('U13 a stalled body counts against the gateway, and only consecutive
   row('U13a a stalled body is a failure (class:reason "net:stall"), and stalls with a good read between are not "gateway-out"', f1.filter((x) => x === 'net:stall').length >= 2 && !f1.includes('net:gateway-out') && w1.status === 200 && good.status === 200 && w2.status === 200, JSON.stringify(f1));
   // A range read of one piece that stalls and then completes (it ends when the bytes owed are in, not when the body ends) is a delivery too: a later stall is not "consecutive".
   const rangeGet = () => fetchIn(page, 'media/big.wav?u13c=' + Math.random(), { headers: { Range: 'bytes=0-111' } }).catch(() => ({ status: 0, bytes: [] })); // 112 bytes: whole cipher blocks, so the last read ends the range with no wait for the end of the body
+  const stallsIn = (f) => f.filter((x) => x === 'net:stall').length;
+  const s0 = stallsIn(await failsOf());
   await ctl('bodyStalls=1');
   const c1 = await rangeGet();
+  const s1 = stallsIn(await failsOf());
   await ctl('bodyStalls=1');
   const c2 = await rangeGet();
   const f3 = await failsOf();
-  row('U13c a one-piece range read that completes after a stall resets the count: two such stalls apart do not exclude the gateway', c1.status === 206 && c2.status === 206 && c1.bytes.length === 112 && c2.bytes.length === 112 && !f3.includes('net:gateway-out'), JSON.stringify(f3));
+  row('U13c a one-piece range read that completes after a stall resets the count: two such stalls apart (each reached the body reader and was counted) do not exclude the gateway', c1.status === 206 && c2.status === 206 && c1.bytes.length === 112 && c2.bytes.length === 112 && s1 === s0 + 1 && stallsIn(f3) === s0 + 2 && !f3.includes('net:gateway-out'), `stalls ${s0} -> ${s1} -> ${stallsIn(f3)}; ${JSON.stringify(f3.filter((x) => x !== 'net:stall'))}`);
   // Two stalls with nothing delivered between them exclude the gateway (both bodies stall at once).
   await ctl('bodyStalls=2');
   const both = await Promise.all([get('media/big.wav'), get('media/long.wav')]);
@@ -1632,11 +1640,13 @@ await guard('X sandbox subdomain', async () => {
   const f = await page.evaluate(() => ({ shared: window.__paShared, base: window.__paBase }));
   const offered = await page.isVisible('#pa-remember');
   const hint = await page.textContent('#pa-lock-url').catch(() => '');
-  const rootMisses = (await hitsNow()).filter((h) => h.rootMiss).map((h) => h.rootMiss);
+  const rootMisses = (await hitsNow()).filter((h) => h.rootMiss).map((h) => h.rootMiss); // the first load
   const s = await unlock(page, keys.basic.password, true);
   const st = s === 'app' ? await stores(page) : { idb: [] };
   row('X1 a path-form link on the transaction\'s sandbox subdomain is an isolated origin: the remember choice is offered, and a ticked key is remembered (as a CryptoKey)', f.shared === false && f.base === `/${SB_TX}/` && offered && s === 'app' && st.idb.some((r) => String(r.key).startsWith('key|') && r.crypto && r.extractable === false), `${JSON.stringify(f)} offered ${offered} ${s}`);
   await page.reload();
+  await settle(page);
+  rootMisses.push(...(await hitsNow()).filter((h) => h.rootMiss).map((h) => h.rootMiss)); // and through the unlock and the reload
   row('X1c under a path prefix nothing is asked of the origin root (no root /_pa/loader.js), and the hint names the lock address under the app base', rootMisses.length === 0 && hint === sb('_pa/lock'), JSON.stringify(rootMisses) + ' ' + hint);
   row('X1b ...and it opens again with no form', (await settle(page)) === 'app');
   await ctx.close();

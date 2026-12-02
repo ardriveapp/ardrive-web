@@ -132,9 +132,11 @@ function raw(req, res, id, resumed) {
     if ((flags.stall === 2 || flags.bodyStalls > 0) && size > 100) {
       if (flags.stall === 2) flags.stall = 0;
       else flags.bodyStalls--; // one read that sends a few bytes and then nothing
+      // The headers of the range asked for, as a healthy answer has them; then at most ten bytes of that span, and the body is left open.
       const from = range ? Number(range[1]) : 0;
-      res.writeHead(range ? 206 : 200, { ...CORS, 'Content-Type': 'application/octet-stream', 'Content-Length': size - from, ...(range ? { 'Content-Range': `bytes ${from}-${size - 1}/${size}` } : {}) });
-      res.write(fs.readFileSync(f).subarray(from, from + 10));
+      const upto = range ? (range[2] === '' ? size - 1 : Math.min(Number(range[2]), size - 1)) : size - 1;
+      res.writeHead(range ? 206 : 200, { ...CORS, 'Content-Type': 'application/octet-stream', 'Content-Length': upto - from + 1, ...(range ? { 'Content-Range': `bytes ${from}-${upto}/${size}` } : {}) });
+      res.write(fs.readFileSync(f).subarray(from, Math.min(from + 10, upto + 1)));
       return;
     }
     if (flags.down) {

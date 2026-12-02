@@ -189,6 +189,8 @@ test('--go refuses without a release, and a release is read and checked before i
     await assert.rejects(readRelease(bad.manifestId, { fetchBytes: bad.fetchBytes, independent: ['https://witness.test'] }), re, what);
   }
   await assert.rejects(readRelease('short', {}), /43 characters/);
+  // The release gateway's own reads are bounded too: a read that never finishes is "try again".
+  await assert.rejects(readRelease(good.manifestId, { primaryMs: 50, independent: ['https://witness.test'], fetchBytes: () => new Promise(() => {}) }), /try again/);
   // The independent check: never the release gateway itself, a disagreement refuses, no answer is "try again".
   const GW = 'https://release.test';
   const tried = [];

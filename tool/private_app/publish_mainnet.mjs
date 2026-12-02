@@ -514,13 +514,17 @@ async function crossCheckRelease(manifestId, pinned, { gateway, fetchBytes: fetc
   die(`no independent gateway answered for release ${manifestId} (tried ${independent.filter((g) => !same(g)).join(', ')}); try again`);
 }
 
-export async function readRelease(manifestId, { gateway = GATEWAY, fetchBytes = getBytes, independent = INDEPENDENT_GATEWAYS, witnessMs } = {}) {
+export async function readRelease(manifestId, { gateway = GATEWAY, fetchBytes: fetchAny = getBytes, independent = INDEPENDENT_GATEWAYS, witnessMs, primaryMs = WITNESS_MS } = {}) {
+  // The release gateway's own reads have the same deadline over headers and body: a 200 that never finishes is "try again", not a hang.
+  const fetchBytes = (url) => within((signal) => fetchAny(url, { signal }), primaryMs).catch((e) => {
+    throw new Error(`${url.replace(/^https?:\/\//, '').slice(0, 90)}: ${e.message}; try again`);
+  });
   if (!TX43.test(manifestId || '')) die('--release is a manifest id of 43 characters');
   let manifest;
   try {
     manifest = JSON.parse((await fetchBytes(`${gateway}/raw/${manifestId}`)).toString('utf8'));
   } catch (e) {
-    die(`could not read release manifest ${manifestId} from ${gateway}`);
+    die(`could not read release manifest ${manifestId} from ${gateway}; try again`);
   }
   const idOf = (rp) => {
     const id = manifest && manifest.paths && manifest.paths[rp] && manifest.paths[rp].id;
@@ -539,7 +543,7 @@ export async function readRelease(manifestId, { gateway = GATEWAY, fetchBytes = 
   const witness = await crossCheckRelease(
     manifestId,
     { ...Object.fromEntries(Object.entries(LOADER_FILES).map(([p, [file]]) => [releasePathOf(p), { id: loaderIds[p], file: path.join(repo, file) }])), 'private-app/unlock.html': { id: idOf('private-app/unlock.html'), file: UNLOCK_HTML } },
-    { gateway, fetchBytes, independent, witnessMs },
+    { gateway, fetchBytes: fetchAny, independent, witnessMs },
   );
   idOf('publication-capabilities.json');
   const caps = JSON.parse((await fetchBytes(`${gateway}/${manifestId}/publication-capabilities.json`)).toString('utf8'));
