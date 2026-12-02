@@ -488,6 +488,7 @@ importScripts('_pa/core.js');
           clearTimeout(timer);
         }
         afterRead(res, mode, at);
+        if (res && !res.ok && res.body) res.body.cancel().catch(() => {}); // an answer that is not used: its body is let go, not left open
         return { mode, r: res, err: error };
       };
       const out = await (gated === false ? one() : gate(one));
@@ -1054,9 +1055,11 @@ importScripts('_pa/core.js');
               // Pieces of CHUNK_BYTES, aligned to it (so a block boundary too), never "to the end": a seek costs one piece, not the rest of the file.
               to = Math.min(end, from - (from % CHUNK_BYTES) + CHUNK_BYTES - 1);
               const r = await upstream(ent.dataTxId, from, to, budget);
-              if (r.status !== 206 && (from > 0 || to < ent.size - 1)) throw new Error('the gateway ignored the range');
               const cr = /^bytes (\d+)-/.exec(r.headers.get('content-range') || '');
-              if (cr && Number(cr[1]) !== from) throw new Error('the gateway answered another range');
+              if ((r.status !== 206 && (from > 0 || to < ent.size - 1)) || (cr && Number(cr[1]) !== from)) {
+                if (r.body) r.body.cancel().catch(() => {}); // refused: its body is let go before the retry
+                throw new Error(r.status !== 206 ? 'the gateway ignored the range' : 'the gateway answered another range');
+              }
               reader = r.body.getReader();
               cur = r;
             }

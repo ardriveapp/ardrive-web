@@ -132,7 +132,7 @@
       return;
     }
     workerInfo.state = st.unlocked ? 'unlocked' : 'locked' + (st.changed ? ', changed' : '');
-    workerInfo.build = typeof st.build === 'string' ? st.build.slice(0, 8) : '';
+    workerInfo.build = typeof st.build === 'string' ? st.build.slice(0, 10) : '';
     workerInfo.fails = Array.isArray(st.fails) ? st.fails.filter((f) => typeof f === 'string' && f.length < 40).slice(-20) : [];
   };
   const detailsText = () =>

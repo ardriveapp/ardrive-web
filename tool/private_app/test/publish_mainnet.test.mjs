@@ -158,20 +158,24 @@ function fakeRelease({ unlock = true, privateApps = 1, version = '3.0.0', change
   files['version.json'] = Buffer.from(JSON.stringify(version === null ? {} : { version })); paths['version.json'] = { id: nextId() };
   if (change) files[change] = Buffer.from('// not the branch\n');
   const manifestId = 'M'.repeat(43);
+  const byId = Object.fromEntries(Object.entries(paths).map(([rp, { id }]) => [id, files[rp]]));
   const fetchBytes = async (url) => {
     if (url.endsWith(`/raw/${manifestId}`)) return Buffer.from(JSON.stringify({ manifest: 'arweave/paths', paths }));
+    const raw = url.split('/raw/')[1];
+    if (raw && byId[raw]) return byId[raw]; // a transaction by its id, on any gateway
     const rp = url.split(`/${manifestId}/`)[1];
     if (!files[rp]) throw new Error('404 ' + rp);
     return files[rp];
   };
-  return { manifestId, fetchBytes, paths };
+  return { manifestId, fetchBytes, paths, files };
 }
 
 test('--go refuses without a release, and a release is read and checked before it is trusted', async () => {
   const plan = buildPlan({ appDir: app, label: 'rel', root, password: PW, spa: true, reuse: false });
   await assert.rejects(go(plan, { maxWinc: '5' }, { jwk, turbo: fakeTurbo().turbo }), /--release/);
   const good = fakeRelease();
-  const rel = await readRelease(good.manifestId, { fetchBytes: good.fetchBytes });
+  const rel = await readRelease(good.manifestId, { fetchBytes: good.fetchBytes, independent: ['https://witness.test'] });
+  assert.equal(rel.witness, 'https://witness.test');
   assert.deepEqual([rel.version, rel.manifest], ['3.0.0', good.manifestId]);
   assert.equal(rel.loaderIds['sw.js'], good.paths['private-app/sw.js'].id);
   assert.equal(rel.loaderIds['_pa/argon2.umd.min.js'], good.paths['js/hash-wasm/argon2.umd.min.js'].id);
@@ -182,9 +186,41 @@ test('--go refuses without a release, and a release is read and checked before i
     ['no version', { version: null }, /has no version/],
   ]) {
     const bad = fakeRelease(opts);
-    await assert.rejects(readRelease(bad.manifestId, { fetchBytes: bad.fetchBytes }), re, what);
+    await assert.rejects(readRelease(bad.manifestId, { fetchBytes: bad.fetchBytes, independent: ['https://witness.test'] }), re, what);
   }
   await assert.rejects(readRelease('short', {}), /43 characters/);
+  // The independent check: never the release gateway itself, a disagreement refuses, no answer is "try again".
+  const GW = 'https://release.test';
+  const tried = [];
+  const viaGateway = (rel, route) => async (url) => {
+    tried.push(url);
+    return route(url, rel);
+  };
+  const seen = await readRelease(good.manifestId, { gateway: GW, independent: [GW, 'https://one.test'], fetchBytes: viaGateway(good, (u) => good.fetchBytes(u)) });
+  assert.equal(seen.witness, 'https://one.test');
+  await assert.rejects(readRelease(good.manifestId, { gateway: GW, independent: [GW], fetchBytes: good.fetchBytes }), /try again/, 'the release gateway is never its own witness');
+  await assert.rejects(readRelease(good.manifestId, {
+    gateway: GW, independent: ['https://down.test', 'https://also-down.test'],
+    fetchBytes: async (u) => { if (/down\.test|also-down\.test/.test(u)) throw new Error('503'); return good.fetchBytes(u); },
+  }), /try again/);
+  // The witness lists another transaction, or serves other bytes for the same one: refused.
+  await assert.rejects(readRelease(good.manifestId, {
+    gateway: GW, independent: ['https://liar.test'],
+    fetchBytes: async (u) => {
+      if (u === `https://liar.test/raw/${good.manifestId}`) return Buffer.from(JSON.stringify({ paths: { ...good.paths, 'private-app/sw.js': { id: 'Z'.repeat(43) } } }));
+      return good.fetchBytes(u);
+    },
+  }), /another transaction/);
+  await assert.rejects(readRelease(good.manifestId, {
+    gateway: GW, independent: ['https://tamper.test'],
+    fetchBytes: async (u) => (u.startsWith('https://tamper.test/raw/') && !u.endsWith(good.manifestId) ? Buffer.from('// changed') : good.fetchBytes(u)),
+  }), /differs from this branch/);
+  // The first witness is down: the next one is asked.
+  const next = await readRelease(good.manifestId, {
+    gateway: GW, independent: ['https://down.test', 'https://up.test'],
+    fetchBytes: async (u) => { if (u.startsWith('https://down.test')) throw new Error('503'); return good.fetchBytes(u); },
+  });
+  assert.equal(next.witness, 'https://up.test');
   // The publication.json names the release (version and manifest) in the upload, never the placeholder.
   const viewer = JSON.parse(assemble(plan, { release: rel }).publicationJson).viewer;
   assert.deepEqual([viewer.release, viewer.manifest], ['3.0.0', good.manifestId]);

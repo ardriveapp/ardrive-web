@@ -32,3 +32,13 @@ test('a streamed read asks the gateway for at most one piece, never "to the end"
   assert.match(sw, /const CHUNK_BYTES = 2 << 20/);
   assert.match(sw, /upstream\(ent\.dataTxId, from, to, budget\)/);
 });
+
+test('the worker build keeps the whole date (YYYY-MM-DD), in the page and in the worker', () => {
+  assert.match(loader, /st\.build\.slice\(0, 10\)/);
+  assert.match(sw, /const LOADER_BUILD = '\d{4}-\d{2}-\d{2}'/);
+});
+
+test('a gateway answer that is not used has its body cancelled', () => {
+  assert.match(sw, /!res\.ok && res\.body\) res\.body\.cancel\(\)/);
+  assert.match(sw, /r\.body\.cancel\(\)\.catch\(\(\) => \{\}\); \/\/ refused/);
+});
