@@ -31,6 +31,10 @@ CAPS=publication-capabilities.json
 # release without one.
 VERSION=version.json
 
+# The checkout this script is in, whatever directory it is run from.
+root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel) \
+  || { echo "::error::could not find the checkout" >&2; exit 1; }
+
 fail() { echo "::error::$*" >&2; exit 1; }
 
 has_version() {
@@ -50,7 +54,7 @@ case "${1:-}" in
     [ -f "$dir/$VERSION" ] && has_version < "$dir/$VERSION" || fail "$dir/$VERSION has no version"
     for f in "${LOADER_FILES[@]}"; do
       [ -f "$dir/$f" ] || fail "$dir/$f is missing"
-      cmp -s "$dir/$f" "web/$f" || fail "$dir/$f differs from web/$f"
+      cmp -s "$dir/$f" "$root/web/$f" || fail "$dir/$f differs from web/$f"
     done
     echo "The build carries the private app loader (privateApps $level, ${#LOADER_FILES[@]} files)."
     ;;
@@ -71,7 +75,7 @@ case "${1:-}" in
     for f in "${LOADER_FILES[@]}"; do
       curl -fsSL --compressed --retry 5 --retry-delay 10 --retry-all-errors -m 60 -o "$tmp" "$gw/$id/$f" \
         || fail "could not read $f from manifest $id"
-      cmp -s "$tmp" "web/$f" || fail "manifest $id serves a $f that differs from web/$f"
+      cmp -s "$tmp" "$root/web/$f" || fail "manifest $id serves a $f that differs from web/$f"
     done
     curl -fsSL --compressed --retry 5 --retry-delay 10 --retry-all-errors -m 60 "$gw/$id/$VERSION" | has_version \
       || fail "manifest $id: $VERSION has no version"

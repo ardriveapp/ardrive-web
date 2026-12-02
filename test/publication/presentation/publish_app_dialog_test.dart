@@ -590,8 +590,9 @@ void main() {
         ]),
       );
       expect(
-          find.text('7 files aren’t confirmed on Arweave yet and won’t be in '
-              'this app.'),
+          find.text(
+              '7 files aren’t confirmed on Arweave yet. This usually takes '
+              'up to an hour.'),
           findsOneWidget);
       expect(find.text('• f0.js'), findsOneWidget);
       expect(find.text('• f4.js'), findsOneWidget);
@@ -660,8 +661,8 @@ void main() {
         ]),
       );
       expect(
-          find.text('1 file isn’t confirmed on Arweave yet and won’t be in '
-              'this app.'),
+          find.text('1 file isn’t confirmed on Arweave yet. This usually takes '
+              'up to an hour.'),
           findsOneWidget);
     });
 

@@ -8643,7 +8643,7 @@
   "publishAppBlockCipher": "Estos archivos usan un cifrado que una aplicación no puede abrir. Vuelve a subirlos y luego publica:",
   "publishAppBlockNoKey": "Este dispositivo no tiene la clave de estos archivos. Desbloquea la unidad e inténtalo de nuevo:",
   "publishAppBlockCtrType": "En los archivos grandes de este tipo no se puede comprobar si cambian:",
-  "publishAppBlockPending": "{count, plural, =1{1 archivo aún no está confirmado en Arweave y no estará en esta aplicación.} other{{count} archivos aún no están confirmados en Arweave y no estarán en esta aplicación.}}",
+  "publishAppBlockPending": "{count, plural, =1{1 archivo aún no está confirmado en Arweave. Normalmente tarda hasta una hora.} other{{count} archivos aún no están confirmados en Arweave. Normalmente tarda hasta una hora.}}",
   "publishAppPublishWithoutThem": "Publicar sin ellos",
   "publishAppLeftOutCtr": "{count, plural, =1{1 archivo grande que no se puede comprobar si cambia} other{{count} archivos grandes que no se pueden comprobar si cambian}}",
   "publishAppSlowLarge": "Los archivos grandes cargan despacio en las aplicaciones.",

@@ -6928,7 +6928,7 @@
   "@publishAppBlockNoKey": {"description": "Blocker: this device has no key for these files. A list of paths follows."},
   "publishAppBlockCtrType": "Large files of this type can’t be checked for changes:",
   "@publishAppBlockCtrType": {"description": "Blocker: large files of a type an app can't serve. A list of paths follows."},
-  "publishAppBlockPending": "{count, plural, =1{1 file isn’t confirmed on Arweave yet and won’t be in this app.} other{{count} files aren’t confirmed on Arweave yet and won’t be in this app.}}",
+  "publishAppBlockPending": "{count, plural, =1{1 file isn’t confirmed on Arweave yet. This usually takes up to an hour.} other{{count} files aren’t confirmed on Arweave yet. This usually takes up to an hour.}}",
   "@publishAppBlockPending": {"description": "Blocker (soft): files not confirmed on Arweave yet; the owner may publish without them. A list of paths follows.", "placeholders": {"count": {"type": "int"}}},
   "publishAppPublishWithoutThem": "Publish without them",
   "@publishAppPublishWithoutThem": {"description": "Button on the blocked step of a private app: publish without the files that are not confirmed yet or can't be checked for changes."},

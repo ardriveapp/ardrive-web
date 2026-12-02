@@ -8643,7 +8643,7 @@
   "publishAppBlockCipher": "這些檔案使用了應用程式無法開啟的加密。請重新上傳，然後發佈：",
   "publishAppBlockNoKey": "此裝置沒有這些檔案的金鑰。請解鎖雲端硬碟後重試：",
   "publishAppBlockCtrType": "此類型的大檔案無法檢查是否被更改：",
-  "publishAppBlockPending": "{count, plural, =1{1 個檔案尚未在 Arweave 上確認，不會包含在此應用程式中。} other{{count} 個檔案尚未在 Arweave 上確認，不會包含在此應用程式中。}}",
+  "publishAppBlockPending": "{count, plural, =1{1 個檔案尚未在 Arweave 上確認。這通常需要最多一小時。} other{{count} 個檔案尚未在 Arweave 上確認。這通常需要最多一小時。}}",
   "publishAppPublishWithoutThem": "不含這些檔案發佈",
   "publishAppLeftOutCtr": "{count, plural, =1{1 個無法檢查變更的大檔案} other{{count} 個無法檢查變更的大檔案}}",
   "publishAppSlowLarge": "大檔案在應用程式中載入較慢。",

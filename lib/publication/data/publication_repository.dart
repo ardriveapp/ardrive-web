@@ -20,6 +20,9 @@ import 'package:equatable/equatable.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// How long a title kept on the device is trusted before it is read again.
+const titleTtl = Duration(days: 7);
+
 /// How long one read of the release (or of a gateway) may take.
 const releaseReadTimeout = Duration(seconds: 20);
 
@@ -538,7 +541,9 @@ class PublicationRepository {
       try {
         version = (await _readJson(versionId))['version'] as String?;
       } catch (e) {
-        if (e is PublicationReadException) incomplete = true;
+        // Any failure, a type error included: a gateway may serve it right
+        // next time. A release that doesn't list one stays cacheable.
+        incomplete = true;
         logger.w('[publication] the release has an unreadable version.json');
       }
     }
@@ -585,7 +590,8 @@ class PublicationRepository {
           unlockHtml = html;
           unlockBytes = bytes;
         } catch (e) {
-          if (e is PublicationReadException) incomplete = true;
+          // A body that doesn't decode or validate may be the gateway's slip.
+          incomplete = true;
           logger.w('[publication] the release has an unreadable unlock page');
           privateApps = 0;
         }
@@ -827,12 +833,22 @@ class PublicationRepository {
   /// empty. Remembered by manifest ID; a failed read is not.
   Future<String?> titleOf(String manifestTxId) async {
     if (_titles.containsKey(manifestTxId)) return _titles[manifestTxId];
-    // A manifest is immutable, so its title is kept on this device for good.
+    // The read isn't verified against a second gateway, so a kept title
+    // lives for [titleTtl] and is read again after that. Only a title is
+    // kept: "none" is not, so a stale answer can't stick.
     final key = 'publicationTitle_$manifestTxId';
     try {
       final stored = (await SharedPreferences.getInstance()).getString(key);
-      if (stored != null) {
-        return _titles[manifestTxId] = stored.isEmpty ? null : stored;
+      final split = stored?.indexOf('|') ?? -1;
+      if (stored != null && split > 0) {
+        final at = int.tryParse(stored.substring(0, split));
+        final title = stored.substring(split + 1);
+        if (at != null &&
+            title.isNotEmpty &&
+            DateTime.now().millisecondsSinceEpoch - at <
+                titleTtl.inMilliseconds) {
+          return _titles[manifestTxId] = title;
+        }
       }
     } catch (e) {
       logger.w('[publication] a stored title could not be read: $e');
@@ -846,9 +862,10 @@ class PublicationRepository {
       final title = settings is Map ? settings['title'] : null;
       final text = title is String && title.trim().isNotEmpty ? title : null;
       try {
-        // Empty for "no title", which is as final as a title.
-        await (await SharedPreferences.getInstance())
-            .setString(key, text ?? '');
+        if (text != null) {
+          await (await SharedPreferences.getInstance())
+              .setString(key, '${DateTime.now().millisecondsSinceEpoch}|$text');
+        }
       } catch (e) {
         logger.w('[publication] a title could not be stored: $e');
       }

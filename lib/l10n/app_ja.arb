@@ -8643,7 +8643,7 @@
   "publishAppBlockCipher": "これらのファイルはアプリが開けない暗号化を使っています。もう一度アップロードしてから公開してください：",
   "publishAppBlockNoKey": "この端末にはこれらのファイルの鍵がありません。ドライブのロックを解除してもう一度お試しください：",
   "publishAppBlockCtrType": "この種類の大きなファイルは、変更を確認できません：",
-  "publishAppBlockPending": "{count, plural, =1{1 件のファイルは Arweave でまだ確認されておらず、このアプリには含まれません。} other{{count} 件のファイルは Arweave でまだ確認されておらず、このアプリには含まれません。}}",
+  "publishAppBlockPending": "{count, plural, =1{1 件のファイルは Arweave でまだ確認されていません。通常は1時間ほどかかります。} other{{count} 件のファイルは Arweave でまだ確認されていません。通常は1時間ほどかかります。}}",
   "publishAppPublishWithoutThem": "これらを除いて公開",
   "publishAppLeftOutCtr": "{count, plural, =1{変更を確認できない大きなファイル 1 件} other{変更を確認できない大きなファイル {count} 件}}",
   "publishAppSlowLarge": "大きなファイルはアプリでの読み込みが遅くなります。",
