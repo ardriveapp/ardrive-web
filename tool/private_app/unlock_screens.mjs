@@ -81,7 +81,7 @@ const allowed = (u) => {
 };
 
 /** One scenario: open a page per size and scheme, get it into [want], run [shot]. */
-async function scenario(file, want, { prep, setup, sizes = ['phone360', 'desktop'] }) {
+async function scenario(file, want, { prep, setup, sizes = ['phone360', 'phone390', 'desktop'] }) {
   for (const scheme of SCHEMES) {
     for (const size of sizes) {
       const ctx = await browser.newContext({ viewport: SIZES[size], colorScheme: scheme, deviceScaleFactor: 1 });
@@ -396,7 +396,7 @@ await ctl('cover=0&title=');
     await page.keyboard.press('Tab');
     order.push(await page.evaluate(() => document.activeElement.id));
   }
-  row('focus order: password, remember, open, footer link', order.join(',') === 'pa-password,pa-remember,pa-submit,pa-footer-link', order.join(','));
+  row('focus order: password, reveal toggle, remember, footer link (Open is disabled while the field is empty)', order.join(',') === 'pa-password,pa-reveal,pa-remember,pa-footer-link', order.join(','));
   // Targets.
   const sizes = await page.evaluate(() => ['pa-password', 'pa-submit', 'pa-footer-link'].map((id) => [id, document.getElementById(id).getBoundingClientRect().height]).concat([['remember-row', document.querySelector('.pa-check').getBoundingClientRect().height]]));
   row('targets are at least 44 px tall', sizes.every(([, h]) => h >= 44), JSON.stringify(sizes));
@@ -682,6 +682,64 @@ await scenario('25-remember-ticked', 'password', {
   await ctx.close();
 }
 await ctl('title=');
+
+// ---- the design system, as computed in the browser (design-system.md) ----
+for (const [scheme, errEdge, errFg, link] of [['dark', 'rgb(192, 21, 30)', 'rgb(223, 86, 93)', 'rgb(166, 166, 166)'], ['light', 'rgb(223, 86, 93)', 'rgb(192, 21, 30)', 'rgb(79, 79, 79)']]) {
+  for (const [size, vp] of [['phone390', SIZES.phone390], ['desktop', SIZES.desktop]]) {
+    const ctx = await browser.newContext({ viewport: vp, colorScheme: scheme });
+    const page = await ctx.newPage();
+    await page.goto(site('basic'));
+    await until(page, 'password');
+    const tag = `${scheme} ${size}`;
+    const phone = vp.width < 834;
+    const open0 = await page.evaluate(() => ({ disabled: document.getElementById('pa-submit').disabled, required: document.getElementById('pa-password').required, novalidate: document.getElementById('pa-form').noValidate }));
+    row(`design (${tag}): Open is disabled while the field is empty, and no browser bubble (no required, novalidate)`, open0.disabled && !open0.required && open0.novalidate, JSON.stringify(open0));
+    await page.fill('#pa-password', 'x');
+    row(`design (${tag}): typing enables Open`, !(await page.evaluate(() => document.getElementById('pa-submit').disabled)));
+    // focus: the edge only, no ring on the field
+    await page.focus('#pa-password');
+    const foc = await page.evaluate(() => { const c = getComputedStyle(document.getElementById('pa-password')); return [c.outlineStyle, c.outlineWidth, c.borderTopColor]; });
+    row(`design (${tag}): a focused field has no outline ring (its edge goes to stroke-high)`, foc[0] === 'none' || foc[1] === '0px', JSON.stringify(foc));
+    // error edge
+    await page.press('#pa-password', 'Enter');
+    await page.waitForFunction(() => document.getElementById('pa-message').textContent.length > 0, null, { timeout: 30000 });
+    const err = await page.evaluate(() => { const f = getComputedStyle(document.getElementById('pa-password')); const m = getComputedStyle(document.getElementById('pa-message'), '::before'); return { edge: f.borderTopColor, iconW: m.width, iconH: m.height, iconBg: m.backgroundColor, msgSize: getComputedStyle(document.getElementById('pa-message')).fontSize }; });
+    row(`design (${tag}): the invalid edge is stroke-red, also while focused`, err.edge === errEdge, `${err.edge} want ${errEdge}`);
+    row(`design (${tag}): the error notice has a 20 px status icon in error-fg`, err.iconW === '20px' && err.iconH === '20px' && err.iconBg === errFg, JSON.stringify(err));
+    // type scale
+    const t = await page.evaluate(() => { const px = (id) => getComputedStyle(document.getElementById(id)).fontSize; return { label: px('pa-password-label'), detail: px('pa-detail'), check: getComputedStyle(document.querySelector('.pa-check')).fontSize, btn: px('pa-submit'), footer: px('pa-footer-link'), kicker: px('pa-kicker'), heading: px('pa-heading') }; });
+    const want = phone ? { label: '13px', detail: '13px', check: '13px', btn: '15px', footer: '12px', kicker: '12px', heading: '23px' } : { label: '14px', detail: '14px', check: '14px', btn: '16px', footer: '12px', kicker: '12px', heading: '25px' };
+    row(`design (${tag}): the type scale (paragraph-normal ${phone ? 13 : 14}, small 12, button ${phone ? 15 : 16}, heading3 ${phone ? 23 : 25})`, JSON.stringify(t) === JSON.stringify(want), JSON.stringify(t));
+    // spacing: no value between the scale's steps in the paddings of the controls
+    const pad = await page.evaluate(() => ['pa-footer-link', 'pa-details', 'pa-forget'].map((id) => { const e = document.getElementById(id); return e ? getComputedStyle(e).paddingTop : null; }).filter(Boolean));
+    row(`design (${tag}): control paddings are on the 4/8/12/16/24 scale`, pad.every((v) => ['4px', '8px', '12px', '16px', '24px'].includes(v)), JSON.stringify(pad));
+    // the checkbox
+    const cb = await page.evaluate(() => { const c = getComputedStyle(document.getElementById('pa-remember')); const l = getComputedStyle(document.querySelector('.pa-check')); return { appearance: c.appearance, w: c.width, h: c.height, border: c.borderTopWidth, radius: c.borderTopLeftRadius, gap: l.columnGap, row: document.querySelector('.pa-check').getBoundingClientRect().height }; });
+    row(`design (${tag}): the checkbox is the app's: 18 px box, 2 px edge, radius 4, 8 px gap, 44 px row`, cb.appearance === 'none' && cb.w === '18px' && cb.h === '18px' && cb.border === '2px' && cb.radius === '4px' && cb.gap === '8px' && cb.row >= 44, JSON.stringify(cb));
+    // the reveal toggle
+    const rv0 = await page.evaluate(() => ({ type: document.getElementById('pa-password').type, pressed: document.getElementById('pa-reveal').getAttribute('aria-pressed'), label: document.getElementById('pa-reveal').getAttribute('aria-label'), h: document.getElementById('pa-reveal').getBoundingClientRect().height }));
+    await page.click('#pa-reveal');
+    const rv1 = await page.evaluate(() => ({ type: document.getElementById('pa-password').type, pressed: document.getElementById('pa-reveal').getAttribute('aria-pressed'), label: document.getElementById('pa-reveal').getAttribute('aria-label') }));
+    row(`design (${tag}): the reveal toggle is a button with a label and a pressed state, and shows the password`, rv0.type === 'password' && rv0.pressed === 'false' && rv0.label === 'Show password' && rv0.h >= 44 && rv1.type === 'text' && rv1.pressed === 'true' && rv1.label === 'Hide password', JSON.stringify([rv0, rv1]));
+    // the footer link leaves the app: the new-window icon
+    const ico = await page.evaluate(() => getComputedStyle(document.getElementById('pa-footer-link'), '::after').content);
+    row(`design (${tag}): the footer link, which leaves the app, carries the new-window icon`, ico !== 'none' && ico !== 'normal', ico);
+    // the phone gutter and the dialog padding
+    const geo = await page.evaluate(() => { const c = document.querySelector('.pa-card').getBoundingClientRect(); const b = getComputedStyle(document.querySelector('.pa-body')); return { cardLeft: c.left, pad: b.paddingLeft, padTop: b.paddingTop }; });
+    row(`design (${tag}): the dialog has 24 px padding${phone ? ' and a 16 px page gutter' : ''}`, geo.pad === '24px' && geo.padTop === '24px' && (!phone || geo.cardLeft === 16), JSON.stringify(geo));
+    await ctx.close();
+  }
+}
+// The link or key field is monospace (and has no reveal toggle).
+{
+  const ctx = await browser.newContext({ viewport: SIZES.phone390 });
+  const page = await ctx.newPage();
+  await page.goto(site('linkonly'));
+  await until(page, 'linkonly');
+  const m = await page.evaluate(() => ({ family: getComputedStyle(document.getElementById('pa-password')).fontFamily, reveal: getComputedStyle(document.getElementById('pa-reveal')).display, h: document.getElementById('pa-password').getBoundingClientRect().height }));
+  row('design: the link or key field is monospace, 49 px like the others, and has no reveal toggle', /mono|Menlo|Consolas/i.test(m.family) && m.reveal === 'none' && m.h === 49, JSON.stringify(m));
+  await ctx.close();
+}
 
 row('no request left the stand-in gateway (all screens)', external.length === 0, external.slice(0, 3).join(' '));
 await browser.close();

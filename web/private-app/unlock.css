@@ -11,24 +11,32 @@
   --container-red: #d31721;
   --text-high: #e0e0e0;
   --text-mid: #a6a6a6;
+  /* Departure from the system (#7d7d7d dark, #666666 light): those do not reach 4.5:1 on the card for the labels
+     set in text-low, so AA wins here (design-system.md section 2.2 against 5, Text fields). */
   --text-low: #939393;
+  --text-xlow: #424241;
+  --text-link: #a6a6a6;
   --text-on-primary: #ffffff;
-  --text-red: #e78086;
   --stroke-low: rgba(237, 237, 237, 0.08);
   --stroke-mid: rgba(237, 237, 237, 0.12);
   --stroke-high: rgba(237, 237, 237, 0.16);
-  --focus: #e0e0e0;
+  --stroke-red: #c0151e;
   --button-primary: #d31721;
   --button-primary-hover: #c0151e;
   --button-primary-press: #9a1118;
-  --button-secondary: rgba(237, 237, 237, 0.08);
   --button-disabled: #2e2e2e;
   --input: #0d0d0d;
   --icon-mid: #a6a6a6;
+  --icon-high: #ffffff;
+  --error-fg: #df565d;
   --error-container: #260406;
   --error-stroke: #730d12;
-  --link: #a6a6a6;
   --shadow: rgba(13, 13, 13, 0.9);
+  /* The scale (design-system.md 3.2): phone sizes apply under 834 px. */
+  --t-normal: 14px;
+  --t-small: 12px;
+  --t-l: 16px;
+  --t-heading: 25px;
 }
 
 @media (prefers-color-scheme: light) {
@@ -38,25 +46,35 @@
     --container-raised: #ffffff;
     --text-high: #3b3b3b;
     --text-mid: #4f4f4f;
+    /* Departure from the system (#666666): it is 4.3:1 on the card, so labels would fail AA. */
     --text-low: #616161;
+    --text-xlow: #8a8a8a;
+    --text-link: #4f4f4f;
     --text-on-primary: #f8f6f7;
-    --text-red: #c0151e;
     --stroke-low: rgba(30, 0, 10, 0.12);
     --stroke-mid: rgba(30, 0, 10, 0.16);
     --stroke-high: #d1cbce;
-    --focus: #3b3b3b;
-    /* The system's light hover (#df565d) cannot carry its label at 4.5:1, so
-       light hovers and presses go darker, as in dark. */
+    --stroke-red: #df565d;
+    /* Departure from the system's light hover and press (#df565d, #e78086): the label cannot be read on them at
+       4.5:1, so light hovers and presses go darker, as in dark. */
     --button-primary-hover: #c0151e;
     --button-primary-press: #9a1118;
-    --button-secondary: rgba(30, 0, 10, 0.08);
     --button-disabled: #d1cbce;
     --input: #edeaeb;
     --icon-mid: #666666;
+    --icon-high: #4f4f4f;
+    --error-fg: #c0151e;
     --error-container: #fcf9fa;
     --error-stroke: #f2b6b9;
-    --link: #4f4f4f;
     --shadow: rgba(48, 49, 51, 0.1);
+  }
+}
+
+@media (max-width: 833px) {
+  :root {
+    --t-normal: 13px;
+    --t-l: 15px;
+    --t-heading: 23px;
   }
 }
 
@@ -68,7 +86,7 @@ html {
   background: var(--container-l0);
   color: var(--text-high);
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  font-size: 14px;
+  font-size: var(--t-normal);
   line-height: 1.5;
   -webkit-text-size-adjust: 100%;
 }
@@ -83,6 +101,7 @@ body {
   display: none !important;
 }
 
+/* The page gutter is 16 px (md), also on a phone; the dialog's own padding is 24 (lg). */
 #pa-root {
   min-height: inherit;
   display: flex;
@@ -115,7 +134,7 @@ body {
 }
 
 .pa-body {
-  padding: 32px 24px 24px;
+  padding: 24px;
 }
 
 .pa-icon {
@@ -139,7 +158,7 @@ html[data-pa-state='unsupported'] .pa-icon-window {
   gap: 8px;
   margin: 0 0 8px;
   color: var(--text-low);
-  font-size: 13px;
+  font-size: var(--t-small);
   font-weight: 600;
 }
 #pa-kicker svg {
@@ -155,7 +174,7 @@ html[data-pa-titled] .pa-icon {
 
 #pa-heading {
   margin: 0;
-  font-size: 23px;
+  font-size: var(--t-heading);
   line-height: 1.3;
   font-weight: 700;
   color: var(--text-high);
@@ -167,7 +186,7 @@ html[data-pa-titled] .pa-icon {
 
 #pa-detail {
   margin: 8px 0 0;
-  font-size: 14px;
+  font-size: var(--t-normal);
   color: var(--text-mid);
 }
 
@@ -182,10 +201,14 @@ label {
   display: block;
   margin-bottom: 8px;
   color: var(--text-low);
-  font-size: 14px;
+  font-size: var(--t-normal);
   font-weight: 600;
 }
 
+/* The field and its reveal toggle. */
+.pa-field {
+  position: relative;
+}
 #pa-password {
   display: block;
   width: 100%;
@@ -195,58 +218,123 @@ label {
   background: var(--input);
   border: 1px solid var(--stroke-mid);
   border-radius: 6px;
-  /* 16px, so a phone browser does not zoom into the field. */
+  /* Departure from the scale (14 / 13): 16 px, so a phone browser does not zoom into the field. */
   font: inherit;
   font-size: 16px;
 }
-#pa-password:focus {
+#pa-password::placeholder {
+  color: var(--text-xlow);
+}
+/* An ID or a key is monospace at the height of the other fields (3.1 and Text fields); the face is not shipped, so the system's stands in. */
+#pa-password.pa-mono {
+  font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.pa-has-reveal #pa-password {
+  padding-right: 52px;
+}
+/* Focused: the edge goes to stroke-high and nothing else (Text fields); the error edge stays red while focused. */
+#pa-password:focus,
+#pa-password:focus-visible {
+  outline: none;
   border-color: var(--stroke-high);
 }
-#pa-password[aria-invalid='true'] {
-  border-color: var(--error-stroke);
+#pa-password[aria-invalid='true'],
+#pa-password[aria-invalid='true']:focus {
+  border-color: var(--stroke-red);
+}
+#pa-reveal {
+  display: none;
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 44px;
+  height: 49px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--icon-mid);
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+}
+.pa-has-reveal #pa-reveal {
+  display: flex;
+}
+#pa-reveal svg {
+  width: 20px;
+  height: 20px;
+}
+#pa-reveal .pa-eye-off,
+#pa-reveal[aria-pressed='true'] .pa-eye {
+  display: none;
+}
+#pa-reveal[aria-pressed='true'] .pa-eye-off {
+  display: block;
 }
 
-/* Errors get a notice under the field: the error's own colours, an icon-free
-   box of 12px padding, radius 8, text in the normal colour. */
+/* Errors get a notice under the field (Notices): the error's own colours, 12 px padding, radius 8, a 20 px status
+   icon in error-fg, the text in the normal colour. */
 #pa-message {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
   margin: 8px 0 0;
   padding: 12px;
   color: var(--text-high);
   background: var(--error-container);
   border: 1px solid var(--error-stroke);
   border-radius: 8px;
-  font-size: 14px;
+  font-size: var(--t-normal);
 }
 #pa-message:empty {
   display: none;
 }
 #pa-message::before {
   content: '';
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  margin-right: 8px;
-  border-radius: 50%;
-  background: var(--text-red);
+  flex: none;
+  width: 20px;
+  height: 20px;
+  background-color: var(--error-fg);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M12 7v6M12 16.5v.01'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M12 7v6M12 16.5v.01'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 
 .pa-check {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   min-height: 44px;
   margin: 12px 0 0;
   color: var(--text-high);
+  font-size: var(--t-normal);
   font-weight: 400;
   cursor: pointer;
 }
+/* ArDriveCheckBox: an 18 px box, a 2 px icon-high edge, radius 4; ticked it is filled icon-high with an L0 tick. */
 .pa-check input {
+  appearance: none;
+  -webkit-appearance: none;
   flex: none;
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   margin: 0;
-  accent-color: var(--button-primary);
+  border: 2px solid var(--icon-high);
+  border-radius: 4px;
+  background: transparent center / 14px 14px no-repeat;
   cursor: pointer;
+}
+.pa-check input:checked {
+  background-color: var(--icon-high);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23080808' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7'/%3E%3C/svg%3E");
+}
+@media (prefers-color-scheme: light) {
+  .pa-check input:checked {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f8f6f7' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7'/%3E%3C/svg%3E");
+  }
+}
+.pa-check input:focus-visible {
+  outline: 2px solid var(--text-mid);
+  outline-offset: 2px;
 }
 
 .pa-btn {
@@ -258,7 +346,7 @@ label {
   border: 0;
   border-radius: 6px;
   font: inherit;
-  font-size: 16px;
+  font-size: var(--t-l);
   font-weight: 600;
   cursor: pointer;
 }
@@ -273,7 +361,8 @@ label {
   background: var(--button-primary-press);
 }
 .pa-btn:disabled {
-  color: var(--text-low);
+  /* The system's disabled label is text-xlow (disabled controls are exempt from the contrast rule). */
+  color: var(--text-xlow);
   background: var(--button-disabled);
   cursor: default;
 }
@@ -287,21 +376,33 @@ label {
   outline: none;
 }
 :focus-visible {
-  outline: 2px solid var(--focus);
+  outline: 2px solid var(--text-mid);
   outline-offset: 2px;
 }
 
 #pa-footer {
   padding: 0 24px 24px;
   text-align: center;
-  font-size: 13px;
+  font-size: var(--t-small);
 }
 #pa-footer a {
   display: inline-block;
   min-height: 44px;
-  padding: 10px 8px;
-  color: var(--link);
+  padding: 12px 8px;
+  color: var(--text-link);
   text-decoration: underline;
+}
+/* The link leaves the app: the new-window icon (Links). */
+#pa-footer a::after {
+  content: '';
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-left: 4px;
+  vertical-align: -1px;
+  background-color: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 #pa-footer a:hover {
   color: var(--text-high);
@@ -318,7 +419,7 @@ label {
   gap: 16px;
   padding: 16px 0;
   color: var(--text-mid);
-  font-size: 14px;
+  font-size: var(--t-normal);
 }
 #pa-busy-label:empty {
   display: none;
@@ -339,23 +440,6 @@ label {
 @media (prefers-reduced-motion: reduce) {
   .pa-spinner {
     animation-duration: 3s;
-  }
-}
-
-@media (max-width: 833px) {
-  .pa-body {
-    padding: 24px 16px 16px;
-  }
-  #pa-footer {
-    padding: 0 16px 16px;
-  }
-  #pa-heading {
-    font-size: 23px;
-  }
-}
-@media (min-width: 834px) {
-  #pa-heading {
-    font-size: 25px;
   }
 }
 
@@ -383,7 +467,7 @@ label {
 #pa-noscript {
   margin: 0;
   color: var(--text-high);
-  font-size: 16px;
+  font-size: var(--t-l);
 }
 
 /* "Forget on this device": a small link-style control, 44 px to touch. */
@@ -395,12 +479,12 @@ label {
 #pa-forget,
 #pa-details {
   min-height: 44px;
-  padding: 10px 8px;
+  padding: 12px 8px;
   border: 0;
   background: none;
-  color: var(--link);
+  color: var(--text-link);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--t-small);
   text-decoration: underline;
   cursor: pointer;
 }
@@ -414,30 +498,30 @@ label {
   display: none;
 }
 
-/* The hint under "Remember on this device". */
+/* The hint under "Remember on this device": small text in line with the label (18 px box, 8 px gap). */
 #pa-remember-hint {
-  margin: 0 0 0 32px;
+  margin: 0 0 0 26px;
   color: var(--text-mid);
-  font-size: 13px;
+  font-size: var(--t-small);
 }
 #pa-remember-hint:empty {
   display: none;
 }
 
-/* "Copy forget link": a small link-style button under the hint, 44 px to touch, aligned with the hint text. */
+/* "Copy forget link": a link-style button, centred like the card's other link buttons, 44 px to touch. */
 #pa-forget-link-row {
-  margin: 0 0 4px 32px;
+  margin: 4px 0 0;
+  text-align: center;
 }
 #pa-forget-link {
   min-height: 44px;
-  padding: 10px 0;
+  padding: 12px 8px;
   border: 0;
   background: none;
-  color: var(--link);
+  color: var(--text-link);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--t-small);
   text-decoration: underline;
-  text-align: left;
   cursor: pointer;
 }
 #pa-forget-link:hover {
@@ -456,7 +540,7 @@ label {
   display: block;
   width: 100%;
   min-height: 44px;
-  padding: 10px 12px;
+  padding: 12px;
   resize: none;
   border: 1px solid var(--stroke-high);
   border-radius: 6px;
@@ -470,7 +554,7 @@ label {
 #pa-copy-hint {
   margin: 8px 0 0;
   color: var(--text-mid);
-  font-size: 13px;
+  font-size: var(--t-small);
 }
 
 /* A button that is a link (the page the worker itself writes). */

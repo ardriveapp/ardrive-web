@@ -53,6 +53,8 @@
     checking: 'Checking the password',
     hint: 'Anyone using this browser can open it.',
     forgetLink: 'Copy forget link',
+    showPassword: 'Show password',
+    hidePassword: 'Hide password',
     notKept: "This browser didn't keep it. You'll need it again next time.",
     holdToCopy: 'Press and hold to copy.',
     details: 'Copy details',
@@ -74,6 +76,20 @@
     copied: 'Copied',
   };
 
+  /** "Open" waits for something to open with: disabled while the field is shown and empty (no browser bubble, no empty try). */
+  function syncOpen() {
+    const f = el('pa-password');
+    el('pa-submit').disabled = !!submitBusy || (!f.hidden && f.value.length === 0);
+  }
+  /** The reveal toggle of a password field: shows or hides what is typed, and says which. */
+  function setReveal(on) {
+    const st = root.dataset.paState;
+    const pw = st === 'password' || st === 'new-password';
+    const b = el('pa-reveal');
+    b.setAttribute('aria-pressed', String(on && pw));
+    b.setAttribute('aria-label', on && pw ? STRINGS.hidePassword : STRINGS.showPassword);
+    if (pw) el('pa-password').type = on ? 'text' : 'password';
+  }
   let ownerTitle = '';
   const text = (id, value) => {
     el(id).textContent = value;
@@ -100,7 +116,12 @@
     text('pa-password-label', pasted ? STRINGS.linkOrKey : STRINGS.password);
     // A link that carries the key needs no password, only the choice to remember.
     el('pa-password').hidden = el('pa-password-label').hidden = state === 'link';
-    el('pa-password').required = state !== 'link';
+    // The field is a password (with a reveal toggle) or a link or key (monospace, no toggle).
+    const hasPassword = state === 'password' || state === 'new-password';
+    el('pa-password').classList.toggle('pa-mono', pasted);
+    el('pa-password').closest('.pa-field').classList.toggle('pa-has-reveal', hasPassword);
+    setReveal(false);
+    syncOpen();
     el('pa-network').hidden = state !== 'network';
     el('pa-unsupported').hidden = state !== 'unsupported';
     const busy = state === 'starting' || state === 'opening';
@@ -112,6 +133,7 @@
     if (state !== 'network' && state !== 'broken' && state !== 'unsupported') el('pa-copy-fallback').hidden = true;
     // "Forget on this device": only where a key is remembered and the page is not already moving on.
     el('pa-forget-row').hidden = !(remembered && !busy);
+    syncOpen();
   }
   let remembered = false;
   let notice = ''; // a line shown while the page moves on (the key could not be kept)
@@ -120,10 +142,10 @@
   function setBusy(label) {
     submitBusy = label;
     const st = root.dataset.paState;
+    syncOpen();
     if (st === 'starting' || st === 'opening') return; // those states own the status line
     el('pa-busy').hidden = !label;
     text('pa-busy-label', label);
-    el('pa-submit').disabled = !!label;
   }
   // What "Copy details" hands over: the reason, the builds, what the worker says it is doing, a status class and a code for its last failures. Never a path, an id or a key.
   const workerInfo = { state: 'not started', build: '', fails: [] };
@@ -482,7 +504,11 @@
         el('pa-password').select();
       }
     };
-    el('pa-password').addEventListener('input', () => el('pa-password').removeAttribute('aria-invalid'));
+    el('pa-password').addEventListener('input', () => {
+      el('pa-password').removeAttribute('aria-invalid');
+      syncOpen();
+    });
+    el('pa-reveal').onclick = () => setReveal(el('pa-reveal').getAttribute('aria-pressed') !== 'true');
     el('pa-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       message('');
@@ -510,7 +536,7 @@
         message(STRINGS.wrong, 'wrong');
       } finally {
         if (!/^(starting|opening)$/.test(root.dataset.paState)) setBusy('');
-        el('pa-submit').disabled = false;
+        syncOpen();
       }
     });
 
