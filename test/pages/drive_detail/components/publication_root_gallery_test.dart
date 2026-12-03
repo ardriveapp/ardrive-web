@@ -35,6 +35,33 @@ class _MockLoaderCubit extends MockCubit<PublicationLoaderState>
 class _MockHide extends MockBloc<GlobalHideEvent, GlobalHideState>
     implements GlobalHideBloc {}
 
+Map<String, dynamic> _pageJson() => {
+      'version': 1,
+      'driveId': 'c863be1f-a725-4554-9a9e-18268ed8a035',
+      'rootFolderId': '41520b33-28c1-4892-886b-b845a5709085',
+      'scope': {'type': 'drive'},
+      'privacy': 'public',
+      'owner': 'iKryOeZQMONi2965nKz528htMMN_sBcjlhc-VncoRjA',
+      'snapshot': {
+        'path': 'snapshot',
+        'txId': 'a8dfadXLDbkLLbd5jmi297xfvJvns9Trn7axRXgniow',
+        'tags': <String, dynamic>{
+          'Drive-Id': 'c863be1f-a725-4554-9a9e-18268ed8a035',
+          'Block-Start': '0',
+          'Block-End': '1879136',
+          'Entity-Count': '6',
+          'State-Version': '1',
+        },
+      },
+      'title': 'Arie',
+      'description': 'Diagrams and drawings.',
+      'publishedAt': '2026-10-21T18:02:11Z',
+      'viewer': {
+        'release': '2.91.0',
+        'manifest': 'kQJt49W-uYw_E7YSqQqkUARNZPg4H38hFnOMP4hf9MA',
+      },
+    };
+
 /// A publication's root on a wide screen, public or private, when its owner
 /// chose the gallery: the gallery opens under the page header, with the
 /// switch to leave it. It used to stay a list with no switch.
@@ -86,32 +113,7 @@ void main() {
     hide = _MockHide();
     publicationLoader = _MockLoaderCubit();
     when(() => publicationLoader.state).thenReturn(PublicationReady(
-      PublicationConfig.fromJson({
-        'version': 1,
-        'driveId': 'c863be1f-a725-4554-9a9e-18268ed8a035',
-        'rootFolderId': '41520b33-28c1-4892-886b-b845a5709085',
-        'scope': {'type': 'drive'},
-        'privacy': 'public',
-        'owner': 'iKryOeZQMONi2965nKz528htMMN_sBcjlhc-VncoRjA',
-        'snapshot': {
-          'path': 'snapshot',
-          'txId': 'a8dfadXLDbkLLbd5jmi297xfvJvns9Trn7axRXgniow',
-          'tags': <String, dynamic>{
-            'Drive-Id': 'c863be1f-a725-4554-9a9e-18268ed8a035',
-            'Block-Start': '0',
-            'Block-End': '1879136',
-            'Entity-Count': '6',
-            'State-Version': '1',
-          },
-        },
-        'title': 'Arie',
-        'description': 'Diagrams and drawings.',
-        'publishedAt': '2026-10-21T18:02:11Z',
-        'viewer': {
-          'release': '2.91.0',
-          'manifest': 'kQJt49W-uYw_E7YSqQqkUARNZPg4H38hFnOMP4hf9MA',
-        },
-      }),
+      PublicationConfig.fromJson(_pageJson()),
     ));
     whenListen(hide, const Stream<GlobalHideState>.empty(),
         initialState: const GlobalHideInitial(userHasHiddenDrive: false));
