@@ -8691,5 +8691,7 @@
   "qrKeyInLink": "जो भी इसे स्कैन करेगा, इसे खोल सकेगा।",
   "qrNeedsPassword": "उन्हें पासवर्ड भी चाहिए होगा।",
   "copyFileLink": "फ़ाइल का लिंक कॉपी करें",
-  "qrCodeFor": "{title} का QR कोड"
+  "qrCodeFor": "{title} का QR कोड",
+  "qrNeedsAccessKey": "उन्हें एक्सेस की भी चाहिए होगी।",
+  "qrTooLong": "यह लिंक QR कोड के लिए बहुत लंबा है।"
 }

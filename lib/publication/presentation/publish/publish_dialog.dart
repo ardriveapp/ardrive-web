@@ -2,7 +2,7 @@ import 'package:ardrive/core/arfs/repository/file_repository.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/arns/data/arns_change_executor.dart';
 import 'package:ardrive/arns/domain/arns_names.dart';
-import 'package:ardrive/components/qr_code/qr_code_dialog.dart';
+import 'package:ardrive/components/qr_code/qr_swap_host.dart';
 import 'package:ardrive/arns/presentation/arns_wallet/arns_wallet_cubit.dart';
 import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog.dart';
 import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog_cubit.dart';
@@ -453,7 +453,8 @@ class PublishDialog extends StatelessWidget {
       selector: (state) => state.stage == PublishStage.publishing,
       builder: (context, publishing) => PopScope(
         canPop: !publishing,
-        child: _content(),
+        // The QR code swaps in for the dialog and back, the cubit untouched.
+        child: QrSwapHost(child: _content()),
       ),
     );
   }
@@ -1218,13 +1219,15 @@ class PublishedLink extends StatelessWidget {
           qrAsButton: true,
           onShowQrCode: qrTitle == null
               ? null
-              : () => QrCodeDialog.show(
+              : () => QrSwapScope.show(
                     context,
-                    link: link,
-                    title: qrTitle!,
-                    needsPassword: needsPassword,
-                    replacesDialog: true,
+                    QrRequest(
+                      link: link,
+                      title: qrTitle!,
+                      needsPassword: needsPassword,
+                    ),
                   ),
+          qrFocusNode: QrSwapScope.maybeOf(context)?.focusNode,
         ),
         if (note != null) ...[
           const SizedBox(height: 8),

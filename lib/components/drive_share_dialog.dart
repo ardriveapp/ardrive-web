@@ -1,6 +1,6 @@
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/components/copyable_share_artifact.dart';
-import 'package:ardrive/components/qr_code/qr_code_dialog.dart';
+import 'package:ardrive/components/qr_code/qr_swap_host.dart';
 import 'package:ardrive/components/share_warning.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/theme/theme.dart';
@@ -46,7 +46,8 @@ class DriveShareDialog extends StatefulWidget {
 class DriveShareDialogState extends State<DriveShareDialog> {
   @override
   Widget build(BuildContext context) =>
-      BlocBuilder<DriveShareCubit, DriveShareState>(
+      // The QR code swaps in for the dialog and back; the cubit is untouched.
+      QrSwapHost(child: BlocBuilder<DriveShareCubit, DriveShareState>(
         builder: (context, state) {
           final typography = ArDriveTypographyNew.of(context);
           final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
@@ -96,12 +97,15 @@ class DriveShareDialogState extends State<DriveShareDialog> {
                     // share, which is the opposite of the point.
                     isSecret: state.keyIsInLink,
                     alignsWithSecret: state.hasSeparateKeyArtifact,
-                    onShowQrCode: () => QrCodeDialog.show(
+                    onShowQrCode: () => QrSwapScope.show(
                       context,
-                      link: state.driveShareLink.toString(),
-                      title: state.folderName ?? state.drive.name,
-                      replacesDialog: true,
+                      QrRequest(
+                        link: state.driveShareLink.toString(),
+                        title: state.folderName ?? state.drive.name,
+                        needsAccessKey: state.hasSeparateKeyArtifact,
+                      ),
                     ),
+                    qrFocusNode: QrSwapScope.maybeOf(context)?.focusNode,
                   ),
                   if (state.hasSeparateKeyArtifact) ...{
                     const SizedBox(height: ArDriveSpacing.md),
@@ -197,7 +201,7 @@ class DriveShareDialogState extends State<DriveShareDialog> {
             ],
           );
         },
-      );
+      ));
 
   /// What the link grants on its own, said of the folder when it names one.
   /// Not shown with the key in the link, where the warning says it.

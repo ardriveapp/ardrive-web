@@ -1,4 +1,5 @@
 import 'package:ardrive/core/crypto/file_keys.dart';
+import 'package:ardrive/components/qr_code/qr_swap_host.dart';
 import 'package:ardrive/publication/domain/file_page.dart';
 import 'package:ardrive/publication/domain/private_page.dart';
 import 'package:ardrive/publication/domain/sealed/seal_codec.dart' show b64u;
@@ -239,7 +240,8 @@ class _PublishedViewState extends State<PublishedView> {
       widget.onUpdate();
     }
 
-    return ArDriveStandardModalNew(
+    return QrSwapHost(
+        child: ArDriveStandardModalNew(
       title: strings.publishedToWeb,
       width: _publishedWidth,
       scrollableContent: true,
@@ -435,6 +437,6 @@ class _PublishedViewState extends State<PublishedView> {
             action: () => openUrl(url: _link(latest.txId)),
           ),
       ],
-    );
+    ));
   }
 }

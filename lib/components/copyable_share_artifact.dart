@@ -22,6 +22,7 @@ class CopyableShareArtifact extends StatelessWidget {
     this.isKey = false,
     this.onShowQrCode,
     this.qrAsButton = false,
+    this.qrFocusNode,
   });
 
   final String label;
@@ -56,6 +57,10 @@ class CopyableShareArtifact extends StatelessWidget {
   /// publishing.
   final bool qrAsButton;
 
+  /// Lets a host put keyboard focus back on the QR control after its code is
+  /// closed.
+  final FocusNode? qrFocusNode;
+
   @override
   Widget build(BuildContext context) {
     final localizations = appLocalizationsOf(context);
@@ -78,11 +83,13 @@ class CopyableShareArtifact extends StatelessWidget {
                   variant: ButtonVariant.secondary,
                   size: ArDriveButtonSize.compact,
                   icon: ArDriveIcons.qrCode(size: 16),
+                  focusNode: qrFocusNode,
                   onPressed: onShowQrCode,
                 )
               : ArDriveIconButton(
                   tooltip: localizations.qrCode,
                   icon: ArDriveIcons.qrCode(size: 20),
+                  focusNode: qrFocusNode,
                   onPressed: onShowQrCode,
                 ),
     );

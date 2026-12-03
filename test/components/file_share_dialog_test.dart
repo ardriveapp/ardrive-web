@@ -2,7 +2,11 @@ import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/components/file_share_dialog.dart';
 import 'package:ardrive/components/share_warning.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
+import 'package:ardrive/pages/drive_detail/components/hover_widget.dart'
+    show ArDriveIconButton;
 import 'package:bloc_test/bloc_test.dart';
+import 'package:flutter/services.dart';
+import 'package:mocktail/mocktail.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_gen/gen_l10n/app_localizations.dart';
@@ -124,6 +128,59 @@ void main() {
       find.byWidgetPredicate((w) => w is ArDriveCopyField && w.label == 'Link'),
     );
     expect(field.trailing, isNotNull);
+  });
+
+  testWidgets('offers no QR code while the link is still being finished',
+      (tester) async {
+    await pumpState(
+      tester,
+      FileShareLoadSuccess(
+        fileName: 'notes.txt',
+        fileShareLink: Uri.parse('https://app.ardrive.io/#/file/abc/view'),
+        isPublicFile: false,
+        isPending: false,
+        fileKeyBase64: 'X123YZAB-CD4e5fgHIjKlmN6O7pqrStuVwxYzaBcd8E',
+        isLoadingCipherDetails: true,
+      ),
+    );
+
+    expect(find.byTooltip('QR code'), findsNothing);
+  });
+
+  group('the QR code swaps in for the dialog', () {
+    testWidgets(
+        'says the access key is needed, and Back brings the dialog '
+        'back as it was', (tester) async {
+      await pumpState(tester, privateFile());
+      await tester.tap(find.byTooltip('QR code'));
+      await tester.pumpAndSettle();
+
+      expect(find.text("They'll also need the access key."), findsOneWidget);
+      expect(find.text('Share file with others'), findsNothing);
+      expect(find.text('Back'), findsOneWidget);
+      // One dialog, never two.
+      expect(find.byType(ArDriveStandardModalNew), findsOneWidget);
+
+      await tester.tap(find.text('Back'));
+      await tester.pumpAndSettle();
+      expect(find.text('Share file with others'), findsOneWidget);
+      expect(find.byTooltip('QR code'), findsOneWidget);
+      // Nothing was asked of the cubit.
+      verifyNever(() => cubit.setKeyIsInLink(any()));
+    });
+
+    testWidgets('Escape goes back, and focus returns to the QR control',
+        (tester) async {
+      await pumpState(tester, privateFile());
+      await tester.tap(find.byTooltip('QR code'));
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('Share file with others'), findsOneWidget);
+      final qr = tester.widget<ArDriveIconButton>(find.byWidgetPredicate(
+          (w) => w is ArDriveIconButton && w.tooltip == 'QR code'));
+      expect(qr.focusNode!.hasFocus, isTrue);
+    });
   });
 
   testWidgets('offers no QR code of a link that could not finish',

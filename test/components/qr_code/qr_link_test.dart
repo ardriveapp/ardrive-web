@@ -52,6 +52,25 @@ void main() {
       expect(qrKeyNoteFor('https://ardrive.net/k=abc'), QrKeyNote.none);
     });
 
+    test('an access key sent apart is said when the link has no key', () {
+      expect(
+        qrKeyNoteFor('https://app.ardrive.io/#/file/f1/view',
+            needsAccessKey: true),
+        QrKeyNote.needsAccessKey,
+      );
+      // A key in the link is the stronger fact.
+      expect(
+        qrKeyNoteFor('https://app.ardrive.io/#/file/f1/view?k=AbC',
+            needsAccessKey: true),
+        QrKeyNote.keyInLink,
+      );
+      expect(
+        qrKeyNoteFor('https://ardrive.net/abc',
+            needsAccessKey: true, needsPassword: true),
+        QrKeyNote.needsPassword,
+      );
+    });
+
     test('a password wins, with a key in the link or without', () {
       expect(
         qrKeyNoteFor('https://ardrive.net/abc/', needsPassword: true),
@@ -92,7 +111,7 @@ void main() {
         }
         expect(
           qrDisplayLink('$link?$param=$key', maxLength: 80),
-          contains('$param=...'),
+          contains('$param=[key]'),
           reason: param,
         );
       }
@@ -120,6 +139,11 @@ void main() {
 
     test('has no leading dot or trailing dot', () {
       expect(qrFileName('..hidden.'), 'hidden-qr.png');
+    });
+
+    test('drops bidi controls that can disguise an extension', () {
+      expect(qrFileName('report\u202Egnp.exe'), 'report-gnp.exe-qr.png');
+      expect(qrFileName('a\u2066b\u2069c'), 'a-b-c-qr.png');
     });
 
     test('falls back when nothing is left', () {

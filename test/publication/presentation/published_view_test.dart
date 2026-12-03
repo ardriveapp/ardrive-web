@@ -244,7 +244,14 @@ void main() {
       expect(find.byType(QrCodeView), findsOneWidget);
       expect(find.text('Anyone who scans this can open it.'), findsOneWidget);
       // The key is in the code, never on the screen.
-      expect(find.textContaining('k=...'), findsOneWidget);
+      expect(find.textContaining('k=[key]'), findsOneWidget);
+      // In place of the dialog, not on top of it; Back returns to it.
+      expect(find.byType(ArDriveStandardModalNew), findsOneWidget);
+      expect(find.text('Published to web'), findsNothing);
+      await tester.tap(find.text('Back'));
+      await tester.pumpAndSettle();
+      expect(find.byType(QrCodeView), findsNothing);
+      expect(find.text('Published to web'), findsOneWidget);
     });
 
     testWidgets('a password app\'s QR code says the password is needed',

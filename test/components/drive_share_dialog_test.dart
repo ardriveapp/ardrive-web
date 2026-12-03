@@ -113,6 +113,28 @@ void main() {
       expect(find.byTooltip('QR code'), findsOneWidget);
     });
 
+    testWidgets(
+        'the code swaps in, says the access key is needed, and Back '
+        'returns', (tester) async {
+      await pumpState(
+        tester,
+        DriveShareLoadSuccess(
+          drive: drive(isPrivate: true),
+          driveShareLink: Uri.parse('https://app.ardrive.io/#/drives/$driveId'),
+          driveKeyBase64: driveKeyBase64,
+          keyIsInLink: false,
+        ),
+      );
+      await tester.tap(find.byTooltip('QR code'));
+      await tester.pumpAndSettle();
+      expect(find.text("They'll also need the access key."), findsOneWidget);
+      expect(find.byType(ArDriveStandardModalNew), findsOneWidget);
+
+      await tester.tap(find.text('Back'));
+      await tester.pumpAndSettle();
+      expect(find.text('Share drive with others'), findsOneWidget);
+    });
+
     testWidgets('a keyless private drive does not claim the link is enough',
         (tester) async {
       // The old copy - "Anyone can access this private drive using the link

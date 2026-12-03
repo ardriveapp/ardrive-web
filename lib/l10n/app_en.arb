@@ -7025,5 +7025,9 @@
   "copyFileLink": "Copy file link",
   "@copyFileLink": {"description": "Copy the direct link to a public file's data"},
   "qrCodeFor": "QR code for {title}",
-  "@qrCodeFor": {"description": "Screen reader label of a QR code", "placeholders": {"title": {"type": "String", "example": "Family Photos"}}}
+  "@qrCodeFor": {"description": "Screen reader label of a QR code", "placeholders": {"title": {"type": "String", "example": "Family Photos"}}},
+  "qrNeedsAccessKey": "They'll also need the access key.",
+  "@qrNeedsAccessKey": {"description": "Under a QR code of a link with no key, for an item whose key is sent separately"},
+  "qrTooLong": "This link is too long for a QR code.",
+  "@qrTooLong": {"description": "Shown in place of a QR code when the link is too long to fit one"}
 }

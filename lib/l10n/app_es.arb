@@ -8691,5 +8691,7 @@
   "qrKeyInLink": "Quien lo escanee podrá abrirlo.",
   "qrNeedsPassword": "También necesitará la contraseña.",
   "copyFileLink": "Copiar enlace del archivo",
-  "qrCodeFor": "Código QR de {title}"
+  "qrCodeFor": "Código QR de {title}",
+  "qrNeedsAccessKey": "También necesitará la clave de acceso.",
+  "qrTooLong": "Este enlace es demasiado largo para un código QR."
 }

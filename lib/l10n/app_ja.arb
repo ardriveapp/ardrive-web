@@ -8691,5 +8691,7 @@
   "qrKeyInLink": "スキャンした人は誰でも開けます。",
   "qrNeedsPassword": "パスワードも必要です。",
   "copyFileLink": "ファイルのリンクをコピー",
-  "qrCodeFor": "{title}のQRコード"
+  "qrCodeFor": "{title}のQRコード",
+  "qrNeedsAccessKey": "アクセスキーも必要です。",
+  "qrTooLong": "このリンクはQRコードには長すぎます。"
 }

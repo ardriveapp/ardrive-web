@@ -8691,5 +8691,7 @@
   "qrKeyInLink": "扫描的人都可以打开。",
   "qrNeedsPassword": "他们还需要密码。",
   "copyFileLink": "复制文件链接",
-  "qrCodeFor": "{title}的二维码"
+  "qrCodeFor": "{title}的二维码",
+  "qrNeedsAccessKey": "他们还需要访问密钥。",
+  "qrTooLong": "此链接太长，无法生成二维码。"
 }

@@ -8691,5 +8691,7 @@
   "qrKeyInLink": "掃描的人都可以開啟。",
   "qrNeedsPassword": "他們還需要密碼。",
   "copyFileLink": "複製檔案連結",
-  "qrCodeFor": "{title}的二維碼"
+  "qrCodeFor": "{title}的二維碼",
+  "qrNeedsAccessKey": "他們還需要存取金鑰。",
+  "qrTooLong": "此連結太長，無法產生二維碼。"
 }

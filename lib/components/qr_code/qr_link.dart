@@ -10,6 +10,9 @@ enum QrKeyNote {
 
   /// The page behind the link also asks for a password.
   needsPassword,
+
+  /// A private item whose key is sent apart from the link.
+  needsAccessKey,
 }
 
 /// The key parameters a link can carry, in a hash route's query or an
@@ -62,9 +65,17 @@ bool qrLinkHasKey(String link) =>
 /// which a link cannot say. It wins: the password is then what stands between
 /// a scan and the page, so "anyone who scans this can open it" would be
 /// false.
-QrKeyNote qrKeyNoteFor(String link, {bool needsPassword = false}) {
+///
+/// [needsAccessKey] is for a private item shared with its key apart: the link
+/// holds none, and a scan alone opens nothing.
+QrKeyNote qrKeyNoteFor(
+  String link, {
+  bool needsPassword = false,
+  bool needsAccessKey = false,
+}) {
   if (needsPassword) return QrKeyNote.needsPassword;
-  return qrLinkHasKey(link) ? QrKeyNote.keyInLink : QrKeyNote.none;
+  if (qrLinkHasKey(link)) return QrKeyNote.keyInLink;
+  return needsAccessKey ? QrKeyNote.needsAccessKey : QrKeyNote.none;
 }
 
 /// [link] as shown under the code: without its scheme, any key's value left
@@ -76,7 +87,7 @@ String qrDisplayLink(String link, {int maxLength = 30}) {
       .replaceFirst(RegExp('^https?://'), '')
       .replaceAllMapped(
         RegExp('([?&#](?:${_keyParams.join('|')})=)[^&#]*'),
-        (m) => '${m[1]}...',
+        (m) => '${m[1]}[key]',
       );
   if (withoutKey.length <= maxLength) return withoutKey;
   const gap = '...';
@@ -92,8 +103,11 @@ String qrDisplayLink(String link, {int maxLength = 30}) {
 /// before the suffix.
 String qrFileName(String title, {int maxLength = 80}) {
   var name = title
-      // Separators, the characters Windows forbids, and control characters.
-      .replaceAll(RegExp(r'[\\/:*?"<>|\u0000-\u001f\u007f]'), '-')
+      // Separators, the characters Windows forbids, control characters and
+      // bidi controls, which can disguise an extension.
+      .replaceAll(
+          RegExp(r'[\\/:*?"<>|\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]'),
+          '-')
       .replaceAll(RegExp(r'\s+'), ' ')
       .replaceAll(RegExp(r'-{2,}'), '-')
       .trim();

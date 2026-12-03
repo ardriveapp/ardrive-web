@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:ardrive/components/qr_code/qr_code_view.dart';
 import 'package:ardrive/components/qr_code/qr_link.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
@@ -6,7 +8,10 @@ import 'package:ardrive_io/ardrive_io.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:qr/qr.dart' show QrImage;
+import 'package:qr/qr.dart' show InputTooLongException, QrImage;
+
+/// The code dialog's width, the same for every link.
+const qrDialogWidth = 360.0;
 
 /// Under this width the code opens as a bottom sheet, as the Names dialogs do.
 const qrSheetBreakpoint = 600.0;
@@ -24,32 +29,15 @@ abstract final class QrCodeDialog {
   ///
   /// [needsPassword] is for a page that also asks for a password, which a link
   /// cannot say. [saveFile] is for tests.
-  ///
-  /// [replacesDialog] is for a caller that is itself a dialog: the design
-  /// system never stacks a dialog on a dialog, so that one closes and the code
-  /// takes its place.
   static Future<void> show(
     BuildContext context, {
     required String link,
     required String title,
     bool needsPassword = false,
-    bool replacesDialog = false,
+    bool needsAccessKey = false,
     Future<void> Function(IOFile file)? saveFile,
   }) {
     final sheet = MediaQuery.sizeOf(context).width < qrSheetBreakpoint;
-    if (replacesDialog) {
-      final navigator = Navigator.of(context, rootNavigator: true);
-      // The root navigator's own context outlives the dialog being closed.
-      final root = navigator.context;
-      if (navigator.canPop()) navigator.pop();
-      return show(
-        root,
-        link: link,
-        title: title,
-        needsPassword: needsPassword,
-        saveFile: saveFile,
-      );
-    }
     if (sheet) {
       return showArDriveBottomSheet<void>(
         context,
@@ -57,6 +45,7 @@ abstract final class QrCodeDialog {
           link: link,
           title: title,
           needsPassword: needsPassword,
+          needsAccessKey: needsAccessKey,
           inSheet: true,
           saveFile: saveFile,
         ),
@@ -68,6 +57,7 @@ abstract final class QrCodeDialog {
         link: link,
         title: title,
         needsPassword: needsPassword,
+        needsAccessKey: needsAccessKey,
         inSheet: false,
         saveFile: saveFile,
       ),
@@ -83,13 +73,22 @@ class QrCodeContent extends StatefulWidget {
     required this.title,
     required this.needsPassword,
     required this.inSheet,
+    this.needsAccessKey = false,
+    this.onBack,
     this.saveFile,
   });
 
   final String link;
   final String title;
   final bool needsPassword;
+
+  /// Whether the item is private and its key is sent apart from the link.
+  final bool needsAccessKey;
   final bool inSheet;
+
+  /// Set when a dialog swaps itself for this content: Close becomes Back, and
+  /// Escape does the same. Null for the code's own dialog.
+  final VoidCallback? onBack;
   final Future<void> Function(IOFile file)? saveFile;
 
   @override
@@ -97,7 +96,16 @@ class QrCodeContent extends StatefulWidget {
 }
 
 class _QrCodeContentState extends State<QrCodeContent> {
-  late QrImage _image = qrImageFor(widget.link);
+  /// Null when the link is too long for any code.
+  late QrImage? _image = _imageFor(widget.link);
+
+  static QrImage? _imageFor(String link) {
+    try {
+      return qrImageFor(link);
+    } on InputTooLongException {
+      return null;
+    }
+  }
 
   /// What Copy link last did, while its answer shows.
   bool? _copied;
@@ -105,7 +113,7 @@ class _QrCodeContentState extends State<QrCodeContent> {
   @override
   void didUpdateWidget(covariant QrCodeContent oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.link != widget.link) _image = qrImageFor(widget.link);
+    if (oldWidget.link != widget.link) _image = _imageFor(widget.link);
   }
 
   Future<void> _copy() async {
@@ -125,7 +133,9 @@ class _QrCodeContentState extends State<QrCodeContent> {
 
   Future<void> _download() async {
     try {
-      final bytes = await qrPng(_image);
+      final image = _image;
+      if (image == null) return;
+      final bytes = await qrPng(image);
       final file = await IOFile.fromData(
         bytes,
         name: qrFileName(widget.title),
@@ -146,48 +156,70 @@ class _QrCodeContentState extends State<QrCodeContent> {
   @override
   Widget build(BuildContext context) {
     final strings = appLocalizationsOf(context);
+    final onBack = widget.onBack;
     final actions = [
       ModalAction.close(
-        title: strings.close,
+        title: onBack == null ? strings.close : strings.back,
         autofocus: true,
-        action: () => Navigator.of(context).pop(),
+        action: onBack ?? () => Navigator.of(context).pop(),
       ),
       ModalAction(
         title: strings.download,
+        isEnable: _image != null,
         action: _download,
       ),
     ];
 
+    final Widget content;
     if (widget.inSheet) {
-      return ArDriveBottomSheet(
+      content = ArDriveBottomSheet(
         title: widget.title,
-        closeLabel: strings.close,
+        closeLabel: onBack == null ? strings.close : strings.back,
         content: _body(context, MediaQuery.sizeOf(context).width - 2 * 24),
         actions: actions,
       );
+    } else {
+      content = ArDriveStandardModalNew(
+        title: widget.title,
+        // One width whatever the link: the code is centred in it.
+        width: qrDialogWidth,
+        hasCloseButton: true,
+        scrollableContent: true,
+        content: _body(
+          context,
+          // A phone's dialog is the screen less its gutter.
+          math.min(qrDialogWidth, MediaQuery.sizeOf(context).width - 32) -
+              2 * ArDriveSpacing.lg,
+        ),
+        actions: actions,
+      );
     }
-
-    final layout = qrLayout(_image.moduleCount);
-    return ArDriveStandardModalNew(
-      title: widget.title,
-      width: layout.size + 2 * 24 < 320 ? 320 : layout.size + 2 * 24,
-      hasCloseButton: true,
-      scrollableContent: true,
-      content: _body(context, null),
-      actions: actions,
+    if (onBack == null) return content;
+    // Escape goes back to what the dialog was, not out of the dialog.
+    return CallbackShortcuts(
+      bindings: {const SingleActivator(LogicalKeyboardKey.escape): onBack},
+      child: content,
     );
   }
 
-  Widget _body(BuildContext context, double? maxCodeSize) {
+  Widget _body(BuildContext context, double maxCodeSize) {
     final strings = appLocalizationsOf(context);
     final typography = ArDriveTypographyNew.of(context);
     final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
-    final layout = qrLayout(_image.moduleCount, maxSize: maxCodeSize);
-    final note = qrKeyNoteFor(widget.link, needsPassword: widget.needsPassword);
+    final image = _image;
+    final layout = image == null
+        ? null
+        : qrLayout(image.moduleCount, maxSize: maxCodeSize);
+    final note = qrKeyNoteFor(
+      widget.link,
+      needsPassword: widget.needsPassword,
+      needsAccessKey: widget.needsAccessKey,
+    );
     final noteText = switch (note) {
       QrKeyNote.none => null,
       QrKeyNote.keyInLink => strings.qrKeyInLink,
       QrKeyNote.needsPassword => strings.qrNeedsPassword,
+      QrKeyNote.needsAccessKey => strings.qrNeedsAccessKey,
     };
     final copyText = switch (_copied) {
       null => strings.copyLink,
@@ -201,20 +233,28 @@ class _QrCodeContentState extends State<QrCodeContent> {
       children: [
         // White in both themes, with its own quiet zone: the edge of the
         // drawing is the edge of the white.
-        ClipRRect(
-          borderRadius: BorderRadius.circular(ArDriveRadius.sm),
-          child: QrCodeView(
-            image: _image,
-            semanticLabel: strings.qrCodeFor(widget.title),
-            modulePixels: layout.modulePixels,
+        if (image == null || layout == null)
+          // Said in the dialog, never thrown: no code holds a link this long.
+          ArDriveNotice(
+            type: ArDriveNoticeType.error,
+            message: strings.qrTooLong,
+          )
+        else ...[
+          ClipRRect(
+            borderRadius: BorderRadius.circular(ArDriveRadius.sm),
+            child: QrCodeView(
+              image: image,
+              semanticLabel: strings.qrCodeFor(widget.title),
+              modulePixels: layout.modulePixels,
+            ),
           ),
-        ),
-        const SizedBox(height: ArDriveSpacing.md),
-        Text(
-          strings.qrScanHint,
-          textAlign: TextAlign.center,
-          style: typography.paragraphNormal(color: colorTokens.textMid),
-        ),
+          const SizedBox(height: ArDriveSpacing.md),
+          Text(
+            strings.qrScanHint,
+            textAlign: TextAlign.center,
+            style: typography.paragraphNormal(color: colorTokens.textMid),
+          ),
+        ],
         if (noteText != null) ...[
           const SizedBox(height: ArDriveSpacing.xs),
           Text(

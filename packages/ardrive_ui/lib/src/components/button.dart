@@ -45,6 +45,7 @@ class ArDriveButtonNew extends StatefulWidget {
     this.content,
     this.external = false,
     this.autofocus = false,
+    this.focusNode,
   });
 
   final String text;
@@ -52,6 +53,9 @@ class ArDriveButtonNew extends StatefulWidget {
 
   /// Takes focus when it first appears, for the safe action of a dialog.
   final bool autofocus;
+
+  /// For moving keyboard focus to the button from outside.
+  final FocusNode? focusNode;
   final Function()? onPressed;
   final ButtonVariant variant;
   final Color? backgroundColor;
@@ -308,6 +312,7 @@ class _ArDriveButtonNewState extends State<ArDriveButtonNew> {
           // It was inset 24 px on each side when it had an icon.
           TextButton(
               autofocus: widget.autofocus,
+              focusNode: widget.focusNode,
               onPressed: widget.isDisabled ? null : widget.onPressed,
               onHover: widget.hoverIcon == null || isMobile(context)
                   ? null

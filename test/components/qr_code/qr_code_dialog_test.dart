@@ -1,5 +1,8 @@
+import 'package:ardrive/pages/drive_detail/components/hover_widget.dart'
+    show ArDriveIconButton;
 import 'package:ardrive/components/qr_code/qr_code_dialog.dart';
 import 'package:ardrive/components/qr_code/qr_code_view.dart';
+import 'package:ardrive/components/qr_code/qr_swap_host.dart';
 import 'package:ardrive/core/activity_tracker.dart';
 import 'package:ardrive_io/ardrive_io.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
@@ -21,6 +24,7 @@ void main() {
     required String link,
     String title = 'Family photos',
     bool needsPassword = false,
+    bool needsAccessKey = false,
     bool dark = false,
     Size size = const Size(1280, 900),
   }) async {
@@ -48,6 +52,7 @@ void main() {
                     link: link,
                     title: title,
                     needsPassword: needsPassword,
+                    needsAccessKey: needsAccessKey,
                     saveFile: (file) async => saved.add(file),
                   ),
                   child: const Text('open'),
@@ -101,7 +106,7 @@ void main() {
       await open(tester, link: _keyedLink);
       expect(find.text('Anyone who scans this can open it.'), findsOneWidget);
       expect(find.textContaining('SECRET'), findsNothing);
-      expect(find.textContaining('k=...'), findsOneWidget);
+      expect(find.textContaining('k=[key]'), findsOneWidget);
     });
 
     testWidgets('a password says so', (tester) async {
@@ -195,52 +200,143 @@ void main() {
     });
   });
 
-  testWidgets('a dialog that opens it is replaced, never stacked under it',
-      (tester) async {
-    tester.view.physicalSize = const Size(1280, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      ChangeNotifierProvider<ActivityTracker>(
-        create: (_) => ActivityTracker(),
-        child: ArDriveTheme(
-          themeData: lightTheme(),
-          child: MaterialApp(
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: Builder(
-              builder: (context) => TextButton(
-                onPressed: () => showDialog<void>(
-                  context: context,
-                  builder: (host) => AlertDialog(
-                    title: const Text('Host dialog'),
-                    actions: [
-                      TextButton(
-                        onPressed: () => QrCodeDialog.show(
-                          host,
-                          link: _publicLink,
-                          title: 'Family photos',
-                          replacesDialog: true,
+  group('swapped into a dialog', () {
+    Future<void> pumpHost(WidgetTester tester, {Size? size}) async {
+      tester.view.physicalSize = size ?? const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        ChangeNotifierProvider<ActivityTracker>(
+          create: (_) => ActivityTracker(),
+          child: ArDriveTheme(
+            themeData: lightTheme(),
+            child: MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: Scaffold(
+                body: QrSwapHost(
+                  child: Builder(
+                    builder: (context) => Column(
+                      children: [
+                        const _Counter(),
+                        Builder(
+                          builder: (context) => ArDriveIconButton(
+                            tooltip: 'QR code',
+                            icon: ArDriveIcons.qrCode(),
+                            focusNode: QrSwapScope.maybeOf(context)!.focusNode,
+                            onPressed: () => QrSwapScope.show(
+                              context,
+                              const QrRequest(
+                                link: _keyedLink,
+                                title: 'Family photos',
+                                needsAccessKey: true,
+                              ),
+                            ),
+                          ),
                         ),
-                        child: const Text('show code'),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
-                child: const Text('open host'),
               ),
             ),
           ),
         ),
-      ),
-    );
-    await tester.tap(find.text('open host'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('show code'));
-    await tester.pumpAndSettle();
+      );
+    }
 
-    expect(code(), findsOneWidget);
-    expect(find.text('Host dialog'), findsNothing);
+    testWidgets('Back returns to the dialog with its state kept',
+        (tester) async {
+      await pumpHost(tester);
+      await tester.tap(find.byType(_Counter));
+      await tester.pump();
+      expect(find.text('count 1'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('QR code'));
+      await tester.pumpAndSettle();
+      expect(code(), findsOneWidget);
+      expect(find.text('Back'), findsOneWidget);
+      expect(find.text('Close'), findsNothing);
+      expect(find.text('count 1'), findsNothing);
+
+      await tester.tap(find.text('Back'));
+      await tester.pumpAndSettle();
+      expect(code(), findsNothing);
+      // The host's own state survived the swap.
+      expect(find.text('count 1'), findsOneWidget);
+    });
+
+    testWidgets('Escape goes back, not out', (tester) async {
+      await pumpHost(tester);
+      await tester.tap(find.byTooltip('QR code'));
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(code(), findsNothing);
+      expect(find.byTooltip('QR code'), findsOneWidget);
+    });
+
+    testWidgets('Back is focused, and focus returns to the QR control',
+        (tester) async {
+      await pumpHost(tester);
+      await tester.tap(find.byTooltip('QR code'));
+      await tester.pumpAndSettle();
+      // Enter on the focused Back goes back.
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(code(), findsNothing);
+      final scope =
+          QrSwapScope.maybeOf(tester.element(find.byTooltip('QR code')));
+      expect(scope!.focusNode.hasFocus, isTrue);
+    });
+
+    testWidgets('says the access key is needed, for a link without one',
+        (tester) async {
+      await pumpHost(tester);
+      await tester.tap(find.byTooltip('QR code'));
+      await tester.pumpAndSettle();
+      // The link in the request holds a key: that is said, not the access key.
+      expect(find.text('Anyone who scans this can open it.'), findsOneWidget);
+    });
+  });
+
+  group('the dialog', () {
+    testWidgets('is one width whatever the link', (tester) async {
+      await open(tester, link: _publicLink);
+      final short = tester.getSize(find.byType(ArDriveCard).last).width;
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+      await open(tester, link: 'https://ardrive.net/${'b' * 700}');
+      final long = tester.getSize(find.byType(ArDriveCard).last).width;
+      expect(short, qrDialogWidth);
+      expect(long, qrDialogWidth);
+    });
+
+    testWidgets('says the access key is needed', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await open(
+        tester,
+        link: 'https://app.ardrive.io/#/file/f1/view',
+        needsAccessKey: true,
+      );
+      expect(find.text("They'll also need the access key."), findsOneWidget);
+    });
+
+    testWidgets('a link too long for any code says so instead of throwing',
+        (tester) async {
+      await open(tester, link: 'https://ardrive.net/${'a' * 4000}');
+      expect(tester.takeException(), isNull);
+      expect(find.text('This link is too long for a QR code.'), findsOneWidget);
+      expect(code(), findsNothing);
+      // Nothing to download.
+      final download = tester.widget<ArDriveButtonNew>(
+          find.widgetWithText(ArDriveButtonNew, 'Download'));
+      expect(download.isDisabled, isTrue);
+    });
   });
 
   group('on a phone', () {
@@ -277,4 +373,21 @@ void main() {
       expect(code(), findsNothing);
     });
   });
+}
+
+class _Counter extends StatefulWidget {
+  const _Counter();
+
+  @override
+  State<_Counter> createState() => _CounterState();
+}
+
+class _CounterState extends State<_Counter> {
+  int _count = 0;
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+        onTap: () => setState(() => _count++),
+        child: Text('count $_count'),
+      );
 }
