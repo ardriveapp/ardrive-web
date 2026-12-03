@@ -662,7 +662,7 @@ await scenario('25-remember-ticked', 'password', {
     await page.check('#pa-remember');
     await sleep(150);
   },
-  sizes: ['phone320', 'phone360', 'desktop'],
+  sizes: ['phone320', 'phone360', 'phone390', 'desktop'],
 });
 {
   const ctx = await browser.newContext({ viewport: SIZES.phone320, permissions: PERM });
