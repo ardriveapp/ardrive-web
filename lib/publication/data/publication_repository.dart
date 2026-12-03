@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart' show Sha256;
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:ardrive/core/crypto/stored_encoding.dart' show decodeStoredData;
 import 'package:ardrive/services/arweave/gateway_http_client.dart';
 import 'package:ardrive/publication/domain/private_app.dart'
@@ -269,14 +269,27 @@ class PublishedApp {
 
 enum _Vote { agree, differ, failed }
 
-/// The time left for one cross-check.
+/// The time left for one cross-check. Only the time spent reading witnesses
+/// counts ([run]): the primary's own reads, which a slow primary can make
+/// long, are not the witnesses' to pay for.
 class _Budget {
-  _Budget(Duration total) : _deadline = DateTime.now().add(total);
+  _Budget(this._total);
 
-  final DateTime _deadline;
+  final Duration _total;
+  final _watch = Stopwatch();
 
-  Duration get remaining => _deadline.difference(DateTime.now());
+  Duration get remaining => _total - _watch.elapsed;
   bool get spent => remaining <= Duration.zero;
+
+  /// [read], with its time counted against the budget.
+  Future<T> run<T>(Future<T> Function() read) async {
+    _watch.start();
+    try {
+      return await read();
+    } finally {
+      _watch.stop();
+    }
+  }
 }
 
 class _Answer {
@@ -312,12 +325,14 @@ class PublicationRepository {
     List<String> Function()? crossCheckGatewayUrls,
     Duration readTimeout = releaseReadTimeout,
     Duration crossCheckBudget = crossCheckTimeBudget,
+    @visibleForTesting http.Client Function(bool witness)? readClientFactory,
   })  : _graphQLRetry = graphQLRetry,
         _gatewayUrl = gatewayUrl,
         _crossCheckGatewayUrls =
             crossCheckGatewayUrls ?? (() => defaultCrossCheckGatewayUrls),
         _readTimeout = readTimeout,
         _crossCheckBudget = crossCheckBudget,
+        _readClientFactory = readClientFactory,
         _injectedClient = client,
         _ownFile = ownFile;
 
@@ -330,9 +345,15 @@ class PublicationRepository {
   /// well (a fetch-based client there; `package:http`'s XMLHttpRequest one
   /// hands over nothing until the whole body is in and can't be bounded).
   final http.Client? _injectedClient;
-  late final http.Client _client = _injectedClient ?? gatewayHttpClient();
+  // `http.Client()`, never the fetch-based client: on Firefox a fetch `HEAD`
+  // has no body and the fetch client throws on it, and `_resolveName` is a
+  // `HEAD`. Bounded reads make their own clients in [_download].
+  late final http.Client _client = _injectedClient ?? http.Client();
   final Duration _readTimeout;
   final Duration _crossCheckBudget;
+
+  /// A stand-in for the client each read makes (tests count its closes).
+  final http.Client Function(bool witness)? _readClientFactory;
 
   /// A file of this build of the web app, by its path in the build (such as
   /// `private-app/sw.js`), or null when it can't be had. Where it is not
@@ -695,8 +716,8 @@ class PublicationRepository {
       Future<Map<String, dynamic>?> manifestAt(int i) async =>
           manifests.containsKey(i)
               ? manifests[i]
-              : manifests[i] =
-                  await _secondManifest(candidates[i], manifestId, budget);
+              : manifests[i] = await budget.run(
+                  () => _secondManifest(candidates[i], manifestId, budget));
       int? preferred;
       var cannotCheck = false;
       for (final path in files) {
@@ -737,8 +758,8 @@ class PublicationRepository {
             differs++;
             continue;
           }
-          final vote =
-              await _vote(candidates[i], id, hash, _primaryTypes[id], budget);
+          final vote = await budget.run(
+              () => _vote(candidates[i], id, hash, _primaryTypes[id], budget));
           if (vote == _Vote.agree) {
             preferred = i;
             agreed = true;
@@ -783,12 +804,14 @@ class PublicationRepository {
         'turbo-gateway.com'
       ],
     };
-    // One vote per operator: the same origin, however it is spelled (case,
-    // a default port, a trailing slash), is one witness.
+    // One vote per operator: a host is one witness however it is spelled
+    // (case, scheme, port, a trailing slash): http://arweave.net and
+    // https://arweave.net are one operator.
     final seen = <String>{};
     return [
       for (final url in _crossCheckGatewayUrls())
-        if (!same.contains(Uri.parse(url).host) && seen.add(_originOf(url)))
+        if (!same.contains(Uri.parse(url).host.toLowerCase()) &&
+            seen.add(Uri.parse(url).host.toLowerCase()))
           url,
     ];
   }
@@ -969,8 +992,8 @@ class PublicationRepository {
     final budget = _Budget(_crossCheckBudget);
     for (final url in _secondCandidates()) {
       if (budget.spent) break;
-      final vote =
-          await _vote(url, txId, readSha256, _primaryTypes[txId], budget);
+      final vote = await budget
+          .run(() => _vote(url, txId, readSha256, _primaryTypes[txId], budget));
       if (vote == _Vote.agree) return true;
       if (vote == _Vote.differ) differs++;
     }
@@ -1137,6 +1160,7 @@ class PublicationRepository {
     var expired = false;
     final own = _injectedClient == null;
     final client = _injectedClient ??
+        _readClientFactory?.call(witness) ??
         (witness ? witnessHttpClient() : gatewayHttpClient());
     void fail(Object error) {
       if (!done.isCompleted) done.completeError(error);

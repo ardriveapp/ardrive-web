@@ -29,6 +29,27 @@ Future<(HttpServer, String)> serve(Handler handler) async {
   return (server, 'http://127.0.0.$_next:${server.port}');
 }
 
+// A raw server, to see the moment the client hangs up: [respond] is told
+// when the socket has been closed by the other side.
+Future<(ServerSocket, String)> _raw(
+    void Function(Socket socket, Future<void> hungUp) onRequest) async {
+  final server = await ServerSocket.bind(InternetAddress.anyIPv4, 0);
+  _next++;
+  final url = 'http://127.0.0.$_next:${server.port}';
+  server.listen((socket) {
+    // A write to a client that has gone is an error this test expects.
+    socket.done.then((_) {}, onError: (_) {});
+    final hungUp = Completer<void>();
+    void gone() {
+      if (!hungUp.isCompleted) hungUp.complete();
+    }
+
+    socket.listen((_) {}, onDone: gone, onError: (_) => gone());
+    onRequest(socket, hungUp.future);
+  });
+  return (server, url);
+}
+
 void main() {
   final id = 'A' * 43;
   final real = utf8.encode('<!doctype html><title>x</title>real page');
@@ -80,12 +101,38 @@ void main() {
     return repository.bytesAgreeOnSecondGateway(id, hash.bytes);
   }
 
+  // A server on a fixed loopback address, so two of them share a host and
+  // differ only in their port.
+  Future<String> startAt(String host, Handler h) async {
+    final server = await HttpServer.bind(InternetAddress.anyIPv4, 0);
+    server.listen((r) async {
+      try {
+        await h(r);
+      } catch (_) {}
+    });
+    servers.add(server);
+    return 'http://$host:${server.port}';
+  }
+
   group('one vote per operator', () {
-    test('the same origin spelled twice is one dissenter, not two', () async {
+    test('a trailing slash is the same witness', () async {
       final primary = await start(body(real));
       final w = await start(body(other));
-      expect(await check(primary, [w, '${w.toUpperCase()}/']), isNull);
       expect(await check(primary, [w, '$w/']), isNull);
+    });
+
+    test('the same host on another port is the same operator', () async {
+      final primary = await start(body(real));
+      final a = await startAt('127.0.0.90', body(other));
+      final b = await startAt('127.0.0.90', body(other));
+      expect(await check(primary, [a, b]), isNull);
+    });
+
+    test('the same host in another case is the same operator', () async {
+      final primary = await start(body(real));
+      final a = await startAt('localhost', body(other));
+      final b = a.replaceFirst('localhost', 'LOCALHOST');
+      expect(await check(primary, [a, b]), isNull);
     });
 
     test('two operators that dissent are still a difference', () async {
@@ -93,14 +140,6 @@ void main() {
       final a = await start(body(other));
       final b = await start(body(other));
       expect(await check(primary, [a, b]), isFalse);
-    });
-
-    test('a default port is the same origin as none', () async {
-      final primary = await start(body(real));
-      final w = await start(body(other));
-      // Neither is reachable at :443 or :80, so they would fail anyway: the
-      // check is that they are one origin, which leaves one dissenter.
-      expect(await check(primary, [w, '$w/', w]), isNull);
     });
   });
 
@@ -140,31 +179,10 @@ void main() {
   });
 
   group('what a read holds open', () {
-    // A raw server, to see the moment the client hangs up: [respond] is told
-    // when the socket has been closed by the other side.
-    Future<(ServerSocket, String)> raw(
-        void Function(Socket socket, Future<void> hungUp) onRequest) async {
-      final server = await ServerSocket.bind(InternetAddress.anyIPv4, 0);
-      _next++;
-      final url = 'http://127.0.0.$_next:${server.port}';
-      server.listen((socket) {
-        // A write to a client that has gone is an error this test expects.
-        socket.done.then((_) {}, onError: (_) {});
-        final hungUp = Completer<void>();
-        void gone() {
-          if (!hungUp.isCompleted) hungUp.complete();
-        }
-
-        socket.listen((_) {}, onDone: gone, onError: (_) => gone());
-        onRequest(socket, hungUp.future);
-      });
-      return (server, url);
-    }
-
     test('a witness that never answers has its connection closed', () async {
       final primary = await start(body(real));
       final closed = Completer<void>();
-      final (server, stalled) = await raw((socket, hungUp) {
+      final (server, stalled) = await _raw((socket, hungUp) {
         hungUp.then((_) => closed.complete());
       });
       addTearDown(() => server.close());
@@ -179,7 +197,7 @@ void main() {
     test('a declared length over the cap is refused before the body', () async {
       final primary = await start(body(real));
       final sent = Completer<int>();
-      final (server, big) = await raw((socket, hungUp) async {
+      final (server, big) = await _raw((socket, hungUp) async {
         socket.write('HTTP/1.1 200 OK\r\ncontent-type: $type\r\n'
             'content-length: ${60 * 1024 * 1024}\r\n\r\n');
         var n = 0;
@@ -204,6 +222,81 @@ void main() {
     });
   });
 
+  test('an over-cap body with no declared length ends its connection',
+      () async {
+    final primary = await start(body(real));
+    final done = Completer<int>();
+    final (server, big) = await _raw((socket, hungUp) async {
+      // No content-length: the body just keeps coming.
+      socket.write('HTTP/1.1 200 OK\r\ncontent-type: $type\r\n\r\n');
+      var n = 0;
+      var gone = false;
+      hungUp.then((_) => gone = true);
+      while (n < 120 * 1024 * 1024 && !gone) {
+        try {
+          socket.add(Uint8List(1024 * 1024));
+        } catch (_) {
+          break;
+        }
+        n += 1024 * 1024;
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+      }
+      done.complete(n);
+    });
+    addTearDown(() => server.close());
+    expect(await check(primary, [big]), isNull);
+    final n = await done.future.timeout(const Duration(seconds: 20));
+    expect(n, lessThan(100 * 1024 * 1024),
+        reason: 'the server saw the client hang up soon after the cap');
+  });
+
+  test('the client of a read is closed when the read ends, over the cap too',
+      () async {
+    // Cancelling the body already hangs up on the VM; closing the client is
+    // what frees it, and in the browser aborts the fetch.
+    final primary = await start(body(real));
+    final big = await start((r) async {
+      r.response.headers.set('content-type', type);
+      r.response.contentLength = 60 * 1024 * 1024;
+      await r.response.close();
+    });
+    final closes = <bool>[];
+    final repository = PublicationRepository(
+      graphQLRetry: MockGraphQLRetry(),
+      gatewayUrl: () => primary,
+      crossCheckGatewayUrls: () => [big],
+      readClientFactory: (witness) =>
+          _CountingClient(() => closes.add(witness)),
+    );
+    await repository.readData(id);
+    final hash = await Sha256().hash(real);
+    expect(await repository.bytesAgreeOnSecondGateway(id, hash.bytes), isNull);
+    // One close for the primary's read, one for the witness's over-cap read.
+    expect(closes, [false, true]);
+  });
+
+  test('the default budget is a minute', () {
+    expect(crossCheckTimeBudget, const Duration(seconds: 60));
+  });
+
+  test('a tight budget is kept to, per read and in all', () async {
+    final primary = await start(body(real));
+    final stalled = <String>[];
+    for (var i = 0; i < 4; i++) {
+      stalled.add(await start((r) async {
+        await Future<void>.delayed(const Duration(seconds: 30));
+      }));
+    }
+    final clock = Stopwatch()..start();
+    expect(
+        await check(primary, stalled,
+            readTimeout: const Duration(milliseconds: 800),
+            budget: const Duration(milliseconds: 900)),
+        isNull);
+    // Without the per-read clip, the second read alone would take 800 ms more.
+    expect(clock.elapsed, lessThan(const Duration(milliseconds: 1200)));
+  });
+
   test('ciphertext that begins 1f 8b is not read as gzip', () async {
     final cipher = Uint8List.fromList([0x1f, 0x8b, ...List.filled(200, 7)]);
     final repository = PublicationRepository(
@@ -213,4 +306,22 @@ void main() {
     );
     expect(await repository.readData(id), cipher);
   });
+}
+
+/// A real client that says when it is closed.
+class _CountingClient extends http.BaseClient {
+  _CountingClient(this.onClose);
+
+  final void Function() onClose;
+  final http.Client _inner = http.Client();
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) =>
+      _inner.send(request);
+
+  @override
+  void close() {
+    onClose();
+    _inner.close();
+  }
 }

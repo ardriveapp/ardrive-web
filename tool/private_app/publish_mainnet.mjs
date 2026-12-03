@@ -568,9 +568,16 @@ async function crossCheckRelease(manifestId, pinned, { gateway, fetchBytes: fetc
     }
   };
   const same = (g) => originOf(g) === originOf(gateway);
-  // One vote per operator: the same origin, however it is spelled, is one witness.
+  // One vote per operator: a host is one witness however it is spelled (scheme, port, case, a trailing slash).
   const seenOrigins = new Set();
-  const witnesses = independent.filter((g) => !same(g) && !seenOrigins.has(originOf(g)) && seenOrigins.add(originOf(g)));
+  const hostOf = (g) => {
+    try {
+      return new URL(g).hostname.toLowerCase();
+    } catch (e) {
+      return g;
+    }
+  };
+  const witnesses = independent.filter((g) => !same(g) && !seenOrigins.has(hostOf(g)) && seenOrigins.add(hostOf(g)));
   const manifests = new Map();
   const manifestAt = async (i) => {
     if (manifests.has(i)) return manifests.get(i);

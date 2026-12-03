@@ -1688,6 +1688,100 @@ void main() {
       expect(release.loaderProblem, contains('Try again'));
     });
 
+    PublicationRepository timed({
+      required Duration primaryDelay,
+      required bool witnessesStallOnFiles,
+      required Duration readTimeout,
+      required Duration budget,
+      int witnesses = 4,
+    }) {
+      final real = everything();
+      final loaderIds = {
+        for (final path in privateAppLoaderPaths.values)
+          (_releaseManifest()['paths'] as Map)[path]['id'] as String,
+        (_releaseManifest()['paths'] as Map)['private-app/unlock.html']['id']
+            as String,
+      };
+      return PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        crossCheckGatewayUrls: () =>
+            [for (var i = 0; i < witnesses; i++) 'https://w$i.net'],
+        ownFile: same,
+        readTimeout: readTimeout,
+        crossCheckBudget: budget,
+        client: MockClient((request) async {
+          final id = request.url.pathSegments.last;
+          final isPrimary = request.url.host == 'g.net';
+          if (isPrimary) await Future<void>.delayed(primaryDelay);
+          if (!isPrimary && witnessesStallOnFiles && loaderIds.contains(id)) {
+            return Completer<http.Response>().future;
+          }
+          final body = real[id];
+          if (body == null) return http.Response('no', 404);
+          return http.Response(body is String ? body : jsonEncode(body), 200);
+        }),
+      );
+    }
+
+    test('the loader check keeps to a tight budget, per read and in all',
+        () async {
+      final clock = Stopwatch()..start();
+      final release = await timed(
+        primaryDelay: Duration.zero,
+        witnessesStallOnFiles: true,
+        readTimeout: const Duration(milliseconds: 800),
+        budget: const Duration(milliseconds: 900),
+      ).readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, contains('Try again'));
+      expect(clock.elapsed, lessThan(const Duration(milliseconds: 1500)),
+          reason: 'without the clip the second stalled read adds 800 ms');
+    });
+
+    test('a slow primary does not use up the witnesses\' budget', () async {
+      // Seven loader files at 150 ms from the primary is over a second; the
+      // witnesses are quick and the budget is half a second.
+      final release = await timed(
+        primaryDelay: const Duration(milliseconds: 150),
+        witnessesStallOnFiles: false,
+        readTimeout: const Duration(seconds: 5),
+        budget: const Duration(milliseconds: 500),
+      ).readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, isNull);
+    });
+
+    test('a name that the gateway resolves with a HEAD of no body still works',
+        () async {
+      // Firefox gives a fetch HEAD no body stream, which the fetch-based
+      // client can't handle: the repository must read names with the plain
+      // client, and cope with an empty response.
+      final manifestId = _tx('release-manifest');
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        client: _NoBodyHeadClient(manifestId),
+      );
+      await expectLater(
+        repository.readRelease('ardrive'),
+        throwsA(isA<PublicationReadException>()
+            .having((e) => e.message, 'message', contains(manifestId))),
+      );
+    });
+
+    test('the shared client of the repository is the plain one', () {
+      // `_resolveName` is a HEAD. On Firefox the fetch-based client throws on
+      // a HEAD (no body stream), which would block every publish of an app or
+      // page whose viewer is an ArNS name. A browser run is the real test and
+      // is not in CI (tool/browser_tests.sh runs Chrome); this keeps the
+      // regression from coming back unseen.
+      final source = File('lib/publication/data/publication_repository.dart')
+          .readAsStringSync();
+      expect(
+          source,
+          contains(
+              'late final http.Client _client = _injectedClient ?? http.Client();'));
+    });
+
     test('broken witnesses are skipped, an honest one decides the release',
         () async {
       final release = await witnessed({
@@ -2116,4 +2210,22 @@ extension on PublicationRelease {
         publicationVersion: publicationVersion,
         privateApps: privateApps,
       );
+}
+
+/// A client whose HEAD answers carry no body stream at all, as a fetch HEAD
+/// does on Firefox: [x-arns-resolved-id] names [manifestId], and anything else
+/// is a 404.
+class _NoBodyHeadClient extends http.BaseClient {
+  _NoBodyHeadClient(this.manifestId);
+
+  final String manifestId;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.method == 'HEAD') {
+      return http.StreamedResponse(const Stream.empty(), 200,
+          headers: {'x-arns-resolved-id': manifestId});
+    }
+    return http.StreamedResponse(const Stream.empty(), 404);
+  }
 }

@@ -336,6 +336,10 @@ test('--go refuses without a release, and a release is read and checked before i
     gateway: GW, independent: ['https://dis.test', 'https://dis2.test'],
     fetchBytes: async (u) => (u.startsWith(GW) ? good.fetchBytes(u) : dissent(good)(u)),
   }), /refusing/, 'two operators that dissent still refuse');
+  await assert.rejects(readRelease(good.manifestId, {
+    gateway: GW, independent: ['https://dis.test', 'http://DIS.test:8080/'],
+    fetchBytes: async (u) => (u.startsWith(GW) ? good.fetchBytes(u) : dissent(good)(u)),
+  }), /try again/, 'another scheme, port and case of the same host is one operator');
   const hopServer = http.createServer((req, res) => {
     res.writeHead(302, { location: `${hopTarget}${req.url}` });
     res.end();
