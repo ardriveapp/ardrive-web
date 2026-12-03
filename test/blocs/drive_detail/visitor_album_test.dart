@@ -594,6 +594,18 @@ void main() {
       expect((await loaded(cubit)).viewMode, ExplorerViewMode.gallery);
     });
 
+    test('a private page opens as a gallery when its owner chose one',
+        () async {
+      await insertDrive('page', privacy: DrivePrivacyTag.private);
+      await addFiles('page', 6, 'image/jpeg');
+
+      final cubit =
+          buildCubit('page', publicationDefaultView: ExplorerViewMode.gallery);
+      addTearDown(cubit.close);
+
+      expect((await loaded(cubit)).viewMode, ExplorerViewMode.gallery);
+    });
+
     test('opens as a list with no choice, even for photos', () async {
       await insertDrive('page');
       await addFiles('page', 6, 'image/jpeg');
