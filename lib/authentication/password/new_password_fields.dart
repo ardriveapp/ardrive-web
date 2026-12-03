@@ -51,6 +51,11 @@ class NewPasswordFields extends StatefulWidget {
 class NewPasswordFieldsState extends State<NewPasswordFields> {
   final _password = TextEditingController();
   final _confirm = TextEditingController();
+  final _passwordFocus = FocusNode(debugLabel: 'newPassword');
+
+  /// Moves the keyboard to the Password field, for a caller that opens the
+  /// fields from a control that held the focus (autofocus then doesn't).
+  void focusPassword() => _passwordFocus.requestFocus();
 
   /// The passphrase last suggested, while it is what the field holds.
   String? _suggestion;
@@ -143,6 +148,7 @@ class NewPasswordFieldsState extends State<NewPasswordFields> {
   void dispose() {
     _password.dispose();
     _confirm.dispose();
+    _passwordFocus.dispose();
     super.dispose();
   }
 
@@ -176,6 +182,7 @@ class NewPasswordFieldsState extends State<NewPasswordFields> {
           ArDriveTextFieldNew(
             key: const Key('newPassword'),
             controller: _password,
+            focusNode: _passwordFocus,
             hintText: s.newPasswordHint,
             obscureText: _obscured,
             suffixIcon: PasswordRevealToggle(

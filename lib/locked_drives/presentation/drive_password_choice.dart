@@ -8,11 +8,12 @@ import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 
 /// "Drive password": before an account that signed in with a password makes
-/// its first private drive, the choice to keep that password as the drive
-/// password ("Use it", the default) or to choose a new one, which then
-/// replaces the sign-in password too, so the user still has one password.
+/// its first private drive, it says the sign-in password is the drive
+/// password, with a "Choose a new one" link. A new one replaces the sign-in
+/// password too, so the user still has one password.
 ///
-/// "Choose a new one" opens [NewPasswordFields], under the new-account rules.
+/// "Choose a new one" opens [NewPasswordFields], under the new-account rules;
+/// "Keep my sign-in password" closes them again, dropping what was typed.
 /// Read the choice with [DrivePasswordChoiceState.choosesNew] and
 /// [DrivePasswordChoiceState.confirmedNewPassword].
 class DrivePasswordChoice extends StatefulWidget {
@@ -49,22 +50,26 @@ class DrivePasswordChoice extends StatefulWidget {
 
 class DrivePasswordChoiceState extends State<DrivePasswordChoice> {
   final _fields = GlobalKey<NewPasswordFieldsState>();
+  final _chooseNewFocus = FocusNode(debugLabel: 'chooseNewDrivePassword');
   bool _new = false;
   bool _fieldsValid = false;
 
-  /// Whether "Choose a new one" is selected.
+  /// Whether "Choose a new one" is open.
   bool get choosesNew => _new;
 
   /// Whether the choice can be acted on.
   bool get isValid => !_new || _fieldsValid;
 
-  /// The new password, once it passes the breach check; null for "Use it",
-  /// or when it fails the check (the field then says why).
+  /// The new password, once it passes the breach check; null for the sign-in
+  /// password, or when it fails the check (the field then says why).
   Future<String?> confirmedNewPassword() async {
     if (!_new) return null;
     return _fields.currentState?.confirmedPassword();
   }
 
+  /// Opens the new-password fields, whose Password field takes the focus;
+  /// or closes them, dropping what was typed, and gives the focus back to
+  /// "Choose a new one".
   void _choose(bool chooseNew) {
     if (chooseNew == _new) return;
     final wasValid = isValid;
@@ -73,6 +78,20 @@ class DrivePasswordChoiceState extends State<DrivePasswordChoice> {
       _fieldsValid = false;
     });
     if (isValid != wasValid) widget.onChanged?.call(isValid);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (chooseNew) {
+        _fields.currentState?.focusPassword();
+      } else {
+        _chooseNewFocus.requestFocus();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _chooseNewFocus.dispose();
+    super.dispose();
   }
 
   @override
@@ -80,66 +99,94 @@ class DrivePasswordChoiceState extends State<DrivePasswordChoice> {
     final s = appLocalizationsOf(context);
     final type = ArDriveTypographyNew.of(context);
     final colors = ArDriveTheme.of(context).themeData.colorTokens;
+    // As the privacy hint above it in Create drive.
+    final hint = type.paragraphSmall(color: colors.textMid);
+
+    // Styled as the form's field labels ("Drive name", "Privacy").
+    final title = Text(
+      s.drivePasswordChoiceTitle,
+      style: type.paragraphNormal(
+        color: colors.textLow,
+        fontWeight: ArFontWeight.semiBold,
+      ),
+    );
+
+    if (!_new) {
+      return Column(
+        key: const Key('drivePasswordChoice'),
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (widget.showTitle) ...[
+            title,
+            const SizedBox(height: ArDriveSpacing.xs),
+          ],
+          // The link after the sentence, on its last line when it fits.
+          // Not a span inside the sentence: a screen reader would then read
+          // it as part of the text rather than as a button of its own.
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.end,
+            spacing: ArDriveSpacing.xs,
+            children: [
+              Text(s.drivePasswordChoiceBody, style: hint),
+              ArDriveLink(
+                key: const Key('chooseNewDrivePassword'),
+                text: s.drivePasswordChoiceNew,
+                onTap: widget.enabled ? () => _choose(true) : null,
+                style: type.paragraphSmall(fontWeight: ArFontWeight.semiBold),
+                isAction: true,
+                focusNode: _chooseNewFocus,
+              ),
+            ],
+          ),
+        ],
+      );
+    }
+
+    final keep = ArDriveLink(
+      key: const Key('keepSignInPassword'),
+      text: s.drivePasswordChoiceKeep,
+      onTap: widget.enabled ? () => _choose(false) : null,
+      style: type.paragraphSmall(fontWeight: ArFontWeight.semiBold),
+      isAction: true,
+    );
 
     return Column(
       key: const Key('drivePasswordChoice'),
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (widget.showTitle) ...[
-          // Styled as the form's field labels ("Drive name", "Privacy").
-          Text(
-            s.drivePasswordChoiceTitle,
-            style: type.paragraphNormal(
-              color: colors.textLow,
-              fontWeight: ArFontWeight.semiBold,
-            ),
-          ),
-          const SizedBox(height: ArDriveSpacing.xs),
-        ],
-        // As the privacy hint above it in Create drive.
-        Text(
-          s.drivePasswordChoiceBody,
-          style: type.paragraphSmall(color: colors.textMid),
-        ),
+        // The link on the heading's row, at its end; under the heading when
+        // the two don't fit side by side (a narrow phone).
+        if (widget.showTitle)
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: ArDriveSpacing.md,
+            runSpacing: ArDriveSpacing.xs,
+            children: [title, keep],
+          )
+        else
+          Align(alignment: Alignment.centerRight, child: keep),
         const SizedBox(height: ArDriveSpacing.sm),
-        ExcludeFocus(
-          excluding: !widget.enabled,
-          child: IgnorePointer(
-            ignoring: !widget.enabled,
-            child: ArDriveSegmentedControl<bool>(
-              key: const Key('drivePasswordChoiceControl'),
-              expand: true,
-              selected: _new,
-              onSelected: _choose,
-              segments: [
-                ArDriveSegment(value: false, label: s.drivePasswordChoiceUseIt),
-                ArDriveSegment(value: true, label: s.drivePasswordChoiceNew),
-              ],
-            ),
-          ),
+        NewPasswordFields(
+          key: _fields,
+          username: widget.walletAddress,
+          enabled: widget.enabled,
+          breachCheck: widget.breachCheck,
+          onChanged: (valid) {
+            setState(() => _fieldsValid = valid);
+            widget.onChanged?.call(isValid);
+          },
+          onSubmitted: widget.onSubmitted,
         ),
-        if (_new) ...[
-          const SizedBox(height: ArDriveSpacing.md),
-          NewPasswordFields(
-            key: _fields,
-            username: widget.walletAddress,
-            enabled: widget.enabled,
-            breachCheck: widget.breachCheck,
-            onChanged: (valid) {
-              setState(() => _fieldsValid = valid);
-              widget.onChanged?.call(isValid);
-            },
-            onSubmitted: widget.onSubmitted,
-          ),
-        ],
       ],
     );
   }
 }
 
 /// What [showDrivePasswordChoiceDialog] returns: [newPassword] for "Choose a
-/// new one", null for "Use it".
+/// new one", null to keep the sign-in password.
 typedef DrivePasswordChosen = ({String? newPassword});
 
 /// [DrivePasswordChoice] on its own, for a first private drive made without

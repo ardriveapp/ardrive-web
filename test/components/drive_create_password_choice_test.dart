@@ -10,6 +10,7 @@ import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:bloc_test/bloc_test.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_gen/gen_l10n/app_localizations.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -34,8 +35,9 @@ class _Breaches extends Fake implements BreachedPasswordCheck {
 const _strong = 'Velvet harbour 47 lanterns drift';
 
 /// "Drive password" in Create drive, before the first private drive of an
-/// account that signed in with a password: "Use it" (the default) or
-/// "Choose a new one", which opens the new-password fields.
+/// account that signed in with a password: a line saying the sign-in
+/// password is used, with a "Choose a new one" link that opens the
+/// new-password fields, and "Keep my sign-in password" to close them.
 void main() {
   late _MockDriveCreateCubit cubit;
   late MockProfileCubit profileCubit;
@@ -128,8 +130,9 @@ void main() {
     ('390 px, dark', const Size(390, 844), true),
   ]) {
     testWidgets(
-        '$name: Use it is the default, and makes the drive with nothing '
-        'changed', (tester) async {
+        '$name: the sign-in password is the default, one line with a link and '
+        'no buttons, and the drive is made with nothing changed',
+        (tester) async {
       await pump(tester, size: size, dark: dark);
 
       expect(find.text('Drive password'), findsOneWidget);
@@ -137,14 +140,13 @@ void main() {
           find.text(
               'Your private drives use the password you chose at sign-in.'),
           findsOneWidget);
-      expect(find.text('Use it'), findsOneWidget);
       expect(find.text('Choose a new one'), findsOneWidget);
+      expect(find.text('Keep my sign-in password'), findsNothing);
       expect(
-          tester
-              .widget<ArDriveSegmentedControl<bool>>(
-                  find.byType(ArDriveSegmentedControl<bool>))
-              .selected,
-          isFalse);
+          find.descendant(
+              of: find.byKey(const Key('drivePasswordChoice')),
+              matching: find.byType(ArDriveButtonNew)),
+          findsNothing);
       expect(find.byKey(const Key('newPassword')), findsNothing);
 
       await tester.enterText(find.byType(EditableText).first, 'Drive');
@@ -210,21 +212,89 @@ void main() {
     expect(find.textContaining('breach'), findsOneWidget);
   });
 
-  testWidgets('back to Use it closes the fields and allows Create again',
-      (tester) async {
+  testWidgets(
+      'Keep my sign-in password closes the fields, drops what was typed and '
+      'any error, and allows Create again', (tester) async {
     await pump(tester);
     await tester.enterText(find.byType(EditableText).first, 'Drive');
     await tester.pumpAndSettle();
     await tester.tap(find.text('Choose a new one'));
     await tester.pumpAndSettle();
+    await tester.enterText(field('newPassword'), 'too short');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('12 characters'), findsOneWidget);
     expect(createEnabled(tester), isFalse);
 
-    await tester.tap(find.text('Use it'));
+    await tester.tap(find.text('Keep my sign-in password'));
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('newPassword')), findsNothing);
+    expect(find.text('Choose a new one'), findsOneWidget);
     expect(createEnabled(tester), isTrue);
+
+    await tester.tap(find.text('Choose a new one'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(field('newPassword')).controller.text,
+        isEmpty,
+        reason: 'nothing stale is left');
+    expect(find.textContaining('12 characters'), findsNothing);
   });
+
+  testWidgets(
+      'the keyboard: Space and Enter work both links, and the focus goes to '
+      'Password on opening and back to the link on closing', (tester) async {
+    await pump(tester);
+    FocusNode focusOf(String text) => Focus.of(tester.element(find.text(text)));
+
+    focusOf('Choose a new one').requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(field('newPassword'), findsOneWidget);
+    expect(tester.widget<EditableText>(field('newPassword')).focusNode.hasFocus,
+        isTrue);
+
+    focusOf('Keep my sign-in password').requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('newPassword')), findsNothing);
+    expect(focusOf('Choose a new one').hasPrimaryFocus, isTrue);
+  });
+
+  testWidgets('a screen reader hears each link as a button with its label',
+      (tester) async {
+    final semantics = tester.ensureSemantics();
+    await pump(tester);
+    expect(tester.getSemantics(find.byKey(const Key('chooseNewDrivePassword'))),
+        containsSemantics(label: 'Choose a new one', isButton: true));
+
+    await tester.tap(find.text('Choose a new one'));
+    await tester.pumpAndSettle();
+    expect(tester.getSemantics(find.byKey(const Key('keepSignInPassword'))),
+        containsSemantics(label: 'Keep my sign-in password', isButton: true));
+    semantics.dispose();
+  });
+
+  // Widget tests draw text in a test font far wider than the app's, so here
+  // the link always wraps; that it shares the heading's row where it fits is
+  // checked in a browser. What holds at any width: the link is never drawn
+  // over the heading, at its end or under it, and nothing overflows.
+  for (final width in [1440.0, 390.0, 320.0]) {
+    testWidgets('at $width px the link ends the heading row or wraps under it',
+        (tester) async {
+      await pump(tester, size: Size(width, 900));
+      await tester.tap(find.text('Choose a new one'));
+      await tester.pumpAndSettle();
+
+      final heading = tester.getRect(find.text('Drive password'));
+      final link = tester.getRect(find.text('Keep my sign-in password'));
+      final sameRow = (link.center.dy - heading.center.dy).abs() < 4;
+      expect(sameRow ? link.left > heading.right : link.top >= heading.bottom,
+          isTrue);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets(
       'nothing above the fields moves when the choice changes, and the row '
@@ -232,8 +302,7 @@ void main() {
     when(() => cubit.signInPasswordOffer)
         .thenReturn(SignInPasswordOffer.checking);
     await pump(tester);
-    Rect rowRect() =>
-        tester.getRect(find.byKey(const Key('drivePasswordChoiceControl')));
+    Offset rowRect() => tester.getTopLeft(find.text('Drive password'));
     final whileChecking = tester.getRect(createButton());
     final controlWhileChecking = rowRect();
     expect(find.text('Drive password').hitTestable(), findsNothing,
@@ -260,7 +329,7 @@ void main() {
     await pump(tester);
 
     expect(find.text('Drive password'), findsNothing);
-    expect(find.byKey(const Key('drivePasswordChoiceControl')), findsNothing);
+    expect(find.byKey(const Key('drivePasswordChoice')), findsNothing);
   });
 
   testWidgets(
