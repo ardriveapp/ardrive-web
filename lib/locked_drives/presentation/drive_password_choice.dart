@@ -87,18 +87,20 @@ class DrivePasswordChoiceState extends State<DrivePasswordChoice> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (widget.showTitle) ...[
+          // Styled as the form's field labels ("Drive name", "Privacy").
           Text(
             s.drivePasswordChoiceTitle,
             style: type.paragraphNormal(
-              color: colors.textHigh,
+              color: colors.textLow,
               fontWeight: ArFontWeight.semiBold,
             ),
           ),
           const SizedBox(height: ArDriveSpacing.xs),
         ],
+        // As the privacy hint above it in Create drive.
         Text(
           s.drivePasswordChoiceBody,
-          style: type.paragraphNormal(color: colors.textMid),
+          style: type.paragraphSmall(color: colors.textMid),
         ),
         const SizedBox(height: ArDriveSpacing.sm),
         ExcludeFocus(
