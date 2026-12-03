@@ -143,12 +143,16 @@ class _CollapsingHeader {
     required this.extent,
     required this.pinnedInset,
     required this.staticHeader,
+    required this.bareHeader,
   });
 
   final List<Widget> slivers;
   final CollapsingHeaderExtent extent;
   final double pinnedInset;
   final Widget staticHeader;
+
+  /// [staticHeader] without the gap under it, for what sits right below.
+  final Widget bareHeader;
 }
 
 Widget _buildDataList(
@@ -334,12 +338,28 @@ Widget _buildDataListContent(
           );
         }
 
-        // The gallery has no collapsing header to scroll with, which only a
-        // publication's root has: that stays a list.
-        if (viewMode == ExplorerViewMode.gallery && collapsingHeader == null) {
+        // The gallery has no collapsing header to scroll with, so a
+        // publication's root, which has one, shows its header above the
+        // gallery instead, as the empty folder does. Without it a page whose
+        // owner chose the gallery opened as a list, with no switch to leave it.
+        if (viewMode == ExplorerViewMode.gallery) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (collapsingHeader != null) ...[
+                // Laid out as the list's header is, so the switch is at the
+                // same place in both views.
+                collapsingHeader.bareHeader,
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: ExplorerViewSwitch(
+                    mode: viewMode,
+                    onChanged: (mode) =>
+                        context.read<DriveDetailCubit>().setViewMode(mode),
+                  ),
+                ),
+                const SizedBox(height: 24),
+              ],
               Expanded(
                 child: SyncingDriveNotice(
                   driveId: folder.driveId,
@@ -542,3 +562,28 @@ Widget _buildDataListContent(
     );
   });
 }
+
+/// A publication root's list or gallery as the explorer lays it out on a wide
+/// screen, for tests, with the header [parts] builds as the page does.
+@visibleForTesting
+Widget buildPublicationRootForTest(
+  BuildContext context, {
+  required List<ArDriveDataTableItem> items,
+  required FolderEntry folder,
+  required Drive drive,
+  required ExplorerViewMode viewMode,
+  required PublicationRootHeader parts,
+}) =>
+    _buildDataListContent(
+      context,
+      items,
+      folder,
+      null,
+      drive,
+      isMultiselecting: false,
+      columnVisibility: const {},
+      viewMode: viewMode,
+      emptyState: const SizedBox(),
+      rowsPerPage: 25,
+      collapsingHeader: parts.wide(),
+    );
