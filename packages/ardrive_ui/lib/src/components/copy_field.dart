@@ -26,6 +26,7 @@ class ArDriveCopyField extends StatefulWidget {
     this.isSecret = false,
     this.alignsWithSecret = false,
     this.isMonospace = false,
+    this.trailing,
   }) : assert(!isSecret || revealLabel != null,
             'A secret needs a label for its reveal control');
 
@@ -58,6 +59,9 @@ class ArDriveCopyField extends StatefulWidget {
   /// Whether the value is an ID or a key, drawn in monospace so every
   /// character can be told apart. A link stays in the body face.
   final bool isMonospace;
+
+  /// A control after Copy, such as an icon button for the value's QR code.
+  final Widget? trailing;
 
   @override
   State<ArDriveCopyField> createState() => _ArDriveCopyFieldState();
@@ -262,6 +266,10 @@ class _ArDriveCopyFieldState extends State<ArDriveCopyField> {
               onTap: _copy,
               isAction: true,
             ),
+            if (widget.trailing != null) ...[
+              const SizedBox(width: ArDriveSpacing.xxs),
+              widget.trailing!,
+            ],
           ],
         ),
       ],

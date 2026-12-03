@@ -2,6 +2,7 @@ import 'package:ardrive/core/arfs/repository/file_repository.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/arns/data/arns_change_executor.dart';
 import 'package:ardrive/arns/domain/arns_names.dart';
+import 'package:ardrive/components/qr_code/qr_code_dialog.dart';
 import 'package:ardrive/arns/presentation/arns_wallet/arns_wallet_cubit.dart';
 import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog.dart';
 import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog_cubit.dart';
@@ -694,6 +695,8 @@ class PublishDialog extends StatelessWidget {
                 children: [
                   PublishedLink(
                     link: state.link!,
+                    qrTitle: cubit.scopeName,
+                    needsPassword: state.isApp && !linkHasKey(state.link!),
                     isSecret: linkHasKey(state.link!),
                     note: [
                       if (state.isApp)
@@ -1181,10 +1184,19 @@ class PublishedLink extends StatelessWidget {
     required this.link,
     this.note,
     this.isSecret = false,
+    this.qrTitle,
+    this.needsPassword = false,
   });
 
   final String link;
   final String? note;
+
+  /// The name a QR code of the link is titled with. Null offers no code.
+  final String? qrTitle;
+
+  /// Whether the page the link opens also asks for a password, which the
+  /// QR code says.
+  final bool needsPassword;
 
   /// A private file page's link, which carries the file's key.
   final bool isSecret;
@@ -1203,6 +1215,15 @@ class PublishedLink extends StatelessWidget {
           copyLabel: strings.copyLink,
           revealLabel: strings.shareFileRevealKey,
           isSecret: isSecret,
+          qrAsButton: true,
+          onShowQrCode: qrTitle == null
+              ? null
+              : () => QrCodeDialog.show(
+                    context,
+                    link: link,
+                    title: qrTitle!,
+                    needsPassword: needsPassword,
+                  ),
         ),
         if (note != null) ...[
           const SizedBox(height: 8),
@@ -1401,7 +1422,11 @@ class _Itself extends StatelessWidget {
         Text(file.name,
             style: typography.paragraphNormal(color: colors.textMid)),
         const SizedBox(height: 16),
-        PublishedLink(link: link, note: strings.publishItselfNote),
+        PublishedLink(
+          link: link,
+          qrTitle: file.name,
+          note: strings.publishItselfNote,
+        ),
         if (names) ...[
           const SizedBox(height: ArDriveSpacing.lg),
           Text(strings.publishItselfNameNote,

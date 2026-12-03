@@ -831,6 +831,8 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
       onDownload: () => _downloadFromPublicationHeader(state),
       onCopyLink: () =>
           copyPublicationLink(context, folderId: state.folderInView.folder.id),
+      onShowQrCode: () => showPublicationQrCode(context,
+          folderId: state.folderInView.folder.id),
     );
   }
 
@@ -848,6 +850,8 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
     void download() => _downloadFromPublicationHeader(state);
     void copyLink() =>
         copyPublicationLink(context, folderId: state.folderInView.folder.id);
+    void showQrCode() =>
+        showPublicationQrCode(context, folderId: state.folderInView.folder.id);
     return SliverCollapsingHeader(
       barHeight: PublicationBar.height,
       anchorKey: _publicationTitleKey,
@@ -864,6 +868,7 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
               downloadsSelection: selecting,
               onDownload: download,
               onCopyLink: copyLink,
+              onShowQrCode: showQrCode,
             ),
             if (below != null) below,
           ],
@@ -877,6 +882,7 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
           downloadsSelection: selecting,
           onDownload: download,
           onCopyLink: copyLink,
+          onShowQrCode: showQrCode,
         ),
       ),
     );

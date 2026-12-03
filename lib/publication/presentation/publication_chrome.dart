@@ -1,5 +1,6 @@
 import 'package:ardrive/blocs/blocs.dart' show LinkVerification;
 import 'package:ardrive/components/icon_theme_switcher.dart';
+import 'package:ardrive/components/qr_code/qr_code_dialog.dart';
 import 'package:ardrive/pages/shared_file/shared_file_identity.dart'
     show SharedFileVerificationBadge;
 import 'package:ardrive/publication/domain/publication_config.dart';
@@ -66,6 +67,27 @@ String publicationLink({
   return page.removeFragment().replace(fragment: route).toString();
 }
 
+/// The link "Copy link" copies on a publication, for a folder or for a file
+/// in its folder.
+String _publicationLinkFor(
+  BuildContext context, {
+  required String folderId,
+  String? fileId,
+}) {
+  final config = publicationConfigOf(context);
+  // The scope's root is the publication's own link, not a folder in it. So is
+  // the drive's root, which drive-level menus name: in a folder publication it
+  // is outside the publication, and its id is not the publication's to hand out.
+  final atRoot = fileId == null &&
+      (folderId == config?.scopeRootFolderId ||
+          folderId == config?.rootFolderId);
+  return publicationLink(
+    page: Uri.base,
+    folderId: atRoot ? null : folderId,
+    fileId: fileId,
+  );
+}
+
 /// "Copy link" on a publication: copies [publicationLink] for a folder, or for
 /// a file in its folder, and says so.
 Future<void> copyPublicationLink(
@@ -74,18 +96,8 @@ Future<void> copyPublicationLink(
   String? fileId,
 }) async {
   final config = publicationConfigOf(context);
-  // The scope's root is the publication's own link, not a folder in it. So is
-  // the drive's root, which drive-level menus name: in a folder publication it
-  // is outside the publication, and its id is not the publication's to hand out.
-  final atRoot = fileId == null &&
-      (folderId == config?.scopeRootFolderId ||
-          folderId == config?.rootFolderId);
   await Clipboard.setData(ClipboardData(
-    text: publicationLink(
-      page: Uri.base,
-      folderId: atRoot ? null : folderId,
-      fileId: fileId,
-    ),
+    text: _publicationLinkFor(context, folderId: folderId, fileId: fileId),
   ));
   if (!context.mounted) return;
   // A link with the key opens the page for whoever has it: said every
@@ -97,6 +109,23 @@ Future<void> copyPublicationLink(
           ? strings.publishFileKeyInLink
           : strings.publishPageKeyInLink;
   _sayCopied(context, keyNote: keyNote);
+}
+
+/// "QR code" on a publication: the QR code of the link [copyPublicationLink]
+/// copies, titled [title], or by the publication's own title when null: the
+/// top bar's code is the page's.
+Future<void> showPublicationQrCode(
+  BuildContext context, {
+  required String folderId,
+  String? fileId,
+  String? title,
+}) {
+  final config = publicationConfigOf(context);
+  return QrCodeDialog.show(
+    context,
+    link: _publicationLinkFor(context, folderId: folderId, fileId: fileId),
+    title: title ?? (config == null ? '' : publicationTitle(context, config)),
+  );
 }
 
 /// The app's own "Copied!" snackbar, as a failed sync shows its message,
@@ -253,6 +282,7 @@ class PublicationHeader extends StatelessWidget {
     required this.onDownload,
     required this.downloadsSelection,
     required this.onCopyLink,
+    required this.onShowQrCode,
     this.titleKey,
     this.anchorExtent,
   });
@@ -267,6 +297,7 @@ class PublicationHeader extends StatelessWidget {
   /// whole publication, which its label then says.
   final bool downloadsSelection;
   final VoidCallback onCopyLink;
+  final VoidCallback onShowQrCode;
   final GlobalKey? titleKey;
 
   /// The collapsing header this sits in, which gates the title row once the
@@ -324,6 +355,7 @@ class PublicationHeader extends StatelessWidget {
               onDownload: onDownload,
               downloadsSelection: downloadsSelection,
               onCopyLink: onCopyLink,
+              onShowQrCode: onShowQrCode,
             ),
           ],
         )),
@@ -390,6 +422,7 @@ class PublicationBar extends StatelessWidget {
     required this.onDownload,
     required this.downloadsSelection,
     required this.onCopyLink,
+    required this.onShowQrCode,
     this.divider = false,
   });
 
@@ -400,6 +433,7 @@ class PublicationBar extends StatelessWidget {
   final VoidCallback onDownload;
   final bool downloadsSelection;
   final VoidCallback onCopyLink;
+  final VoidCallback onShowQrCode;
 
   /// A hairline under the bar, for a list with no card to end against.
   final bool divider;
@@ -436,6 +470,7 @@ class PublicationBar extends StatelessWidget {
             onDownload: onDownload,
             downloadsSelection: downloadsSelection,
             onCopyLink: onCopyLink,
+            onShowQrCode: onShowQrCode,
           ),
         ],
       ),
@@ -684,12 +719,14 @@ class _Actions extends StatelessWidget {
     required this.onDownload,
     required this.downloadsSelection,
     required this.onCopyLink,
+    required this.onShowQrCode,
   });
 
   final bool compact;
   final VoidCallback onDownload;
   final bool downloadsSelection;
   final VoidCallback onCopyLink;
+  final VoidCallback onShowQrCode;
 
   @override
   Widget build(BuildContext context) {
@@ -712,6 +749,12 @@ class _Actions extends StatelessWidget {
             icon: ArDriveIcons.copy(),
             onPressed: onCopyLink,
           ),
+          const SizedBox(width: 4),
+          ArDriveIconButton(
+            tooltip: strings.qrCode,
+            icon: ArDriveIcons.qrCode(),
+            onPressed: onShowQrCode,
+          ),
         ],
       );
     }
@@ -728,6 +771,12 @@ class _Actions extends StatelessWidget {
           icon: ArDriveIcons.copy(size: 20),
           label: strings.copyLink,
           onPressed: onCopyLink,
+        ),
+        const SizedBox(width: 4),
+        ArDriveIconButton(
+          tooltip: strings.qrCode,
+          icon: ArDriveIcons.qrCode(size: 20),
+          onPressed: onShowQrCode,
         ),
       ],
     );

@@ -3,7 +3,9 @@ import 'package:ardrive/arns/domain/arns_names.dart';
 import 'package:ardrive/arns/presentation/arns_wallet/arns_wallet_cubit.dart';
 import 'package:ardrive/arns/presentation/names/arns_names_cubit.dart';
 import 'package:ardrive/arns/presentation/names_page/names_page.dart';
-import 'package:ardrive/components/copy_button.dart';
+import 'package:ardrive/components/list_page/list_table.dart';
+import 'package:ardrive/components/qr_code/qr_code_view.dart';
+import 'package:ardrive/pages/drive_detail/components/dropdown_item.dart';
 import 'package:ardrive/core/activity_tracker.dart';
 import 'package:ardrive/components/details_panel.dart';
 import 'package:ardrive/pages/drive_detail/components/hover_widget.dart';
@@ -245,10 +247,36 @@ void main() {
         tester.getTopRight(find.descendant(of: panel, matching: f).first).dx;
     final lease = right(find.byType(ArDriveStatusText));
     final undernames = right(find.text('1 of 10'));
-    final link = right(find.byType(CopyButton));
+    // The last control in the link's row: Copy, then QR code.
+    final link = right(find.byTooltip('QR code'));
 
     expect(lease, moreOrLessEquals(undernames, epsilon: 1));
     expect(link, moreOrLessEquals(undernames, epsilon: 1));
+  });
+
+  testWidgets("a name's row menu has QR code right after Copy link",
+      (tester) async {
+    await pump(tester);
+
+    final menu = tester.widgetList<ListRowMenu>(find.byType(ListRowMenu)).first;
+    final labels = [
+      for (final item in menu.items)
+        (item.content as ArDriveDropdownItemTile).name,
+    ];
+    expect(labels[labels.indexOf('Copy link') + 1], 'QR code');
+  });
+
+  testWidgets("the panel's QR code opens the name's address", (tester) async {
+    await pump(tester);
+    await choose(tester, 'maya');
+
+    await tester.tap(find.byTooltip('QR code'));
+    await tester.pumpAndSettle();
+    expect(find.byType(QrCodeView), findsOneWidget);
+    expect(find.text('maya.ar.io'), findsWidgets);
+    expect(find.textContaining('https://maya.ar.io'), findsOneWidget);
+    // A public address: nothing about keys.
+    expect(find.text('Anyone who scans this can open it.'), findsNothing);
   });
 
   testWidgets("a double-click opens the name's page", (tester) async {

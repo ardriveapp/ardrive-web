@@ -8685,5 +8685,11 @@
   "publishPrivateViewHint": "Todos pueden ver esta elección.",
   "galleryHintMessage": "¿Sobre todo fotos? Prueba la vista de galería.",
   "galleryHintTry": "Probar",
-  "privateDriveCaption": "Cifrado. Solo quienes tienen la clave pueden verlos"
+  "privateDriveCaption": "Cifrado. Solo quienes tienen la clave pueden verlos",
+  "qrCode": "Código QR",
+  "qrScanHint": "Escanea con la cámara del teléfono.",
+  "qrKeyInLink": "Quien lo escanee podrá abrirlo.",
+  "qrNeedsPassword": "También necesitará la contraseña.",
+  "copyFileLink": "Copiar enlace del archivo",
+  "qrCodeFor": "Código QR de {title}"
 }

@@ -99,6 +99,20 @@ void main() {
       );
     });
 
+    testWidgets('offers a QR code of the link, and of no key', (tester) async {
+      await pumpState(
+        tester,
+        DriveShareLoadSuccess(
+          drive: drive(isPrivate: true),
+          driveShareLink: Uri.parse('https://app.ardrive.io/#/drives/$driveId'),
+          driveKeyBase64: driveKeyBase64,
+          keyIsInLink: false,
+        ),
+      );
+
+      expect(find.byTooltip('QR code'), findsOneWidget);
+    });
+
     testWidgets('a keyless private drive does not claim the link is enough',
         (tester) async {
       // The old copy - "Anyone can access this private drive using the link

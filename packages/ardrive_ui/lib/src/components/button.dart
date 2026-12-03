@@ -44,10 +44,14 @@ class ArDriveButtonNew extends StatefulWidget {
     this.customContent,
     this.content,
     this.external = false,
+    this.autofocus = false,
   });
 
   final String text;
   final ArdriveTypographyNew typography;
+
+  /// Takes focus when it first appears, for the safe action of a dialog.
+  final bool autofocus;
   final Function()? onPressed;
   final ButtonVariant variant;
   final Color? backgroundColor;
@@ -303,6 +307,7 @@ class _ArDriveButtonNewState extends State<ArDriveButtonNew> {
           // button with an icon lines up with everything else in its column.
           // It was inset 24 px on each side when it had an icon.
           TextButton(
+              autofocus: widget.autofocus,
               onPressed: widget.isDisabled ? null : widget.onPressed,
               onHover: widget.hoverIcon == null || isMobile(context)
                   ? null

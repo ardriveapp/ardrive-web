@@ -19,6 +19,7 @@ import 'package:ardrive/blocs/drive_detail/drive_detail_cubit.dart';
 import 'package:ardrive/blocs/drives/drives_cubit.dart';
 import 'package:ardrive/components/copy_button.dart';
 import 'package:ardrive/components/details_panel.dart';
+import 'package:ardrive/components/qr_code/qr_code_dialog.dart';
 import 'package:ardrive/components/list_page/list_page_layout.dart';
 import 'package:ardrive/components/list_page/list_table.dart';
 import 'package:ardrive/drives_list/domain/drive_scope.dart';
@@ -476,11 +477,16 @@ class _WebPageActions {
   /// 'page'. Null otherwise.
   String? _keyReadFailed;
 
+  /// Set when the last [_url] for sharing gave the link of an app that asks
+  /// for a password, which a link cannot say.
+  bool _needsPassword = false;
+
   /// The link to open or copy: a private file page's carries the file's
   /// key, and a private drive or folder page's the page's key, for its
   /// owner. Null for a private page whose drive this session can't open.
   Future<String?> _url({bool share = false}) async {
     _keyReadFailed = null;
+    _needsPassword = false;
     if (!page.isPrivate) return link.url;
     final publication = page.publication;
     // An app that opens with a password has a link that is safe to post: only
@@ -490,7 +496,10 @@ class _WebPageActions {
       if (app == null) return null;
       // A password app's link to share holds no key, so a locked drive can
       // still copy it.
-      if (share && app.hasPassword) return link.url;
+      if (share && app.hasPassword) {
+        _needsPassword = true;
+        return link.url;
+      }
       return app.key == null ? null : withFileKey(link.url, app.key);
     }
     final fileId = publication?.scope.fileIdOrNull;
@@ -571,10 +580,10 @@ class _WebPageActions {
   /// A private page without its key opens on its unlock screen.
   Future<void> open() async => openUrl(url: await _url() ?? link.url);
 
-  Future<void> copyLink() async {
+  /// The link to share, or null after saying why there is none.
+  Future<String?> _shareUrl() async {
     final url = await _url(share: true);
-    if (url == null) {
-      if (!context.mounted) return;
+    if (url == null && context.mounted) {
       final strings = appLocalizationsOf(context);
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
           content: Text(switch (_keyReadFailed) {
@@ -582,8 +591,13 @@ class _WebPageActions {
         'page' => strings.webPagesPageKeyReadFailed,
         _ => strings.publishUnlockToCopyLink,
       })));
-      return;
     }
+    return url;
+  }
+
+  Future<void> copyLink() async {
+    final url = await _shareUrl();
+    if (url == null) return;
     await Clipboard.setData(ClipboardData(text: url));
     if (!context.mounted) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
@@ -595,6 +609,18 @@ class _WebPageActions {
         duration: const Duration(seconds: 3),
       );
     }
+  }
+
+  /// The QR code of the link [copyLink] copies.
+  Future<void> showQrCode() async {
+    final url = await _shareUrl();
+    if (url == null || !context.mounted) return;
+    await QrCodeDialog.show(
+      context,
+      link: url,
+      title: page.title,
+      needsPassword: _needsPassword,
+    );
   }
 
   bool get canUpdate => page.publication != null;
@@ -674,6 +700,8 @@ class WebPageMenu extends StatelessWidget {
         item(actions.isApp ? strings.publishOpenApp : strings.publishOpenPage,
             icon(Icons.open_in_new), actions.open),
         item(strings.copyLink, icon(Icons.link), actions.copyLink),
+        item(strings.qrCode, ArDriveIcons.qrCode(size: ListRowMenu.iconSize),
+            actions.showQrCode),
         if (actions.canUpdate)
           item(
             actions.isApp
@@ -771,6 +799,11 @@ class WebPageDetailsPanel extends StatelessWidget {
                 )
               else
                 CopyButton(text: link.url, size: 18),
+              ArDriveIconButton(
+                tooltip: strings.qrCode,
+                icon: ArDriveIcons.qrCode(size: 18),
+                onPressed: actions.showQrCode,
+              ),
             ],
           ),
         ),

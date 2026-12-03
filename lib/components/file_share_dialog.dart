@@ -1,5 +1,6 @@
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/components/copyable_share_artifact.dart';
+import 'package:ardrive/components/qr_code/qr_code_dialog.dart';
 import 'package:ardrive/components/share_warning.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/models/models.dart';
@@ -102,6 +103,11 @@ class FileShareDialogState extends State<FileShareDialog> {
                 // the key in it. A keyless link is not worth hiding.
                 isSecret: state.keyIsInLink,
                 alignsWithSecret: state.hasSeparateKeyArtifact,
+                onShowQrCode: () => QrCodeDialog.show(
+                  context,
+                  link: state.fileShareLink.toString(),
+                  title: state.fileName,
+                ),
               ),
               if (state.isLoadingCipherDetails)
                 _HelperText(

@@ -3,6 +3,8 @@
   "private": true,
   "description": "Drives the ArDrive web app in headless Chromium as a real user, with a guard against spending. See docs/WEB_E2E_TESTING.md.",
   "dependencies": {
-    "playwright-core": "1.48.2"
+    "playwright-core": "1.48.2",
+    "jsqr": "1.4.0",
+    "pngjs": "7.0.0"
   }
 }

@@ -1,5 +1,6 @@
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/components/copyable_share_artifact.dart';
+import 'package:ardrive/components/qr_code/qr_code_dialog.dart';
 import 'package:ardrive/components/share_warning.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/theme/theme.dart';
@@ -95,6 +96,11 @@ class DriveShareDialogState extends State<DriveShareDialog> {
                     // share, which is the opposite of the point.
                     isSecret: state.keyIsInLink,
                     alignsWithSecret: state.hasSeparateKeyArtifact,
+                    onShowQrCode: () => QrCodeDialog.show(
+                      context,
+                      link: state.driveShareLink.toString(),
+                      title: state.folderName ?? state.drive.name,
+                    ),
                   ),
                   if (state.hasSeparateKeyArtifact) ...{
                     const SizedBox(height: ArDriveSpacing.md),

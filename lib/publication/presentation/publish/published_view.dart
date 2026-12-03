@@ -349,6 +349,14 @@ class _PublishedViewState extends State<PublishedView> {
             PublishedLink(
               // A password app's link to share has no key in it.
               link: _link(latest.txId, withKey: !_hasPassword),
+              qrTitle: _isApp
+                  ? strings.publicationPrivateApp
+                  : _isPrivatePage
+                      ? strings.publicationPrivatePage
+                      : widget.file?.name ??
+                          widget.folder?.name ??
+                          widget.drive.name,
+              needsPassword: _hasPassword,
               isSecret: _fileKey != null && !_hasPassword,
               note: [
                 if (_isApp)

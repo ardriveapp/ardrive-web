@@ -217,4 +217,9 @@ class ArDriveIconsData {
   /// A drive: an archive box, things kept for good.
   static const IconData drive =
       IconData(0xe881, fontFamily: _kFontFam, fontPackage: _kFontPkg);
+
+  /// A QR code: three finder squares and a few modules, in the copy icon's
+  /// box.
+  static const IconData qr_code =
+      IconData(0xe882, fontFamily: _kFontFam, fontPackage: _kFontPkg);
 }

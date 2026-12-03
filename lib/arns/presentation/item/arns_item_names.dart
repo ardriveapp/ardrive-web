@@ -6,6 +6,7 @@ import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog_cubit.dar
 import 'package:ardrive/arns/presentation/names/arns_names_cubit.dart';
 import 'package:ardrive/arns/presentation/widgets/arns_widgets.dart';
 import 'package:ardrive/components/dotted_line.dart';
+import 'package:ardrive/components/qr_code/qr_code_dialog.dart';
 import 'package:ardrive/entities/constants.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/components/dropdown_item.dart';
@@ -534,12 +535,29 @@ class _CopyNameLink extends StatelessWidget {
   final String literal;
 
   @override
-  Widget build(BuildContext context) => ArDriveLink(
-        text: appLocalizationsOf(context).copyLink,
-        isAction: true,
-        onTap: () =>
-            Clipboard.setData(ClipboardData(text: arnsUrlFor(literal))),
-      );
+  Widget build(BuildContext context) {
+    final strings = appLocalizationsOf(context);
+    return Wrap(
+      spacing: ArDriveSpacing.md,
+      children: [
+        ArDriveLink(
+          text: strings.copyLink,
+          isAction: true,
+          onTap: () =>
+              Clipboard.setData(ClipboardData(text: arnsUrlFor(literal))),
+        ),
+        ArDriveLink(
+          text: strings.qrCode,
+          isAction: true,
+          onTap: () => QrCodeDialog.show(
+            context,
+            link: arnsUrlFor(literal),
+            title: arnsHostFor(literal),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 /// The details panel's Name section for someone else's file: its names

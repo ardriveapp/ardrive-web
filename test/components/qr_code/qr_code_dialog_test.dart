@@ -1,0 +1,232 @@
+import 'package:ardrive/components/qr_code/qr_code_dialog.dart';
+import 'package:ardrive/components/qr_code/qr_code_view.dart';
+import 'package:ardrive/core/activity_tracker.dart';
+import 'package:ardrive_io/ardrive_io.dart';
+import 'package:ardrive_ui/ardrive_ui.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_gen/gen_l10n/app_localizations.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+
+const _publicLink =
+    'https://ardrive.net/3c5Ahsp2VQR0aoXgXCVB8iEp2yI6hz1qS3B2uAbFXkA';
+const _keyedLink =
+    'https://app.ardrive.io/#/file/f1/view?k=SECRETKEYVALUE0123456789abcdefghijklmnop';
+
+void main() {
+  Future<List<IOFile>> open(
+    WidgetTester tester, {
+    required String link,
+    String title = 'Family photos',
+    bool needsPassword = false,
+    bool dark = false,
+    Size size = const Size(1280, 900),
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final saved = <IOFile>[];
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ActivityTracker>(
+        create: (_) => ActivityTracker(),
+        child: ArDriveTheme(
+          themeData: dark ? null : lightTheme(),
+          child: MaterialApp(
+            localizationsDelegates: const [
+              AppLocalizations.delegate,
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+            ],
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () => QrCodeDialog.show(
+                    context,
+                    link: link,
+                    title: title,
+                    needsPassword: needsPassword,
+                    saveFile: (file) async => saved.add(file),
+                  ),
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    return saved;
+  }
+
+  Finder code() => find.byType(QrCodeView);
+
+  group('on a desktop', () {
+    for (final dark in [false, true]) {
+      testWidgets('shows the code, hint and link in ${dark ? 'dark' : 'light'}',
+          (tester) async {
+        await open(tester, link: _publicLink, dark: dark);
+
+        expect(find.text('Family photos'), findsOneWidget);
+        expect(find.text("Scan with your phone's camera."), findsOneWidget);
+        expect(find.text('Copy link'), findsOneWidget);
+        expect(find.text('Download'), findsOneWidget);
+        expect(find.text('Close'), findsOneWidget);
+        expect(find.byType(BottomSheet), findsNothing);
+
+        // At least 240 across, black on white whatever the theme.
+        expect(tester.getSize(code()).width, greaterThanOrEqualTo(240));
+        final painter = tester
+            .widget<CustomPaint>(
+              find.descendant(of: code(), matching: find.byType(CustomPaint)),
+            )
+            .painter! as QrPainter;
+        expect(painter.modulePixels, greaterThanOrEqualTo(2));
+      });
+    }
+
+    testWidgets('a public link has no key line', (tester) async {
+      await open(tester, link: _publicLink);
+      expect(find.text('Anyone who scans this can open it.'), findsNothing);
+      expect(find.text("They'll also need the password."), findsNothing);
+    });
+
+    testWidgets(
+        'a keyed link says anyone who scans can open it, and hides '
+        'the key', (tester) async {
+      await open(tester, link: _keyedLink);
+      expect(find.text('Anyone who scans this can open it.'), findsOneWidget);
+      expect(find.textContaining('SECRET'), findsNothing);
+      expect(find.textContaining('k=...'), findsOneWidget);
+    });
+
+    testWidgets('a password says so', (tester) async {
+      await open(tester, link: _publicLink, needsPassword: true);
+      expect(find.text("They'll also need the password."), findsOneWidget);
+      expect(find.text('Anyone who scans this can open it.'), findsNothing);
+    });
+
+    testWidgets('the code is named for a screen reader', (tester) async {
+      final handle = tester.ensureSemantics();
+      await open(tester, link: _publicLink);
+      expect(
+        find.bySemanticsLabel('QR code for Family photos'),
+        findsOneWidget,
+      );
+      handle.dispose();
+    });
+
+    testWidgets('focus starts on Close, so Enter closes it', (tester) async {
+      await open(tester, link: _publicLink);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(code(), findsNothing);
+    });
+
+    testWidgets('Escape closes it', (tester) async {
+      await open(tester, link: _publicLink);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(code(), findsNothing);
+    });
+
+    testWidgets('the X closes it', (tester) async {
+      await open(tester, link: _publicLink);
+      await tester.tap(find.byWidgetPredicate(
+        (w) => w is ArDriveIcon && w.icon == ArDriveIconsData.x,
+      ));
+      await tester.pumpAndSettle();
+      expect(code(), findsNothing);
+    });
+
+    testWidgets('a click outside closes it', (tester) async {
+      await open(tester, link: _publicLink);
+      await tester.tapAt(const Offset(4, 4));
+      await tester.pumpAndSettle();
+      expect(code(), findsNothing);
+    });
+
+    testWidgets('Copy link copies the whole link, key and all', (tester) async {
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied = (call.arguments as Map)['text'] as String;
+          }
+          return null;
+        },
+      );
+      addTearDown(() => tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null));
+      await open(tester, link: _keyedLink);
+      await tester.tap(find.text('Copy link'));
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      expect(copied, _keyedLink);
+      expect(find.text('Copied!'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.text('Copy link'), findsOneWidget);
+    });
+
+    testWidgets('Download saves a 1024 px PNG named for the item',
+        (tester) async {
+      final saved = await open(
+        tester,
+        link: _publicLink,
+        title: 'Reports: Q3/Q4',
+      );
+      await tester.runAsync(() async {
+        await tester.tap(find.text('Download'));
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      });
+      await tester.pump();
+      expect(saved, hasLength(1));
+      expect(saved.single.name, 'Reports- Q3-Q4-qr.png');
+      final bytes = Uint8List.fromList(await saved.single.readAsBytes());
+      // PNG signature, then IHDR's width and height.
+      expect(bytes.sublist(0, 4), [0x89, 0x50, 0x4e, 0x47]);
+      final data = ByteData.sublistView(bytes);
+      expect(data.getUint32(16), 1024);
+      expect(data.getUint32(20), 1024);
+    });
+  });
+
+  group('on a phone', () {
+    for (final dark in [false, true]) {
+      testWidgets('is a bottom sheet in ${dark ? 'dark' : 'light'}',
+          (tester) async {
+        await open(
+          tester,
+          link: _keyedLink,
+          dark: dark,
+          size: const Size(390, 844),
+        );
+        expect(find.byType(BottomSheet), findsOneWidget);
+        expect(find.text('Family photos'), findsOneWidget);
+        expect(find.text("Scan with your phone's camera."), findsOneWidget);
+        expect(find.text('Download'), findsOneWidget);
+        final width = tester.getSize(code()).width;
+        expect(width, greaterThanOrEqualTo(240));
+        expect(width, lessThanOrEqualTo(390 - 2 * 24));
+      });
+    }
+
+    testWidgets('Escape closes the sheet', (tester) async {
+      await open(tester, link: _publicLink, size: const Size(390, 844));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(code(), findsNothing);
+    });
+
+    testWidgets('focus starts on Close in the sheet', (tester) async {
+      await open(tester, link: _publicLink, size: const Size(390, 844));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(code(), findsNothing);
+    });
+  });
+}

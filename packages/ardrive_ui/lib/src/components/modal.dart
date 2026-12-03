@@ -113,6 +113,7 @@ class ModalAction {
     this.customWidth,
     this.variant,
     this.isLoading = false,
+    this.autofocus = false,
   }) : closesDialog = false;
 
   /// An action that only closes the dialog, such as Cancel or Close. It is
@@ -130,6 +131,7 @@ class ModalAction {
     this.isEnable = true,
   })  : isLoading = false,
         closesDialog = false,
+        autofocus = false,
         variant = ButtonVariant.secondary;
 
   /// A [ModalAction.dismiss] that only closes the dialog: Cancel or Close,
@@ -141,6 +143,7 @@ class ModalAction {
     required this.title,
     this.customWidth,
     this.isEnable = true,
+    this.autofocus = false,
   })  : isLoading = false,
         closesDialog = true,
         variant = ButtonVariant.secondary;
@@ -159,6 +162,10 @@ class ModalAction {
   /// nothing beside it moves.
   final bool isLoading;
   final double? customWidth;
+
+  /// Takes keyboard focus when the dialog opens. For a dialog whose safe
+  /// action is Close: Enter then closes it rather than doing something.
+  final bool autofocus;
 
   /// Overrides the variant [ArDriveStandardModalNew] picks from the action's
   /// position, where a lone action is primary.
@@ -558,6 +565,7 @@ class ArDriveModalActions extends StatelessWidget {
                 (actions.length > 1
                     ? ButtonVariant.secondary
                     : ButtonVariant.primary),
+            autofocus: actions[0].autofocus,
             isDisabled: !actions[0].isEnable || actions[0].isLoading,
             customContent: _loading(context, actions[0]),
             text: actions.first.title,
@@ -574,6 +582,7 @@ class ArDriveModalActions extends StatelessWidget {
                   (actions.length > 2
                       ? ButtonVariant.secondary
                       : ButtonVariant.primary),
+              autofocus: actions[1].autofocus,
               isDisabled: !actions[1].isEnable || actions[1].isLoading,
               customContent: _loading(context, actions[1]),
               text: actions[1].title,

@@ -8685,5 +8685,11 @@
   "publishPrivateViewHint": "この選択は誰にでも見えます。",
   "galleryHintMessage": "写真が中心ですか？ギャラリー表示をお試しください。",
   "galleryHintTry": "試す",
-  "privateDriveCaption": "暗号化済み。鍵を持つ人だけが見られます"
+  "privateDriveCaption": "暗号化済み。鍵を持つ人だけが見られます",
+  "qrCode": "QRコード",
+  "qrScanHint": "スマートフォンのカメラでスキャンしてください。",
+  "qrKeyInLink": "スキャンした人は誰でも開けます。",
+  "qrNeedsPassword": "パスワードも必要です。",
+  "copyFileLink": "ファイルのリンクをコピー",
+  "qrCodeFor": "{title}のQRコード"
 }

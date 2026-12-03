@@ -26,6 +26,8 @@ import 'package:ardrive/download/multiple_file_download_modal.dart';
 import 'package:ardrive/drive_explorer/thumbnail_creation/page/thumbnail_creation_modal.dart';
 import 'package:ardrive/publication/domain/publication_mode.dart';
 import 'package:ardrive/publication/presentation/publish_to_web.dart';
+import 'package:ardrive/components/qr_code/public_file_link.dart';
+import 'package:ardrive/components/qr_code/qr_code_dialog.dart';
 import 'package:ardrive/publication/presentation/publication_chrome.dart';
 import 'package:ardrive/main.dart';
 import 'package:ardrive/models/models.dart';
@@ -1683,54 +1685,98 @@ class DetailsPanelToolbar extends StatelessWidget {
             // naming it points the recipient at nothing. The two dropdown
             // menus gate this the same way.
             (item is FolderDataTableItem && !item.isGhostFolder))
-          PublicationMode.isOn
-              // On a publication, the publication's own link to the item.
-              ? _buildActionIcon(
-                  tooltip: appLocalizationsOf(context).copyLink,
-                  icon: ArDriveIcons.copy(size: defaultIconSize),
-                  onTap: () => switch (item) {
-                    FileDataTableItem(:final parentFolderId, :final id) =>
-                      copyPublicationLink(
-                        context,
-                        folderId: parentFolderId,
-                        fileId: id,
-                      ),
-                    FolderDataTableItem(:final id) =>
-                      copyPublicationLink(context, folderId: id),
-                    _ => copyPublicationLink(
-                        context,
-                        folderId: drive.rootFolderId,
-                      ),
-                  },
-                )
-              : _buildActionIcon(
-                  tooltip: _getShareTooltip(item, context),
-                  icon: ArDriveIcons.share(size: defaultIconSize),
-                  onTap: () {
-                    if (item is FileDataTableItem) {
-                      promptToShareFile(
-                        context: context,
-                        driveId: item.driveId,
-                        fileId: item.id,
-                      );
-                    } else if (item is FolderDataTableItem) {
-                      // A folder link is a drive link that names a folder, and it
-                      // carries the drive key for the same reason - a folder in a
-                      // private drive cannot be read without it.
-                      promptToShareDrive(
-                        context: context,
-                        drive: drive,
-                        folderId: item.id,
-                        folderName: item.name,
-                      );
-                    } else if (item is DriveDataItem) {
-                      promptToShareDrive(
-                        context: context,
-                        drive: drive,
-                      );
-                    }
-                  },
-                ),
+          if (PublicationMode.isOn) ...[
+            // On a publication, the publication's own link to the item.
+            _buildActionIcon(
+              tooltip: appLocalizationsOf(context).copyLink,
+              icon: ArDriveIcons.copy(size: defaultIconSize),
+              onTap: () => switch (item) {
+                FileDataTableItem(:final parentFolderId, :final id) =>
+                  copyPublicationLink(
+                    context,
+                    folderId: parentFolderId,
+                    fileId: id,
+                  ),
+                FolderDataTableItem(:final id) =>
+                  copyPublicationLink(context, folderId: id),
+                _ => copyPublicationLink(
+                    context,
+                    folderId: drive.rootFolderId,
+                  ),
+              },
+            ),
+            _buildActionIcon(
+              tooltip: appLocalizationsOf(context).qrCode,
+              icon: ArDriveIcons.qrCode(size: defaultIconSize),
+              onTap: () => switch (item) {
+                FileDataTableItem(
+                  :final parentFolderId,
+                  :final id,
+                  :final name
+                ) =>
+                  showPublicationQrCode(
+                    context,
+                    folderId: parentFolderId,
+                    fileId: id,
+                    title: name,
+                  ),
+                FolderDataTableItem(:final id, :final name) =>
+                  showPublicationQrCode(context, folderId: id, title: name),
+                _ => showPublicationQrCode(
+                    context,
+                    folderId: drive.rootFolderId,
+                    title: drive.name,
+                  ),
+              },
+            ),
+          ] else
+            _buildActionIcon(
+              tooltip: _getShareTooltip(item, context),
+              icon: ArDriveIcons.share(size: defaultIconSize),
+              onTap: () {
+                if (item is FileDataTableItem) {
+                  promptToShareFile(
+                    context: context,
+                    driveId: item.driveId,
+                    fileId: item.id,
+                  );
+                } else if (item is FolderDataTableItem) {
+                  // A folder link is a drive link that names a folder, and it
+                  // carries the drive key for the same reason - a folder in a
+                  // private drive cannot be read without it.
+                  promptToShareDrive(
+                    context: context,
+                    drive: drive,
+                    folderId: item.id,
+                    folderName: item.name,
+                  );
+                } else if (item is DriveDataItem) {
+                  promptToShareDrive(
+                    context: context,
+                    drive: drive,
+                  );
+                }
+              },
+            ),
+        // A public file's own link, as the gateway serves its data.
+        if (!PublicationMode.isOn &&
+            item is FileDataTableItem &&
+            offersPublicFileLink(drive, item)) ...[
+          _buildActionIcon(
+            tooltip: appLocalizationsOf(context).copyFileLink,
+            icon: ArDriveIcons.copy(size: defaultIconSize),
+            onTap: () => copyPublicFileLink(context, item),
+          ),
+          _buildActionIcon(
+            tooltip: appLocalizationsOf(context).qrCode,
+            icon: ArDriveIcons.qrCode(size: defaultIconSize),
+            onTap: () => QrCodeDialog.show(
+              context,
+              link: publicFileLinkIn(context, item),
+              title: item.name,
+            ),
+          ),
+        ],
         // Publishing a folder or the drive; a file is shared, not published.
         if (item is! FileDataTableItem &&
             !(item is FolderDataTableItem && item.isGhostFolder) &&

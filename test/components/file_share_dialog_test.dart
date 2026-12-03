@@ -113,6 +113,19 @@ void main() {
     );
   });
 
+  // The link gets a QR code beside Copy. The key does not: it is sent
+  // separately, on purpose, and a code of it would be a second copy on a screen.
+  testWidgets('offers a QR code of the link, not of the access key',
+      (tester) async {
+    await pumpState(tester, privateFile());
+
+    expect(find.byTooltip('QR code'), findsOneWidget);
+    final field = tester.widget<ArDriveCopyField>(
+      find.byWidgetPredicate((w) => w is ArDriveCopyField && w.label == 'Link'),
+    );
+    expect(field.trailing, isNotNull);
+  });
+
   testWidgets('a failed or pending file is a notice with Close, not OK',
       (tester) async {
     for (final state in <FileShareState>[

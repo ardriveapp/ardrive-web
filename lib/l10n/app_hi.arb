@@ -8685,5 +8685,11 @@
   "publishPrivateViewHint": "यह चुनाव सभी को दिखता है।",
   "galleryHintMessage": "ज़्यादातर फ़ोटो? गैलरी व्यू आज़माएँ।",
   "galleryHintTry": "आज़माएँ",
-  "privateDriveCaption": "एन्क्रिप्टेड। केवल कुंजी वाले लोग ही इन्हें देख सकते हैं"
+  "privateDriveCaption": "एन्क्रिप्टेड। केवल कुंजी वाले लोग ही इन्हें देख सकते हैं",
+  "qrCode": "QR कोड",
+  "qrScanHint": "अपने फ़ोन के कैमरे से स्कैन करें।",
+  "qrKeyInLink": "जो भी इसे स्कैन करेगा, इसे खोल सकेगा।",
+  "qrNeedsPassword": "उन्हें पासवर्ड भी चाहिए होगा।",
+  "copyFileLink": "फ़ाइल का लिंक कॉपी करें",
+  "qrCodeFor": "{title} का QR कोड"
 }

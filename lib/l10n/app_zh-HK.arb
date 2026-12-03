@@ -8685,5 +8685,11 @@
   "publishPrivateViewHint": "所有人都能看到這個選擇。",
   "galleryHintMessage": "大多是相片？試試圖庫檢視。",
   "galleryHintTry": "試試",
-  "privateDriveCaption": "已加密。只有持有密鑰的人才能查看"
+  "privateDriveCaption": "已加密。只有持有密鑰的人才能查看",
+  "qrCode": "二維碼",
+  "qrScanHint": "用手機相機掃描。",
+  "qrKeyInLink": "掃描的人都可以開啟。",
+  "qrNeedsPassword": "他們還需要密碼。",
+  "copyFileLink": "複製檔案連結",
+  "qrCodeFor": "{title}的二維碼"
 }

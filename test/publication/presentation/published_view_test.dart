@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
+import 'package:ardrive/components/qr_code/qr_code_view.dart';
+import 'package:ardrive/core/activity_tracker.dart';
 import 'package:ardrive/core/crypto/crypto.dart' show DriveKey;
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/publication/data/publication_repository.dart';
@@ -76,6 +78,8 @@ void main() {
           Provider<PublicationRepository>.value(value: repository),
           Provider<DriveDao>.value(value: driveDao),
           Provider<ConfigService>.value(value: config),
+          ChangeNotifierProvider<ActivityTracker>(
+              create: (_) => ActivityTracker()),
           BlocProvider<ProfileCubit>.value(value: profile),
         ],
         child: ArDriveTheme(
@@ -226,6 +230,35 @@ void main() {
           reason: 'the shared link has no key in it');
       // The owner can still open it, with the key.
       expect(find.text('Open app'), findsOneWidget);
+    });
+
+    testWidgets('a QR code of the link says who can open it', (tester) async {
+      final key = await read();
+      when(() => repository.readAppContent('LATEST'))
+          .thenAnswer((_) async => key);
+      await pump(tester, of: app);
+
+      // A button beside Copy link, not an icon.
+      await tester.tap(find.widgetWithText(ArDriveButtonNew, 'QR code'));
+      await tester.pumpAndSettle();
+      expect(find.byType(QrCodeView), findsOneWidget);
+      expect(find.text('Anyone who scans this can open it.'), findsOneWidget);
+      // The key is in the code, never on the screen.
+      expect(find.textContaining('k=...'), findsOneWidget);
+    });
+
+    testWidgets('a password app\'s QR code says the password is needed',
+        (tester) async {
+      final content = (await tester
+          .runAsync(() => read(password: 'a long password right here')))!;
+      when(() => repository.readAppContent('LATEST'))
+          .thenAnswer((_) async => content);
+      await pump(tester, of: app);
+
+      await tester.tap(find.widgetWithText(ArDriveButtonNew, 'QR code'));
+      await tester.pumpAndSettle();
+      expect(find.text("They'll also need the password."), findsOneWidget);
+      expect(find.text('Anyone who scans this can open it.'), findsNothing);
     });
 
     testWidgets('a locked drive still has a password app\'s link to copy',

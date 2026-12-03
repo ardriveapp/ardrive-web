@@ -1,6 +1,7 @@
 import 'package:ardrive/arns/presentation/names/arns_names_cubit.dart';
 import 'package:ardrive/blocs/drives/drives_cubit.dart';
 import 'package:ardrive/components/details_panel.dart';
+import 'package:ardrive/components/qr_code/qr_code_view.dart';
 import 'package:ardrive/components/private_drive_marks.dart';
 import 'package:ardrive/components/drive_picker/drive_picker_dialog.dart';
 import 'package:ardrive/core/activity_tracker.dart';
@@ -719,6 +720,23 @@ void main() {
       expect(copied.single, endsWith('/the-app-tx/'));
       expect(copied.single, isNot(contains('#')));
       expect(find.text('Unlock the drive to copy its link.'), findsNothing);
+    });
+
+    testWidgets('a password app has a QR code that says so, on a locked drive',
+        (tester) async {
+      final app = (await tester
+          .runAsync(() => read(password: 'a long password right here')))!;
+      when(() => repository.readAppContent(any())).thenAnswer((_) async => app);
+      pagesAre(
+          [row('Team app', publicationOf('the-app', app: true), app: true)]);
+      await pump(tester);
+      await choose(tester, 'Team app');
+
+      await tester.tap(find.byTooltip('QR code').first);
+      await tester.pumpAndSettle();
+      expect(find.byType(QrCodeView), findsOneWidget);
+      expect(find.text('Team app'), findsWidgets);
+      expect(find.text("They'll also need the password."), findsOneWidget);
     });
 
     testWidgets('a key that could not be read is not called a locked drive',

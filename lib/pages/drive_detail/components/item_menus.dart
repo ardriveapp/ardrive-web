@@ -9,6 +9,8 @@ import 'package:ardrive/components/drive_detach_dialog.dart';
 import 'package:ardrive/components/drive_rename_form.dart';
 import 'package:ardrive/components/fs_entry_license_form.dart';
 import 'package:ardrive/components/hide_dialog.dart';
+import 'package:ardrive/components/qr_code/public_file_link.dart';
+import 'package:ardrive/components/qr_code/qr_code_dialog.dart';
 import 'package:ardrive/download/multiple_file_download_modal.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/components/drive_explorer_item_tile.dart';
@@ -139,15 +141,25 @@ List<ArDriveDropdownItem> driveMenuItems(
 
   return menuWithDividers([
     [
-      if (publication)
+      if (publication) ...[
         _item(
           strings.copyLink,
           ArDriveIcons.copy(size: defaultIconSize),
           height: height,
           onClick: () =>
               copyPublicationLink(context, folderId: drive.rootFolderId),
-        )
-      else
+        ),
+        _item(
+          strings.qrCode,
+          ArDriveIcons.qrCode(size: defaultIconSize),
+          height: height,
+          onClick: () => showPublicationQrCode(
+            context,
+            folderId: drive.rootFolderId,
+            title: drive.name,
+          ),
+        ),
+      ] else
         _item(
           strings.shareDrive,
           ArDriveIcons.share(size: defaultIconSize),
@@ -331,13 +343,24 @@ List<ArDriveDropdownItem> folderMenuItems(
         ),
     ],
     [
-      if (publication)
+      if (publication) ...[
         _item(
           strings.copyLink,
           ArDriveIcons.copy(size: defaultIconSize),
           height: height,
           onClick: () => copyPublicationLink(context, folderId: folder.id),
-        )
+        ),
+        _item(
+          strings.qrCode,
+          ArDriveIcons.qrCode(size: defaultIconSize),
+          height: height,
+          onClick: () => showPublicationQrCode(
+            context,
+            folderId: folder.id,
+            title: folder.name,
+          ),
+        ),
+      ]
       // Not for a ghost folder: its metadata was never found, so a link
       // naming it points the recipient at nothing.
       else if (drive != null && !folder.isGhostFolder)
@@ -470,7 +493,7 @@ List<ArDriveDropdownItem> fileMenuItems(
         ),
     ],
     [
-      if (publication)
+      if (publication) ...[
         _item(
           strings.copyLink,
           ArDriveIcons.copy(size: defaultIconSize),
@@ -480,8 +503,19 @@ List<ArDriveDropdownItem> fileMenuItems(
             folderId: file.parentFolderId,
             fileId: file.id,
           ),
-        )
-      else
+        ),
+        _item(
+          strings.qrCode,
+          ArDriveIcons.qrCode(size: defaultIconSize),
+          height: height,
+          onClick: () => showPublicationQrCode(
+            context,
+            folderId: file.parentFolderId,
+            fileId: file.id,
+            title: file.name,
+          ),
+        ),
+      ] else ...[
         _item(
           strings.shareFile,
           ArDriveIcons.share(size: defaultIconSize),
@@ -492,6 +526,26 @@ List<ArDriveDropdownItem> fileMenuItems(
             fileId: file.id,
           ),
         ),
+        // The file's own data, as the gateway serves it: public files only.
+        if (offersPublicFileLink(drive, file)) ...[
+          _item(
+            strings.copyFileLink,
+            ArDriveIcons.copy(size: defaultIconSize),
+            height: height,
+            onClick: () => copyPublicFileLink(context, file),
+          ),
+          _item(
+            strings.qrCode,
+            ArDriveIcons.qrCode(size: defaultIconSize),
+            height: height,
+            onClick: () => QrCodeDialog.show(
+              context,
+              link: publicFileLinkIn(context, file),
+              title: file.name,
+            ),
+          ),
+        ],
+      ],
       // A name for the file lives in Publish to web, beside its page. Where
       // nothing publishes, names stay reachable here.
       if (isOwner &&

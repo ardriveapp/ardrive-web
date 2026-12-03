@@ -1,3 +1,4 @@
+import 'package:ardrive/pages/drive_detail/components/hover_widget.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
@@ -19,6 +20,8 @@ class CopyableShareArtifact extends StatelessWidget {
     this.isSecret = false,
     this.alignsWithSecret = false,
     this.isKey = false,
+    this.onShowQrCode,
+    this.qrAsButton = false,
   });
 
   final String label;
@@ -44,6 +47,15 @@ class CopyableShareArtifact extends StatelessWidget {
   /// characters to check one by one.
   final bool isKey;
 
+  /// Opens the artifact's QR code, as an icon button after Copy. Null for an
+  /// artifact that is not a link: a key is never put in a code of its own.
+  final VoidCallback? onShowQrCode;
+
+  /// Whether the QR code is a secondary button labelled "QR code" instead of
+  /// an icon button: where the link is the point of the dialog, as when
+  /// publishing.
+  final bool qrAsButton;
+
   @override
   Widget build(BuildContext context) {
     final localizations = appLocalizationsOf(context);
@@ -57,6 +69,22 @@ class CopyableShareArtifact extends StatelessWidget {
       isSecret: isSecret,
       alignsWithSecret: alignsWithSecret,
       isMonospace: isKey,
+      trailing: onShowQrCode == null
+          ? null
+          : qrAsButton
+              ? ArDriveButtonNew(
+                  text: localizations.qrCode,
+                  typography: ArDriveTypographyNew.of(context),
+                  variant: ButtonVariant.secondary,
+                  size: ArDriveButtonSize.compact,
+                  icon: ArDriveIcons.qrCode(size: 16),
+                  onPressed: onShowQrCode,
+                )
+              : ArDriveIconButton(
+                  tooltip: localizations.qrCode,
+                  icon: ArDriveIcons.qrCode(size: 20),
+                  onPressed: onShowQrCode,
+                ),
     );
   }
 }

@@ -226,6 +226,16 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 50));
       });
 
+  testWidgets("a public file's toolbar copies its gateway link and scans it",
+      (tester) async {
+    await pumpPanel(tester);
+
+    expect(find.byTooltip('Share file'), findsOneWidget);
+    expect(find.byTooltip('Copy file link'), findsOneWidget);
+    expect(find.byTooltip('QR code'), findsOneWidget);
+    await takeDown(tester);
+  });
+
   testWidgets('shows each ID it offers to copy', (tester) async {
     await pumpPanel(tester);
     await openTab(tester, 'Details');
