@@ -107,6 +107,7 @@ class FileShareDialogState extends State<FileShareDialog> {
                   context,
                   link: state.fileShareLink.toString(),
                   title: state.fileName,
+                  replacesDialog: true,
                 ),
               ),
               if (state.isLoadingCipherDetails)

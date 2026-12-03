@@ -24,7 +24,6 @@ class TurboTopupFlowBloc
     listenToSessionExpiration();
     on<TurboTopupFlowEvent>(
       (event, emit) async {
-        
         if (event is TurboTopUpShowSessionExpiredView && _paid) return;
         if (event is TurboTopUpShowSuccessView) _paid = true;
         if (event is TurboTopUpShowEstimationView) {

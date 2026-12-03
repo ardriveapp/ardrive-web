@@ -1223,6 +1223,7 @@ class PublishedLink extends StatelessWidget {
                     link: link,
                     title: qrTitle!,
                     needsPassword: needsPassword,
+                    replacesDialog: true,
                   ),
         ),
         if (note != null) ...[

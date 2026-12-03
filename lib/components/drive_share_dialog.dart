@@ -100,6 +100,7 @@ class DriveShareDialogState extends State<DriveShareDialog> {
                       context,
                       link: state.driveShareLink.toString(),
                       title: state.folderName ?? state.drive.name,
+                      replacesDialog: true,
                     ),
                   ),
                   if (state.hasSeparateKeyArtifact) ...{

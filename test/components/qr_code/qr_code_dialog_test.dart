@@ -195,6 +195,54 @@ void main() {
     });
   });
 
+  testWidgets('a dialog that opens it is replaced, never stacked under it',
+      (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ActivityTracker>(
+        create: (_) => ActivityTracker(),
+        child: ArDriveTheme(
+          themeData: lightTheme(),
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (host) => AlertDialog(
+                    title: const Text('Host dialog'),
+                    actions: [
+                      TextButton(
+                        onPressed: () => QrCodeDialog.show(
+                          host,
+                          link: _publicLink,
+                          title: 'Family photos',
+                          replacesDialog: true,
+                        ),
+                        child: const Text('show code'),
+                      ),
+                    ],
+                  ),
+                ),
+                child: const Text('open host'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open host'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('show code'));
+    await tester.pumpAndSettle();
+
+    expect(code(), findsOneWidget);
+    expect(find.text('Host dialog'), findsNothing);
+  });
+
   group('on a phone', () {
     for (final dark in [false, true]) {
       testWidgets('is a bottom sheet in ${dark ? 'dark' : 'light'}',

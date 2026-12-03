@@ -24,14 +24,32 @@ abstract final class QrCodeDialog {
   ///
   /// [needsPassword] is for a page that also asks for a password, which a link
   /// cannot say. [saveFile] is for tests.
+  ///
+  /// [replacesDialog] is for a caller that is itself a dialog: the design
+  /// system never stacks a dialog on a dialog, so that one closes and the code
+  /// takes its place.
   static Future<void> show(
     BuildContext context, {
     required String link,
     required String title,
     bool needsPassword = false,
+    bool replacesDialog = false,
     Future<void> Function(IOFile file)? saveFile,
   }) {
     final sheet = MediaQuery.sizeOf(context).width < qrSheetBreakpoint;
+    if (replacesDialog) {
+      final navigator = Navigator.of(context, rootNavigator: true);
+      // The root navigator's own context outlives the dialog being closed.
+      final root = navigator.context;
+      if (navigator.canPop()) navigator.pop();
+      return show(
+        root,
+        link: link,
+        title: title,
+        needsPassword: needsPassword,
+        saveFile: saveFile,
+      );
+    }
     if (sheet) {
       return showArDriveBottomSheet<void>(
         context,
