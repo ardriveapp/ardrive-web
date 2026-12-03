@@ -23,8 +23,8 @@
 // to this branch's copies (as tool/check_private_app_release.sh does), says
 // privateApps >= 1 in publication-capabilities.json, and has a version in
 // version.json, which becomes viewer.release. The manifest and the pinned loader
-// transactions are read again on an independent gateway (ar-io.net, permagate.io,
-// ar-io.dev; never the release gateway) and must agree; if none answers, it refuses. The app's manifest points at the
+// transactions are read again on an independent gateway (arweave.net, frostor.xyz,
+// ar.anyone.tech, arweave.fllstck.dev; never the release gateway) and must agree; if none answers, it refuses. The app's manifest points at the
 // release's own loader transactions; the loader is not uploaded again.
 //
 // With --go the items are uploaded through Turbo, in this order: every
@@ -47,6 +47,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
+import zlib from 'node:zlib';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -425,12 +426,42 @@ export async function go(plan, opts, deps = {}) {
 }
 
 // ---- verify ----
-async function getBytes(url, { head = false, signal, tries = 4 } = {}) {
+/** The most one read takes in, raw and decoded (the largest legitimate read is a sealed part, 32 MiB). */
+const MAX_READ_BYTES = 48 * 1024 * 1024;
+const MAX_GUNZIP_BYTES = 8 * 1024 * 1024;
+
+/**
+ * A gateway read: { bytes, type }. A gzip body (magic 1f 8b) is decoded, as the web app's reader does: arweave.net serves
+ * gzip-stored files as they are, with no Content-Encoding, so fetch leaves them compressed. [type] is the media type
+ * essence, lower case, or null. Over the size cap, or a stream that does not decode, is an error. [decode] false is for
+ * ciphertext, which may begin 1f 8b without being gzip; [maxBytes] is the cap for this read (a release file by default, an
+ * app asset's stored length for verification).
+ */
+export async function getTyped(url, { head = false, signal, tries = 4, decode = true, maxBytes = MAX_READ_BYTES } = {}) {
   let last;
   for (let i = 0; i < tries; i++) {
     try {
       const r = await fetch(url, { method: head ? 'HEAD' : 'GET', redirect: 'follow', signal });
-      if (r.status === 200) return head ? Number(r.headers.get('content-length')) : Buffer.from(await r.arrayBuffer());
+      if (r.status === 200) {
+        if (head) return { bytes: Number(r.headers.get('content-length')), type: null };
+        if (Number(r.headers.get('content-length') || 0) > maxBytes) {
+          await r.body?.cancel().catch(() => {});
+          throw new Error('over the size cap');
+        }
+        const chunks = [];
+        let n = 0;
+        for await (const c of r.body) {
+          n += c.length;
+          if (n > maxBytes) throw new Error('over the size cap');
+          chunks.push(c);
+        }
+        let bytes = Buffer.concat(chunks);
+        if (decode && bytes.length > 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
+          bytes = zlib.gunzipSync(bytes, { maxOutputLength: MAX_GUNZIP_BYTES });
+        }
+        const type = (r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase() || null;
+        return { bytes, type };
+      }
       last = `HTTP ${r.status}`;
       if (r.status === 404 && i >= 1) break;
     } catch (e) {
@@ -441,6 +472,14 @@ async function getBytes(url, { head = false, signal, tries = 4 } = {}) {
   }
   throw new Error(`${url.replace(/^https?:\/\//, '')}: ${last}`);
 }
+
+async function getBytes(url, opts = {}) {
+  const r = await getTyped(url, opts);
+  return r.bytes;
+}
+
+/** An app asset's ciphertext is its size plus a 16-byte tag at most (gzip entries are stored at most 8 MiB): never the release-file cap. */
+const assetStoredCap = (entry) => Math.max(entry.size, 0) + 64;
 
 function decryptStored(entry, stored) {
   const key = Buffer.from(entry.key, 'base64url');
@@ -463,12 +502,22 @@ function decryptStored(entry, stored) {
  * and version.json has a version. [fetchBytes] stands in for the gateway in tests.
  * Returns { version, manifest, loaderIds } (app path -> the release's transaction id).
  */
-export const INDEPENDENT_GATEWAYS = ['https://ar-io.net', 'https://permagate.io', 'https://ar-io.dev'];
+// The same independent operators as the web app's witnesses (publication_repository.dart). ar-io.net, permagate.io and
+// ar-io.dev were dropped on 2026-12-02: broken DNS, another host's certificate and a JSON envelope around every body.
+export const INDEPENDENT_GATEWAYS = [
+  'https://arweave.net',
+  'https://frostor.xyz',
+  'https://ar.anyone.tech',
+  'https://arweave.fllstck.dev',
+];
 
 /**
- * One gateway cannot vouch for itself: the release manifest and the bytes behind its ids are read again on an independent
- * gateway (never [gateway] itself). The first that answers is the witness; it must list the same loader and unlock ids and
- * serve this branch's bytes for each pinned transaction. A disagreement refuses; no answer at all refuses with "try again".
+ * One gateway cannot vouch for itself: the release manifest and the bytes behind its ids are read again on witnesses,
+ * independent gateways (never [gateway] itself). Per file, by the same agreement rule as the web app (docs/ArweaveFS.md):
+ * one witness that lists the same id and serves this branch's bytes agrees; a difference counts only when at least two
+ * witnesses gave plausible answers that differed and none agreed; otherwise the check cannot be made and it says "try
+ * again". A plausible answer is a 200 of the primary's own media type and not a JSON envelope around the body: an
+ * error, a timeout, another type or an envelope is a failed read, never a difference.
  */
 const WITNESS_MS = 30000;
 /** [fn] with one deadline over the whole read, headers and body: when it runs out the read is aborted and the witness counts as unavailable. */
@@ -484,45 +533,105 @@ function within(fn, ms) {
   return Promise.race([fn(ac.signal), deadline]).finally(() => clearTimeout(timer));
 }
 
-async function crossCheckRelease(manifestId, pinned, { gateway, fetchBytes: fetchAny, independent, witnessMs = WITNESS_MS }) {
-  const fetchBytes = (url) => within((signal) => fetchAny(url, { signal, tries: 1 }), witnessMs);
-  const same = (g) => g.replace(/\/+$/, '') === gateway.replace(/\/+$/, '');
-  const unavailable = [];
-  for (const gw of independent.filter((g) => !same(g))) {
-    let theirs;
-    try {
-      theirs = JSON.parse((await fetchBytes(`${gw}/raw/${manifestId}`)).toString('utf8'));
-    } catch (e) {
-      unavailable.push(gw);
-      continue;
-    }
-    for (const [rp, { id, file }] of Object.entries(pinned)) {
-      const their = theirs && theirs.paths && theirs.paths[rp] && theirs.paths[rp].id;
-      if (their !== id) die(`release ${manifestId}: ${gw} lists ${rp} as another transaction than ${gateway} does; refusing`);
-      let body;
-      try {
-        body = await fetchBytes(`${gw}/raw/${id}`);
-      } catch (e) {
-        unavailable.push(gw);
-        body = null;
-        break;
-      }
-      if (sha256(body) !== sha256(fs.readFileSync(file))) die(`release ${manifestId}: ${gw} serves a ${rp} that differs from this branch's copy; refusing`);
-    }
-    if (!unavailable.includes(gw)) return gw;
+/** What [fetch] gave, as { bytes, type }: a stand-in may return a bare Buffer (no type). */
+const typed = (r) => (Buffer.isBuffer(r) ? { bytes: r, type: null } : r);
+
+/** A JSON object wrapping a body: the shape of a gateway that returns {"accept-ranges": ..., "body": "..."} instead of the data. */
+export function looksLikeEnvelope(bytes) {
+  let i = 0;
+  while (i < bytes.length && (bytes[i] === 0x20 || bytes[i] === 0x09 || bytes[i] === 0x0a || bytes[i] === 0x0d)) i++;
+  if (i >= bytes.length || bytes[i] !== 0x7b) return false;
+  try {
+    const v = JSON.parse(bytes.toString('utf8'));
+    return v !== null && typeof v === 'object' && typeof v.body === 'string' && (Object.keys(v).length === 1 || 'accept-ranges' in v || 'content-type' in v || 'headers' in v);
+  } catch (e) {
+    return false;
   }
-  die(`no independent gateway answered for release ${manifestId} (tried ${independent.filter((g) => !same(g)).join(', ')}); try again`);
 }
 
-export async function readRelease(manifestId, { gateway = GATEWAY, fetchBytes: fetchAny = getBytes, independent = INDEPENDENT_GATEWAYS, witnessMs, primaryMs = WITNESS_MS } = {}) {
+async function crossCheckRelease(manifestId, pinned, { gateway, fetchBytes: fetchAny, independent, witnessMs = WITNESS_MS, manifestType = null, primaryTypes = {} }) {
+  const fetchTyped = async (url) => typed(await within((signal) => fetchAny(url, { signal, tries: 1 }), witnessMs));
+  const originOf = (g) => {
+    try {
+      return new URL(g).origin;
+    } catch (e) {
+      return g;
+    }
+  };
+  const same = (g) => originOf(g) === originOf(gateway);
+  const witnesses = independent.filter((g) => !same(g));
+  const manifests = new Map();
+  const manifestAt = async (i) => {
+    if (manifests.has(i)) return manifests.get(i);
+    let paths = null;
+    try {
+      const { bytes, type } = await fetchTyped(`${witnesses[i]}/raw/${manifestId}`);
+      const v = type === manifestType && !looksLikeEnvelope(bytes) ? JSON.parse(bytes.toString('utf8')) : null;
+      paths = v && v.paths && typeof v.paths === 'object' && !Array.isArray(v.paths) ? v.paths : null;
+    } catch (e) {
+      paths = null;
+    }
+    manifests.set(i, paths);
+    return paths;
+  };
+  const vote = async (gw, id, expected) => {
+    let got;
+    try {
+      got = await fetchTyped(`${gw}/raw/${id}`);
+    } catch (e) {
+      return 'failed';
+    }
+    // Plausible first, as in the web app: only an answer of the primary's own type, and not an envelope, can agree or differ.
+    if (got.type !== (primaryTypes[id] ?? null) || looksLikeEnvelope(got.bytes)) return 'failed';
+    return sha256(got.bytes) === expected ? 'agree' : 'differ';
+  };
+  let preferred = null;
+  const agreedBy = new Set();
+  let cannotCheck = false;
+  for (const [rp, { id, file }] of Object.entries(pinned)) {
+    const expected = sha256(fs.readFileSync(file));
+    const order = [...(preferred === null ? [] : [preferred]), ...witnesses.map((_, i) => i).filter((i) => i !== preferred)];
+    let differs = 0;
+    let agreed = false;
+    for (const i of order) {
+      const listed = await manifestAt(i);
+      if (!listed) continue;
+      const their = listed[rp] && listed[rp].id;
+      if (their !== id) {
+        differs++;
+        continue;
+      }
+      const v = await vote(witnesses[i], id, expected);
+      if (v === 'agree') {
+        preferred = i;
+        agreedBy.add(witnesses[i]);
+        agreed = true;
+        break;
+      }
+      if (v === 'differ') differs++;
+    }
+    if (agreed) continue;
+    if (differs >= 2) die(`release ${manifestId}: ${differs} independent gateways list ${rp} as another transaction or serve other bytes for it than this branch's copy; refusing`);
+    cannotCheck = true;
+  }
+  if (cannotCheck || !agreedBy.size) die(`no independent gateway could confirm release ${manifestId} (tried ${witnesses.join(', ')}); try again`);
+  return [...agreedBy];
+}
+
+export async function readRelease(manifestId, { gateway = GATEWAY, fetchBytes: fetchAny = getTyped, independent = INDEPENDENT_GATEWAYS, witnessMs, primaryMs = WITNESS_MS } = {}) {
   // The release gateway's own reads have the same deadline over headers and body: a 200 that never finishes is "try again", not a hang.
-  const fetchBytes = (url) => within((signal) => fetchAny(url, { signal }), primaryMs).catch((e) => {
+  const fetchTyped = (url) => within((signal) => fetchAny(url, { signal }), primaryMs).then(typed).catch((e) => {
     throw new Error(`${url.replace(/^https?:\/\//, '').slice(0, 90)}: ${e.message}; try again`);
   });
+  const fetchBytes = async (url) => (await fetchTyped(url)).bytes;
+  const primaryTypes = {};
+  let manifestType = null;
   if (!TX43.test(manifestId || '')) die('--release is a manifest id of 43 characters');
   let manifest;
   try {
-    manifest = JSON.parse((await fetchBytes(`${gateway}/raw/${manifestId}`)).toString('utf8'));
+    const m = await fetchTyped(`${gateway}/raw/${manifestId}`);
+    manifestType = m.type;
+    manifest = JSON.parse(m.bytes.toString('utf8'));
   } catch (e) {
     die(`could not read release manifest ${manifestId} from ${gateway}; try again`);
   }
@@ -534,16 +643,20 @@ export async function readRelease(manifestId, { gateway = GATEWAY, fetchBytes: f
   for (const [p, [file]] of Object.entries(LOADER_FILES)) {
     const rp = releasePathOf(p);
     loaderIds[p] = idOf(rp);
-    const body = await fetchBytes(`${gateway}/${manifestId}/${rp}`);
+    const got = await fetchTyped(`${gateway}/${manifestId}/${rp}`);
+    primaryTypes[loaderIds[p]] = got.type;
+    const body = got.bytes;
     if (sha256(body) !== sha256(fs.readFileSync(path.join(repo, file)))) die(`release ${manifestId} serves a ${rp} that differs from this branch's copy`);
   }
   idOf('private-app/unlock.html');
-  const unlock = await fetchBytes(`${gateway}/${manifestId}/private-app/unlock.html`);
+  const unlockGot = await fetchTyped(`${gateway}/${manifestId}/private-app/unlock.html`);
+  primaryTypes[idOf('private-app/unlock.html')] = unlockGot.type;
+  const unlock = unlockGot.bytes;
   if (sha256(unlock) !== sha256(fs.readFileSync(UNLOCK_HTML))) die(`release ${manifestId} serves a private-app/unlock.html that differs from this branch's copy`);
-  const witness = await crossCheckRelease(
+  const witnesses = await crossCheckRelease(
     manifestId,
     { ...Object.fromEntries(Object.entries(LOADER_FILES).map(([p, [file]]) => [releasePathOf(p), { id: loaderIds[p], file: path.join(repo, file) }])), 'private-app/unlock.html': { id: idOf('private-app/unlock.html'), file: UNLOCK_HTML } },
-    { gateway, fetchBytes: fetchAny, independent, witnessMs },
+    { gateway, fetchBytes: fetchAny, independent, witnessMs, manifestType, primaryTypes },
   );
   idOf('publication-capabilities.json');
   const caps = JSON.parse((await fetchBytes(`${gateway}/${manifestId}/publication-capabilities.json`)).toString('utf8'));
@@ -551,7 +664,7 @@ export async function readRelease(manifestId, { gateway = GATEWAY, fetchBytes: f
   idOf('version.json');
   const version = JSON.parse((await fetchBytes(`${gateway}/${manifestId}/version.json`)).toString('utf8')).version;
   if (typeof version !== 'string' || !version) die(`release ${manifestId}: version.json has no version`);
-  return { version, manifest: manifestId, loaderIds, witness };
+  return { version, manifest: manifestId, loaderIds, witness: witnesses[0], witnesses };
 }
 
 export async function verify(manifestId, { root = defaultRoot(), gateway = GATEWAY, deep = false, log = console.log } = {}) {
@@ -583,7 +696,7 @@ export async function verify(manifestId, { root = defaultRoot(), gateway = GATEW
   ok(config.sealed.txId === manifest.paths.sealed.id, 'publication.json names the manifest\'s sealed block');
   ok(config.scope?.type === 'app', 'scope is app');
   ok(typeof config.viewer?.release === 'string' && config.viewer.release !== 'branch' && TX43.test(config.viewer?.manifest || ''), 'viewer names a release (not the preview placeholder)');
-  const sealedBytes = await getBytes(`${gateway}/raw/${config.sealed.txId}`);
+  const sealedBytes = await getBytes(`${gateway}/raw/${config.sealed.txId}`, { decode: false });
   const opened = openPage({ config, sealedBytes, linkKey: saved.linkKey });
   const block = opened.block;
   log(`sealed block ${config.sealed.txId}: ${sealedBytes.length} bytes, opens with the saved key, ${Object.keys(block.paths).length} entries`);
@@ -602,7 +715,7 @@ export async function verify(manifestId, { root = defaultRoot(), gateway = GATEW
         const len = await getBytes(`${gateway}/raw/${e.dataTxId}`, { head: true });
         checkStoredLength(e, len);
         if (deep || p === block.index) {
-          const plain = decryptStored(e, await getBytes(`${gateway}/raw/${e.dataTxId}`));
+          const plain = decryptStored(e, await getBytes(`${gateway}/raw/${e.dataTxId}`, { decode: false, maxBytes: assetStoredCap(e) }));
           if (plain.length !== e.size) throw new Error(`decrypts to ${plain.length} bytes, not ${e.size}`);
         }
         checked++;
@@ -663,7 +776,7 @@ export async function main(argv) {
   const password = o.passwordEnv ? (process.env[o.passwordEnv] ?? die(`${o.passwordEnv} is not set`)) : o.password;
   const plan = buildPlan({ appDir, label: o.name, root, password, index: o.index || 'index.html', spa: !!o.spa, title: o.title, reuse: !!o.go });
   const release = o.go ? await readRelease(o.release, { gateway: o.releaseGateway || GATEWAY }) : null;
-  if (release) console.log(`release  ${release.version} (${release.manifest}), loader files and unlock.html match this branch (also read on ${release.witness})`);
+  if (release) console.log(`release  ${release.version} (${release.manifest}), loader files and unlock.html match this branch (each file also confirmed by one of: ${release.witnesses.join(', ')})`);
   const items = itemsOf(plan, release);
   const total = items.reduce((n, i) => n + i.bytes, 0);
   const dataBytes = plan.files.reduce((n, f) => n + f.storedBytes, 0);
