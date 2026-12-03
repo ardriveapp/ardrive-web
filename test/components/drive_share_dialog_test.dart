@@ -135,6 +135,44 @@ void main() {
       expect(find.text('Share drive with others'), findsOneWidget);
     });
 
+    for (final (name, size) in [
+      ('desktop', const Size(1200, 1600)),
+      ('phone', const Size(390, 844)),
+    ]) {
+      testWidgets('lines the link row up with the access key row on a $name',
+          (tester) async {
+        await pumpState(
+          tester,
+          DriveShareLoadSuccess(
+            drive: drive(isPrivate: true),
+            driveShareLink:
+                Uri.parse('https://app.ardrive.io/#/drives/$driveId'),
+            driveKeyBase64: driveKeyBase64,
+            keyIsInLink: false,
+          ),
+        );
+        tester.view.physicalSize = size;
+
+        await tester.pump();
+        double right(Finder f) => tester.getTopRight(f.first).dx;
+        final fields = find.byType(ArDriveCopyField).evaluate().toList();
+        Finder box(int i) => find.descendant(
+            of: find.byWidget(fields[i].widget),
+            matching: find.byType(ArDriveTextFieldNew));
+        expect(right(box(0)), right(box(1)), reason: 'fields');
+        expect(
+          tester
+              .getTopLeft(find.text('Copy link', findRichText: true).first)
+              .dx,
+          tester.getTopLeft(find.text('Copy key', findRichText: true).first).dx,
+        );
+        final eye = find.byWidgetPredicate(
+            (w) => w is IconButton && w.tooltip == 'Show access key');
+        expect(tester.getCenter(find.byTooltip('QR code').first).dx,
+            tester.getCenter(eye.first).dx);
+      });
+    }
+
     testWidgets('a keyless private drive does not claim the link is enough',
         (tester) async {
       // The old copy - "Anyone can access this private drive using the link

@@ -46,6 +46,15 @@ class FileShareDialog extends StatefulWidget {
 }
 
 class FileShareDialogState extends State<FileShareDialog> {
+  /// Copy link and Copy key take one width, so the two rows line up.
+  double _copyWidth(BuildContext context) => ArDriveCopyField.labelWidth(
+        context,
+        [
+          appLocalizationsOf(context).copyLink,
+          appLocalizationsOf(context).copyAccessKey,
+        ],
+      );
+
   @override
   Widget build(BuildContext context) {
     final typography = ArDriveTypographyNew.of(context);
@@ -105,6 +114,8 @@ class FileShareDialogState extends State<FileShareDialog> {
                   // the key in it. A keyless link is not worth hiding.
                   isSecret: state.keyIsInLink,
                   alignsWithSecret: state.hasSeparateKeyArtifact,
+                  copyLabelWidth:
+                      state.hasSeparateKeyArtifact ? _copyWidth(context) : null,
                   // Not while the link is unfinished or could not be: the code
                   // would freeze a link that cannot yet say the file is
                   // encrypted, and hand it over.
@@ -156,6 +167,7 @@ class FileShareDialogState extends State<FileShareDialog> {
                     revealLabel: appLocalizationsOf(context).shareFileRevealKey,
                     isSecret: true,
                     isKey: true,
+                    copyLabelWidth: _copyWidth(context),
                   ),
                   _HelperText(
                     appLocalizationsOf(context).shareFileSendKeySeparately,

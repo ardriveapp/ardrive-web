@@ -44,6 +44,15 @@ class DriveShareDialog extends StatefulWidget {
 }
 
 class DriveShareDialogState extends State<DriveShareDialog> {
+  /// Copy link and Copy key take one width, so the two rows line up.
+  double _copyWidth(BuildContext context) => ArDriveCopyField.labelWidth(
+        context,
+        [
+          appLocalizationsOf(context).copyLink,
+          appLocalizationsOf(context).copyAccessKey,
+        ],
+      );
+
   @override
   Widget build(BuildContext context) =>
       // The QR code swaps in for the dialog and back; the cubit is untouched.
@@ -97,6 +106,9 @@ class DriveShareDialogState extends State<DriveShareDialog> {
                     // share, which is the opposite of the point.
                     isSecret: state.keyIsInLink,
                     alignsWithSecret: state.hasSeparateKeyArtifact,
+                    copyLabelWidth: state.hasSeparateKeyArtifact
+                        ? _copyWidth(context)
+                        : null,
                     onShowQrCode: () => QrSwapScope.show(
                       context,
                       QrRequest(
@@ -118,6 +130,7 @@ class DriveShareDialogState extends State<DriveShareDialog> {
                           appLocalizationsOf(context).shareFileRevealKey,
                       isSecret: true,
                       isKey: true,
+                      copyLabelWidth: _copyWidth(context),
                     ),
                     _HelperText(
                       appLocalizationsOf(context).shareDriveSendKeySeparately,

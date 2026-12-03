@@ -23,6 +23,7 @@ class CopyableShareArtifact extends StatelessWidget {
     this.onShowQrCode,
     this.qrAsButton = false,
     this.qrFocusNode,
+    this.copyLabelWidth,
   });
 
   final String label;
@@ -61,6 +62,9 @@ class CopyableShareArtifact extends StatelessWidget {
   /// closed.
   final FocusNode? qrFocusNode;
 
+  /// See [ArDriveCopyField.copyLabelWidth].
+  final double? copyLabelWidth;
+
   @override
   Widget build(BuildContext context) {
     final localizations = appLocalizationsOf(context);
@@ -74,6 +78,7 @@ class CopyableShareArtifact extends StatelessWidget {
       isSecret: isSecret,
       alignsWithSecret: alignsWithSecret,
       isMonospace: isKey,
+      copyLabelWidth: copyLabelWidth,
       trailing: onShowQrCode == null
           ? null
           : qrAsButton
@@ -88,7 +93,8 @@ class CopyableShareArtifact extends StatelessWidget {
                 )
               : ArDriveIconButton(
                   tooltip: localizations.qrCode,
-                  icon: ArDriveIcons.qrCode(size: 20),
+                  // The reveal eye's size, which this sits beside.
+                  icon: ArDriveIcons.qrCode(size: 24),
                   focusNode: qrFocusNode,
                   onPressed: onShowQrCode,
                 ),

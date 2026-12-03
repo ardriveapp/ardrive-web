@@ -27,8 +27,13 @@ void main() {
 
   setUp(() => cubit = MockFileShareCubit());
 
-  Future<void> pumpState(WidgetTester tester, FileShareState state) async {
-    tester.view.physicalSize = const Size(1200, 1600);
+  Future<void> pumpState(
+    WidgetTester tester,
+    FileShareState state, {
+    Size size = const Size(1200, 1600),
+    double textScale = 0.5,
+  }) async {
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
@@ -51,7 +56,7 @@ void main() {
           // overflow the dialog here though it fits in the app.
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context)
-                .copyWith(textScaler: const TextScaler.linear(0.5)),
+                .copyWith(textScaler: TextScaler.linear(textScale)),
             child: child!,
           ),
           home: Scaffold(
@@ -128,6 +133,53 @@ void main() {
       find.byWidgetPredicate((w) => w is ArDriveCopyField && w.label == 'Link'),
     );
     expect(field.trailing, isNotNull);
+  });
+
+  for (final (name, size) in [
+    ('desktop', const Size(1200, 1600)),
+    ('phone', const Size(390, 844)),
+  ]) {
+    // The link row and the access key row are one grid: fields, the eye and
+    // the QR code, and the two Copy labels end on the same edges.
+    testWidgets('lines the link row up with the access key row on a $name',
+        (tester) async {
+      await pumpState(tester, privateFile(), size: size);
+
+      double right(Finder f) => tester.getTopRight(f.first).dx;
+      final fields = find.byType(ArDriveCopyField).evaluate().toList();
+      expect(fields, hasLength(2));
+      Finder fieldBox(int i) => find.descendant(
+          of: find.byWidget(fields[i].widget),
+          matching: find.byType(ArDriveTextFieldNew));
+      expect(right(fieldBox(0)), right(fieldBox(1)), reason: 'fields');
+
+      // The labels start on one edge: they are a column.
+      expect(
+        tester.getTopLeft(find.text('Copy link', findRichText: true).first).dx,
+        tester.getTopLeft(find.text('Copy key', findRichText: true).first).dx,
+        reason: 'copy labels',
+      );
+      final eye = find.byWidgetPredicate(
+          (w) => w is IconButton && w.tooltip == 'Show access key');
+      final qr = find.byTooltip('QR code');
+      // Both sit in the same column, centred.
+      expect(tester.getCenter(qr.first).dx, tester.getCenter(eye.first).dx);
+    });
+  }
+
+  testWidgets('the key toggle label wraps on a phone instead of overflowing',
+      (tester) async {
+    await pumpState(
+      tester,
+      privateFile(),
+      size: const Size(390, 844),
+      textScale: 1,
+    );
+    expect(tester.takeException(), isNull);
+    expect(
+      find.textContaining('Include the key in the link'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('offers no QR code while the link is still being finished',

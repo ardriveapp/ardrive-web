@@ -27,6 +27,7 @@ class ArDriveCopyField extends StatefulWidget {
     this.alignsWithSecret = false,
     this.isMonospace = false,
     this.trailing,
+    this.copyLabelWidth,
   }) : assert(!isSecret || revealLabel != null,
             'A secret needs a label for its reveal control');
 
@@ -60,8 +61,34 @@ class ArDriveCopyField extends StatefulWidget {
   /// character can be told apart. A link stays in the body face.
   final bool isMonospace;
 
-  /// A control after Copy, such as an icon button for the value's QR code.
+  /// A control for the value, such as an icon button for its QR code: in the
+  /// reveal control's slot when [alignsWithSecret] reserves one, else after
+  /// Copy. A secret's own reveal keeps its slot, and the control follows Copy.
   final Widget? trailing;
+
+  /// The width Copy takes, when this field sits above or below another whose
+  /// Copy has a different label: both get the wider one's, so their fields,
+  /// reveal slots and labels end on the same edges. See [labelWidth].
+  final double? copyLabelWidth;
+
+  /// The width of the widest of [labels] as Copy draws them.
+  static double labelWidth(BuildContext context, Iterable<String> labels) {
+    final style = ArDriveTypographyNew.of(context)
+        .paragraphNormal(fontWeight: ArFontWeight.semiBold);
+    var widest = 0.0;
+    for (final label in labels) {
+      final painter = TextPainter(
+        text: TextSpan(text: label, style: style),
+        textDirection: TextDirection.ltr,
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 1,
+      )..layout();
+      if (painter.width > widest) widest = painter.width;
+      painter.dispose();
+    }
+    // A little over, for the underline and rounding.
+    return widest.ceilToDouble() + 2;
+  }
 
   @override
   State<ArDriveCopyField> createState() => _ArDriveCopyFieldState();
@@ -173,6 +200,13 @@ class _ArDriveCopyFieldState extends State<ArDriveCopyField> {
     );
   }
 
+  Widget _copyLink() => ArDriveLink(
+        key: _copyKey,
+        text: widget.copyLabel,
+        onTap: _copy,
+        isAction: true,
+      );
+
   @override
   Widget build(BuildContext context) {
     final typography = ArDriveTypographyNew.of(context);
@@ -256,17 +290,27 @@ class _ArDriveCopyFieldState extends State<ArDriveCopyField> {
                           ),
                         ),
                       )
-                    : null,
+                    // No reveal here, but a key's row below has one: the trailing
+                    // control takes the eye's place, so the two rows' fields,
+                    // buttons and labels line up.
+                    : widget.trailing == null
+                        ? null
+                        : Center(child: widget.trailing),
               ),
             ],
             const SizedBox(width: ArDriveSpacing.sm),
-            ArDriveLink(
-              key: _copyKey,
-              text: widget.copyLabel,
-              onTap: _copy,
-              isAction: true,
-            ),
-            if (widget.trailing != null) ...[
+            widget.copyLabelWidth == null
+                ? _copyLink()
+                : SizedBox(
+                    width: widget.copyLabelWidth,
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: _copyLink(),
+                    ),
+                  ),
+            // After Copy, unless the eye's slot holds it.
+            if (widget.trailing != null &&
+                !(widget.alignsWithSecret && !widget.isSecret)) ...[
               const SizedBox(width: ArDriveSpacing.xxs),
               widget.trailing!,
             ],

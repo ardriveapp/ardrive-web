@@ -183,7 +183,9 @@ class ArDriveToggleSwitchState extends State<ArDriveToggleSwitch> {
               const SizedBox(
                 width: 8,
               ),
-              widget.alignRight ? _toggle() : textWidget
+              // Wraps in a narrow space, as the label beside the end switch
+              // does, rather than running off it.
+              widget.alignRight ? _toggle() : Flexible(child: textWidget),
             ],
           ),
         ),
