@@ -170,7 +170,7 @@ void main() {
   group('qrLayout', () {
     test('is at least 240 wide, in whole pixels per module', () {
       for (final modules in [21, 25, 41, 57, 77, 101]) {
-        final layout = qrLayout(modules);
+        final layout = qrLayout(modules)!;
         final total = modules + 2 * qrQuietZoneModules;
         expect(layout.size, greaterThanOrEqualTo(240), reason: '$modules');
         expect(layout.size, layout.modulePixels * total);
@@ -180,9 +180,15 @@ void main() {
 
     test('a narrow place shrinks it, never under 2 px a module', () {
       final fits = qrLayout(57, maxSize: 300);
-      expect(fits.size, lessThanOrEqualTo(300));
-      final tight = qrLayout(57, maxSize: 100);
-      expect(tight.modulePixels, 2);
+      expect(fits!.size, lessThanOrEqualTo(300));
+      final floor = qrLayout(57, maxSize: 130);
+      expect(floor!.modulePixels, 2);
+    });
+
+    test('no layout when even 2 px a module is too wide', () {
+      // 169 modules and the quiet zone is 177 across, 354 at 2 px.
+      expect(qrLayout(169, maxSize: 312), isNull);
+      expect(qrLayout(169)!.modulePixels, 2);
     });
   });
 }

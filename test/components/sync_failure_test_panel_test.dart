@@ -16,6 +16,13 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
 
+    // Every error the framework reports, not just the first the test binding
+    // keeps: layout errors arrive together as "Multiple exceptions".
+    final errors = <FlutterErrorDetails>[];
+    final previous = FlutterError.onError;
+    FlutterError.onError = errors.add;
+    addTearDown(() => FlutterError.onError = previous);
+
     final sync = _MockSyncCubit();
     whenListen(sync, const Stream<SyncState>.empty(), initialState: SyncIdle());
     await tester.pumpWidget(
@@ -32,12 +39,14 @@ void main() {
     await tester.tap(find.byTooltip('Sync Failure Simulator'));
     await tester.pumpAndSettle();
 
-    // The test font is wide, so the panel may overflow here; what it must not
-    // do is fail to lay out a flexible child in a row with no width limit.
-    Object? error;
-    while ((error = tester.takeException()) != null) {
-      expect(error.toString(), isNot(contains('non-zero flex')));
-    }
+    FlutterError.onError = previous;
+    // The test font is wide, so the panel may overflow here; any other layout
+    // error is a failure, a flex child with no width limit above all.
+    final unexpected = [
+      for (final e in errors)
+        if (!e.exceptionAsString().contains('overflowed by')) e,
+    ];
+    expect(unexpected.map((e) => e.exceptionAsString()), isEmpty);
     expect(find.text('Simulator Status'), findsOneWidget);
     expect(find.byType(ArDriveToggleSwitch), findsWidgets);
   });

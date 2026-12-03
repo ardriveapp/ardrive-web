@@ -131,6 +131,23 @@ class _QrCodeContentState extends State<QrCodeContent> {
     });
   }
 
+  /// How wide the code may be drawn: the dialog or sheet's width less its
+  /// padding, a phone's dialog being the screen less its gutter.
+  double _maxCodeSize(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    return widget.inSheet
+        ? width - 2 * 24
+        : math.min(qrDialogWidth, width - 32) - 2 * ArDriveSpacing.lg;
+  }
+
+  /// The code's layout, or null when the link has no code that fits.
+  ({int modulePixels, double size})? _layout(BuildContext context) {
+    final image = _image;
+    return image == null
+        ? null
+        : qrLayout(image.moduleCount, maxSize: _maxCodeSize(context));
+  }
+
   Future<void> _download() async {
     try {
       final image = _image;
@@ -165,7 +182,8 @@ class _QrCodeContentState extends State<QrCodeContent> {
       ),
       ModalAction(
         title: strings.download,
-        isEnable: _image != null,
+        // Nothing to save when no code fits.
+        isEnable: _layout(context) != null,
         action: _download,
       ),
     ];
@@ -175,7 +193,7 @@ class _QrCodeContentState extends State<QrCodeContent> {
       content = ArDriveBottomSheet(
         title: widget.title,
         closeLabel: onBack == null ? strings.close : strings.back,
-        content: _body(context, MediaQuery.sizeOf(context).width - 2 * 24),
+        content: _body(context),
         actions: actions,
       );
     } else {
@@ -185,12 +203,7 @@ class _QrCodeContentState extends State<QrCodeContent> {
         width: qrDialogWidth,
         hasCloseButton: true,
         scrollableContent: true,
-        content: _body(
-          context,
-          // A phone's dialog is the screen less its gutter.
-          math.min(qrDialogWidth, MediaQuery.sizeOf(context).width - 32) -
-              2 * ArDriveSpacing.lg,
-        ),
+        content: _body(context),
         actions: actions,
       );
     }
@@ -202,14 +215,12 @@ class _QrCodeContentState extends State<QrCodeContent> {
     );
   }
 
-  Widget _body(BuildContext context, double maxCodeSize) {
+  Widget _body(BuildContext context) {
     final strings = appLocalizationsOf(context);
     final typography = ArDriveTypographyNew.of(context);
     final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
     final image = _image;
-    final layout = image == null
-        ? null
-        : qrLayout(image.moduleCount, maxSize: maxCodeSize);
+    final layout = _layout(context);
     final note = qrKeyNoteFor(
       widget.link,
       needsPassword: widget.needsPassword,

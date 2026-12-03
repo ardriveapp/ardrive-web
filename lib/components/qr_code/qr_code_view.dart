@@ -28,15 +28,17 @@ QrImage qrImageFor(String link) => QrImage(
 /// the pixels each module takes: whole pixels, so every edge is sharp.
 ///
 /// At least [qrMinSize] wide, and never under [qrMinModulePixels] a module;
-/// [maxSize] only holds it in a narrow place, and does so down to the module
-/// floor.
-({int modulePixels, double size}) qrLayout(int modules, {double? maxSize}) {
+/// [maxSize] holds it in a narrow place, shrinking it down to the module
+/// floor. Null when even that is wider than [maxSize]: no code of this many
+/// modules fits there, and a clipped code is not a code.
+({int modulePixels, double size})? qrLayout(int modules, {double? maxSize}) {
   final total = modules + 2 * qrQuietZoneModules;
   var pixels = (qrMinSize / total).ceil();
   if (maxSize != null && pixels * total > maxSize) {
     pixels = (maxSize / total).floor();
   }
   if (pixels < qrMinModulePixels) pixels = qrMinModulePixels;
+  if (maxSize != null && pixels * total > maxSize) return null;
   return (modulePixels: pixels, size: (pixels * total).toDouble());
 }
 

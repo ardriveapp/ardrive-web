@@ -3,6 +3,7 @@ import 'package:ardrive/pages/drive_detail/components/hover_widget.dart'
 import 'package:ardrive/components/qr_code/qr_code_dialog.dart';
 import 'package:ardrive/components/qr_code/qr_code_view.dart';
 import 'package:ardrive/core/activity_tracker.dart';
+import 'package:ardrive/utils/show_general_dialog.dart';
 import 'package:ardrive_io/ardrive_io.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
@@ -213,28 +214,45 @@ void main() {
               localizationsDelegates: AppLocalizations.localizationsDelegates,
               supportedLocales: AppLocalizations.supportedLocales,
               home: Scaffold(
-                body: QrSwapHost(
-                  child: Builder(
-                    builder: (context) => Column(
-                      children: [
-                        const _Counter(),
-                        Builder(
-                          builder: (context) => ArDriveIconButton(
-                            tooltip: 'QR code',
-                            icon: ArDriveIcons.qrCode(),
-                            focusNode: QrSwapScope.maybeOf(context)!.focusNode,
-                            onPressed: () => QrSwapScope.show(
-                              context,
-                              const QrRequest(
-                                link: _keyedLink,
-                                title: 'Family photos',
-                                needsAccessKey: true,
+                body: Builder(
+                  // Opened as production opens its hosts: by showArDriveDialog.
+                  builder: (context) => TextButton(
+                    onPressed: () => showArDriveDialog(
+                      context,
+                      content: QrSwapHost(
+                        child: ArDriveStandardModalNew(
+                          title: 'Host dialog',
+                          content: Column(
+                            children: [
+                              const _Counter(),
+                              Builder(
+                                builder: (context) => ArDriveIconButton(
+                                  tooltip: 'QR code',
+                                  icon: ArDriveIcons.qrCode(),
+                                  focusNode:
+                                      QrSwapScope.maybeOf(context)!.focusNode,
+                                  onPressed: () => QrSwapScope.show(
+                                    context,
+                                    const QrRequest(
+                                      link: _keyedLink,
+                                      title: 'Family photos',
+                                      needsAccessKey: true,
+                                    ),
+                                  ),
+                                ),
                               ),
-                            ),
+                            ],
                           ),
+                          actions: [
+                            ModalAction.close(
+                              title: 'Close',
+                              action: () => Navigator.of(context).pop(),
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
+                    child: const Text('open host'),
                   ),
                 ),
               ),
@@ -242,6 +260,8 @@ void main() {
           ),
         ),
       );
+      await tester.tap(find.text('open host'));
+      await tester.pumpAndSettle();
     }
 
     testWidgets('Back returns to the dialog with its state kept',
@@ -312,6 +332,19 @@ void main() {
       final long = tester.getSize(find.byType(ArDriveCard).last).width;
       expect(short, qrDialogWidth);
       expect(long, qrDialogWidth);
+    });
+
+    testWidgets('a link whose code cannot fit says so instead of clipping',
+        (tester) async {
+      // 2,000 characters make a 169-module code: 354 px at 2 px a module, in
+      // a dialog with 312 to give.
+      await open(tester, link: 'https://ardrive.net/${'a' * 2000}');
+      expect(tester.takeException(), isNull);
+      expect(find.text('This link is too long for a QR code.'), findsOneWidget);
+      expect(code(), findsNothing);
+      final download = tester.widget<ArDriveButtonNew>(
+          find.widgetWithText(ArDriveButtonNew, 'Download'));
+      expect(download.isDisabled, isTrue);
     });
 
     testWidgets('says the access key is needed', (tester) async {
