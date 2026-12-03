@@ -358,6 +358,8 @@ class _PublishedViewState extends State<PublishedView> {
                       : widget.file?.name ??
                           widget.folder?.name ??
                           widget.drive.name,
+              qrTitleIsFileName:
+                  !_isApp && !_isPrivatePage && widget.file != null,
               needsPassword: _hasPassword,
               isSecret: _fileKey != null && !_hasPassword,
               note: [

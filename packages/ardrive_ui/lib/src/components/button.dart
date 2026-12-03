@@ -160,13 +160,14 @@ class _ArDriveButtonNewState extends State<ArDriveButtonNew> {
   /// Whether the button has focus from the keyboard, which draws the ring.
   bool _keyboardFocused = false;
 
-  /// For an [ArDriveButtonNew.autofocus] button: whether a key was in use when
-  /// it appeared, or has been pressed since. Until then it holds focus without
-  /// showing it, so a dialog opened with the mouse doesn't open with a ring and
-  /// a pressed look on its button.
-  late bool _keyUsed = HardwareKeyboard.instance.logicalKeysPressed.isNotEmpty;
+  /// For an [ArDriveButtonNew.autofocus] button that appeared with no key in
+  /// use: it holds focus without showing it, so a dialog opened with the mouse
+  /// doesn't open with a ring and a pressed look on its button. Lifted when the
+  /// focus leaves, so Tab coming back to it shows the ring as on any button.
+  late bool _focusHidden =
+      widget.autofocus && HardwareKeyboard.instance.logicalKeysPressed.isEmpty;
 
-  bool get _showsFocus => _keyboardFocused && (!widget.autofocus || _keyUsed);
+  bool get _showsFocus => _keyboardFocused && !_focusHidden;
 
   @override
   Widget build(BuildContext context) {
@@ -176,15 +177,12 @@ class _ArDriveButtonNewState extends State<ArDriveButtonNew> {
       canRequestFocus: false,
       skipTraversal: true,
       includeSemantics: false,
-      onFocusChange: (focused) => setState(() => _keyboardFocused = focused &&
-          FocusManager.instance.highlightMode ==
-              FocusHighlightMode.traditional),
-      onKeyEvent: (node, event) {
-        if (widget.autofocus && !_keyUsed && event is KeyDownEvent) {
-          setState(() => _keyUsed = true);
-        }
-        return KeyEventResult.ignored;
-      },
+      onFocusChange: (focused) => setState(() {
+        _keyboardFocused = focused &&
+            FocusManager.instance.highlightMode ==
+                FocusHighlightMode.traditional;
+        if (!focused) _focusHidden = false;
+      }),
       child: CustomPaint(
         foregroundPainter: _showsFocus
             ? ArDriveFocusRingPainter(
@@ -241,8 +239,7 @@ class _ArDriveButtonNewState extends State<ArDriveButtonNew> {
       overlayColor:
           MaterialStateProperty.resolveWith<Color>((Set<MaterialState> states) {
         // Focused without a key: no tint, so it doesn't look pressed.
-        if (widget.autofocus &&
-            !_keyUsed &&
+        if (_focusHidden &&
             states.contains(MaterialState.focused) &&
             !states.contains(MaterialState.hovered) &&
             !states.contains(MaterialState.pressed)) {
@@ -319,6 +316,8 @@ class _ArDriveButtonNewState extends State<ArDriveButtonNew> {
           maxHeight: buttonH,
         ),
         child: TextButton(
+          autofocus: widget.autofocus,
+          focusNode: widget.focusNode,
           onPressed: widget.onPressed,
           style: style,
           child: widget.content!,

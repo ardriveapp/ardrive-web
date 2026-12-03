@@ -90,6 +90,7 @@ class QrCodeContent extends StatefulWidget {
     this.titleIsFileName = false,
     this.isFileLink = false,
     this.isPending = false,
+    this.hasCloseButton = true,
     this.width,
     this.onBack,
     this.saveFile,
@@ -117,6 +118,9 @@ class QrCodeContent extends StatefulWidget {
 
   /// Whether the file's data is still pending: its link may not open yet.
   final bool isPending;
+
+  /// Whether the dialog has an X: a swap has one only where its host does.
+  final bool hasCloseButton;
 
   /// The dialog's width: the host's, in a swap, so it doesn't jump. The code's
   /// own dialog is [qrDialogWidth].
@@ -234,8 +238,12 @@ class _QrCodeContentState extends State<QrCodeContent> {
         title: widget.title,
         // One width whatever the link; the code is centred in it.
         width: widget.width ?? qrDialogWidth,
-        hasCloseButton: true,
-        close: () => Navigator.of(context).pop(),
+        hasCloseButton: widget.hasCloseButton,
+        // The X's name in the reader's language: with no Close action (a swap
+        // has Back), the modal would say the English default.
+        closeLabel: strings.close,
+        // The X's name in the reader's language: with no Close action (a swap
+        // has Back), the modal would say the English default.
         scrollableContent: true,
         content: _body(context),
         actions: actions,
@@ -341,6 +349,7 @@ class QrRequest {
     this.titleIsFileName = false,
     this.isFileLink = false,
     this.isPending = false,
+    this.hostHasClose = true,
   });
 
   final String link;
@@ -351,6 +360,9 @@ class QrRequest {
   final bool titleIsFileName;
   final bool isFileLink;
   final bool isPending;
+
+  /// Whether the dialog that swaps to the code has an X of its own.
+  final bool hostHasClose;
 }
 
 /// Lets a dialog swap its own contents for a QR code and back, in place.
@@ -426,6 +438,7 @@ class _QrSwapHostState extends State<QrSwapHost> {
               titleIsFileName: request.titleIsFileName,
               isFileLink: request.isFileLink,
               isPending: request.isPending,
+              hasCloseButton: request.hostHasClose,
               width: _hostWidth,
               inSheet: false,
               onBack: _back,

@@ -1,6 +1,7 @@
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -290,5 +291,72 @@ void main() {
     await tester.pump();
     expect(find.bySemanticsLabel('Get a name'), findsOneWidget);
     semantics.dispose();
+  });
+
+  group('an autofocus button', () {
+    bool ringShown(WidgetTester tester) => tester
+        .widgetList<CustomPaint>(find.byType(CustomPaint))
+        .any((p) => p.foregroundPainter is ArDriveFocusRingPainter);
+
+    Widget app({required FocusNode other}) => ArDriveApp(
+          builder: (context) => MaterialApp(
+            home: Scaffold(
+              body: Row(
+                children: [
+                  Focus(
+                    focusNode: other,
+                    child: const SizedBox(width: 20, height: 20),
+                  ),
+                  ArDriveButtonNew(
+                    text: 'Back',
+                    typography: ArDriveTypographyNew.of(context),
+                    autofocus: true,
+                    onPressed: () {},
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+
+    testWidgets(
+        'holds focus without a ring when it appears with no key, and '
+        'shows the ring when Tab brings focus back', (tester) async {
+      final other = FocusNode();
+      addTearDown(other.dispose);
+      await tester.pumpWidget(app(other: other));
+      await tester.pump();
+      // Opened with the mouse: focused, and nothing to show for it.
+      expect(ringShown(tester), isFalse);
+
+      // Focus leaves, then Tab brings it back to the button.
+      other.requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(ringShown(tester), isTrue);
+    });
+
+    testWidgets('an autofocus button with content takes focus too',
+        (tester) async {
+      final node = FocusNode();
+      addTearDown(node.dispose);
+      await tester.pumpWidget(ArDriveApp(
+        builder: (context) => MaterialApp(
+          home: Scaffold(
+            body: ArDriveButtonNew(
+              text: 'Back',
+              typography: ArDriveTypographyNew.of(context),
+              autofocus: true,
+              focusNode: node,
+              content: const Text('Back'),
+              onPressed: () {},
+            ),
+          ),
+        ),
+      ));
+      await tester.pump();
+      expect(node.hasFocus, isTrue);
+    });
   });
 }

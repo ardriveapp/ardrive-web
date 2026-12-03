@@ -255,7 +255,11 @@ void main() {
   });
 
   group('swapped into a dialog', () {
-    Future<void> pumpHost(WidgetTester tester, {Size? size}) async {
+    Future<void> pumpHost(
+      WidgetTester tester, {
+      Size? size,
+      Locale? locale,
+    }) async {
       tester.view.physicalSize = size ?? const Size(1280, 900);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -265,6 +269,7 @@ void main() {
           child: ArDriveTheme(
             themeData: lightTheme(),
             child: MaterialApp(
+              locale: locale,
               localizationsDelegates: AppLocalizations.localizationsDelegates,
               supportedLocales: AppLocalizations.supportedLocales,
               home: Scaffold(
@@ -353,6 +358,20 @@ void main() {
       await tester.pumpAndSettle();
       expect(code(), findsNothing);
       expect(find.text('Host dialog'), findsNothing);
+    });
+
+    testWidgets('the X is named in the reader\'s language, not the default',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      await pumpHost(tester, locale: const Locale('es'));
+      await tester.tap(find.byTooltip('QR code'));
+      await tester.pumpAndSettle();
+
+      // A swap has Back, not a Close action, so the modal would fall back to
+      // its English "Close" for the X.
+      expect(find.bySemanticsLabel('Cerrar'), findsOneWidget);
+      expect(find.bySemanticsLabel('Close'), findsNothing);
+      handle.dispose();
     });
 
     testWidgets('Escape goes back, not out', (tester) async {

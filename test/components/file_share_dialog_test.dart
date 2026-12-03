@@ -208,38 +208,51 @@ void main() {
     });
   }
 
-  // The link is finished a moment after the dialog opens. The control comes in
-  // then, into room that was kept for it: the link's field doesn't change.
-  testWidgets('keeps the link field\'s width while the link is finished',
-      (tester) async {
-    FileShareLoadSuccess privateWith({required bool loading}) =>
-        FileShareLoadSuccess(
-          fileName: 'notes.txt',
-          fileShareLink: Uri.parse('https://app.ardrive.io/#/file/abc/view'),
-          isPublicFile: false,
-          isPending: false,
-          fileKeyBase64: 'X123YZAB-CD4e5fgHIjKlmN6O7pqrStuVwxYzaBcd8E',
-          isLoadingCipherDetails: loading,
-        );
-    final updates = StreamController<FileShareState>();
-    addTearDown(updates.close);
-    await pumpState(tester, privateWith(loading: true),
-        updates: updates.stream);
-    double fieldWidth() => tester
-        .getRect(find
-            .descendant(
-                of: find.byType(ArDriveCopyField).first,
-                matching: find.byType(ArDriveTextFieldNew))
-            .first)
-        .width;
-    final loadingWidth = fieldWidth();
-    expect(find.byTooltip('QR code'), findsNothing);
+  // The link is finished a moment after the dialog opens, or cannot be. The
+  // control comes in then, or never does, in room that was kept for it: the
+  // link's field is the same width throughout. With the key in the link, so
+  // there is no separate key row to hold the room for it.
+  for (final (name, loading, failed) in [
+    ('while the link is finished', true, false),
+    ('when the link could not be finished', false, true),
+  ]) {
+    testWidgets('keeps the link field\'s width $name', (tester) async {
+      FileShareLoadSuccess privateWith({
+        required bool loading,
+        required bool failed,
+      }) =>
+          FileShareLoadSuccess(
+            fileName: 'notes.txt',
+            fileShareLink: Uri.parse('https://app.ardrive.io/#/file/abc/view'),
+            isPublicFile: false,
+            isPending: false,
+            fileKeyBase64: 'X123YZAB-CD4e5fgHIjKlmN6O7pqrStuVwxYzaBcd8E',
+            keyIsInLink: true,
+            isLoadingCipherDetails: loading,
+            cipherDetailsFailed: failed,
+          );
+      final updates = StreamController<FileShareState>();
+      addTearDown(updates.close);
+      await pumpState(tester, privateWith(loading: loading, failed: failed),
+          updates: updates.stream);
+      double fieldWidth() => tester
+          .getRect(find
+              .descendant(
+                  of: find.byType(ArDriveCopyField).first,
+                  matching: find.byType(ArDriveTextFieldNew))
+              .first)
+          .width;
+      final before = fieldWidth();
+      expect(find.byTooltip('QR code'), findsNothing);
+      // Only the link's row: the key is in the link.
+      expect(find.byType(ArDriveCopyField), findsOneWidget);
 
-    updates.add(privateWith(loading: false));
-    await tester.pump();
-    expect(find.byTooltip('QR code'), findsOneWidget);
-    expect(fieldWidth(), loadingWidth);
-  });
+      updates.add(privateWith(loading: false, failed: false));
+      await tester.pump();
+      expect(find.byTooltip('QR code'), findsOneWidget);
+      expect(fieldWidth(), before);
+    });
+  }
 
   // The longest translations of Copy link and Copy key share one column and
   // neither clips, on a phone.

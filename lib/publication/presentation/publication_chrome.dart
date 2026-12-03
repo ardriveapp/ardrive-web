@@ -6,6 +6,8 @@ import 'package:ardrive/pages/shared_file/shared_file_identity.dart'
     show SharedFileVerificationBadge;
 import 'package:ardrive/publication/domain/publication_config.dart';
 import 'package:ardrive/publication/domain/publication_stats.dart';
+import 'package:ardrive/publication/domain/sealed/seal_codec.dart'
+    show SealError, readPrivatePublication;
 import 'package:ardrive/publication/presentation/publication_loader/publication_loader_cubit.dart';
 import 'package:ardrive/publication/presentation/publication_loader_page.dart';
 import 'package:ardrive/misc/resources.dart';
@@ -112,6 +114,32 @@ Future<void> copyPublicationLink(
   _sayCopied(context, keyNote: keyNote);
 }
 
+/// What a scan of [link], a publication's own, needs besides the link.
+///
+/// A private page opened by its password, or by a key typed into it, hands out
+/// a link without the key (see [publicationLink]): a scan alone opens nothing,
+/// and which of the two the page asks for is in its slots. A link that carries
+/// the key needs nothing more, and neither does a public page.
+@visibleForTesting
+({bool needsPassword, bool needsAccessKey}) publicationQrNote(
+  PublicationConfig? config,
+  String link,
+) {
+  final private = (config?.isPrivate ?? false) && !qrLinkHasKey(link);
+  final settings = config?.sealed?.settings;
+  // The password slot the reader can use, not any slot that says "password":
+  // it skips one it doesn't support, and then asks for the key instead.
+  var hasPassword = false;
+  if (private && settings != null) {
+    try {
+      hasPassword = readPrivatePublication(settings).passwordSlot != null;
+    } on SealError {
+      hasPassword = false;
+    }
+  }
+  return (needsPassword: hasPassword, needsAccessKey: private && !hasPassword);
+}
+
 /// "QR code" on a publication: the QR code of the link [copyPublicationLink]
 /// copies, titled [title], or by the publication's own title when null: the
 /// top bar's code is the page's.
@@ -123,22 +151,16 @@ Future<void> showPublicationQrCode(
 }) {
   final config = publicationConfigOf(context);
   final link = _publicationLinkFor(context, folderId: folderId, fileId: fileId);
-  // A private page opened by its password, or by a key typed into it, hands
-  // out a link without the key (see [publicationLink]): a scan alone opens
-  // nothing. Which of the two says what the page asks for.
-  final settings = config?.sealed?.settings;
-  final private = (config?.isPrivate ?? false) && !qrLinkHasKey(link);
-  final hasPassword = private &&
-      settings != null &&
-      (settings['slots'] as List? ?? const [])
-          .any((slot) => slot is Map && slot['type'] == 'password');
+  final needs = publicationQrNote(config, link);
   return QrCodeDialog.show(
     context,
     link: link,
     title: title ?? (config == null ? '' : publicationTitle(context, config)),
-    needsPassword: hasPassword,
-    needsAccessKey: private && !hasPassword,
-    titleIsFileName: fileId != null && title != null,
+    needsPassword: needs.needsPassword,
+    needsAccessKey: needs.needsAccessKey,
+    // A file page is titled by its file's name, and so is a file's own code.
+    titleIsFileName: (fileId != null && title != null) ||
+        config?.scope is PublicationFileScope,
   );
 }
 

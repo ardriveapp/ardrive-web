@@ -620,6 +620,8 @@ class _WebPageActions {
       link: url,
       title: page.title,
       needsPassword: _needsPassword,
+      // A file page is titled by its file's name.
+      titleIsFileName: page.kind == WebPageKind.filePage,
     );
   }
 

@@ -54,14 +54,6 @@ import 'package:responsive_builder/responsive_builder.dart';
 import '../blocs/blocs.dart';
 import '../utils/file_revision_base.dart';
 
-/// The drive explorer's info panel: preview, details and activity for the item
-/// that is selected in a drive.
-///
-/// This used to render the share page as well, behind an `isSharePage` flag
-/// that reshaped almost every branch in the file. The recipient's page is its
-/// own widget tree now (`lib/pages/shared_file/`), and nothing outside a signed
-/// in drive builds this panel, so the flag - and the shared-file inputs that
-/// only ever arrived with it - are gone.
 /// Whether the panel's title card has the item's menu on desktop: a drive's
 /// always, and a public file's whose data is on the network, for its file link
 /// and that link's QR code, which the toolbar has no room for. Never on a
@@ -73,6 +65,14 @@ bool panelHasMenuOnDesktop(ArDriveDataTableItem item, Drive? drive) =>
         item is FileDataTableItem &&
         offersPublicFileLink(drive, item));
 
+/// The drive explorer's info panel: preview, details and activity for the item
+/// that is selected in a drive.
+///
+/// This used to render the share page as well, behind an `isSharePage` flag
+/// that reshaped almost every branch in the file. The recipient's page is its
+/// own widget tree now (`lib/pages/shared_file/`), and nothing outside a signed
+/// in drive builds this panel, so the flag - and the shared-file inputs that
+/// only ever arrived with it - are gone.
 class DetailsPanel extends StatefulWidget {
   const DetailsPanel({
     super.key,

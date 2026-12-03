@@ -697,6 +697,9 @@ class PublishDialog extends StatelessWidget {
                   PublishedLink(
                     link: state.link!,
                     qrTitle: cubit.scopeName,
+                    qrTitleIsFileName: cubit.isFile,
+                    // The done step has no X, so the code has none either.
+                    qrHostHasClose: false,
                     needsPassword: state.isApp && !linkHasKey(state.link!),
                     isSecret: linkHasKey(state.link!),
                     note: [
@@ -1186,6 +1189,8 @@ class PublishedLink extends StatelessWidget {
     this.note,
     this.isSecret = false,
     this.qrTitle,
+    this.qrTitleIsFileName = false,
+    this.qrHostHasClose = true,
     this.needsPassword = false,
   });
 
@@ -1194,6 +1199,13 @@ class PublishedLink extends StatelessWidget {
 
   /// The name a QR code of the link is titled with. Null offers no code.
   final String? qrTitle;
+
+  /// Whether [qrTitle] is a file's own name, whose extension the image's name
+  /// leaves off.
+  final bool qrTitleIsFileName;
+
+  /// Whether the dialog this sits in has an X.
+  final bool qrHostHasClose;
 
   /// Whether the page the link opens also asks for a password, which the
   /// QR code says.
@@ -1224,6 +1236,8 @@ class PublishedLink extends StatelessWidget {
                       link: link,
                       title: qrTitle!,
                       needsPassword: needsPassword,
+                      titleIsFileName: qrTitleIsFileName,
+                      hostHasClose: qrHostHasClose,
                     ),
                   ),
           qrFocusNode: QrSwapScope.maybeOf(context)?.focusNode,
@@ -1428,6 +1442,7 @@ class _Itself extends StatelessWidget {
         PublishedLink(
           link: link,
           qrTitle: file.name,
+          qrTitleIsFileName: true,
           note: strings.publishItselfNote,
         ),
         if (names) ...[
