@@ -337,6 +337,23 @@ void main() {
       expect(ringShown(tester), isTrue);
     });
 
+    testWidgets(
+        'shows the ring at a key while it still holds the focus it '
+        'came with', (tester) async {
+      final other = FocusNode();
+      addTearDown(other.dispose);
+      await tester.pumpWidget(app(other: other));
+      await tester.pump();
+      // Opened with the mouse, no key held: focused, and nothing shown.
+      expect(ringShown(tester), isFalse);
+
+      // A key (Shift, here) while focus stays where it is: the keyboard is in
+      // use, so the ring shows.
+      await tester.sendKeyEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pump();
+      expect(ringShown(tester), isTrue);
+    });
+
     testWidgets('an autofocus button with content takes focus too',
         (tester) async {
       final node = FocusNode();

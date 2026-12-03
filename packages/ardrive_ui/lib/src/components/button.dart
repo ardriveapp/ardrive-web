@@ -157,8 +157,9 @@ class _ArDriveButtonNewState extends State<ArDriveButtonNew> {
         hover;
   }
 
-  /// Whether the button has focus from the keyboard, which draws the ring.
-  bool _keyboardFocused = false;
+  /// Whether the button has focus. The ring is drawn when it has it from the
+  /// keyboard, which is Flutter's highlight mode.
+  bool _hasFocus = false;
 
   /// For an [ArDriveButtonNew.autofocus] button that appeared with no key in
   /// use: it holds focus without showing it, so a dialog opened with the mouse
@@ -167,7 +168,31 @@ class _ArDriveButtonNewState extends State<ArDriveButtonNew> {
   late bool _focusHidden =
       widget.autofocus && HardwareKeyboard.instance.logicalKeysPressed.isEmpty;
 
-  bool get _showsFocus => _keyboardFocused && !_focusHidden;
+  bool get _showsFocus =>
+      _hasFocus &&
+      !_focusHidden &&
+      FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addHighlightModeListener(_onHighlightMode);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeHighlightModeListener(_onHighlightMode);
+    super.dispose();
+  }
+
+  void _onHighlightMode(FocusHighlightMode mode) {
+    if (!mounted) return;
+    // The keyboard took over: whatever opened the button with the mouse is
+    // over, and a focus it was holding quietly can show.
+    setState(() {
+      if (mode == FocusHighlightMode.traditional) _focusHidden = false;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -178,11 +203,16 @@ class _ArDriveButtonNewState extends State<ArDriveButtonNew> {
       skipTraversal: true,
       includeSemantics: false,
       onFocusChange: (focused) => setState(() {
-        _keyboardFocused = focused &&
-            FocusManager.instance.highlightMode ==
-                FocusHighlightMode.traditional;
+        _hasFocus = focused;
         if (!focused) _focusHidden = false;
       }),
+      onKeyEvent: (node, event) {
+        // A key while the button holds focus: the keyboard is in use.
+        if (_focusHidden && event is KeyDownEvent) {
+          setState(() => _focusHidden = false);
+        }
+        return KeyEventResult.ignored;
+      },
       child: CustomPaint(
         foregroundPainter: _showsFocus
             ? ArDriveFocusRingPainter(
