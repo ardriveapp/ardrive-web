@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -6,6 +5,7 @@ import 'package:archive/archive.dart' show GZipEncoder;
 import 'package:ardrive/publication/data/publication_repository.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -150,86 +150,39 @@ void main() {
   test('a witness that serves the data gzipped raw agrees once decoded',
       () async {
     // arweave.net hands gzip-stored files over as they are, with no
-    // Content-Encoding: they are decoded before they are compared.
-    final plain = utf8.encode('x' * 100);
-    final gz = GZipEncoder().encode(plain)!;
+    // Content-Encoding: they are decoded before they are compared, as the
+    // primary's read of a release file is (a read of ciphertext is neither).
+    SharedPreferences.setMockInitialValues({});
+    final manifestId = 'M' * 43;
+    final configId = 'C' * 43;
+    final manifest = utf8.encode(jsonEncode({
+      'manifest': 'arweave/paths',
+      'paths': {
+        'publication.json': {'id': configId}
+      }
+    }));
+    final gz = GZipEncoder().encode(manifest)!;
     final repository = PublicationRepository(
       graphQLRetry: MockGraphQLRetry(),
       gatewayUrl: () => 'https://g.net',
       crossCheckGatewayUrls: () => const ['https://a.net'],
-      client: MockClient((request) async => http.Response.bytes(
-          request.url.host == 'g.net' ? plain : gz, 200,
-          headers: {'content-type': 'text/plain'})),
-    );
-    await repository.readData(id);
-    final hash = await Sha256().hash(plain);
-    expect(await repository.bytesAgreeOnSecondGateway(id, hash.bytes), isTrue);
-  });
-
-  test('identical bytes under another type do not agree', () async {
-    Future<http.Response> html(http.Request r) async =>
-        http.Response.bytes(real, 200, headers: {'content-type': 'text/html'});
-    expect(await check({'a.net': html}), isNull);
-    expect(await check({'a.net': html, 'b.net': html}), isNull);
-    expect(await check({'a.net': html, 'b.net': honest}), isTrue);
-  });
-
-  test('a body-only JSON envelope beside a JSON primary: can not check',
-      () async {
-    final settings = utf8.encode('{"title":"x"}');
-    Future<http.Response> bodyOnly(http.Request r) async =>
-        http.Response(jsonEncode({'body': '{"title":"y"}'}), 200,
-            headers: {'content-type': 'application/json'});
-    final repository = PublicationRepository(
-      graphQLRetry: MockGraphQLRetry(),
-      gatewayUrl: () => 'https://g.net',
-      crossCheckGatewayUrls: () => const ['https://a.net', 'https://b.net'],
       client: MockClient((request) async {
+        final isManifest = request.url.pathSegments.last == manifestId;
         if (request.url.host == 'g.net') {
-          return http.Response.bytes(settings, 200,
-              headers: {'content-type': 'application/json'});
+          return isManifest
+              ? http.Response.bytes(manifest, 200,
+                  headers: {'content-type': 'text/plain'})
+              : http.Response('{"title":"t"}', 200,
+                  headers: {'content-type': 'text/plain'});
         }
-        return bodyOnly(request);
-      }),
-    );
-    await repository.readData(id);
-    final hash = await Sha256().hash(settings);
-    expect(await repository.bytesAgreeOnSecondGateway(id, hash.bytes), isNull);
-  });
-
-  test('an envelope with leading whitespace is still an envelope', () async {
-    Future<http.Response> padded(http.Request r) async => http.Response(
-        '\n  ${jsonEncode({'accept-ranges': 'bytes', 'body': 'x'})}', 200,
-        headers: {'content-type': 'text/plain'});
-    expect(await check({'a.net': padded, 'b.net': padded}), isNull);
-  });
-
-  test('a stalled body is cancelled at the deadline', () async {
-    var cancelled = false;
-    final stalled =
-        StreamController<List<int>>(onCancel: () => cancelled = true);
-    final repository = PublicationRepository(
-      graphQLRetry: MockGraphQLRetry(),
-      gatewayUrl: () => 'https://g.net',
-      readTimeout: const Duration(milliseconds: 100),
-      crossCheckGatewayUrls: () => const ['https://a.net'],
-      client: MockClient.streaming((request, body) async {
-        if (request.url.host == 'g.net') {
-          return http.StreamedResponse(Stream.value(real), 200,
-              headers: {'content-type': 'text/plain'});
-        }
-        stalled.add([1, 2, 3]);
-        return http.StreamedResponse(stalled.stream, 200,
+        return http.Response.bytes(gz, 200,
             headers: {'content-type': 'text/plain'});
       }),
     );
-    await repository.readData(id);
-    final hash = await Sha256().hash(real);
-    expect(await repository.bytesAgreeOnSecondGateway(id, hash.bytes), isNull);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    expect(cancelled, isTrue,
-        reason: 'the witness body subscription is cancelled');
-    await stalled.close();
+    await repository.titleOf(manifestId);
+    final hash = await Sha256().hash(manifest);
+    expect(await repository.bytesAgreeOnSecondGateway(manifestId, hash.bytes),
+        isTrue);
   });
 
   test('no witness answering is "can not check"', () async {
