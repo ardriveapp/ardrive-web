@@ -11,12 +11,13 @@ import 'package:provider/provider.dart';
 /// data is on its way to the network or there.
 ///
 /// Never a private file, whose bytes the gateway serves encrypted, and never
-/// one with no data transaction yet or still pending, whose link opens
+/// one with no data transaction yet, still pending or failed, whose link opens
 /// nothing.
 bool offersPublicFileLink(Drive? drive, FileDataTableItem file) =>
     (drive?.isPublic ?? false) &&
     file.dataTxId.isNotEmpty &&
-    file.fileStatusFromTransactions != TransactionStatus.pending;
+    file.fileStatusFromTransactions != TransactionStatus.pending &&
+    file.fileStatusFromTransactions != TransactionStatus.failed;
 
 /// The file's data as the gateway serves it: `<gateway>/<dataTxId>`.
 ///

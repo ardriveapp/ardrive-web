@@ -97,7 +97,10 @@ String qrFileName(String title, {int maxLength = 80}) {
       .replaceAll(RegExp(r'\s+'), ' ')
       .replaceAll(RegExp(r'-{2,}'), '-')
       .trim();
-  if (name.length > maxLength) name = name.substring(0, maxLength).trimRight();
+  if (name.length > maxLength) {
+    // By characters, not UTF-16 units: a cut inside an emoji is not a name.
+    name = String.fromCharCodes(name.runes.take(maxLength)).trimRight();
+  }
   // No leading or trailing dots or dashes: a hidden file, or one Windows
   // quietly renames.
   name = name.replaceAll(RegExp(r'^[.\-\s]+|[.\-\s]+$'), '');

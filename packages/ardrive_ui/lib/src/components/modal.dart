@@ -598,6 +598,7 @@ class ArDriveModalActions extends StatelessWidget {
             child: ArDriveButtonNew(
               typography: typography,
               variant: actions[2].variant ?? ButtonVariant.primary,
+              autofocus: actions[2].autofocus,
               maxWidth: actions[2].customWidth ??
                   ArDriveButtonNew.fittedWidth(context, actions[2].title,
                       minWidth: 110),

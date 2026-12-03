@@ -126,6 +126,23 @@ void main() {
     expect(field.trailing, isNotNull);
   });
 
+  testWidgets('offers no QR code of a link that could not finish',
+      (tester) async {
+    await pumpState(
+      tester,
+      FileShareLoadSuccess(
+        fileName: 'notes.txt',
+        fileShareLink: Uri.parse('https://app.ardrive.io/#/file/abc/view'),
+        isPublicFile: false,
+        isPending: false,
+        fileKeyBase64: 'X123YZAB-CD4e5fgHIjKlmN6O7pqrStuVwxYzaBcd8E',
+        cipherDetailsFailed: true,
+      ),
+    );
+
+    expect(find.byTooltip('QR code'), findsNothing);
+  });
+
   testWidgets('a failed or pending file is a notice with Close, not OK',
       (tester) async {
     for (final state in <FileShareState>[

@@ -371,6 +371,10 @@ void main() {
           'pending',
           await menu(file(status: TransactionStatus.pending), drive()),
         ),
+        (
+          'failed',
+          await menu(file(status: TransactionStatus.failed), drive()),
+        ),
       ]) {
         expect(items, isNot(contains('Copy file link')), reason: name);
         expect(items, isNot(contains('QR code')), reason: name);

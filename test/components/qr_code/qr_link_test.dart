@@ -133,6 +133,11 @@ void main() {
       expect(name.length, 80 + '-qr.png'.length);
     });
 
+    test('is not cut inside an emoji', () {
+      final name = qrFileName('${'x' * 79}\u{1F600}tail');
+      expect(name, '${'x' * 79}\u{1F600}-qr.png');
+    });
+
     test('keeps other scripts and emoji', () {
       expect(qrFileName('サイト 2024'), 'サイト 2024-qr.png');
     });

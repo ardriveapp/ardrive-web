@@ -103,12 +103,16 @@ class FileShareDialogState extends State<FileShareDialog> {
                 // the key in it. A keyless link is not worth hiding.
                 isSecret: state.keyIsInLink,
                 alignsWithSecret: state.hasSeparateKeyArtifact,
-                onShowQrCode: () => QrCodeDialog.show(
-                  context,
-                  link: state.fileShareLink.toString(),
-                  title: state.fileName,
-                  replacesDialog: true,
-                ),
+                // Not for the incomplete link: the notice and Try again below
+                // would go with the dialog, and the code would hand it over.
+                onShowQrCode: state.cipherDetailsFailed
+                    ? null
+                    : () => QrCodeDialog.show(
+                          context,
+                          link: state.fileShareLink.toString(),
+                          title: state.fileName,
+                          replacesDialog: true,
+                        ),
               ),
               if (state.isLoadingCipherDetails)
                 _HelperText(
