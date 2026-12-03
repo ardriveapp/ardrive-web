@@ -1624,6 +1624,70 @@ void main() {
     http.Response brokenWitness(http.Request request) =>
         throw http.ClientException('Failed host lookup');
 
+    test(
+        'a witness manifest that is an envelope is a failed read, not a difference',
+        () async {
+      // Both witnesses wrap the manifest, with the primary's own type. They
+      // would otherwise name no loader files, which two plausible witnesses
+      // would make a difference.
+      const manifestType = 'application/x.arweave-manifest+json';
+      final real = everything();
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        crossCheckGatewayUrls: () => const ['https://a.net', 'https://b.net'],
+        ownFile: same,
+        client: MockClient((request) async {
+          final id = request.url.pathSegments.last;
+          final body = real[id];
+          if (body == null) return http.Response('no', 404);
+          final headers = {
+            'content-type': id == _tx('release-manifest')
+                ? manifestType
+                : 'application/octet-stream'
+          };
+          if (request.url.host != 'g.net' && id == _tx('release-manifest')) {
+            return http.Response(
+                jsonEncode(
+                    {'accept-ranges': 'bytes', 'body': '{}', 'paths': {}}),
+                200,
+                headers: headers);
+          }
+          return http.Response(body is String ? body : jsonEncode(body), 200,
+              headers: headers);
+        }),
+      );
+      final release = await repository.readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, contains('Try again'));
+      expect(release.loaderProblem, isNot(contains('not the one')));
+    });
+
+    test('a witness manifest of another type is a failed read', () async {
+      final real = everything();
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        crossCheckGatewayUrls: () => const ['https://a.net', 'https://b.net'],
+        ownFile: same,
+        client: MockClient((request) async {
+          final id = request.url.pathSegments.last;
+          final body = real[id];
+          if (body == null) return http.Response('no', 404);
+          final isManifest = id == _tx('release-manifest');
+          final type = isManifest && request.url.host != 'g.net'
+              ? 'text/html'
+              : 'application/octet-stream';
+          final bytes = isManifest && request.url.host != 'g.net'
+              ? utf8.encode('{"paths": {}}')
+              : utf8.encode(body is String ? body : jsonEncode(body));
+          return http.Response.bytes(bytes, 200,
+              headers: {'content-type': type});
+        }),
+      );
+      final release = await repository.readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, contains('Try again'));
+    });
+
     test('broken witnesses are skipped, an honest one decides the release',
         () async {
       final release = await witnessed({

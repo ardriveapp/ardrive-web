@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart' show GZipEncoder;
 import 'package:ardrive/publication/data/publication_repository.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -96,6 +97,72 @@ void main() {
     Future<http.Response> html(http.Request r) async =>
         http.Response.bytes(other, 200, headers: {'content-type': 'text/html'});
     expect(await check({'a.net': html, 'b.net': html}), isNull);
+  });
+
+  test('a JSON primary and envelope witnesses: can not check', () async {
+    // publication.json is application/json, so the type rule can't tell an
+    // envelope from a difference: only the envelope shape can.
+    final settings = utf8.encode('{"title":"x"}');
+    Future<http.Response> envelopeOfJson(http.Request r) async => http.Response(
+        jsonEncode({'accept-ranges': 'bytes', 'body': '{"title":"y"}'}), 200,
+        headers: {'content-type': 'application/json'});
+    final repository = PublicationRepository(
+      graphQLRetry: MockGraphQLRetry(),
+      gatewayUrl: () => 'https://g.net',
+      crossCheckGatewayUrls: () => const ['https://a.net', 'https://b.net'],
+      client: MockClient((request) async {
+        if (request.url.host == 'g.net') {
+          return http.Response.bytes(settings, 200,
+              headers: {'content-type': 'application/json'});
+        }
+        return envelopeOfJson(request);
+      }),
+    );
+    await repository.readData(id);
+    final hash = await Sha256().hash(settings);
+    expect(await repository.bytesAgreeOnSecondGateway(id, hash.bytes), isNull);
+  });
+
+  test('a body over the cap is a failed read, on a witness and the primary',
+      () async {
+    // A literal, so the test does not move with the cap it checks.
+    final huge = Uint8List(49 * 1024 * 1024);
+    PublicationRepository make(Uint8List primary, Uint8List witness) =>
+        PublicationRepository(
+          graphQLRetry: MockGraphQLRetry(),
+          gatewayUrl: () => 'https://g.net',
+          crossCheckGatewayUrls: () => const ['https://a.net', 'https://b.net'],
+          client: MockClient((request) async => http.Response.bytes(
+              request.url.host == 'g.net' ? primary : witness, 200,
+              headers: {'content-type': 'text/plain'})),
+        );
+    // A primary over the cap is a read error.
+    await expectLater(make(huge, Uint8List(1)).readData(id),
+        throwsA(isA<PublicationReadException>()));
+    // Witnesses over the cap are failed reads: nothing can be checked.
+    final repository = make(Uint8List.fromList(real), huge);
+    await repository.readData(id);
+    final hash = await Sha256().hash(real);
+    expect(await repository.bytesAgreeOnSecondGateway(id, hash.bytes), isNull);
+  });
+
+  test('a witness that serves the data gzipped raw agrees once decoded',
+      () async {
+    // arweave.net hands gzip-stored files over as they are, with no
+    // Content-Encoding: they are decoded before they are compared.
+    final plain = utf8.encode('x' * 100);
+    final gz = GZipEncoder().encode(plain)!;
+    final repository = PublicationRepository(
+      graphQLRetry: MockGraphQLRetry(),
+      gatewayUrl: () => 'https://g.net',
+      crossCheckGatewayUrls: () => const ['https://a.net'],
+      client: MockClient((request) async => http.Response.bytes(
+          request.url.host == 'g.net' ? plain : gz, 200,
+          headers: {'content-type': 'text/plain'})),
+    );
+    await repository.readData(id);
+    final hash = await Sha256().hash(plain);
+    expect(await repository.bytesAgreeOnSecondGateway(id, hash.bytes), isTrue);
   });
 
   test('no witness answering is "can not check"', () async {

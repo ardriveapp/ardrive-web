@@ -2,9 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:archive/archive.dart' show GZipDecoder;
 import 'package:cryptography/cryptography.dart' show Sha256;
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:ardrive/core/crypto/stored_encoding.dart' show decodeStoredData;
 import 'package:ardrive/publication/domain/private_app.dart'
     show DataCipherTags;
 import 'package:ardrive/publication/domain/publication_config.dart';
@@ -22,6 +22,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// How long a title kept on the device is trusted before it is read again.
 const titleTtl = Duration(days: 7);
+
+/// The most one read takes in, as it arrives and decoded: above the largest
+/// thing read (a sealed part, [maxSealedBytes] at 32 MiB), well below what a
+/// hostile gateway could stream. Over it is a failed read.
+const maxReadBytes = 48 * 1024 * 1024;
 
 /// How long one read of the release (or of a gateway) may take.
 const releaseReadTimeout = Duration(seconds: 20);
@@ -750,8 +755,15 @@ class PublicationRepository {
   Future<Map<String, dynamic>?> _secondManifest(
       String gateway, String manifestId) async {
     try {
-      final value =
-          json.decode(utf8.decode(await _readFrom(gateway, manifestId)));
+      final answer = await _fetch(gateway, manifestId);
+      // Plausible like any witness answer: the primary's type, no envelope.
+      if (answer.type != _primaryTypes[manifestId] ||
+          _looksLikeEnvelope(answer.bytes)) {
+        logger.w('[publication] second gateway $gateway served an implausible '
+            'manifest');
+        return null;
+      }
+      final value = json.decode(utf8.decode(answer.bytes));
       if (value is Map<String, dynamic> && value['paths'] is Map) {
         return (value['paths'] as Map).cast<String, dynamic>();
       }
@@ -930,16 +942,13 @@ class PublicationRepository {
     final matches = _sameBytes(expected, await _sha256(answer.bytes));
     if (matches) return _Vote.agree;
     final type = answer.type;
-    if (type == 'application/json' && primaryType != 'application/json') {
-      logger.w('[publication] witness $gateway served JSON for $txId');
-      return _Vote.failed;
-    }
     if (_looksLikeEnvelope(answer.bytes)) {
       logger.w('[publication] witness $gateway served an envelope for $txId');
       return _Vote.failed;
     }
     // Other bytes under another type are a gateway's mistake, not a
-    // difference: only an answer of the primary's own type can differ.
+    // difference (a JSON body where the primary served HTML is the
+    // envelope case): only an answer of the primary's own type can differ.
     return type == primaryType ? _Vote.differ : _Vote.failed;
   }
 
@@ -1042,9 +1051,28 @@ class PublicationRepository {
 
   Future<_Answer> _fetch(String gateway, String txId) async {
     final uri = Uri.parse('$gateway/raw/$txId');
-    final http.Response response;
+    final http.StreamedResponse response;
+    final Uint8List body;
     try {
-      response = await _client.get(uri).timeout(releaseReadTimeout);
+      // One deadline over the headers and the body, and a cap on the body
+      // as it arrives: a hostile gateway can't make this hold more.
+      final read = () async {
+        final r = await _client.send(http.Request('GET', uri));
+        if ((r.contentLength ?? 0) > maxReadBytes) {
+          throw PublicationReadException('$txId is over $maxReadBytes bytes');
+        }
+        final out = BytesBuilder(copy: false);
+        await for (final chunk in r.stream) {
+          out.add(chunk);
+          if (out.length > maxReadBytes) {
+            throw PublicationReadException('$txId is over $maxReadBytes bytes');
+          }
+        }
+        return (r, out.takeBytes());
+      }();
+      (response, body) = await read.timeout(releaseReadTimeout);
+    } on PublicationReadException {
+      rethrow;
     } catch (e) {
       throw PublicationReadException('could not fetch $txId: $e');
     }
@@ -1054,15 +1082,19 @@ class PublicationRepository {
     }
     final type =
         response.headers['content-type']?.split(';').first.trim().toLowerCase();
-    var bytes = response.bodyBytes;
+    var bytes = body;
     // Releases are uploaded gzipped with a Content-Encoding tag; a gateway
-    // that drops the header hands over the compressed bytes.
+    // that drops the header hands over the compressed bytes. They are
+    // decoded by the reader's own decoder, which bounds the output by the
+    // stream's stated size (at most [maxStoredGzipBytes]) and checks the
+    // CRC: a truncated, corrupt or bomb stream is a failed read.
     if (bytes.length > 2 && bytes[0] == 0x1f && bytes[1] == 0x8b) {
       try {
-        bytes = Uint8List.fromList(GZipDecoder().decodeBytes(bytes));
+        if (bytes.length < 18) throw const FormatException('too short');
+        final isize = ByteData.sublistView(bytes, bytes.length - 4)
+            .getUint32(0, Endian.little);
+        bytes = decodeStoredData(bytes, declared: 'gzip', size: isize);
       } catch (e) {
-        // A truncated or corrupt stream is a bad read, so the next gateway
-        // is tried, not an error that escapes.
         throw PublicationReadException('$txId is not valid gzip: $e');
       }
     }
