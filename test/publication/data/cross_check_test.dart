@@ -22,15 +22,16 @@ void main() {
       http.Response.bytes(bytes, 200, headers: {'content-type': 'text/plain'});
 
   // How a witness fails or answers.
-  final honest = (http.Request r) async => data(real);
-  final dissent = (http.Request r) async => data(other);
-  final dns = (http.Request r) async =>
+  Future<http.Response> honest(http.Request r) async => data(real);
+  Future<http.Response> dissent(http.Request r) async => data(other);
+  Future<http.Response> dns(http.Request r) async =>
       throw http.ClientException('Failed host lookup');
-  final tls = (http.Request r) async =>
+  Future<http.Response> tls(http.Request r) async =>
       throw http.ClientException('CERTIFICATE_VERIFY_FAILED');
-  final notFound = (http.Request r) async => http.Response('no', 404);
+  Future<http.Response> notFound(http.Request r) async =>
+      http.Response('no', 404);
   // ar-io.dev, 2026-12-02: 200 application/json wrapping the body.
-  final envelope = (http.Request r) async => http.Response(
+  Future<http.Response> envelope(http.Request r) async => http.Response(
       jsonEncode({'accept-ranges': 'bytes', 'body': 'real settings'}), 200,
       headers: {'content-type': 'application/json'});
 
@@ -92,7 +93,7 @@ void main() {
 
   test('a witness of another type is a bad witness, not a difference',
       () async {
-    final html = (http.Request r) async =>
+    Future<http.Response> html(http.Request r) async =>
         http.Response.bytes(other, 200, headers: {'content-type': 'text/html'});
     expect(await check({'a.net': html, 'b.net': html}), isNull);
   });
