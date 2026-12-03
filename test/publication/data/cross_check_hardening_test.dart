@@ -275,6 +275,146 @@ void main() {
     expect(closes, [false, true]);
   });
 
+  group('ArDrive\'s own gateways are the witnesses', () {
+    Future<Set<String>> asked({
+      required String primary,
+      List<String>? witnesses,
+    }) async {
+      final hosts = <String>{};
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => primary,
+        crossCheckGatewayUrls: witnesses == null ? null : () => witnesses,
+        client: MockClient((request) async {
+          if (request.url.host != Uri.parse(primary).host) {
+            hosts.add(request.url.host);
+          }
+          return http.Response.bytes(real, 200,
+              headers: {'content-type': 'text/plain'});
+        }),
+      );
+      await repository.readData(id);
+      final hash = await Sha256().hash(real);
+      await repository.bytesAgreeOnSecondGateway(id, hash.bytes);
+      return hosts;
+    }
+
+    test('the default witness of ardrive.net is turbo-gateway.com', () async {
+      expect(
+          await asked(primary: 'https://ardrive.net'), {'turbo-gateway.com'});
+    });
+
+    test('and of turbo-gateway.com it is ardrive.net', () async {
+      expect(
+          await asked(primary: 'https://turbo-gateway.com'), {'ardrive.net'});
+    });
+
+    test('an alias may witness the other', () async {
+      expect(
+          await asked(
+              primary: 'https://ardrive.net',
+              witnesses: ['https://turbo-gateway.com']),
+          {'turbo-gateway.com'});
+    });
+
+    test('a host never witnesses itself', () async {
+      expect(
+          await asked(
+              primary: 'https://ardrive.net',
+              witnesses: ['https://ardrive.net', 'https://ARDRIVE.net:443/']),
+          isEmpty);
+    });
+
+    test('the default list is only ArDrive\'s own two gateways', () {
+      expect(defaultCrossCheckGatewayUrls,
+          ['https://turbo-gateway.com', 'https://ardrive.net']);
+    });
+
+    test('a user\'s data gateway can not add a vote', () {
+      final main = File('lib/main.dart').readAsStringSync();
+      final at = main.indexOf('PublicationRepository(');
+      final block = main.substring(at, main.indexOf('),', at));
+      expect(block, isNot(contains('crossCheckGatewayUrls')));
+    });
+  });
+
+  group('the viewer name is also resolved through ar.io', () {
+    // `ardrive.<primary>` and `ardrive.ar.io` answer HEAD with an id.
+    Future<PublicationRepository> repo({
+      required Future<http.Response> Function(http.Request) arIo,
+      List<http.Request>? seen,
+    }) async {
+      const resolved = 'kQJt49W-uYw_E7YSqQqkUARNZPg4H38hFnOMP4hf9MA';
+      return PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://ardrive.net',
+        client: MockClient((request) async {
+          if (request.url.host == 'ardrive.ardrive.net') {
+            return http.Response('', 200,
+                headers: {'x-arns-resolved-id': resolved});
+          }
+          if (request.url.host == 'ardrive.ar.io') {
+            seen?.add(request);
+            return arIo(request);
+          }
+          // The manifest itself: absent, so a run that gets this far stops.
+          return http.Response('no', 404);
+        }),
+      );
+    }
+
+    Future<Object?> run(PublicationRepository r) async {
+      try {
+        await r.readRelease('ardrive');
+        return null;
+      } catch (e) {
+        return e;
+      }
+    }
+
+    test('agreeing goes on to read the release', () async {
+      final seen = <http.Request>[];
+      final e = await run(await repo(
+          seen: seen,
+          arIo: (r) async => http.Response('', 200, headers: {
+                'x-arns-resolved-id':
+                    'kQJt49W-uYw_E7YSqQqkUARNZPg4H38hFnOMP4hf9MA'
+              })));
+      expect(e, isA<PublicationReadException>());
+      expect((e! as PublicationReadException).message,
+          contains('kQJt49W-uYw_E7YSqQqkUARNZPg4H38hFnOMP4hf9MA'),
+          reason: 'it got as far as the manifest');
+      expect(e, isNot(isA<PublicationNameMismatch>()));
+      expect(seen.single.method, 'HEAD');
+      expect(seen.single.followRedirects, isFalse);
+    });
+
+    test('a different id refuses', () async {
+      final e = await run(await repo(
+          arIo: (r) async => http.Response('', 200, headers: {
+                'x-arns-resolved-id': 'A' * 43,
+              })));
+      expect(e, isA<PublicationNameMismatch>());
+    });
+
+    test('unreachable, a redirect, another status or no id is try again',
+        () async {
+      for (final arIo in <Future<http.Response> Function(http.Request)>[
+        (r) async => throw http.ClientException('Failed host lookup'),
+        (r) async => http.Response('', 302,
+            headers: {'location': 'https://elsewhere.test/'}),
+        (r) async => http.Response('', 503),
+        (r) async => http.Response('', 200),
+      ]) {
+        final e = await run(await repo(arIo: arIo));
+        expect(e, isA<PublicationReadException>());
+        expect(e, isNot(isA<PublicationNameMismatch>()));
+        expect((e! as PublicationReadException).message,
+            contains('Try again in a minute'));
+      }
+    });
+  });
+
   test('the default budget is a minute', () {
     expect(crossCheckTimeBudget, const Duration(seconds: 60));
   });

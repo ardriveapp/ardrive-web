@@ -11,7 +11,7 @@ import zlib from 'node:zlib';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import http from 'node:http';
-import { getTyped, assemble, buildIndexHtml, buildManifest, buildPlan, go, itemsOf, manifestTags, readRelease, releasePathOf, verify, LOADER_FILES } from '../publish_mainnet.mjs';
+import { INDEPENDENT_GATEWAYS, getTyped, assemble, buildIndexHtml, buildManifest, buildPlan, go, itemsOf, manifestTags, readRelease, releasePathOf, verify, LOADER_FILES } from '../publish_mainnet.mjs';
 import { openPage, readPrivatePublication, readSealedBlock, decodeStoredGzip, checkStoredLength } from '../../publication/seal.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -340,6 +340,15 @@ test('--go refuses without a release, and a release is read and checked before i
     gateway: GW, independent: ['https://dis.test', 'http://DIS.test:8080/'],
     fetchBytes: async (u) => (u.startsWith(GW) ? good.fetchBytes(u) : dissent(good)(u)),
   }), /try again/, 'another scheme, port and case of the same host is one operator');
+  // The witnesses are ArDrive's own two gateways, whichever is not the release gateway.
+  assert.deepEqual(INDEPENDENT_GATEWAYS, ['https://turbo-gateway.com', 'https://ardrive.net']);
+  const askedHosts = [];
+  const recording = async (u) => { askedHosts.push(new URL(u).hostname); return good.fetchBytes(u.replace(/^https:\/\/[^/]+/, 'https://release.test')); };
+  await readRelease(good.manifestId, { gateway: 'https://turbo-gateway.com', fetchBytes: recording }).catch(() => {});
+  assert.ok(askedHosts.includes('ardrive.net') && askedHosts.every((h) => h === 'turbo-gateway.com' || h === 'ardrive.net'), 'the witness of turbo-gateway.com is ardrive.net');
+  askedHosts.length = 0;
+  await readRelease(good.manifestId, { gateway: 'https://ardrive.net', fetchBytes: recording }).catch(() => {});
+  assert.ok(askedHosts.includes('turbo-gateway.com'), 'and of ardrive.net it is turbo-gateway.com');
   // The release gateway is excluded by host: http://one.test is one.test.
   await assert.rejects(readRelease(good.manifestId, { gateway: 'http://one.test', independent: ['https://one.test'], fetchBytes: good.fetchBytes }), /try again/, 'the release gateway by another scheme is never its own witness');
   // A rejected answer's body is cancelled, not left open.

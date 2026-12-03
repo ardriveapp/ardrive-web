@@ -301,6 +301,14 @@ class PublishCubit extends Cubit<PublishState> {
       // in from the published page: Next keeps it, and anything to change is
       // changed on the way.
       emit(next);
+    } on PublicationNameMismatch catch (e) {
+      logger.e('[publication] the viewer name differs', e);
+      if (isClosed) return;
+      emit(PublishState(
+        stage: PublishStage.blocked,
+        blocked: PublishBlock.other,
+        blockedReason: e.message,
+      ));
     } on PublicationReadException catch (e) {
       logger.e('[publication] preparing failed', e);
       if (isClosed) return;

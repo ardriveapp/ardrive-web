@@ -23,8 +23,8 @@
 // to this branch's copies (as tool/check_private_app_release.sh does), says
 // privateApps >= 1 in publication-capabilities.json, and has a version in
 // version.json, which becomes viewer.release. The manifest and the pinned loader
-// transactions are read again on an independent gateway (frostor.xyz, vevivo.art,
-// umutdogan.me, arweave.fllstck.dev, ar.anyone.tech; never the release gateway) and must agree; if none answers, it refuses. The app's manifest points at the
+// transactions are read again on an independent gateway (turbo-gateway.com or
+// ardrive.net, whichever is not the release gateway; never the release gateway) and must agree; if none answers, it refuses. The app's manifest points at the
 // release's own loader transactions; the loader is not uploaded again.
 //
 // With --go the items are uploaded through Turbo, in this order: every
@@ -504,15 +504,11 @@ function decryptStored(entry, stored) {
  * and version.json has a version. [fetchBytes] stands in for the gateway in tests.
  * Returns { version, manifest, loaderIds } (app path -> the release's transaction id).
  */
-// The same independent operators as the web app's witnesses (publication_repository.dart). ar-io.net, permagate.io and
-// ar-io.dev were dropped on 2026-12-02: broken DNS, another host's certificate and a JSON envelope around every body.
-export const INDEPENDENT_GATEWAYS = [
-  'https://frostor.xyz',
-  'https://vevivo.art',
-  'https://umutdogan.me',
-  'https://arweave.fllstck.dev',
-  'https://ar.anyone.tech',
-];
+// The same witnesses as the web app's (publication_repository.dart): ArDrive's own two gateways, whichever is not the release
+// gateway (a host never witnesses itself). They guard against one gateway or cache serving wrong bytes, not against ArDrive's
+// infrastructure as a whole being compromised. The web app's ArNS check through ar.io is the independent part; this tool takes a
+// manifest id, not a name, so has no name to check.
+export const INDEPENDENT_GATEWAYS = ['https://turbo-gateway.com', 'https://ardrive.net'];
 
 /**
  * One gateway cannot vouch for itself: the release manifest and the bytes behind its ids are read again on witnesses,
