@@ -279,6 +279,7 @@ void main() {
     Future<Set<String>> asked({
       required String primary,
       List<String>? witnesses,
+      List<int>? witnessBytes,
     }) async {
       final hosts = <String>{};
       final repository = PublicationRepository(
@@ -289,7 +290,9 @@ void main() {
           if (request.url.host != Uri.parse(primary).host) {
             hosts.add(request.url.host);
           }
-          return http.Response.bytes(real, 200,
+          final isWitness = request.url.host != Uri.parse(primary).host;
+          return http.Response.bytes(
+              isWitness ? (witnessBytes ?? real) : real, 200,
               headers: {'content-type': 'text/plain'});
         }),
       );
@@ -325,6 +328,17 @@ void main() {
           isEmpty);
     });
 
+    test('a third publication gateway gets one ArDrive witness, not two',
+        () async {
+      // A stored configuration can name another publication gateway: the two
+      // ArDrive hosts are one operator, so one vote, and a mismatch from it
+      // is "try again", never a refusal.
+      // Dissenting bytes, so that nobody agrees and every witness is asked.
+      expect(
+          await asked(primary: 'https://gateway.example', witnessBytes: other),
+          {'turbo-gateway.com'});
+    });
+
     test('the default list is only ArDrive\'s own two gateways', () {
       expect(defaultCrossCheckGatewayUrls,
           ['https://turbo-gateway.com', 'https://ardrive.net']);
@@ -335,83 +349,6 @@ void main() {
       final at = main.indexOf('PublicationRepository(');
       final block = main.substring(at, main.indexOf('),', at));
       expect(block, isNot(contains('crossCheckGatewayUrls')));
-    });
-  });
-
-  group('the viewer name is also resolved through ar.io', () {
-    // `ardrive.<primary>` and `ardrive.ar.io` answer HEAD with an id.
-    Future<PublicationRepository> repo({
-      required Future<http.Response> Function(http.Request) arIo,
-      List<http.Request>? seen,
-    }) async {
-      const resolved = 'kQJt49W-uYw_E7YSqQqkUARNZPg4H38hFnOMP4hf9MA';
-      return PublicationRepository(
-        graphQLRetry: MockGraphQLRetry(),
-        gatewayUrl: () => 'https://ardrive.net',
-        client: MockClient((request) async {
-          if (request.url.host == 'ardrive.ardrive.net') {
-            return http.Response('', 200,
-                headers: {'x-arns-resolved-id': resolved});
-          }
-          if (request.url.host == 'ardrive.ar.io') {
-            seen?.add(request);
-            return arIo(request);
-          }
-          // The manifest itself: absent, so a run that gets this far stops.
-          return http.Response('no', 404);
-        }),
-      );
-    }
-
-    Future<Object?> run(PublicationRepository r) async {
-      try {
-        await r.readRelease('ardrive');
-        return null;
-      } catch (e) {
-        return e;
-      }
-    }
-
-    test('agreeing goes on to read the release', () async {
-      final seen = <http.Request>[];
-      final e = await run(await repo(
-          seen: seen,
-          arIo: (r) async => http.Response('', 200, headers: {
-                'x-arns-resolved-id':
-                    'kQJt49W-uYw_E7YSqQqkUARNZPg4H38hFnOMP4hf9MA'
-              })));
-      expect(e, isA<PublicationReadException>());
-      expect((e! as PublicationReadException).message,
-          contains('kQJt49W-uYw_E7YSqQqkUARNZPg4H38hFnOMP4hf9MA'),
-          reason: 'it got as far as the manifest');
-      expect(e, isNot(isA<PublicationNameMismatch>()));
-      expect(seen.single.method, 'HEAD');
-      expect(seen.single.followRedirects, isFalse);
-    });
-
-    test('a different id refuses', () async {
-      final e = await run(await repo(
-          arIo: (r) async => http.Response('', 200, headers: {
-                'x-arns-resolved-id': 'A' * 43,
-              })));
-      expect(e, isA<PublicationNameMismatch>());
-    });
-
-    test('unreachable, a redirect, another status or no id is try again',
-        () async {
-      for (final arIo in <Future<http.Response> Function(http.Request)>[
-        (r) async => throw http.ClientException('Failed host lookup'),
-        (r) async => http.Response('', 302,
-            headers: {'location': 'https://elsewhere.test/'}),
-        (r) async => http.Response('', 503),
-        (r) async => http.Response('', 200),
-      ]) {
-        final e = await run(await repo(arIo: arIo));
-        expect(e, isA<PublicationReadException>());
-        expect(e, isNot(isA<PublicationNameMismatch>()));
-        expect((e! as PublicationReadException).message,
-            contains('Try again in a minute'));
-      }
     });
   });
 

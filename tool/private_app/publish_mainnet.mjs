@@ -23,7 +23,7 @@
 // to this branch's copies (as tool/check_private_app_release.sh does), says
 // privateApps >= 1 in publication-capabilities.json, and has a version in
 // version.json, which becomes viewer.release. The manifest and the pinned loader
-// transactions are read again on an independent gateway (turbo-gateway.com or
+// transactions are read again on ArDrive's second gateway (turbo-gateway.com or
 // ardrive.net, whichever is not the release gateway; never the release gateway) and must agree; if none answers, it refuses. The app's manifest points at the
 // release's own loader transactions; the loader is not uploaded again.
 //
@@ -506,20 +506,20 @@ function decryptStored(entry, stored) {
  */
 // The same witnesses as the web app's (publication_repository.dart): ArDrive's own two gateways, whichever is not the release
 // gateway (a host never witnesses itself). They guard against one gateway or cache serving wrong bytes, not against ArDrive's
-// infrastructure as a whole being compromised. The web app's ArNS check through ar.io is the independent part; this tool takes a
-// manifest id, not a name, so has no name to check.
+// infrastructure as a whole being compromised: all of ArDrive's hosts are one server and one operator, so the byte check catches
+// one host or cache serving wrong bytes and nothing more.
 export const INDEPENDENT_GATEWAYS = ['https://turbo-gateway.com', 'https://ardrive.net'];
 
 /**
  * One gateway cannot vouch for itself: the release manifest and the bytes behind its ids are read again on witnesses,
- * independent gateways (never [gateway] itself). Per file, by the same agreement rule as the web app (docs/ArweaveFS.md):
+ * ArDrive's second gateway (never [gateway] itself). Per file, by the same agreement rule as the web app (docs/ArweaveFS.md):
  * one witness that lists the same id and serves this branch's bytes agrees; a difference counts only when at least two
  * witnesses gave plausible answers that differed and none agreed; otherwise the check cannot be made and it says "try
  * again". A plausible answer is a 200 of the primary's own media type and not a JSON envelope around the body: an
  * error, a timeout, another type or an envelope is a failed read, never a difference.
  */
 const WITNESS_MS = 30000;
-/** The whole cross-check: a healthy one is seconds; this is two stalled reads, so one slow witness does not fail it and nobody waits minutes (7 files x 4 witnesses x 30 s). Out of time is "try again". */
+/** The whole cross-check: a healthy one is seconds; this is two stalled reads, so one slow witness does not fail it and nobody waits minutes (7 loader files x 30 s a read alone is over three). Out of time is "try again". */
 const CROSS_CHECK_BUDGET_MS = 60000;
 /** [fn] with one deadline over the whole read, headers and body: when it runs out the read is aborted and the witness counts as unavailable. */
 function within(fn, ms) {
@@ -559,7 +559,7 @@ async function crossCheckRelease(manifestId, pinned, { gateway, fetchBytes: fetc
     if (left <= 0) throw new Error('the cross-check ran out of time');
     return typed(await within((signal) => fetchAny(url, { signal, tries: 1, redirect: 'manual' }), Math.min(witnessMs, left)));
   };
-  // One vote per operator: a host is one witness however it is spelled (scheme, port, case, a trailing slash).
+  // One vote per host however it is spelled (scheme, port, case, a trailing slash).
   const seenOrigins = new Set();
   const hostOf = (g) => {
     try {
@@ -570,7 +570,9 @@ async function crossCheckRelease(manifestId, pinned, { gateway, fetchBytes: fetc
   };
   // The release gateway is excluded by host too: http://frostor.xyz is frostor.xyz.
   const same = (g) => hostOf(g) === hostOf(gateway);
-  const witnesses = independent.filter((g) => !same(g) && !seenOrigins.has(hostOf(g)) && seenOrigins.add(hostOf(g)));
+  // The two ArDrive hosts are one operator, so one vote: a release gateway that is neither gets one ArDrive witness.
+  const operatorOf = (g) => (['ardrive.net', 'turbo-gateway.com'].includes(hostOf(g)) ? 'ardrive' : hostOf(g));
+  const witnesses = independent.filter((g) => !same(g) && !seenOrigins.has(operatorOf(g)) && seenOrigins.add(operatorOf(g)));
   const manifests = new Map();
   const manifestAt = async (i) => {
     if (manifests.has(i)) return manifests.get(i);
@@ -623,10 +625,10 @@ async function crossCheckRelease(manifestId, pinned, { gateway, fetchBytes: fetc
       if (v === 'differ') differs++;
     }
     if (agreed) continue;
-    if (differs >= 2) die(`release ${manifestId}: ${differs} independent gateways list ${rp} as another transaction or serve other bytes for it than this branch's copy; refusing`);
+    if (differs >= 2) die(`release ${manifestId}: ${differs} witness gateways list ${rp} as another transaction or serve other bytes for it than this branch's copy; refusing`);
     cannotCheck = true;
   }
-  if (cannotCheck || !agreedBy.size) die(`no independent gateway could confirm release ${manifestId} (tried ${witnesses.join(', ')}); try again`);
+  if (cannotCheck || !agreedBy.size) die(`no witness gateway could confirm release ${manifestId} (tried ${witnesses.join(', ')}); try again`);
   return [...agreedBy];
 }
 

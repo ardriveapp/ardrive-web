@@ -344,11 +344,16 @@ test('--go refuses without a release, and a release is read and checked before i
   assert.deepEqual(INDEPENDENT_GATEWAYS, ['https://turbo-gateway.com', 'https://ardrive.net']);
   const askedHosts = [];
   const recording = async (u) => { askedHosts.push(new URL(u).hostname); return good.fetchBytes(u.replace(/^https:\/\/[^/]+/, 'https://release.test')); };
+  const recordingDissent = async (u) => { const h = new URL(u).hostname; askedHosts.push(h); return h === 'other.example' ? good.fetchBytes(u.replace(/^https:\/\/[^/]+/, 'https://release.test')) : (u.endsWith(good.manifestId) ? good.fetchBytes(u.replace(/^https:\/\/[^/]+/, 'https://release.test')) : Buffer.from('// changed')); };
   await readRelease(good.manifestId, { gateway: 'https://turbo-gateway.com', fetchBytes: recording }).catch(() => {});
   assert.ok(askedHosts.includes('ardrive.net') && askedHosts.every((h) => h === 'turbo-gateway.com' || h === 'ardrive.net'), 'the witness of turbo-gateway.com is ardrive.net');
   askedHosts.length = 0;
   await readRelease(good.manifestId, { gateway: 'https://ardrive.net', fetchBytes: recording }).catch(() => {});
   assert.ok(askedHosts.includes('turbo-gateway.com'), 'and of ardrive.net it is turbo-gateway.com');
+  // A release gateway that is neither ArDrive host gets one ArDrive witness, not two: they are one operator.
+  askedHosts.length = 0;
+  await readRelease(good.manifestId, { gateway: 'https://other.example', fetchBytes: recordingDissent }).catch(() => {});
+  assert.deepEqual([...new Set(askedHosts.filter((h) => h !== 'other.example'))], ['turbo-gateway.com'], 'one ArDrive witness for a third release gateway');
   // The release gateway is excluded by host: http://one.test is one.test.
   await assert.rejects(readRelease(good.manifestId, { gateway: 'http://one.test', independent: ['https://one.test'], fetchBytes: good.fetchBytes }), /try again/, 'the release gateway by another scheme is never its own witness');
   // A rejected answer's body is cancelled, not left open.
@@ -393,7 +398,7 @@ test('--go refuses without a release, and a release is read and checked before i
   await assert.rejects(readRelease(good.manifestId, {
     gateway: GW, independent: ['a', 'b', 'c', 'd', 'e', 'f'].map((h) => `https://${h}.test`), witnessMs: 300, budgetMs: 500,
     fetchBytes: async (u) => (u.startsWith(GW) ? good.fetchBytes(u) : new Promise(() => {})),
-  }), /no independent gateway could confirm/);
+  }), /no witness gateway could confirm/);
   assert.ok(Date.now() - clock < 1500, 'six stalled witnesses at 300 ms are bounded by the 500 ms budget');
   // A witness that answers and then never finishes its body is given up on at the deadline, and the next one is asked.
   const slow = await readRelease(good.manifestId, {

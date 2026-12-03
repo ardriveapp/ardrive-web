@@ -29,28 +29,27 @@ const titleTtl = Duration(days: 7);
 /// hostile gateway could stream. Over it is a failed read.
 const maxReadBytes = 48 * 1024 * 1024;
 
-/// The whole time one cross-check may take, however many witnesses and files:
-/// a healthy check is a few seconds (each witness answers in about a second),
-/// and 60 s is three stalled reads of [releaseReadTimeout], long enough that
-/// one slow witness doesn't fail the check and short enough that a publish or
-/// an update never waits minutes (seven files by four witnesses by 20 s is
-/// about nine). When it runs out the answer is "can't check", which says "try
-/// again". An update makes two checks (the manifest and the settings), each
-/// with its own budget.
+/// The whole time one cross-check may take, however many files it has: a
+/// healthy check is a few seconds (a witness answers in about a second), and
+/// 60 s is three stalled reads of [releaseReadTimeout], long enough that one
+/// slow witness doesn't fail the check and short enough that nobody waits
+/// minutes (seven loader files by 20 s a read alone is over two). When it runs
+/// out the answer is "can't check", which says "try again". An update of an
+/// app makes three checks, each with its own budget: the manifest, the
+/// settings and the release's loader, so it can wait up to 180 s.
 const crossCheckTimeBudget = Duration(seconds: 60);
 
 /// How long one read of the release (or of a gateway) may take.
 const releaseReadTimeout = Duration(seconds: 20);
 
 /// The witnesses a release and an update's settings are cross-checked
-/// against: ArDrive's own two gateways, turbo-gateway.com and ardrive.net (an
-/// alias of it), whichever is not the publication gateway. A host is never
-/// its own witness. This guards against one gateway or cache serving wrong
-/// bytes; it does not guard against ArDrive's infrastructure as a whole being
-/// compromised, and the user's own data gateway is never added, so a setting
-/// cannot add a vote. The ArNS check through ar.io is the independent part;
-/// ar.io serves names only (not a full gateway), so it is never a witness.
-/// (Community gateways were tried on 2026-12-03 and left out: a witness is
+/// against: ArDrive's own two gateways, turbo-gateway.com and ardrive.net,
+/// whichever is not the publication gateway. A host is never its own witness.
+/// All of ArDrive's hosts (these two and ar.io's name service) are one server
+/// and one operator, so this catches one host or cache serving wrong bytes and
+/// nothing more: it is no check against ArDrive being compromised. The user's
+/// own data gateway is never added, so a setting cannot add a vote. (Community
+/// gateways were tried on 2026-12-03 and left out: a witness is
 /// only as good as its availability, and the registry's gateways varied from
 /// 0.4 s to 25 s.)
 const defaultCrossCheckGatewayUrls = [
@@ -300,11 +299,6 @@ class _Answer {
 
   /// The `Content-Type` essence, lower case, or null when it had none.
   final String? type;
-}
-
-/// The viewer's ArNS name resolves to different releases on two gateways.
-class PublicationNameMismatch extends PublicationReadException {
-  const PublicationNameMismatch(super.message);
 }
 
 class PublicationReadException implements Exception {
@@ -606,13 +600,7 @@ class PublicationRepository {
   /// The release [viewer] names: a manifest ID as it is, or an ArNS name
   /// read through the gateway for the release it points at.
   Future<PublicationRelease> readRelease(String viewer) async {
-    final String manifestId;
-    if (_isTxId(viewer)) {
-      manifestId = viewer;
-    } else {
-      manifestId = await _resolveName(viewer);
-      await _confirmNameOnArIo(viewer, manifestId);
-    }
+    final manifestId = _isTxId(viewer) ? viewer : await _resolveName(viewer);
     final cached = _releases[manifestId];
     if (cached != null) return cached;
     final manifest = await _readJson(manifestId);
@@ -810,17 +798,22 @@ class PublicationRepository {
     // are separate hosts (separate edges and caches), so each may witness
     // the other.
     final same = {Uri.parse(_gatewayUrl()).host.toLowerCase()};
-    // One vote per operator: a host is one witness however it is spelled
-    // (case, scheme, port, a trailing slash): http://frostor.xyz and
-    // https://frostor.xyz are one operator.
+    // One vote per host, however it is spelled (case, scheme, port, a
+    // trailing slash), and the two ArDrive hosts are one operator, so they
+    // are one vote: a publication gateway that is neither (a stored config
+    // can name another) gets one ArDrive witness, whose mismatch is "try
+    // again" and never a refusal.
     final seen = <String>{};
     return [
       for (final url in _crossCheckGatewayUrls())
         if (!same.contains(Uri.parse(url).host.toLowerCase()) &&
-            seen.add(Uri.parse(url).host.toLowerCase()))
+            seen.add(_operatorOf(Uri.parse(url).host.toLowerCase())))
           url,
     ];
   }
+
+  static String _operatorOf(String host) =>
+      host == 'ardrive.net' || host == 'turbo-gateway.com' ? 'ardrive' : host;
 
   /// `scheme://host[:port]`, lower case, with a default port dropped.
   static String _originOf(String url) {
@@ -1102,53 +1095,6 @@ class PublicationRepository {
   /// an image the owner chooses from their drive.
   Future<Uint8List> readData(String txId) async =>
       (await _fetch(_gatewayUrl(), txId, decodeGzip: false)).bytes;
-
-  /// Names confirmed through ar.io this session, by name.
-  final _confirmedNames = <String, String>{};
-
-  /// The independent part of the cross-check: the viewer's ArNS name is also
-  /// resolved through ar.io (`https://<name>.ar.io/`, which answers
-  /// `x-arns-resolved-id`) and must name the same transaction as the
-  /// publication gateway did. Unreachable, a redirect, another status or no
-  /// header is "try again" ([PublicationReadException]); a different ID is a
-  /// refusal ([PublicationNameMismatch]). ar.io serves ArNS names only, it is
-  /// not a full gateway: it is used for this one `HEAD` of `<name>.ar.io`,
-  /// never for `/raw` or data reads, and never in a witness or data-gateway
-  /// list. A plain HEAD with no redirect and
-  /// one deadline, as the other reads, and the plain client (a fetch HEAD
-  /// has no body on Firefox).
-  Future<void> _confirmNameOnArIo(String name, String resolvedId) async {
-    if (_confirmedNames[name] == resolvedId) return;
-    final uri = Uri.https('$name.ar.io', '/');
-    final String? other;
-    try {
-      final request = http.Request('HEAD', uri)..followRedirects = false;
-      final response =
-          await _client.send(request).timeout(_readTimeout).then((r) async {
-        await r.stream.listen(null).cancel();
-        return r;
-      });
-      other = response.statusCode == 200
-          ? response.headers['x-arns-resolved-id']
-          : null;
-    } catch (e) {
-      logger.w('[publication] ar.io did not resolve $name: $e');
-      throw const PublicationReadException(
-          "ArDrive couldn't confirm the viewer's name on ar.io. Try again in "
-          'a minute.');
-    }
-    if (other == null || !_isTxId(other)) {
-      throw const PublicationReadException(
-          "ArDrive couldn't confirm the viewer's name on ar.io. Try again in "
-          'a minute.');
-    }
-    if (other != resolvedId) {
-      throw const PublicationNameMismatch(
-          'The viewer name points at a different release on ar.io than on '
-          'the publication gateway, so ArDrive will not publish from it.');
-    }
-    _confirmedNames[name] = resolvedId;
-  }
 
   Future<String> _resolveName(String name) async {
     final gateway = Uri.parse(_gatewayUrl());

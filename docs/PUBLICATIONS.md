@@ -795,11 +795,10 @@ marker, bump `staging.json`'s pinned viewer and its `configVersion`.
 The publish dialog also hashes the pinned release's loader files against its
 own copy and asks a witness, ArDrive's own second gateway (turbo-gateway.com or
 ardrive.net, whichever is not the publication gateway), by the agreement rule in
-docs/ArweaveFS.md. That guards against one gateway or cache serving wrong bytes,
-not against ArDrive's infrastructure as a whole being compromised; the viewer's
-ArNS name is also resolved through ar.io (names only, never data), which is the
-independent part. One
-witness serving the same bytes agrees; a difference needs two plausible
+docs/ArweaveFS.md. Both gateways, and the name service at ar.io, are one server
+and one operator, so this catches only one host or cache serving wrong bytes,
+not ArDrive's infrastructure as a whole being compromised. One witness serving
+the same bytes agrees; a difference needs two plausible
 witnesses that differ with none agreeing, so with one witness a mismatch is
 "try again", never a refusal; a broken or enveloped answer is a failed read. A
 hostile publication gateway plus its colluding witness passes. A build
