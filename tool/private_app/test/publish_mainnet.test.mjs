@@ -286,6 +286,45 @@ test('--go refuses without a release, and a release is read and checked before i
   } finally {
     server.close();
   }
+  // CodeRabbit round 2: whitespace before an envelope, origins not strings, array paths, plausibility before the hash,
+  // and every witness that confirmed.
+  const padded = async () => ({ bytes: Buffer.from('\n ' + JSON.stringify({ 'accept-ranges': 'bytes', body: '{}' })), type: 'application/json' });
+  const wrapsPadded = async (u) => (u.endsWith(good.manifestId) ? { bytes: await good.fetchBytes(u), type: 'application/json' } : padded());
+  await assert.rejects(runJson({ 'a.test': wrapsPadded, 'b.test': wrapsPadded }), /try again/, 'an envelope with leading whitespace');
+  await assert.rejects(readRelease(good.manifestId, { gateway: 'https://one.test:443', independent: ['https://one.test'], fetchBytes: good.fetchBytes }), /try again/, 'the release gateway by another spelling is never its own witness');
+  const arrayPaths = async (u) => (u.endsWith(good.manifestId) ? Buffer.from(JSON.stringify({ paths: [] })) : good.fetchBytes(u));
+  await assert.rejects(run({ 'a.test': arrayPaths, 'b.test': arrayPaths }), /try again/, 'array paths are not a manifest');
+  const wrongType = async (u) => (u.endsWith(good.manifestId) ? good.fetchBytes(u) : { bytes: await good.fetchBytes(u), type: 'text/html' });
+  await assert.rejects(run({ 'a.test': wrongType }), /try again/, 'the right bytes under another type do not agree');
+  const swId = good.paths['private-app/sw.js'].id;
+  const onlySw = async (u) => (u.endsWith(good.manifestId) || u.endsWith(swId) ? good.fetchBytes(u) : brokenDns());
+  const notSw = async (u) => (u.endsWith(swId) ? brokenDns() : good.fetchBytes(u));
+  const both = await run({ 'a.test': onlySw, 'b.test': notSw });
+  assert.deepEqual([...both.witnesses].sort(), ['https://a.test', 'https://b.test'], 'every witness that confirmed a file is reported');
+  // Reads: ciphertext is never gunzip-sniffed, an asset has its own bound, and a declared length over the cap cancels the body.
+  const cipher = Buffer.concat([Buffer.from([0x1f, 0x8b]), crypto.randomBytes(64)]);
+  let closed;
+  const closedP = new Promise((resolve) => { closed = resolve; });
+  const reads = http.createServer((req, res) => {
+    if (req.url === '/cipher') { res.writeHead(200); return res.end(cipher); }
+    if (req.url === '/big') { res.writeHead(200); return res.end(Buffer.alloc(60 * 1024 * 1024)); }
+    res.on('close', closed);
+    res.writeHead(200, { 'content-length': String(10 * 1024 * 1024) });
+    res.write('x'); // and never finishes
+  });
+  await new Promise((resolve) => reads.listen(0, '127.0.0.1', resolve));
+  const rbase = `http://127.0.0.1:${reads.address().port}`;
+  try {
+    assert.deepEqual((await getTyped(`${rbase}/cipher`, { tries: 1, decode: false })).bytes, cipher, 'ciphertext starting 1f8b is left as it is');
+    await assert.rejects(getTyped(`${rbase}/cipher`, { tries: 1 }), /./, 'but a release read would decode it');
+    assert.equal((await getTyped(`${rbase}/big`, { tries: 1, decode: false, maxBytes: 60 * 1024 * 1024 + 64 })).bytes.length, 60 * 1024 * 1024, 'a 60 MiB asset reads with its own bound');
+    await assert.rejects(getTyped(`${rbase}/big`, { tries: 1 }), /size cap/, 'and not under the release-file cap');
+    await assert.rejects(getTyped(`${rbase}/declared`, { tries: 1, maxBytes: 1024 }), /size cap/);
+    await Promise.race([closedP, new Promise((_, reject) => setTimeout(() => reject(new Error('the body was not cancelled')), 3000))]);
+  } finally {
+    reads.closeAllConnections?.();
+    reads.close();
+  }
   // A witness that answers and then never finishes its body is given up on at the deadline, and the next one is asked.
   const slow = await readRelease(good.manifestId, {
     gateway: GW, independent: ['https://hang.test', 'https://up2.test'], witnessMs: 50,

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -163,6 +164,49 @@ void main() {
     await repository.readData(id);
     final hash = await Sha256().hash(plain);
     expect(await repository.bytesAgreeOnSecondGateway(id, hash.bytes), isTrue);
+  });
+
+  test('identical bytes under another type do not agree', () async {
+    Future<http.Response> html(http.Request r) async =>
+        http.Response.bytes(real, 200, headers: {'content-type': 'text/html'});
+    expect(await check({'a.net': html}), isNull);
+    expect(await check({'a.net': html, 'b.net': html}), isNull);
+    expect(await check({'a.net': html, 'b.net': honest}), isTrue);
+  });
+
+  test('an envelope with leading whitespace is still an envelope', () async {
+    Future<http.Response> padded(http.Request r) async => http.Response(
+        '\n  ${jsonEncode({'accept-ranges': 'bytes', 'body': 'x'})}', 200,
+        headers: {'content-type': 'text/plain'});
+    expect(await check({'a.net': padded, 'b.net': padded}), isNull);
+  });
+
+  test('a stalled body is cancelled at the deadline', () async {
+    var cancelled = false;
+    final stalled =
+        StreamController<List<int>>(onCancel: () => cancelled = true);
+    final repository = PublicationRepository(
+      graphQLRetry: MockGraphQLRetry(),
+      gatewayUrl: () => 'https://g.net',
+      readTimeout: const Duration(milliseconds: 100),
+      crossCheckGatewayUrls: () => const ['https://a.net'],
+      client: MockClient.streaming((request, body) async {
+        if (request.url.host == 'g.net') {
+          return http.StreamedResponse(Stream.value(real), 200,
+              headers: {'content-type': 'text/plain'});
+        }
+        stalled.add([1, 2, 3]);
+        return http.StreamedResponse(stalled.stream, 200,
+            headers: {'content-type': 'text/plain'});
+      }),
+    );
+    await repository.readData(id);
+    final hash = await Sha256().hash(real);
+    expect(await repository.bytesAgreeOnSecondGateway(id, hash.bytes), isNull);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(cancelled, isTrue,
+        reason: 'the witness body subscription is cancelled');
+    await stalled.close();
   });
 
   test('no witness answering is "can not check"', () async {

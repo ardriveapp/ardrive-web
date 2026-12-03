@@ -289,16 +289,19 @@ class PublicationRepository {
     http.Client? client,
     Future<Uint8List?> Function(String path)? ownFile,
     List<String> Function()? crossCheckGatewayUrls,
+    Duration readTimeout = releaseReadTimeout,
   })  : _graphQLRetry = graphQLRetry,
         _gatewayUrl = gatewayUrl,
         _crossCheckGatewayUrls =
             crossCheckGatewayUrls ?? (() => defaultCrossCheckGatewayUrls),
+        _readTimeout = readTimeout,
         _client = client ?? http.Client(),
         _ownFile = ownFile;
 
   final GraphQLRetry _graphQLRetry;
   final String Function() _gatewayUrl;
   final http.Client _client;
+  final Duration _readTimeout;
 
   /// A file of this build of the web app, by its path in the build (such as
   /// `private-app/sw.js`), or null when it can't be had. Where it is not
@@ -939,23 +942,33 @@ class PublicationRepository {
       logger.w('[publication] witness $gateway failed: $e');
       return _Vote.failed;
     }
-    final matches = _sameBytes(expected, await _sha256(answer.bytes));
-    if (matches) return _Vote.agree;
     final type = answer.type;
-    if (_looksLikeEnvelope(answer.bytes)) {
-      logger.w('[publication] witness $gateway served an envelope for $txId');
+    // Plausible first: only an answer of the primary's own media type, and
+    // not an envelope around the body, can agree or differ. A JSON body where
+    // the primary served another type is the envelope case.
+    if (type != primaryType || _looksLikeEnvelope(answer.bytes)) {
+      logger.w('[publication] witness $gateway served an implausible answer '
+          'for $txId');
       return _Vote.failed;
     }
-    // Other bytes under another type are a gateway's mistake, not a
-    // difference (a JSON body where the primary served HTML is the
-    // envelope case): only an answer of the primary's own type can differ.
-    return type == primaryType ? _Vote.differ : _Vote.failed;
+    return _sameBytes(expected, await _sha256(answer.bytes))
+        ? _Vote.agree
+        : _Vote.differ;
   }
 
   /// A JSON object that wraps a body: the shape of a gateway that returns
   /// `{"accept-ranges": ..., "body": "..."}` instead of the data.
   static bool _looksLikeEnvelope(Uint8List bytes) {
-    if (bytes.isEmpty || bytes[0] != 0x7b) return false;
+    // JSON allows whitespace before the object.
+    var start = 0;
+    while (start < bytes.length &&
+        (bytes[start] == 0x20 ||
+            bytes[start] == 0x09 ||
+            bytes[start] == 0x0a ||
+            bytes[start] == 0x0d)) {
+      start++;
+    }
+    if (start >= bytes.length || bytes[start] != 0x7b) return false;
     try {
       final value = json.decode(utf8.decode(bytes));
       return value is Map &&
@@ -1049,28 +1062,75 @@ class PublicationRepository {
   Future<Uint8List> _readFrom(String gateway, String txId) async =>
       (await _fetch(gateway, txId)).bytes;
 
+  /// One deadline over the headers and the body, and a cap on the body as it
+  /// arrives. At the deadline, or over the cap, the body subscription is
+  /// cancelled, which closes the connection: a stalled or hostile gateway
+  /// does not keep reading or holding bytes after the vote has moved on.
+  Future<(http.StreamedResponse, Uint8List)> _download(
+      Uri uri, String txId) async {
+    final done = Completer<(http.StreamedResponse, Uint8List)>();
+    StreamSubscription<List<int>>? subscription;
+    var expired = false;
+    void fail(Object error) {
+      if (!done.isCompleted) done.completeError(error);
+    }
+
+    final timer = Timer(_readTimeout, () {
+      expired = true;
+      subscription?.cancel();
+      fail(TimeoutException('reading $txId', _readTimeout));
+    });
+    () async {
+      try {
+        final r = await _client.send(http.Request('GET', uri));
+        if (expired) {
+          // The headers came after the deadline: drop the body unread.
+          await r.stream.listen(null).cancel();
+          return;
+        }
+        if ((r.contentLength ?? 0) > maxReadBytes) {
+          await r.stream.listen(null).cancel();
+          fail(PublicationReadException('$txId is over $maxReadBytes bytes'));
+          return;
+        }
+        final out = BytesBuilder(copy: false);
+        final finished = Completer<void>();
+        subscription = r.stream.listen(
+          (chunk) {
+            out.add(chunk);
+            if (out.length > maxReadBytes) {
+              subscription?.cancel();
+              if (!finished.isCompleted) {
+                finished.completeError(PublicationReadException(
+                    '$txId is over $maxReadBytes bytes'));
+              }
+            }
+          },
+          onDone: () {
+            if (!finished.isCompleted) finished.complete();
+          },
+          onError: (Object e) {
+            if (!finished.isCompleted) finished.completeError(e);
+          },
+          cancelOnError: true,
+        );
+        await finished.future;
+        if (!done.isCompleted) done.complete((r, out.takeBytes()));
+      } catch (e) {
+        fail(e);
+      } finally {
+        timer.cancel();
+      }
+    }();
+    return done.future;
+  }
+
   Future<_Answer> _fetch(String gateway, String txId) async {
     final uri = Uri.parse('$gateway/raw/$txId');
     final http.StreamedResponse response;
     final Uint8List body;
     try {
-      // One deadline over the headers and the body, and a cap on the body
-      // as it arrives: a hostile gateway can't make this hold more.
-      final read = () async {
-        final r = await _client.send(http.Request('GET', uri));
-        if ((r.contentLength ?? 0) > maxReadBytes) {
-          throw PublicationReadException('$txId is over $maxReadBytes bytes');
-        }
-        final out = BytesBuilder(copy: false);
-        await for (final chunk in r.stream) {
-          out.add(chunk);
-          if (out.length > maxReadBytes) {
-            throw PublicationReadException('$txId is over $maxReadBytes bytes');
-          }
-        }
-        return (r, out.takeBytes());
-      }();
-      (response, body) = await read.timeout(releaseReadTimeout);
+      (response, body) = await _download(uri, txId);
     } on PublicationReadException {
       rethrow;
     } catch (e) {
