@@ -297,6 +297,48 @@ void main() {
     expect(clock.elapsed, lessThan(const Duration(milliseconds: 1200)));
   });
 
+  test(
+      'witnesses are read the way the primary was: ciphertext starting 1f 8b agrees',
+      () async {
+    final cipher = Uint8List.fromList([0x1f, 0x8b, ...List.filled(200, 9)]);
+    final repository = PublicationRepository(
+      graphQLRetry: MockGraphQLRetry(),
+      gatewayUrl: () => 'https://g.net',
+      crossCheckGatewayUrls: () => const ['https://a.net', 'https://b.net'],
+      client: MockClient((request) async => http.Response.bytes(cipher, 200)),
+    );
+    await repository.readData(id);
+    final hash = await Sha256().hash(cipher);
+    expect(await repository.bytesAgreeOnSecondGateway(id, hash.bytes), isTrue);
+  });
+
+  test('the body of a non-200 answer is not read', () async {
+    final primary = await start(body(real));
+    final done = Completer<int>();
+    final (server, bad) = await _raw((socket, hungUp) async {
+      socket.write('HTTP/1.1 503 Service Unavailable\r\n'
+          'content-type: $type\r\n\r\n');
+      var n = 0;
+      var gone = false;
+      hungUp.then((_) => gone = true);
+      while (n < 100 * 1024 * 1024 && !gone) {
+        try {
+          socket.add(Uint8List(1024 * 1024));
+        } catch (_) {
+          break;
+        }
+        n += 1024 * 1024;
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+      }
+      done.complete(n);
+    });
+    addTearDown(() => server.close());
+    expect(await check(primary, [bad]), isNull);
+    expect(await done.future.timeout(const Duration(seconds: 20)),
+        lessThan(20 * 1024 * 1024),
+        reason: 'stopped well before the 48 MiB cap would have');
+  });
+
   test('ciphertext that begins 1f 8b is not read as gzip', () async {
     final cipher = Uint8List.fromList([0x1f, 0x8b, ...List.filled(200, 7)]);
     final repository = PublicationRepository(

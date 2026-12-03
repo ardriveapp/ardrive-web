@@ -1012,7 +1012,8 @@ class PublicationRepository {
       String? primaryType, _Budget budget) async {
     final _Answer answer;
     try {
-      answer = await _fetch(gateway, txId, budget: budget);
+      answer = await _fetch(gateway, txId,
+          budget: budget, decodeGzip: _primaryDecoded[txId] ?? true);
     } on PublicationReadException catch (e) {
       logger.w('[publication] witness $gateway failed: $e');
       return _Vote.failed;
@@ -1061,6 +1062,11 @@ class PublicationRepository {
 
   /// The media type each transaction had on the publication gateway.
   final _primaryTypes = <String, String?>{};
+
+  /// Whether the primary's read of each transaction was gzip-decoded: a
+  /// witness is read the same way, or identical bytes would not hash alike
+  /// (ciphertext that begins `1f 8b` is not gzip).
+  final _primaryDecoded = <String, bool>{};
 
   /// The address that signed [txId], or null when the gateway has no node
   /// for it. Throws [PublicationReadException] when it can't be asked.
@@ -1183,6 +1189,12 @@ class PublicationRepository {
           await r.stream.listen(null).cancel();
           return;
         }
+        if (r.statusCode != 200) {
+          // Not an answer about the data: its body is never read.
+          await r.stream.listen(null).cancel();
+          if (!done.isCompleted) done.complete((r, Uint8List(0)));
+          return;
+        }
         if ((r.contentLength ?? 0) > maxReadBytes) {
           await r.stream.listen(null).cancel();
           fail(PublicationReadException('$txId is over $maxReadBytes bytes'));
@@ -1271,7 +1283,10 @@ class PublicationRepository {
         throw PublicationReadException('$txId is not valid gzip: $e');
       }
     }
-    if (!witness) _primaryTypes[txId] = type;
+    if (!witness) {
+      _primaryTypes[txId] = type;
+      _primaryDecoded[txId] = decodeGzip;
+    }
     return _Answer(bytes, type);
   }
 

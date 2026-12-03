@@ -340,6 +340,24 @@ test('--go refuses without a release, and a release is read and checked before i
     gateway: GW, independent: ['https://dis.test', 'http://DIS.test:8080/'],
     fetchBytes: async (u) => (u.startsWith(GW) ? good.fetchBytes(u) : dissent(good)(u)),
   }), /try again/, 'another scheme, port and case of the same host is one operator');
+  // The release gateway is excluded by host: http://one.test is one.test.
+  await assert.rejects(readRelease(good.manifestId, { gateway: 'http://one.test', independent: ['https://one.test'], fetchBytes: good.fetchBytes }), /try again/, 'the release gateway by another scheme is never its own witness');
+  // A rejected answer's body is cancelled, not left open.
+  let rejectedClosed;
+  const rejectedP = new Promise((resolve) => { rejectedClosed = resolve; });
+  const rejects503 = http.createServer((req, res) => {
+    res.on('close', rejectedClosed);
+    res.writeHead(503);
+    res.write('x'); // and never finishes
+  });
+  await new Promise((resolve) => rejects503.listen(0, '127.0.0.1', resolve));
+  try {
+    await assert.rejects(getTyped(`http://127.0.0.1:${rejects503.address().port}/`, { tries: 1 }), /HTTP 503/);
+    await Promise.race([rejectedP, new Promise((_, reject) => setTimeout(() => reject(new Error('the rejected body was left open')), 3000))]);
+  } finally {
+    rejects503.closeAllConnections?.();
+    rejects503.close();
+  }
   const hopServer = http.createServer((req, res) => {
     res.writeHead(302, { location: `${hopTarget}${req.url}` });
     res.end();

@@ -463,6 +463,8 @@ export async function getTyped(url, { head = false, signal, tries = 4, decode = 
         return { bytes, type };
       }
       last = `HTTP ${r.status}`;
+      // A rejected answer's body is not read, and not left open either.
+      await r.body?.cancel().catch(() => {});
       if (r.status === 404 && i >= 1) break;
     } catch (e) {
       last = String(e.message || e).slice(0, 80);
@@ -560,14 +562,6 @@ async function crossCheckRelease(manifestId, pinned, { gateway, fetchBytes: fetc
     if (left <= 0) throw new Error('the cross-check ran out of time');
     return typed(await within((signal) => fetchAny(url, { signal, tries: 1, redirect: 'manual' }), Math.min(witnessMs, left)));
   };
-  const originOf = (g) => {
-    try {
-      return new URL(g).origin;
-    } catch (e) {
-      return g;
-    }
-  };
-  const same = (g) => originOf(g) === originOf(gateway);
   // One vote per operator: a host is one witness however it is spelled (scheme, port, case, a trailing slash).
   const seenOrigins = new Set();
   const hostOf = (g) => {
@@ -577,6 +571,8 @@ async function crossCheckRelease(manifestId, pinned, { gateway, fetchBytes: fetc
       return g;
     }
   };
+  // The release gateway is excluded by host too: http://arweave.net is arweave.net.
+  const same = (g) => hostOf(g) === hostOf(gateway);
   const witnesses = independent.filter((g) => !same(g) && !seenOrigins.has(hostOf(g)) && seenOrigins.add(hostOf(g)));
   const manifests = new Map();
   const manifestAt = async (i) => {
