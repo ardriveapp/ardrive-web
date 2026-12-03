@@ -161,11 +161,39 @@ void main() {
         tester.getTopLeft(find.text('Copy key', findRichText: true).first).dx,
         reason: 'copy labels',
       );
-      final eye = find.byWidgetPredicate(
-          (w) => w is IconButton && w.tooltip == 'Show access key');
-      final qr = find.byTooltip('QR code');
-      // Both sit in the same column, centred.
-      expect(tester.getCenter(qr.first).dx, tester.getCenter(eye.first).dx);
+      final qr = tester.getRect(find.byTooltip('QR code').first);
+      final copy =
+          tester.getRect(find.text('Copy link', findRichText: true).first);
+      // Right after Copy link, with a gap of its own, inside the row.
+      expect(qr.left, greaterThanOrEqualTo(copy.right + ArDriveSpacing.xs));
+      final eye = tester.getRect(find.byWidgetPredicate(
+          (w) => w is IconButton && w.tooltip == 'Show access key'));
+      expect(qr.left, greaterThan(eye.right));
+    });
+
+    // One place for it: ticking "Include the key in the link" does not move it,
+    // nor change how wide the link's field is.
+    testWidgets(
+        'keeps the QR control where it is when the key is ticked on a '
+        '$name', (tester) async {
+      await pumpState(tester, privateFile(), size: size);
+      final qrBefore = tester.getRect(find.byTooltip('QR code').first);
+      final fieldBefore = tester.getRect(find
+          .descendant(
+              of: find.byType(ArDriveCopyField).first,
+              matching: find.byType(ArDriveTextFieldNew))
+          .first);
+
+      await pumpState(tester, privateFile(keyIsInLink: true), size: size);
+      final qrAfter = tester.getRect(find.byTooltip('QR code').first);
+      final fieldAfter = tester.getRect(find
+          .descendant(
+              of: find.byType(ArDriveCopyField).first,
+              matching: find.byType(ArDriveTextFieldNew))
+          .first);
+
+      expect(qrAfter.left, qrBefore.left);
+      expect(fieldAfter.width, fieldBefore.width);
     });
   }
 
@@ -246,7 +274,8 @@ void main() {
       await tester.tap(find.byTooltip('QR code'));
       await tester.pumpAndSettle();
 
-      expect(find.text("They'll also need the access key."), findsOneWidget);
+      expect(find.text('Anyone who scans this will also need the access key.'),
+          findsOneWidget);
       expect(find.text('Share file with others'), findsNothing);
       expect(find.text('Back'), findsOneWidget);
       // One dialog, never two.

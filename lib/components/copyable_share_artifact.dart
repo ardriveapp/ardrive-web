@@ -21,9 +21,9 @@ class CopyableShareArtifact extends StatelessWidget {
     this.alignsWithSecret = false,
     this.isKey = false,
     this.onShowQrCode,
-    this.qrAsButton = false,
     this.qrFocusNode,
     this.copyLabelWidth,
+    this.reservesQrSlot = false,
   });
 
   final String label;
@@ -53,17 +53,16 @@ class CopyableShareArtifact extends StatelessWidget {
   /// artifact that is not a link: a key is never put in a code of its own.
   final VoidCallback? onShowQrCode;
 
-  /// Whether the QR code is a secondary button labelled "QR code" instead of
-  /// an icon button: where the link is the point of the dialog, as when
-  /// publishing.
-  final bool qrAsButton;
-
   /// Lets a host put keyboard focus back on the QR control after its code is
   /// closed.
   final FocusNode? qrFocusNode;
 
   /// See [ArDriveCopyField.copyLabelWidth].
   final double? copyLabelWidth;
+
+  /// Keeps the QR control's room when this artifact has none: the access key,
+  /// above or below a link that has one, so their fields end together.
+  final bool reservesQrSlot;
 
   @override
   Widget build(BuildContext context) {
@@ -79,25 +78,16 @@ class CopyableShareArtifact extends StatelessWidget {
       alignsWithSecret: alignsWithSecret,
       isMonospace: isKey,
       copyLabelWidth: copyLabelWidth,
+      reservesTrailingSlot: reservesQrSlot,
       trailing: onShowQrCode == null
           ? null
-          : qrAsButton
-              ? ArDriveButtonNew(
-                  text: localizations.qrCode,
-                  typography: ArDriveTypographyNew.of(context),
-                  variant: ButtonVariant.secondary,
-                  size: ArDriveButtonSize.compact,
-                  icon: ArDriveIcons.qrCode(size: 16),
-                  focusNode: qrFocusNode,
-                  onPressed: onShowQrCode,
-                )
-              : ArDriveIconButton(
-                  tooltip: localizations.qrCode,
-                  // The reveal eye's size, which this sits beside.
-                  icon: ArDriveIcons.qrCode(size: 24),
-                  focusNode: qrFocusNode,
-                  onPressed: onShowQrCode,
-                ),
+          : ArDriveIconButton(
+              tooltip: localizations.qrCode,
+              // The reveal eye's size, which this sits beside.
+              icon: ArDriveIcons.qrCode(size: ArDriveCopyField.trailingWidth),
+              focusNode: qrFocusNode,
+              onPressed: onShowQrCode,
+            ),
     );
   }
 }

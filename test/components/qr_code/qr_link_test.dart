@@ -83,47 +83,17 @@ void main() {
     });
   });
 
-  group('qrDisplayLink', () {
-    test('a short link is shown whole', () {
-      expect(qrDisplayLink('https://ardrive.net/abc'), 'ardrive.net/abc');
-    });
-
-    test('a long link is shortened in the middle', () {
-      final link = 'https://ardrive.net/${'a' * 20}${'b' * 40}XYZ';
-      final shown = qrDisplayLink(link);
-      expect(shown.length, 30);
-      expect(shown, contains('...'));
-      expect(shown, startsWith('ardrive.net/'));
-      expect(shown, endsWith('XYZ'));
-    });
-
-    test('a key never shows, not even its ends', () {
-      const key = 'SECRETKEYVALUE0123456789abcdefghijklmnop';
-      for (final param in ['k', 'fileKey', 'driveKey']) {
-        const link = 'https://app.ardrive.io/#/file/f1';
-        // Whole and shortened: the key shows in neither.
-        for (final shown in [
-          qrDisplayLink('$link?$param=$key', maxLength: 80),
-          qrDisplayLink('$link?$param=$key'),
-        ]) {
-          expect(shown, isNot(contains('SECRET')), reason: param);
-          expect(shown, isNot(contains('mnop')), reason: param);
-        }
-        expect(
-          qrDisplayLink('$link?$param=$key', maxLength: 80),
-          contains('$param=[key]'),
-          reason: param,
-        );
-      }
-    });
-
-    test('a key in a #k= fragment is hidden too', () {
-      final shown = qrDisplayLink('https://app.ardrive.io/#k=SECRETKEY&d=1');
-      expect(shown, isNot(contains('SECRET')));
-    });
-  });
-
   group('qrFileName', () {
+    test('drops the item\'s own extension', () {
+      expect(qrFileName('bosh.png'), 'bosh-qr.png');
+      expect(qrFileName('A Short Story of Madness.docx'),
+          'A Short Story of Madness-qr.png');
+      expect(qrFileName('archive.tar.gz'), 'archive.tar-qr.png');
+      // A number is not an extension; a bare dot-name keeps its name.
+      expect(qrFileName('v1.2'), 'v1.2-qr.png');
+      expect(qrFileName('.env'), 'env-qr.png');
+    });
+
     test('is the name and -qr.png', () {
       expect(qrFileName('Family photos'), 'Family photos-qr.png');
     });
@@ -142,7 +112,7 @@ void main() {
     });
 
     test('drops bidi controls that can disguise an extension', () {
-      expect(qrFileName('report\u202Egnp.exe'), 'report-gnp.exe-qr.png');
+      expect(qrFileName('report\u202Egnp.exe'), 'report-gnp-qr.png');
       expect(qrFileName('a\u2066b\u2069c'), 'a-b-c-qr.png');
     });
 

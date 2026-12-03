@@ -150,7 +150,7 @@ List<ArDriveDropdownItem> driveMenuItems(
               copyPublicationLink(context, folderId: drive.rootFolderId),
         ),
         _item(
-          strings.qrCode,
+          strings.qrShow,
           ArDriveIcons.qrCode(size: defaultIconSize),
           height: height,
           onClick: () => showPublicationQrCode(
@@ -351,7 +351,7 @@ List<ArDriveDropdownItem> folderMenuItems(
           onClick: () => copyPublicationLink(context, folderId: folder.id),
         ),
         _item(
-          strings.qrCode,
+          strings.qrShow,
           ArDriveIcons.qrCode(size: defaultIconSize),
           height: height,
           onClick: () => showPublicationQrCode(
@@ -505,7 +505,7 @@ List<ArDriveDropdownItem> fileMenuItems(
           ),
         ),
         _item(
-          strings.qrCode,
+          strings.qrShow,
           ArDriveIcons.qrCode(size: defaultIconSize),
           height: height,
           onClick: () => showPublicationQrCode(
@@ -535,13 +535,15 @@ List<ArDriveDropdownItem> fileMenuItems(
             onClick: () => copyPublicFileLink(context, file),
           ),
           _item(
-            strings.qrCode,
+            strings.qrFileLinkCode,
             ArDriveIcons.qrCode(size: defaultIconSize),
             height: height,
             onClick: () => QrCodeDialog.show(
               context,
               link: publicFileLinkIn(context, file),
               title: file.name,
+              // Not Share file's link: this is the file's own.
+              linkLabel: strings.qrFileLink,
             ),
           ),
         ],

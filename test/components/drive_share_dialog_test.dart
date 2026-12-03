@@ -127,7 +127,8 @@ void main() {
       );
       await tester.tap(find.byTooltip('QR code'));
       await tester.pumpAndSettle();
-      expect(find.text("They'll also need the access key."), findsOneWidget);
+      expect(find.text('Anyone who scans this will also need the access key.'),
+          findsOneWidget);
       expect(find.byType(ArDriveStandardModalNew), findsOneWidget);
 
       await tester.tap(find.text('Back'));
@@ -166,10 +167,42 @@ void main() {
               .dx,
           tester.getTopLeft(find.text('Copy key', findRichText: true).first).dx,
         );
-        final eye = find.byWidgetPredicate(
-            (w) => w is IconButton && w.tooltip == 'Show access key');
-        expect(tester.getCenter(find.byTooltip('QR code').first).dx,
-            tester.getCenter(eye.first).dx);
+        final qr = tester.getRect(find.byTooltip('QR code').first);
+        final copy =
+            tester.getRect(find.text('Copy link', findRichText: true).first);
+        expect(qr.left, greaterThanOrEqualTo(copy.right + ArDriveSpacing.xs));
+      });
+
+      // One place for it: ticking "Include the key" does not move it, nor
+      // change how wide the link's field is.
+      testWidgets(
+          'keeps the QR control where it is when the key is ticked on '
+          'a $name', (tester) async {
+        Future<(Rect, double)> measure(bool keyIsInLink) async {
+          await pumpState(
+            tester,
+            DriveShareLoadSuccess(
+              drive: drive(isPrivate: true),
+              driveShareLink:
+                  Uri.parse('https://app.ardrive.io/#/drives/$driveId'),
+              driveKeyBase64: driveKeyBase64,
+              keyIsInLink: keyIsInLink,
+            ),
+          );
+          tester.view.physicalSize = size;
+          await tester.pump();
+          final field = tester.getRect(find
+              .descendant(
+                  of: find.byType(ArDriveCopyField).first,
+                  matching: find.byType(ArDriveTextFieldNew))
+              .first);
+          return (tester.getRect(find.byTooltip('QR code').first), field.width);
+        }
+
+        final before = await measure(false);
+        final after = await measure(true);
+        expect(after.$1.left, before.$1.left);
+        expect(after.$2, before.$2);
       });
     }
 

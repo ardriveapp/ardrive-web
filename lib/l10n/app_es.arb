@@ -8687,11 +8687,14 @@
   "galleryHintTry": "Probar",
   "privateDriveCaption": "Cifrado. Solo quienes tienen la clave pueden verlos",
   "qrCode": "Código QR",
-  "qrScanHint": "Escanea con la cámara del teléfono.",
   "qrKeyInLink": "Quien lo escanee podrá abrirlo.",
-  "qrNeedsPassword": "También necesitará la contraseña.",
+  "qrNeedsPassword": "Quien lo escanee también necesitará la contraseña.",
   "copyFileLink": "Copiar enlace del archivo",
   "qrCodeFor": "Código QR de {title}",
-  "qrNeedsAccessKey": "También necesitará la clave de acceso.",
-  "qrTooLong": "Este enlace es demasiado largo para un código QR."
+  "qrNeedsAccessKey": "Quien lo escanee también necesitará la clave de acceso.",
+  "qrTooLong": "Este enlace es demasiado largo para un código QR.",
+  "qrShow": "Mostrar código QR",
+  "qrFileLinkCode": "Código QR del enlace del archivo",
+  "qrFileLink": "Enlace del archivo",
+  "qrTooLarge": "Es demasiado grande para mostrarlo aquí. Descárgalo para escanearlo."
 }

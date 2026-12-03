@@ -263,7 +263,7 @@ void main() {
       for (final item in menu.items)
         (item.content as ArDriveDropdownItemTile).name,
     ];
-    expect(labels[labels.indexOf('Copy link') + 1], 'QR code');
+    expect(labels[labels.indexOf('Copy link') + 1], 'Show QR code');
   });
 
   testWidgets("the panel's QR code opens the name's address", (tester) async {

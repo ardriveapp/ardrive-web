@@ -114,8 +114,10 @@ class FileShareDialogState extends State<FileShareDialog> {
                   // the key in it. A keyless link is not worth hiding.
                   isSecret: state.keyIsInLink,
                   alignsWithSecret: state.hasSeparateKeyArtifact,
+                  // One width for a private file's Copy whichever way the key
+                  // goes, so the QR control stays where it is when it changes.
                   copyLabelWidth:
-                      state.hasSeparateKeyArtifact ? _copyWidth(context) : null,
+                      state.isPublicFile ? null : _copyWidth(context),
                   // Not while the link is unfinished or could not be: the code
                   // would freeze a link that cannot yet say the file is
                   // encrypted, and hand it over.
@@ -131,6 +133,7 @@ class FileShareDialogState extends State<FileShareDialog> {
                                 ),
                               ),
                   qrFocusNode: QrSwapScope.maybeOf(context)?.focusNode,
+                  reservesQrSlot: state.hasSeparateKeyArtifact,
                 ),
                 if (state.isLoadingCipherDetails)
                   _HelperText(
@@ -168,6 +171,7 @@ class FileShareDialogState extends State<FileShareDialog> {
                     isSecret: true,
                     isKey: true,
                     copyLabelWidth: _copyWidth(context),
+                    reservesQrSlot: true,
                   ),
                   _HelperText(
                     appLocalizationsOf(context).shareFileSendKeySeparately,

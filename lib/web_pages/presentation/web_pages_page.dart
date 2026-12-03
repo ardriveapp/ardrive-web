@@ -700,7 +700,7 @@ class WebPageMenu extends StatelessWidget {
         item(actions.isApp ? strings.publishOpenApp : strings.publishOpenPage,
             icon(Icons.open_in_new), actions.open),
         item(strings.copyLink, icon(Icons.link), actions.copyLink),
-        item(strings.qrCode, ArDriveIcons.qrCode(size: ListRowMenu.iconSize),
+        item(strings.qrShow, ArDriveIcons.qrCode(size: ListRowMenu.iconSize),
             actions.showQrCode),
         if (actions.canUpdate)
           item(

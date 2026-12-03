@@ -299,7 +299,7 @@ void main() {
           '|',
           'Share file',
           'Copy file link',
-          'QR code',
+          'File link QR code',
           '|',
           'Download',
           '|',
@@ -358,7 +358,7 @@ void main() {
       expect(
         shared.sublist(
             shared.indexOf('Share file'), shared.indexOf('Share file') + 3),
-        ['Share file', 'Copy file link', 'QR code'],
+        ['Share file', 'Copy file link', 'File link QR code'],
       );
 
       for (final (name, items) in [
@@ -377,7 +377,7 @@ void main() {
         ),
       ]) {
         expect(items, isNot(contains('Copy file link')), reason: name);
-        expect(items, isNot(contains('QR code')), reason: name);
+        expect(items, isNot(contains('File link QR code')), reason: name);
       }
     });
 
@@ -436,7 +436,7 @@ void main() {
       );
       for (final items in [drive_, folder_, file_]) {
         expect(items, contains('Copy link'));
-        expect(items[items.indexOf('Copy link') + 1], 'QR code');
+        expect(items[items.indexOf('Copy link') + 1], 'Show QR code');
         // Share and the file's gateway link are the owner's app, not a page.
         expect(items, isNot(contains('Copy file link')));
       }

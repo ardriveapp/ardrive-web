@@ -736,7 +736,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(QrCodeView), findsOneWidget);
       expect(find.text('Team app'), findsWidgets);
-      expect(find.text("They'll also need the password."), findsOneWidget);
+      expect(find.text('Anyone who scans this will also need the password.'),
+          findsOneWidget);
     });
 
     testWidgets('a key that could not be read is not called a locked drive',

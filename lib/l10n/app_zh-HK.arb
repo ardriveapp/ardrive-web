@@ -8687,11 +8687,14 @@
   "galleryHintTry": "試試",
   "privateDriveCaption": "已加密。只有持有密鑰的人才能查看",
   "qrCode": "二維碼",
-  "qrScanHint": "用手機相機掃描。",
   "qrKeyInLink": "掃描的人都可以開啟。",
-  "qrNeedsPassword": "他們還需要密碼。",
+  "qrNeedsPassword": "掃描的人還需要密碼。",
   "copyFileLink": "複製檔案連結",
   "qrCodeFor": "{title}的二維碼",
-  "qrNeedsAccessKey": "他們還需要存取金鑰。",
-  "qrTooLong": "此連結太長，無法產生二維碼。"
+  "qrNeedsAccessKey": "掃描的人還需要存取金鑰。",
+  "qrTooLong": "此連結太長，無法產生二維碼。",
+  "qrShow": "顯示二維碼",
+  "qrFileLinkCode": "檔案連結二維碼",
+  "qrFileLink": "檔案連結",
+  "qrTooLarge": "太大，無法在此顯示。下載後再掃描。"
 }

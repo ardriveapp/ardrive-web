@@ -78,31 +78,16 @@ QrKeyNote qrKeyNoteFor(
   return needsAccessKey ? QrKeyNote.needsAccessKey : QrKeyNote.none;
 }
 
-/// [link] as shown under the code: without its scheme, any key's value left
-/// out, so the key never shows on a screen that is shared or recorded, and
-/// shortened in the middle to at most [maxLength] characters.
-String qrDisplayLink(String link, {int maxLength = 30}) {
-  final withoutKey = link
-      // The scheme is the same on every link and takes room from the rest.
-      .replaceFirst(RegExp('^https?://'), '')
-      .replaceAllMapped(
-        RegExp('([?&#](?:${_keyParams.join('|')})=)[^&#]*'),
-        (m) => '${m[1]}[key]',
-      );
-  if (withoutKey.length <= maxLength) return withoutKey;
-  const gap = '...';
-  final keep = maxLength - gap.length;
-  final head = (keep * 0.6).ceil();
-  final tail = keep - head;
-  return '${withoutKey.substring(0, head)}$gap'
-      '${withoutKey.substring(withoutKey.length - tail)}';
-}
-
 /// The file a QR code of [title] is saved to: `<title>-qr.png`, with what a
 /// file name cannot hold replaced, and a name no longer than [maxLength]
 /// before the suffix.
 String qrFileName(String title, {int maxLength = 80}) {
   var name = title
+      // Without the item's own extension: a code of report.pdf is
+      // report-qr.png, not report.pdf-qr.png. Only a letter-led one, so a
+      // name such as v1.2 keeps its number.
+      .replaceFirstMapped(
+          RegExp(r'(?<=.)\.[A-Za-z][A-Za-z0-9]{0,7}$'), (_) => '')
       // Separators, the characters Windows forbids, control characters and
       // bidi controls, which can disguise an extension.
       .replaceAll(

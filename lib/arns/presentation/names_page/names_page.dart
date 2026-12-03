@@ -493,7 +493,7 @@ class ArNSNameMenu extends StatelessWidget {
           () => Clipboard.setData(ClipboardData(text: arnsUrlFor(name.name))),
         ),
         item(
-          strings.qrCode,
+          strings.qrShow,
           ArDriveIconsData.qr_code,
           () => QrCodeDialog.show(
             context,
@@ -1298,7 +1298,7 @@ class ArNSRecordMenu extends StatelessWidget {
         ),
       ),
       item(
-        strings.qrCode,
+        strings.qrShow,
         ArDriveIconsData.qr_code,
         () => QrCodeDialog.show(
           context,

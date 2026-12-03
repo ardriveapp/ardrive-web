@@ -1216,7 +1216,6 @@ class PublishedLink extends StatelessWidget {
           copyLabel: strings.copyLink,
           revealLabel: strings.shareFileRevealKey,
           isSecret: isSecret,
-          qrAsButton: true,
           onShowQrCode: qrTitle == null
               ? null
               : () => QrSwapScope.show(

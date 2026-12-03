@@ -5,6 +5,8 @@ import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/components/details_panel.dart';
 import 'package:ardrive/entities/entities.dart';
 import 'package:ardrive/models/models.dart';
+import 'package:ardrive/pages/drive_detail/components/drive_explorer_item_tile.dart'
+    show EntityActionsMenu;
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
@@ -116,6 +118,7 @@ void main() {
     bool enableArNS = false,
     List<String>? assignedNames,
     NetworkTransaction? dataTx,
+    double panelWidth = 420,
   }) async {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1;
@@ -173,7 +176,7 @@ void main() {
                   supportedLocales: const [Locale('en', '')],
                   home: Scaffold(
                     body: SizedBox(
-                      width: 420,
+                      width: panelWidth,
                       child: DetailsPanel(
                         item: FileDataTableItem(
                           driveId: driveId,
@@ -226,13 +229,29 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 50));
       });
 
-  testWidgets("a public file's toolbar copies its gateway link and scans it",
+  // The toolbar has no room for two more icons; the file link and its code
+  // are in the panel's menu, which the file's own menu is.
+  testWidgets("a public file's link actions are in its menu, not the toolbar",
       (tester) async {
     await pumpPanel(tester);
 
     expect(find.byTooltip('Share file'), findsOneWidget);
-    expect(find.byTooltip('Copy file link'), findsOneWidget);
-    expect(find.byTooltip('QR code'), findsOneWidget);
+    expect(find.byTooltip('Copy file link'), findsNothing);
+    expect(find.byTooltip('QR code'), findsNothing);
+    expect(find.byType(EntityActionsMenu), findsOneWidget);
+    await takeDown(tester);
+  });
+
+  // The panel is never narrower than 375. At that width the toolbar's icons
+  // and the close button, with its padding, fit in it.
+  testWidgets('the toolbar fits a public file at the panel\'s minimum width',
+      (tester) async {
+    await pumpPanel(tester, panelWidth: 375);
+
+    expect(tester.takeException(), isNull);
+    final close = tester.getRect(find.byTooltip('Close'));
+    // Inside the toolbar's own 8 px padding, not pushed against the edge.
+    expect(close.right, lessThanOrEqualTo(375 - 8));
     await takeDown(tester);
   });
 

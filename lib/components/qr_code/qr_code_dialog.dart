@@ -1,7 +1,10 @@
 import 'dart:math' as math;
 
+import 'package:ardrive/authentication/components/breakpoint_layout_builder.dart'
+    show isMobile;
 import 'package:ardrive/components/qr_code/qr_code_view.dart';
 import 'package:ardrive/components/qr_code/qr_link.dart';
+import 'package:ardrive/components/share_warning.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/show_general_dialog.dart';
 import 'package:ardrive_io/ardrive_io.dart';
@@ -12,9 +15,6 @@ import 'package:qr/qr.dart' show InputTooLongException, QrImage;
 
 /// The code dialog's width, the same for every link.
 const qrDialogWidth = 360.0;
-
-/// Under this width the code opens as a bottom sheet, as the Names dialogs do.
-const qrSheetBreakpoint = 600.0;
 
 /// A link as a QR code, to scan with a phone's camera.
 ///
@@ -35,10 +35,11 @@ abstract final class QrCodeDialog {
     required String title,
     bool needsPassword = false,
     bool needsAccessKey = false,
+    String? linkLabel,
     Future<void> Function(IOFile file)? saveFile,
   }) {
-    final sheet = MediaQuery.sizeOf(context).width < qrSheetBreakpoint;
-    if (sheet) {
+    // The design system's one breakpoint: a phone gets a sheet.
+    if (isMobile(context)) {
       return showArDriveBottomSheet<void>(
         context,
         builder: (_) => QrCodeContent(
@@ -46,6 +47,7 @@ abstract final class QrCodeDialog {
           title: title,
           needsPassword: needsPassword,
           needsAccessKey: needsAccessKey,
+          linkLabel: linkLabel,
           inSheet: true,
           saveFile: saveFile,
         ),
@@ -58,6 +60,7 @@ abstract final class QrCodeDialog {
         title: title,
         needsPassword: needsPassword,
         needsAccessKey: needsAccessKey,
+        linkLabel: linkLabel,
         inSheet: false,
         saveFile: saveFile,
       ),
@@ -74,6 +77,8 @@ class QrCodeContent extends StatefulWidget {
     required this.needsPassword,
     required this.inSheet,
     this.needsAccessKey = false,
+    this.linkLabel,
+    this.width,
     this.onBack,
     this.saveFile,
   });
@@ -85,6 +90,14 @@ class QrCodeContent extends StatefulWidget {
   /// Whether the item is private and its key is sent apart from the link.
   final bool needsAccessKey;
   final bool inSheet;
+
+  /// What the link row is called: "Link" unless the code is of another link
+  /// than the one its item is shared by, such as a public file's own.
+  final String? linkLabel;
+
+  /// The dialog's width: the host's, in a swap, so it doesn't jump. The code's
+  /// own dialog is [qrDialogWidth].
+  final double? width;
 
   /// Set when a dialog swaps itself for this content: Close becomes Back, and
   /// Escape does the same. Null for the code's own dialog.
@@ -107,37 +120,20 @@ class _QrCodeContentState extends State<QrCodeContent> {
     }
   }
 
-  /// What Copy link last did, while its answer shows.
-  bool? _copied;
-
   @override
   void didUpdateWidget(covariant QrCodeContent oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.link != widget.link) _image = _imageFor(widget.link);
   }
 
-  Future<void> _copy() async {
-    bool copied;
-    try {
-      await Clipboard.setData(ClipboardData(text: widget.link));
-      copied = true;
-    } catch (_) {
-      copied = false;
-    }
-    if (!mounted) return;
-    setState(() => _copied = copied);
-    Future.delayed(const Duration(seconds: 2), () {
-      if (mounted) setState(() => _copied = null);
-    });
-  }
-
   /// How wide the code may be drawn: the dialog or sheet's width less its
   /// padding, a phone's dialog being the screen less its gutter.
   double _maxCodeSize(BuildContext context) {
-    final width = MediaQuery.sizeOf(context).width;
+    final screen = MediaQuery.sizeOf(context).width;
     return widget.inSheet
-        ? width - 2 * 24
-        : math.min(qrDialogWidth, width - 32) - 2 * ArDriveSpacing.lg;
+        ? screen - 2 * ArDriveSpacing.lg
+        : math.min(widget.width ?? qrDialogWidth, screen - 32) -
+            2 * ArDriveSpacing.lg;
   }
 
   /// The code's layout, or null when the link has no code that fits.
@@ -182,8 +178,9 @@ class _QrCodeContentState extends State<QrCodeContent> {
       ),
       ModalAction(
         title: strings.download,
-        // Nothing to save when no code fits.
-        isEnable: _layout(context) != null,
+        // The PNG is made at 1024 px whatever the screen: only a link no code
+        // can hold has nothing to save.
+        isEnable: _image != null,
         action: _download,
       ),
     ];
@@ -199,8 +196,8 @@ class _QrCodeContentState extends State<QrCodeContent> {
     } else {
       content = ArDriveStandardModalNew(
         title: widget.title,
-        // One width whatever the link: the code is centred in it.
-        width: qrDialogWidth,
+        // One width whatever the link; the code is centred in it.
+        width: widget.width ?? qrDialogWidth,
         hasCloseButton: true,
         scrollableContent: true,
         content: _body(context),
@@ -226,84 +223,73 @@ class _QrCodeContentState extends State<QrCodeContent> {
       needsPassword: widget.needsPassword,
       needsAccessKey: widget.needsAccessKey,
     );
-    final noteText = switch (note) {
-      QrKeyNote.none => null,
-      QrKeyNote.keyInLink => strings.qrKeyInLink,
-      QrKeyNote.needsPassword => strings.qrNeedsPassword,
-      QrKeyNote.needsAccessKey => strings.qrNeedsAccessKey,
-    };
-    final copyText = switch (_copied) {
-      null => strings.copyLink,
-      true => strings.copied,
-      false => strings.couldNotCopy,
-    };
 
     return Column(
       mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // White in both themes, with its own quiet zone: the edge of the
-        // drawing is the edge of the white.
-        if (image == null || layout == null)
-          // Said in the dialog, never thrown: no code holds a link this long.
+        // Said in the dialog, never thrown: no code holds a link this long, or
+        // this code is too large for the room (the PNG is not).
+        if (image == null)
           ArDriveNotice(
-            type: ArDriveNoticeType.error,
+            type: ArDriveNoticeType.warning,
             message: strings.qrTooLong,
           )
-        else ...[
-          ClipRRect(
-            borderRadius: BorderRadius.circular(ArDriveRadius.sm),
-            child: QrCodeView(
-              image: image,
-              semanticLabel: strings.qrCodeFor(widget.title),
-              modulePixels: layout.modulePixels,
+        else if (layout == null)
+          ArDriveNotice(
+            type: ArDriveNoticeType.warning,
+            message: strings.qrTooLarge,
+          )
+        else
+          // White in both themes, with its own quiet zone: the edge of the
+          // drawing is the edge of the white.
+          Center(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(ArDriveRadius.sm),
+              child: QrCodeView(
+                image: image,
+                semanticLabel: strings.qrCodeFor(widget.title),
+                modulePixels: layout.modulePixels,
+              ),
             ),
           ),
-          const SizedBox(height: ArDriveSpacing.md),
-          Text(
-            strings.qrScanHint,
-            textAlign: TextAlign.center,
-            style: typography.paragraphNormal(color: colorTokens.textMid),
-          ),
-        ],
-        if (noteText != null) ...[
-          const SizedBox(height: ArDriveSpacing.xs),
-          Text(
-            noteText,
-            textAlign: TextAlign.center,
-            style: typography.paragraphNormal(
-              color: colorTokens.textMid,
-              fontWeight: ArFontWeight.semiBold,
-            ),
-          ),
-        ],
+        switch (note) {
+          QrKeyNote.none => const SizedBox.shrink(),
+          // The warning the share dialog shows for a link with its key in it.
+          QrKeyNote.keyInLink => ShareWarning(strings.qrKeyInLink),
+          QrKeyNote.needsPassword =>
+            _plainNote(typography, colorTokens, strings.qrNeedsPassword),
+          QrKeyNote.needsAccessKey =>
+            _plainNote(typography, colorTokens, strings.qrNeedsAccessKey),
+        },
         const SizedBox(height: ArDriveSpacing.md),
-        Row(
-          children: [
-            Expanded(
-              child: ExcludeSemantics(
-                child: Text(
-                  qrDisplayLink(widget.link),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: typography.paragraphSmall(color: colorTokens.textLow),
-                ),
-              ),
-            ),
-            const SizedBox(width: ArDriveSpacing.sm),
-            Semantics(
-              liveRegion: true,
-              child: ArDriveLink(
-                text: copyText,
-                isAction: true,
-                onTap: _copy,
-              ),
-            ),
-          ],
+        // The share dialog's own link row, masked as it masks a keyed link.
+        ArDriveCopyField(
+          label: widget.linkLabel ?? strings.shareFileLinkLabel,
+          text: widget.link,
+          copyLabel: strings.copyLink,
+          copiedLabel: strings.copied,
+          copyFailedLabel: strings.couldNotCopy,
+          revealLabel: strings.shareDriveRevealLink,
+          isSecret: qrLinkHasKey(widget.link),
         ),
       ],
     );
   }
+
+  Widget _plainNote(
+    ArdriveTypographyNew typography,
+    ArDriveColorTokens colorTokens,
+    String text,
+  ) =>
+      Padding(
+        padding: const EdgeInsets.only(top: ArDriveSpacing.xs),
+        child: Text(
+          text,
+          textAlign: TextAlign.center,
+          style: typography.paragraphNormal(color: colorTokens.textMid),
+        ),
+      );
 }
 
 /// What a QR code is made for.
@@ -313,12 +299,14 @@ class QrRequest {
     required this.title,
     this.needsPassword = false,
     this.needsAccessKey = false,
+    this.linkLabel,
   });
 
   final String link;
   final String title;
   final bool needsPassword;
   final bool needsAccessKey;
+  final String? linkLabel;
 }
 
 /// Lets a dialog swap its own contents for a QR code and back, in place.
@@ -340,6 +328,10 @@ class QrSwapHost extends StatefulWidget {
 class _QrSwapHostState extends State<QrSwapHost> {
   QrRequest? _request;
   final _focus = FocusNode();
+  final _hostKey = GlobalKey();
+
+  /// The dialog's width when the code was opened, kept for the code's view.
+  double? _hostWidth;
 
   @override
   void dispose() {
@@ -347,7 +339,11 @@ class _QrSwapHostState extends State<QrSwapHost> {
     super.dispose();
   }
 
-  void _open(QrRequest request) => setState(() => _request = request);
+  void _open(QrRequest request) {
+    _hostWidth =
+        (_hostKey.currentContext?.findRenderObject() as RenderBox?)?.size.width;
+    setState(() => _request = request);
+  }
 
   void _back() {
     setState(() => _request = null);
@@ -372,7 +368,7 @@ class _QrSwapHostState extends State<QrSwapHost> {
               excluding: request != null,
               child: ExcludeSemantics(
                 excluding: request != null,
-                child: widget.child,
+                child: KeyedSubtree(key: _hostKey, child: widget.child),
               ),
             ),
           ),
@@ -382,6 +378,8 @@ class _QrSwapHostState extends State<QrSwapHost> {
               title: request.title,
               needsPassword: request.needsPassword,
               needsAccessKey: request.needsAccessKey,
+              linkLabel: request.linkLabel,
+              width: _hostWidth,
               inSheet: false,
               onBack: _back,
             ),
@@ -423,6 +421,7 @@ class QrSwapScope extends InheritedWidget {
       title: request.title,
       needsPassword: request.needsPassword,
       needsAccessKey: request.needsAccessKey,
+      linkLabel: request.linkLabel,
     );
   }
 }

@@ -238,13 +238,17 @@ void main() {
           .thenAnswer((_) async => key);
       await pump(tester, of: app);
 
-      // A button beside Copy link, not an icon.
-      await tester.tap(find.widgetWithText(ArDriveButtonNew, 'QR code'));
+      // The same icon button as Share file, right after Copy link.
+      await tester.tap(find.byTooltip('QR code'));
       await tester.pumpAndSettle();
       expect(find.byType(QrCodeView), findsOneWidget);
       expect(find.text('Anyone who scans this can open it.'), findsOneWidget);
-      // The key is in the code, never on the screen.
-      expect(find.textContaining('k=[key]'), findsOneWidget);
+      // The key is in the code, never on the screen: the link row is masked.
+      expect(
+          tester
+              .widget<EditableText>(find.byType(EditableText).last)
+              .obscureText,
+          isTrue);
       // In place of the dialog, not on top of it; Back returns to it.
       expect(find.byType(ArDriveStandardModalNew), findsOneWidget);
       expect(find.text('Published to web'), findsNothing);
@@ -262,9 +266,10 @@ void main() {
           .thenAnswer((_) async => content);
       await pump(tester, of: app);
 
-      await tester.tap(find.widgetWithText(ArDriveButtonNew, 'QR code'));
+      await tester.tap(find.byTooltip('QR code'));
       await tester.pumpAndSettle();
-      expect(find.text("They'll also need the password."), findsOneWidget);
+      expect(find.text('Anyone who scans this will also need the password.'),
+          findsOneWidget);
       expect(find.text('Anyone who scans this can open it.'), findsNothing);
     });
 

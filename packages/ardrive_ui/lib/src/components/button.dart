@@ -1,6 +1,7 @@
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:ardrive_ui/src/components/breakpoint_layout_builder.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 enum ButtonVariant { primary, secondary, outline }
 
@@ -159,6 +160,14 @@ class _ArDriveButtonNewState extends State<ArDriveButtonNew> {
   /// Whether the button has focus from the keyboard, which draws the ring.
   bool _keyboardFocused = false;
 
+  /// For an [ArDriveButtonNew.autofocus] button: whether a key was in use when
+  /// it appeared, or has been pressed since. Until then it holds focus without
+  /// showing it, so a dialog opened with the mouse doesn't open with a ring and
+  /// a pressed look on its button.
+  late bool _keyUsed = HardwareKeyboard.instance.logicalKeysPressed.isNotEmpty;
+
+  bool get _showsFocus => _keyboardFocused && (!widget.autofocus || _keyUsed);
+
   @override
   Widget build(BuildContext context) {
     // Material's button takes focus but draws no ring we can see, so Tab
@@ -170,8 +179,14 @@ class _ArDriveButtonNewState extends State<ArDriveButtonNew> {
       onFocusChange: (focused) => setState(() => _keyboardFocused = focused &&
           FocusManager.instance.highlightMode ==
               FocusHighlightMode.traditional),
+      onKeyEvent: (node, event) {
+        if (widget.autofocus && !_keyUsed && event is KeyDownEvent) {
+          setState(() => _keyUsed = true);
+        }
+        return KeyEventResult.ignored;
+      },
       child: CustomPaint(
-        foregroundPainter: _keyboardFocused
+        foregroundPainter: _showsFocus
             ? ArDriveFocusRingPainter(
                 ArDriveTheme.of(context).themeData.colorTokens.focusRing,
                 radius: widget.borderRadius + 2,
@@ -225,6 +240,14 @@ class _ArDriveButtonNewState extends State<ArDriveButtonNew> {
           widget.backgroundColor ?? defaultColor),
       overlayColor:
           MaterialStateProperty.resolveWith<Color>((Set<MaterialState> states) {
+        // Focused without a key: no tint, so it doesn't look pressed.
+        if (widget.autofocus &&
+            !_keyUsed &&
+            states.contains(MaterialState.focused) &&
+            !states.contains(MaterialState.hovered) &&
+            !states.contains(MaterialState.pressed)) {
+          return Colors.transparent;
+        }
         if (states.contains(MaterialState.hovered)) {
           return hoverColor;
         }

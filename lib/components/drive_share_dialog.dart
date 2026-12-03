@@ -106,9 +106,11 @@ class DriveShareDialogState extends State<DriveShareDialog> {
                     // share, which is the opposite of the point.
                     isSecret: state.keyIsInLink,
                     alignsWithSecret: state.hasSeparateKeyArtifact,
-                    copyLabelWidth: state.hasSeparateKeyArtifact
-                        ? _copyWidth(context)
-                        : null,
+                    // One width for a private drive's Copy whichever way the
+                    // key goes, so the QR control stays where it is when it
+                    // changes.
+                    copyLabelWidth:
+                        state.drive.isPrivate ? _copyWidth(context) : null,
                     onShowQrCode: () => QrSwapScope.show(
                       context,
                       QrRequest(
@@ -118,6 +120,7 @@ class DriveShareDialogState extends State<DriveShareDialog> {
                       ),
                     ),
                     qrFocusNode: QrSwapScope.maybeOf(context)?.focusNode,
+                    reservesQrSlot: state.hasSeparateKeyArtifact,
                   ),
                   if (state.hasSeparateKeyArtifact) ...{
                     const SizedBox(height: ArDriveSpacing.md),
@@ -131,6 +134,7 @@ class DriveShareDialogState extends State<DriveShareDialog> {
                       isSecret: true,
                       isKey: true,
                       copyLabelWidth: _copyWidth(context),
+                      reservesQrSlot: true,
                     ),
                     _HelperText(
                       appLocalizationsOf(context).shareDriveSendKeySeparately,

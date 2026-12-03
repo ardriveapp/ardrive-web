@@ -77,8 +77,10 @@ void main() {
         await open(tester, link: _publicLink, dark: dark);
 
         expect(find.text('Family photos'), findsOneWidget);
-        expect(find.text("Scan with your phone's camera."), findsOneWidget);
-        expect(find.text('Copy link'), findsOneWidget);
+        // The share dialog's own link row, and no instructions.
+        expect(find.byType(ArDriveCopyField), findsOneWidget);
+        expect(find.text('Copy link', findRichText: true), findsOneWidget);
+        expect(find.textContaining('Scan with'), findsNothing);
         expect(find.text('Download'), findsOneWidget);
         expect(find.text('Close'), findsOneWidget);
         expect(find.byType(BottomSheet), findsNothing);
@@ -97,7 +99,8 @@ void main() {
     testWidgets('a public link has no key line', (tester) async {
       await open(tester, link: _publicLink);
       expect(find.text('Anyone who scans this can open it.'), findsNothing);
-      expect(find.text("They'll also need the password."), findsNothing);
+      expect(find.text('Anyone who scans this will also need the password.'),
+          findsNothing);
     });
 
     testWidgets(
@@ -105,13 +108,15 @@ void main() {
         'the key', (tester) async {
       await open(tester, link: _keyedLink);
       expect(find.text('Anyone who scans this can open it.'), findsOneWidget);
-      expect(find.textContaining('SECRET'), findsNothing);
-      expect(find.textContaining('k=[key]'), findsOneWidget);
+      // The link is in the share dialog's masked row: not shown.
+      final field = tester.widget<EditableText>(find.byType(EditableText));
+      expect(field.obscureText, isTrue);
     });
 
     testWidgets('a password says so', (tester) async {
       await open(tester, link: _publicLink, needsPassword: true);
-      expect(find.text("They'll also need the password."), findsOneWidget);
+      expect(find.text('Anyone who scans this will also need the password.'),
+          findsOneWidget);
       expect(find.text('Anyone who scans this can open it.'), findsNothing);
     });
 
@@ -169,12 +174,12 @@ void main() {
       addTearDown(() => tester.binding.defaultBinaryMessenger
           .setMockMethodCallHandler(SystemChannels.platform, null));
       await open(tester, link: _keyedLink);
-      await tester.tap(find.text('Copy link'));
+      await tester.tap(find.text('Copy link', findRichText: true));
       await tester.pumpAndSettle(const Duration(milliseconds: 100));
       expect(copied, _keyedLink);
       expect(find.text('Copied!'), findsOneWidget);
       await tester.pump(const Duration(seconds: 3));
-      expect(find.text('Copy link'), findsOneWidget);
+      expect(find.text('Copy link', findRichText: true), findsOneWidget);
     });
 
     testWidgets('Download saves a 1024 px PNG named for the item',
@@ -334,17 +339,21 @@ void main() {
       expect(long, qrDialogWidth);
     });
 
-    testWidgets('a link whose code cannot fit says so instead of clipping',
-        (tester) async {
+    testWidgets(
+        'a code too large for the room says so, and can still be '
+        'downloaded', (tester) async {
       // 2,000 characters make a 169-module code: 354 px at 2 px a module, in
-      // a dialog with 312 to give.
+      // a dialog with 312 to give. The PNG is 1024 px whatever the room.
       await open(tester, link: 'https://ardrive.net/${'a' * 2000}');
       expect(tester.takeException(), isNull);
-      expect(find.text('This link is too long for a QR code.'), findsOneWidget);
+      expect(find.text('Too large to show here. Download it to scan.'),
+          findsOneWidget);
       expect(code(), findsNothing);
+      final notice = tester.widget<ArDriveNotice>(find.byType(ArDriveNotice));
+      expect(notice.type, ArDriveNoticeType.warning);
       final download = tester.widget<ArDriveButtonNew>(
           find.widgetWithText(ArDriveButtonNew, 'Download'));
-      expect(download.isDisabled, isTrue);
+      expect(download.isDisabled, isFalse);
     });
 
     testWidgets('says the access key is needed', (tester) async {
@@ -355,7 +364,8 @@ void main() {
         link: 'https://app.ardrive.io/#/file/f1/view',
         needsAccessKey: true,
       );
-      expect(find.text("They'll also need the access key."), findsOneWidget);
+      expect(find.text('Anyone who scans this will also need the access key.'),
+          findsOneWidget);
     });
 
     testWidgets('a link too long for any code says so instead of throwing',
@@ -364,6 +374,8 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.text('This link is too long for a QR code.'), findsOneWidget);
       expect(code(), findsNothing);
+      expect(tester.widget<ArDriveNotice>(find.byType(ArDriveNotice)).type,
+          ArDriveNoticeType.warning);
       // Nothing to download.
       final download = tester.widget<ArDriveButtonNew>(
           find.widgetWithText(ArDriveButtonNew, 'Download'));
@@ -383,7 +395,7 @@ void main() {
         );
         expect(find.byType(BottomSheet), findsOneWidget);
         expect(find.text('Family photos'), findsOneWidget);
-        expect(find.text("Scan with your phone's camera."), findsOneWidget);
+        expect(find.byType(ArDriveCopyField), findsOneWidget);
         expect(find.text('Download'), findsOneWidget);
         final width = tester.getSize(code()).width;
         expect(width, greaterThanOrEqualTo(240));

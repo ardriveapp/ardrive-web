@@ -28,6 +28,7 @@ class ArDriveCopyField extends StatefulWidget {
     this.isMonospace = false,
     this.trailing,
     this.copyLabelWidth,
+    this.reservesTrailingSlot = false,
   }) : assert(!isSecret || revealLabel != null,
             'A secret needs a label for its reveal control');
 
@@ -61,15 +62,21 @@ class ArDriveCopyField extends StatefulWidget {
   /// character can be told apart. A link stays in the body face.
   final bool isMonospace;
 
-  /// A control for the value, such as an icon button for its QR code: in the
-  /// reveal control's slot when [alignsWithSecret] reserves one, else after
-  /// Copy. A secret's own reveal keeps its slot, and the control follows Copy.
+  /// A control for the value, such as an icon button for its QR code, always
+  /// right after Copy.
   final Widget? trailing;
 
   /// The width Copy takes, when this field sits above or below another whose
   /// Copy has a different label: both get the wider one's, so their fields,
   /// reveal slots and labels end on the same edges. See [labelWidth].
   final double? copyLabelWidth;
+
+  /// Whether to keep the trailing control's room when there is none: for a
+  /// field above or below one that has it.
+  final bool reservesTrailingSlot;
+
+  /// The width of the trailing control's place.
+  static const trailingWidth = 24.0;
 
   /// The width of the widest of [labels] as Copy draws them.
   static double labelWidth(BuildContext context, Iterable<String> labels) {
@@ -96,6 +103,7 @@ class ArDriveCopyField extends StatefulWidget {
 
 class _ArDriveCopyFieldState extends State<ArDriveCopyField> {
   static const _revealSlotWidth = 36.0;
+  static const _trailingRingRoom = 2.0;
 
   late final TextEditingController _controller =
       TextEditingController(text: widget.text);
@@ -290,12 +298,7 @@ class _ArDriveCopyFieldState extends State<ArDriveCopyField> {
                           ),
                         ),
                       )
-                    // No reveal here, but a key's row below has one: the trailing
-                    // control takes the eye's place, so the two rows' fields,
-                    // buttons and labels line up.
-                    : widget.trailing == null
-                        ? null
-                        : Center(child: widget.trailing),
+                    : null,
               ),
             ],
             const SizedBox(width: ArDriveSpacing.sm),
@@ -308,12 +311,22 @@ class _ArDriveCopyFieldState extends State<ArDriveCopyField> {
                       child: _copyLink(),
                     ),
                   ),
-            // After Copy, unless the eye's slot holds it.
-            if (widget.trailing != null &&
-                !(widget.alignsWithSecret && !widget.isSecret)) ...[
-              const SizedBox(width: ArDriveSpacing.xxs),
-              widget.trailing!,
-            ],
+            // One place for it, in every variant: right after Copy. A row that
+            // has no control of its own but sits above or below one that does
+            // reserves the same room, so the rows' fields still end together.
+            if (widget.trailing != null || widget.reservesTrailingSlot)
+              Padding(
+                // The focus ring is drawn 2 px outside its control; the extra
+                // 2 px keeps it inside the field's padding.
+                padding: const EdgeInsetsDirectional.only(
+                  start: ArDriveSpacing.xs,
+                  end: _trailingRingRoom,
+                ),
+                child: SizedBox(
+                  width: ArDriveCopyField.trailingWidth,
+                  child: widget.trailing,
+                ),
+              ),
           ],
         ),
       ],

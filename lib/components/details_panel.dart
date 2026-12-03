@@ -27,7 +27,6 @@ import 'package:ardrive/drive_explorer/thumbnail_creation/page/thumbnail_creatio
 import 'package:ardrive/publication/domain/publication_mode.dart';
 import 'package:ardrive/publication/presentation/publish_to_web.dart';
 import 'package:ardrive/components/qr_code/public_file_link.dart';
-import 'package:ardrive/components/qr_code/qr_code_dialog.dart';
 import 'package:ardrive/publication/presentation/publication_chrome.dart';
 import 'package:ardrive/main.dart';
 import 'package:ardrive/models/models.dart';
@@ -391,14 +390,18 @@ class _DetailsPanelState extends State<DetailsPanel> {
                   ],
                   if (widget.currentDrive != null)
                     ScreenTypeLayout.builder(
+                      // A public file's menu is here too, on desktop: its file
+                      // link and that link's QR code are in it, and the toolbar
+                      // has no room for two more.
                       // A drive has one menu, the same wherever it opens, and
                       // its details are one of those places: Sync and Full
                       // resync live there rather than in a button of the
                       // panel's own. A file's or folder's actions are in the
                       // toolbar on desktop.
-                      desktop: (context) => widget.item is DriveDataItem
-                          ? _entityMenu()
-                          : const SizedBox.shrink(),
+                      desktop: (context) =>
+                          widget.item is DriveDataItem || _hasPublicFileLink
+                              ? _entityMenu()
+                              : const SizedBox.shrink(),
                       mobile: (context) => _entityMenu(),
                     ),
                 ],
@@ -428,6 +431,13 @@ class _DetailsPanelState extends State<DetailsPanel> {
         ),
       ),
     ];
+  }
+
+  bool get _hasPublicFileLink {
+    final item = widget.item;
+    return !PublicationMode.isOn &&
+        item is FileDataTableItem &&
+        offersPublicFileLink(widget.currentDrive, item);
   }
 
   Widget _entityMenu() => EntityActionsMenu(
@@ -1758,25 +1768,6 @@ class DetailsPanelToolbar extends StatelessWidget {
                 }
               },
             ),
-        // A public file's own link, as the gateway serves its data.
-        if (!PublicationMode.isOn &&
-            item is FileDataTableItem &&
-            offersPublicFileLink(drive, item)) ...[
-          _buildActionIcon(
-            tooltip: appLocalizationsOf(context).copyFileLink,
-            icon: ArDriveIcons.copy(size: defaultIconSize),
-            onTap: () => copyPublicFileLink(context, item),
-          ),
-          _buildActionIcon(
-            tooltip: appLocalizationsOf(context).qrCode,
-            icon: ArDriveIcons.qrCode(size: defaultIconSize),
-            onTap: () => QrCodeDialog.show(
-              context,
-              link: publicFileLinkIn(context, item),
-              title: item.name,
-            ),
-          ),
-        ],
         // Publishing a folder or the drive; a file is shared, not published.
         if (item is! FileDataTableItem &&
             !(item is FolderDataTableItem && item.isGhostFolder) &&
