@@ -1,6 +1,6 @@
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/components/copyable_share_artifact.dart';
-import 'package:ardrive/components/qr_code/qr_swap_host.dart';
+import 'package:ardrive/components/qr_code/qr_code_dialog.dart';
 import 'package:ardrive/components/share_warning.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/models/models.dart';

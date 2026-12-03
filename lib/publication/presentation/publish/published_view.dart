@@ -1,5 +1,5 @@
 import 'package:ardrive/core/crypto/file_keys.dart';
-import 'package:ardrive/components/qr_code/qr_swap_host.dart';
+import 'package:ardrive/components/qr_code/qr_code_dialog.dart';
 import 'package:ardrive/publication/domain/file_page.dart';
 import 'package:ardrive/publication/domain/private_page.dart';
 import 'package:ardrive/publication/domain/sealed/seal_codec.dart' show b64u;
