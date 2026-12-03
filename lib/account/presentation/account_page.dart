@@ -760,9 +760,7 @@ class _AddressRow extends StatelessWidget {
       // icon, plus the 2 px the glyph keeps inside its own box, instead of
       // the icon sitting 12 px inside it.
       trailingBleed: action == null
-          ? (AddressCopyButton.targetSize - AddressCopyButton.defaultIconSize) /
-                  2 +
-              2
+          ? (AddressCopyButton.targetSize - AddressCopyButton.defaultIconSize) / 2 + 2
           : 0,
       subtitle: ArDriveIdText(
         shortenId(address),

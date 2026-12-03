@@ -9,8 +9,7 @@ import 'package:ardrive/sync/domain/sync_progress.dart';
 import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive_crypto/ardrive_crypto.dart';
 import 'package:ardrive_io/ardrive_io.dart';
-import 'package:ardrive_utils/ardrive_utils.dart'
-    show listIntToUint8ListTransformer;
+import 'package:ardrive_utils/ardrive_utils.dart' show listIntToUint8ListTransformer;
 import 'package:arweave/utils.dart';
 import 'package:cryptography/cryptography.dart' hide Cipher;
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
@@ -276,8 +275,7 @@ class _ArDriveDownloader implements ArDriveDownloader {
     final isPrivateFile =
         fileKey != null && cipher != null && cipherIvString != null;
 
-    if (isPrivateFile)
-      _refuseOversizedStoredGzip(fileSize, dataContentEncoding);
+    if (isPrivateFile) _refuseOversizedStoredGzip(fileSize, dataContentEncoding);
 
     // §3.1 — every AES-GCM file that *can* be held in memory, on every
     // platform, is buffered and authenticated before anything reaches the
@@ -1392,7 +1390,8 @@ class _ArDriveDownloader implements ArDriveDownloader {
   /// arrives, if no subsequent chunk arrives within [_stallTimeout], emits
   /// a [DownloadStalledException]. If the stream completes before any chunks
   /// (empty file), no stall error is raised.
-  Stream<List<int>> _withStallDetection(Stream<List<int>> source, String txId) {
+  Stream<List<int>> _withStallDetection(
+      Stream<List<int>> source, String txId) {
     final controller = StreamController<List<int>>();
     Timer? stallTimer;
     late final StreamSubscription<List<int>> subscription;
@@ -1456,8 +1455,7 @@ class _ArDriveDownloader implements ArDriveDownloader {
     final isPrivateFile =
         fileKey != null && cipher != null && cipherIvString != null;
 
-    if (isPrivateFile)
-      _refuseOversizedStoredGzip(fileSize, dataContentEncoding);
+    if (isPrivateFile) _refuseOversizedStoredGzip(fileSize, dataContentEncoding);
 
     // Same split as [downloadFile]: buffer and authenticate what fits, stream
     // what does not, so that a large legacy AES-GCM file is not singled out
@@ -1996,7 +1994,8 @@ class DownloadResumeNotSupportedException implements Exception {
   final String? reason;
 
   @override
-  String toString() => 'Cannot resume $txId from byte $requestedOffset because '
+  String toString() =>
+      'Cannot resume $txId from byte $requestedOffset because '
       '${reason ?? 'the gateway did not serve the range'}'
       '${statusCode == null ? '' : ' (HTTP $statusCode)'}';
 }

@@ -44,7 +44,8 @@ class FsEntryLicenseReviewing extends FsEntryLicenseState {
   }) : super();
 
   @override
-  List<Object?> get props => [summary, pricingFailed, incomplete, busy, failed];
+  List<Object?> get props =>
+      [summary, pricingFailed, incomplete, busy, failed];
 }
 
 class FsEntryLicenseWalletMismatch extends FsEntryLicenseState {
