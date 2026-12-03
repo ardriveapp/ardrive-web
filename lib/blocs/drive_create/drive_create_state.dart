@@ -63,11 +63,17 @@ class DriveCreateFailure extends DriveCreateState {
   /// still signs in.
   final bool signInPasswordNotReplaced;
 
+  /// The new password chosen for the first private drive was saved, and then
+  /// making the drive failed: the new password is the one now. Try again
+  /// makes the drive with it.
+  final bool signInPasswordChanged;
+
   const DriveCreateFailure({
     required super.privacy,
     this.isPaymentError = false,
     this.walletCantMakeDriveKeys = false,
     this.signInPasswordNotReplaced = false,
+    this.signInPasswordChanged = false,
   });
 
   @override
@@ -77,6 +83,7 @@ class DriveCreateFailure extends DriveCreateState {
       isPaymentError: isPaymentError,
       walletCantMakeDriveKeys: walletCantMakeDriveKeys,
       signInPasswordNotReplaced: signInPasswordNotReplaced,
+      signInPasswordChanged: signInPasswordChanged,
     );
   }
 
@@ -86,6 +93,7 @@ class DriveCreateFailure extends DriveCreateState {
         isPaymentError,
         walletCantMakeDriveKeys,
         signInPasswordNotReplaced,
+        signInPasswordChanged,
       ];
 }
 

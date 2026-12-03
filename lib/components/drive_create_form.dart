@@ -216,7 +216,9 @@ class _DriveCreateFormState extends State<DriveCreateForm> {
           } else if (state is DriveCreateWalletMismatch) {
             Navigator.pop(context);
           } else if (state is DriveCreateFailure) {
-            if (state.isPaymentError) {
+            // A password that changed first is said in the dialog, even when
+            // Turbo wanted Credits: closing it would hide that.
+            if (state.isPaymentError && !state.signInPasswordChanged) {
               // Turbo wants Credits: the offer to buy them replaces this
               // dialog, the same as every other payment refusal.
               Navigator.pop(context);
@@ -257,7 +259,7 @@ class _DriveCreateFormState extends State<DriveCreateForm> {
             final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
             final busy = _checking || state is DriveCreateInProgress;
             final failure = state is DriveCreateFailure &&
-                    !state.isPaymentError &&
+                    (!state.isPaymentError || state.signInPasswordChanged) &&
                     !_failureDismissed
                 ? state
                 : null;
@@ -411,8 +413,11 @@ class _DriveCreateFormState extends State<DriveCreateForm> {
                             : failure.signInPasswordNotReplaced
                                 ? appLocalizationsOf(context)
                                     .drivePasswordChangeFailed
-                                : appLocalizationsOf(context)
-                                    .actionFailedTryAgain,
+                                : failure.signInPasswordChanged
+                                    ? appLocalizationsOf(context)
+                                        .drivePasswordChangedDriveFailed
+                                    : appLocalizationsOf(context)
+                                        .actionFailedTryAgain,
                         // Not offered with no name to create the drive under.
                         actionLabel: failure.walletCantMakeDriveKeys ||
                                 !_isDriveNameValid

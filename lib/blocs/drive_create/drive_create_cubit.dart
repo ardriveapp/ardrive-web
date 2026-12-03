@@ -204,6 +204,7 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
     final profile = _profileCubit.state;
     if (_arDriveAuth == null ||
         _driveUnlocker == null ||
+        _signInPasswordReplacedHere ||
         state.privacy != DrivePrivacy.private ||
         profile is! ProfileLoggedIn ||
         profile.user.password.isEmpty ||
@@ -216,6 +217,16 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
     }
     return _checkingOffer ? SignInPasswordOffer.checking : null;
   }
+
+  /// The sign-in password was replaced through this cubit: it is the new
+  /// one now, so it is not offered again, and Try again makes the drive with
+  /// it.
+  bool _signInPasswordReplacedHere = false;
+
+  /// Whether the current [submit] replaced the sign-in password, so a drive
+  /// that then fails says the password did change
+  /// ([DriveCreateFailure.signInPasswordChanged]).
+  bool _replacedThisTry = false;
 
   /// Whether [ArDriveAuth.canReplaceSignInPassword] said yes; null until
   /// asked.
@@ -357,6 +368,7 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
   }) async {
     final profile = _profileCubit.state as ProfileLoggedIn;
     final ask = drivePasswordAsk;
+    _replacedThisTry = false;
 
     if (newSignInPassword != null) {
       if (signInPasswordOffer != SignInPasswordOffer.offered) {
@@ -441,6 +453,8 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
     if (newSignInPassword != null) {
       try {
         replaced = await _arDriveAuth!.replaceSignInPassword(newSignInPassword);
+        _signInPasswordReplacedHere = true;
+        _replacedThisTry = true;
       } catch (e, stackTrace) {
         logger.e('Could not change the sign-in password', e, stackTrace);
         if (!isClosed) {
@@ -567,6 +581,7 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
         privacy: state.privacy,
         isPaymentError: isTurboPaymentError(error),
         walletCantMakeDriveKeys: error is WalletCantMakeDriveKeysException,
+        signInPasswordChanged: _replacedThisTry,
       ));
     }
     super.onError(error, stackTrace);

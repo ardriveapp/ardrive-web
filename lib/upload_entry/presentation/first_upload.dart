@@ -39,6 +39,10 @@ enum FirstUploadDrive {
   /// The new password the person chose couldn't be saved, so nothing was
   /// made, and the old password still signs in.
   passwordNotChanged,
+
+  /// The new password the person chose was saved, then making "My files"
+  /// failed: the new password is the one now, and nothing else was made.
+  passwordChangedNoDrive,
 }
 
 /// The one place the first upload of an account with no drive is decided:
@@ -96,6 +100,8 @@ Future<FirstUploadDrive> makeFirstPrivateDrive({
       DriveCreateSuccess() => FirstUploadDrive.made,
       DriveCreateFailure(signInPasswordNotReplaced: true) =>
         FirstUploadDrive.passwordNotChanged,
+      DriveCreateFailure(signInPasswordChanged: true) =>
+        FirstUploadDrive.passwordChangedNoDrive,
       _ => FirstUploadDrive.failed,
     };
   } catch (e, stackTrace) {
@@ -205,15 +211,20 @@ Future<void> uploadIntoFirstDrive(
         if (context.mounted) await openCreateDrive();
       case FirstUploadDrive.failed:
       case FirstUploadDrive.passwordNotChanged:
+      case FirstUploadDrive.passwordChangedNoDrive:
         if (context.mounted) {
           final messenger = ScaffoldMessenger.maybeOf(context);
           if (messenger != null) {
             final strings = appLocalizationsOf(context);
             showArDriveToast(
               messenger,
-              text: outcome == FirstUploadDrive.passwordNotChanged
-                  ? strings.drivePasswordChangeFailed
-                  : strings.firstDriveFailed,
+              text: switch (outcome) {
+                FirstUploadDrive.passwordNotChanged =>
+                  strings.drivePasswordChangeFailed,
+                FirstUploadDrive.passwordChangedNoDrive =>
+                  strings.drivePasswordChangedDriveFailed,
+                _ => strings.firstDriveFailed,
+              },
               type: ArDriveStatusType.error,
             );
           }

@@ -406,6 +406,30 @@ void main() {
         findsOneWidget);
     expect(find.byType(ArDriveNotice), findsOneWidget);
   });
+
+  for (final payment in [false, true]) {
+    testWidgets(
+        'a drive that failed after the new password was saved says the '
+        'password changed${payment ? ', even when Turbo wanted Credits' : ''}',
+        (tester) async {
+      await pump(tester,
+          states: Stream.value(DriveCreateFailure(
+              privacy: DrivePrivacy.private,
+              isPaymentError: payment,
+              signInPasswordChanged: true)));
+      await tester.pumpAndSettle();
+
+      expect(
+          find.text(
+              "Your new password is set. The drive wasn't created. Try again."),
+          findsOneWidget);
+      expect(find.textContaining('Something went wrong'), findsNothing);
+      expect(find.byType(DriveCreateForm), findsOneWidget,
+          reason: 'the dialog stays open to say so');
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets(
       "the first upload's dialog: Continue waits for a valid new password and "
       'the tick, and returns it', (tester) async {

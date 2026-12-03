@@ -323,6 +323,54 @@ void main() {
       await create.close();
     });
 
+    test(
+        'a drive that fails after the password changed says the password '
+        'changed; the offer is gone, and Try again makes the drive with the '
+        'new password', () async {
+      final create = cubit();
+      await create.checkSignInPasswordOffer();
+
+      await create.submit('Photos', newSignInPassword: _strong);
+
+      expect(
+        create.state,
+        const DriveCreateFailure(
+          privacy: DrivePrivacy.private,
+          signInPasswordChanged: true,
+        ),
+      );
+      expect(create.signInPasswordOffer, isNull);
+
+      // The profile follows the auth stream to the new password.
+      when(() => profileCubit.state).thenReturn(ProfileLoggedIn(
+          user: user(password: _strong, key: newKey), useTurbo: false));
+      await create.submit('Photos');
+
+      verify(() => auth.replaceSignInPassword(any())).called(1);
+      final made = created();
+      expect(made, hasLength(2));
+      expect(made.last[0], _strong);
+      expect(made.last[1], same(newKey));
+      expect(
+        create.state,
+        const DriveCreateFailure(privacy: DrivePrivacy.private),
+        reason: 'this try changed no password',
+      );
+      await create.close();
+    });
+
+    test('a drive that fails with no password change says nothing about one',
+        () async {
+      final create = cubit();
+      await create.checkSignInPasswordOffer();
+
+      await create.submit('Photos');
+
+      expect(create.state,
+          const DriveCreateFailure(privacy: DrivePrivacy.private));
+      await create.close();
+    });
+
     test('is refused unless it was offered', () async {
       drives(userDrives: [drive(DrivePrivacyTag.private)]);
       final create = cubit();
@@ -371,8 +419,9 @@ void main() {
       expect(asked, 1);
       verify(() => auth.replaceSignInPassword(_strong)).called(1);
       expect(created().single[0], _strong);
-      // The stubbed createDrive throws after the key is made.
-      expect(outcome, FirstUploadDrive.failed);
+      // The stubbed createDrive throws after the key is made: the password
+      // did change, and the outcome says so.
+      expect(outcome, FirstUploadDrive.passwordChangedNoDrive);
     });
 
     test('Cancel makes nothing', () async {

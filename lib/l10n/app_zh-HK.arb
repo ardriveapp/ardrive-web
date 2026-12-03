@@ -7387,6 +7387,8 @@
   "@drivePasswordSavedConfirm": {"description": "Required checkbox under a new drive password, as recoverySaved is under the recovery phrase."},
   "drivePasswordChangeFailed": "無法儲存你的新密碼。未有建立任何檔案盤。",
   "@drivePasswordChangeFailed": {"description": "Error in Create drive when the new password couldn't be saved on this device. Nothing was created; the old password still works."},
+  "drivePasswordChangedDriveFailed": "你的新密碼已設定。未有建立檔案盤。請再試一次。",
+  "@drivePasswordChangedDriveFailed": {"description": "Error after a new password was saved but the first private drive then failed: the new password is now the sign-in and drive password; nothing else was made."},
   "gettingStartedBody": "上載檔案即可開始。檔案會進入私人檔案盤「My files」。",
   "@gettingStartedBody": {
     "description": "Getting started, for an account with no drives, under the title."

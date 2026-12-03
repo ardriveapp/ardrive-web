@@ -7387,6 +7387,8 @@
   "@drivePasswordSavedConfirm": {"description": "Required checkbox under a new drive password, as recoverySaved is under the recovery phrase."},
   "drivePasswordChangeFailed": "No se pudo guardar tu nueva contraseña. No se creó ninguna unidad.",
   "@drivePasswordChangeFailed": {"description": "Error in Create drive when the new password couldn't be saved on this device. Nothing was created; the old password still works."},
+  "drivePasswordChangedDriveFailed": "Tu nueva contraseña está establecida. No se creó la unidad. Inténtalo de nuevo.",
+  "@drivePasswordChangedDriveFailed": {"description": "Error after a new password was saved but the first private drive then failed: the new password is now the sign-in and drive password; nothing else was made."},
   "gettingStartedBody": "Carga archivos para empezar. Irán a una unidad privada, My files.",
   "@gettingStartedBody": {
     "description": "Getting started, for an account with no drives, under the title."

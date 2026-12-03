@@ -7387,6 +7387,8 @@
   "@drivePasswordSavedConfirm": {"description": "Required checkbox under a new drive password, as recoverySaved is under the recovery phrase."},
   "drivePasswordChangeFailed": "新しいパスワードを保存できませんでした。ドライブは作成されていません。",
   "@drivePasswordChangeFailed": {"description": "Error in Create drive when the new password couldn't be saved on this device. Nothing was created; the old password still works."},
+  "drivePasswordChangedDriveFailed": "新しいパスワードを設定しました。ドライブは作成されませんでした。もう一度お試しください。",
+  "@drivePasswordChangedDriveFailed": {"description": "Error after a new password was saved but the first private drive then failed: the new password is now the sign-in and drive password; nothing else was made."},
   "gettingStartedBody": "ファイルをアップロードして始めましょう。プライベートドライブ「My files」に保存されます。",
   "@gettingStartedBody": {
     "description": "Getting started, for an account with no drives, under the title."

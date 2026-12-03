@@ -5817,6 +5817,8 @@
   "@drivePasswordSavedConfirm": {"description": "Required checkbox under a new drive password, as recoverySaved is under the recovery phrase."},
   "drivePasswordChangeFailed": "Couldn't save your new password. No drive was created.",
   "@drivePasswordChangeFailed": {"description": "Error in Create drive when the new password couldn't be saved on this device. Nothing was created; the old password still works."},
+  "drivePasswordChangedDriveFailed": "Your new password is set. The drive wasn't created. Try again.",
+  "@drivePasswordChangedDriveFailed": {"description": "Error after a new password was saved but the first private drive then failed: the new password is now the sign-in and drive password; nothing else was made."},
   "gettingStartedBody": "Upload files to start. They go into a private drive, My files.",
   "@gettingStartedBody": {"description": "Getting started, for an account with no drives, under the title."},
   "uploadFirstFiles": "Upload your first files",
