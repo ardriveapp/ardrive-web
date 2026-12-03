@@ -78,20 +78,36 @@ QrKeyNote qrKeyNoteFor(
   return needsAccessKey ? QrKeyNote.needsAccessKey : QrKeyNote.none;
 }
 
-/// The file a QR code of [title] is saved to: `<title>-qr.png`, with what a
-/// file name cannot hold replaced, and a name no longer than [maxLength]
-/// before the suffix.
-String qrFileName(String title, {int maxLength = 80}) {
-  var name = title
-      // Without the item's own extension: a code of report.pdf is
-      // report-qr.png, not report.pdf-qr.png. Only a letter-led one, so a
-      // name such as v1.2 keeps its number.
-      .replaceFirstMapped(
-          RegExp(r'(?<=.)\.[A-Za-z][A-Za-z0-9]{0,7}$'), (_) => '')
+/// The file a QR code of [title] is saved to: `<title>-<suffix>.png`, with
+/// what a file name cannot hold replaced, and a name no longer than
+/// [maxLength] before the suffix.
+///
+/// [stripsExtension] is for a title that is a file's own name: a code of
+/// `report.pdf` is `report-qr.png`. Any other title keeps its dots (`name.ar.io`,
+/// `Plan.v2`), which are not an extension.
+String qrFileName(
+  String title, {
+  int maxLength = 80,
+  bool stripsExtension = false,
+  String suffix = 'qr',
+}) {
+  var base = title;
+  if (stripsExtension) {
+    // Done by hand: a lookbehind in a regex fails to compile on Safari before
+    // 16.4, and the download would fail with it.
+    final dot = base.lastIndexOf('.');
+    if (dot > 0 &&
+        RegExp(r'^[A-Za-z][A-Za-z0-9]{0,7}$')
+            .hasMatch(base.substring(dot + 1))) {
+      base = base.substring(0, dot);
+    }
+  }
+  var name = base
       // Separators, the characters Windows forbids, control characters and
       // bidi controls, which can disguise an extension.
       .replaceAll(
-          RegExp(r'[\\/:*?"<>|\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]'),
+          RegExp(
+              r'[\\/:*?"<>|\u0000-\u001f\u007f\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]'),
           '-')
       .replaceAll(RegExp(r'\s+'), ' ')
       .replaceAll(RegExp(r'-{2,}'), '-')
@@ -104,5 +120,5 @@ String qrFileName(String title, {int maxLength = 80}) {
   // quietly renames.
   name = name.replaceAll(RegExp(r'^[.\-\s]+|[.\-\s]+$'), '');
   if (name.isEmpty) name = 'qr-code';
-  return '$name-qr.png';
+  return '$name-$suffix.png';
 }

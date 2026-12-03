@@ -544,6 +544,7 @@ List<ArDriveDropdownItem> fileMenuItems(
               title: file.name,
               // Not Share file's link: this is the file's own.
               linkLabel: strings.qrFileLink,
+              isFileLink: true,
             ),
           ),
         ],

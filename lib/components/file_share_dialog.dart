@@ -130,10 +130,14 @@ class FileShareDialogState extends State<FileShareDialog> {
                                   link: state.fileShareLink.toString(),
                                   title: state.fileName,
                                   needsAccessKey: state.hasSeparateKeyArtifact,
+                                  titleIsFileName: true,
+                                  isPending: state.isPending,
                                 ),
                               ),
                   qrFocusNode: QrSwapScope.maybeOf(context)?.focusNode,
-                  reservesQrSlot: state.hasSeparateKeyArtifact,
+                  // A private file keeps the room while its link is finished, or if it
+                  // cannot be: nothing shifts when the control comes or goes.
+                  reservesQrSlot: !state.isPublicFile,
                 ),
                 if (state.isLoadingCipherDetails)
                   _HelperText(

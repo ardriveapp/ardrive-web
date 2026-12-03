@@ -84,14 +84,30 @@ void main() {
   });
 
   group('qrFileName', () {
-    test('drops the item\'s own extension', () {
-      expect(qrFileName('bosh.png'), 'bosh-qr.png');
-      expect(qrFileName('A Short Story of Madness.docx'),
+    test('drops a file\'s own extension, when it is a file\'s name', () {
+      String file(String name) => qrFileName(name, stripsExtension: true);
+      expect(file('bosh.png'), 'bosh-qr.png');
+      expect(file('A Short Story of Madness.docx'),
           'A Short Story of Madness-qr.png');
-      expect(qrFileName('archive.tar.gz'), 'archive.tar-qr.png');
+      expect(file('archive.tar.gz'), 'archive.tar-qr.png');
       // A number is not an extension; a bare dot-name keeps its name.
-      expect(qrFileName('v1.2'), 'v1.2-qr.png');
-      expect(qrFileName('.env'), 'env-qr.png');
+      expect(file('v1.2'), 'v1.2-qr.png');
+      expect(file('.env'), 'env-qr.png');
+      expect(file('no extension'), 'no extension-qr.png');
+    });
+
+    test('keeps the dots of any other title', () {
+      // An ArNS name, a version, a drive: none has an extension.
+      expect(qrFileName('name.ar.io'), 'name.ar.io-qr.png');
+      expect(qrFileName('Plan.v2'), 'Plan.v2-qr.png');
+      expect(qrFileName('archive.tar.gz'), 'archive.tar.gz-qr.png');
+    });
+
+    test('a file link\'s code has its own suffix', () {
+      expect(
+        qrFileName('notes.txt', stripsExtension: true, suffix: 'file-link-qr'),
+        'notes-file-link-qr.png',
+      );
     });
 
     test('is the name and -qr.png', () {
@@ -111,8 +127,12 @@ void main() {
       expect(qrFileName('..hidden.'), 'hidden-qr.png');
     });
 
+    test('drops direction marks too', () {
+      expect(qrFileName('a\u200eb\u200fc\u061cd'), 'a-b-c-d-qr.png');
+    });
+
     test('drops bidi controls that can disguise an extension', () {
-      expect(qrFileName('report\u202Egnp.exe'), 'report-gnp-qr.png');
+      expect(qrFileName('report\u202Egnp.exe'), 'report-gnp.exe-qr.png');
       expect(qrFileName('a\u2066b\u2069c'), 'a-b-c-qr.png');
     });
 

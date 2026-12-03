@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/components/file_share_dialog.dart';
 import 'package:ardrive/components/share_warning.dart';
@@ -33,12 +35,13 @@ void main() {
     Size size = const Size(1200, 1600),
     double textScale = 0.5,
     Locale locale = const Locale('en', ''),
+    Stream<FileShareState>? updates,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    whenListen(cubit, const Stream<FileShareState>.empty(),
+    whenListen(cubit, updates ?? const Stream<FileShareState>.empty(),
         initialState: state);
 
     await tester.pumpWidget(
@@ -176,26 +179,67 @@ void main() {
     testWidgets(
         'keeps the QR control where it is when the key is ticked on a '
         '$name', (tester) async {
-      await pumpState(tester, privateFile(), size: size);
-      final qrBefore = tester.getRect(find.byTooltip('QR code').first);
-      final fieldBefore = tester.getRect(find
-          .descendant(
-              of: find.byType(ArDriveCopyField).first,
-              matching: find.byType(ArDriveTextFieldNew))
-          .first);
+      // The state changes under a mounted dialog, as it does when the sharer
+      // ticks the box: a second pump on the same cubit would never reach it.
+      final updates = StreamController<FileShareState>();
+      addTearDown(updates.close);
+      await pumpState(tester, privateFile(),
+          size: size, updates: updates.stream);
+      Rect qr() => tester.getRect(find.byTooltip('QR code').first);
+      double fieldWidth() => tester
+          .getRect(find
+              .descendant(
+                  of: find.byType(ArDriveCopyField).first,
+                  matching: find.byType(ArDriveTextFieldNew))
+              .first)
+          .width;
+      final qrBefore = qr();
+      final fieldBefore = fieldWidth();
+      // The access key's row is there: the key goes apart from the link.
+      expect(find.byType(ArDriveCopyField), findsNWidgets(2));
 
-      await pumpState(tester, privateFile(keyIsInLink: true), size: size);
-      final qrAfter = tester.getRect(find.byTooltip('QR code').first);
-      final fieldAfter = tester.getRect(find
-          .descendant(
-              of: find.byType(ArDriveCopyField).first,
-              matching: find.byType(ArDriveTextFieldNew))
-          .first);
+      updates.add(privateFile(keyIsInLink: true));
+      await tester.pump();
+      // And the state did change: that row is gone.
+      expect(find.byType(ArDriveCopyField), findsOneWidget);
 
-      expect(qrAfter.left, qrBefore.left);
-      expect(fieldAfter.width, fieldBefore.width);
+      expect(qr().left, qrBefore.left);
+      expect(fieldWidth(), fieldBefore);
     });
   }
+
+  // The link is finished a moment after the dialog opens. The control comes in
+  // then, into room that was kept for it: the link's field doesn't change.
+  testWidgets('keeps the link field\'s width while the link is finished',
+      (tester) async {
+    FileShareLoadSuccess privateWith({required bool loading}) =>
+        FileShareLoadSuccess(
+          fileName: 'notes.txt',
+          fileShareLink: Uri.parse('https://app.ardrive.io/#/file/abc/view'),
+          isPublicFile: false,
+          isPending: false,
+          fileKeyBase64: 'X123YZAB-CD4e5fgHIjKlmN6O7pqrStuVwxYzaBcd8E',
+          isLoadingCipherDetails: loading,
+        );
+    final updates = StreamController<FileShareState>();
+    addTearDown(updates.close);
+    await pumpState(tester, privateWith(loading: true),
+        updates: updates.stream);
+    double fieldWidth() => tester
+        .getRect(find
+            .descendant(
+                of: find.byType(ArDriveCopyField).first,
+                matching: find.byType(ArDriveTextFieldNew))
+            .first)
+        .width;
+    final loadingWidth = fieldWidth();
+    expect(find.byTooltip('QR code'), findsNothing);
+
+    updates.add(privateWith(loading: false));
+    await tester.pump();
+    expect(find.byTooltip('QR code'), findsOneWidget);
+    expect(fieldWidth(), loadingWidth);
+  });
 
   // The longest translations of Copy link and Copy key share one column and
   // neither clips, on a phone.

@@ -62,6 +62,17 @@ import '../utils/file_revision_base.dart';
 /// own widget tree now (`lib/pages/shared_file/`), and nothing outside a signed
 /// in drive builds this panel, so the flag - and the shared-file inputs that
 /// only ever arrived with it - are gone.
+/// Whether the panel's title card has the item's menu on desktop: a drive's
+/// always, and a public file's whose data is on the network, for its file link
+/// and that link's QR code, which the toolbar has no room for. Never on a
+/// publication, a private or pending or failed file, or a folder.
+@visibleForTesting
+bool panelHasMenuOnDesktop(ArDriveDataTableItem item, Drive? drive) =>
+    item is DriveDataItem ||
+    (!PublicationMode.isOn &&
+        item is FileDataTableItem &&
+        offersPublicFileLink(drive, item));
+
 class DetailsPanel extends StatefulWidget {
   const DetailsPanel({
     super.key,
@@ -398,10 +409,12 @@ class _DetailsPanelState extends State<DetailsPanel> {
                       // resync live there rather than in a button of the
                       // panel's own. A file's or folder's actions are in the
                       // toolbar on desktop.
-                      desktop: (context) =>
-                          widget.item is DriveDataItem || _hasPublicFileLink
-                              ? _entityMenu()
-                              : const SizedBox.shrink(),
+                      desktop: (context) => panelHasMenuOnDesktop(
+                        widget.item,
+                        widget.currentDrive,
+                      )
+                          ? _entityMenu()
+                          : const SizedBox.shrink(),
                       mobile: (context) => _entityMenu(),
                     ),
                 ],
@@ -431,13 +444,6 @@ class _DetailsPanelState extends State<DetailsPanel> {
         ),
       ),
     ];
-  }
-
-  bool get _hasPublicFileLink {
-    final item = widget.item;
-    return !PublicationMode.isOn &&
-        item is FileDataTableItem &&
-        offersPublicFileLink(widget.currentDrive, item);
   }
 
   Widget _entityMenu() => EntityActionsMenu(

@@ -129,9 +129,9 @@ class ModalAction {
     required this.title,
     this.customWidth,
     this.isEnable = true,
+    this.autofocus = false,
   })  : isLoading = false,
         closesDialog = false,
-        autofocus = false,
         variant = ButtonVariant.secondary;
 
   /// A [ModalAction.dismiss] that only closes the dialog: Cancel or Close,

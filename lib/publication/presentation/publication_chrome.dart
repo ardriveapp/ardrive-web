@@ -1,6 +1,7 @@
 import 'package:ardrive/blocs/blocs.dart' show LinkVerification;
 import 'package:ardrive/components/icon_theme_switcher.dart';
 import 'package:ardrive/components/qr_code/qr_code_dialog.dart';
+import 'package:ardrive/components/qr_code/qr_link.dart' show qrLinkHasKey;
 import 'package:ardrive/pages/shared_file/shared_file_identity.dart'
     show SharedFileVerificationBadge;
 import 'package:ardrive/publication/domain/publication_config.dart';
@@ -121,10 +122,23 @@ Future<void> showPublicationQrCode(
   String? title,
 }) {
   final config = publicationConfigOf(context);
+  final link = _publicationLinkFor(context, folderId: folderId, fileId: fileId);
+  // A private page opened by its password, or by a key typed into it, hands
+  // out a link without the key (see [publicationLink]): a scan alone opens
+  // nothing. Which of the two says what the page asks for.
+  final settings = config?.sealed?.settings;
+  final private = (config?.isPrivate ?? false) && !qrLinkHasKey(link);
+  final hasPassword = private &&
+      settings != null &&
+      (settings['slots'] as List? ?? const [])
+          .any((slot) => slot is Map && slot['type'] == 'password');
   return QrCodeDialog.show(
     context,
-    link: _publicationLinkFor(context, folderId: folderId, fileId: fileId),
+    link: link,
     title: title ?? (config == null ? '' : publicationTitle(context, config)),
+    needsPassword: hasPassword,
+    needsAccessKey: private && !hasPassword,
+    titleIsFileName: fileId != null && title != null,
   );
 }
 

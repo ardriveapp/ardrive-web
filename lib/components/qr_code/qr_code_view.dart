@@ -62,10 +62,13 @@ class QrPainter extends CustomPainter {
     );
     final path = Path();
     final origin = qrQuietZoneModules * modulePixels +
-        // A canvas bigger than its modules (the saved image) centres them.
-        (size.width -
-                (image.moduleCount + 2 * qrQuietZoneModules) * modulePixels) /
-            2;
+        // A canvas bigger than its modules (the saved image) centres them, on
+        // a whole pixel: half of one would blur every edge.
+        ((size.width -
+                    (image.moduleCount + 2 * qrQuietZoneModules) *
+                        modulePixels) /
+                2)
+            .floorToDouble();
     for (var row = 0; row < image.moduleCount; row++) {
       for (var col = 0; col < image.moduleCount; col++) {
         if (!image.isDark(row, col)) continue;

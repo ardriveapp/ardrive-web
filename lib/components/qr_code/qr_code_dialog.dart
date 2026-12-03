@@ -18,10 +18,10 @@ const qrDialogWidth = 360.0;
 
 /// A link as a QR code, to scan with a phone's camera.
 ///
-/// Opens as a dialog, or as a bottom sheet on a phone. Under the code: how to
-/// use it, a line when the link carries a key or its page asks for a
-/// password, and the link itself, with Copy link. Download saves a
-/// [qrDownloadSize] pixel PNG.
+/// Opens as a dialog, or as a bottom sheet on a phone. Under the code: a line
+/// when the link carries a key or its page asks for a password or an access
+/// key, and the link itself in the share dialog's own row, with Copy link.
+/// Download saves a [qrDownloadSize] pixel PNG.
 ///
 /// The code is made on the device: the link is not sent, logged or counted.
 abstract final class QrCodeDialog {
@@ -36,6 +36,9 @@ abstract final class QrCodeDialog {
     bool needsPassword = false,
     bool needsAccessKey = false,
     String? linkLabel,
+    bool titleIsFileName = false,
+    bool isFileLink = false,
+    bool isPending = false,
     Future<void> Function(IOFile file)? saveFile,
   }) {
     // The design system's one breakpoint: a phone gets a sheet.
@@ -48,6 +51,9 @@ abstract final class QrCodeDialog {
           needsPassword: needsPassword,
           needsAccessKey: needsAccessKey,
           linkLabel: linkLabel,
+          titleIsFileName: titleIsFileName,
+          isFileLink: isFileLink,
+          isPending: isPending,
           inSheet: true,
           saveFile: saveFile,
         ),
@@ -61,6 +67,9 @@ abstract final class QrCodeDialog {
         needsPassword: needsPassword,
         needsAccessKey: needsAccessKey,
         linkLabel: linkLabel,
+        titleIsFileName: titleIsFileName,
+        isFileLink: isFileLink,
+        isPending: isPending,
         inSheet: false,
         saveFile: saveFile,
       ),
@@ -78,6 +87,9 @@ class QrCodeContent extends StatefulWidget {
     required this.inSheet,
     this.needsAccessKey = false,
     this.linkLabel,
+    this.titleIsFileName = false,
+    this.isFileLink = false,
+    this.isPending = false,
     this.width,
     this.onBack,
     this.saveFile,
@@ -94,6 +106,17 @@ class QrCodeContent extends StatefulWidget {
   /// What the link row is called: "Link" unless the code is of another link
   /// than the one its item is shared by, such as a public file's own.
   final String? linkLabel;
+
+  /// Whether [title] is a file's own name, so its extension is left off the
+  /// downloaded image's name.
+  final bool titleIsFileName;
+
+  /// Whether the code is of a public file's own link, which saves under its own
+  /// name so it is not mistaken for Share file's.
+  final bool isFileLink;
+
+  /// Whether the file's data is still pending: its link may not open yet.
+  final bool isPending;
 
   /// The dialog's width: the host's, in a swap, so it doesn't jump. The code's
   /// own dialog is [qrDialogWidth].
@@ -151,7 +174,11 @@ class _QrCodeContentState extends State<QrCodeContent> {
       final bytes = await qrPng(image);
       final file = await IOFile.fromData(
         bytes,
-        name: qrFileName(widget.title),
+        name: qrFileName(
+          widget.title,
+          stripsExtension: widget.titleIsFileName || widget.isFileLink,
+          suffix: widget.isFileLink ? 'file-link-qr' : 'qr',
+        ),
         lastModifiedDate: DateTime.now(),
         contentType: 'image/png',
       );
@@ -171,11 +198,20 @@ class _QrCodeContentState extends State<QrCodeContent> {
     final strings = appLocalizationsOf(context);
     final onBack = widget.onBack;
     final actions = [
-      ModalAction.close(
-        title: onBack == null ? strings.close : strings.back,
-        autofocus: true,
-        action: onBack ?? () => Navigator.of(context).pop(),
-      ),
+      // Back is not a close: the X beside it closes the whole dialog, as it
+      // does on the dialog this swapped in for.
+      if (onBack == null)
+        ModalAction.close(
+          title: strings.close,
+          autofocus: true,
+          action: () => Navigator.of(context).pop(),
+        )
+      else
+        ModalAction.dismiss(
+          title: strings.back,
+          action: onBack,
+          autofocus: true,
+        ),
       ModalAction(
         title: strings.download,
         // The PNG is made at 1024 px whatever the screen: only a link no code
@@ -199,6 +235,7 @@ class _QrCodeContentState extends State<QrCodeContent> {
         // One width whatever the link; the code is centred in it.
         width: widget.width ?? qrDialogWidth,
         hasCloseButton: true,
+        close: () => Navigator.of(context).pop(),
         scrollableContent: true,
         content: _body(context),
         actions: actions,
@@ -253,6 +290,7 @@ class _QrCodeContentState extends State<QrCodeContent> {
               ),
             ),
           ),
+        if (widget.isPending) ShareWarning(strings.shareFilePendingWarning),
         switch (note) {
           QrKeyNote.none => const SizedBox.shrink(),
           // The warning the share dialog shows for a link with its key in it.
@@ -300,6 +338,9 @@ class QrRequest {
     this.needsPassword = false,
     this.needsAccessKey = false,
     this.linkLabel,
+    this.titleIsFileName = false,
+    this.isFileLink = false,
+    this.isPending = false,
   });
 
   final String link;
@@ -307,6 +348,9 @@ class QrRequest {
   final bool needsPassword;
   final bool needsAccessKey;
   final String? linkLabel;
+  final bool titleIsFileName;
+  final bool isFileLink;
+  final bool isPending;
 }
 
 /// Lets a dialog swap its own contents for a QR code and back, in place.
@@ -379,6 +423,9 @@ class _QrSwapHostState extends State<QrSwapHost> {
               needsPassword: request.needsPassword,
               needsAccessKey: request.needsAccessKey,
               linkLabel: request.linkLabel,
+              titleIsFileName: request.titleIsFileName,
+              isFileLink: request.isFileLink,
+              isPending: request.isPending,
               width: _hostWidth,
               inSheet: false,
               onBack: _back,
@@ -422,6 +469,9 @@ class QrSwapScope extends InheritedWidget {
       needsPassword: request.needsPassword,
       needsAccessKey: request.needsAccessKey,
       linkLabel: request.linkLabel,
+      titleIsFileName: request.titleIsFileName,
+      isFileLink: request.isFileLink,
+      isPending: request.isPending,
     );
   }
 }

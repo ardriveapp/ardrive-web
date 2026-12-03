@@ -25,6 +25,9 @@ void main() {
     String title = 'Family photos',
     bool needsPassword = false,
     bool needsAccessKey = false,
+    bool titleIsFileName = false,
+    bool isFileLink = false,
+    bool isPending = false,
     bool dark = false,
     Size size = const Size(1280, 900),
   }) async {
@@ -53,6 +56,9 @@ void main() {
                     title: title,
                     needsPassword: needsPassword,
                     needsAccessKey: needsAccessKey,
+                    titleIsFileName: titleIsFileName,
+                    isFileLink: isFileLink,
+                    isPending: isPending,
                     saveFile: (file) async => saved.add(file),
                   ),
                   child: const Text('open'),
@@ -72,7 +78,7 @@ void main() {
 
   group('on a desktop', () {
     for (final dark in [false, true]) {
-      testWidgets('shows the code, hint and link in ${dark ? 'dark' : 'light'}',
+      testWidgets('shows the code and link in ${dark ? 'dark' : 'light'}',
           (tester) async {
         await open(tester, link: _publicLink, dark: dark);
 
@@ -142,6 +148,49 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(code(), findsNothing);
+    });
+
+    testWidgets('a pending file\'s code warns the link may not open yet',
+        (tester) async {
+      await open(tester, link: _publicLink, isPending: true);
+      expect(find.textContaining('still pending'), findsOneWidget);
+    });
+
+    Future<String> savedName(
+      WidgetTester tester, {
+      required String title,
+      bool titleIsFileName = false,
+      bool isFileLink = false,
+    }) async {
+      final saved = await open(
+        tester,
+        link: _publicLink,
+        title: title,
+        titleIsFileName: titleIsFileName,
+        isFileLink: isFileLink,
+      );
+      await tester.runAsync(() async {
+        await tester.tap(find.text('Download'));
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      });
+      await tester.pump();
+      return saved.single.name;
+    }
+
+    testWidgets('Download names a file\'s code without its extension',
+        (tester) async {
+      expect(await savedName(tester, title: 'bosh.png', titleIsFileName: true),
+          'bosh-qr.png');
+    });
+
+    testWidgets('Download keeps the dots of a name that is not a file\'s',
+        (tester) async {
+      expect(await savedName(tester, title: 'name.ar.io'), 'name.ar.io-qr.png');
+    });
+
+    testWidgets('a file link\'s code saves under its own name', (tester) async {
+      expect(await savedName(tester, title: 'notes.txt', isFileLink: true),
+          'notes-file-link-qr.png');
     });
 
     testWidgets('the X closes it', (tester) async {
@@ -288,6 +337,22 @@ void main() {
       expect(code(), findsNothing);
       // The host's own state survived the swap.
       expect(find.text('count 1'), findsOneWidget);
+    });
+
+    testWidgets(
+        'the X closes the whole dialog, as the host\'s does; Back does '
+        'not', (tester) async {
+      await pumpHost(tester);
+      await tester.tap(find.byTooltip('QR code'));
+      await tester.pumpAndSettle();
+      expect(code(), findsOneWidget);
+
+      await tester.tap(find.byWidgetPredicate(
+        (w) => w is ArDriveIcon && w.icon == ArDriveIconsData.x,
+      ));
+      await tester.pumpAndSettle();
+      expect(code(), findsNothing);
+      expect(find.text('Host dialog'), findsNothing);
     });
 
     testWidgets('Escape goes back, not out', (tester) async {
