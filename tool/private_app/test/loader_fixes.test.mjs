@@ -116,3 +116,17 @@ test('the stored probe cooldown is read once per worker and held on the monotoni
   assert.match(sw, /if \(probeFailedUntil > tick\(\)\) return unconfirmed\(\);/);
   assert.ok(!/storedFail > now/.test(sw), 'the wall-clock deadline is not compared on every discovery');
 });
+
+test('Wavehaus: three faces from the loader paths, swapped in, with the system stack as the fallback', () => {
+  for (const w of ['400', '600', '700']) assert.match(css, new RegExp(`font-weight: ${w};[^}]*font-display: swap;[^}]*src: url\\('wavehaus-${w}\\.otf'\\)`));
+  assert.match(css, /font-family: Wavehaus, system-ui, -apple-system/);
+  for (const f of ['Wavehaus-66Book', 'Wavehaus-95SemiBold', 'Wavehaus-128Bold']) {
+    const size = fs.statSync(path.join(repo, `packages/ardrive_ui/assets/fonts/${f}.otf`)).size;
+    assert.ok(size > 10000 && size < 64 * 1024, `${f} is ${size} bytes`);
+  }
+});
+
+test('the worker\'s own pages use the unlock layout (mark, heading, line), not the old card', () => {
+  assert.match(sw, /class="pa-col"><div class="pa-mark"/);
+  assert.ok(!/pa-card|pa-band/.test(sw + html + css));
+});

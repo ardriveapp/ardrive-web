@@ -127,8 +127,8 @@ await scenario('2b-password-untitled', 'password', {
     await until(p, 'password');
     if (!seen.un) {
       seen.un = true;
-      const h = await p.evaluate(() => [document.getElementById('pa-heading').textContent, document.getElementById('pa-kicker').hidden]);
-      row('no owner title: heading stays "This app is private", no caption', h[0] === 'This app is private' && h[1] === true, JSON.stringify(h));
+      const h = await p.evaluate(() => [document.getElementById('pa-heading').textContent, document.getElementById('pa-title').hidden]);
+      row('no owner title: the gate heading says "This app is private", and there is no title line', h[0] === 'This app is private' && h[1] === true, JSON.stringify(h));
     }
   },
 });
@@ -155,10 +155,10 @@ await scenario('4-new-password', 'new-password', {
     await point('moves', 'basic-v2');
     await page.reload();
     await until(page, 'new-password');
-    const t = await page.evaluate(() => [document.getElementById('pa-heading').textContent, document.getElementById('pa-detail').textContent]);
+    const t = await page.evaluate(() => [document.getElementById('pa-heading').textContent, document.getElementById('pa-detail').textContent, document.getElementById('pa-title').textContent]);
     if (!seen.np) {
       seen.np = true;
-      row('new password: heading is the title, detail has both sentences', t[0] === 'Secret app' && t[1] === 'This app has a new password. Ask the person who shared it for the new one.', JSON.stringify(t));
+      row('new password: the title stays, the heading says so, the line asks for the new one', t[2] === 'Secret app' && t[0] === 'This app has a new password' && t[1] === 'Ask the person who shared it for the new one.', JSON.stringify(t));
     }
   },
 });
@@ -226,7 +226,7 @@ await scenario('16-linkonly', 'linkonly', {
     await until(p, 'linkonly');
     if (!seen.lo) {
       seen.lo = true;
-      const t = await p.evaluate(() => [document.getElementById('pa-heading').textContent, document.getElementById('pa-detail').textContent, document.getElementById('pa-password-label').textContent, document.getElementById('pa-password').type]);
+      const t = await p.evaluate(() => [document.getElementById('pa-title').textContent, document.getElementById('pa-detail').textContent, document.getElementById('pa-password-label').textContent, document.getElementById('pa-password').type]);
       row('link-only app: never asks for a password; "Link or key" box, plain text', t[0] === 'Secret app' && t[1] === 'This app opens with its link. Ask the person who shared it for the full link.' && t[2] === 'Link or key' && t[3] === 'text', JSON.stringify(t));
     }
   },
@@ -362,14 +362,12 @@ await scenario('8-title-cover', 'password', { setup: (p) => p.goto(site('basic')
   await sleep(500);
   const r = await page.evaluate(() => ({
     pwn: window.__pwn === 1,
-    title: document.getElementById('pa-heading').textContent,
-    imgs: document.querySelectorAll('.pa-body img, #pa-heading img').length,
-    cover: document.getElementById('pa-cover').hidden === false && document.getElementById('pa-cover').naturalWidth > 0,
+    title: document.getElementById('pa-title').textContent,
+    imgs: document.querySelectorAll('.pa-col img, #pa-title img').length,
     overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
   }));
   row('footer link goes to ardrive.io in a new tab, noopener noreferrer', await page.evaluate(() => { const a = document.getElementById('pa-footer-link'); return a.href === 'https://ardrive.io/' && a.target === '_blank' && a.rel === 'noopener noreferrer'; }));
   row('title with markup stays text, never runs', !r.pwn && r.imgs === 0 && r.title.startsWith('Marta\'s <img'), JSON.stringify(r.title).slice(0, 60));
-  row('same-origin cover image shows', r.cover);
   row('long title does not overflow at 360 px', !r.overflow);
   await ctx.close();
 }
@@ -387,7 +385,7 @@ await ctl('cover=0&title=');
   const ac = await page.getAttribute('#pa-password', 'autocomplete');
   row('password field has autocomplete=current-password', ac === 'current-password', ac);
   row('remember is off by default (the visitor opts in)', !(await page.isChecked('#pa-remember')));
-  row('the owner title is the heading, under a "Private app" caption', (await page.textContent('#pa-heading')) === 'Secret app' && (await page.textContent('#pa-kicker')) === 'Private app' && (await page.textContent('#pa-detail')) === 'Enter the password to open it.' && (await page.textContent('label[for=pa-password]')) === 'Password');
+  row('the owner title is under the mark, then the gate heading and line, and the field carries its hint as a placeholder', (await page.textContent('#pa-title')) === 'Secret app' && (await page.textContent('#pa-heading')) === 'This app is private' && (await page.textContent('#pa-detail')) === 'Enter the password to open it.' && (await page.textContent('label[for=pa-password]')) === 'Password' && (await page.getAttribute('#pa-password', 'placeholder')) === 'Access key or password');
   row('the error container is an alert', (await page.getAttribute('#pa-message', 'role')) === 'alert');
   // Focus order: the field is focused on arrival, then remember, Open, the footer link.
   const order = [];
@@ -437,7 +435,7 @@ await ctl('cover=0&title=');
   await sleep(200);
   const clip = await page.evaluate(() => navigator.clipboard.readText());
   row('Copy link copies the address, and the button says Copied', clip === site('basic', '/some/deep/path') && (await page.textContent('#pa-copy')) === 'Copied', clip);
-  const hasStyle = await page.evaluate(() => getComputedStyle(document.getElementById('pa-heading')).fontWeight);
+  const hasStyle = await page.evaluate(() => getComputedStyle(document.getElementById('pa-title')).fontWeight);
   row('stylesheet loads from a deep path', hasStyle === '700', hasStyle);
   await ctx.close();
 }
@@ -707,9 +705,9 @@ for (const [scheme, errEdge, errFg, link] of [['dark', 'rgb(192, 21, 30)', 'rgb(
     row(`design (${tag}): the invalid edge is stroke-red, also while focused`, err.edge === errEdge, `${err.edge} want ${errEdge}`);
     row(`design (${tag}): the error notice has a 20 px status icon in error-fg`, err.iconW === '20px' && err.iconH === '20px' && err.iconBg === errFg, JSON.stringify(err));
     // type scale
-    const t = await page.evaluate(() => { const px = (id) => getComputedStyle(document.getElementById(id)).fontSize; return { label: px('pa-password-label'), detail: px('pa-detail'), check: getComputedStyle(document.querySelector('.pa-check')).fontSize, btn: px('pa-submit'), footer: px('pa-footer-link'), kicker: px('pa-kicker'), heading: px('pa-heading') }; });
-    const want = phone ? { label: '13px', detail: '13px', check: '13px', btn: '15px', footer: '12px', kicker: '12px', heading: '23px' } : { label: '14px', detail: '14px', check: '14px', btn: '16px', footer: '12px', kicker: '12px', heading: '25px' };
-    row(`design (${tag}): the type scale (paragraph-normal ${phone ? 13 : 14}, small 12, button ${phone ? 15 : 16}, heading3 ${phone ? 23 : 25})`, JSON.stringify(t) === JSON.stringify(want), JSON.stringify(t));
+    const t = await page.evaluate(() => { const px = (id) => getComputedStyle(document.getElementById(id)).fontSize; return { title: px('pa-title'), heading: px('pa-heading'), detail: px('pa-detail'), check: getComputedStyle(document.querySelector('.pa-check')).fontSize, btn: px('pa-submit'), footnote: px('pa-footnote'), footer: px('pa-footer-link') }; });
+    const want = phone ? { title: '21px', heading: '16px', detail: '13px', check: '13px', btn: '15px', footnote: '13px', footer: '12px' } : { title: '22px', heading: '18px', detail: '14px', check: '14px', btn: '16px', footnote: '14px', footer: '12px' };
+    row(`design (${tag}): the type scale (title heading4 ${phone ? 21 : 22}, heading paragraphXL ${phone ? 16 : 18}, text paragraphNormal ${phone ? 13 : 14}, button ${phone ? 15 : 16}, footer link small 12)`, JSON.stringify(t) === JSON.stringify(want), JSON.stringify(t));
     // spacing: no value between the scale's steps in the paddings of the controls
     const pad = await page.evaluate(() => ['pa-footer-link', 'pa-details', 'pa-forget'].map((id) => { const e = document.getElementById(id); return e ? getComputedStyle(e).paddingTop : null; }).filter(Boolean));
     row(`design (${tag}): control paddings are on the 4/8/12/16/24 scale`, pad.every((v) => ['4px', '8px', '12px', '16px', '24px'].includes(v)), JSON.stringify(pad));
@@ -724,9 +722,35 @@ for (const [scheme, errEdge, errFg, link] of [['dark', 'rgb(192, 21, 30)', 'rgb(
     // the footer link leaves the app: the new-window icon
     const ico = await page.evaluate(() => getComputedStyle(document.getElementById('pa-footer-link'), '::after').content);
     row(`design (${tag}): the footer link, which leaves the app, carries the new-window icon`, ico !== 'none' && ico !== 'normal', ico);
-    // the phone gutter and the dialog padding
-    const geo = await page.evaluate(() => { const c = document.querySelector('.pa-card').getBoundingClientRect(); const b = getComputedStyle(document.querySelector('.pa-body')); return { cardLeft: c.left, pad: b.paddingLeft, padTop: b.paddingTop }; });
-    row(`design (${tag}): the dialog has 24 px padding${phone ? ' and a 16 px page gutter' : ''}`, geo.pad === '24px' && geo.padTop === '24px' && (!phone || geo.cardLeft === 16), JSON.stringify(geo));
+    // the layout is the viewer's: a bare column on the page background, no card, band, cover or shadow
+    const geo = await page.evaluate(() => {
+      const col = document.querySelector('.pa-col').getBoundingClientRect();
+      const mark = document.querySelector('.pa-mark').getBoundingClientRect();
+      const title = document.getElementById('pa-title');
+      const root = getComputedStyle(document.getElementById('pa-root'));
+      const t = getComputedStyle(title);
+      const g = getComputedStyle(document.getElementById('pa-heading'));
+      const d = getComputedStyle(document.getElementById('pa-detail'));
+      const f = document.getElementById('pa-form').getBoundingClientRect();
+      const field = document.querySelector('.pa-field').getBoundingClientRect();
+      const btn = document.getElementById('pa-submit').getBoundingClientRect();
+      const rem = document.querySelector('.pa-check').getBoundingClientRect();
+      return {
+        cards: document.querySelectorAll('.pa-card, .pa-band, #pa-cover').length, shadow: getComputedStyle(document.querySelector('.pa-col')).boxShadow, bg: getComputedStyle(document.querySelector('.pa-col')).backgroundColor,
+        padding: root.paddingLeft + ' ' + root.paddingTop, colLeft: col.left, colWidth: col.width, maxWidth: getComputedStyle(document.querySelector('.pa-col')).maxWidth,
+        mark: [mark.width, mark.height, Math.round(mark.left + mark.width / 2 - document.documentElement.clientWidth / 2)],
+        titleAlign: t.textAlign, titleWeight: t.fontWeight, titleTop: Math.round(title.getBoundingClientRect().top - mark.bottom),
+        headingAlign: g.textAlign, headingWeight: g.fontWeight, detailAlign: d.textAlign, detailGap: Math.round(document.getElementById('pa-detail').getBoundingClientRect().top - document.getElementById('pa-heading').getBoundingClientRect().bottom),
+        fieldH: field.height, fieldW: Math.round(field.width), colInner: Math.round(col.width), btnH: btn.height, btnW: Math.round(btn.width),
+        fieldGap: Math.round(field.top - document.getElementById('pa-detail').getBoundingClientRect().bottom), checkGap: Math.round(rem.top - Math.max(field.bottom, document.getElementById('pa-message').textContent ? document.getElementById('pa-message').getBoundingClientRect().bottom : 0)), btnGap: Math.round(btn.top - rem.bottom),
+      };
+    });
+    row(`design (${tag}): a bare centred column (no card, band, cover or shadow), 24 px around it${phone ? '' : ', at most 420 wide'}`, geo.cards === 0 && geo.shadow === 'none' && geo.bg === 'rgba(0, 0, 0, 0)' && geo.padding === '24px 24px' && (phone ? geo.colLeft === 24 : geo.colWidth <= 420 && geo.maxWidth === '420px'), JSON.stringify({ cards: geo.cards, shadow: geo.shadow, padding: geo.padding, colLeft: geo.colLeft, colWidth: geo.colWidth }));
+    row(`design (${tag}): the 64 px ArDrive mark is centred, the title is heading4 Bold centred 16 px under it, the heading and line are centred`, geo.mark[0] === 64 && geo.mark[1] === 64 && Math.abs(geo.mark[2]) <= 1 && geo.titleAlign === 'center' && geo.titleWeight === '700' && geo.titleTop === 16 && geo.headingAlign === 'center' && geo.headingWeight === '600' && geo.detailAlign === 'center' && geo.detailGap === 6, JSON.stringify(geo));
+    row(`design (${tag}): the field is 49 px and full width, 16 px under the line; 12 px to the checkbox; 16 px to the 48 px full-width button`, geo.fieldH === 49 && geo.fieldW === geo.colInner && geo.fieldGap === 16 && geo.checkGap === 12 && geo.btnH === 48 && geo.btnW === geo.colInner, JSON.stringify(geo));
+    // the face is Wavehaus, from the release's font files
+    const face = await page.evaluate(async () => { await document.fonts.ready; return { family: getComputedStyle(document.getElementById('pa-title')).fontFamily.split(',')[0], loaded: [...document.fonts].filter((f) => f.family.replace(/['"]/g, '') === 'Wavehaus' && f.status === 'loaded').map((f) => f.weight).sort() }; });
+    row(`design (${tag}): the face is Wavehaus (Book, SemiBold and Bold loaded from the release's files)`, face.family === 'Wavehaus' && JSON.stringify(face.loaded) === JSON.stringify(['400', '600', '700']), JSON.stringify(face));
     await ctx.close();
   }
 }

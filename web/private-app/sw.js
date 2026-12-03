@@ -989,13 +989,11 @@ importScripts('_pa/core.js');
     return Response.redirect(SCOPE_URL + '?pa=locked', 303);
   }
 
-  const NETWORK_ICON = '<svg class="pa-icon pa-icon-network" viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 9a14 14 0 0 1 4-2.4M21 9a14 14 0 0 0-8.5-3.9M6.5 12.5a9 9 0 0 1 2.2-1.5M17.5 12.5a9 9 0 0 0-2.4-1.6M10 16a4 4 0 0 1 4 0"/><circle cx="12" cy="19" r="1"/><path d="M4 4l16 16"/></svg>';
-  const LOCK_ICON = '<svg class="pa-icon pa-icon-lock" viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
-  /** A small page in the unlock page's own style, for what the worker itself has to say. All text is fixed here. */
+  /** A small page in the unlock page's own layout (the mark, a heading, a line, actions), for what the worker itself has to say. All text is fixed here. */
   function shellPage(status, st, heading, detail, actions) {
     const html = '<!doctype html><html lang="en" data-pa-state="' + st + '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><link rel="icon" href="data:,"><title>' + heading + '</title>' +
-      '<link rel="stylesheet" href="' + SCOPE_URL + '_pa/unlock.css"></head><body><main id="pa-root"><div class="pa-card"><div class="pa-band" aria-hidden="true"></div><div class="pa-body">' +
-      (st === 'network' ? NETWORK_ICON : LOCK_ICON) + '<h1 id="pa-heading">' + heading + '</h1><p id="pa-detail">' + detail + '</p><div id="pa-failed">' + actions + '</div></div></div></main></body></html>';
+      '<link rel="stylesheet" href="' + SCOPE_URL + '_pa/unlock.css"></head><body><main id="pa-root"><div class="pa-col"><div class="pa-mark" aria-hidden="true"></div><div class="pa-gate">' +
+      '<h2 id="pa-heading">' + heading + '</h2><p id="pa-detail">' + detail + '</p><div id="pa-failed">' + actions + '</div></div></div></main></body></html>';
     return new Response(html, { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...BASE_HEADERS } });
   }
   /** A page that could not be loaded: not the browser's bare error text. */

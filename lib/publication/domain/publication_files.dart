@@ -367,6 +367,10 @@ const privateAppLoaderPaths = {
   '_pa/kdf-worker.js': 'private-app/kdf-worker.js',
   '_pa/unlock.css': 'private-app/unlock.css',
   '_pa/argon2.umd.min.js': 'js/hash-wasm/argon2.umd.min.js',
+  // The unlock page's face, Wavehaus, from the release's own font files (Book, SemiBold, Bold). An older loader never asks for them.
+  '_pa/wavehaus-400.otf': 'assets/packages/ardrive_ui/assets/fonts/Wavehaus-66Book.otf',
+  '_pa/wavehaus-600.otf': 'assets/packages/ardrive_ui/assets/fonts/Wavehaus-95SemiBold.otf',
+  '_pa/wavehaus-700.otf': 'assets/packages/ardrive_ui/assets/fonts/Wavehaus-128Bold.otf',
 };
 
 /// The release's page the app's `index.html` is made from.

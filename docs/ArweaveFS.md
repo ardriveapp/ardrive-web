@@ -401,6 +401,7 @@ There is no `snapshot`, `files.html` or `sitemap.xml`. `sealed` and `catalog` ar
 | `sealed` | The sealed block |
 | `sw.js` | The loader's service worker. At the root so that it can control the whole origin: a gateway cannot add `Service-Worker-Allowed` |
 | `_pa/core.js`, `_pa/loader.js`, `_pa/kdf-worker.js`, `_pa/unlock.css`, `_pa/argon2.umd.min.js` | The rest of the loader. The same transactions for every app made against one release |
+| `_pa/wavehaus-400.otf`, `_pa/wavehaus-600.otf`, `_pa/wavehaus-700.otf` | The unlock page's face, Wavehaus Book, SemiBold and Bold, the release's own font files (`assets/packages/ardrive_ui/assets/fonts/Wavehaus-66Book.otf`, `-95SemiBold.otf`, `-128Bold.otf`, about 33 KB each). The unlock page's stylesheet asks for them with `font-display: swap` and falls back to the system stack, so a loader made before they were listed still renders |
 | `icon-32.png`, `icon-180.png`, `icon-512.png`, `cover.jpg`, `social.jpg` | Only the images the owner set |
 
 The paths `sw.js`, `publication.json` and `sealed`, and everything under `_pa/`, are reserved for the loader (`isReservedPath` in `tool/publication/seal.mjs`). An app file at one of them is shadowed: it is not served, and the loader's own (or, for `sealed` and `publication.json`, the manifest's) is. A writer may still list such a path in the sealed block, and says so to the owner.

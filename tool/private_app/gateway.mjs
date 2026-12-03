@@ -42,6 +42,9 @@ const LOADER = {
   '_pa/unlock.css': path.join(repo, 'web/private-app/unlock.css'),
   '_pa/kdf-worker.js': path.join(repo, 'web/private-app/kdf-worker.js'),
   '_pa/argon2.umd.min.js': path.join(repo, 'web/js/hash-wasm/argon2.umd.min.js'),
+  '_pa/wavehaus-400.otf': path.join(repo, 'packages/ardrive_ui/assets/fonts/Wavehaus-66Book.otf'),
+  '_pa/wavehaus-600.otf': path.join(repo, 'packages/ardrive_ui/assets/fonts/Wavehaus-95SemiBold.otf'),
+  '_pa/wavehaus-700.otf': path.join(repo, 'packages/ardrive_ui/assets/fonts/Wavehaus-128Bold.otf'),
 };
 const UNLOCK = path.join(repo, 'web/private-app/unlock.html');
 

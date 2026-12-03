@@ -73,6 +73,15 @@ Map<String, dynamic> _releaseManifest({
           'private-app/unlock.html': {'id': _tx('loader-unlock')},
           if (withCss) 'private-app/unlock.css': {'id': _tx('loader-css')},
           'js/hash-wasm/argon2.umd.min.js': {'id': _tx('loader-argon2')},
+          'assets/packages/ardrive_ui/assets/fonts/Wavehaus-66Book.otf': {
+            'id': _tx('loader-font-400')
+          },
+          'assets/packages/ardrive_ui/assets/fonts/Wavehaus-95SemiBold.otf': {
+            'id': _tx('loader-font-600')
+          },
+          'assets/packages/ardrive_ui/assets/fonts/Wavehaus-128Bold.otf': {
+            'id': _tx('loader-font-700')
+          },
         },
       },
     };
@@ -374,6 +383,9 @@ void main() {
         '_pa/kdf-worker.js',
         '_pa/loader.js',
         '_pa/unlock.css',
+        '_pa/wavehaus-400.otf',
+        '_pa/wavehaus-600.otf',
+        '_pa/wavehaus-700.otf',
         'index.html',
         'publication.json',
         'sealed',
@@ -400,6 +412,9 @@ void main() {
       expect(idOf('_pa/kdf-worker.js'), _tx('loader-kdf'));
       expect(idOf('_pa/unlock.css'), _tx('loader-css'));
       expect(idOf('_pa/argon2.umd.min.js'), _tx('loader-argon2'));
+      expect(idOf('_pa/wavehaus-400.otf'), _tx('loader-font-400'));
+      expect(idOf('_pa/wavehaus-600.otf'), _tx('loader-font-600'));
+      expect(idOf('_pa/wavehaus-700.otf'), _tx('loader-font-700'));
       final ids = {for (final item in posted) item.id: item};
       for (final own in ['index.html', 'publication.json', 'sealed']) {
         expect(ids, contains(idOf(own)), reason: '$own is uploaded');
@@ -953,6 +968,9 @@ void main() {
         'private-app/kdf-worker.js',
         'js/hash-wasm/argon2.umd.min.js',
         'private-app/unlock.css',
+        'assets/packages/ardrive_ui/assets/fonts/Wavehaus-66Book.otf',
+        'assets/packages/ardrive_ui/assets/fonts/Wavehaus-95SemiBold.otf',
+        'assets/packages/ardrive_ui/assets/fonts/Wavehaus-128Bold.otf',
       ]) {
         final release = await read(same,
             served: {...content(), path: '${content()[path]}!'});

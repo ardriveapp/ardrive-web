@@ -85,12 +85,17 @@ export const LOADER_FILES = {
   '_pa/kdf-worker.js': ['web/private-app/kdf-worker.js', 'text/javascript'],
   '_pa/unlock.css': ['web/private-app/unlock.css', 'text/css'],
   '_pa/argon2.umd.min.js': ['web/js/hash-wasm/argon2.umd.min.js', 'text/javascript'],
+  '_pa/wavehaus-400.otf': ['packages/ardrive_ui/assets/fonts/Wavehaus-66Book.otf', 'font/otf'],
+  '_pa/wavehaus-600.otf': ['packages/ardrive_ui/assets/fonts/Wavehaus-95SemiBold.otf', 'font/otf'],
+  '_pa/wavehaus-700.otf': ['packages/ardrive_ui/assets/fonts/Wavehaus-128Bold.otf', 'font/otf'],
 };
 const UNLOCK_HTML = path.join(repo, 'web/private-app/unlock.html');
 
 /** Where a release serves [appPath] (a path in the app's manifest): sw.js -> private-app/sw.js, _pa/X -> private-app/X, the Argon2 module under js/hash-wasm. */
 export const releasePathOf = (appPath) =>
-  appPath === '_pa/argon2.umd.min.js' ? 'js/hash-wasm/argon2.umd.min.js' : appPath.startsWith('_pa/') ? 'private-app/' + appPath.slice(4) : 'private-app/' + appPath;
+  appPath === '_pa/argon2.umd.min.js' ? 'js/hash-wasm/argon2.umd.min.js'
+    : /^_pa\/wavehaus-(400|600|700)\.otf$/.test(appPath) ? 'assets/packages/ardrive_ui/assets/fonts/' + { 400: 'Wavehaus-66Book', 600: 'Wavehaus-95SemiBold', 700: 'Wavehaus-128Bold' }[appPath.slice(13, 16)] + '.otf'
+    : appPath.startsWith('_pa/') ? 'private-app/' + appPath.slice(4) : 'private-app/' + appPath;
 const TX43 = /^[A-Za-z0-9_-]{43}$/;
 
 const rand = (n) => crypto.randomBytes(n);

@@ -46,9 +46,9 @@
   const STRINGS = {
     heading: { password: 'This app is private', linkonly: 'This app is private', broken: "This app can't be opened", link: 'This app is private', 'new-password': 'This app has a new password', 'new-link': 'This app has changed', unsupported: 'Open this in a regular browser window', network: "Can't reach the network", starting: '', opening: '' },
     detail: { password: 'Enter the password to open it.', linkonly: 'This app opens with its link. Ask the person who shared it for the full link.', broken: 'It may be damaged.', link: 'Your link opens it.', 'new-password': 'Ask the person who shared it for the new one.', 'new-link': 'Ask the person who shared it for the new link.', unsupported: 'Copy the link, then open it in Safari or Chrome.', network: '', starting: '', opening: '' },
-    kicker: 'Private app',
-    newPasswordTitled: 'This app has a new password. Ask the person who shared it for the new one.',
-    newLinkTitled: 'This app has changed. Ask the person who shared it for the new link.',
+    footnote: 'The key and password stay on this device.',
+    placeholder: 'Access key or password',
+    placeholderLink: 'Link or key',
     busy: { starting: 'Loading', opening: 'Opening' },
     checking: 'Checking the password',
     hint: 'Anyone using this browser can open it.',
@@ -98,13 +98,13 @@
     root.dataset.paState = state;
     if (reason) root.dataset.paReason = reason;
     else delete root.dataset.paReason;
-    // With an owner title it is the heading, under a small "Private app" caption.
-    const titled = !!ownerTitle && (state === 'password' || state === 'linkonly' || state === 'new-password' || state === 'new-link' || state === 'link');
-    root.toggleAttribute('data-pa-titled', titled);
-    el('pa-kicker').hidden = !titled;
-    text('pa-kicker-label', titled ? STRINGS.kicker : '');
-    text('pa-heading', titled ? ownerTitle : STRINGS.heading[state] || '');
-    text('pa-detail', state === 'opening' && notice ? notice : titled && state === 'new-password' ? STRINGS.newPasswordTitled : titled && state === 'new-link' ? STRINGS.newLinkTitled : STRINGS.detail[state] || '');
+    // The owner's title sits under the mark (once the settings are read); the gate's own heading and line are under it.
+    const gate = state === 'password' || state === 'linkonly' || state === 'new-password' || state === 'new-link' || state === 'link';
+    el('pa-title').hidden = !ownerTitle || state === 'starting' || state === 'opening';
+    text('pa-title', ownerTitle);
+    text('pa-heading', STRINGS.heading[state] || '');
+    text('pa-detail', state === 'opening' && notice ? notice : STRINGS.detail[state] || '');
+    text('pa-footnote', gate ? STRINGS.footnote : '');
     text('pa-footer-link', STRINGS.footer);
     el('pa-footer').hidden = state === 'starting' || state === 'opening';
     el('pa-form').hidden = !(state === 'password' || state === 'linkonly' || state === 'new-password' || state === 'new-link' || state === 'link');
@@ -118,7 +118,7 @@
     el('pa-password').hidden = el('pa-password-label').hidden = state === 'link';
     // The field is a password (with a reveal toggle) or a link or key (monospace, no toggle).
     const hasPassword = state === 'password' || state === 'new-password';
-    el('pa-password').classList.toggle('pa-mono', pasted);
+    el('pa-password').placeholder = pasted ? STRINGS.placeholderLink : STRINGS.placeholder;
     el('pa-password').closest('.pa-field').classList.toggle('pa-has-reveal', hasPassword);
     setReveal(false);
     syncOpen();
@@ -204,31 +204,10 @@
     text('pa-copy', STRINGS.copy);
     text('pa-forget', STRINGS.forget);
   }
-  /** The owner's title and cover, from the head the publisher wrote. Text only
-   * through textContent; the cover only when it is an https URL (or this
-   * origin), loaded once, and hidden again if it does not load. */
+  /** The owner's title, from the head the publisher wrote, through textContent only. */
   function decorate(title) {
     const t = typeof title === 'string' && title ? title : document.title;
     ownerTitle = t && t.trim() && t !== 'Private app' ? t.trim() : '';
-    const meta = document.querySelector('meta[property="og:image"]');
-    const src = meta && meta.getAttribute('content');
-    if (!src) return;
-    let url;
-    try {
-      url = new URL(src, location.href);
-    } catch (e) {
-      return;
-    }
-    if (url.protocol !== 'https:' && url.origin !== location.origin) return;
-    const img = el('pa-cover');
-    if (img.getAttribute('src')) return; // once: a second load would go through the worker
-    img.onload = () => {
-      img.hidden = false;
-    };
-    img.onerror = () => {
-      img.hidden = true;
-    };
-    img.src = url.href;
   }
   const message = (text, reason) => {
     el('pa-message').textContent = text || '';

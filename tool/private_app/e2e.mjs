@@ -124,7 +124,18 @@ const CTL = `http://localhost:${PORT}/_ctl`;
 const ctl = (q) => fetch(`${CTL}/set?` + q);
 const point = (label, variant) => fetch(`${CTL}/point?label=${label}&variant=${variant}`);
 const hitsNow = async () => (await fetch(`${CTL}/hits`)).json();
-const fetchIn = (page, url, init) =>
+const fetchIn = async (page, url, init) => {
+  // A page that is still navigating (the loader's own reload after an unlock) destroys the context under a read: ask again.
+  for (let i = 0; ; i++) {
+    try {
+      return await fetchInOnce(page, url, init);
+    } catch (e) {
+      if (i >= 2 || !/Execution context was destroyed/.test(String(e && e.message))) throw e;
+      await sleep(500);
+    }
+  }
+};
+const fetchInOnce = (page, url, init) =>
   page.evaluate(async ([u, i]) => {
     const r = await fetch(u, i || {});
     const b = new Uint8Array(await r.arrayBuffer());
@@ -1472,8 +1483,8 @@ await guard('U7 a failed page is a styled page', async () => {
   const resp = await page.goto(site('basic', '/lead-space.html'), { waitUntil: 'domcontentloaded' }).catch((e) => null);
   const heading = await page.textContent('#pa-heading').catch(() => '');
   const btn = await page.textContent('#pa-reload').catch(() => '');
-  const sheet = await page.evaluate(() => getComputedStyle(document.querySelector('.pa-card') || document.body).borderRadius).catch(() => '');
-  row('U7 a page that cannot be loaded says so in the unlock page style, with a Try again button', /Couldn.t load this page/.test(heading) && btn === 'Try again' && sheet === '12px', `${resp && resp.status()} "${heading}" "${btn}" ${sheet}`);
+  const sheet = await page.evaluate(() => (document.querySelector('.pa-col') && document.querySelector('.pa-mark') ? 'styled' : '')).catch(() => '');
+  row('U7 a page that cannot be loaded says so in the unlock page style, with a Try again button', /Couldn.t load this page/.test(heading) && btn === 'Try again' && sheet === 'styled', `${resp && resp.status()} "${heading}" "${btn}" ${sheet}`);
   const sub = await fetchIn(page, 'ünï/café.txt?u7b=' + Math.random()).catch(() => ({ status: 0 }));
   await ctl(RESET);
   row('U7b ...and a file the page asks for keeps a plain status (text/plain, not the styled page)', sub.status === 0 || (sub.status >= 400 && /^text\/plain/.test(sub.type || '')), `${sub.status} ${sub.type}`);
