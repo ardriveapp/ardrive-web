@@ -154,7 +154,6 @@ class DrivePasswordChoiceState extends State<DrivePasswordChoice> {
       key: const Key('keepSignInPassword'),
       text: s.drivePasswordChoiceKeep,
       onTap: widget.enabled ? () => _choose(false) : null,
-      style: type.paragraphSmall(fontWeight: ArFontWeight.semiBold),
       isAction: true,
     );
 
@@ -175,7 +174,7 @@ class DrivePasswordChoiceState extends State<DrivePasswordChoice> {
           )
         else
           Align(alignment: Alignment.centerRight, child: keep),
-        const SizedBox(height: ArDriveSpacing.sm),
+        const SizedBox(height: ArDriveSpacing.xs),
         NewPasswordFields(
           key: _fields,
           username: widget.walletAddress,
@@ -191,7 +190,7 @@ class DrivePasswordChoiceState extends State<DrivePasswordChoice> {
             if (isValid) widget.onSubmitted?.call();
           },
         ),
-        const SizedBox(height: ArDriveSpacing.md),
+        const SizedBox(height: ArDriveSpacing.lg),
         ArDriveCheckBox(
           key: const Key('drivePasswordSaved'),
           checked: _saved,
