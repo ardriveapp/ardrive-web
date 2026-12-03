@@ -1,3 +1,6 @@
+import 'dart:io';
+import 'dart:ui' show SemanticsFlag;
+
 import 'package:ardrive/authentication/password/breached_password.dart';
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/components/drive_create_form.dart';
@@ -5,6 +8,7 @@ import 'package:ardrive/core/activity_tracker.dart';
 import 'package:ardrive/core/arfs/entities/arfs_entities.dart'
     show DrivePrivacy;
 import 'package:ardrive/entities/profile_types.dart';
+import 'package:ardrive/locked_drives/presentation/drive_password_choice.dart';
 import 'package:ardrive/user/user.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:bloc_test/bloc_test.dart';
@@ -44,6 +48,22 @@ void main() {
   late _Breaches breaches;
 
   const initial = DriveCreateInitial(privacy: DrivePrivacy.private);
+
+  // The app's font, so the widths here are the ones users see: in the test
+  // font every glyph is a square em and nothing fits on one line. Loaded here:
+  // a real file read never finishes inside `testWidgets`.
+  setUpAll(() async {
+    final loader = FontLoader('packages/ardrive_ui/Wavehaus');
+    for (final file in Directory('packages/ardrive_ui/assets/fonts')
+        .listSync()
+        .whereType<File>()
+        .where((f) => f.path.contains('Wavehaus'))) {
+      final bytes = await file.readAsBytes();
+      loader.addFont(
+          Future.value(ByteData.view(Uint8List.fromList(bytes).buffer)));
+    }
+    await loader.load();
+  });
 
   setUp(() async {
     cubit = _MockDriveCreateCubit();
@@ -116,6 +136,8 @@ void main() {
     ));
   }
 
+  Finder savedBox() => find.byKey(const Key('drivePasswordSaved'));
+
   Finder field(String key) => find.descendant(
       of: find.byKey(Key(key)), matching: find.byType(EditableText));
 
@@ -136,10 +158,7 @@ void main() {
       await pump(tester, size: size, dark: dark);
 
       expect(find.text('Drive password'), findsOneWidget);
-      expect(
-          find.text(
-              'Your private drives use the password you chose at sign-in.'),
-          findsOneWidget);
+      expect(find.text('Uses your sign-in password.'), findsOneWidget);
       expect(find.text('Choose a new one'), findsOneWidget);
       expect(find.text('Keep my sign-in password'), findsNothing);
       expect(
@@ -175,12 +194,17 @@ void main() {
       expect(createEnabled(tester), isFalse);
 
       await tester.enterText(field('newPassword'), 'too short');
-      await tester.pump();
+      await tester.pumpAndSettle();
       expect(find.textContaining('12 characters'), findsOneWidget);
       expect(createEnabled(tester), isFalse);
 
       await tester.enterText(field('newPassword'), _strong);
       await tester.enterText(field('confirmNewPassword'), _strong);
+      await tester.pumpAndSettle();
+      expect(createEnabled(tester), isFalse,
+          reason: 'not until they say the password is saved');
+
+      await tester.tap(savedBox());
       await tester.pumpAndSettle();
       expect(createEnabled(tester), isTrue);
 
@@ -202,6 +226,8 @@ void main() {
     await tester.enterText(field('newPassword'), _strong);
     await tester.enterText(field('confirmNewPassword'), _strong);
     await tester.pumpAndSettle();
+    await tester.tap(savedBox());
+    await tester.pumpAndSettle();
 
     await tester.tap(createButton());
     await tester.pumpAndSettle();
@@ -221,8 +247,10 @@ void main() {
     await tester.tap(find.text('Choose a new one'));
     await tester.pumpAndSettle();
     await tester.enterText(field('newPassword'), 'too short');
+    await tester.tap(savedBox());
     await tester.pumpAndSettle();
     expect(find.textContaining('12 characters'), findsOneWidget);
+    expect(tester.widget<ArDriveCheckBox>(savedBox()).checked, isTrue);
     expect(createEnabled(tester), isFalse);
 
     await tester.tap(find.text('Keep my sign-in password'));
@@ -238,6 +266,8 @@ void main() {
         isEmpty,
         reason: 'nothing stale is left');
     expect(find.textContaining('12 characters'), findsNothing);
+    expect(tester.widget<ArDriveCheckBox>(savedBox()).checked, isFalse,
+        reason: 'Keep my sign-in password clears the tick');
   });
 
   testWidgets(
@@ -275,6 +305,38 @@ void main() {
         containsSemantics(label: 'Keep my sign-in password', isButton: true));
     semantics.dispose();
   });
+
+  testWidgets(
+      'the saved box never shows by default, and the fields sit under the '
+      'heading without their own Password label, still named for a screen '
+      'reader', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await pump(tester);
+    expect(savedBox(), findsNothing);
+
+    await tester.tap(find.text('Choose a new one'));
+    await tester.pumpAndSettle();
+    expect(savedBox(), findsOneWidget);
+    expect(find.text('Password'), findsNothing);
+    expect(find.text('Confirm password'), findsOneWidget);
+    final node = tester.getSemantics(field('newPassword'));
+    expect(node.label, startsWith('Password'));
+    expect(node.hasFlag(SemanticsFlag.isTextField), isTrue);
+    semantics.dispose();
+  });
+
+  for (final width in [1440.0, 390.0]) {
+    testWidgets('at $width px the sentence and its link share one line',
+        (tester) async {
+      await pump(tester, size: Size(width, 900));
+
+      final sentence = tester.getRect(find.text('Uses your sign-in password.'));
+      final link = tester.getRect(find.text('Choose a new one'));
+      expect(sentence.height, lessThan(24), reason: 'one line');
+      expect((link.bottom - sentence.bottom).abs(), lessThan(3));
+      expect(link.left, greaterThan(sentence.right));
+    });
+  }
 
   // Widget tests draw text in a test font far wider than the app's, so here
   // the link always wraps; that it shares the heading's row where it fits is
@@ -343,5 +405,61 @@ void main() {
     expect(find.text("Couldn't save your new password. No drive was created."),
         findsOneWidget);
     expect(find.byType(ArDriveNotice), findsOneWidget);
+  });
+  testWidgets(
+      "the first upload's dialog: Continue waits for a valid new password and "
+      'the tick, and returns it', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    late Future<DrivePasswordChosen?> result;
+    await tester.pumpWidget(ChangeNotifierProvider<ActivityTracker>(
+      create: (_) => ActivityTracker(),
+      child: ArDriveTheme(
+        themeData: lightTheme(),
+        child: MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          supportedLocales: const [Locale('en', '')],
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => result = showDrivePasswordChoiceDialog(
+                  context,
+                  walletAddress: 'wallet-address',
+                  breachCheck: breaches,
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    bool continueEnabled() => !tester
+        .widget<ArDriveButtonNew>(
+            find.widgetWithText(ArDriveButtonNew, 'Continue'))
+        .isDisabled;
+
+    expect(continueEnabled(), isTrue, reason: 'the sign-in password');
+    await tester.tap(find.text('Choose a new one'));
+    await tester.pumpAndSettle();
+    await tester.enterText(field('newPassword'), _strong);
+    await tester.enterText(field('confirmNewPassword'), _strong);
+    await tester.pumpAndSettle();
+    expect(continueEnabled(), isFalse);
+
+    await tester.tap(savedBox());
+    await tester.pumpAndSettle();
+    expect(continueEnabled(), isTrue);
+    await tester.tap(find.widgetWithText(ArDriveButtonNew, 'Continue'));
+    await tester.pumpAndSettle();
+    expect((await result)?.newPassword, _strong);
   });
 }

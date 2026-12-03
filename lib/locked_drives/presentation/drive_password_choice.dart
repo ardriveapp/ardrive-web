@@ -54,16 +54,21 @@ class DrivePasswordChoiceState extends State<DrivePasswordChoice> {
   bool _new = false;
   bool _fieldsValid = false;
 
+  /// "I've saved this password": required before a new one is used, as the
+  /// recovery phrase's is at sign-up.
+  bool _saved = false;
+
   /// Whether "Choose a new one" is open.
   bool get choosesNew => _new;
 
-  /// Whether the choice can be acted on.
-  bool get isValid => !_new || _fieldsValid;
+  /// Whether the choice can be acted on: the sign-in password always; a new
+  /// one once both fields are and the user says it is saved.
+  bool get isValid => !_new || (_fieldsValid && _saved);
 
   /// The new password, once it passes the breach check; null for the sign-in
   /// password, or when it fails the check (the field then says why).
   Future<String?> confirmedNewPassword() async {
-    if (!_new) return null;
+    if (!_new || !_saved) return null;
     return _fields.currentState?.confirmedPassword();
   }
 
@@ -76,6 +81,7 @@ class DrivePasswordChoiceState extends State<DrivePasswordChoice> {
     setState(() {
       _new = chooseNew;
       _fieldsValid = false;
+      _saved = false;
     });
     if (isValid != wasValid) widget.onChanged?.call(isValid);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -121,14 +127,15 @@ class DrivePasswordChoiceState extends State<DrivePasswordChoice> {
             title,
             const SizedBox(height: ArDriveSpacing.xs),
           ],
-          // The link after the sentence, on its last line when it fits.
-          // Not a span inside the sentence: a screen reader would then read
-          // it as part of the text rather than as a button of its own.
+          // The link on the sentence's row, under it only where the two
+          // don't fit (a narrow phone). Not a span inside the sentence: a
+          // screen reader would then read it as part of the text rather than
+          // as a button of its own.
           Wrap(
             crossAxisAlignment: WrapCrossAlignment.end,
             spacing: ArDriveSpacing.xs,
             children: [
-              Text(s.drivePasswordChoiceBody, style: hint),
+              Text(s.drivePasswordChoiceShort, style: hint),
               ArDriveLink(
                 key: const Key('chooseNewDrivePassword'),
                 text: s.drivePasswordChoiceNew,
@@ -174,11 +181,29 @@ class DrivePasswordChoiceState extends State<DrivePasswordChoice> {
           username: widget.walletAddress,
           enabled: widget.enabled,
           breachCheck: widget.breachCheck,
+          // The "Drive password" heading or title above says it.
+          showPasswordLabel: false,
           onChanged: (valid) {
             setState(() => _fieldsValid = valid);
             widget.onChanged?.call(isValid);
           },
-          onSubmitted: widget.onSubmitted,
+          onSubmitted: () {
+            if (isValid) widget.onSubmitted?.call();
+          },
+        ),
+        const SizedBox(height: ArDriveSpacing.md),
+        ArDriveCheckBox(
+          key: const Key('drivePasswordSaved'),
+          checked: _saved,
+          isDisabled: !widget.enabled,
+          // As sign-up's "I've saved my recovery phrase": the last two words
+          // wrap together, and a screen reader gets plain spaces.
+          title: keepLastWordsTogether(s.drivePasswordSavedConfirm),
+          semanticLabel: s.drivePasswordSavedConfirm,
+          onChange: (value) {
+            setState(() => _saved = value);
+            widget.onChanged?.call(isValid);
+          },
         ),
       ],
     );

@@ -29,6 +29,7 @@ class NewPasswordFields extends StatefulWidget {
     this.onSubmitted,
     this.breachCheck,
     this.autofocus = true,
+    this.showPasswordLabel = true,
   });
 
   final String username;
@@ -43,6 +44,11 @@ class NewPasswordFields extends StatefulWidget {
   /// Asks whether a typed password is in a known breach. Replaced in tests.
   final BreachedPasswordCheck? breachCheck;
   final bool autofocus;
+
+  /// Whether the Password field has its visible label. Off where a heading
+  /// above already says it (Create drive's "Drive password"); the field is
+  /// still labelled "Password" for a screen reader.
+  final bool showPasswordLabel;
 
   @override
   State<NewPasswordFields> createState() => NewPasswordFieldsState();
@@ -144,6 +150,13 @@ class NewPasswordFieldsState extends State<NewPasswordFields> {
     };
   }
 
+  /// [field] named [label] to a screen reader when its visible label is
+  /// off; as it is otherwise.
+  Widget _labelledForScreenReaders(String label, Widget field) =>
+      widget.showPasswordLabel
+          ? field
+          : MergeSemantics(child: Semantics(label: label, child: field));
+
   @override
   void dispose() {
     _password.dispose();
@@ -171,33 +184,38 @@ class NewPasswordFieldsState extends State<NewPasswordFields> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
+          if (widget.showPasswordLabel) ...[
+            Text(
+              s.password,
+              style: type.paragraphNormal(
+                color: colors.textLow,
+                fontWeight: ArFontWeight.semiBold,
+              ),
+            ),
+            const SizedBox(height: ArDriveSpacing.xs),
+          ],
+          _labelledForScreenReaders(
             s.password,
-            style: type.paragraphNormal(
-              color: colors.textLow,
-              fontWeight: ArFontWeight.semiBold,
+            ArDriveTextFieldNew(
+              key: const Key('newPassword'),
+              controller: _password,
+              focusNode: _passwordFocus,
+              hintText: s.newPasswordHint,
+              obscureText: _obscured,
+              suffixIcon: PasswordRevealToggle(
+                key: const Key('newPasswordReveal'),
+                obscured: _obscured,
+                onToggle: () => setState(() => _obscured = !_obscured),
+              ),
+              autofocus: widget.autofocus,
+              autocorrect: false,
+              autofillHints: const [AutofillHints.newPassword],
+              textInputAction: TextInputAction.next,
+              isEnabled: widget.enabled,
+              errorMessage: passwordError,
+              showErrorMessage: passwordError != null,
+              onChanged: (_) => _changed(),
             ),
-          ),
-          const SizedBox(height: ArDriveSpacing.xs),
-          ArDriveTextFieldNew(
-            key: const Key('newPassword'),
-            controller: _password,
-            focusNode: _passwordFocus,
-            hintText: s.newPasswordHint,
-            obscureText: _obscured,
-            suffixIcon: PasswordRevealToggle(
-              key: const Key('newPasswordReveal'),
-              obscured: _obscured,
-              onToggle: () => setState(() => _obscured = !_obscured),
-            ),
-            autofocus: widget.autofocus,
-            autocorrect: false,
-            autofillHints: const [AutofillHints.newPassword],
-            textInputAction: TextInputAction.next,
-            isEnabled: widget.enabled,
-            errorMessage: passwordError,
-            showErrorMessage: passwordError != null,
-            onChanged: (_) => _changed(),
           ),
           if (strength != null) ...[
             const SizedBox(height: ArDriveSpacing.xs),
