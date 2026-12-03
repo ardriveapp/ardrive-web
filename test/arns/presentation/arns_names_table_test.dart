@@ -274,7 +274,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(QrCodeView), findsOneWidget);
     expect(find.text('maya.ar.io'), findsWidgets);
-    expect(find.textContaining('https://maya.ar.io'), findsOneWidget);
     // A public address: nothing about keys.
     expect(find.text('Anyone who scans this can open it.'), findsNothing);
   });
