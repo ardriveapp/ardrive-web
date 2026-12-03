@@ -7375,6 +7375,16 @@
   "@setDrivePasswordAction": {
     "description": "Button that sets the drive password and goes on."
   },
+  "drivePasswordChoiceTitle": "ड्राइव पासवर्ड",
+  "@drivePasswordChoiceTitle": {"description": "Heading of the row in Create drive, shown only before an account that signed in with a password makes its first private drive."},
+  "drivePasswordChoiceBody": "आपकी प्राइवेट ड्राइव वही पासवर्ड इस्तेमाल करती हैं जो आपने साइन इन करते समय चुना था।",
+  "@drivePasswordChoiceBody": {"description": "Under the heading: the drive password is the password chosen at sign-in."},
+  "drivePasswordChoiceUseIt": "इसे इस्तेमाल करें",
+  "@drivePasswordChoiceUseIt": {"description": "Segment: keep the sign-in password as the drive password. The default."},
+  "drivePasswordChoiceNew": "नया चुनें",
+  "@drivePasswordChoiceNew": {"description": "Segment: choose a new password, which replaces the sign-in password and becomes the drive password."},
+  "drivePasswordChangeFailed": "आपका नया पासवर्ड सेव नहीं हो सका। कोई ड्राइव नहीं बनाई गई।",
+  "@drivePasswordChangeFailed": {"description": "Error in Create drive when the new password couldn't be saved on this device. Nothing was created; the old password still works."},
   "gettingStartedBody": "शुरू करने के लिए फ़ाइलें अपलोड करें। वे एक प्राइवेट ड्राइव, My files, में जाएंगी।",
   "@gettingStartedBody": {
     "description": "Getting started, for an account with no drives, under the title."

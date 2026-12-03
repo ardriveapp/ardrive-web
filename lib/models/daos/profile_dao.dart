@@ -349,46 +349,7 @@ class ProfileDao extends DatabaseAccessor<Database> with _$ProfileDaoMixin {
     final keyCheck = await makeKeyCheck(deviceKey);
 
     await transaction(() async {
-      final withKeys = await (select(attachedDatabase.drives)
-            ..where((d) => d.encryptedKey.isNotNull()))
-          .get();
-
-      var dropped = 0;
-      for (final drive in withKeys) {
-        final List<int> driveKey;
-        try {
-          driveKey = await unwrapDriveKey(
-            encryptedKey: drive.encryptedKey!,
-            iv: drive.keyEncryptionIv!,
-            wrapKey: format1Key,
-            driveId: drive.id,
-          );
-        } on SecretBoxAuthenticationError {
-          dropped++;
-          await (update(attachedDatabase.drives)
-                ..where((d) => d.id.equals(drive.id)))
-              .write(const DrivesCompanion(
-            encryptedKey: Value(null),
-            keyEncryptionIv: Value(null),
-          ));
-          await into(attachedDatabase.forgottenDrives).insert(
-            ForgottenDrivesCompanion.insert(driveId: drive.id),
-            mode: InsertMode.insertOrIgnore,
-          );
-          continue;
-        }
-        final box = await wrapDriveKey(driveKey, driveKeyWrap, drive.id);
-        await (update(attachedDatabase.drives)
-              ..where((d) => d.id.equals(drive.id)))
-            .write(DrivesCompanion(
-          encryptedKey: Value(box.concatenation(nonce: false)),
-          keyEncryptionIv: Value(Uint8List.fromList(box.nonce)),
-        ));
-      }
-      if (dropped > 0) {
-        logger.w('Dropped $dropped stored drive keys the profile key could '
-            'not open; those drives start locked');
-      }
+      await _rewrapDriveKeys(from: format1Key, to: driveKeyWrap);
 
       final updated = await (update(profiles)
             ..where((p) => p.id.equals(profile.id) & p.formatVersion.equals(1)))
@@ -409,6 +370,58 @@ class ProfileDao extends DatabaseAccessor<Database> with _$ProfileDaoMixin {
     });
 
     return deviceKey;
+  }
+
+  /// Wraps every drive key stored on this device with [to] instead of
+  /// [from]. Run inside the transaction that changes the profile's key.
+  ///
+  /// A stored drive key [from] can't open is useless anyway: it is dropped,
+  /// and the drive marked so the next session starts with it locked (its
+  /// password opens it again).
+  Future<void> _rewrapDriveKeys({
+    required SecretKey from,
+    required SecretKey to,
+  }) async {
+    final withKeys = await (select(attachedDatabase.drives)
+          ..where((d) => d.encryptedKey.isNotNull()))
+        .get();
+
+    var dropped = 0;
+    for (final drive in withKeys) {
+      final List<int> driveKey;
+      try {
+        driveKey = await unwrapDriveKey(
+          encryptedKey: drive.encryptedKey!,
+          iv: drive.keyEncryptionIv!,
+          wrapKey: from,
+          driveId: drive.id,
+        );
+      } on SecretBoxAuthenticationError {
+        dropped++;
+        await (update(attachedDatabase.drives)
+              ..where((d) => d.id.equals(drive.id)))
+            .write(const DrivesCompanion(
+          encryptedKey: Value(null),
+          keyEncryptionIv: Value(null),
+        ));
+        await into(attachedDatabase.forgottenDrives).insert(
+          ForgottenDrivesCompanion.insert(driveId: drive.id),
+          mode: InsertMode.insertOrIgnore,
+        );
+        continue;
+      }
+      final box = await wrapDriveKey(driveKey, to, drive.id);
+      await (update(attachedDatabase.drives)
+            ..where((d) => d.id.equals(drive.id)))
+          .write(DrivesCompanion(
+        encryptedKey: Value(box.concatenation(nonce: false)),
+        keyEncryptionIv: Value(Uint8List.fromList(box.nonce)),
+      ));
+    }
+    if (dropped > 0) {
+      logger.w('Dropped $dropped stored drive keys the profile key could '
+          'not open; those drives start locked');
+    }
   }
 
   /// Whether this device may still hold format 1 copies of the profile to
@@ -459,6 +472,25 @@ class ProfileDao extends DatabaseAccessor<Database> with _$ProfileDaoMixin {
   }) async {
     logger.d('Adding profile with type $profileType');
 
+    final lock = await _newPasswordLock(password);
+
+    await _insertProfile(
+      username: username,
+      wallet: wallet,
+      profileType: profileType,
+      keySalt: lock.keySalt,
+      record: lock.record,
+      deviceKey: lock.deviceKey,
+      sourceWalletAddress: sourceWalletAddress,
+    );
+
+    return deviceSubkey(lock.deviceKey, DeviceKeyPurpose.driveKey);
+  }
+
+  /// A new device key for [password]: a fresh password salt and device salt,
+  /// and the key check that goes with them. What [addProfile] and
+  /// [replacePassword] lock a profile with.
+  Future<_PasswordLock> _newPasswordLock(String password) async {
     final keySalt = randomBytes(16);
     final deviceSalt = newDeviceSalt();
     final deviceKey = await deriveDeviceKey(
@@ -466,22 +498,75 @@ class ProfileDao extends DatabaseAccessor<Database> with _$ProfileDaoMixin {
       deviceSalt: deviceSalt,
       method: DeviceUnlockMethod.password,
     );
-
-    await _insertProfile(
-      username: username,
-      wallet: wallet,
-      profileType: profileType,
+    return _PasswordLock(
       keySalt: keySalt,
+      deviceKey: deviceKey,
       record: DeviceRecord(
         method: DeviceUnlockMethod.password,
         deviceSalt: deviceSalt,
         keyCheck: await makeKeyCheck(deviceKey),
       ),
-      deviceKey: deviceKey,
-      sourceWalletAddress: sourceWalletAddress,
     );
+  }
 
-    return deviceSubkey(deviceKey, DeviceKeyPurpose.driveKey);
+  /// Locks the profile on this device with [newPassword] instead of
+  /// [currentPassword], which must open it. Returns the new key that wraps
+  /// the drive keys this device remembers (see [addProfile]).
+  ///
+  /// The profile is sealed again exactly as [addProfile] seals a new one,
+  /// under a new password salt and device salt, and every stored drive key is
+  /// wrapped again with the new key, all in one transaction: on any failure
+  /// the profile and the drive keys are as they were, and [currentPassword]
+  /// still opens it.
+  ///
+  /// Only for a current-format profile unlocked by a password. Throws
+  /// [ProfilePasswordIncorrectException] for a [currentPassword] that doesn't
+  /// open it, and [ProfileUnlockMethodException] for any other profile.
+  Future<SecretKey> replacePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final profile = await defaultProfile().getSingle();
+    if (profile.formatVersion != currentProfileFormat) {
+      throw ProfileUnlockMethodException(profile.unlockMethod);
+    }
+    // Opened first: proves the current password, and gives the wallet and
+    // the key the stored drive keys are wrapped with now.
+    final current = await _loadCurrentFormat(profile, currentPassword);
+
+    final lock = await _newPasswordLock(newPassword);
+    final sealed = await _sealProfile(
+      deviceKey: lock.deviceKey,
+      wallet: current.wallet,
+      profileType: ProfileType.values[profile.profileType],
+      publicKey: current.walletPublicKey,
+    );
+    final driveKeyWrap =
+        await deviceSubkey(lock.deviceKey, DeviceKeyPurpose.driveKey);
+
+    await transaction(() async {
+      await _rewrapDriveKeys(from: current.key, to: driveKeyWrap);
+
+      final updated = await (update(profiles)
+            ..where((p) =>
+                p.id.equals(profile.id) &
+                p.keySalt.equals(profile.keySalt) &
+                p.formatVersion.equals(currentProfileFormat)))
+          .write(ProfilesCompanion(
+        keySalt: Value(lock.keySalt),
+        deviceSalt: Value(lock.record.deviceSalt),
+        keyCheck: Value(lock.record.keyCheck),
+        encryptedPublicKey: Value(sealed.publicKey),
+        encryptedWallet: Value(sealed.wallet),
+      ));
+      // Changed by something else meanwhile: all of this rolls back.
+      if (updated != 1) {
+        throw StateError('The profile changed while its password was being '
+            'replaced');
+      }
+    });
+
+    return driveKeyWrap;
   }
 
   /// Adds a profile whose device key comes from a wallet: [record] holds the
@@ -517,27 +602,22 @@ class ProfileDao extends DatabaseAccessor<Database> with _$ProfileDaoMixin {
     String? sourceWalletAddress,
   }) async {
     final publicKey = await wallet.getOwner();
-    final encryptedWallet = switch (profileType) {
-      ProfileType.json => await seal(
-          await deviceSubkey(deviceKey, DeviceKeyPurpose.wallet),
-          utf8.encode(json.encode(wallet.toJwk())),
-        ),
-      // Wander keeps the key; the profile holds no wallet.
-      ProfileType.arConnect => Uint8List(0),
-    };
+    final sealed = await _sealProfile(
+      deviceKey: deviceKey,
+      wallet: wallet,
+      profileType: profileType,
+      publicKey: publicKey,
+    );
 
     await into(profiles).insert(
       ProfilesCompanion.insert(
         id: await wallet.getAddress(),
         username: username,
-        encryptedWallet: encryptedWallet,
+        encryptedWallet: sealed.wallet,
         keySalt: keySalt,
         profileType: profileType.index,
         walletPublicKey: publicKey,
-        encryptedPublicKey: await seal(
-          await deviceSubkey(deviceKey, DeviceKeyPurpose.publicKey),
-          utf8.encode(publicKey),
-        ),
+        encryptedPublicKey: sealed.publicKey,
         sourceWalletAddress: Value(sourceWalletAddress),
         formatVersion: const Value(currentProfileFormat),
         deviceSalt: Value(record.deviceSalt),
@@ -546,6 +626,44 @@ class ProfileDao extends DatabaseAccessor<Database> with _$ProfileDaoMixin {
       ),
     );
   }
+
+  /// The wallet and its public key sealed under [deviceKey]'s subkeys, each
+  /// with a fresh random nonce.
+  Future<({Uint8List wallet, Uint8List publicKey})> _sealProfile({
+    required SecretKey deviceKey,
+    required Wallet wallet,
+    required ProfileType profileType,
+    required String publicKey,
+  }) async {
+    final sealedWallet = switch (profileType) {
+      ProfileType.json => await seal(
+          await deviceSubkey(deviceKey, DeviceKeyPurpose.wallet),
+          utf8.encode(json.encode(wallet.toJwk())),
+        ),
+      // Wander keeps the key; the profile holds no wallet.
+      ProfileType.arConnect => Uint8List(0),
+    };
+    return (
+      wallet: sealedWallet,
+      publicKey: await seal(
+        await deviceSubkey(deviceKey, DeviceKeyPurpose.publicKey),
+        utf8.encode(publicKey),
+      ),
+    );
+  }
+}
+
+/// A password's device key, with what the profile stores beside it.
+class _PasswordLock {
+  const _PasswordLock({
+    required this.keySalt,
+    required this.deviceKey,
+    required this.record,
+  });
+
+  final Uint8List keySalt;
+  final SecretKey deviceKey;
+  final DeviceRecord record;
 }
 
 class ProfileLoadDetails {

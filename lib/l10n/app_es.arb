@@ -7375,6 +7375,16 @@
   "@setDrivePasswordAction": {
     "description": "Button that sets the drive password and goes on."
   },
+  "drivePasswordChoiceTitle": "Contraseña de unidad",
+  "@drivePasswordChoiceTitle": {"description": "Heading of the row in Create drive, shown only before an account that signed in with a password makes its first private drive."},
+  "drivePasswordChoiceBody": "Tus unidades privadas usan la contraseña que elegiste al iniciar sesión.",
+  "@drivePasswordChoiceBody": {"description": "Under the heading: the drive password is the password chosen at sign-in."},
+  "drivePasswordChoiceUseIt": "Usarla",
+  "@drivePasswordChoiceUseIt": {"description": "Segment: keep the sign-in password as the drive password. The default."},
+  "drivePasswordChoiceNew": "Elegir una nueva",
+  "@drivePasswordChoiceNew": {"description": "Segment: choose a new password, which replaces the sign-in password and becomes the drive password."},
+  "drivePasswordChangeFailed": "No se pudo guardar tu nueva contraseña. No se creó ninguna unidad.",
+  "@drivePasswordChangeFailed": {"description": "Error in Create drive when the new password couldn't be saved on this device. Nothing was created; the old password still works."},
   "gettingStartedBody": "Carga archivos para empezar. Irán a una unidad privada, My files.",
   "@gettingStartedBody": {
     "description": "Getting started, for an account with no drives, under the title."

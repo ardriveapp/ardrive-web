@@ -17,6 +17,7 @@ import 'package:ardrive/locked_drives/domain/drive_unlocker.dart';
 import 'package:ardrive/permanence/permanence_cache.dart';
 import 'package:ardrive/entities/profile_types.dart';
 import 'package:ardrive/models/daos/daos.dart';
+import 'package:ardrive/models/database/database.dart' show Database;
 import 'package:ardrive/models/database/database_helpers.dart';
 import 'package:ardrive/services/arconnect/arconnect.dart';
 import 'package:ardrive/services/arconnect/arconnect_prompt.dart';
@@ -94,6 +95,17 @@ abstract class ArDriveAuth {
 
   /// The account saved on this device, for Welcome back; null when none.
   Future<SavedAccount?> savedAccount();
+
+  /// Whether [replaceSignInPassword] can be used: the signed-in account is a
+  /// keyfile, recovery phrase or generated one, its password opens its
+  /// profile here, and this tab owns the database, so the change lasts.
+  Future<bool> canReplaceSignInPassword();
+
+  /// Makes [newPassword] the signed-in account's password: the profile on
+  /// this device is locked with it instead ([UserRepository.replacePassword]),
+  /// biometrics unlock with it, and the session treats it as proven. Nothing
+  /// changes if this throws. Returns the updated [currentUser].
+  Future<User> replaceSignInPassword(String newPassword);
 
   /// Signs out and clears this device of the account: the profile, every
   /// remembered drive key, and the copies older builds left. Unless
@@ -497,6 +509,64 @@ class ArDriveAuthImpl implements ArDriveAuth {
     _userStreamController.add(_currentUser);
 
     return currentUser;
+  }
+
+  @override
+  Future<bool> canReplaceSignInPassword({bool? ownsDatabase}) async {
+    final user = _currentUser;
+    if (user == null || user.password.isEmpty) return false;
+    // A second tab works on a copy of the database that is lost when it
+    // closes: a new password saved there would not last.
+    if (!(ownsDatabase ?? Database.ownsDatabase)) return false;
+    try {
+      final profile = await _userRepository.getSavedProfile();
+      return profile != null &&
+          profile.id == user.walletAddress &&
+          profile.formatVersion == currentProfileFormat &&
+          profile.profileType == ProfileType.json.index &&
+          profile.sourceWalletAddress == null &&
+          DeviceUnlockMethod.fromValue(profile.unlockMethod) ==
+              DeviceUnlockMethod.password;
+    } catch (e) {
+      logger.w('Could not read the saved profile: ${e.runtimeType}');
+      return false;
+    }
+  }
+
+  @override
+  Future<User> replaceSignInPassword(String newPassword) async {
+    final user = currentUser;
+    if (newPassword.isEmpty || user.password.isEmpty) {
+      throw ArgumentError('Only a password account changes its password');
+    }
+
+    final cipherKey = await _userRepository.replacePassword(
+      currentPassword: user.password,
+      newPassword: newPassword,
+    );
+
+    final updated = user.copyWith(password: newPassword, cipherKey: cipherKey);
+    _currentUser = updated;
+
+    // Proven: it is the drive password the account's first private drive is
+    // made with.
+    _driveUnlocker.session.setSignInPasswordProven(user.walletAddress, true);
+    try {
+      await _proofStore.clear(user.walletAddress);
+    } catch (e) {
+      logger.w('Could not clear the unproven mark: ${e.runtimeType}');
+    }
+    try {
+      if (await _biometricAuthentication.isEnabled()) {
+        await _savePasswordInSecureStorage(newPassword);
+      }
+    } catch (e) {
+      logger.w('Could not update the password biometrics unlock with: '
+          '${e.runtimeType}');
+    }
+
+    _userStreamController.add(updated);
+    return updated;
   }
 
   @override

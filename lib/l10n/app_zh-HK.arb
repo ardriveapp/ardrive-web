@@ -7375,6 +7375,16 @@
   "@setDrivePasswordAction": {
     "description": "Button that sets the drive password and goes on."
   },
+  "drivePasswordChoiceTitle": "檔案盤密碼",
+  "@drivePasswordChoiceTitle": {"description": "Heading of the row in Create drive, shown only before an account that signed in with a password makes its first private drive."},
+  "drivePasswordChoiceBody": "你的私人檔案盤使用你登入時設定的密碼。",
+  "@drivePasswordChoiceBody": {"description": "Under the heading: the drive password is the password chosen at sign-in."},
+  "drivePasswordChoiceUseIt": "使用此密碼",
+  "@drivePasswordChoiceUseIt": {"description": "Segment: keep the sign-in password as the drive password. The default."},
+  "drivePasswordChoiceNew": "設定新密碼",
+  "@drivePasswordChoiceNew": {"description": "Segment: choose a new password, which replaces the sign-in password and becomes the drive password."},
+  "drivePasswordChangeFailed": "無法儲存你的新密碼。未有建立任何檔案盤。",
+  "@drivePasswordChangeFailed": {"description": "Error in Create drive when the new password couldn't be saved on this device. Nothing was created; the old password still works."},
   "gettingStartedBody": "上載檔案即可開始。檔案會進入私人檔案盤「My files」。",
   "@gettingStartedBody": {
     "description": "Getting started, for an account with no drives, under the title."

@@ -7375,6 +7375,16 @@
   "@setDrivePasswordAction": {
     "description": "Button that sets the drive password and goes on."
   },
+  "drivePasswordChoiceTitle": "ドライブのパスワード",
+  "@drivePasswordChoiceTitle": {"description": "Heading of the row in Create drive, shown only before an account that signed in with a password makes its first private drive."},
+  "drivePasswordChoiceBody": "プライベートドライブには、サインイン時に選んだパスワードが使われます。",
+  "@drivePasswordChoiceBody": {"description": "Under the heading: the drive password is the password chosen at sign-in."},
+  "drivePasswordChoiceUseIt": "これを使う",
+  "@drivePasswordChoiceUseIt": {"description": "Segment: keep the sign-in password as the drive password. The default."},
+  "drivePasswordChoiceNew": "新しく選ぶ",
+  "@drivePasswordChoiceNew": {"description": "Segment: choose a new password, which replaces the sign-in password and becomes the drive password."},
+  "drivePasswordChangeFailed": "新しいパスワードを保存できませんでした。ドライブは作成されていません。",
+  "@drivePasswordChangeFailed": {"description": "Error in Create drive when the new password couldn't be saved on this device. Nothing was created; the old password still works."},
   "gettingStartedBody": "ファイルをアップロードして始めましょう。プライベートドライブ「My files」に保存されます。",
   "@gettingStartedBody": {
     "description": "Getting started, for an account with no drives, under the title."

@@ -1,6 +1,9 @@
+import 'package:ardrive/authentication/ardrive_auth.dart';
+import 'package:ardrive/authentication/password/breached_password.dart';
 import 'package:ardrive/components/password_autofill.dart';
 import 'package:ardrive/components/reactive_select_field.dart';
 import 'package:ardrive/locked_drives/domain/drive_unlocker.dart';
+import 'package:ardrive/locked_drives/presentation/drive_password_choice.dart';
 import 'package:ardrive/locked_drives/presentation/set_drive_password_dialog.dart';
 import 'package:ardrive/components/turbo_payment_required_dialog.dart';
 import 'package:ardrive/blocs/blocs.dart';
@@ -35,13 +38,17 @@ Future<void> promptToCreateDrive(
           profileCubit: context.read<ProfileCubit>(),
           drivesCubit: context.read<DrivesCubit>(),
           driveUnlocker: context.read<DriveUnlocker>(),
+          arDriveAuth: context.read<ArDriveAuth>(),
         ),
         child: const DriveCreateForm(),
       ),
     );
 
 class DriveCreateForm extends StatefulWidget {
-  const DriveCreateForm({super.key});
+  const DriveCreateForm({super.key, this.breachCheck});
+
+  /// Asks whether a new password is in a known breach. Replaced in tests.
+  final BreachedPasswordCheck? breachCheck;
 
   @override
   State<DriveCreateForm> createState() => _DriveCreateFormState();
@@ -63,6 +70,27 @@ class _DriveCreateFormState extends State<DriveCreateForm> {
 
   // The failure notice was closed, or the form was changed after it.
   bool _failureDismissed = false;
+
+  // "Drive password": keep the sign-in password, or choose a new one, before
+  // the account's first private drive. See
+  // [DriveCreateCubit.signInPasswordOffer].
+  final _passwordChoice = GlobalKey<DrivePasswordChoiceState>();
+  bool _passwordChoiceValid = true;
+
+  @override
+  void initState() {
+    super.initState();
+    // Arweave and the profile are asked once, when the dialog opens; the row
+    // keeps its space while they are, so the dialog doesn't move when it
+    // shows.
+    final cubit = context.read<DriveCreateCubit>();
+    final pending = cubit.checkSignInPasswordOffer();
+    if (cubit.signInPasswordOffer == SignInPasswordOffer.checking) {
+      pending.whenComplete(() {
+        if (mounted) setState(() {});
+      });
+    }
+  }
 
   Future<void> _create(DriveCreateCubit cubit) async {
     if (_checking) return;
@@ -91,6 +119,17 @@ class _DriveCreateFormState extends State<DriveCreateForm> {
     }
     switch (cubit.drivePasswordAsk) {
       case null:
+        final choice = _passwordChoice.currentState;
+        if (cubit.signInPasswordOffer == SignInPasswordOffer.offered &&
+            choice != null &&
+            choice.choosesNew) {
+          // Checked for breaches first; a breached one says so in its field.
+          final newPassword = await choice.confirmedNewPassword();
+          if (newPassword == null || !mounted) return;
+          await cubit.submit(_driveNameController.text,
+              newSignInPassword: newPassword);
+          return;
+        }
         await cubit.submit(_driveNameController.text);
         return;
       case DrivePasswordAsk.set:
@@ -164,8 +203,12 @@ class _DriveCreateFormState extends State<DriveCreateForm> {
                   baseOffset: 0, extentOffset: _drivePassword.text.length);
             });
           } else if (state is DriveCreateSuccess) {
-            // The drive password worked: the browser may save it.
-            if (_drivePassword.text.isNotEmpty) PasswordAutofillGroup.save();
+            // The drive password worked, or the new one was saved: the
+            // browser may save it.
+            if (_drivePassword.text.isNotEmpty ||
+                (_passwordChoice.currentState?.choosesNew ?? false)) {
+              PasswordAutofillGroup.save();
+            }
             Navigator.pop(context);
             PlausibleEventTracker.trackDriveCreation(
               drivePrivacy: state.privacy,
@@ -223,9 +266,15 @@ class _DriveCreateFormState extends State<DriveCreateForm> {
             // has its own dialog (see [_create]).
             final needsPassword =
                 cubit.drivePasswordAsk == DrivePasswordAsk.enter;
+            final offer = cubit.signInPasswordOffer;
+            final profile =
+                offer == null ? null : context.read<ProfileCubit>().state;
 
             return ArDriveStandardModalNew(
               title: appLocalizationsOf(context).createDriveEmphasized,
+              // A new password's fields make it taller than a phone: the
+              // form scrolls above the actions.
+              scrollableContent: offer != null,
               content: ReactiveForm(
                 formGroup: context.watch<DriveCreateCubit>().form,
                 child: Column(
@@ -242,7 +291,9 @@ class _DriveCreateFormState extends State<DriveCreateForm> {
                         // The same path as the button, and its guard.
                         if (_isDriveNameValid &&
                             (!needsPassword ||
-                                _drivePassword.text.isNotEmpty)) {
+                                _drivePassword.text.isNotEmpty) &&
+                            (offer != SignInPasswordOffer.offered ||
+                                _passwordChoiceValid)) {
                           _create(cubit);
                         }
                       },
@@ -282,7 +333,11 @@ class _DriveCreateFormState extends State<DriveCreateForm> {
                           ],
                           onChanged: (_) {
                             // A failure said about the other kind of drive.
-                            setState(() => _failureDismissed = true);
+                            // The password choice starts over with its row.
+                            setState(() {
+                              _failureDismissed = true;
+                              _passwordChoiceValid = true;
+                            });
                             context.read<DriveCreateCubit>().onPrivacyChanged();
                           },
                         ),
@@ -299,6 +354,28 @@ class _DriveCreateFormState extends State<DriveCreateForm> {
                         color: colorTokens.textMid,
                       ),
                     ),
+                    if (offer != null && profile is ProfileLoggedIn) ...[
+                      const SizedBox(height: ArDriveSpacing.lg),
+                      // Its space is kept while it is being checked, so
+                      // nothing moves when it shows.
+                      Visibility(
+                        visible: offer == SignInPasswordOffer.offered,
+                        maintainSize: true,
+                        maintainAnimation: true,
+                        maintainState: true,
+                        child: DrivePasswordChoice(
+                          key: _passwordChoice,
+                          walletAddress: profile.user.walletAddress,
+                          enabled: !busy,
+                          breachCheck: widget.breachCheck,
+                          onChanged: (valid) =>
+                              setState(() => _passwordChoiceValid = valid),
+                          onSubmitted: () {
+                            if (_isDriveNameValid) _create(cubit);
+                          },
+                        ),
+                      ),
+                    ],
                     if (needsPassword) ...[
                       const SizedBox(height: ArDriveSpacing.md),
                       _withAutofill(
@@ -331,7 +408,11 @@ class _DriveCreateFormState extends State<DriveCreateForm> {
                         message: failure.walletCantMakeDriveKeys
                             ? appLocalizationsOf(context)
                                 .walletCantCreatePrivateDrives
-                            : appLocalizationsOf(context).actionFailedTryAgain,
+                            : failure.signInPasswordNotReplaced
+                                ? appLocalizationsOf(context)
+                                    .drivePasswordChangeFailed
+                                : appLocalizationsOf(context)
+                                    .actionFailedTryAgain,
                         // Not offered with no name to create the drive under.
                         actionLabel: failure.walletCantMakeDriveKeys ||
                                 !_isDriveNameValid
@@ -357,7 +438,9 @@ class _DriveCreateFormState extends State<DriveCreateForm> {
                 ),
                 ModalAction(
                   isEnable: _isDriveNameValid &&
-                      (!needsPassword || _drivePassword.text.isNotEmpty),
+                      (!needsPassword || _drivePassword.text.isNotEmpty) &&
+                      (offer != SignInPasswordOffer.offered ||
+                          _passwordChoiceValid),
                   isLoading: busy,
                   action: () => _create(cubit),
                   title: appLocalizationsOf(context).createDriveEmphasized,
