@@ -108,6 +108,8 @@ void main() {
       expect(description.label, 'Diagrams and drawings.');
 
       // Nothing carries both, whatever its size.
+      // The one that holds the semantics in this Flutter.
+      // ignore: deprecated_member_use
       final owner = tester.binding.pipelineOwner.semanticsOwner!;
       final merged = <String>[];
       void visit(SemanticsNode node) {
