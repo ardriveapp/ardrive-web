@@ -563,9 +563,8 @@ Widget _buildDataListContent(
   });
 }
 
-/// A publication root's list or gallery as the explorer lays it out, for
-/// tests: [header] is what stands above the gallery, where the table would
-/// scroll it.
+/// A publication root's list or gallery as the explorer lays it out on a wide
+/// screen, for tests, with the header [parts] builds as the page does.
 @visibleForTesting
 Widget buildPublicationRootForTest(
   BuildContext context, {
@@ -573,8 +572,7 @@ Widget buildPublicationRootForTest(
   required FolderEntry folder,
   required Drive drive,
   required ExplorerViewMode viewMode,
-  required Widget header,
-  List<Widget> slivers = const [],
+  required PublicationRootHeader parts,
 }) =>
     _buildDataListContent(
       context,
@@ -587,14 +585,5 @@ Widget buildPublicationRootForTest(
       viewMode: viewMode,
       emptyState: const SizedBox(),
       rowsPerPage: 25,
-      collapsingHeader: _CollapsingHeader(
-        slivers: slivers,
-        extent: CollapsingHeaderExtent(),
-        pinnedInset: 0,
-        staticHeader: Padding(
-          padding: const EdgeInsets.only(bottom: 24),
-          child: header,
-        ),
-        bareHeader: header,
-      ),
+      collapsingHeader: parts.wide(),
     );

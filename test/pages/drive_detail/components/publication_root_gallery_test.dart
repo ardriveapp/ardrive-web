@@ -9,6 +9,9 @@ import 'package:ardrive/gallery/explorer/explorer_view_switch.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/drive_detail_page.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
+import 'package:ardrive/publication/domain/publication_config.dart';
+import 'package:ardrive/publication/presentation/publication_chrome.dart';
+import 'package:ardrive/publication/presentation/publication_loader/publication_loader_cubit.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
@@ -25,6 +28,9 @@ import '../../../test_utils/utils.dart';
 class _MockActivityTracker extends Mock implements ActivityTracker {}
 
 class _MockLoader extends Mock implements GalleryImageLoader {}
+
+class _MockLoaderCubit extends MockCubit<PublicationLoaderState>
+    implements PublicationLoaderCubit {}
 
 class _MockHide extends MockBloc<GlobalHideEvent, GlobalHideState>
     implements GlobalHideBloc {}
@@ -66,6 +72,7 @@ void main() {
   late MockSyncBloc sync;
   late _MockActivityTracker activity;
   late _MockHide hide;
+  late _MockLoaderCubit publicationLoader;
 
   setUpAll(() {
     registerFallbackValue(ExplorerViewMode.list);
@@ -77,6 +84,35 @@ void main() {
     sync = MockSyncBloc();
     activity = _MockActivityTracker();
     hide = _MockHide();
+    publicationLoader = _MockLoaderCubit();
+    when(() => publicationLoader.state).thenReturn(PublicationReady(
+      PublicationConfig.fromJson({
+        'version': 1,
+        'driveId': 'c863be1f-a725-4554-9a9e-18268ed8a035',
+        'rootFolderId': '41520b33-28c1-4892-886b-b845a5709085',
+        'scope': {'type': 'drive'},
+        'privacy': 'public',
+        'owner': 'iKryOeZQMONi2965nKz528htMMN_sBcjlhc-VncoRjA',
+        'snapshot': {
+          'path': 'snapshot',
+          'txId': 'a8dfadXLDbkLLbd5jmi297xfvJvns9Trn7axRXgniow',
+          'tags': <String, dynamic>{
+            'Drive-Id': 'c863be1f-a725-4554-9a9e-18268ed8a035',
+            'Block-Start': '0',
+            'Block-End': '1879136',
+            'Entity-Count': '6',
+            'State-Version': '1',
+          },
+        },
+        'title': 'Arie',
+        'description': 'Diagrams and drawings.',
+        'publishedAt': '2026-10-21T18:02:11Z',
+        'viewer': {
+          'release': '2.91.0',
+          'manifest': 'kQJt49W-uYw_E7YSqQqkUARNZPg4H38hFnOMP4hf9MA',
+        },
+      }),
+    ));
     whenListen(hide, const Stream<GlobalHideState>.empty(),
         initialState: const GlobalHideInitial(userHasHiddenDrive: false));
     whenListen(cubit, const Stream<DriveDetailState>.empty(),
@@ -92,8 +128,22 @@ void main() {
     when(() => activity.isMultiSelectEnabled).thenReturn(true);
   });
 
-  Future<void> pump(WidgetTester tester, ExplorerViewMode mode,
-      {double width = 1100}) async {
+  PublicationRootHeader parts(BuildContext context, ExplorerViewMode mode) =>
+      PublicationRootHeader(
+        context: context,
+        mode: mode,
+        selecting: false,
+        extent: CollapsingHeaderExtent(),
+        titleKey: GlobalKey(),
+        onDownload: () {},
+        onCopyLink: () {},
+      );
+
+  Future<void> host(
+    WidgetTester tester,
+    Widget Function(BuildContext context) child, {
+    double width = 1100,
+  }) async {
     tester.view.physicalSize = Size(width, 1087);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -113,46 +163,13 @@ void main() {
               BlocProvider<DriveDetailCubit>.value(value: cubit),
               BlocProvider<SyncCubit>.value(value: sync),
               BlocProvider<GlobalHideBloc>.value(value: hide),
+              BlocProvider<PublicationLoaderCubit>.value(
+                  value: publicationLoader),
               Provider<GalleryImageLoader>.value(value: _MockLoader()),
             ],
             child: Provider<ActivityTracker>.value(
               value: activity,
-              child: Scaffold(
-                body: Builder(
-                  builder: (context) => buildPublicationRootForTest(
-                    context,
-                    items: [file('a.md'), file('b.md')],
-                    folder: createMockFolderEntry(driveId: 'drive'),
-                    drive: drive,
-                    viewMode: mode,
-                    header: const SizedBox(key: Key('header'), height: 120),
-                    // As the page lays out the list's header: the header,
-                    // then the switch, in one sliver.
-                    slivers: [
-                      SliverCollapsingHeader(
-                        barHeight: 56,
-                        extent: CollapsingHeaderExtent(),
-                        header: Padding(
-                          padding: const EdgeInsets.only(bottom: 24),
-                          child: Column(
-                            children: [
-                              const SizedBox(key: Key('header'), height: 120),
-                              Align(
-                                alignment: AlignmentDirectional.centerEnd,
-                                child: ExplorerViewSwitch(
-                                  mode: mode,
-                                  onChanged: (_) {},
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        bar: const SizedBox(height: 56),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+              child: Scaffold(body: Builder(builder: child)),
             ),
           ),
         ),
@@ -161,33 +178,73 @@ void main() {
     await tester.pump();
   }
 
+  /// The wide root, as the explorer lays it out.
+  Future<void> pumpWide(WidgetTester tester, ExplorerViewMode mode,
+          {double width = 1100}) =>
+      host(
+        tester,
+        (context) => buildPublicationRootForTest(
+          context,
+          items: [file('a.md'), file('b.md')],
+          folder: createMockFolderEntry(driveId: 'drive'),
+          drive: drive,
+          viewMode: mode,
+          parts: parts(context, mode),
+        ),
+        width: width,
+      );
+
+  /// The phone root: the list's header sliver, or the gallery's header above
+  /// it, each as the page builds it.
+  Future<void> pumpPhone(WidgetTester tester, ExplorerViewMode mode) => host(
+        tester,
+        (context) {
+          final root = parts(context, mode);
+          return mode == ExplorerViewMode.gallery
+              ? Column(children: root.phoneGalleryTop())
+              : CustomScrollView(slivers: root.phoneListSlivers());
+        },
+        width: 390,
+      );
+
   testWidgets('the gallery opens under the header, with the switch',
       (tester) async {
-    await pump(tester, ExplorerViewMode.gallery);
+    await pumpWide(tester, ExplorerViewMode.gallery);
 
-    expect(find.byKey(const Key('header')), findsOneWidget);
+    expect(find.byType(PublicationHeader), findsOneWidget);
     expect(find.byType(ExplorerGallery), findsOneWidget);
     expect(find.byType(ExplorerViewSwitch), findsOneWidget);
   });
 
   testWidgets('the switch goes back to the list', (tester) async {
-    await pump(tester, ExplorerViewMode.gallery);
+    await pumpWide(tester, ExplorerViewMode.gallery);
 
     await tester.tap(find.byIcon(ArDriveIcons.listView().icon));
     verify(() => cubit.setViewMode(ExplorerViewMode.list)).called(1);
   });
 
-  for (final width in [390.0, 1100.0, 1440.0]) {
+  for (final width in [1100.0, 1440.0]) {
     testWidgets('the switch is in the same place in both views, $width wide',
         (tester) async {
-      await pump(tester, ExplorerViewMode.gallery, width: width);
+      await pumpWide(tester, ExplorerViewMode.gallery, width: width);
       final inGallery = tester.getTopLeft(find.byType(ExplorerViewSwitch));
 
-      await pump(tester, ExplorerViewMode.list, width: width);
+      await pumpWide(tester, ExplorerViewMode.list, width: width);
       expect(find.byType(ExplorerGallery), findsNothing);
       final inList = tester.getTopLeft(find.byType(ExplorerViewSwitch));
 
       expect(inList, inGallery);
     });
   }
+
+  testWidgets('the switch is in the same place in both views on a phone',
+      (tester) async {
+    await pumpPhone(tester, ExplorerViewMode.gallery);
+    final inGallery = tester.getTopLeft(find.byType(ExplorerViewSwitch));
+
+    await pumpPhone(tester, ExplorerViewMode.list);
+    final inList = tester.getTopLeft(find.byType(ExplorerViewSwitch));
+
+    expect(inList, inGallery);
+  });
 }
