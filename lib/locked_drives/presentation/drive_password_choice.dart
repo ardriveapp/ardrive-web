@@ -163,17 +163,23 @@ class DrivePasswordChoiceState extends State<DrivePasswordChoice> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // The link on the heading's row, at its end; under the heading when
-        // the two don't fit side by side (a narrow phone).
-        if (widget.showTitle)
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: ArDriveSpacing.md,
-            runSpacing: ArDriveSpacing.xs,
-            children: [title, keep],
-          )
-        else
-          Align(alignment: Alignment.centerRight, child: keep),
+        // the two don't fit side by side (a narrow phone). In the dialog,
+        // whose title already says "Drive password", the row is the field's
+        // own "Password" label, so the link never floats on a row alone.
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: ArDriveSpacing.md,
+          runSpacing: ArDriveSpacing.xs,
+          children: [
+            if (widget.showTitle)
+              title
+            else
+              // The field itself says "Password" to a screen reader.
+              ExcludeSemantics(child: Text(s.password, style: title.style)),
+            keep,
+          ],
+        ),
         const SizedBox(height: ArDriveSpacing.xs),
         NewPasswordFields(
           key: _fields,
