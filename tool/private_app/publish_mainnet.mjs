@@ -543,7 +543,7 @@ export function looksLikeEnvelope(bytes) {
   if (i >= bytes.length || bytes[i] !== 0x7b) return false;
   try {
     const v = JSON.parse(bytes.toString('utf8'));
-    return v !== null && typeof v === 'object' && typeof v.body === 'string' && ('accept-ranges' in v || 'content-type' in v || 'headers' in v);
+    return v !== null && typeof v === 'object' && typeof v.body === 'string' && (Object.keys(v).length === 1 || 'accept-ranges' in v || 'content-type' in v || 'headers' in v);
   } catch (e) {
     return false;
   }

@@ -174,6 +174,29 @@ void main() {
     expect(await check({'a.net': html, 'b.net': honest}), isTrue);
   });
 
+  test('a body-only JSON envelope beside a JSON primary: can not check',
+      () async {
+    final settings = utf8.encode('{"title":"x"}');
+    Future<http.Response> bodyOnly(http.Request r) async =>
+        http.Response(jsonEncode({'body': '{"title":"y"}'}), 200,
+            headers: {'content-type': 'application/json'});
+    final repository = PublicationRepository(
+      graphQLRetry: MockGraphQLRetry(),
+      gatewayUrl: () => 'https://g.net',
+      crossCheckGatewayUrls: () => const ['https://a.net', 'https://b.net'],
+      client: MockClient((request) async {
+        if (request.url.host == 'g.net') {
+          return http.Response.bytes(settings, 200,
+              headers: {'content-type': 'application/json'});
+        }
+        return bodyOnly(request);
+      }),
+    );
+    await repository.readData(id);
+    final hash = await Sha256().hash(settings);
+    expect(await repository.bytesAgreeOnSecondGateway(id, hash.bytes), isNull);
+  });
+
   test('an envelope with leading whitespace is still an envelope', () async {
     Future<http.Response> padded(http.Request r) async => http.Response(
         '\n  ${jsonEncode({'accept-ranges': 'bytes', 'body': 'x'})}', 200,

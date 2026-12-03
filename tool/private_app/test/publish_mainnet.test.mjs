@@ -286,6 +286,8 @@ test('--go refuses without a release, and a release is read and checked before i
   } finally {
     server.close();
   }
+  const bodyOnly = async (u) => (u.endsWith(good.manifestId) ? { bytes: await good.fetchBytes(u), type: 'application/json' } : { bytes: Buffer.from(JSON.stringify({ body: '{}' })), type: 'application/json' });
+  await assert.rejects(runJson({ 'a.test': bodyOnly, 'b.test': bodyOnly }), /try again/, 'a body-only envelope beside a JSON primary');
   // CodeRabbit round 2: whitespace before an envelope, origins not strings, array paths, plausibility before the hash,
   // and every witness that confirmed.
   const padded = async () => ({ bytes: Buffer.from('\n ' + JSON.stringify({ 'accept-ranges': 'bytes', body: '{}' })), type: 'application/json' });

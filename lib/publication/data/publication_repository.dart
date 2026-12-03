@@ -971,9 +971,12 @@ class PublicationRepository {
     if (start >= bytes.length || bytes[start] != 0x7b) return false;
     try {
       final value = json.decode(utf8.decode(bytes));
+      // `{"body": "..."}` alone is an envelope too; a publication.json or
+      // a manifest never has a top-level `body` as its only key.
       return value is Map &&
           value['body'] is String &&
-          (value.containsKey('accept-ranges') ||
+          (value.length == 1 ||
+              value.containsKey('accept-ranges') ||
               value.containsKey('content-type') ||
               value.containsKey('headers'));
     } catch (_) {
