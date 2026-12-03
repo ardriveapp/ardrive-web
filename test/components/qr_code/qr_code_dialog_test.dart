@@ -2,7 +2,6 @@ import 'package:ardrive/pages/drive_detail/components/hover_widget.dart'
     show ArDriveIconButton;
 import 'package:ardrive/components/qr_code/qr_code_dialog.dart';
 import 'package:ardrive/components/qr_code/qr_code_view.dart';
-import 'package:ardrive/components/qr_code/qr_code_dialog.dart';
 import 'package:ardrive/core/activity_tracker.dart';
 import 'package:ardrive_io/ardrive_io.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
