@@ -793,8 +793,13 @@ the next ArDrive release". Delivery: once a production release carries the
 marker, bump `staging.json`'s pinned viewer and its `configVersion`.
 
 The publish dialog also hashes the pinned release's loader files against its
-own copy and against a second gateway, so a build offers private apps only
-against a release with the same loader. Any change to `web/private-app/*`,
+own copy and asks witnesses (gateways of independent operators: arweave.net,
+frostor.xyz, ar.anyone.tech, arweave.fllstck.dev) by the agreement rule in
+docs/ArweaveFS.md: one witness serving the same bytes agrees, a difference
+needs two plausible witnesses that differ with none agreeing, and a broken or
+enveloped answer is a failed read, never a difference. A hostile publication
+gateway plus one colluding listed witness passes. A build therefore offers
+private apps only against a release with the same loader. Any change to `web/private-app/*`,
 `unlock.html` or the Argon2 file therefore needs a new release pinned before
 apps can be published again. Every app pins its loader files by transaction ID
 for ever, so a loader fix reaches an app only when its owner updates it.

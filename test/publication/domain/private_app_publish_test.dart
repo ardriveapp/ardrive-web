@@ -1036,12 +1036,17 @@ void main() {
 
     test('a second gateway with other bytes for a loader file refuses it',
         () async {
+      final dissent = everything(loader: {
+        'private-app/core.js': 'other bytes',
+      });
       final release = await twoGateways({
         'g.net': everything(),
-        'two.net': everything(loader: {
-          'private-app/core.js': 'other bytes',
-        }),
-      }).readRelease(_tx('release-manifest'));
+        'two.net': dissent,
+        'three.net': dissent,
+      }, second: const [
+        'https://two.net',
+        'https://three.net'
+      ]).readRelease(_tx('release-manifest'));
       expect(release.loaderProblem, contains('not the one in this version'));
     });
 
@@ -1057,18 +1062,20 @@ void main() {
       final repository = PublicationRepository(
         graphQLRetry: MockGraphQLRetry(),
         gatewayUrl: () => 'https://g.net',
-        crossCheckGatewayUrls: () => const ['https://two.net'],
+        crossCheckGatewayUrls: () =>
+            const ['https://two.net', 'https://three.net'],
         ownFile: same,
         client: MockClient((request) async {
           final served = request.url.host == 'g.net' ? everything() : witness;
-          if (request.url.host == 'two.net') asked.add(request.url.path);
+          if (request.url.host != 'g.net') asked.add(request.url.host);
           final body = served[request.url.pathSegments.last];
           if (body == null) return http.Response('no', 404);
           return http.Response(body is String ? body : jsonEncode(body), 200);
         }),
       );
       final release = await repository.readRelease(_tx('release-manifest'));
-      expect(asked, isNotEmpty, reason: 'the witness was queried');
+      expect(asked.toSet(), {'two.net', 'three.net'},
+          reason: 'the witnesses were queried');
       expect(release.loaderProblem, contains('not the one in this version'));
     });
 
@@ -1081,7 +1088,11 @@ void main() {
       final release = await twoGateways({
         'g.net': everything(),
         'two.net': other,
-      }).readRelease(_tx('release-manifest'));
+        'three.net': other,
+      }, second: const [
+        'https://two.net',
+        'https://three.net'
+      ]).readRelease(_tx('release-manifest'));
       expect(release.loaderProblem, contains('not the one in this version'));
     });
 
@@ -1315,7 +1326,8 @@ void main() {
       final repository = PublicationRepository(
         graphQLRetry: MockGraphQLRetry(),
         gatewayUrl: () => 'https://g.net',
-        crossCheckGatewayUrls: () => const ['https://two.net'],
+        crossCheckGatewayUrls: () =>
+            const ['https://two.net', 'https://three.net'],
         client: MockClient((request) async {
           final id = request.url.pathSegments.last;
           if (id == manifestId) {
@@ -1357,7 +1369,11 @@ void main() {
       final release = await twoGateways({
         'g.net': everything(),
         'two.net': other,
-      }).readRelease(_tx('release-manifest'));
+        'three.net': other,
+      }, second: const [
+        'https://two.net',
+        'https://three.net'
+      ]).readRelease(_tx('release-manifest'));
       expect(release.loaderProblem, contains('not the one in this version'));
     });
 
@@ -1560,6 +1576,88 @@ void main() {
       expect(requests, after, reason: 'a fresh "none" is not read again');
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString('publicationTitle_$manifestId'), endsWith('|'));
+    });
+
+    PublicationRepository witnessed(
+      Map<String, http.Response Function(http.Request)> witnesses,
+    ) {
+      final real = everything();
+      return PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        crossCheckGatewayUrls: () =>
+            [for (final h in witnesses.keys) 'https://$h'],
+        ownFile: same,
+        client: MockClient((request) async {
+          if (request.url.host != 'g.net') {
+            return witnesses[request.url.host]!(request);
+          }
+          final body = real[request.url.pathSegments.last];
+          if (body == null) return http.Response('no', 404);
+          return http.Response(body is String ? body : jsonEncode(body), 200);
+        }),
+      );
+    }
+
+    http.Response Function(http.Request) honestWitness() {
+      final real = everything();
+      return (request) {
+        final body = real[request.url.pathSegments.last];
+        if (body == null) return http.Response('no', 404);
+        return http.Response(body is String ? body : jsonEncode(body), 200);
+      };
+    }
+
+    http.Response Function(http.Request) dissentingWitness() {
+      final other = everything(loader: {'private-app/core.js': 'other bytes'});
+      return (request) {
+        final body = other[request.url.pathSegments.last];
+        if (body == null) return http.Response('no', 404);
+        return http.Response(body is String ? body : jsonEncode(body), 200);
+      };
+    }
+
+    // ar-io.dev on 2026-12-02: every body in a JSON envelope.
+    http.Response envelopeWitness(http.Request request) => http.Response(
+        jsonEncode({'accept-ranges': 'bytes', 'body': '<!doctype html>'}), 200,
+        headers: {'content-type': 'application/json'});
+    http.Response brokenWitness(http.Request request) =>
+        throw http.ClientException('Failed host lookup');
+
+    test('broken witnesses are skipped, an honest one decides the release',
+        () async {
+      final release = await witnessed({
+        'dns.net': brokenWitness,
+        'envelope.net': envelopeWitness,
+        'ok.net': honestWitness(),
+      }).readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, isNull);
+    });
+
+    test('one dissenting witness and one that agrees: the release passes',
+        () async {
+      final release = await witnessed({
+        'bad.net': dissentingWitness(),
+        'ok.net': honestWitness(),
+      }).readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, isNull);
+    });
+
+    test('one dissenting witness alone can not refuse: try again', () async {
+      final release = await witnessed({
+        'bad.net': dissentingWitness(),
+        'dns.net': brokenWitness,
+      }).readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, contains('Try again'));
+    });
+
+    test('only broken witnesses: try again, never a difference', () async {
+      final release = await witnessed({
+        'dns.net': brokenWitness,
+        'envelope.net': envelopeWitness,
+      }).readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, contains('Try again'));
+      expect(release.loaderProblem, isNot(contains('not the one')));
     });
 
     test('a failed read of the capabilities is not remembered', () async {

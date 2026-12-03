@@ -23,8 +23,8 @@
 // to this branch's copies (as tool/check_private_app_release.sh does), says
 // privateApps >= 1 in publication-capabilities.json, and has a version in
 // version.json, which becomes viewer.release. The manifest and the pinned loader
-// transactions are read again on an independent gateway (ar-io.net, permagate.io,
-// ar-io.dev; never the release gateway) and must agree; if none answers, it refuses. The app's manifest points at the
+// transactions are read again on an independent gateway (arweave.net, frostor.xyz,
+// ar.anyone.tech, arweave.fllstck.dev; never the release gateway) and must agree; if none answers, it refuses. The app's manifest points at the
 // release's own loader transactions; the loader is not uploaded again.
 //
 // With --go the items are uploaded through Turbo, in this order: every
@@ -463,7 +463,14 @@ function decryptStored(entry, stored) {
  * and version.json has a version. [fetchBytes] stands in for the gateway in tests.
  * Returns { version, manifest, loaderIds } (app path -> the release's transaction id).
  */
-export const INDEPENDENT_GATEWAYS = ['https://ar-io.net', 'https://permagate.io', 'https://ar-io.dev'];
+// The same independent operators as the web app's witnesses (publication_repository.dart). ar-io.net, permagate.io and
+// ar-io.dev were dropped on 2026-12-02: broken DNS, another host's certificate and a JSON envelope around every body.
+export const INDEPENDENT_GATEWAYS = [
+  'https://arweave.net',
+  'https://frostor.xyz',
+  'https://ar.anyone.tech',
+  'https://arweave.fllstck.dev',
+];
 
 /**
  * One gateway cannot vouch for itself: the release manifest and the bytes behind its ids are read again on an independent
