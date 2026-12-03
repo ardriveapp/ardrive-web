@@ -804,6 +804,7 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
           padding: const EdgeInsets.only(bottom: 24),
           child: _publicationHeader(state, compact: false),
         ),
+        bareHeader: _publicationHeader(state, compact: false),
       );
 
   /// The List/Gallery switch under a publication root's header, where the

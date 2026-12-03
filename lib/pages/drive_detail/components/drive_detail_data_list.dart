@@ -143,12 +143,16 @@ class _CollapsingHeader {
     required this.extent,
     required this.pinnedInset,
     required this.staticHeader,
+    required this.bareHeader,
   });
 
   final List<Widget> slivers;
   final CollapsingHeaderExtent extent;
   final double pinnedInset;
   final Widget staticHeader;
+
+  /// [staticHeader] without the gap under it, for what sits right below.
+  final Widget bareHeader;
 }
 
 Widget _buildDataList(
@@ -343,18 +347,18 @@ Widget _buildDataListContent(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (collapsingHeader != null) ...[
-                collapsingHeader.staticHeader,
+                // Laid out as the list's header is, so the switch is at the
+                // same place in both views.
+                collapsingHeader.bareHeader,
                 Align(
                   alignment: AlignmentDirectional.centerEnd,
-                  child: Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: ExplorerViewSwitch(
-                      mode: viewMode,
-                      onChanged: (mode) =>
-                          context.read<DriveDetailCubit>().setViewMode(mode),
-                    ),
+                  child: ExplorerViewSwitch(
+                    mode: viewMode,
+                    onChanged: (mode) =>
+                        context.read<DriveDetailCubit>().setViewMode(mode),
                   ),
                 ),
+                const SizedBox(height: 24),
               ],
               Expanded(
                 child: SyncingDriveNotice(
@@ -570,6 +574,7 @@ Widget buildPublicationRootForTest(
   required Drive drive,
   required ExplorerViewMode viewMode,
   required Widget header,
+  List<Widget> slivers = const [],
 }) =>
     _buildDataListContent(
       context,
@@ -583,9 +588,13 @@ Widget buildPublicationRootForTest(
       emptyState: const SizedBox(),
       rowsPerPage: 25,
       collapsingHeader: _CollapsingHeader(
-        slivers: const [],
+        slivers: slivers,
         extent: CollapsingHeaderExtent(),
         pinnedInset: 0,
-        staticHeader: header,
+        staticHeader: Padding(
+          padding: const EdgeInsets.only(bottom: 24),
+          child: header,
+        ),
+        bareHeader: header,
       ),
     );

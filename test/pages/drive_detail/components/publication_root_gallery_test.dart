@@ -82,6 +82,7 @@ void main() {
     whenListen(cubit, const Stream<DriveDetailState>.empty(),
         initialState: DriveDetailLoadEmpty());
     when(() => cubit.selectedItem).thenReturn(null);
+    when(() => cubit.forceDisableMultiselect).thenReturn(false);
     when(() => cubit.selectedItems).thenReturn(const []);
     when(() => cubit.sortForFolder(any())).thenReturn(null);
     when(() => cubit.setViewMode(any())).thenAnswer((_) async {});
@@ -91,8 +92,9 @@ void main() {
     when(() => activity.isMultiSelectEnabled).thenReturn(true);
   });
 
-  Future<void> pump(WidgetTester tester, ExplorerViewMode mode) async {
-    tester.view.physicalSize = const Size(1100, 1087);
+  Future<void> pump(WidgetTester tester, ExplorerViewMode mode,
+      {double width = 1100}) async {
+    tester.view.physicalSize = Size(width, 1087);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
@@ -124,6 +126,30 @@ void main() {
                     drive: drive,
                     viewMode: mode,
                     header: const SizedBox(key: Key('header'), height: 120),
+                    // As the page lays out the list's header: the header,
+                    // then the switch, in one sliver.
+                    slivers: [
+                      SliverCollapsingHeader(
+                        barHeight: 56,
+                        extent: CollapsingHeaderExtent(),
+                        header: Padding(
+                          padding: const EdgeInsets.only(bottom: 24),
+                          child: Column(
+                            children: [
+                              const SizedBox(key: Key('header'), height: 120),
+                              Align(
+                                alignment: AlignmentDirectional.centerEnd,
+                                child: ExplorerViewSwitch(
+                                  mode: mode,
+                                  onChanged: (_) {},
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        bar: const SizedBox(height: 56),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -150,4 +176,18 @@ void main() {
     await tester.tap(find.byIcon(ArDriveIcons.listView().icon));
     verify(() => cubit.setViewMode(ExplorerViewMode.list)).called(1);
   });
+
+  for (final width in [390.0, 1100.0, 1440.0]) {
+    testWidgets('the switch is in the same place in both views, $width wide',
+        (tester) async {
+      await pump(tester, ExplorerViewMode.gallery, width: width);
+      final inGallery = tester.getTopLeft(find.byType(ExplorerViewSwitch));
+
+      await pump(tester, ExplorerViewMode.list, width: width);
+      expect(find.byType(ExplorerGallery), findsNothing);
+      final inList = tester.getTopLeft(find.byType(ExplorerViewSwitch));
+
+      expect(inList, inGallery);
+    });
+  }
 }
