@@ -334,12 +334,28 @@ Widget _buildDataListContent(
           );
         }
 
-        // The gallery has no collapsing header to scroll with, which only a
-        // publication's root has: that stays a list.
-        if (viewMode == ExplorerViewMode.gallery && collapsingHeader == null) {
+        // The gallery has no collapsing header to scroll with, so a
+        // publication's root, which has one, shows its header above the
+        // gallery instead, as the empty folder does. Without it a page whose
+        // owner chose the gallery opened as a list, with no switch to leave it.
+        if (viewMode == ExplorerViewMode.gallery) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (collapsingHeader != null) ...[
+                collapsingHeader.staticHeader,
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: ExplorerViewSwitch(
+                      mode: viewMode,
+                      onChanged: (mode) =>
+                          context.read<DriveDetailCubit>().setViewMode(mode),
+                    ),
+                  ),
+                ),
+              ],
               Expanded(
                 child: SyncingDriveNotice(
                   driveId: folder.driveId,
@@ -542,3 +558,34 @@ Widget _buildDataListContent(
     );
   });
 }
+
+/// A publication root's list or gallery as the explorer lays it out, for
+/// tests: [header] is what stands above the gallery, where the table would
+/// scroll it.
+@visibleForTesting
+Widget buildPublicationRootForTest(
+  BuildContext context, {
+  required List<ArDriveDataTableItem> items,
+  required FolderEntry folder,
+  required Drive drive,
+  required ExplorerViewMode viewMode,
+  required Widget header,
+}) =>
+    _buildDataListContent(
+      context,
+      items,
+      folder,
+      null,
+      drive,
+      isMultiselecting: false,
+      columnVisibility: const {},
+      viewMode: viewMode,
+      emptyState: const SizedBox(),
+      rowsPerPage: 25,
+      collapsingHeader: _CollapsingHeader(
+        slivers: const [],
+        extent: CollapsingHeaderExtent(),
+        pinnedInset: 0,
+        staticHeader: header,
+      ),
+    );

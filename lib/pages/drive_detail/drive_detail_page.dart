@@ -795,6 +795,7 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
             compact: false,
             // The gap to the table is part of what scrolls away.
             padding: const EdgeInsets.only(bottom: 24),
+            below: _viewSwitchRow(state, compact: false),
           ),
         ],
         extent: _publicationHeaderExtent,
@@ -805,20 +806,22 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
         ),
       );
 
-  /// A publication root's header on its own, above an empty folder: there is
-  /// no list to scroll it with.
-  /// The List/Gallery switch under a publication root's header on a phone,
-  /// where the folder bar that holds it elsewhere is not shown.
-  Widget _phoneViewSwitchRow(DriveDetailLoadSuccess state) => Align(
+  /// The List/Gallery switch under a publication root's header, where the
+  /// folder bar that holds it elsewhere is not shown.
+  Widget _viewSwitchRow(DriveDetailLoadSuccess state,
+          {required bool compact}) =>
+      Align(
         alignment: AlignmentDirectional.centerEnd,
         child: ExplorerViewSwitch(
-          compact: true,
+          compact: compact,
           mode: state.viewMode,
           onChanged: (mode) =>
               context.read<DriveDetailCubit>().setViewMode(mode),
         ),
       );
 
+  /// A publication root's header on its own, above an empty folder or the
+  /// gallery: there is no list to scroll it with.
   Widget _publicationHeader(
     DriveDetailLoadSuccess state, {
     required bool compact,
@@ -1393,7 +1396,7 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
               state,
               compact: true,
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              below: _phoneViewSwitchRow(state),
+              below: _viewSwitchRow(state, compact: true),
             ),
           ],
           leadingExtent: _publicationHeaderExtent,
@@ -1412,7 +1415,7 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: _phoneViewSwitchRow(state),
+            child: _viewSwitchRow(state, compact: true),
           ),
         ] else
           // The search field used to sit here, 16px of padding either side of it,
