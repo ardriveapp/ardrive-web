@@ -32,6 +32,7 @@ void main() {
     FileShareState state, {
     Size size = const Size(1200, 1600),
     double textScale = 0.5,
+    Locale locale = const Locale('en', ''),
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
@@ -50,7 +51,8 @@ void main() {
             GlobalWidgetsLocalizations.delegate,
             GlobalCupertinoLocalizations.delegate,
           ],
-          supportedLocales: const [Locale('en', '')],
+          locale: locale,
+          supportedLocales: AppLocalizations.supportedLocales,
           // The test font gives every character the full font size in width,
           // about twice a real font, so the key toggle's one-line label would
           // overflow the dialog here though it fits in the app.
@@ -164,6 +166,43 @@ void main() {
       final qr = find.byTooltip('QR code');
       // Both sit in the same column, centred.
       expect(tester.getCenter(qr.first).dx, tester.getCenter(eye.first).dx);
+    });
+  }
+
+  // The longest translations of Copy link and Copy key share one column and
+  // neither clips, on a phone.
+  for (final locale in [
+    const Locale('es'),
+    const Locale('hi'),
+    const Locale('ja'),
+    const Locale('zh'),
+    const Locale('zh', 'HK'),
+  ]) {
+    testWidgets('keeps the rows lined up in $locale on a phone',
+        (tester) async {
+      await pumpState(
+        tester,
+        privateFile(),
+        size: const Size(390, 844),
+        locale: locale,
+      );
+      final strings = await AppLocalizations.delegate.load(locale);
+      expect(tester.takeException(), isNull);
+
+      final fields = find.byType(ArDriveCopyField).evaluate().toList();
+      Finder box(int i) => find.descendant(
+          of: find.byWidget(fields[i].widget),
+          matching: find.byType(ArDriveTextFieldNew));
+      expect(tester.getTopRight(box(0)).dx, tester.getTopRight(box(1)).dx);
+
+      final link = find.text(strings.copyLink, findRichText: true).first;
+      final key = find.text(strings.copyAccessKey, findRichText: true).first;
+      expect(tester.getTopLeft(link).dx, tester.getTopLeft(key).dx);
+
+      // Neither runs past the dialog's edge.
+      final card = tester.getRect(find.byType(ArDriveCard).last);
+      expect(tester.getTopRight(link).dx, lessThanOrEqualTo(card.right));
+      expect(tester.getTopRight(key).dx, lessThanOrEqualTo(card.right));
     });
   }
 

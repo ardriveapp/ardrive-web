@@ -177,6 +177,7 @@ class FileShareDialogState extends State<FileShareDialog> {
                 if (!state.isPublicFile) ...[
                   const SizedBox(height: ArDriveSpacing.md),
                   ArDriveToggleSwitch(
+                    wrapsLabel: true,
                     text: appLocalizationsOf(context).shareFileIncludeKeyInLink,
                     textStyle: typography.paragraphSmall(
                       color: colorTokens.textMid,
@@ -191,6 +192,7 @@ class FileShareDialogState extends State<FileShareDialog> {
                     ),
                   const SizedBox(height: ArDriveSpacing.md),
                   ArDriveToggleSwitch(
+                    wrapsLabel: true,
                     text: appLocalizationsOf(context).shareFileHideDetails,
                     textStyle: typography.paragraphSmall(
                       color: colorTokens.textMid,
@@ -207,6 +209,7 @@ class FileShareDialogState extends State<FileShareDialog> {
                 ],
                 const SizedBox(height: ArDriveSpacing.md),
                 ArDriveToggleSwitch(
+                  wrapsLabel: true,
                   text: appLocalizationsOf(context).shareFilePinToThisVersion,
                   textStyle: typography.paragraphSmall(
                     color: colorTokens.textMid,

@@ -5,6 +5,69 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  // A switch lays out in a row with no width limit, where a flexible label
+  // (wrapsLabel) cannot.
+  testWidgets('a switch in a row with no width limit lays out', (tester) async {
+    await tester.pumpWidget(ArDriveApp(
+      builder: (context) => const MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                SizedBox(width: 200, child: Text('Simulator Status')),
+                ArDriveToggleSwitch(text: 'On'),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ));
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('On'), findsOneWidget);
+  });
+
+  testWidgets('a switch beside an Expanded text, as in a panel, lays out',
+      (tester) async {
+    await tester.pumpWidget(ArDriveApp(
+      builder: (context) => const MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 400,
+            child: Row(
+              children: [
+                Expanded(child: Text('Simulator Status')),
+                ArDriveToggleSwitch(text: ''),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ));
+
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a long label wraps in a bounded space when asked to',
+      (tester) async {
+    await tester.pumpWidget(ArDriveApp(
+      builder: (context) => const MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 200,
+            child: ArDriveToggleSwitch(
+              wrapsLabel: true,
+              text: 'A label far too long to fit beside the switch on one line',
+            ),
+          ),
+        ),
+      ),
+    ));
+
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a long label wraps beside a right-aligned switch',
       (tester) async {
     await tester.pumpWidget(ArDriveApp(
