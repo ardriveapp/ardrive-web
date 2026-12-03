@@ -327,6 +327,43 @@ test('--go refuses without a release, and a release is read and checked before i
     reads.closeAllConnections?.();
     reads.close();
   }
+  // Hardening: one vote per origin, no redirects for a witness, one budget for the whole cross-check.
+  await assert.rejects(readRelease(good.manifestId, {
+    gateway: GW, independent: ['https://dis.test', 'https://DIS.test:443/'],
+    fetchBytes: async (u) => (u.startsWith(GW) ? good.fetchBytes(u) : dissent(good)(u)),
+  }), /try again/, 'the same origin spelled twice is one dissenter, not two');
+  await assert.rejects(readRelease(good.manifestId, {
+    gateway: GW, independent: ['https://dis.test', 'https://dis2.test'],
+    fetchBytes: async (u) => (u.startsWith(GW) ? good.fetchBytes(u) : dissent(good)(u)),
+  }), /refusing/, 'two operators that dissent still refuse');
+  const hopServer = http.createServer((req, res) => {
+    res.writeHead(302, { location: `${hopTarget}${req.url}` });
+    res.end();
+  });
+  let hopTarget = '';
+  await new Promise((resolve) => hopServer.listen(0, '127.0.0.1', resolve));
+  const hopBase = `http://127.0.0.1:${hopServer.address().port}`;
+  const okServer = http.createServer(async (req, res) => {
+    res.writeHead(200);
+    res.end(await good.fetchBytes(`https://release.test${req.url}`));
+  });
+  await new Promise((resolve) => okServer.listen(0, '127.0.0.1', resolve));
+  hopTarget = `http://127.0.0.1:${okServer.address().port}`;
+  try {
+    await assert.rejects(getTyped(`${hopBase}/raw/x`, { tries: 1, redirect: 'manual' }), /HTTP 302/, 'a redirect is a failed read');
+    // The options are the cross-check's own: whether it asks for redirects not to be followed is what is under test.
+    const viaHop = async (u, o) => (u.startsWith('https://hop.test') ? getTyped(hopBase + u.replace('https://hop.test', ''), { ...o, tries: 1 }) : good.fetchBytes(u));
+    await assert.rejects(readRelease(good.manifestId, { gateway: GW, independent: ['https://hop.test'], fetchBytes: (u, o) => viaHop(u, o) }), /try again/, 'a witness that redirects does not vouch, whoever it points at');
+  } finally {
+    hopServer.close();
+    okServer.close();
+  }
+  const clock = Date.now();
+  await assert.rejects(readRelease(good.manifestId, {
+    gateway: GW, independent: ['a', 'b', 'c', 'd', 'e', 'f'].map((h) => `https://${h}.test`), witnessMs: 300, budgetMs: 500,
+    fetchBytes: async (u) => (u.startsWith(GW) ? good.fetchBytes(u) : new Promise(() => {})),
+  }), /no independent gateway could confirm/);
+  assert.ok(Date.now() - clock < 1500, 'six stalled witnesses at 300 ms are bounded by the 500 ms budget');
   // A witness that answers and then never finishes its body is given up on at the deadline, and the next one is asked.
   const slow = await readRelease(good.manifestId, {
     gateway: GW, independent: ['https://hang.test', 'https://up2.test'], witnessMs: 50,

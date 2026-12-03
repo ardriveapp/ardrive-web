@@ -437,11 +437,11 @@ const MAX_GUNZIP_BYTES = 8 * 1024 * 1024;
  * ciphertext, which may begin 1f 8b without being gzip; [maxBytes] is the cap for this read (a release file by default, an
  * app asset's stored length for verification).
  */
-export async function getTyped(url, { head = false, signal, tries = 4, decode = true, maxBytes = MAX_READ_BYTES } = {}) {
+export async function getTyped(url, { head = false, signal, tries = 4, decode = true, maxBytes = MAX_READ_BYTES, redirect = 'follow' } = {}) {
   let last;
   for (let i = 0; i < tries; i++) {
     try {
-      const r = await fetch(url, { method: head ? 'HEAD' : 'GET', redirect: 'follow', signal });
+      const r = await fetch(url, { method: head ? 'HEAD' : 'GET', redirect, signal });
       if (r.status === 200) {
         if (head) return { bytes: Number(r.headers.get('content-length')), type: null };
         if (Number(r.headers.get('content-length') || 0) > maxBytes) {
@@ -520,6 +520,8 @@ export const INDEPENDENT_GATEWAYS = [
  * error, a timeout, another type or an envelope is a failed read, never a difference.
  */
 const WITNESS_MS = 30000;
+/** The whole cross-check: a healthy one is seconds; this is two stalled reads, so one slow witness does not fail it and nobody waits minutes (7 files x 4 witnesses x 30 s). Out of time is "try again". */
+const CROSS_CHECK_BUDGET_MS = 60000;
 /** [fn] with one deadline over the whole read, headers and body: when it runs out the read is aborted and the witness counts as unavailable. */
 function within(fn, ms) {
   const ac = new AbortController();
@@ -549,8 +551,15 @@ export function looksLikeEnvelope(bytes) {
   }
 }
 
-async function crossCheckRelease(manifestId, pinned, { gateway, fetchBytes: fetchAny, independent, witnessMs = WITNESS_MS, manifestType = null, primaryTypes = {} }) {
-  const fetchTyped = async (url) => typed(await within((signal) => fetchAny(url, { signal, tries: 1 }), witnessMs));
+async function crossCheckRelease(manifestId, pinned, { gateway, fetchBytes: fetchAny, independent, witnessMs = WITNESS_MS, budgetMs = CROSS_CHECK_BUDGET_MS, manifestType = null, primaryTypes = {} }) {
+  const deadline = Date.now() + budgetMs;
+  const spent = () => Date.now() >= deadline;
+  // A witness is never followed to another host: a redirect is a failed read, not another gateway's vote (or the primary's).
+  const fetchTyped = async (url) => {
+    const left = deadline - Date.now();
+    if (left <= 0) throw new Error('the cross-check ran out of time');
+    return typed(await within((signal) => fetchAny(url, { signal, tries: 1, redirect: 'manual' }), Math.min(witnessMs, left)));
+  };
   const originOf = (g) => {
     try {
       return new URL(g).origin;
@@ -559,7 +568,9 @@ async function crossCheckRelease(manifestId, pinned, { gateway, fetchBytes: fetc
     }
   };
   const same = (g) => originOf(g) === originOf(gateway);
-  const witnesses = independent.filter((g) => !same(g));
+  // One vote per operator: the same origin, however it is spelled, is one witness.
+  const seenOrigins = new Set();
+  const witnesses = independent.filter((g) => !same(g) && !seenOrigins.has(originOf(g)) && seenOrigins.add(originOf(g)));
   const manifests = new Map();
   const manifestAt = async (i) => {
     if (manifests.has(i)) return manifests.get(i);
@@ -594,6 +605,7 @@ async function crossCheckRelease(manifestId, pinned, { gateway, fetchBytes: fetc
     let differs = 0;
     let agreed = false;
     for (const i of order) {
+      if (spent()) break;
       const listed = await manifestAt(i);
       if (!listed) continue;
       const their = listed[rp] && listed[rp].id;
@@ -618,7 +630,7 @@ async function crossCheckRelease(manifestId, pinned, { gateway, fetchBytes: fetc
   return [...agreedBy];
 }
 
-export async function readRelease(manifestId, { gateway = GATEWAY, fetchBytes: fetchAny = getTyped, independent = INDEPENDENT_GATEWAYS, witnessMs, primaryMs = WITNESS_MS } = {}) {
+export async function readRelease(manifestId, { gateway = GATEWAY, fetchBytes: fetchAny = getTyped, independent = INDEPENDENT_GATEWAYS, witnessMs, budgetMs, primaryMs = WITNESS_MS } = {}) {
   // The release gateway's own reads have the same deadline over headers and body: a 200 that never finishes is "try again", not a hang.
   const fetchTyped = (url) => within((signal) => fetchAny(url, { signal }), primaryMs).then(typed).catch((e) => {
     throw new Error(`${url.replace(/^https?:\/\//, '').slice(0, 90)}: ${e.message}; try again`);
@@ -656,7 +668,7 @@ export async function readRelease(manifestId, { gateway = GATEWAY, fetchBytes: f
   const witnesses = await crossCheckRelease(
     manifestId,
     { ...Object.fromEntries(Object.entries(LOADER_FILES).map(([p, [file]]) => [releasePathOf(p), { id: loaderIds[p], file: path.join(repo, file) }])), 'private-app/unlock.html': { id: idOf('private-app/unlock.html'), file: UNLOCK_HTML } },
-    { gateway, fetchBytes: fetchAny, independent, witnessMs, manifestType, primaryTypes },
+    { gateway, fetchBytes: fetchAny, independent, witnessMs, budgetMs, manifestType, primaryTypes },
   );
   idOf('publication-capabilities.json');
   const caps = JSON.parse((await fetchBytes(`${gateway}/${manifestId}/publication-capabilities.json`)).toString('utf8'));
