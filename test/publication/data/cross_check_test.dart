@@ -149,7 +149,7 @@ void main() {
 
   test('a witness that serves the data gzipped raw agrees once decoded',
       () async {
-    // arweave.net hands gzip-stored files over as they are, with no
+    // Some gateways (umutdogan.me) hand gzip-stored files over as they are, with no
     // Content-Encoding: they are decoded before they are compared, as the
     // primary's read of a release file is (a read of ciphertext is neither).
     SharedPreferences.setMockInitialValues({});

@@ -23,8 +23,8 @@
 // to this branch's copies (as tool/check_private_app_release.sh does), says
 // privateApps >= 1 in publication-capabilities.json, and has a version in
 // version.json, which becomes viewer.release. The manifest and the pinned loader
-// transactions are read again on an independent gateway (arweave.net, frostor.xyz,
-// ar.anyone.tech, arweave.fllstck.dev; never the release gateway) and must agree; if none answers, it refuses. The app's manifest points at the
+// transactions are read again on an independent gateway (frostor.xyz, vevivo.art,
+// umutdogan.me, arweave.fllstck.dev, ar.anyone.tech; never the release gateway) and must agree; if none answers, it refuses. The app's manifest points at the
 // release's own loader transactions; the loader is not uploaded again.
 //
 // With --go the items are uploaded through Turbo, in this order: every
@@ -431,7 +431,7 @@ const MAX_READ_BYTES = 48 * 1024 * 1024;
 const MAX_GUNZIP_BYTES = 8 * 1024 * 1024;
 
 /**
- * A gateway read: { bytes, type }. A gzip body (magic 1f 8b) is decoded, as the web app's reader does: arweave.net serves
+ * A gateway read: { bytes, type }. A gzip body (magic 1f 8b) is decoded, as the web app's reader does: some gateways (umutdogan.me, arweave.net) serve
  * gzip-stored files as they are, with no Content-Encoding, so fetch leaves them compressed. [type] is the media type
  * essence, lower case, or null. Over the size cap, or a stream that does not decode, is an error. [decode] false is for
  * ciphertext, which may begin 1f 8b without being gzip; [maxBytes] is the cap for this read (a release file by default, an
@@ -507,10 +507,11 @@ function decryptStored(entry, stored) {
 // The same independent operators as the web app's witnesses (publication_repository.dart). ar-io.net, permagate.io and
 // ar-io.dev were dropped on 2026-12-02: broken DNS, another host's certificate and a JSON envelope around every body.
 export const INDEPENDENT_GATEWAYS = [
-  'https://arweave.net',
   'https://frostor.xyz',
-  'https://ar.anyone.tech',
+  'https://vevivo.art',
+  'https://umutdogan.me',
   'https://arweave.fllstck.dev',
+  'https://ar.anyone.tech',
 ];
 
 /**
@@ -571,7 +572,7 @@ async function crossCheckRelease(manifestId, pinned, { gateway, fetchBytes: fetc
       return g;
     }
   };
-  // The release gateway is excluded by host too: http://arweave.net is arweave.net.
+  // The release gateway is excluded by host too: http://frostor.xyz is frostor.xyz.
   const same = (g) => hostOf(g) === hostOf(gateway);
   const witnesses = independent.filter((g) => !same(g) && !seenOrigins.has(hostOf(g)) && seenOrigins.add(hostOf(g)));
   const manifests = new Map();

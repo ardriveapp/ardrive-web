@@ -250,10 +250,10 @@ test('--go refuses without a release, and a release is read and checked before i
   // A witness of another media type is a bad witness, not a dissenter.
   const html = async (u) => (u.endsWith(good.manifestId) ? good.fetchBytes(u) : { bytes: Buffer.from('<html>other</html>'), type: 'text/html' });
   await assert.rejects(run({ 'a.test': html, 'b.test': html }), /try again/, 'another type');
-  // arweave.net hands gzip-stored files over as they are (no Content-Encoding): the tool's reader decodes them.
+  // Some gateways hand gzip-stored files over as they are (no Content-Encoding): the tool's reader decodes them.
   const gz = (bytes) => zlib.gzipSync(bytes);
   assert.deepEqual(zlib.gunzipSync(gz(Buffer.from('x'))), Buffer.from('x'));
-  // arweave.net hands gzip-stored files over raw (1f8b, no Content-Encoding): getTyped decodes them, so such a witness
+  // Some gateways hand gzip-stored files over raw (1f8b, no Content-Encoding): getTyped decodes them, so such a witness
   // agrees; a gzip bomb is refused at the cap.
   const server = http.createServer(async (req, res) => {
     if (req.url === '/x') {

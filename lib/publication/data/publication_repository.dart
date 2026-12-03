@@ -49,12 +49,15 @@ const releaseReadTimeout = Duration(seconds: 20);
 /// 2026-12-02 ar-io.net had a broken DNS delegation, permagate.io served
 /// another host's certificate and ar-io.dev wrapped every body in a JSON
 /// envelope, so a list of three left nobody able to publish. Probe each
-/// before changing the list.
+/// before changing the list. These are ar.io network gateways of different
+/// operators (the gateway registry), fastest first as probed on 2026-12-03;
+/// arweave.net is left out on purpose, as it rate-limits some connections.
 const defaultCrossCheckGatewayUrls = [
-  'https://arweave.net',
   'https://frostor.xyz',
-  'https://ar.anyone.tech',
+  'https://vevivo.art',
+  'https://umutdogan.me',
   'https://arweave.fllstck.dev',
+  'https://ar.anyone.tech',
 ];
 
 /// IDs in one `transactions(ids:)` query of a data cipher lookup. Gateways
@@ -805,8 +808,8 @@ class PublicationRepository {
       ],
     };
     // One vote per operator: a host is one witness however it is spelled
-    // (case, scheme, port, a trailing slash): http://arweave.net and
-    // https://arweave.net are one operator.
+    // (case, scheme, port, a trailing slash): http://frostor.xyz and
+    // https://frostor.xyz are one operator.
     final seen = <String>{};
     return [
       for (final url in _crossCheckGatewayUrls())
