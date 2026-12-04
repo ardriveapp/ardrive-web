@@ -189,36 +189,29 @@ class _EmptyFolder extends StatelessWidget {
     // A folder, not an occasion: one line of guidance and the two ways to
     // fill it. It was a 45px heading over three 283px cards, which put the
     // buttons below the fold on a laptop. Pins are still in the New menu.
-    return PlausiblePageViewWrapper(
-      pageView: PlausiblePageView.folderEmptyPage,
-      child: ArDriveEmptyState(
-        icon: ArDriveIcons.folderOutline(),
-        title: 'This folder is empty',
-        message:
-            'Upload files to it, or move files here from elsewhere in your drive.',
-        actionLabel: 'Upload files',
-        onAction: () {
-          PlausibleEventTracker.trackClickUploadFileEmptyState(
-              PlausiblePageView.folderEmptyPage);
-          promptToUpload(
-            context,
-            driveId: driveId,
-            parentFolderId: parentFolderId,
-            isFolderUpload: false,
-          );
-        },
-        secondaryActionLabel: 'Upload folder',
-        onSecondaryAction: () {
-          PlausibleEventTracker.trackClickUploadFolderEmptyState(
-              PlausiblePageView.folderEmptyPage);
-          promptToUpload(
-            context,
-            driveId: driveId,
-            parentFolderId: parentFolderId,
-            isFolderUpload: true,
-          );
-        },
-      ),
+    return ArDriveEmptyState(
+      icon: ArDriveIcons.folderOutline(),
+      title: 'This folder is empty',
+      message:
+          'Upload files to it, or move files here from elsewhere in your drive.',
+      actionLabel: 'Upload files',
+      onAction: () {
+        promptToUpload(
+          context,
+          driveId: driveId,
+          parentFolderId: parentFolderId,
+          isFolderUpload: false,
+        );
+      },
+      secondaryActionLabel: 'Upload folder',
+      onSecondaryAction: () {
+        promptToUpload(
+          context,
+          driveId: driveId,
+          parentFolderId: parentFolderId,
+          isFolderUpload: true,
+        );
+      },
     );
   }
 }
@@ -246,50 +239,42 @@ class _NewUserEmptyRootFolder extends StatelessWidget {
     final light = ArDriveTheme.of(context).themeData.name == 'light';
     final whoSees = isPrivate ? s.firstDriveOnlyYou : s.firstDriveAnyone;
 
-    return PlausiblePageViewWrapper(
-      pageView: PlausiblePageView.newUserDriveEmptyPage,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: ArDriveEmptyState(
-              key: const Key('firstDriveDropArea'),
-              footnote:
-                  _offersFreeUploads(context) ? s.firstDriveFreeNote : null,
-              framed: true,
-              icon: SvgPicture.asset(
-                Resources.images.login.bentoBox
-                    .featureArt('upload_cloud', light: light),
-                width: 120,
-              ),
-              title: phone ? s.firstDriveChooseTitle : s.firstDriveDropTitle,
-              message:
-                  '${phone ? s.firstDriveChooseMessage : s.firstDriveDropMessage} $whoSees',
-              actionLabel: s.firstDriveUpload,
-              onAction: () {
-                PlausibleEventTracker.trackClickUploadFileEmptyState(
-                    PlausiblePageView.newUserDriveEmptyPage);
-                promptToUpload(
-                  context,
-                  driveId: driveId,
-                  parentFolderId: parentFolderId,
-                  isFolderUpload: false,
-                );
-              },
-              secondaryActionLabel: s.newFolder,
-              onSecondaryAction: () {
-                PlausibleEventTracker.trackClickCreateFolderEmptyState(
-                    PlausiblePageView.newUserDriveEmptyPage);
-                promptToCreateFolder(
-                  context,
-                  driveId: driveId,
-                  parentFolderId: parentFolderId,
-                );
-              },
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: ArDriveEmptyState(
+            key: const Key('firstDriveDropArea'),
+            footnote: _offersFreeUploads(context) ? s.firstDriveFreeNote : null,
+            framed: true,
+            icon: SvgPicture.asset(
+              Resources.images.login.bentoBox
+                  .featureArt('upload_cloud', light: light),
+              width: 120,
             ),
+            title: phone ? s.firstDriveChooseTitle : s.firstDriveDropTitle,
+            message:
+                '${phone ? s.firstDriveChooseMessage : s.firstDriveDropMessage} $whoSees',
+            actionLabel: s.firstDriveUpload,
+            onAction: () {
+              promptToUpload(
+                context,
+                driveId: driveId,
+                parentFolderId: parentFolderId,
+                isFolderUpload: false,
+              );
+            },
+            secondaryActionLabel: s.newFolder,
+            onSecondaryAction: () {
+              promptToCreateFolder(
+                context,
+                driveId: driveId,
+                parentFolderId: parentFolderId,
+              );
+            },
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
@@ -322,110 +307,93 @@ class _ExistingUserEmptyRootFolder extends StatelessWidget {
     final String descriptionText = appLocalizationsOf(context)
         .existingUserEmptyDriveDescription(_freeUploadLimit(context));
 
-    return PlausiblePageViewWrapper(
-      pageView: PlausiblePageView.existingUserDriveEmptyPage,
-      child: ScreenTypeLayout.builder(
-        mobile: (context) => SingleChildScrollView(
-          child: Column(
-            children: [
-              _buildHeaderText(
-                context: context,
-                text: headerText,
-                style: typography.heading4(fontWeight: ArFontWeight.bold),
-              ),
-              const SizedBox(height: 10),
-              _buildDescriptionText(
-                context: context,
-                text: descriptionText,
-                style: typography.paragraphLarge(
-                  color: colorTokens.textLow,
-                  fontWeight: ArFontWeight.semiBold,
-                ),
-              ),
-              const SizedBox(height: 20),
-              _ActionCard.uploadFile(
-                context,
-                driveId: driveId,
-                parentFolderId: parentFolderId,
-                page: PlausiblePageView.existingUserDriveEmptyPage,
-              ),
-              const SizedBox(height: 20),
-              _ActionCard.uploadFolder(context,
-                  driveId: driveId,
-                  parentFolderId: parentFolderId,
-                  page: PlausiblePageView.existingUserDriveEmptyPage),
-              const SizedBox(height: 20),
-              _ActionCard.createFolder(context,
-                  driveId: driveId,
-                  parentFolderId: parentFolderId,
-                  page: PlausiblePageView.existingUserDriveEmptyPage),
-              const SizedBox(height: 20),
-              _ActionCard.createPin(context,
-                  page: PlausiblePageView.existingUserDriveEmptyPage),
-              const SizedBox(height: 20),
-            ],
-          ),
-        ),
-        desktop: (context) => Column(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+    return ScreenTypeLayout.builder(
+      mobile: (context) => SingleChildScrollView(
+        child: Column(
           children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 66),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  ArDriveImage(
-                      image: AssetImage(Resources.images.login.confetti)),
-                  Flexible(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        _buildHeaderText(
-                          context: context,
-                          text: headerText,
-                          style:
-                              typography.display(fontWeight: ArFontWeight.bold),
-                        ),
-                        const SizedBox(height: 10),
-                        _buildDescriptionText(
-                          context: context,
-                          text: descriptionText,
-                          style: typography.heading5(
-                            color: colorTokens.textLow,
-                            fontWeight: ArFontWeight.semiBold,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  ArDriveImage(
-                      image: AssetImage(Resources.images.login.confetti)),
-                ],
+            _buildHeaderText(
+              context: context,
+              text: headerText,
+              style: typography.heading4(fontWeight: ArFontWeight.bold),
+            ),
+            const SizedBox(height: 10),
+            _buildDescriptionText(
+              context: context,
+              text: descriptionText,
+              style: typography.paragraphLarge(
+                color: colorTokens.textLow,
+                fontWeight: ArFontWeight.semiBold,
               ),
             ),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: [
-                _ActionCard.uploadFile(context,
-                    driveId: driveId,
-                    parentFolderId: parentFolderId,
-                    page: PlausiblePageView.existingUserDriveEmptyPage),
-                _ActionCard.uploadFolder(context,
-                    driveId: driveId,
-                    parentFolderId: parentFolderId,
-                    page: PlausiblePageView.existingUserDriveEmptyPage),
-                if (width > SMALL_DESKTOP)
-                  _ActionCard.createFolder(context,
-                      driveId: driveId,
-                      parentFolderId: parentFolderId,
-                      page: PlausiblePageView.existingUserDriveEmptyPage),
-                if (width > LARGE_DESKTOP)
-                  _ActionCard.createPin(context,
-                      page: PlausiblePageView.existingUserDriveEmptyPage),
-              ],
-            )
+            const SizedBox(height: 20),
+            _ActionCard.uploadFile(
+              context,
+              driveId: driveId,
+              parentFolderId: parentFolderId,
+            ),
+            const SizedBox(height: 20),
+            _ActionCard.uploadFolder(context,
+                driveId: driveId, parentFolderId: parentFolderId),
+            const SizedBox(height: 20),
+            _ActionCard.createFolder(context,
+                driveId: driveId, parentFolderId: parentFolderId),
+            const SizedBox(height: 20),
+            _ActionCard.createPin(context),
+            const SizedBox(height: 20),
           ],
         ),
+      ),
+      desktop: (context) => Column(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 66),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                ArDriveImage(
+                    image: AssetImage(Resources.images.login.confetti)),
+                Flexible(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      _buildHeaderText(
+                        context: context,
+                        text: headerText,
+                        style:
+                            typography.display(fontWeight: ArFontWeight.bold),
+                      ),
+                      const SizedBox(height: 10),
+                      _buildDescriptionText(
+                        context: context,
+                        text: descriptionText,
+                        style: typography.heading5(
+                          color: colorTokens.textLow,
+                          fontWeight: ArFontWeight.semiBold,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                ArDriveImage(
+                    image: AssetImage(Resources.images.login.confetti)),
+              ],
+            ),
+          ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              _ActionCard.uploadFile(context,
+                  driveId: driveId, parentFolderId: parentFolderId),
+              _ActionCard.uploadFolder(context,
+                  driveId: driveId, parentFolderId: parentFolderId),
+              if (width > SMALL_DESKTOP)
+                _ActionCard.createFolder(context,
+                    driveId: driveId, parentFolderId: parentFolderId),
+              if (width > LARGE_DESKTOP) _ActionCard.createPin(context),
+            ],
+          )
+        ],
       ),
     );
   }
@@ -459,7 +427,6 @@ class _ActionCard {
     BuildContext context, {
     required String driveId,
     required String parentFolderId,
-    required PlausiblePageView page,
     ButtonVariant variant = ButtonVariant.secondary,
     bool compact = false,
   }) {
@@ -471,8 +438,6 @@ class _ActionCard {
       description: 'Upload one or more files into your new drive.',
       buttonText: 'Upload',
       onPressed: () {
-        PlausibleEventTracker.trackClickUploadFileEmptyState(page);
-
         promptToUpload(
           context,
           driveId: driveId,
@@ -488,7 +453,6 @@ class _ActionCard {
     BuildContext context, {
     required String driveId,
     required String parentFolderId,
-    required PlausiblePageView page,
     ButtonVariant variant = ButtonVariant.secondary,
     bool compact = false,
   }) {
@@ -500,8 +464,6 @@ class _ActionCard {
       description: 'Create folders to keep your drive organized.',
       buttonText: 'Create folder',
       onPressed: () {
-        PlausibleEventTracker.trackClickCreateFolderEmptyState(page);
-
         promptToCreateFolder(context,
             driveId: driveId, parentFolderId: parentFolderId);
       },
@@ -510,9 +472,7 @@ class _ActionCard {
   }
 
   static Widget uploadFolder(BuildContext context,
-      {required String driveId,
-      required String parentFolderId,
-      required PlausiblePageView page}) {
+      {required String driveId, required String parentFolderId}) {
     return _buildActionCard(
       context: context,
       title: 'Upload a folder',
@@ -520,8 +480,6 @@ class _ActionCard {
           'Upload existing folders from your computer, other file storage apps, or an external HD.',
       buttonText: 'Upload folder',
       onPressed: () {
-        PlausibleEventTracker.trackClickUploadFolderEmptyState(page);
-
         promptToUpload(
           context,
           driveId: driveId,
@@ -533,8 +491,7 @@ class _ActionCard {
     );
   }
 
-  static Widget createPin(BuildContext context,
-      {required PlausiblePageView page}) {
+  static Widget createPin(BuildContext context) {
     return _buildActionCard(
       context: context,
       title: 'Create a pin',
@@ -542,8 +499,6 @@ class _ActionCard {
           'Pin any permaweb file to your drive, to create inspiration boards, recipe collections, or NFT galleries.',
       buttonText: 'Create pin',
       onPressed: () {
-        PlausibleEventTracker.trackClickCreatePinEmptyState(page);
-
         showPinFileDialog(context: context);
       },
       icon: ArDriveIcons.pinWithCircle(),

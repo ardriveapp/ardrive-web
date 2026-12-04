@@ -101,7 +101,6 @@ class UploadReviewDialog extends StatefulWidget {
     this.canShareInApp = false,
     this.extras = const [],
     this.rows = const [],
-    this.onShown,
     this.leading = const [],
     this.onBack,
     this.subject = ReviewCostSubject.upload,
@@ -140,9 +139,6 @@ class UploadReviewDialog extends StatefulWidget {
   final void Function(UploadMethod method) onUpload;
   final VoidCallback onCancel;
   final UploadCreditsFunding funding;
-
-  /// Called once, when the review is first shown.
-  final VoidCallback? onShown;
 
   /// The wallet-or-credits choice, shown when the summary offers one.
   final Widget? paymentChoice;
@@ -204,12 +200,6 @@ class _UploadReviewDialogState extends State<UploadReviewDialog> {
 
   /// The balance before the payment, for knowing when its credits are in.
   BigInt _balanceBefore = BigInt.zero;
-
-  @override
-  void initState() {
-    super.initState();
-    widget.onShown?.call();
-  }
 
   @override
   void didUpdateWidget(UploadReviewDialog oldWidget) {

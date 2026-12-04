@@ -29,7 +29,6 @@ import 'package:ardrive/turbo/turbo.dart';
 import 'package:ardrive/utils/constants.dart';
 import 'package:ardrive/utils/file_size_units.dart';
 import 'package:ardrive/utils/logger.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
@@ -115,8 +114,6 @@ void _showTurboModal(
 
   activityTracker.setToppingUp(true);
 
-  PlausibleEventTracker.trackPageview(page: PlausiblePageView.turboTopUpModal);
-
   showAnimatedDialogWithBuilder(
     context,
     builder: (modalContext) => MultiBlocProvider(
@@ -176,14 +173,10 @@ void _showTurboModal(
       paidByCrypto: paidByCrypto,
     )) {
       logger.d('Turbo payment success');
-      PlausibleEventTracker.trackPageview(
-          page: PlausiblePageView.turboTopUpSuccess);
 
       onSuccess?.call(turbo.currentPriceEstimate.winstonCredits);
     } else {
       logger.d('Turbo payment error');
-      PlausibleEventTracker.trackPageview(
-          page: PlausiblePageView.turboTopUpCancel);
     }
 
     turbo.dispose();
@@ -330,9 +323,6 @@ class _TurboModalState extends State<TurboModal> with TickerProviderStateMixin {
             },
           );
         } else if (state is TurboTopupFlowShowingPaymentFormView) {
-          PlausibleEventTracker.trackPageview(
-            page: PlausiblePageView.turboPaymentDetails,
-          );
           // Create PaymentFormBloc if not exists, or reuse existing one
           // This keeps the Stripe CardField mounted with card data
           _paymentFormBloc ??= PaymentFormBloc(
@@ -365,9 +355,6 @@ class _TurboModalState extends State<TurboModal> with TickerProviderStateMixin {
             ),
           );
         } else if (state is TurboTopupFlowShowingPaymentReviewView) {
-          PlausibleEventTracker.trackPageview(
-            page: PlausiblePageView.turboPurchaseReview,
-          );
           // Reuse the existing PaymentFormBloc to keep CardField mounted
           // with the card data entered by the user
           _paymentFormBloc ??= PaymentFormBloc(

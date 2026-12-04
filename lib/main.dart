@@ -69,7 +69,6 @@ import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive/utils/open_url.dart';
 import 'package:ardrive/utils/mobile_screen_orientation.dart';
 import 'package:ardrive/utils/mobile_status_bar.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive/utils/pre_cache_assets.dart';
 import 'package:ardrive/utils/secure_key_value_store.dart';
 import 'package:ardrive_http/ardrive_http.dart';
@@ -128,9 +127,6 @@ void main() async {
     // (docs/PUBLICATIONS.md, "How a page opens").
     PublicationMode.detect(readPublicationMetaContent,
         readTitle: readPageTitle);
-    if (PublicationMode.isOn) {
-      PlausibleEventTracker.disabled = true;
-    }
 
     await _initializeServices();
 

@@ -2,7 +2,6 @@ import 'package:ardrive/authentication/components/login_card.dart';
 import 'package:ardrive/authentication/login/blocs/login_bloc.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/io_utils.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive/utils/show_general_dialog.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
@@ -42,16 +41,7 @@ class _RecoveryPhraseViewState extends State<RecoveryPhraseView> {
   /// phrase.
   bool _keyfileSaved = false;
 
-  @override
-  void initState() {
-    super.initState();
-    PlausibleEventTracker.trackPageview(
-      page: PlausiblePageView.walletCreatedPage,
-    );
-  }
-
   Future<void> _downloadKeyfile() async {
-    PlausibleEventTracker.trackClickDownloadKeyfileButton();
     final success = await (widget.saveKeyfile?.call(widget.wallet) ??
         ArDriveIOUtils().downloadWalletAsJsonFile(wallet: widget.wallet));
     if (!success || !mounted) return;
@@ -165,8 +155,6 @@ class _RecoveryPhraseViewState extends State<RecoveryPhraseView> {
                         text: s.recoveryCopy,
                         isAction: true,
                         onTap: () {
-                          PlausibleEventTracker
-                              .trackClickCopySeedPhraseButton();
                           Clipboard.setData(
                             ClipboardData(text: widget.mnemonic),
                           );
@@ -187,7 +175,6 @@ class _RecoveryPhraseViewState extends State<RecoveryPhraseView> {
               title: keepLastWordsTogether(s.recoverySaved),
               semanticLabel: s.recoverySaved,
               onChange: (value) {
-                PlausibleEventTracker.trackClickBackedUpSeedPhraseCheckBox();
                 setState(() => _saved = value);
               },
             ),
@@ -201,7 +188,6 @@ class _RecoveryPhraseViewState extends State<RecoveryPhraseView> {
               isDisabled: !_saved && !_keyfileSaved,
               variant: ButtonVariant.primary,
               onPressed: () {
-                PlausibleEventTracker.trackClickGoToAppButton();
                 context
                     .read<LoginBloc>()
                     .add(FinishOnboarding(wallet: widget.wallet));

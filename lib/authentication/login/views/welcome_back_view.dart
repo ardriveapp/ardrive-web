@@ -10,7 +10,6 @@ import 'package:ardrive/authentication/login/views/wallet_wait_view.dart';
 import 'package:ardrive/device_unlock/domain/device_key.dart';
 import 'package:ardrive/misc/resources.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive/utils/show_general_dialog.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:ardrive_utils/ardrive_utils.dart' show triggerHTMLPageReload;
@@ -94,22 +93,6 @@ class _WelcomeBackViewState extends State<WelcomeBackView> {
   }
 
   @override
-  void initState() {
-    super.initState();
-    if (widget.ready) _trackPageview();
-  }
-
-  @override
-  void didUpdateWidget(WelcomeBackView oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.ready && !oldWidget.ready) _trackPageview();
-  }
-
-  void _trackPageview() => PlausibleEventTracker.trackPageview(
-        page: PlausiblePageView.returnUserPage,
-      );
-
-  @override
   void dispose() {
     _password.dispose();
     super.dispose();
@@ -117,7 +100,6 @@ class _WelcomeBackViewState extends State<WelcomeBackView> {
 
   void _submit() {
     if (!widget.ready || _password.text.isEmpty) return;
-    PlausibleEventTracker.trackClickContinueReturnUserButton();
     context
         .read<LoginBloc>()
         .add(UnlockUserWithPassword(password: _password.text));
@@ -216,7 +198,6 @@ class _WelcomeBackViewState extends State<WelcomeBackView> {
                   // Typing again clears the error and wakes the button.
                   onChanged: (_) => setState(() => _wrong = false),
                   onFieldSubmitted: (_) {
-                    PlausibleEventTracker.trackPressEnterContinueReturnUser();
                     _submit();
                   },
                 ),
@@ -481,7 +462,6 @@ class _WalletUnlock extends StatelessWidget {
           variant: ButtonVariant.primary,
           isDisabled: !ready,
           onPressed: () {
-            PlausibleEventTracker.trackClickContinueReturnUserButton();
             context.read<LoginBloc>().add(const UnlockWithWallet());
           },
         ),

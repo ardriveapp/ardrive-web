@@ -34,7 +34,6 @@ import 'package:ardrive/user/user.dart';
 import 'package:ardrive/utils/constants.dart';
 import 'package:ardrive/utils/graphql_retry.dart';
 import 'package:ardrive/utils/logger.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive_io/ardrive_io.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:arweave/arweave.dart';
@@ -349,9 +348,6 @@ class LoginBloc extends Bloc<LoginEvent, LoginState> {
     if (emit.isDone) return;
     if (walletFound) {
       existingUserFlow = false;
-      // Every way in (the Sign up button, Log in's link, the get-started
-      // link) reports the panel here, once.
-      PlausibleEventTracker.trackPageview(page: PlausiblePageView.signUpPage);
       emit(_logInPanel);
     } else {
       await _handleCreateNewWalletEvent(const CreateNewWallet(), emit);

@@ -5,7 +5,6 @@ import 'package:ardrive/authentication/components/login_card_new.dart';
 import 'package:ardrive/authentication/login/blocs/login_bloc.dart';
 import 'package:ardrive/misc/resources.dart';
 import 'package:ardrive/utils/io_utils.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive/utils/show_general_dialog.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
@@ -61,10 +60,6 @@ class _WalletCreatedViewState extends State<WalletCreatedView> {
     super.initState();
 
     _currentPage = widget.mnemonic != null ? 0 : 1;
-
-    PlausibleEventTracker.trackPageview(
-      page: PlausiblePageView.walletCreatedPage,
-    );
   }
 
   @override
@@ -218,7 +213,6 @@ class _WalletCreatedViewState extends State<WalletCreatedView> {
               text: 'Copy seed phrase',
               variant: ButtonVariant.outline,
               onPressed: () {
-                PlausibleEventTracker.trackClickCopySeedPhraseButton();
                 _copy(false);
               },
               rightIcon: IgnorePointer(
@@ -248,8 +242,6 @@ class _WalletCreatedViewState extends State<WalletCreatedView> {
             variant: ButtonVariant.outline,
             onPressed: () async {
               final ioUtils = ArDriveIOUtils();
-
-              PlausibleEventTracker.trackClickDownloadKeyfileButton();
 
               final success = await ioUtils.downloadWalletAsJsonFile(
                 wallet: widget.wallet,
@@ -291,8 +283,6 @@ class _WalletCreatedViewState extends State<WalletCreatedView> {
             isDisabled: !_isTermsChecked,
             variant: ButtonVariant.primary,
             onPressed: () async {
-              PlausibleEventTracker.trackClickGoToAppButton();
-
               context.read<LoginBloc>().add(
                     FinishOnboarding(
                       wallet: widget.wallet,
@@ -312,9 +302,6 @@ class _WalletCreatedViewState extends State<WalletCreatedView> {
                   BorderSide(width: 1.0, color: colorTokens.textLow)),
               value: _isTermsChecked,
               onChanged: ((value) {
-                if (value ?? false) {
-                  PlausibleEventTracker.trackClickBackedUpSeedPhraseCheckBox();
-                }
                 setState(() => _isTermsChecked = value ?? false);
               }),
             ),

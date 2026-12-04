@@ -1150,8 +1150,8 @@ class _SyncButtonMenu extends StatelessWidget {
   final _SyncStatus status;
 
   /// Whether a sync is running. The cubit refuses a second one outright, so an
-  /// item that looks normal, closes the menu, records a Plausible event and
-  /// drops the request would be a lie. These say what they are instead.
+  /// item that looks normal, closes the menu and drops the request would be a
+  /// lie. These say what they are instead.
   final bool isSyncing;
 
   /// The drives a background sync failed on, when it did: the retry has to

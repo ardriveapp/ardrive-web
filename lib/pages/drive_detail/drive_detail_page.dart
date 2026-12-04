@@ -53,7 +53,6 @@ import 'package:ardrive/pages/drive_detail/models/drive_table_columns.dart';
 import 'package:ardrive/pages/no_drives/first_drive_page.dart';
 import 'package:ardrive/pages/no_drives/no_drives_page.dart';
 import 'package:ardrive/services/services.dart';
-import 'package:ardrive/shared/components/plausible_page_view_wrapper.dart';
 import 'package:ardrive/sharing/sharing_file_listener.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 import 'package:ardrive/turbo/services/upload_service.dart';
@@ -69,7 +68,6 @@ import 'package:ardrive/gallery/explorer/explorer_gallery.dart';
 import 'package:ardrive/gallery/explorer/gallery_hint.dart';
 import 'package:ardrive/utils/mobile_screen_orientation.dart';
 import 'package:ardrive/utils/mobile_status_bar.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive/utils/user_utils.dart';
 import 'package:ardrive_io/ardrive_io.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
@@ -205,32 +203,6 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
   @override
   void initState() {
     super.initState();
-
-    if (widget.anonymouslyShowDriveDetail) {
-      PlausibleEventTracker.trackPageview(
-        page: PlausiblePageView.fileExplorerPage,
-        props: {
-          'loggedIn': false,
-          'noDrives': false,
-        },
-      );
-      // FIXME: remove below
-      PlausibleEventTracker.trackPageview(
-        page: PlausiblePageView.fileExplorerNonLoggedInUser,
-      );
-    } else {
-      PlausibleEventTracker.trackPageview(
-        page: PlausiblePageView.fileExplorerPage,
-        props: {
-          'loggedIn': true,
-          'noDrives': false,
-        },
-      );
-      // FIXME: remove below
-      PlausibleEventTracker.trackPageview(
-        page: PlausiblePageView.fileExplorerLoggedInUser,
-      );
-    }
   }
 
   @override
@@ -300,11 +272,12 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
                   builder: (context, driveDetailState) {
                     if (driveDetailState is DriveDetailLoadEmpty) {
                       if (widget.anonymouslyShowDriveDetail) {
-                        return NoDrivesPage(anonymouslyShowDriveDetail: true);
+                        return const NoDrivesPage(
+                            anonymouslyShowDriveDetail: true);
                       }
                       return FirstDrivePage(
-                        noDrives: (_) =>
-                            NoDrivesPage(anonymouslyShowDriveDetail: false),
+                        noDrives: (_) => const NoDrivesPage(
+                            anonymouslyShowDriveDetail: false),
                       );
                     } else if (driveDetailState is DriveDetailLoadInProgress) {
                       // Same chrome as before - only the middle of the panel

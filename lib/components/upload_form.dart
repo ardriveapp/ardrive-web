@@ -36,7 +36,6 @@ import 'package:ardrive/components/license/view_license_definition.dart';
 import 'package:ardrive/components/license_details_popover.dart';
 import 'package:ardrive/components/private_drive_marks.dart';
 import 'package:ardrive/core/activity_tracker.dart';
-import 'package:ardrive/core/arfs/entities/arfs_entities.dart';
 import 'package:ardrive/core/arfs/repository/file_repository.dart';
 import 'package:ardrive/core/arfs/repository/folder_repository.dart';
 import 'package:ardrive/core/arfs/utils/arfs_revision_status_utils.dart';
@@ -56,7 +55,6 @@ import 'package:ardrive/theme/theme.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/filesize.dart';
 import 'package:ardrive/utils/logger.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive/utils/show_general_dialog.dart';
 import 'package:ardrive/utils/upload_plan_utils.dart';
 import 'package:ardrive_io/ardrive_io.dart';
@@ -614,13 +612,6 @@ class _StatsScreenState extends State<StatsScreen> {
 
       files!.addAll(bundles);
     }
-
-    PlausibleEventTracker.trackUploadReview(
-      drivePrivacy: widget.readyState.uploadIsPublic
-          ? DrivePrivacy.public
-          : DrivePrivacy.private,
-      dragNDrop: widget.readyState.isDragNDrop,
-    );
 
     super.initState();
   }
@@ -2004,11 +1995,6 @@ class _UploadReadyWidget extends StatelessWidget {
       onUpload: (method) => cubit.uploadFromReview(
         method: method,
         licenseCategory: licenseCategory,
-      ),
-      onShown: () => PlausibleEventTracker.trackUploadReview(
-        drivePrivacy:
-            state.uploadIsPublic ? DrivePrivacy.public : DrivePrivacy.private,
-        dragNDrop: state.isDragNDrop,
       ),
       onCancel: () => Navigator.of(context).pop(false),
       funding: TurboCreditsFunding(

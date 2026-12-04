@@ -8,8 +8,6 @@ import 'package:ardrive/sync/presentation/full_resync_confirmation.dart';
 import 'package:ardrive/sync/presentation/sync_history_panel.dart';
 import 'package:ardrive/user/name/presentation/bloc/profile_name_bloc.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_custom_event_properties.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -159,8 +157,6 @@ class DrivesSyncMenu extends StatelessWidget {
                           } else {
                             syncCubit.startSync(deepSync: true);
                           }
-                          PlausibleEventTracker.trackResync(
-                              type: ResyncType.deepResync);
                         },
                   content: ArDriveDropdownItemTile(
                     name: selection > 0
@@ -180,8 +176,6 @@ class DrivesSyncMenu extends StatelessWidget {
                         ? null
                         : () {
                             drivesList.syncDrivesWithUnreadChanges();
-                            PlausibleEventTracker.trackResync(
-                                type: ResyncType.resync);
                           },
                     content: ArDriveDropdownItemTile(
                       name: appLocalizationsOf(context)
@@ -254,7 +248,6 @@ class DrivesSyncMenu extends StatelessWidget {
       context.read<SyncCubit>().startSync(deepSync: false);
     }
     context.read<ProfileNameBloc>().add(RefreshProfileName());
-    PlausibleEventTracker.trackResync(type: ResyncType.resync);
   }
 }
 
