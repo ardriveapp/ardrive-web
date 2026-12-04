@@ -910,7 +910,8 @@ class _CreateManifestFormState extends State<CreateManifestForm> {
                 variant: ButtonVariant.outline,
                 size: ArDriveButtonSize.compact,
                 typography: typography,
-                isDisabled: _submitting,
+                // While a folder loads, the one on screen is not the one chosen.
+                isDisabled: _submitting || cubit.isLoadingFolder(state),
                 text: l10n.settingsChange,
                 onPressed: () => setState(
                   () => _folderBeforeChoosing = state.viewingFolder.folder.id,
@@ -1006,8 +1007,7 @@ class _CreateManifestFormState extends State<CreateManifestForm> {
           title: l10n.cancelEmphasized,
         ),
         ModalAction(
-          isEnable: state.enableManifestCreationButton &&
-              !cubit.isLoadingFolder(state),
+          isEnable: !cubit.isLoadingFolder(state),
           action: () => setState(() => _folderBeforeChoosing = null),
           title: l10n.deploymentUseFolder,
         ),

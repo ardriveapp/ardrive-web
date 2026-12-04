@@ -75,6 +75,7 @@ void main() {
     CreateManifestState state, {
     Size size = const Size(1200, 900),
     ArNSFlowNameCubit? names,
+    Stream<CreateManifestState> states = const Stream.empty(),
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -82,7 +83,7 @@ void main() {
 
     whenListen(
       cubit,
-      const Stream<CreateManifestState>.empty(),
+      states,
       initialState: state,
     );
 
@@ -192,45 +193,95 @@ void main() {
       }
     });
 
-    testWidgets('Change opens the folder list, and Use this folder returns',
-        (tester) async {
-      await pumpForm(tester, picker());
-      await tester.enterText(find.byType(TextField).first, 'my-site');
-      await tester.enterText(find.byType(TextField).last, 'a' * 43);
-      await tester.pump();
+    group('Change opens the folder list', () {
+      late StreamController<CreateManifestState> states;
 
-      await tester.tap(primary('Change'));
-      await tester.pumpAndSettle();
+      CreateManifestFolderLoadSuccess photos({bool reviewable = true}) =>
+          CreateManifestFolderLoadSuccess(
+            viewingRootFolder: false,
+            viewingFolder: FolderWithContents(
+              folder: folder('photos', parent: 'root', name: 'Photos'),
+              subfolders: const [],
+              files: const [],
+            ),
+            enableManifestCreationButton: reviewable,
+          );
 
-      expect(find.byType(FolderPickerBody), findsOneWidget);
-      expect(find.text('Create folder'), findsNothing);
+      setUp(() {
+        states = StreamController<CreateManifestState>.broadcast();
+        addTearDown(states.close);
+        when(() => cubit.loadFolder('root'))
+            .thenAnswer((_) async => states.add(picker()));
+      });
 
-      await tester.tap(primary('Use this folder'));
-      await tester.pump();
+      /// Types a name and a fallback page, then opens Photos in the list.
+      Future<void> openPhotos(
+        WidgetTester tester, {
+        bool reviewable = true,
+      }) async {
+        await pumpForm(tester, picker(), states: states.stream);
+        await tester.enterText(find.byType(TextField).first, 'my-site');
+        await tester.enterText(find.byType(TextField).last, 'a' * 43);
+        await tester.pump();
+        await tester.tap(primary('Change'));
+        await tester.pumpAndSettle();
+        expect(find.byType(FolderPickerBody), findsOneWidget);
+        expect(find.text('Create folder'), findsNothing);
+        states.add(photos(reviewable: reviewable));
+        await tester.pumpAndSettle();
+      }
 
-      expect(find.byType(FolderPickerBody), findsNothing);
-      expect(find.text('my-site'), findsOneWidget);
-      expect(find.text('a' * 43), findsOneWidget);
-      expect(
-        tester.widget<ArDriveButtonNew>(primary('Review')).isDisabled,
-        isFalse,
-        reason: 'the name typed before is still a name',
-      );
-      verifyNever(() => cubit.loadFolder(any()));
-    });
+      testWidgets('and Use this folder keeps it, and what was typed',
+          (tester) async {
+        await openPhotos(tester);
+        await tester.tap(primary('Use this folder'));
+        await tester.pumpAndSettle();
 
-    testWidgets('Cancel in the folder list keeps the folder chosen before',
-        (tester) async {
-      await pumpForm(tester, picker());
+        expect(find.byType(FolderPickerBody), findsNothing);
+        expect(find.text('Photos'), findsOneWidget);
+        expect(find.text('my-site'), findsOneWidget);
+        expect(find.text('a' * 43), findsOneWidget);
+        expect(
+          tester.widget<ArDriveButtonNew>(primary('Review')).isDisabled,
+          isFalse,
+        );
+        verifyNever(() => cubit.loadFolder(any()));
+      });
 
-      await tester.tap(primary('Change'));
-      await tester.pumpAndSettle();
-      await tester.tap(primary('Cancel'));
-      await tester.pump();
+      testWidgets('and Cancel goes back to the folder chosen before',
+          (tester) async {
+        await openPhotos(tester);
+        await tester.tap(primary('Cancel'));
+        await tester.pumpAndSettle();
 
-      expect(find.byType(CreateManifestForm), findsOneWidget);
-      expect(find.byType(FolderPickerBody), findsNothing);
-      verify(() => cubit.loadFolder('root')).called(1);
+        expect(find.byType(CreateManifestForm), findsOneWidget);
+        expect(find.byType(FolderPickerBody), findsNothing);
+        expect(find.text('My drive'), findsOneWidget);
+        expect(find.text('Photos'), findsNothing);
+      });
+
+      testWidgets('and a wrong fallback page holds back Review, not the folder',
+          (tester) async {
+        await openPhotos(tester, reviewable: false);
+        await tester.tap(primary('Use this folder'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Photos'), findsOneWidget);
+        expect(
+          tester.widget<ArDriveButtonNew>(primary('Review')).isDisabled,
+          isTrue,
+        );
+      });
+
+      testWidgets('but not while a folder is loading', (tester) async {
+        when(() => cubit.isLoadingFolder(any())).thenReturn(true);
+        await pumpForm(tester, picker());
+
+        expect(
+          tester.widget<ArDriveButtonNew>(primary('Change')).isDisabled,
+          isTrue,
+        );
+      });
     });
 
     testWidgets('Cancel is the close button, and so is the X', (tester) async {
