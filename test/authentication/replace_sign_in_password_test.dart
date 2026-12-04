@@ -211,7 +211,8 @@ void main() {
   });
 
   /// An auth signed in with [_old] whose profile rewrite waits for [rewrite].
-  Future<ArDriveAuthImpl> replacingSlowly(Completer<SecretKey> rewrite) async {
+  Future<ArDriveAuthImpl> replacingSlowly(Completer<SecretKey> rewrite,
+      {bool signOutFails = false}) async {
     final auth = await newAuth();
     final user =
         await auth.login(wallet, _old, ProfileType.json, skipDriveCheck: true);
@@ -220,7 +221,9 @@ void main() {
           currentPassword: any(named: 'currentPassword'),
           newPassword: any(named: 'newPassword'),
         )).thenAnswer((_) => rewrite.future);
-    when(() => slow.deleteUser()).thenAnswer((_) async {});
+    when(() => slow.deleteUser()).thenAnswer((_) async {
+      if (signOutFails) throw StateError('locked');
+    });
     final replacing = await newAuth(repository: slow);
     replacing.currentUser = user;
     return replacing;
@@ -263,6 +266,23 @@ void main() {
 
     expect(events.whereType<User>(), isEmpty);
     verifyNever(() => secure.putString('password', _new));
+  });
+
+  test(
+      'a sign-out that fails while the profile is rewritten: still signed in, '
+      'with the new password and key', () async {
+    final rewrite = Completer<SecretKey>();
+    final auth = await replacingSlowly(rewrite, signOutFails: true);
+
+    final replaced = auth.replaceSignInPassword(_new);
+    await expectLater(auth.logout(), throwsA(anything));
+    final newKey = SecretKey([7, 7, 7]);
+    rewrite.complete(newKey);
+    await replaced;
+
+    expect(auth.currentUser.password, _new);
+    expect(auth.currentUser.cipherKey, same(newKey));
+    expect(await auth.canReplaceSignInPassword(ownsDatabase: true), isFalse);
   });
 
   test(

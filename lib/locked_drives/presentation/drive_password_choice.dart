@@ -5,6 +5,7 @@ import 'package:ardrive/authentication/password/new_password_fields.dart';
 import 'package:ardrive/components/password_autofill.dart';
 import 'package:ardrive/theme/theme.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
+import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive/utils/show_general_dialog.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
@@ -32,8 +33,8 @@ class DrivePasswordChoice extends StatefulWidget {
   final String walletAddress;
   final bool enabled;
 
-  /// Told whenever the choice becomes usable or stops being so: "Use it"
-  /// always is; a new password once both fields are.
+  /// Told whenever the choice changes, becomes usable or stops being so: the
+  /// sign-in password always is; a new one once both fields are.
   final ValueChanged<bool>? onChanged;
 
   /// Enter in the confirm field, when the new password is usable.
@@ -71,7 +72,9 @@ class DrivePasswordChoiceState extends State<DrivePasswordChoice> {
   /// password, or when it fails the check (the field then says why).
   Future<String?> confirmedNewPassword() async {
     if (!_new || !_saved) return null;
-    return _fields.currentState?.confirmedPassword();
+    final password = await _fields.currentState?.confirmedPassword();
+    // Changed while the breach check ran: not the one they said is saved.
+    return _new && _saved ? password : null;
   }
 
   /// Opens the new-password fields, whose Password field takes the focus;
@@ -79,13 +82,12 @@ class DrivePasswordChoiceState extends State<DrivePasswordChoice> {
   /// "Choose a new one".
   void _choose(bool chooseNew) {
     if (chooseNew == _new) return;
-    final wasValid = isValid;
     setState(() {
       _new = chooseNew;
       _fieldsValid = false;
       _saved = false;
     });
-    if (isValid != wasValid) widget.onChanged?.call(isValid);
+    widget.onChanged?.call(isValid);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (chooseNew) {
@@ -278,12 +280,19 @@ class _DrivePasswordChoiceDialogState extends State<DrivePasswordChoiceDialog> {
   bool _valid = true;
   bool _checking = false;
 
-  /// Why the last new password wasn't taken, while that is still so.
+  /// Why the last new password wasn't taken, until the notice is closed.
   SignInPasswordReplacement? _refused;
+
+  /// A new password can't be chosen any more: only keeping the sign-in one,
+  /// or Cancel, is left.
+  bool _withdrawn = false;
+
+  bool get _canContinue =>
+      _valid && !(_withdrawn && (_choice.currentState?.choosesNew ?? false));
 
   Future<void> _submit() async {
     final choice = _choice.currentState;
-    if (choice == null || !_valid || _checking) return;
+    if (choice == null || !_canContinue || _checking) return;
     if (!choice.choosesNew) {
       Navigator.of(context).pop((newPassword: null));
       return;
@@ -292,13 +301,22 @@ class _DrivePasswordChoiceDialogState extends State<DrivePasswordChoiceDialog> {
       _checking = true;
       _refused = null;
     });
-    final password = await choice.confirmedNewPassword();
-    if (!mounted) return;
-    final outcome = password == null ? null : await widget.replace(password);
+    String? password;
+    SignInPasswordReplacement? outcome;
+    try {
+      password = await choice.confirmedNewPassword();
+      if (!mounted) return;
+      if (password != null) outcome = await widget.replace(password);
+    } catch (e) {
+      // Never left held open with nothing to press.
+      logger.e('Could not replace the sign-in password: ${e.runtimeType}');
+      outcome = SignInPasswordReplacement.failed;
+    }
     if (!mounted) return;
     setState(() {
       _checking = false;
       if (outcome != SignInPasswordReplacement.replaced) _refused = outcome;
+      if (outcome == SignInPasswordReplacement.withdrawn) _withdrawn = true;
     });
     if (outcome != SignInPasswordReplacement.replaced) return;
     // The account's password now: the browser may save it.
@@ -356,7 +374,7 @@ class _DrivePasswordChoiceDialogState extends State<DrivePasswordChoiceDialog> {
           ModalAction(
             action: _submit,
             title: s.continueEmphasized,
-            isEnable: _valid,
+            isEnable: _canContinue,
             isLoading: _checking,
           ),
         ],

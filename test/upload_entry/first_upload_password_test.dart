@@ -158,7 +158,7 @@ void main() {
 
     expect(
         find.text(
-            "Your new password is set. The drive wasn't created. Try again."),
+            'Your new password is set. Something went wrong creating the drive. Try again.'),
         findsOneWidget);
     expect(find.text("Couldn't set up My files. Try again."), findsNothing);
   });

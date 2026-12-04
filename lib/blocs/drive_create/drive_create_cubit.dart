@@ -294,15 +294,18 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
     }
   }
 
-  /// The sign-in password as replaced through this cubit, if it was.
-  User? _replacedUser;
+  /// Says a new password can't be chosen any more (a private drive of theirs
+  /// turned up). Nothing is changed or made.
+  void refuseNewSignInPassword() => emit(DriveCreateFailure(
+        privacy: state.privacy,
+        signInPasswordOfferWithdrawn: true,
+      ));
 
   /// Replaces the sign-in password with [newPassword]; null when it couldn't
   /// be (nothing changed then).
   Future<User?> _replace(String newPassword) async {
     try {
       final user = await _arDriveAuth!.replaceSignInPassword(newPassword);
-      _replacedUser = user;
       _signInPasswordReplacedHere = true;
       return user;
     } catch (e, stackTrace) {
@@ -421,10 +424,7 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
       // Withdrawn since the form looked (a private drive of theirs turned
       // up): said, and nothing is made with a password they didn't choose.
       if (signInPasswordOffer != SignInPasswordOffer.offered) {
-        emit(DriveCreateFailure(
-          privacy: state.privacy,
-          signInPasswordOfferWithdrawn: true,
-        ));
+        refuseNewSignInPassword();
         return;
       }
       if (assessNewPassword(newSignInPassword) != PasswordStrength.strong) {
@@ -502,9 +502,7 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
 
     // The new password first: a drive made with it while the device kept
     // the old one would leave the user two passwords.
-    // A password replaced earlier through this cubit (a failed try, or the
-    // first upload's dialog) is the one the drive is made with.
-    User? replaced = _replacedUser;
+    User? replaced;
     if (newSignInPassword != null) {
       replaced = await _replace(newSignInPassword);
       if (replaced != null) {
@@ -523,6 +521,11 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
     String? driveId;
 
     try {
+      // A password replaced earlier through this cubit (a failed try, or the
+      // first upload's dialog) is the one the drive is made with. Read from
+      // the session, which the profile here may not have caught up with.
+      if (_signInPasswordReplacedHere) replaced ??= _arDriveAuth!.currentUser;
+
       final String drivePrivacy = form.control('privacy').value;
       final walletAddress = await profile.user.wallet.getAddress();
 
