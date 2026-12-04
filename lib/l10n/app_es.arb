@@ -6924,6 +6924,8 @@
   },
   "newPasswordBody": "Bloquea tus archivos privados. ArDrive no puede recuperarla, así que guárdala en un lugar seguro.",
   "@newPasswordBody": {
+  "newPasswordBodyShort": "Bloquea tus archivos privados.",
+  "@newPasswordBodyShort": {"description": "Under the title of the password step for a new account, above a checkbox that says ArDrive can't recover the password."},
     "description": "Under the title of the password step for a new account."
   },
   "newPasswordTooShort": "Usa al menos 12 caracteres.",

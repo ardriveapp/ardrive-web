@@ -6924,6 +6924,8 @@
   },
   "newPasswordBody": "プライベートファイルを保護します。ArDriveでは復元できないため、安全な場所に保管してください。",
   "@newPasswordBody": {
+  "newPasswordBodyShort": "プライベートファイルを保護します。",
+  "@newPasswordBodyShort": {"description": "Under the title of the password step for a new account, above a checkbox that says ArDrive can't recover the password."},
     "description": "Under the title of the password step for a new account."
   },
   "newPasswordTooShort": "12文字以上にしてください。",

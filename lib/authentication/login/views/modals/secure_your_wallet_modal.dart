@@ -80,6 +80,23 @@ class _SecureYourWalletWidgetState extends State<SecureYourWalletWidget> {
       (widget.isNewUser &&
           (widget.mnemonic != null || widget.derivedEthWallet != null));
 
+  /// "I've saved this password" is ticked, for the password as it is now.
+  bool _saved = false;
+  String _lastPassword = '';
+
+  /// Another password, typed or suggested, needs the tick again.
+  void _clearSavedOnChange() {
+    if (_passwordController.text == _lastPassword) return;
+    _lastPassword = _passwordController.text;
+    if (_saved) setState(() => _saved = false);
+  }
+
+  bool get _canContinue =>
+      _isPasswordValid &&
+      _confirmPasswordIsValid &&
+      (!_rulesApply || _saved) &&
+      !_isProcessing;
+
   /// A password the breach check found, so the field says so until changed.
   String? _breachedPassword;
 
@@ -113,6 +130,7 @@ class _SecureYourWalletWidgetState extends State<SecureYourWalletWidget> {
   @override
   void initState() {
     super.initState();
+    _passwordController.addListener(_clearSavedOnChange);
 
     PlausibleEventTracker.trackPageview(
       page: PlausiblePageView.createAndConfirmPasswordPage,
@@ -145,6 +163,8 @@ class _SecureYourWalletWidgetState extends State<SecureYourWalletWidget> {
     if (chainName != null) {
       return appLocalizationsOf(context).signInLinkedWalletBody(chainName);
     }
+    // With the tick below, which says ArDrive can't recover it.
+    if (_rulesApply) return appLocalizationsOf(context).newPasswordBodyShort;
     return appLocalizationsOf(context).newPasswordBody;
   }
 
@@ -394,10 +414,21 @@ class _SecureYourWalletWidgetState extends State<SecureYourWalletWidget> {
                     return null;
                   },
                   onFieldSubmitted: (_) async {
-                    if (_isPasswordValid && _confirmPasswordIsValid) {
-                      _onSubmit();
-                    }
+                    if (_canContinue) _onSubmit();
                   }),
+              if (_rulesApply) ...[
+                const SizedBox(height: ArDriveSpacing.lg),
+                ArDriveCheckBox(
+                  key: const Key('signUpPasswordSaved'),
+                  checked: _saved,
+                  isDisabled: _isProcessing,
+                  title: keepLastWordsTogether(
+                      appLocalizationsOf(context).drivePasswordSavedConfirm),
+                  semanticLabel:
+                      appLocalizationsOf(context).drivePasswordSavedConfirm,
+                  onChange: (value) => setState(() => _saved = value),
+                ),
+              ],
               const SizedBox(height: ArDriveSpacing.lg),
               ArDriveButtonNew(
                   size: ArDriveButtonSize.large,
@@ -405,9 +436,7 @@ class _SecureYourWalletWidgetState extends State<SecureYourWalletWidget> {
                   text: appLocalizationsOf(context).continueEmphasized,
                   typography: typography,
                   variant: ButtonVariant.primary,
-                  isDisabled: !_isPasswordValid ||
-                      !_confirmPasswordIsValid ||
-                      _isProcessing,
+                  isDisabled: !_canContinue,
                   onPressed: () {
                     PlausibleEventTracker.trackClickConfirmPassword();
                     _onSubmit();

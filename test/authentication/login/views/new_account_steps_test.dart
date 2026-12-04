@@ -86,11 +86,22 @@ void main() {
           find.widgetWithText(ArDriveButtonNew, 'Continue'))
       .isDisabled;
 
+  final savedTick = find.byKey(const Key('signUpPasswordSaved'));
+
+  /// "I've saved this password", where it is asked for.
+  Future<void> tickSaved(WidgetTester tester) async {
+    if (savedTick.evaluate().isEmpty) return;
+    await tester.ensureVisible(savedTick);
+    await tester.tap(savedTick);
+    await tester.pump();
+  }
+
   Future<void> enterBoth(WidgetTester tester, String password) async {
     final fields = find.byType(TextField);
     await tester.enterText(fields.at(0), password);
     await tester.enterText(fields.at(1), password);
     await tester.pump();
+    await tickSaved(tester);
   }
 
   testWidgets('creating an account shows the ArDrive plate stack',
@@ -157,6 +168,7 @@ void main() {
       await pump(tester, dialog(mnemonic: null));
       await enterBoth(tester, 'abc');
       expect(find.byKey(const Key('suggestPasswordButton')), findsNothing);
+      expect(savedTick, findsNothing);
       expect(continueEnabled(tester), isTrue);
     });
 
@@ -200,8 +212,7 @@ void main() {
         'alone doesn\'t open private files', (tester) async {
       await pump(tester, dialog());
       expect(
-          find.text('It locks your private files. ArDrive can\'t recover it, '
-              'so keep it somewhere safe.'),
+          find.text("I've saved this password. ArDrive can't recover\u00A0it."),
           findsOneWidget);
       expect(
           find.text(
@@ -341,6 +352,7 @@ void main() {
       await tester.enterText(
           field('signUpPassword'), 'Velvet harbour 47 lanterns drift');
       await tester.pump();
+      await tickSaved(tester);
       expect(find.text(mismatch), findsNothing);
       expect(continueEnabled(tester), isTrue);
 
@@ -395,6 +407,56 @@ void main() {
       expect(continueEnabled(tester), isTrue);
     });
 
+    testWidgets(
+        'Continue and Enter wait for "I\'ve saved this password", which '
+        'another password clears', (tester) async {
+      Finder field(String key) => find.descendant(
+          of: find.byKey(Key(key)), matching: find.byType(EditableText));
+      Future<void> type(String key, String text) async {
+        await tester.enterText(field(key), text);
+        await tester.pump();
+      }
+
+      bool ticked() => tester.widget<ArDriveCheckBox>(savedTick).checked;
+      const one = 'Copper meadow 92 kites unfold';
+      const two = 'Velvet harbour 47 lanterns drift';
+
+      await pump(tester, dialog());
+      await type('signUpPassword', one);
+      await type('signUpConfirmPassword', one);
+      expect(continueEnabled(tester), isFalse);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      await tester.pump();
+      verifyNever(() => loginBloc.add(any(that: isA<CreatePassword>())));
+
+      await tickSaved(tester);
+      expect(continueEnabled(tester), isTrue);
+
+      // Retyping the confirmation is the same password.
+      await type('signUpConfirmPassword', two);
+      await type('signUpConfirmPassword', one);
+      expect(ticked(), isTrue);
+
+      await type('signUpPassword', two);
+      await type('signUpConfirmPassword', two);
+      expect(ticked(), isFalse);
+      expect(continueEnabled(tester), isFalse);
+
+      // So does a suggestion, valid from the start.
+      await tickSaved(tester);
+      await tester.tap(find.byKey(const Key('suggestPasswordButton')));
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 300)));
+      await tester.pumpAndSettle();
+      expect(ticked(), isFalse);
+      expect(continueEnabled(tester), isFalse);
+
+      await tickSaved(tester);
+      await submit(tester);
+      verify(() => loginBloc.add(any(that: isA<CreatePassword>()))).called(1);
+    });
+
     testWidgets('a suggested passphrase fills both fields and shows Copy',
         (tester) async {
       await pump(tester, dialog());
@@ -406,8 +468,9 @@ void main() {
       expect(find.byKey(const Key('suggestedPassphrase')), findsOneWidget);
       expect(find.text('Copy'), findsOneWidget);
       expect(find.text('Suggest another'), findsOneWidget);
-      // The intro says it once; the suggestion doesn't say it again.
-      expect(find.textContaining("ArDrive can't recover it"), findsOneWidget);
+      // The tick says it once; the intro and the suggestion don't again.
+      expect(find.textContaining("ArDrive can't recover"), findsOneWidget);
+      await tickSaved(tester);
       expect(continueEnabled(tester), isTrue);
     });
 
@@ -654,6 +717,7 @@ void main() {
           (tester) async {
         await pump(tester, dialog());
         await suggest(tester);
+        await tickSaved(tester);
         expect(continueEnabled(tester), isTrue);
 
         await tester.enterText(
@@ -673,6 +737,7 @@ void main() {
                 matching: find.byType(EditableText)),
             'Copper meadow 92 kites unfold');
         await tester.pump();
+        await tickSaved(tester);
         expect(continueEnabled(tester), isTrue);
         expect(find.text('The confirmation password does not match.'),
             findsNothing);
@@ -718,6 +783,7 @@ void main() {
       await pump(tester, dialog(isNewUser: false));
       await enterBoth(tester, 'abc');
       expect(find.byKey(const Key('suggestPasswordButton')), findsNothing);
+      expect(savedTick, findsNothing);
       expect(continueEnabled(tester), isTrue);
     });
   });

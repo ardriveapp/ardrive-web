@@ -6924,6 +6924,8 @@
   },
   "newPasswordBody": "它会锁定你的私有文件。ArDrive 无法找回它，请妥善保管。",
   "@newPasswordBody": {
+  "newPasswordBodyShort": "它会锁定你的私有文件。",
+  "@newPasswordBodyShort": {"description": "Under the title of the password step for a new account, above a checkbox that says ArDrive can't recover the password."},
     "description": "Under the title of the password step for a new account."
   },
   "newPasswordTooShort": "至少使用 12 个字符。",

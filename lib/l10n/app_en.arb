@@ -5601,6 +5601,8 @@
   "@newPasswordTitle": {"description": "Title of the password step for a new account."},
   "newPasswordBody": "It locks your private files. ArDrive can't recover it, so keep it somewhere safe.",
   "@newPasswordBody": {"description": "Under the title of the password step for a new account."},
+  "newPasswordBodyShort": "It locks your private files.",
+  "@newPasswordBodyShort": {"description": "Under the title of the password step for a new account, above a checkbox that says ArDrive can't recover the password."},
   "newPasswordTooShort": "Use at least 12 characters.",
   "@newPasswordTooShort": {"description": "A new account's password is too short."},
   "newPasswordWeak": "Too easy to guess. Use more words or characters.",
