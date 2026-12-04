@@ -245,9 +245,11 @@ label {
   font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 16px;
 }
-/* The hint is the viewer's: paragraphNormal SemiBold in text-xlow, in the face of the text, not the field's monospace. */
+/* The hint is the viewer's: paragraphNormal SemiBold, in the face of the text, not the field's monospace.
+   Departure from the system's text-xlow: it is the field's only visible label, so it is text-low, readable at 4.5:1. */
 #pa-password::placeholder {
-  color: var(--text-xlow);
+  color: var(--text-low);
+  opacity: 1;
   font-family: Wavehaus, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   font-size: var(--t-normal);
   font-weight: 600;

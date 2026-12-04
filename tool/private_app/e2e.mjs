@@ -1483,7 +1483,7 @@ await guard('U7 a failed page is a styled page', async () => {
   const resp = await page.goto(site('basic', '/lead-space.html'), { waitUntil: 'domcontentloaded' }).catch((e) => null);
   const heading = await page.textContent('#pa-heading').catch(() => '');
   const btn = await page.textContent('#pa-reload').catch(() => '');
-  const sheet = await page.evaluate(() => (document.querySelector('.pa-col') && document.querySelector('.pa-mark') ? 'styled' : '')).catch(() => '');
+  const sheet = await page.evaluate(() => (getComputedStyle(document.querySelector('.pa-mark')).width === '64px' ? 'styled' : '')).catch(() => '');
   row('U7 a page that cannot be loaded says so in the unlock page style, with a Try again button', /Couldn.t load this page/.test(heading) && btn === 'Try again' && sheet === 'styled', `${resp && resp.status()} "${heading}" "${btn}" ${sheet}`);
   const sub = await fetchIn(page, 'ünï/café.txt?u7b=' + Math.random()).catch(() => ({ status: 0 }));
   await ctl(RESET);

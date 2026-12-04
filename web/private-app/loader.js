@@ -157,9 +157,10 @@
   };
   const detailsText = () =>
     ['Private app details', 'reason: ' + (root.dataset.paReason || root.dataset.paState), 'loader: ' + LOADER_BUILD, 'worker: ' + workerInfo.state + (workerInfo.build ? ' (' + workerInfo.build + ')' : ''), 'recent: ' + (workerInfo.fails.join(', ') || 'none')].join('\n');
-  /** Puts [value] on the clipboard; where that is not allowed, shows it in a field to copy by hand. */
-  function copyText(value, done, label) {
+  /** Puts [value] on the clipboard; where that is not allowed, shows it in a field to copy by hand, if it is still [wanted]. */
+  function copyText(value, done, label, wanted) {
     const manual = () => {
+      if (wanted && !wanted()) return;
       el('pa-copy-fallback').hidden = false;
       text('pa-copy-hint', STRINGS.holdToCopy);
       const box = el('pa-copy-url');
@@ -397,7 +398,7 @@
       copyText(location.origin + base + '_pa/lock', () => {
         text('pa-forget-link', STRINGS.copied);
         setTimeout(() => text('pa-forget-link', STRINGS.forgetLink), 2000);
-      }, STRINGS.forgetLink);
+      }, STRINGS.forgetLink, () => rememberBox.checked);
     };
     el('pa-retry').onclick = () => location.reload();
 

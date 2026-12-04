@@ -498,6 +498,29 @@ await ctl('configDelay=0');
   row('the hint and "Copy forget link" show while remember is ticked and hide when it is not', JSON.stringify([off, on, off2]) === '[[false,false],[true,true],[false,false]]' && hint === 'Anyone using this browser can open it.', JSON.stringify([off, on, off2]) + ' ' + hint);
   await ctx.close();
 }
+// A forget link that could not be copied is shown to copy by hand, unless remember was unticked meanwhile.
+{
+  const ctx = await browser.newContext({ viewport: SIZES.phone360 });
+  const page = await ctx.newPage();
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => new Promise((res, rej) => { window.__refuse = rej; }) } });
+    document.execCommand = () => false;
+  });
+  await page.goto(site('basic'));
+  await until(page, 'password');
+  const shown = () => page.evaluate(async () => { window.__refuse(new Error('no')); await new Promise((r) => setTimeout(r, 50)); return !document.getElementById('pa-copy-fallback').hidden; });
+  await page.check('#pa-remember');
+  await page.click('#pa-forget-link');
+  const kept = await shown();
+  await page.uncheck('#pa-remember');
+  const gone = await page.evaluate(() => document.getElementById('pa-copy-fallback').hidden);
+  await page.check('#pa-remember');
+  await page.click('#pa-forget-link');
+  await page.uncheck('#pa-remember');
+  const late = await shown();
+  row('a forget link to copy by hand shows only while remember is ticked', kept && gone && !late, JSON.stringify([kept, gone, late]));
+  await ctx.close();
+}
 // A slow worker is not "can't reach the network": the unlock waits, with the status line up.
 {
   const ctx = await browser.newContext({ viewport: SIZES.phone360 });

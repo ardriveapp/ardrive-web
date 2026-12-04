@@ -43,6 +43,7 @@ const PAIRS = [
   ['text-low', 'container-l0', 4.5, 'failure line on the page'],
   ['text-link', 'container-l0', 4.5, 'footer link on the page'],
   ['text-high', 'input', 4.5, 'typed password on the field'],
+  ['text-low', 'input', 4.5, 'placeholder, the visible label of the field'],
   ['text-high', 'error-container', 4.5, 'error text on the error notice'],
   ['error-fg', 'error-container', 3, 'error icon on the error notice (not text)'],
   ['stroke-red', 'input', 3, 'error edge of the field (a boundary, not text)'],
