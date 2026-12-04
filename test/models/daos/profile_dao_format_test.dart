@@ -339,6 +339,148 @@ void main() {
     });
   });
 
+  group('replacing the password', () {
+    const newPassword = 'Velvet harbour 47 lanterns drift';
+
+    /// A drive row whose key is wrapped the current way, with [wrapKey].
+    Future<void> addWrapped(
+        String id, List<int> driveKey, SecretKey wrapKey) async {
+      final box = await wrapDriveKey(driveKey, wrapKey, id);
+      await db.into(db.drives).insert(DrivesCompanion.insert(
+            id: id,
+            rootFolderId: 'root-$id',
+            ownerAddress: 'owner',
+            name: 'drive $id',
+            privacy: 'private',
+            encryptedKey: Value(box.concatenation(nonce: false)),
+            keyEncryptionIv: Value(Uint8List.fromList(box.nonce)),
+          ));
+    }
+
+    test(
+        'the next unlock takes the new password and not the old, with the '
+        'same wallet and every stored drive key', () async {
+      final oldWrap = await db.profileDao
+          .addProfile('user', _password, wallet, ProfileType.json);
+      await addWrapped('a', driveKeyA, oldWrap);
+      final before = await db.profileDao.defaultProfile().getSingle();
+
+      final newWrap = await db.profileDao.replacePassword(
+          currentPassword: _password, newPassword: newPassword);
+
+      final after = await db.profileDao.defaultProfile().getSingle();
+      expect(after.formatVersion, currentProfileFormat);
+      expect(after.unlockMethod, 'password');
+      expect(after.keySalt, isNot(before.keySalt));
+      expect(after.deviceSalt, isNot(before.deviceSalt));
+      expect(after.encryptedWallet, isNot(before.encryptedWallet));
+
+      final opened = await db.profileDao.loadDefaultProfile(newPassword);
+      expect(opened.wallet.toJwk(), wallet.toJwk());
+      expect(await opened.key.extractBytes(), await newWrap.extractBytes());
+      expect(await _unwrap(db, 'a', opened.key), driveKeyA);
+
+      await expectLater(
+        db.profileDao.loadDefaultProfile(_password),
+        throwsA(isA<ProfilePasswordIncorrectException>()),
+      );
+    });
+
+    test(
+        'two stored drive keys are both rewrapped; one the old key cannot '
+        'open is dropped and its drive starts locked', () async {
+      final oldWrap = await db.profileDao
+          .addProfile('user', _password, wallet, ProfileType.json);
+      await addWrapped('a', driveKeyA, oldWrap);
+      await addWrapped('b', driveKeyB, oldWrap);
+      // Wrapped by some other key: useless under this profile.
+      await addWrapped('stale', driveKeyA, SecretKey(List.filled(32, 9)));
+
+      final newWrap = await db.profileDao.replacePassword(
+          currentPassword: _password, newPassword: newPassword);
+
+      expect(await _unwrap(db, 'a', newWrap), driveKeyA);
+      expect(await _unwrap(db, 'b', newWrap), driveKeyB);
+      final stale = await db.driveDao.driveById(driveId: 'stale').getSingle();
+      expect(stale.encryptedKey, isNull);
+      expect(stale.keyEncryptionIv, isNull);
+      expect(await db.driveDao.forgottenDriveIds(), {'stale'});
+    });
+
+    test(
+        'a profile update that fails after the drive keys were rewrapped '
+        'rolls all of it back: the old password and old drive keys still '
+        'work, the new password does not', () async {
+      final oldWrap = await db.profileDao
+          .addProfile('user', _password, wallet, ProfileType.json);
+      await addWrapped('a', driveKeyA, oldWrap);
+      await addWrapped('b', driveKeyB, oldWrap);
+      final before = await db.profileDao.defaultProfile().getSingle();
+      // The profile row refuses the update, as a write that failed would:
+      // the rewrap has already run inside the same transaction by then.
+      await db.customStatement('CREATE TRIGGER refuse_profile_update '
+          'BEFORE UPDATE ON profiles BEGIN '
+          "SELECT RAISE(ABORT, 'refused'); END");
+
+      await expectLater(
+        db.profileDao.replacePassword(
+            currentPassword: _password, newPassword: newPassword),
+        throwsA(anything),
+      );
+      await db.customStatement('DROP TRIGGER refuse_profile_update');
+
+      expect(await db.profileDao.defaultProfile().getSingle(), before);
+      final opened = await db.profileDao.loadDefaultProfile(_password);
+      expect(await opened.key.extractBytes(), await oldWrap.extractBytes());
+      expect(await _unwrap(db, 'a', opened.key), driveKeyA);
+      expect(await _unwrap(db, 'b', opened.key), driveKeyB);
+      expect(await db.driveDao.forgottenDriveIds(), isEmpty);
+      await expectLater(
+        db.profileDao.loadDefaultProfile(newPassword),
+        throwsA(isA<ProfilePasswordIncorrectException>()),
+      );
+    });
+
+    test('a wrong current password changes nothing', () async {
+      await db.profileDao
+          .addProfile('user', _password, wallet, ProfileType.json);
+      final before = await db.profileDao.defaultProfile().getSingle();
+
+      await expectLater(
+        db.profileDao.replacePassword(
+            currentPassword: 'wrong', newPassword: newPassword),
+        throwsA(isA<ProfilePasswordIncorrectException>()),
+      );
+
+      expect(await db.profileDao.defaultProfile().getSingle(), before);
+      final opened = await db.profileDao.loadDefaultProfile(_password);
+      expect(opened.wallet.toJwk(), wallet.toJwk());
+    });
+
+    test('a profile a wallet unlocks is never given a password', () async {
+      final key = await deriveDeviceKey(
+          secret: [1, 2, 3],
+          deviceSalt: newDeviceSalt(),
+          method: DeviceUnlockMethod.wander);
+      await db.profileDao.addProfileWithDeviceKey(
+        wallet: wallet,
+        profileType: ProfileType.json,
+        record: DeviceRecord(
+          method: DeviceUnlockMethod.wander,
+          deviceSalt: newDeviceSalt(),
+          keyCheck: await makeKeyCheck(key),
+        ),
+        deviceKey: key,
+      );
+
+      await expectLater(
+        db.profileDao
+            .replacePassword(currentPassword: '', newPassword: newPassword),
+        throwsA(isA<ProfileUnlockMethodException>()),
+      );
+    });
+  });
+
   group('a profile from a newer build', () {
     setUp(() async {
       await db.profileDao

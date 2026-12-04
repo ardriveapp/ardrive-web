@@ -223,31 +223,73 @@ class ArDriveCheckBoxState extends State<ArDriveCheckBox> {
   }
 
   Widget _buildNewIcons() {
+    // A text title sits beside the box with the box on its first line, so a
+    // label that wraps keeps the box at its start, not centred between its
+    // lines. One line looks as it did when the two were centred.
+    final textTitle = widget.title != null;
+    final offset = textTitle ? _boxOffsetOnFirstLine() : 0.0;
+    final title = _buildTitle(top: offset < 0 ? -offset : 0);
     return ArDriveClickArea(
       child: Row(
         mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.center,
+        crossAxisAlignment:
+            textTitle ? CrossAxisAlignment.start : CrossAxisAlignment.center,
         children: [
-          _focusRing(
-            state == CheckBoxState.indeterminate
-                ? ArDriveIcon(
-                    icon: ArDriveIconsData.minus_rectangle,
-                    size: widget.iconSize,
-                    color:
-                        ArDriveTheme.of(context).themeData.colorTokens.iconHigh,
-                  )
-                : checked
-                    ? ArDriveIcons.checked(size: widget.iconSize)
-                    : ArDriveIcons.box(size: widget.iconSize),
+          Padding(
+            padding: EdgeInsets.only(top: offset > 0 ? offset : 0),
+            child: _box(),
           ),
-          if (_buildTitle() != null) ...[
+          if (title != null) ...[
             const SizedBox(width: 8.0),
-            _buildTitle()!,
+            title,
           ]
         ],
       ),
     );
   }
+
+  /// How far down the box sits to centre on the title's first line, with the
+  /// title's 4 px bottom padding counted as before. Below zero, the box is
+  /// the taller and the title moves down instead.
+  double _boxOffsetOnFirstLine() {
+    final painter = TextPainter(
+      text: TextSpan(text: 'A', style: _effectiveTitleStyle()),
+      textDirection: Directionality.maybeOf(context) ?? TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final line = painter.height;
+    painter.dispose();
+    return (line + 4.0 - widget.iconSize) / 2;
+  }
+
+  Widget _box() {
+    return _focusRing(
+      state == CheckBoxState.indeterminate
+          ? ArDriveIcon(
+              icon: ArDriveIconsData.minus_rectangle,
+              size: widget.iconSize,
+              color: ArDriveTheme.of(context).themeData.colorTokens.iconHigh,
+            )
+          : checked
+              ? ArDriveIcons.checked(size: widget.iconSize)
+              : ArDriveIcons.box(size: widget.iconSize),
+    );
+  }
+
+  /// The title's style as [Text] draws it: merged over the inherited
+  /// [DefaultTextStyle] unless it says not to inherit, so the box is measured
+  /// against the line the title really has.
+  TextStyle _effectiveTitleStyle() {
+    final style = _titleStyle();
+    return style.inherit
+        ? DefaultTextStyle.of(context).style.merge(style)
+        : style;
+  }
+
+  TextStyle _titleStyle() =>
+      widget.titleStyle ??
+      ArDriveTypographyNew.of(context).paragraphNormal(color: _textColor());
 
   /// The keyboard's ring around the box, in the focus colour the toggle and
   /// the shared file page use. Outside the box, so it never moves it.
@@ -268,20 +310,17 @@ class ArDriveCheckBoxState extends State<ArDriveCheckBox> {
     );
   }
 
-  Widget? _buildTitle() {
+  Widget? _buildTitle({double top = 0}) {
     if (widget.title != null) {
       return Flexible(
         // Said once, as the checkbox's label: read again as text, a titled
         // box was announced twice.
         child: ExcludeSemantics(
           child: Padding(
-            padding: const EdgeInsets.only(bottom: 4.0),
+            padding: EdgeInsets.only(top: top, bottom: 4.0),
             child: Text(
               widget.title!,
-              style: widget.titleStyle ??
-                  ArDriveTypographyNew.of(context).paragraphNormal(
-                    color: _textColor(),
-                  ),
+              style: _titleStyle(),
             ),
           ),
         ),

@@ -20,6 +20,14 @@ abstract class UserRepository {
   });
   Future<void> deleteUser();
 
+  /// Locks the saved profile with [newPassword] instead of
+  /// [currentPassword]; see [ProfileDao.replacePassword]. Returns the new key
+  /// that wraps the drive keys this device remembers.
+  Future<SecretKey> replacePassword({
+    required String currentPassword,
+    required String newPassword,
+  });
+
   /// Saves [wallet]'s profile under a device key from its wallet, with no
   /// password: see [ProfileDao.addProfileWithDeviceKey].
   Future<void> saveUserWithDeviceKey({
@@ -177,6 +185,16 @@ class _UserRepository implements UserRepository {
       sourceWalletAddress: profileDetails.details.sourceWalletAddress,
     );
   }
+
+  @override
+  Future<SecretKey> replacePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) =>
+      _profileDao.replacePassword(
+        currentPassword: currentPassword,
+        newPassword: newPassword,
+      );
 
   @override
   Future<Profile?> getSavedProfile() => _profileDao.getDefaultProfile();

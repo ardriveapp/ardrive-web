@@ -1,11 +1,13 @@
 import 'dart:async';
 
+import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/blocs/drive_create/first_drive.dart';
 import 'package:ardrive/components/progress_dialog.dart';
 import 'package:ardrive/core/arfs/entities/arfs_entities.dart'
     show DrivePrivacy;
 import 'package:ardrive/locked_drives/domain/drive_unlocker.dart';
+import 'package:ardrive/locked_drives/presentation/drive_password_choice.dart';
 import 'package:ardrive/locked_drives/presentation/set_drive_password_dialog.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/app_router_delegate.dart';
@@ -33,6 +35,10 @@ enum FirstUploadDrive {
 
   /// Making it failed. Nothing is left behind.
   failed,
+
+  /// The new password the person chose was saved, then making "My files"
+  /// failed: the new password is the one now, and nothing else was made.
+  passwordChangedNoDrive,
 }
 
 /// The one place the first upload of an account with no drive is decided:
@@ -45,13 +51,22 @@ enum FirstUploadDrive {
 /// - An account that signed in with a browser wallet and has no drive
 ///   password yet is asked to set one ([askNewDrivePassword], "Keep your
 ///   files private"). Cancel makes nothing.
+/// - An account that signed in with a password and has no private drive is
+///   asked whether "My files" uses that password or a new one, which then
+///   replaces it ([askPasswordChoice], "Drive password"; see
+///   [DriveCreateCubit.signInPasswordOffer]). Cancel makes nothing.
 ///
 /// [cubit] is a private [DriveCreateCubit]; this closes it.
 Future<FirstUploadDrive> makeFirstPrivateDrive({
   required DriveCreateCubit cubit,
   required Future<String?> Function() askNewDrivePassword,
+  Future<DrivePasswordChosen?> Function(ReplaceSignInPassword replace)?
+      askPasswordChoice,
   VoidCallback? onCreating,
 }) async {
+  // Set once the dialog has replaced the sign-in password: from then on a
+  // failure says the new password is set.
+  var passwordReplaced = false;
   try {
     String? newDrivePassword;
     // Checked on Arweave first: a password is never set over private
@@ -63,17 +78,29 @@ Future<FirstUploadDrive> makeFirstPrivateDrive({
       case DrivePasswordAsk.enter:
         return FirstUploadDrive.needsDrivePasswordChecked;
       case null:
-        break;
+        if (askPasswordChoice != null) {
+          await cubit.checkSignInPasswordOffer();
+          if (cubit.signInPasswordOffer == SignInPasswordOffer.offered) {
+            // The dialog replaces the password before it closes, and says
+            // so there if it can't; My files is then made with it.
+            final chosen = await askPasswordChoice(cubit.replaceSignInPassword);
+            if (chosen == null) return FirstUploadDrive.cancelled;
+            passwordReplaced = chosen.newPassword != null;
+          }
+        }
     }
 
     onCreating?.call();
     await cubit.submit(firstDriveName, newDrivePassword: newDrivePassword);
-    return cubit.state is DriveCreateSuccess
-        ? FirstUploadDrive.made
+    if (cubit.state is DriveCreateSuccess) return FirstUploadDrive.made;
+    return passwordReplaced
+        ? FirstUploadDrive.passwordChangedNoDrive
         : FirstUploadDrive.failed;
   } catch (e, stackTrace) {
     logger.e('Could not make My files for the first upload', e, stackTrace);
-    return FirstUploadDrive.failed;
+    return passwordReplaced
+        ? FirstUploadDrive.passwordChangedNoDrive
+        : FirstUploadDrive.failed;
   } finally {
     await cubit.close();
   }
@@ -88,8 +115,10 @@ DriveCreateCubit firstDriveCubit({
   required ProfileCubit profileCubit,
   required DrivesCubit drivesCubit,
   required DriveUnlocker driveUnlocker,
+  ArDriveAuth? arDriveAuth,
 }) =>
     DriveCreateCubit(
+      arDriveAuth: arDriveAuth,
       privacy: DrivePrivacy.private,
       arweave: arweave,
       turboUploadService: turboUploadService,
@@ -112,6 +141,9 @@ Future<void> uploadIntoFirstDrive(
   required Future<void> Function() openCreateDrive,
   @visibleForTesting DriveCreateCubit Function()? newCubit,
   @visibleForTesting Future<String?> Function()? askNewDrivePassword,
+  @visibleForTesting
+  Future<DrivePasswordChosen?> Function(ReplaceSignInPassword replace)?
+      askPasswordChoice,
 }) async {
   final profile = context.read<ProfileCubit>().state;
   if (profile is! ProfileLoggedIn) return;
@@ -124,6 +156,7 @@ Future<void> uploadIntoFirstDrive(
         profileCubit: context.read<ProfileCubit>(),
         drivesCubit: drivesCubit,
         driveUnlocker: context.read<DriveUnlocker>(),
+        arDriveAuth: context.read<ArDriveAuth>(),
       );
 
   // Creating the drive selects it, and the selection opens it with the
@@ -144,6 +177,12 @@ Future<void> uploadIntoFirstDrive(
           () => showSetDrivePasswordDialog(
                 context,
                 walletAddress: profile.user.walletAddress,
+              ),
+      askPasswordChoice: askPasswordChoice ??
+          (replace) => showDrivePasswordChoiceDialog(
+                context,
+                walletAddress: profile.user.walletAddress,
+                replace: replace,
               ),
       onCreating: () {
         if (!context.mounted) return;
@@ -168,12 +207,18 @@ Future<void> uploadIntoFirstDrive(
         await selection.cancel();
         if (context.mounted) await openCreateDrive();
       case FirstUploadDrive.failed:
+      case FirstUploadDrive.passwordChangedNoDrive:
         if (context.mounted) {
           final messenger = ScaffoldMessenger.maybeOf(context);
           if (messenger != null) {
+            final strings = appLocalizationsOf(context);
             showArDriveToast(
               messenger,
-              text: appLocalizationsOf(context).firstDriveFailed,
+              text: switch (outcome) {
+                FirstUploadDrive.passwordChangedNoDrive =>
+                  strings.drivePasswordChangedDriveFailed,
+                _ => strings.firstDriveFailed,
+              },
               type: ArDriveStatusType.error,
             );
           }

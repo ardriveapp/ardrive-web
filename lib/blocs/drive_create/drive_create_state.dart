@@ -58,10 +58,28 @@ class DriveCreateFailure extends DriveCreateState {
   /// created or derived.
   final bool walletCantMakeDriveKeys;
 
+  /// The new password chosen for the account's first private drive couldn't
+  /// be saved on this device. Nothing was created, and the old password
+  /// still signs in.
+  final bool signInPasswordNotReplaced;
+
+  /// The new password chosen for the first private drive was saved, and then
+  /// making the drive failed: the new password is the one now. Try again
+  /// makes the drive with it.
+  final bool signInPasswordChanged;
+
+  /// "Choose a new one" was no longer offered when Create was pressed (a
+  /// private drive of theirs turned up meanwhile). Nothing was changed or
+  /// made.
+  final bool signInPasswordOfferWithdrawn;
+
   const DriveCreateFailure({
     required super.privacy,
     this.isPaymentError = false,
     this.walletCantMakeDriveKeys = false,
+    this.signInPasswordNotReplaced = false,
+    this.signInPasswordChanged = false,
+    this.signInPasswordOfferWithdrawn = false,
   });
 
   @override
@@ -70,11 +88,21 @@ class DriveCreateFailure extends DriveCreateState {
       privacy: privacy ?? this.privacy,
       isPaymentError: isPaymentError,
       walletCantMakeDriveKeys: walletCantMakeDriveKeys,
+      signInPasswordNotReplaced: signInPasswordNotReplaced,
+      signInPasswordChanged: signInPasswordChanged,
+      signInPasswordOfferWithdrawn: signInPasswordOfferWithdrawn,
     );
   }
 
   @override
-  List<Object> get props => [privacy, isPaymentError, walletCantMakeDriveKeys];
+  List<Object> get props => [
+        privacy,
+        isPaymentError,
+        walletCantMakeDriveKeys,
+        signInPasswordNotReplaced,
+        signInPasswordChanged,
+        signInPasswordOfferWithdrawn,
+      ];
 }
 
 class DriveCreateWalletMismatch extends DriveCreateState {

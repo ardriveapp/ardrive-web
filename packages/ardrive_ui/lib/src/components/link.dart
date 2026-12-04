@@ -17,6 +17,7 @@ class ArDriveLink extends StatefulWidget {
     this.external = false,
     this.isAction = false,
     this.textAlign,
+    this.focusNode,
   });
 
   final String text;
@@ -41,6 +42,9 @@ class ArDriveLink extends StatefulWidget {
   /// details panel. The start, as for [Text], when not given.
   final TextAlign? textAlign;
 
+  /// Its focus, for a caller that moves the keyboard to it.
+  final FocusNode? focusNode;
+
   /// A link inside running text, laid on the text's baseline. It is a widget
   /// span so the link keeps its hover, focus and semantics.
   static InlineSpan span({
@@ -49,16 +53,22 @@ class ArDriveLink extends StatefulWidget {
     TextStyle? style,
     Color? color,
     bool external = false,
+    bool isAction = false,
+    FocusNode? focusNode,
+    Key? key,
   }) {
     return WidgetSpan(
       alignment: PlaceholderAlignment.baseline,
       baseline: TextBaseline.alphabetic,
       child: ArDriveLink(
+        key: key,
         text: text,
         onTap: onTap,
         style: style,
         color: color,
         external: external,
+        isAction: isAction,
+        focusNode: focusNode,
       ),
     );
   }
@@ -133,6 +143,7 @@ class _ArDriveLinkState extends State<ArDriveLink> {
       button: widget.isAction,
       enabled: enabled,
       child: FocusableActionDetector(
+        focusNode: widget.focusNode,
         enabled: enabled,
         mouseCursor:
             enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
