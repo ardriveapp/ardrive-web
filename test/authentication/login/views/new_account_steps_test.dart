@@ -432,6 +432,7 @@ void main() {
       await type('signUpPassword', one);
       await type('signUpConfirmPassword', one);
       expect(continueEnabled(tester), isFalse);
+      await submit(tester);
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pump();
       await tester.pump();
