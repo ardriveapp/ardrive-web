@@ -511,4 +511,36 @@ void main() {
     expect(oneBox.center.dy,
         closeTo((oneText.top + oneText.bottom + 4) / 2, 0.01));
   });
+  testWidgets(
+      'a partial title style is measured as drawn, merged over the inherited '
+      'one, and an un-inherited style as given', (tester) async {
+    Future<(Rect, Rect)> layout(TextStyle titleStyle) async {
+      await tester.pumpWidget(ArDriveApp(
+        builder: (context) => MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              child: DefaultTextStyle(
+                style: const TextStyle(fontSize: 32, height: 2),
+                child: ArDriveCheckBox(title: 'Saved', titleStyle: titleStyle),
+              ),
+            ),
+          ),
+        ),
+      ));
+      return (
+        tester.getRect(find.byKey(const Key('checkboxFocusRing'))),
+        tester.getRect(find.text('Saved')),
+      );
+    }
+
+    for (final style in [
+      const TextStyle(color: Color(0xFF123456)),
+      const TextStyle(inherit: false, fontSize: 12, color: Color(0xFF123456)),
+    ]) {
+      final (box, text) = await layout(style);
+      expect(box.center.dy, closeTo((text.top + text.bottom + 4) / 2, 0.01),
+          reason: 'centred on the one line as drawn ($style)');
+    }
+  });
 }

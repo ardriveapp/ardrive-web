@@ -253,7 +253,7 @@ class ArDriveCheckBoxState extends State<ArDriveCheckBox> {
   /// the taller and the title moves down instead.
   double _boxOffsetOnFirstLine() {
     final painter = TextPainter(
-      text: TextSpan(text: 'A', style: _titleStyle()),
+      text: TextSpan(text: 'A', style: _effectiveTitleStyle()),
       textDirection: Directionality.maybeOf(context) ?? TextDirection.ltr,
       textScaler: MediaQuery.textScalerOf(context),
       maxLines: 1,
@@ -275,6 +275,16 @@ class ArDriveCheckBoxState extends State<ArDriveCheckBox> {
               ? ArDriveIcons.checked(size: widget.iconSize)
               : ArDriveIcons.box(size: widget.iconSize),
     );
+  }
+
+  /// The title's style as [Text] draws it: merged over the inherited
+  /// [DefaultTextStyle] unless it says not to inherit, so the box is measured
+  /// against the line the title really has.
+  TextStyle _effectiveTitleStyle() {
+    final style = _titleStyle();
+    return style.inherit
+        ? DefaultTextStyle.of(context).style.merge(style)
+        : style;
   }
 
   TextStyle _titleStyle() =>
