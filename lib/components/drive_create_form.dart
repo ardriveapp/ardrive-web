@@ -216,6 +216,9 @@ class _DriveCreateFormState extends State<DriveCreateForm> {
           } else if (state is DriveCreateWalletMismatch) {
             Navigator.pop(context);
           } else if (state is DriveCreateFailure) {
+            // The new password replaced the sign-in one before the drive
+            // failed: it is the account's now, so the browser may save it.
+            if (state.signInPasswordChanged) PasswordAutofillGroup.save();
             // A password that changed first is said in the dialog, even when
             // Turbo wanted Credits: closing it would hide that.
             if (state.isPaymentError && !state.signInPasswordChanged) {
@@ -416,14 +419,23 @@ class _DriveCreateFormState extends State<DriveCreateForm> {
                                 : failure.signInPasswordChanged
                                     ? appLocalizationsOf(context)
                                         .drivePasswordChangedDriveFailed
-                                    : appLocalizationsOf(context)
-                                        .actionFailedTryAgain,
+                                    : failure.signInPasswordOfferWithdrawn
+                                        ? appLocalizationsOf(context)
+                                            .drivePasswordCantChangeNow
+                                        : appLocalizationsOf(context)
+                                            .actionFailedTryAgain,
                         // Not offered with no name to create the drive under.
                         actionLabel: failure.walletCantMakeDriveKeys ||
+                                // Not a retry that would quietly use the
+                                // sign-in password instead of theirs.
+                                failure.signInPasswordOfferWithdrawn ||
                                 !_isDriveNameValid
                             ? null
                             : appLocalizationsOf(context).tryAgain,
                         onAction: failure.walletCantMakeDriveKeys ||
+                                // Not a retry that would quietly use the
+                                // sign-in password instead of theirs.
+                                failure.signInPasswordOfferWithdrawn ||
                                 !_isDriveNameValid
                             ? null
                             : () => _create(cubit),

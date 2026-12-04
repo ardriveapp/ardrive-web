@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show SemanticsFlag;
 
@@ -479,9 +480,8 @@ void main() {
     });
   }
 
-  testWidgets(
-      "the first upload's dialog: Continue waits for a valid new password and "
-      'the tick, and returns it', (tester) async {
+  Future<Future<DrivePasswordChosen?>> openChoiceDialog(
+      WidgetTester tester, ReplaceSignInPassword replace) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -504,6 +504,7 @@ void main() {
                 onPressed: () => result = showDrivePasswordChoiceDialog(
                   context,
                   walletAddress: 'wallet-address',
+                  replace: replace,
                   breachCheck: breaches,
                 ),
                 child: const Text('open'),
@@ -515,24 +516,123 @@ void main() {
     ));
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
-    bool continueEnabled() => !tester
-        .widget<ArDriveButtonNew>(
-            find.widgetWithText(ArDriveButtonNew, 'Continue'))
-        .isDisabled;
+    return result;
+  }
 
-    expect(continueEnabled(), isTrue, reason: 'the sign-in password');
+  bool continueEnabled(WidgetTester tester) => !tester
+      .widget<ArDriveButtonNew>(
+          find.widgetWithText(ArDriveButtonNew, 'Continue'))
+      .isDisabled;
+
+  Future<void> chooseNew(WidgetTester tester) async {
     await tester.tap(find.text('Choose a new one'));
     await tester.pumpAndSettle();
     await tester.enterText(field('newPassword'), _strong);
     await tester.enterText(field('confirmNewPassword'), _strong);
     await tester.pumpAndSettle();
-    expect(continueEnabled(), isFalse);
+  }
+
+  int autofillSaves(WidgetTester tester) => tester.testTextInput.log
+      .where((call) => call.method == 'TextInput.finishAutofillContext')
+      .where((call) => call.arguments == true)
+      .length;
+
+  testWidgets(
+      "the first upload's dialog: Continue waits for a valid new password and "
+      'the tick, replaces the password, then asks the browser to save it',
+      (tester) async {
+    final replaced = <String>[];
+    var savesAtReplace = -1;
+    final result = await openChoiceDialog(tester, (password) async {
+      replaced.add(password);
+      savesAtReplace = autofillSaves(tester);
+      return SignInPasswordReplacement.replaced;
+    });
+
+    expect(continueEnabled(tester), isTrue, reason: 'the sign-in password');
+    await chooseNew(tester);
+    expect(continueEnabled(tester), isFalse);
 
     await tester.tap(savedBox());
     await tester.pumpAndSettle();
-    expect(continueEnabled(), isTrue);
+    expect(continueEnabled(tester), isTrue);
     await tester.tap(find.widgetWithText(ArDriveButtonNew, 'Continue'));
     await tester.pumpAndSettle();
+
+    expect(replaced, [_strong]);
+    expect(savesAtReplace, 0, reason: 'nothing saved before it is replaced');
+    expect(autofillSaves(tester), 1);
     expect((await result)?.newPassword, _strong);
+  });
+
+  for (final (outcome, message) in [
+    (
+      SignInPasswordReplacement.failed,
+      "Couldn't save your new password. No drive was created."
+    ),
+    (
+      SignInPasswordReplacement.withdrawn,
+      "Your drive password can't be changed now. Try again."
+    ),
+  ]) {
+    testWidgets(
+        "the first upload's dialog: a password not taken (${outcome.name}) "
+        'is said there; the dialog stays and the browser saves nothing',
+        (tester) async {
+      var closed = false;
+      final result = await openChoiceDialog(tester, (_) async => outcome);
+      unawaited(result.then((_) => closed = true));
+      await chooseNew(tester);
+      await tester.tap(savedBox());
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ArDriveButtonNew, 'Continue'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(message), findsOneWidget);
+      expect(
+          find.byKey(const Key('drivePasswordChoiceDialog')), findsOneWidget);
+      expect(closed, isFalse);
+      expect(autofillSaves(tester), 0);
+    });
+  }
+
+  for (final (name, state, saves) in [
+    (
+      'the drive failed after the password changed',
+      const DriveCreateFailure(
+          privacy: DrivePrivacy.private, signInPasswordChanged: true),
+      1
+    ),
+    (
+      'the password could not be saved',
+      const DriveCreateFailure(
+          privacy: DrivePrivacy.private, signInPasswordNotReplaced: true),
+      0
+    ),
+  ]) {
+    testWidgets(
+        'Create drive asks the browser to save the new password once it is '
+        'the account\'s: $name', (tester) async {
+      await pump(tester, states: Stream.value(state));
+      await tester.pumpAndSettle();
+      expect(autofillSaves(tester), saves);
+    });
+  }
+
+  testWidgets(
+      'an offer withdrawn before Create is said, with no Try again that would '
+      'use the sign-in password instead', (tester) async {
+    await pump(tester,
+        states: Stream.value(const DriveCreateFailure(
+            privacy: DrivePrivacy.private,
+            signInPasswordOfferWithdrawn: true)));
+    await tester.pumpAndSettle();
+
+    expect(find.text("Your drive password can't be changed now. Try again."),
+        findsOneWidget);
+    expect(
+        find.descendant(
+            of: find.byType(ArDriveNotice), matching: find.text('Try again')),
+        findsNothing);
   });
 }

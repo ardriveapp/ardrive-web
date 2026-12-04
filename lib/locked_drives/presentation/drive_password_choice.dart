@@ -1,4 +1,6 @@
 import 'package:ardrive/authentication/password/breached_password.dart';
+import 'package:ardrive/blocs/drive_create/drive_create_cubit.dart'
+    show SignInPasswordReplacement;
 import 'package:ardrive/authentication/password/new_password_fields.dart';
 import 'package:ardrive/components/password_autofill.dart';
 import 'package:ardrive/theme/theme.dart';
@@ -222,16 +224,25 @@ class DrivePasswordChoiceState extends State<DrivePasswordChoice> {
   }
 }
 
-/// What [showDrivePasswordChoiceDialog] returns: [newPassword] for "Choose a
-/// new one", null to keep the sign-in password.
+/// What [showDrivePasswordChoiceDialog] returns: [newPassword] once "Choose
+/// a new one" has replaced the sign-in password, null to keep it.
 typedef DrivePasswordChosen = ({String? newPassword});
+
+/// Replaces the sign-in password with the one given, and says how it went.
+typedef ReplaceSignInPassword = Future<SignInPasswordReplacement> Function(
+    String newPassword);
 
 /// [DrivePasswordChoice] on its own, for a first private drive made without
 /// Create drive's dialog (the first upload's "My files"). Returns the choice,
-/// or null for Cancel. Nothing is changed or made here.
+/// or null for Cancel.
+///
+/// A new password is handed to [replace] before the dialog closes, so a
+/// failure is said here and the browser is asked to save the password only
+/// once it is the account's. Nothing else is changed, and nothing is made.
 Future<DrivePasswordChosen?> showDrivePasswordChoiceDialog(
   BuildContext context, {
   required String walletAddress,
+  required ReplaceSignInPassword replace,
   BreachedPasswordCheck? breachCheck,
 }) {
   return showArDriveDialogWithBuilder<DrivePasswordChosen>(
@@ -239,6 +250,7 @@ Future<DrivePasswordChosen?> showDrivePasswordChoiceDialog(
     barrierDismissible: false,
     builder: (_) => DrivePasswordChoiceDialog(
       walletAddress: walletAddress,
+      replace: replace,
       breachCheck: breachCheck,
     ),
   );
@@ -248,10 +260,12 @@ class DrivePasswordChoiceDialog extends StatefulWidget {
   const DrivePasswordChoiceDialog({
     super.key,
     required this.walletAddress,
+    required this.replace,
     this.breachCheck,
   });
 
   final String walletAddress;
+  final ReplaceSignInPassword replace;
   final BreachedPasswordCheck? breachCheck;
 
   @override
@@ -264,6 +278,9 @@ class _DrivePasswordChoiceDialogState extends State<DrivePasswordChoiceDialog> {
   bool _valid = true;
   bool _checking = false;
 
+  /// Why the last new password wasn't taken, while that is still so.
+  SignInPasswordReplacement? _refused;
+
   Future<void> _submit() async {
     final choice = _choice.currentState;
     if (choice == null || !_valid || _checking) return;
@@ -271,11 +288,19 @@ class _DrivePasswordChoiceDialogState extends State<DrivePasswordChoiceDialog> {
       Navigator.of(context).pop((newPassword: null));
       return;
     }
-    setState(() => _checking = true);
+    setState(() {
+      _checking = true;
+      _refused = null;
+    });
     final password = await choice.confirmedNewPassword();
+    final outcome = password == null ? null : await widget.replace(password);
     if (!mounted) return;
-    setState(() => _checking = false);
-    if (password == null) return;
+    setState(() {
+      _checking = false;
+      if (outcome != SignInPasswordReplacement.replaced) _refused = outcome;
+    });
+    if (outcome != SignInPasswordReplacement.replaced) return;
+    // The account's password now: the browser may save it.
     PasswordAutofillGroup.save();
     Navigator.of(context).pop((newPassword: password));
   }
@@ -289,14 +314,32 @@ class _DrivePasswordChoiceDialogState extends State<DrivePasswordChoiceDialog> {
       scrollableContent: true,
       content: SizedBox(
         width: kMediumDialogWidth,
-        child: DrivePasswordChoice(
-          key: _choice,
-          walletAddress: widget.walletAddress,
-          showTitle: false,
-          enabled: !_checking,
-          breachCheck: widget.breachCheck,
-          onChanged: (valid) => setState(() => _valid = valid),
-          onSubmitted: _submit,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            DrivePasswordChoice(
+              key: _choice,
+              walletAddress: widget.walletAddress,
+              showTitle: false,
+              enabled: !_checking,
+              breachCheck: widget.breachCheck,
+              onChanged: (valid) => setState(() => _valid = valid),
+              onSubmitted: _submit,
+            ),
+            if (_refused != null) ...[
+              const SizedBox(height: ArDriveSpacing.md),
+              ArDriveNotice(
+                key: const Key('drivePasswordChoiceRefused'),
+                type: ArDriveNoticeType.error,
+                message: _refused == SignInPasswordReplacement.withdrawn
+                    ? s.drivePasswordCantChangeNow
+                    : s.drivePasswordChangeFailed,
+                onDismiss: () => setState(() => _refused = null),
+                dismissLabel: s.close,
+              ),
+            ],
+          ],
         ),
       ),
       actions: [

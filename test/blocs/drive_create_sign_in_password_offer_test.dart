@@ -371,25 +371,76 @@ void main() {
       await create.close();
     });
 
-    test('is refused unless it was offered', () async {
-      drives(userDrives: [drive(DrivePrivacyTag.private)]);
+    test(
+        'withdrawn since the form looked: says so, and nothing is changed '
+        'or made', () async {
       final create = cubit();
       await create.checkSignInPasswordOffer();
+      expect(create.signInPasswordOffer, SignInPasswordOffer.offered);
+      // A private drive of theirs turns up while the breach check runs.
+      drives(userDrives: [drive(DrivePrivacyTag.private)]);
 
-      await expectLater(create.submit('Photos', newSignInPassword: _strong),
-          throwsStateError);
+      await create.submit('Photos', newSignInPassword: _strong);
+
+      expect(
+        create.state,
+        const DriveCreateFailure(
+          privacy: DrivePrivacy.private,
+          signInPasswordOfferWithdrawn: true,
+        ),
+      );
       verifyNever(() => auth.replaceSignInPassword(any()));
       neverCreated();
       await create.close();
     });
 
-    test('is refused before Arweave has answered', () async {
+    test('is refused before Arweave has answered, and says so', () async {
       final create = cubit();
 
-      await expectLater(create.submit('Photos', newSignInPassword: _strong),
-          throwsStateError);
+      await create.submit('Photos', newSignInPassword: _strong);
+
+      expect((create.state as DriveCreateFailure).signInPasswordOfferWithdrawn,
+          isTrue);
       verifyNever(() => auth.replaceSignInPassword(any()));
+      neverCreated();
       await create.close();
+    });
+
+    test(
+        'once replaced, a fresh check (another Create drive, or the first '
+        "upload's) offers nothing, and the drive takes the new password",
+        () async {
+      // As ArDriveAuth does: once per session.
+      var replacedOnce = false;
+      when(() => auth.canReplaceSignInPassword())
+          .thenAnswer((_) async => !replacedOnce);
+      when(() => auth.replaceSignInPassword(any())).thenAnswer((i) async {
+        replacedOnce = true;
+        return user(
+            password: i.positionalArguments.first as String, key: newKey);
+      });
+      final first = cubit();
+      await first.checkSignInPasswordOffer();
+      await first.submit('Photos', newSignInPassword: _strong);
+      expect((first.state as DriveCreateFailure).signInPasswordChanged, isTrue);
+      await first.close();
+      // The profile follows the auth stream to the new password.
+      when(() => profileCubit.state).thenReturn(ProfileLoggedIn(
+          user: user(password: _strong, key: newKey), useTurbo: false));
+
+      final again = cubit();
+      await again.checkSignInPasswordOffer();
+      expect(again.signInPasswordOffer, isNull);
+      await again.close();
+
+      final outcome = await makeFirstPrivateDrive(
+        cubit: cubit(),
+        askNewDrivePassword: () async => fail('not a browser wallet'),
+        askPasswordChoice: (_) async => fail('offered a second time'),
+      );
+      expect(outcome, FirstUploadDrive.failed);
+      verify(() => auth.replaceSignInPassword(any())).called(1);
+      expect(created().last[0], _strong);
     });
 
     test('must meet the new-account rules', () async {
@@ -410,8 +461,10 @@ void main() {
       final outcome = await makeFirstPrivateDrive(
         cubit: cubit(),
         askNewDrivePassword: () async => fail('not a browser wallet'),
-        askPasswordChoice: () async {
+        askPasswordChoice: (replace) async {
           asked++;
+          // As the dialog does before it closes.
+          expect(await replace(_strong), SignInPasswordReplacement.replaced);
           return (newPassword: _strong);
         },
       );
@@ -428,24 +481,30 @@ void main() {
       final outcome = await makeFirstPrivateDrive(
         cubit: cubit(),
         askNewDrivePassword: () async => fail('not a browser wallet'),
-        askPasswordChoice: () async => null,
+        askPasswordChoice: (_) async => null,
       );
 
       expect(outcome, FirstUploadDrive.cancelled);
       neverCreated();
     });
 
-    test('a password that cannot be saved makes nothing, and says why',
-        () async {
+    test(
+        'a password that cannot be saved is said in the dialog, which stays; '
+        'Cancel then makes nothing', () async {
       when(() => auth.replaceSignInPassword(any()))
           .thenAnswer((_) async => throw StateError('disk full'));
+      SignInPasswordReplacement? said;
       final outcome = await makeFirstPrivateDrive(
         cubit: cubit(),
         askNewDrivePassword: () async => fail('not a browser wallet'),
-        askPasswordChoice: () async => (newPassword: _strong),
+        askPasswordChoice: (replace) async {
+          said = await replace(_strong);
+          return null;
+        },
       );
 
-      expect(outcome, FirstUploadDrive.passwordNotChanged);
+      expect(said, SignInPasswordReplacement.failed);
+      expect(outcome, FirstUploadDrive.cancelled);
       neverCreated();
     });
 
@@ -454,7 +513,7 @@ void main() {
       final outcome = await makeFirstPrivateDrive(
         cubit: cubit(),
         askNewDrivePassword: () async => fail('not a browser wallet'),
-        askPasswordChoice: () async => fail('not offered'),
+        askPasswordChoice: (_) async => fail('not offered'),
       );
 
       expect(created().single[0], 'sign-in password');

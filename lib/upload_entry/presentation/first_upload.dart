@@ -36,10 +36,6 @@ enum FirstUploadDrive {
   /// Making it failed. Nothing is left behind.
   failed,
 
-  /// The new password the person chose couldn't be saved, so nothing was
-  /// made, and the old password still signs in.
-  passwordNotChanged,
-
   /// The new password the person chose was saved, then making "My files"
   /// failed: the new password is the one now, and nothing else was made.
   passwordChangedNoDrive,
@@ -64,12 +60,15 @@ enum FirstUploadDrive {
 Future<FirstUploadDrive> makeFirstPrivateDrive({
   required DriveCreateCubit cubit,
   required Future<String?> Function() askNewDrivePassword,
-  Future<DrivePasswordChosen?> Function()? askPasswordChoice,
+  Future<DrivePasswordChosen?> Function(ReplaceSignInPassword replace)?
+      askPasswordChoice,
   VoidCallback? onCreating,
 }) async {
+  // Set once the dialog has replaced the sign-in password: from then on a
+  // failure says the new password is set.
+  var passwordReplaced = false;
   try {
     String? newDrivePassword;
-    String? newSignInPassword;
     // Checked on Arweave first: a password is never set over private
     // drives the local list doesn't show yet.
     switch (await cubit.confirmDrivePasswordAsk()) {
@@ -82,31 +81,26 @@ Future<FirstUploadDrive> makeFirstPrivateDrive({
         if (askPasswordChoice != null) {
           await cubit.checkSignInPasswordOffer();
           if (cubit.signInPasswordOffer == SignInPasswordOffer.offered) {
-            final chosen = await askPasswordChoice();
+            // The dialog replaces the password before it closes, and says
+            // so there if it can't; My files is then made with it.
+            final chosen = await askPasswordChoice(cubit.replaceSignInPassword);
             if (chosen == null) return FirstUploadDrive.cancelled;
-            newSignInPassword = chosen.newPassword;
+            passwordReplaced = chosen.newPassword != null;
           }
         }
     }
 
     onCreating?.call();
-    await cubit.submit(
-      firstDriveName,
-      newDrivePassword: newDrivePassword,
-      newSignInPassword: newSignInPassword,
-    );
-    final state = cubit.state;
-    return switch (state) {
-      DriveCreateSuccess() => FirstUploadDrive.made,
-      DriveCreateFailure(signInPasswordNotReplaced: true) =>
-        FirstUploadDrive.passwordNotChanged,
-      DriveCreateFailure(signInPasswordChanged: true) =>
-        FirstUploadDrive.passwordChangedNoDrive,
-      _ => FirstUploadDrive.failed,
-    };
+    await cubit.submit(firstDriveName, newDrivePassword: newDrivePassword);
+    if (cubit.state is DriveCreateSuccess) return FirstUploadDrive.made;
+    return passwordReplaced
+        ? FirstUploadDrive.passwordChangedNoDrive
+        : FirstUploadDrive.failed;
   } catch (e, stackTrace) {
     logger.e('Could not make My files for the first upload', e, stackTrace);
-    return FirstUploadDrive.failed;
+    return passwordReplaced
+        ? FirstUploadDrive.passwordChangedNoDrive
+        : FirstUploadDrive.failed;
   } finally {
     await cubit.close();
   }
@@ -147,7 +141,9 @@ Future<void> uploadIntoFirstDrive(
   required Future<void> Function() openCreateDrive,
   @visibleForTesting DriveCreateCubit Function()? newCubit,
   @visibleForTesting Future<String?> Function()? askNewDrivePassword,
-  @visibleForTesting Future<DrivePasswordChosen?> Function()? askPasswordChoice,
+  @visibleForTesting
+  Future<DrivePasswordChosen?> Function(ReplaceSignInPassword replace)?
+      askPasswordChoice,
 }) async {
   final profile = context.read<ProfileCubit>().state;
   if (profile is! ProfileLoggedIn) return;
@@ -183,9 +179,10 @@ Future<void> uploadIntoFirstDrive(
                 walletAddress: profile.user.walletAddress,
               ),
       askPasswordChoice: askPasswordChoice ??
-          () => showDrivePasswordChoiceDialog(
+          (replace) => showDrivePasswordChoiceDialog(
                 context,
                 walletAddress: profile.user.walletAddress,
+                replace: replace,
               ),
       onCreating: () {
         if (!context.mounted) return;
@@ -210,7 +207,6 @@ Future<void> uploadIntoFirstDrive(
         await selection.cancel();
         if (context.mounted) await openCreateDrive();
       case FirstUploadDrive.failed:
-      case FirstUploadDrive.passwordNotChanged:
       case FirstUploadDrive.passwordChangedNoDrive:
         if (context.mounted) {
           final messenger = ScaffoldMessenger.maybeOf(context);
@@ -219,8 +215,6 @@ Future<void> uploadIntoFirstDrive(
             showArDriveToast(
               messenger,
               text: switch (outcome) {
-                FirstUploadDrive.passwordNotChanged =>
-                  strings.drivePasswordChangeFailed,
                 FirstUploadDrive.passwordChangedNoDrive =>
                   strings.drivePasswordChangedDriveFailed,
                 _ => strings.firstDriveFailed,

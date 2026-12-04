@@ -137,7 +137,12 @@ void main() {
           arDriveAuth: auth,
         ),
         askNewDrivePassword: () async => fail('not a browser wallet'),
-        askPasswordChoice: () async => (newPassword: _strong),
+        // As the dialog does: it replaces before it closes, and stays open
+        // (here: is cancelled) when that fails.
+        askPasswordChoice: (replace) async =>
+            await replace(_strong) == SignInPasswordReplacement.replaced
+                ? (newPassword: _strong)
+                : null,
       );
     });
     await tester.pump(const Duration(milliseconds: 500));
@@ -159,15 +164,15 @@ void main() {
   });
 
   testWidgets(
-      'a new password that could not be saved says so, and nothing was '
-      'made', (tester) async {
+      'a new password that could not be saved makes nothing, and no toast '
+      'talks of a drive (the dialog said it)', (tester) async {
     when(() => auth.replaceSignInPassword(any()))
         .thenAnswer((_) async => throw StateError('disk full'));
 
     await upload(tester);
 
-    expect(find.text("Couldn't save your new password. No drive was created."),
-        findsOneWidget);
+    expect(find.textContaining('My files'), findsNothing);
+    expect(find.textContaining('new password is set'), findsNothing);
     verifyNever(() => driveDao.createDrive(
           name: any(named: 'name'),
           ownerAddress: any(named: 'ownerAddress'),

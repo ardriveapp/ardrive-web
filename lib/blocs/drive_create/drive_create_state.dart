@@ -68,12 +68,18 @@ class DriveCreateFailure extends DriveCreateState {
   /// makes the drive with it.
   final bool signInPasswordChanged;
 
+  /// "Choose a new one" was no longer offered when Create was pressed (a
+  /// private drive of theirs turned up meanwhile). Nothing was changed or
+  /// made.
+  final bool signInPasswordOfferWithdrawn;
+
   const DriveCreateFailure({
     required super.privacy,
     this.isPaymentError = false,
     this.walletCantMakeDriveKeys = false,
     this.signInPasswordNotReplaced = false,
     this.signInPasswordChanged = false,
+    this.signInPasswordOfferWithdrawn = false,
   });
 
   @override
@@ -84,6 +90,7 @@ class DriveCreateFailure extends DriveCreateState {
       walletCantMakeDriveKeys: walletCantMakeDriveKeys,
       signInPasswordNotReplaced: signInPasswordNotReplaced,
       signInPasswordChanged: signInPasswordChanged,
+      signInPasswordOfferWithdrawn: signInPasswordOfferWithdrawn,
     );
   }
 
@@ -94,6 +101,7 @@ class DriveCreateFailure extends DriveCreateState {
         walletCantMakeDriveKeys,
         signInPasswordNotReplaced,
         signInPasswordChanged,
+        signInPasswordOfferWithdrawn,
       ];
 }
 

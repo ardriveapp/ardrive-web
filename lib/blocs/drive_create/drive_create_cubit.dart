@@ -47,6 +47,19 @@ enum SignInPasswordOffer {
   offered,
 }
 
+/// How [DriveCreateCubit.replaceSignInPassword] went.
+enum SignInPasswordReplacement {
+  /// The new password is the sign-in password now.
+  replaced,
+
+  /// It couldn't be saved; the old one still signs in.
+  failed,
+
+  /// No longer offered (a private drive of theirs turned up); nothing
+  /// changed.
+  withdrawn,
+}
+
 class DriveCreateCubit extends Cubit<DriveCreateState> {
   final form = FormGroup({
     'privacy': FormControl<String>(
@@ -281,6 +294,40 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
     }
   }
 
+  /// The sign-in password as replaced through this cubit, if it was.
+  User? _replacedUser;
+
+  /// Replaces the sign-in password with [newPassword]; null when it couldn't
+  /// be (nothing changed then).
+  Future<User?> _replace(String newPassword) async {
+    try {
+      final user = await _arDriveAuth!.replaceSignInPassword(newPassword);
+      _replacedUser = user;
+      _signInPasswordReplacedHere = true;
+      return user;
+    } catch (e, stackTrace) {
+      logger.e('Could not change the sign-in password', e, stackTrace);
+      return null;
+    }
+  }
+
+  /// "Choose a new one" outside Create drive (the first upload's dialog):
+  /// replaces the sign-in password now, while the dialog that typed it is
+  /// still open, so it can say how that went and the browser can save it.
+  /// The next [submit] makes the drive with it.
+  Future<SignInPasswordReplacement> replaceSignInPassword(
+      String newPassword) async {
+    if (signInPasswordOffer != SignInPasswordOffer.offered) {
+      return SignInPasswordReplacement.withdrawn;
+    }
+    if (assessNewPassword(newPassword) != PasswordStrength.strong) {
+      throw ArgumentError('A strong new password is needed', 'newPassword');
+    }
+    return await _replace(newPassword) == null
+        ? SignInPasswordReplacement.failed
+        : SignInPasswordReplacement.replaced;
+  }
+
   /// The password a new private drive's key is made from: the drive password
   /// set or checked this session when there is one and the sign-in password
   /// is absent or unproven, otherwise the sign-in password.
@@ -371,8 +418,14 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
     _replacedThisTry = false;
 
     if (newSignInPassword != null) {
+      // Withdrawn since the form looked (a private drive of theirs turned
+      // up): said, and nothing is made with a password they didn't choose.
       if (signInPasswordOffer != SignInPasswordOffer.offered) {
-        throw StateError('Changing the sign-in password was not offered');
+        emit(DriveCreateFailure(
+          privacy: state.privacy,
+          signInPasswordOfferWithdrawn: true,
+        ));
+        return;
       }
       if (assessNewPassword(newSignInPassword) != PasswordStrength.strong) {
         throw ArgumentError(
@@ -449,14 +502,14 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
 
     // The new password first: a drive made with it while the device kept
     // the old one would leave the user two passwords.
-    User? replaced;
+    // A password replaced earlier through this cubit (a failed try, or the
+    // first upload's dialog) is the one the drive is made with.
+    User? replaced = _replacedUser;
     if (newSignInPassword != null) {
-      try {
-        replaced = await _arDriveAuth!.replaceSignInPassword(newSignInPassword);
-        _signInPasswordReplacedHere = true;
+      replaced = await _replace(newSignInPassword);
+      if (replaced != null) {
         _replacedThisTry = true;
-      } catch (e, stackTrace) {
-        logger.e('Could not change the sign-in password', e, stackTrace);
+      } else {
         if (!isClosed) {
           emit(DriveCreateFailure(
             privacy: state.privacy,
