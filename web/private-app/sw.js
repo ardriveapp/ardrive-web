@@ -997,7 +997,7 @@ importScripts('_pa/core.js');
     return new Response(html, { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...BASE_HEADERS } });
   }
   /** A page that could not be loaded: not the browser's bare error text. */
-  const failPage = () => shellPage(502, 'network', "Couldn\u2019t load this page.", 'Check your connection and try again.', '<button id="pa-reload" type="button" class="pa-btn pa-primary" onclick="location.reload()">Try again</button>');
+  const failPage = () => shellPage(502, 'network', "Couldn\u2019t load this page", 'Check your connection and try again.', '<button id="pa-reload" type="button" class="pa-btn pa-primary" onclick="location.reload()">Try again</button>');
 
   /** What is not the app's goes to the gateway only if it is a gateway route and a read; the rest is a 404 and never leaves the browser. */
   function passThrough(req, url, raw) {

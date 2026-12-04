@@ -129,6 +129,13 @@ body {
   justify-content: center;
   padding: 24px;
 }
+/* With the form up, the column hangs from where the empty form is centred (it is 468 px tall), so a hint or an error
+   under the field never moves what is being pressed. Browsers without :has() centre it. */
+#pa-root:has(#pa-form:not([hidden])) {
+  align-items: flex-start;
+  padding-top: max(24px, calc(50vh - 234px));
+  padding-top: max(24px, calc(50dvh - 234px));
+}
 .pa-col {
   width: 100%;
   max-width: 420px;
@@ -480,6 +487,7 @@ form .pa-btn {
 /* Without script nothing else on the page runs: one plain sentence. */
 #pa-noscript {
   margin: 0;
+  text-align: center;
   color: var(--text-high);
   font-size: var(--t-l);
 }
@@ -522,10 +530,9 @@ form .pa-btn {
   display: none;
 }
 
-/* "Copy forget link": a link-style button, centred like the card's other link buttons, 44 px to touch. */
+/* "Copy forget link": a link-style button under the hint, in line with it (its own padding is 8 px), 44 px to touch. */
 #pa-forget-link-row {
-  margin: 4px 0 0;
-  text-align: center;
+  margin: 0 0 0 18px;
 }
 #pa-forget-link {
   min-height: 44px;

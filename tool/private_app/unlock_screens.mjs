@@ -486,8 +486,12 @@ await ctl('configDelay=0');
   // The hint and "Copy forget link" are there while the box is ticked, and gone when it is not.
   const vis = () => page.evaluate(() => [!document.getElementById('pa-remember-hint').hidden, !document.getElementById('pa-forget-link-row').hidden]);
   const off = await vis();
+  const boxTop = () => page.evaluate(() => document.getElementById('pa-remember').getBoundingClientRect().top);
+  const before = await boxTop();
   await page.check('#pa-remember');
   const on = await vis();
+  const after = await boxTop();
+  row('ticking remember does not move the checkbox', before === after, `${before} -> ${after}`);
   const hint = await page.textContent('#pa-remember-hint');
   await page.uncheck('#pa-remember');
   const off2 = await vis();
@@ -649,7 +653,7 @@ await scenario('23-not-kept', 'opening', {
     await page.screenshot({ path: path.join(SHOTS, `24-load-failed-${scheme}-desktop.png`), fullPage: true });
   }
   const t = await page.evaluate(() => [document.getElementById('pa-heading').textContent, document.getElementById('pa-detail').textContent, document.getElementById('pa-reload').textContent]);
-  row('a page that cannot be loaded: styled, "Couldn’t load this page.", "Check your connection and try again.", Try again', t[0] === "Couldn’t load this page." && t[1] === 'Check your connection and try again.' && t[2] === 'Try again', JSON.stringify(t));
+  row('a page that cannot be loaded: styled, "Couldn’t load this page", "Check your connection and try again.", Try again', t[0] === "Couldn’t load this page" && t[1] === 'Check your connection and try again.' && t[2] === 'Try again', JSON.stringify(t));
   await ctl('down=0');
   await ctx.close();
 }
@@ -688,6 +692,7 @@ for (const [scheme, errEdge, errFg, link] of [['dark', 'rgb(192, 21, 30)', 'rgb(
     const page = await ctx.newPage();
     await page.goto(site('basic'));
     await until(page, 'password');
+    const offCentre = await page.evaluate(() => { const c = document.querySelector('.pa-col').getBoundingClientRect(); return Math.abs((c.top + c.bottom) / 2 - innerHeight / 2); }); // the empty form
     const tag = `${scheme} ${size}`;
     const phone = vp.width < 834;
     const open0 = await page.evaluate(() => ({ disabled: document.getElementById('pa-submit').disabled, required: document.getElementById('pa-password').required, novalidate: document.getElementById('pa-form').noValidate }));
@@ -718,7 +723,7 @@ for (const [scheme, errEdge, errFg, link] of [['dark', 'rgb(192, 21, 30)', 'rgb(
     const rv0 = await page.evaluate(() => ({ type: document.getElementById('pa-password').type, pressed: document.getElementById('pa-reveal').getAttribute('aria-pressed'), label: document.getElementById('pa-reveal').getAttribute('aria-label'), h: document.getElementById('pa-reveal').getBoundingClientRect().height }));
     await page.click('#pa-reveal');
     const rv1 = await page.evaluate(() => ({ type: document.getElementById('pa-password').type, pressed: document.getElementById('pa-reveal').getAttribute('aria-pressed'), label: document.getElementById('pa-reveal').getAttribute('aria-label') }));
-    row(`design (${tag}): the reveal toggle is a button with a label and a pressed state, and shows the password`, rv0.type === 'password' && rv0.pressed === 'false' && rv0.label === 'Show password' && rv0.h >= 44 && rv1.type === 'text' && rv1.pressed === 'true' && rv1.label === 'Hide password', JSON.stringify([rv0, rv1]));
+    row(`design (${tag}): the reveal toggle is a button with a label and a pressed state, and shows the password`, rv0.type === 'password' && rv0.pressed === 'false' && rv0.label === 'Show password' && rv0.h >= 44 && rv1.type === 'text' && rv1.pressed === 'true' && rv1.label === 'Show password', JSON.stringify([rv0, rv1]));
     // the footer link leaves the app: the new-window icon
     const ico = await page.evaluate(() => getComputedStyle(document.getElementById('pa-footer-link'), '::after').content);
     row(`design (${tag}): the footer link, which leaves the app, carries the new-window icon`, ico !== 'none' && ico !== 'normal', ico);
@@ -737,7 +742,7 @@ for (const [scheme, errEdge, errFg, link] of [['dark', 'rgb(192, 21, 30)', 'rgb(
       const rem = document.querySelector('.pa-check').getBoundingClientRect();
       return {
         cards: document.querySelectorAll('.pa-card, .pa-band, #pa-cover').length, shadow: getComputedStyle(document.querySelector('.pa-col')).boxShadow, bg: getComputedStyle(document.querySelector('.pa-col')).backgroundColor,
-        padding: root.paddingLeft + ' ' + root.paddingTop, colLeft: col.left, colWidth: col.width, maxWidth: getComputedStyle(document.querySelector('.pa-col')).maxWidth,
+        padding: root.paddingLeft + ' ' + root.paddingRight, colLeft: col.left, colWidth: col.width, maxWidth: getComputedStyle(document.querySelector('.pa-col')).maxWidth,
         mark: [mark.width, mark.height, Math.round(mark.left + mark.width / 2 - document.documentElement.clientWidth / 2)],
         titleAlign: t.textAlign, titleWeight: t.fontWeight, titleTop: Math.round(title.getBoundingClientRect().top - mark.bottom),
         headingAlign: g.textAlign, headingWeight: g.fontWeight, detailAlign: d.textAlign, detailGap: Math.round(document.getElementById('pa-detail').getBoundingClientRect().top - document.getElementById('pa-heading').getBoundingClientRect().bottom),
@@ -745,7 +750,7 @@ for (const [scheme, errEdge, errFg, link] of [['dark', 'rgb(192, 21, 30)', 'rgb(
         fieldGap: Math.round(field.top - document.getElementById('pa-detail').getBoundingClientRect().bottom), checkGap: Math.round(rem.top - Math.max(field.bottom, document.getElementById('pa-message').textContent ? document.getElementById('pa-message').getBoundingClientRect().bottom : 0)), btnGap: Math.round(btn.top - rem.bottom),
       };
     });
-    row(`design (${tag}): a bare centred column (no card, band, cover or shadow), 24 px around it${phone ? '' : ', at most 420 wide'}`, geo.cards === 0 && geo.shadow === 'none' && geo.bg === 'rgba(0, 0, 0, 0)' && geo.padding === '24px 24px' && (phone ? geo.colLeft === 24 : geo.colWidth <= 420 && geo.maxWidth === '420px'), JSON.stringify({ cards: geo.cards, shadow: geo.shadow, padding: geo.padding, colLeft: geo.colLeft, colWidth: geo.colWidth }));
+    row(`design (${tag}): a bare centred column (no card, band, cover or shadow), 24 px at its sides, in the middle of the page${phone ? '' : ', at most 420 wide'}`, geo.cards === 0 && geo.shadow === 'none' && geo.bg === 'rgba(0, 0, 0, 0)' && geo.padding === '24px 24px' && offCentre <= 8 && (phone ? geo.colLeft === 24 : geo.colWidth <= 420 && geo.maxWidth === '420px'), JSON.stringify({ cards: geo.cards, shadow: geo.shadow, padding: geo.padding, offCentre, colLeft: geo.colLeft, colWidth: geo.colWidth }));
     row(`design (${tag}): the 64 px ArDrive mark is centred, the title is heading4 Bold centred 16 px under it, the heading and line are centred`, geo.mark[0] === 64 && geo.mark[1] === 64 && Math.abs(geo.mark[2]) <= 1 && geo.titleAlign === 'center' && geo.titleWeight === '700' && geo.titleTop === 16 && geo.headingAlign === 'center' && geo.headingWeight === '600' && geo.detailAlign === 'center' && geo.detailGap === 6, JSON.stringify(geo));
     row(`design (${tag}): the field is 49 px and full width, 16 px under the line; 12 px to the checkbox; 16 px to the 48 px full-width button`, geo.fieldH === 49 && geo.fieldW === geo.colInner && geo.fieldGap === 16 && geo.checkGap === 12 && geo.btnH === 48 && geo.btnW === geo.colInner, JSON.stringify(geo));
     // the face is Wavehaus, from the release's font files

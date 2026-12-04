@@ -53,8 +53,6 @@
     checking: 'Checking the password',
     hint: 'Anyone using this browser can open it.',
     forgetLink: 'Copy forget link',
-    showPassword: 'Show password',
-    hidePassword: 'Hide password',
     notKept: "This browser didn\u2019t keep it. You\u2019ll need it again next time.",
     holdToCopy: 'Press and hold to copy.',
     details: 'Copy details',
@@ -87,7 +85,6 @@
     const pw = st === 'password' || st === 'new-password';
     const b = el('pa-reveal');
     b.setAttribute('aria-pressed', String(on && pw));
-    b.setAttribute('aria-label', on && pw ? STRINGS.hidePassword : STRINGS.showPassword);
     if (pw) el('pa-password').type = on ? 'text' : 'password';
   }
   let ownerTitle = '';
@@ -391,6 +388,7 @@
       const on = !shared && rememberBox.checked;
       el('pa-remember-hint').hidden = !on;
       el('pa-forget-link-row').hidden = !on;
+      if (!on) el('pa-copy-fallback').hidden = true; // the link, where it could not be copied
     };
     rememberBox.addEventListener('change', syncRemember);
     syncRemember();
