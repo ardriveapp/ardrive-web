@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog_cubit.dart';
 import 'package:ardrive/blocs/create_manifest/create_manifest_cubit.dart';
 import 'package:ardrive/components/create_manifest_form.dart';
+import 'package:ardrive/components/folder_picker_body.dart';
 import 'package:ardrive/core/activity_tracker.dart';
 import 'package:ardrive/services/config/app_config.dart';
 import 'package:ardrive/services/config/config_service.dart';
@@ -60,6 +61,8 @@ void main() {
     cubit = _MockCreateManifestCubit();
     when(() => cubit.isLoadingFolder(any())).thenReturn(false);
     when(() => cubit.loadParentFolder()).thenAnswer((_) async {});
+    when(() => cubit.loadFolder(any())).thenAnswer((_) async {});
+    when(() => cubit.driveName).thenReturn('My drive');
     when(() => cubit.checkForConflicts(any())).thenAnswer((_) async {});
     when(() => cubit.reCheckConflicts(any())).thenAnswer((_) async {});
     when(() => cubit.confirmRevision(any())).thenAnswer((_) async {});
@@ -116,7 +119,7 @@ void main() {
   CreateManifestFolderLoadSuccess picker() => CreateManifestFolderLoadSuccess(
         viewingRootFolder: true,
         viewingFolder: FolderWithContents(
-          folder: folder('root', name: 'My drive'),
+          folder: folder('root', name: 'internal-root-name'),
           subfolders: const [],
           files: const [],
         ),
@@ -169,15 +172,65 @@ void main() {
       await tester.pump();
     });
 
-    testWidgets('never say manifest', (tester) async {
+    testWidgets('say once that a deployment is an Arweave manifest',
+        (tester) async {
       await pumpForm(tester, picker());
 
-      expect(find.textContaining(RegExp('manifest', caseSensitive: false)),
-          findsNothing);
       expect(
-        find.textContaining('Arweave address', findRichText: true),
+        find.textContaining('as an Arweave manifest', findRichText: true),
         findsOneWidget,
       );
+    });
+
+    testWidgets('fit a desktop window with nothing to scroll', (tester) async {
+      await pumpForm(tester, picker());
+
+      for (final scrollable in tester
+          .stateList<ScrollableState>(find.byType(Scrollable))
+          .where((s) => s.axisDirection == AxisDirection.down)) {
+        expect(scrollable.position.maxScrollExtent, 0);
+      }
+    });
+
+    testWidgets('Change opens the folder list, and Use this folder returns',
+        (tester) async {
+      await pumpForm(tester, picker());
+      await tester.enterText(find.byType(TextField).first, 'my-site');
+      await tester.enterText(find.byType(TextField).last, 'a' * 43);
+      await tester.pump();
+
+      await tester.tap(primary('Change'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(FolderPickerBody), findsOneWidget);
+      expect(find.text('Create folder'), findsNothing);
+
+      await tester.tap(primary('Use this folder'));
+      await tester.pump();
+
+      expect(find.byType(FolderPickerBody), findsNothing);
+      expect(find.text('my-site'), findsOneWidget);
+      expect(find.text('a' * 43), findsOneWidget);
+      expect(
+        tester.widget<ArDriveButtonNew>(primary('Review')).isDisabled,
+        isFalse,
+        reason: 'the name typed before is still a name',
+      );
+      verifyNever(() => cubit.loadFolder(any()));
+    });
+
+    testWidgets('Cancel in the folder list keeps the folder chosen before',
+        (tester) async {
+      await pumpForm(tester, picker());
+
+      await tester.tap(primary('Change'));
+      await tester.pumpAndSettle();
+      await tester.tap(primary('Cancel'));
+      await tester.pump();
+
+      expect(find.byType(CreateManifestForm), findsOneWidget);
+      expect(find.byType(FolderPickerBody), findsNothing);
+      verify(() => cubit.loadFolder('root')).called(1);
     });
 
     testWidgets('Cancel is the close button, and so is the X', (tester) async {
@@ -462,6 +515,9 @@ void main() {
           enableManifestCreationButton: true,
         ),
       );
+
+      await tester.tap(primary('Change'));
+      await tester.pumpAndSettle();
 
       final back = tester.getSemantics(find.bySemanticsLabel('Back'));
       expect(back.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);

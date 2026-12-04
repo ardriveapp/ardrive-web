@@ -34,7 +34,7 @@
   "@aggreeToTerms_main": {
     "description": "Checkbox for agreeing to the terms of service and privacy policy"
   },
-  "aManifestIsASpecialKindOfFile": "A deployment publishes a folder at one Arweave address, with each file at a friendly path.",
+  "aManifestIsASpecialKindOfFile": "A deployment publishes a folder as an Arweave manifest, with each file at a friendly path.",
   "@aManifestIsASpecialKindOfFile": {
     "description": "Simple explanation of what a manifest is"
   },
@@ -6447,6 +6447,8 @@
   "@logsExportFailedNotice": {"description": "Notice in Help when exporting the logs failed."},
   "logsExportedWebNotice": "Logs exported. They were saved to your downloads.",
   "@logsExportedWebNotice": {"description": "Notice in Help on the web once the logs were exported."},
+  "deploymentUseFolder": "Use this folder",
+  "@deploymentUseFolder": {"description": "Button in the new deployment dialog that chooses the folder in view"},
   "deploymentFolder": "Folder",
   "@deploymentFolder": {"description": "Label above the folder list in the new deployment dialog"},
   "deploymentFallbackLabel": "Fallback page (optional)",

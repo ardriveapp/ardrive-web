@@ -34,7 +34,7 @@
   "@aggreeToTerms_main": {
     "description": "Checkbox for agreeing to the terms of service and privacy policy"
   },
-  "aManifestIsASpecialKindOfFile": "डिप्लॉयमेंट किसी फ़ोल्डर को एक ही Arweave पते पर पब्लिश करता है, जिसमें हर फ़ाइल का पाथ आसानी से पढ़ा जा सकता है।",
+  "aManifestIsASpecialKindOfFile": "डिप्लॉयमेंट किसी फ़ोल्डर को Arweave मैनिफ़ेस्ट के रूप में पब्लिश करता है, जिसमें हर फ़ाइल का पाथ आसानी से पढ़ा जा सकता है।",
   "@aManifestIsASpecialKindOfFile": {
     "description": "Simple explanation of what a manifest is"
   },
@@ -8409,6 +8409,7 @@
   "@logsExportFailedNotice": {"description": "Notice in Help when exporting the logs failed."},
   "logsExportedWebNotice": "लॉग निर्यात हो गए। वे आपके डाउनलोड में सहेजे गए।",
   "@logsExportedWebNotice": {"description": "Notice in Help on the web once the logs were exported."},
+  "deploymentUseFolder": "यह फ़ोल्डर इस्तेमाल करें",
   "deploymentFolder": "फ़ोल्डर",
   "deploymentFallbackLabel": "फ़ॉलबैक पेज (वैकल्पिक)",
   "deploymentFallbackHelp": "डिप्लॉयमेंट का कोई पाथ मौजूद न होने पर दिखाया जाता है, जैसे 404 पेज। उसकी फ़ाइल का ट्रांज़ैक्शन ID डालें।",

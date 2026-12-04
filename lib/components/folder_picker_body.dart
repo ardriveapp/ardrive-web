@@ -7,8 +7,8 @@ import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 
 /// The folder list a picker dialog shows: the folder in view, its subfolders
-/// to open and its files, greyed, for context. Move and Recreate folder both
-/// use it, inside [ArDriveStandardModalNew]'s content.
+/// to open and its files, greyed, for context. Move, Recreate folder and New
+/// deployment use it, inside [ArDriveStandardModalNew]'s content.
 ///
 /// While [enabled] is false (the dialog's work is running) nothing opens.
 class FolderPickerBody extends StatelessWidget {
@@ -20,7 +20,7 @@ class FolderPickerBody extends StatelessWidget {
     required this.isFolderEnabled,
     required this.onOpenFolder,
     required this.onBack,
-    required this.onCreateFolder,
+    this.onCreateFolder,
     this.enabled = true,
   });
 
@@ -30,7 +30,10 @@ class FolderPickerBody extends StatelessWidget {
   final bool Function(FolderEntry folder) isFolderEnabled;
   final void Function(String folderId) onOpenFolder;
   final VoidCallback onBack;
-  final VoidCallback onCreateFolder;
+
+  /// Null leaves out the Create folder button, where a new, empty folder is no
+  /// use.
+  final VoidCallback? onCreateFolder;
   final bool enabled;
 
   /// The most the list is tall; a short window gets less.
@@ -164,19 +167,21 @@ class FolderPickerBody extends StatelessWidget {
           ),
         ),
         Divider(color: colorTokens.strokeLow, height: 1),
-        const SizedBox(height: ArDriveSpacing.sm),
-        ArDriveButtonNew(
-          variant: ButtonVariant.outline,
-          size: ArDriveButtonSize.compact,
-          typography: typography,
-          isDisabled: !enabled,
-          icon: ArDriveIcons.iconNewFolder1(
-            size: 16,
-            color: colorTokens.textLink,
+        if (onCreateFolder != null) ...[
+          const SizedBox(height: ArDriveSpacing.sm),
+          ArDriveButtonNew(
+            variant: ButtonVariant.outline,
+            size: ArDriveButtonSize.compact,
+            typography: typography,
+            isDisabled: !enabled,
+            icon: ArDriveIcons.iconNewFolder1(
+              size: 16,
+              color: colorTokens.textLink,
+            ),
+            text: l10n.createFolderEmphasized,
+            onPressed: onCreateFolder,
           ),
-          text: l10n.createFolderEmphasized,
-          onPressed: onCreateFolder,
-        ),
+        ],
       ],
     );
   }
