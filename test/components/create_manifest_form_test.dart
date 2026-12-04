@@ -218,10 +218,12 @@ void main() {
       Future<void> openPhotos(
         WidgetTester tester, {
         bool reviewable = true,
+        String? fallback,
       }) async {
         await pumpForm(tester, picker(), states: states.stream);
         await tester.enterText(find.byType(TextField).first, 'my-site');
-        await tester.enterText(find.byType(TextField).last, 'a' * 43);
+        await tester.enterText(
+            find.byType(TextField).last, fallback ?? 'a' * 43);
         await tester.pump();
         await tester.tap(primary('Change'));
         await tester.pumpAndSettle();
@@ -271,6 +273,32 @@ void main() {
           tester.widget<ArDriveButtonNew>(primary('Review')).isDisabled,
           isTrue,
         );
+      });
+
+      testWidgets('and a wrong fallback page still says so afterwards',
+          (tester) async {
+        await openPhotos(tester, reviewable: false, fallback: 'abc');
+        expect(find.text('Invalid transaction ID'), findsNothing);
+        await tester.tap(primary('Use this folder'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Invalid transaction ID'), findsOneWidget);
+
+        await tester.enterText(find.byType(TextField).last, 'a' * 43);
+        await tester.pumpAndSettle();
+        expect(find.text('Invalid transaction ID'), findsNothing);
+      });
+
+      testWidgets('with a button a screen reader names with the folder',
+          (tester) async {
+        final semantics = tester.ensureSemantics();
+        await pumpForm(tester, picker());
+
+        expect(
+          tester.getSemantics(primary('Change')),
+          containsSemantics(label: 'My drive\nChange', hasTapAction: true),
+        );
+        semantics.dispose();
       });
 
       testWidgets('but not while a folder is loading', (tester) async {

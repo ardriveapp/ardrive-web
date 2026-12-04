@@ -894,30 +894,35 @@ class _CreateManifestFormState extends State<CreateManifestForm> {
             ),
           ),
           const SizedBox(height: ArDriveSpacing.xs),
-          Row(
-            children: [
-              ArDriveIcons.folderOutline(size: 20, color: colorTokens.iconMid),
-              const SizedBox(width: ArDriveSpacing.xs),
-              Expanded(
-                child: Text(
-                  _folderName(state),
-                  overflow: TextOverflow.ellipsis,
-                  style: typography.paragraphLarge(color: colorTokens.textHigh),
+          // One button to a screen reader, named with the folder it changes.
+          MergeSemantics(
+            child: Row(
+              children: [
+                ArDriveIcons.folderOutline(
+                    size: 20, color: colorTokens.iconMid),
+                const SizedBox(width: ArDriveSpacing.xs),
+                Expanded(
+                  child: Text(
+                    _folderName(state),
+                    overflow: TextOverflow.ellipsis,
+                    style:
+                        typography.paragraphLarge(color: colorTokens.textHigh),
+                  ),
                 ),
-              ),
-              const SizedBox(width: ArDriveSpacing.sm),
-              ArDriveButtonNew(
-                variant: ButtonVariant.outline,
-                size: ArDriveButtonSize.compact,
-                typography: typography,
-                // While a folder loads, the one on screen is not the one chosen.
-                isDisabled: _submitting || cubit.isLoadingFolder(state),
-                text: l10n.settingsChange,
-                onPressed: () => setState(
-                  () => _folderBeforeChoosing = state.viewingFolder.folder.id,
+                const SizedBox(width: ArDriveSpacing.sm),
+                ArDriveButtonNew(
+                  variant: ButtonVariant.outline,
+                  size: ArDriveButtonSize.compact,
+                  typography: typography,
+                  // While a folder loads, the one on screen is not the one chosen.
+                  isDisabled: _submitting || cubit.isLoadingFolder(state),
+                  text: l10n.settingsChange,
+                  onPressed: () => setState(
+                    () => _folderBeforeChoosing = state.viewingFolder.folder.id,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
           const SizedBox(height: ArDriveSpacing.xs),
           Text(
@@ -925,23 +930,20 @@ class _CreateManifestFormState extends State<CreateManifestForm> {
             style: typography.paragraphSmall(color: colorTokens.textMid),
           ),
           const SizedBox(height: ArDriveSpacing.md),
-          ArDriveTextFieldNew(
-            label: l10n.deploymentFallbackLabel,
-            controller: _fallbackController,
-            textStyle: typography.code(),
-            isEnabled: !_submitting,
-            onChanged: (value) {
-              cubit.setFallbackTxId(value);
-            },
-            validator: (value) {
-              if (value == null || value.isEmpty) {
-                return null;
-              }
-
-              return isValidArweaveTxId(value)
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _fallbackController,
+            builder: (context, value, _) => ArDriveTextFieldNew(
+              label: l10n.deploymentFallbackLabel,
+              controller: _fallbackController,
+              textStyle: typography.code(),
+              isEnabled: !_submitting,
+              onChanged: cubit.setFallbackTxId,
+              // Read from the text, not found by a validator as it is typed:
+              // the field is a new one after a folder is chosen.
+              errorMessage: value.text.isEmpty || isValidArweaveTxId(value.text)
                   ? null
-                  : l10n.deploymentInvalidTxId;
-            },
+                  : l10n.deploymentInvalidTxId,
+            ),
           ),
           const SizedBox(height: ArDriveSpacing.xs),
           Text(
