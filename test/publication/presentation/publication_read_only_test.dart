@@ -214,6 +214,7 @@ void main() {
               downloadsSelection: downloadsSelection,
               onDownload: () {},
               onCopyLink: () {},
+              onShowQrCode: () {},
             ),
           ),
         ),

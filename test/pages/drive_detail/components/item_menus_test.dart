@@ -3,6 +3,7 @@ import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/components/dropdown_item.dart';
 import 'package:ardrive/pages/drive_detail/components/item_menus.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
+import 'package:ardrive/publication/domain/publication_mode.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -50,6 +51,7 @@ void main() {
     bool isOwner = true,
     String contentType = 'image/png',
     String? status,
+    String dataTxId = 'data-tx',
   }) =>
       FileDataTableItem(
         driveId: 'drive-a',
@@ -63,7 +65,7 @@ void main() {
         contentType: contentType,
         index: 0,
         isOwner: isOwner,
-        dataTxId: 'data-tx',
+        dataTxId: dataTxId,
         metadataTx: null,
         dataTx: null,
         pinnedDataOwnerAddress: null,
@@ -296,6 +298,8 @@ void main() {
           'Preview',
           '|',
           'Share file',
+          'Copy file link',
+          'File link QR code',
           '|',
           'Download',
           '|',
@@ -336,6 +340,47 @@ void main() {
       expect(items.first, 'Share file');
     });
 
+    // The file's own link is the gateway's, so only a public file with its
+    // data on the way has one.
+    testWidgets('Copy file link and QR code: public files with data only',
+        (tester) async {
+      Future<List<String>> menu(FileDataTableItem item, Drive drive) => labels(
+            tester,
+            (context) => fileMenuItems(
+              context,
+              file: item,
+              drive: drive,
+              onMoreInfo: () {},
+            ),
+          );
+
+      final shared = await menu(file(), drive());
+      expect(
+        shared.sublist(
+            shared.indexOf('Share file'), shared.indexOf('Share file') + 3),
+        ['Share file', 'Copy file link', 'File link QR code'],
+      );
+
+      for (final (name, items) in [
+        ('private drive', await menu(file(), drive(privacy: 'private'))),
+        (
+          'no data tx yet',
+          await menu(file(dataTxId: ''), drive()),
+        ),
+        (
+          'pending',
+          await menu(file(status: TransactionStatus.pending), drive()),
+        ),
+        (
+          'failed',
+          await menu(file(status: TransactionStatus.failed), drive()),
+        ),
+      ]) {
+        expect(items, isNot(contains('Copy file link')), reason: name);
+        expect(items, isNot(contains('File link QR code')), reason: name);
+      }
+    });
+
     testWidgets('still uploading: the status check sits by More info',
         (tester) async {
       final items = await labels(
@@ -349,6 +394,52 @@ void main() {
       );
       expect(items.sublist(items.length - 2),
           ['Check upload status', 'More info']);
+    });
+  });
+
+  // A publication's visitors copy the page's link, and scan it.
+  group('on a publication', () {
+    setUp(() => PublicationMode.debugSet('publication.json'));
+    tearDown(() => PublicationMode.debugSet(null));
+
+    testWidgets('QR code follows Copy link on a drive, a folder and a file',
+        (tester) async {
+      final drive_ = await labels(
+        tester,
+        (context) => driveMenuItems(
+          context,
+          drive: drive(),
+          isOwner: false,
+          isSynced: true,
+          isSyncing: false,
+          onMoreInfo: () {},
+        ),
+      );
+      final folder_ = await labels(
+        tester,
+        (context) => folderMenuItems(
+          context,
+          folder: folder(isOwner: false),
+          drive: drive(),
+          zipName: () => 'Trips',
+          onMoreInfo: () {},
+        ),
+      );
+      final file_ = await labels(
+        tester,
+        (context) => fileMenuItems(
+          context,
+          file: file(isOwner: false),
+          drive: drive(),
+          onMoreInfo: () {},
+        ),
+      );
+      for (final items in [drive_, folder_, file_]) {
+        expect(items, contains('Copy link'));
+        expect(items[items.indexOf('Copy link') + 1], 'Show QR code');
+        // Share and the file's gateway link are the owner's app, not a page.
+        expect(items, isNot(contains('Copy file link')));
+      }
     });
   });
 }

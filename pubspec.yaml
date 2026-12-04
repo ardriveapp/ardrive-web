@@ -185,6 +185,7 @@ dependencies:
   # the web build uses the browser's String.normalize instead. See
   # lib/publication/domain/sealed/sealing_platform_vm.dart.
   unorm_dart: 0.3.3
+  qr: ^3.0.1
 
 dependency_overrides:
   stripe_js:

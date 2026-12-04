@@ -26,6 +26,9 @@ class ArDriveCopyField extends StatefulWidget {
     this.isSecret = false,
     this.alignsWithSecret = false,
     this.isMonospace = false,
+    this.trailing,
+    this.copyLabelWidth,
+    this.reservesTrailingSlot = false,
   }) : assert(!isSecret || revealLabel != null,
             'A secret needs a label for its reveal control');
 
@@ -59,12 +62,48 @@ class ArDriveCopyField extends StatefulWidget {
   /// character can be told apart. A link stays in the body face.
   final bool isMonospace;
 
+  /// A control for the value, such as an icon button for its QR code, always
+  /// right after Copy.
+  final Widget? trailing;
+
+  /// The width Copy takes, when this field sits above or below another whose
+  /// Copy has a different label: both get the wider one's, so their fields,
+  /// reveal slots and labels end on the same edges. See [labelWidth].
+  final double? copyLabelWidth;
+
+  /// Whether to keep the trailing control's room when there is none: for a
+  /// field above or below one that has it.
+  final bool reservesTrailingSlot;
+
+  /// The width of the trailing control's place.
+  static const trailingWidth = 24.0;
+
+  /// The width of the widest of [labels] as Copy draws them.
+  static double labelWidth(BuildContext context, Iterable<String> labels) {
+    final style = ArDriveTypographyNew.of(context)
+        .paragraphNormal(fontWeight: ArFontWeight.semiBold);
+    var widest = 0.0;
+    for (final label in labels) {
+      final painter = TextPainter(
+        text: TextSpan(text: label, style: style),
+        textDirection: TextDirection.ltr,
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 1,
+      )..layout();
+      if (painter.width > widest) widest = painter.width;
+      painter.dispose();
+    }
+    // A little over, for the underline and rounding.
+    return widest.ceilToDouble() + 2;
+  }
+
   @override
   State<ArDriveCopyField> createState() => _ArDriveCopyFieldState();
 }
 
 class _ArDriveCopyFieldState extends State<ArDriveCopyField> {
   static const _revealSlotWidth = 36.0;
+  static const _trailingRingRoom = 2.0;
 
   late final TextEditingController _controller =
       TextEditingController(text: widget.text);
@@ -169,6 +208,13 @@ class _ArDriveCopyFieldState extends State<ArDriveCopyField> {
     );
   }
 
+  Widget _copyLink() => ArDriveLink(
+        key: _copyKey,
+        text: widget.copyLabel,
+        onTap: _copy,
+        isAction: true,
+      );
+
   @override
   Widget build(BuildContext context) {
     final typography = ArDriveTypographyNew.of(context);
@@ -256,12 +302,31 @@ class _ArDriveCopyFieldState extends State<ArDriveCopyField> {
               ),
             ],
             const SizedBox(width: ArDriveSpacing.sm),
-            ArDriveLink(
-              key: _copyKey,
-              text: widget.copyLabel,
-              onTap: _copy,
-              isAction: true,
-            ),
+            widget.copyLabelWidth == null
+                ? _copyLink()
+                : SizedBox(
+                    width: widget.copyLabelWidth,
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: _copyLink(),
+                    ),
+                  ),
+            // One place for it, in every variant: right after Copy. A row that
+            // has no control of its own but sits above or below one that does
+            // reserves the same room, so the rows' fields still end together.
+            if (widget.trailing != null || widget.reservesTrailingSlot)
+              Padding(
+                // The focus ring is drawn 2 px outside its control; the extra
+                // 2 px keeps it inside the field's padding.
+                padding: const EdgeInsetsDirectional.only(
+                  start: ArDriveSpacing.xs,
+                  end: _trailingRingRoom,
+                ),
+                child: SizedBox(
+                  width: ArDriveCopyField.trailingWidth,
+                  child: widget.trailing,
+                ),
+              ),
           ],
         ),
       ],

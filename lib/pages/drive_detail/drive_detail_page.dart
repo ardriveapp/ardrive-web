@@ -797,6 +797,8 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
       onDownload: () => _downloadFromPublicationHeader(state),
       onCopyLink: () =>
           copyPublicationLink(context, folderId: state.folderInView.folder.id),
+      onShowQrCode: () => showPublicationQrCode(context,
+          folderId: state.folderInView.folder.id),
     );
   }
 
@@ -2093,6 +2095,7 @@ class PublicationRootHeader {
     required this.titleKey,
     required this.onDownload,
     required this.onCopyLink,
+    required this.onShowQrCode,
   });
 
   final BuildContext context;
@@ -2102,6 +2105,7 @@ class PublicationRootHeader {
   final GlobalKey titleKey;
   final VoidCallback onDownload;
   final VoidCallback onCopyLink;
+  final VoidCallback onShowQrCode;
 
   /// The List/Gallery switch under the header, where the folder bar that
   /// holds it elsewhere is not shown.
@@ -2123,6 +2127,7 @@ class PublicationRootHeader {
         downloadsSelection: selecting,
         onDownload: onDownload,
         onCopyLink: onCopyLink,
+        onShowQrCode: onShowQrCode,
       );
 
   /// The header as the first sliver of its list's scroll: it moves up with
@@ -2149,6 +2154,7 @@ class PublicationRootHeader {
                 downloadsSelection: selecting,
                 onDownload: onDownload,
                 onCopyLink: onCopyLink,
+                onShowQrCode: onShowQrCode,
               ),
               if (below != null) below,
             ],
@@ -2162,6 +2168,7 @@ class PublicationRootHeader {
             downloadsSelection: selecting,
             onDownload: onDownload,
             onCopyLink: onCopyLink,
+            onShowQrCode: onShowQrCode,
           ),
         ),
       );
