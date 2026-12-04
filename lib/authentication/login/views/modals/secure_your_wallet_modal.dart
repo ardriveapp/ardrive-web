@@ -108,7 +108,8 @@ class _SecureYourWalletWidgetState extends State<SecureYourWalletWidget> {
 
   Future<void> _suggest() async {
     final words = await loadPassphraseWords(DefaultAssetBundle.of(context));
-    if (!mounted) return;
+    // Not over a password being submitted.
+    if (!mounted || _isProcessing) return;
     final phrase = suggestPassphrase(words);
     // The caret after it, not the whole of it selected.
     final filled = TextEditingValue(
