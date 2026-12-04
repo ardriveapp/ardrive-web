@@ -6924,10 +6924,10 @@
   },
   "newPasswordBody": "यह आपकी प्राइवेट फ़ाइलों को लॉक करता है। ArDrive इसे रिकवर नहीं कर सकता, इसलिए इसे किसी सुरक्षित जगह रखें।",
   "@newPasswordBody": {
-  "newPasswordBodyShort": "यह आपकी प्राइवेट फ़ाइलों को लॉक करता है।",
-  "@newPasswordBodyShort": {"description": "Under the title of the password step for a new account, above a checkbox that says ArDrive can't recover the password."},
     "description": "Under the title of the password step for a new account."
   },
+  "newPasswordBodyShort": "यह आपकी प्राइवेट फ़ाइलों को लॉक करता है।",
+  "@newPasswordBodyShort": {"description": "Under the title of the password step for a new account, above a checkbox that says ArDrive can't recover the password."},
   "newPasswordTooShort": "कम से कम 12 अक्षर इस्तेमाल करें।",
   "@newPasswordTooShort": {
     "description": "A new account's password is too short."

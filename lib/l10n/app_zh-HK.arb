@@ -6924,10 +6924,10 @@
   },
   "newPasswordBody": "它會鎖定你的私人檔案。ArDrive 無法找回它，請妥善保管。",
   "@newPasswordBody": {
-  "newPasswordBodyShort": "它會鎖定你的私人檔案。",
-  "@newPasswordBodyShort": {"description": "Under the title of the password step for a new account, above a checkbox that says ArDrive can't recover the password."},
     "description": "Under the title of the password step for a new account."
   },
+  "newPasswordBodyShort": "它會鎖定你的私人檔案。",
+  "@newPasswordBodyShort": {"description": "Under the title of the password step for a new account, above a checkbox that says ArDrive can't recover the password."},
   "newPasswordTooShort": "至少使用 12 個字元。",
   "@newPasswordTooShort": {
     "description": "A new account's password is too short."

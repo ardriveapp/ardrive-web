@@ -185,6 +185,13 @@ void main() {
         await enterBoth(tester, 'short');
         expect(find.text('Use at least 12 characters.'), findsOneWidget);
         expect(continueEnabled(tester), isFalse);
+
+        // And must say it's saved, like any other new account.
+        await enterBoth(tester, 'my cat likes tuna fish');
+        expect(continueEnabled(tester), isTrue);
+        await tester.tap(savedTick);
+        await tester.pumpAndSettle();
+        expect(continueEnabled(tester), isFalse);
       });
     }
 
