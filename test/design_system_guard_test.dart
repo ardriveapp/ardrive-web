@@ -161,6 +161,8 @@ const _spinnerExceptions = {
 };
 
 const _colourExceptions = {
+  'lib/components/qr_code/qr_code_view.dart':
+      'a QR code is black on white in both themes: phone cameras read dark on light',
   'lib/turbo/topup/views/unified/wallet_connection_view.dart':
       'wallet and token brand colours',
   'lib/turbo/topup/views/unified/inline_crypto_payment.dart':

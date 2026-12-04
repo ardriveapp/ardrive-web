@@ -8703,5 +8703,16 @@
   "publishPrivateViewHint": "この選択は誰にでも見えます。",
   "galleryHintMessage": "写真が中心ですか？ギャラリー表示をお試しください。",
   "galleryHintTry": "試す",
-  "privateDriveCaption": "暗号化済み。鍵を持つ人だけが見られます"
+  "privateDriveCaption": "暗号化済み。鍵を持つ人だけが見られます",
+  "qrCode": "QRコード",
+  "qrKeyInLink": "スキャンした人は誰でも開けます。",
+  "qrNeedsPassword": "スキャンした人にはパスワードも必要です。",
+  "copyFileLink": "ファイルのリンクをコピー",
+  "qrCodeFor": "{title}のQRコード",
+  "qrNeedsAccessKey": "スキャンした人にはアクセスキーも必要です。",
+  "qrTooLong": "このリンクはQRコードには長すぎます。",
+  "qrShow": "QRコードを表示",
+  "qrFileLinkCode": "ファイルリンクのQRコード",
+  "qrFileLink": "ファイルリンク",
+  "qrTooLarge": "大きすぎてここには表示できません。ダウンロードしてスキャンしてください。"
 }

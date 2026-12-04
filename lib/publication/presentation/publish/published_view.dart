@@ -1,4 +1,5 @@
 import 'package:ardrive/core/crypto/file_keys.dart';
+import 'package:ardrive/components/qr_code/qr_code_dialog.dart';
 import 'package:ardrive/publication/domain/file_page.dart';
 import 'package:ardrive/publication/domain/private_page.dart';
 import 'package:ardrive/publication/domain/sealed/seal_codec.dart' show b64u;
@@ -239,7 +240,8 @@ class _PublishedViewState extends State<PublishedView> {
       widget.onUpdate();
     }
 
-    return ArDriveStandardModalNew(
+    return QrSwapHost(
+        child: ArDriveStandardModalNew(
       title: strings.publishedToWeb,
       width: _publishedWidth,
       scrollableContent: true,
@@ -349,6 +351,16 @@ class _PublishedViewState extends State<PublishedView> {
             PublishedLink(
               // A password app's link to share has no key in it.
               link: _link(latest.txId, withKey: !_hasPassword),
+              qrTitle: _isApp
+                  ? strings.publicationPrivateApp
+                  : _isPrivatePage
+                      ? strings.publicationPrivatePage
+                      : widget.file?.name ??
+                          widget.folder?.name ??
+                          widget.drive.name,
+              qrTitleIsFileName:
+                  !_isApp && !_isPrivatePage && widget.file != null,
+              needsPassword: _hasPassword,
               isSecret: _fileKey != null && !_hasPassword,
               note: [
                 if (_isApp)
@@ -427,6 +439,6 @@ class _PublishedViewState extends State<PublishedView> {
             action: () => openUrl(url: _link(latest.txId)),
           ),
       ],
-    );
+    ));
   }
 }

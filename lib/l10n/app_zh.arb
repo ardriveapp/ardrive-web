@@ -8703,5 +8703,16 @@
   "publishPrivateViewHint": "所有人都能看到这个选择。",
   "galleryHintMessage": "大多是照片？试试图库视图。",
   "galleryHintTry": "试试",
-  "privateDriveCaption": "已加密。只有持有密钥的人才能查看"
+  "privateDriveCaption": "已加密。只有持有密钥的人才能查看",
+  "qrCode": "二维码",
+  "qrKeyInLink": "扫描的人都可以打开。",
+  "qrNeedsPassword": "扫描的人还需要密码。",
+  "copyFileLink": "复制文件链接",
+  "qrCodeFor": "{title}的二维码",
+  "qrNeedsAccessKey": "扫描的人还需要访问密钥。",
+  "qrTooLong": "此链接太长，无法生成二维码。",
+  "qrShow": "显示二维码",
+  "qrFileLinkCode": "文件链接二维码",
+  "qrFileLink": "文件链接",
+  "qrTooLarge": "太大，无法在此显示。下载后再扫描。"
 }

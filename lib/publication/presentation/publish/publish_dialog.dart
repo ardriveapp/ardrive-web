@@ -2,6 +2,7 @@ import 'package:ardrive/core/arfs/repository/file_repository.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/arns/data/arns_change_executor.dart';
 import 'package:ardrive/arns/domain/arns_names.dart';
+import 'package:ardrive/components/qr_code/qr_code_dialog.dart';
 import 'package:ardrive/arns/presentation/arns_wallet/arns_wallet_cubit.dart';
 import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog.dart';
 import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog_cubit.dart';
@@ -452,7 +453,8 @@ class PublishDialog extends StatelessWidget {
       selector: (state) => state.stage == PublishStage.publishing,
       builder: (context, publishing) => PopScope(
         canPop: !publishing,
-        child: _content(),
+        // The QR code swaps in for the dialog and back, the cubit untouched.
+        child: QrSwapHost(child: _content()),
       ),
     );
   }
@@ -694,6 +696,11 @@ class PublishDialog extends StatelessWidget {
                 children: [
                   PublishedLink(
                     link: state.link!,
+                    qrTitle: cubit.scopeName,
+                    qrTitleIsFileName: cubit.isFile,
+                    // The done step has no X, so the code has none either.
+                    qrHostHasClose: false,
+                    needsPassword: state.isApp && !linkHasKey(state.link!),
                     isSecret: linkHasKey(state.link!),
                     note: [
                       if (state.isApp)
@@ -1181,10 +1188,28 @@ class PublishedLink extends StatelessWidget {
     required this.link,
     this.note,
     this.isSecret = false,
+    this.qrTitle,
+    this.qrTitleIsFileName = false,
+    this.qrHostHasClose = true,
+    this.needsPassword = false,
   });
 
   final String link;
   final String? note;
+
+  /// The name a QR code of the link is titled with. Null offers no code.
+  final String? qrTitle;
+
+  /// Whether [qrTitle] is a file's own name, whose extension the image's name
+  /// leaves off.
+  final bool qrTitleIsFileName;
+
+  /// Whether the dialog this sits in has an X.
+  final bool qrHostHasClose;
+
+  /// Whether the page the link opens also asks for a password, which the
+  /// QR code says.
+  final bool needsPassword;
 
   /// A private file page's link, which carries the file's key.
   final bool isSecret;
@@ -1203,6 +1228,19 @@ class PublishedLink extends StatelessWidget {
           copyLabel: strings.copyLink,
           revealLabel: strings.shareFileRevealKey,
           isSecret: isSecret,
+          onShowQrCode: qrTitle == null
+              ? null
+              : () => QrSwapScope.show(
+                    context,
+                    QrRequest(
+                      link: link,
+                      title: qrTitle!,
+                      needsPassword: needsPassword,
+                      titleIsFileName: qrTitleIsFileName,
+                      hostHasClose: qrHostHasClose,
+                    ),
+                  ),
+          qrFocusNode: QrSwapScope.maybeOf(context)?.focusNode,
         ),
         if (note != null) ...[
           const SizedBox(height: 8),
@@ -1401,7 +1439,12 @@ class _Itself extends StatelessWidget {
         Text(file.name,
             style: typography.paragraphNormal(color: colors.textMid)),
         const SizedBox(height: 16),
-        PublishedLink(link: link, note: strings.publishItselfNote),
+        PublishedLink(
+          link: link,
+          qrTitle: file.name,
+          qrTitleIsFileName: true,
+          note: strings.publishItselfNote,
+        ),
         if (names) ...[
           const SizedBox(height: ArDriveSpacing.lg),
           Text(strings.publishItselfNameNote,

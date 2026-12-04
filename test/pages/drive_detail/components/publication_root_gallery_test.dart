@@ -139,6 +139,7 @@ void main() {
         titleKey: GlobalKey(),
         onDownload: () {},
         onCopyLink: () {},
+        onShowQrCode: () {},
       );
 
   Future<void> host(

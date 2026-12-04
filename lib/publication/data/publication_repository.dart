@@ -3,8 +3,9 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart' show Sha256;
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:ardrive/core/crypto/stored_encoding.dart' show decodeStoredData;
+import 'package:ardrive/services/arweave/gateway_http_client.dart';
 import 'package:ardrive/publication/domain/private_app.dart'
     show DataCipherTags;
 import 'package:ardrive/publication/domain/publication_config.dart';
@@ -28,22 +29,32 @@ const titleTtl = Duration(days: 7);
 /// hostile gateway could stream. Over it is a failed read.
 const maxReadBytes = 48 * 1024 * 1024;
 
+/// The whole time one cross-check may take, however many files it has: a
+/// healthy check is a few seconds (a witness answers in about a second), and
+/// 60 s is three stalled reads of [releaseReadTimeout], long enough that one
+/// slow witness doesn't fail the check and short enough that nobody waits
+/// minutes (seven loader files by 20 s a read alone is over two). When it runs
+/// out the answer is "can't check", which says "try again". An update of an
+/// app makes three checks, each with its own budget: the manifest, the
+/// settings and the release's loader, so it can wait up to 180 s.
+const crossCheckTimeBudget = Duration(seconds: 60);
+
 /// How long one read of the release (or of a gateway) may take.
 const releaseReadTimeout = Duration(seconds: 20);
 
 /// The witnesses a release and an update's settings are cross-checked
-/// against: gateways of several independent operators, none of them the
-/// publication gateway or an alias of it. The list must stay several
-/// operators, and each must serve `/raw/<id>` as the exact bytes: on
-/// 2026-12-02 ar-io.net had a broken DNS delegation, permagate.io served
-/// another host's certificate and ar-io.dev wrapped every body in a JSON
-/// envelope, so a list of three left nobody able to publish. Probe each
-/// before changing the list.
+/// against: ArDrive's own two gateways, turbo-gateway.com and ardrive.net,
+/// whichever is not the publication gateway. A host is never its own witness.
+/// All of ArDrive's hosts (these two and ar.io's name service) are one server
+/// and one operator, so this catches one host or cache serving wrong bytes and
+/// nothing more: it is no check against ArDrive being compromised. The user's
+/// own data gateway is never added, so a setting cannot add a vote. (Community
+/// gateways were tried on 2026-12-03 and left out: a witness is
+/// only as good as its availability, and the registry's gateways varied from
+/// 0.4 s to 25 s.)
 const defaultCrossCheckGatewayUrls = [
-  'https://arweave.net',
-  'https://frostor.xyz',
-  'https://ar.anyone.tech',
-  'https://arweave.fllstck.dev',
+  'https://turbo-gateway.com',
+  'https://ardrive.net',
 ];
 
 /// IDs in one `transactions(ids:)` query of a data cipher lookup. Gateways
@@ -258,6 +269,29 @@ class PublishedApp {
 
 enum _Vote { agree, differ, failed }
 
+/// The time left for one cross-check. Only the time spent reading witnesses
+/// counts ([run]): the primary's own reads, which a slow primary can make
+/// long, are not the witnesses' to pay for.
+class _Budget {
+  _Budget(this._total);
+
+  final Duration _total;
+  final _watch = Stopwatch();
+
+  Duration get remaining => _total - _watch.elapsed;
+  bool get spent => remaining <= Duration.zero;
+
+  /// [read], with its time counted against the budget.
+  Future<T> run<T>(Future<T> Function() read) async {
+    _watch.start();
+    try {
+      return await read();
+    } finally {
+      _watch.stop();
+    }
+  }
+}
+
 class _Answer {
   const _Answer(this.bytes, this.type);
 
@@ -290,18 +324,36 @@ class PublicationRepository {
     Future<Uint8List?> Function(String path)? ownFile,
     List<String> Function()? crossCheckGatewayUrls,
     Duration readTimeout = releaseReadTimeout,
+    Duration crossCheckBudget = crossCheckTimeBudget,
+    @visibleForTesting http.Client Function(bool witness)? readClientFactory,
   })  : _graphQLRetry = graphQLRetry,
         _gatewayUrl = gatewayUrl,
         _crossCheckGatewayUrls =
             crossCheckGatewayUrls ?? (() => defaultCrossCheckGatewayUrls),
         _readTimeout = readTimeout,
-        _client = client ?? http.Client(),
+        _crossCheckBudget = crossCheckBudget,
+        _readClientFactory = readClientFactory,
+        _injectedClient = client,
         _ownFile = ownFile;
 
   final GraphQLRetry _graphQLRetry;
   final String Function() _gatewayUrl;
-  final http.Client _client;
+
+  /// Set only where a test stands in for the network. Otherwise every read
+  /// of a gateway has a client of its own, closed when the read ends or runs
+  /// out of time: closing it aborts the request in flight, in the browser as
+  /// well (a fetch-based client there; `package:http`'s XMLHttpRequest one
+  /// hands over nothing until the whole body is in and can't be bounded).
+  final http.Client? _injectedClient;
+  // `http.Client()`, never the fetch-based client: on Firefox a fetch `HEAD`
+  // has no body and the fetch client throws on it, and `_resolveName` is a
+  // `HEAD`. Bounded reads make their own clients in [_download].
+  late final http.Client _client = _injectedClient ?? http.Client();
   final Duration _readTimeout;
+  final Duration _crossCheckBudget;
+
+  /// A stand-in for the client each read makes (tests count its closes).
+  final http.Client Function(bool witness)? _readClientFactory;
 
   /// A file of this build of the web app, by its path in the build (such as
   /// `private-app/sw.js`), or null when it can't be had. Where it is not
@@ -659,11 +711,13 @@ class PublicationRepository {
       // A witness's manifest is read only when a file still needs one to
       // decide it, so a stalled witness costs nothing once another agrees.
       final candidates = _secondCandidates();
+      final budget = _Budget(_crossCheckBudget);
       final manifests = <int, Map<String, dynamic>?>{};
       Future<Map<String, dynamic>?> manifestAt(int i) async =>
           manifests.containsKey(i)
               ? manifests[i]
-              : manifests[i] = await _secondManifest(candidates[i], manifestId);
+              : manifests[i] = await budget.run(
+                  () => _secondManifest(candidates[i], manifestId, budget));
       int? preferred;
       var cannotCheck = false;
       for (final path in files) {
@@ -695,6 +749,8 @@ class PublicationRepository {
         var differs = 0;
         var agreed = false;
         for (final i in order) {
+          // Out of time: no more reads. What is not confirmed is "try again".
+          if (budget.spent) break;
           final secondPaths = await manifestAt(i);
           if (secondPaths == null) continue;
           final entry = secondPaths[path];
@@ -702,7 +758,8 @@ class PublicationRepository {
             differs++;
             continue;
           }
-          final vote = await _vote(candidates[i], id, hash, _primaryTypes[id]);
+          final vote = await budget.run(
+              () => _vote(candidates[i], id, hash, _primaryTypes[id], budget));
           if (vote == _Vote.agree) {
             preferred = i;
             agreed = true;
@@ -737,28 +794,42 @@ class PublicationRepository {
 
   /// The cross-check gateways, in order, other than the publication gateway.
   List<String> _secondCandidates() {
-    final primary = Uri.parse(_gatewayUrl()).host;
-    // ardrive.net is an alias of turbo-gateway.com: never each other's
-    // second opinion.
-    final same = {
-      primary,
-      if (primary == 'ardrive.net' || primary == 'turbo-gateway.com') ...const [
-        'ardrive.net',
-        'turbo-gateway.com'
-      ],
-    };
+    // A host is never its own witness; ardrive.net and turbo-gateway.com
+    // are separate hosts (separate edges and caches), so each may witness
+    // the other.
+    final same = {Uri.parse(_gatewayUrl()).host.toLowerCase()};
+    // One vote per host, however it is spelled (case, scheme, port, a
+    // trailing slash), and the two ArDrive hosts are one operator, so they
+    // are one vote: a publication gateway that is neither (a stored config
+    // can name another) gets one ArDrive witness, whose mismatch is "try
+    // again" and never a refusal.
+    final seen = <String>{};
     return [
       for (final url in _crossCheckGatewayUrls())
-        if (!same.contains(Uri.parse(url).host)) url,
+        if (!same.contains(Uri.parse(url).host.toLowerCase()) &&
+            seen.add(_operatorOf(Uri.parse(url).host.toLowerCase())))
+          url,
     ];
+  }
+
+  static String _operatorOf(String host) =>
+      host == 'ardrive.net' || host == 'turbo-gateway.com' ? 'ardrive' : host;
+
+  /// `scheme://host[:port]`, lower case, with a default port dropped.
+  static String _originOf(String url) {
+    final u = Uri.parse(url);
+    final scheme = u.scheme.toLowerCase();
+    final defaultPort = scheme == 'https' ? 443 : (scheme == 'http' ? 80 : -1);
+    final port = u.hasPort && u.port != defaultPort ? ':${u.port}' : '';
+    return '$scheme://${u.host.toLowerCase()}$port';
   }
 
   /// The release manifest's `paths` as [gateway] serves it, or null when it
   /// can't be read.
   Future<Map<String, dynamic>?> _secondManifest(
-      String gateway, String manifestId) async {
+      String gateway, String manifestId, _Budget budget) async {
     try {
-      final answer = await _fetch(gateway, manifestId);
+      final answer = await _fetch(gateway, manifestId, budget: budget);
       // Plausible like any witness answer: the primary's type, no envelope.
       if (answer.type != _primaryTypes[manifestId] ||
           _looksLikeEnvelope(answer.bytes)) {
@@ -917,8 +988,11 @@ class PublicationRepository {
   Future<bool?> bytesAgreeOnSecondGateway(
       String txId, List<int> readSha256) async {
     var differs = 0;
+    final budget = _Budget(_crossCheckBudget);
     for (final url in _secondCandidates()) {
-      final vote = await _vote(url, txId, readSha256, _primaryTypes[txId]);
+      if (budget.spent) break;
+      final vote = await budget
+          .run(() => _vote(url, txId, readSha256, _primaryTypes[txId], budget));
       if (vote == _Vote.agree) return true;
       if (vote == _Vote.differ) differs++;
     }
@@ -934,10 +1008,11 @@ class PublicationRepository {
   /// difference. Content-Type is a signed tag of the transaction, so an
   /// honest gateway serves the primary's type.
   Future<_Vote> _vote(String gateway, String txId, List<int> expected,
-      String? primaryType) async {
+      String? primaryType, _Budget budget) async {
     final _Answer answer;
     try {
-      answer = await _fetch(gateway, txId);
+      answer = await _fetch(gateway, txId,
+          budget: budget, decodeGzip: _primaryDecoded[txId] ?? true);
     } on PublicationReadException catch (e) {
       logger.w('[publication] witness $gateway failed: $e');
       return _Vote.failed;
@@ -987,6 +1062,11 @@ class PublicationRepository {
   /// The media type each transaction had on the publication gateway.
   final _primaryTypes = <String, String?>{};
 
+  /// Whether the primary's read of each transaction was gzip-decoded: a
+  /// witness is read the same way, or identical bytes would not hash alike
+  /// (ciphertext that begins `1f 8b` is not gzip).
+  final _primaryDecoded = <String, bool>{};
+
   /// The address that signed [txId], or null when the gateway has no node
   /// for it. Throws [PublicationReadException] when it can't be asked.
   Future<String?> readTransactionOwner(String txId) async {
@@ -1013,7 +1093,8 @@ class PublicationRepository {
 
   /// Bytes of a file in [driveId] or anywhere else, by its data transaction:
   /// an image the owner chooses from their drive.
-  Future<Uint8List> readData(String txId) => _read(txId);
+  Future<Uint8List> readData(String txId) async =>
+      (await _fetch(_gatewayUrl(), txId, decodeGzip: false)).bytes;
 
   Future<String> _resolveName(String name) async {
     final gateway = Uri.parse(_gatewayUrl());
@@ -1067,28 +1148,50 @@ class PublicationRepository {
 
   /// One deadline over the headers and the body, and a cap on the body as it
   /// arrives. At the deadline, or over the cap, the body subscription is
-  /// cancelled, which closes the connection: a stalled or hostile gateway
-  /// does not keep reading or holding bytes after the vote has moved on.
+  /// cancelled and, where this read has a client of its own, the client is
+  /// closed, which aborts the request: a stalled or hostile gateway does not
+  /// keep reading or holding bytes after the vote has moved on. A read of a
+  /// witness does not follow redirects. In the browser the client is
+  /// fetch-based, so the cap and the deadline hold as they do elsewhere; with
+  /// an injected client (tests) only the subscription is cancelled.
   Future<(http.StreamedResponse, Uint8List)> _download(
-      Uri uri, String txId) async {
+    Uri uri,
+    String txId, {
+    required bool witness,
+    Duration? limit,
+  }) async {
     final done = Completer<(http.StreamedResponse, Uint8List)>();
     StreamSubscription<List<int>>? subscription;
     var expired = false;
+    final own = _injectedClient == null;
+    final client = _injectedClient ??
+        _readClientFactory?.call(witness) ??
+        (witness ? witnessHttpClient() : gatewayHttpClient());
     void fail(Object error) {
       if (!done.isCompleted) done.completeError(error);
     }
 
-    final timer = Timer(_readTimeout, () {
+    final allowed =
+        limit == null || limit > _readTimeout ? _readTimeout : limit;
+    final timer = Timer(allowed, () {
       expired = true;
       subscription?.cancel();
-      fail(TimeoutException('reading $txId', _readTimeout));
+      if (own) client.close();
+      fail(TimeoutException('reading $txId', allowed));
     });
     () async {
       try {
-        final r = await _client.send(http.Request('GET', uri));
+        final request = http.Request('GET', uri)..followRedirects = !witness;
+        final r = await client.send(request);
         if (expired) {
           // The headers came after the deadline: drop the body unread.
           await r.stream.listen(null).cancel();
+          return;
+        }
+        if (r.statusCode != 200) {
+          // Not an answer about the data: its body is never read.
+          await r.stream.listen(null).cancel();
+          if (!done.isCompleted) done.complete((r, Uint8List(0)));
           return;
         }
         if ((r.contentLength ?? 0) > maxReadBytes) {
@@ -1123,23 +1226,38 @@ class PublicationRepository {
         fail(e);
       } finally {
         timer.cancel();
+        if (own) client.close();
       }
     }();
     return done.future;
   }
 
-  Future<_Answer> _fetch(String gateway, String txId) async {
+  /// [decodeGzip] false is for data that may be ciphertext (a sealed part,
+  /// a file), which can begin `1f 8b` without being gzip.
+  Future<_Answer> _fetch(
+    String gateway,
+    String txId, {
+    _Budget? budget,
+    bool decodeGzip = true,
+  }) async {
     final uri = Uri.parse('$gateway/raw/$txId');
+    final witness = _originOf(gateway) != _originOf(_gatewayUrl());
+    if (budget != null && budget.spent) {
+      throw const PublicationReadException('the cross-check ran out of time');
+    }
     final http.StreamedResponse response;
     final Uint8List body;
     try {
-      (response, body) = await _download(uri, txId);
+      (response, body) = await _download(uri, txId,
+          witness: witness, limit: budget?.remaining);
     } on PublicationReadException {
       rethrow;
     } catch (e) {
       throw PublicationReadException('could not fetch $txId: $e');
     }
     if (response.statusCode != 200) {
+      // A 3xx from a witness included: its redirect is not followed, and
+      // another gateway's answer is never taken for its own.
       throw PublicationReadException(
           'fetching $txId: HTTP ${response.statusCode}');
     }
@@ -1151,7 +1269,10 @@ class PublicationRepository {
     // decoded by the reader's own decoder, which bounds the output by the
     // stream's stated size (at most [maxStoredGzipBytes]) and checks the
     // CRC: a truncated, corrupt or bomb stream is a failed read.
-    if (bytes.length > 2 && bytes[0] == 0x1f && bytes[1] == 0x8b) {
+    if (decodeGzip &&
+        bytes.length > 2 &&
+        bytes[0] == 0x1f &&
+        bytes[1] == 0x8b) {
       try {
         if (bytes.length < 18) throw const FormatException('too short');
         final isize = ByteData.sublistView(bytes, bytes.length - 4)
@@ -1161,7 +1282,10 @@ class PublicationRepository {
         throw PublicationReadException('$txId is not valid gzip: $e');
       }
     }
-    if (gateway == _gatewayUrl()) _primaryTypes[txId] = type;
+    if (!witness) {
+      _primaryTypes[txId] = type;
+      _primaryDecoded[txId] = decodeGzip;
+    }
     return _Answer(bytes, type);
   }
 

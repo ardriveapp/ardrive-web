@@ -86,6 +86,7 @@ void main() {
         onDownload: () {},
         downloadsSelection: false,
         onCopyLink: () {},
+        onShowQrCode: () {},
       );
 
   /// The cover's placeholder (no size of its own) and the icon's (square).
@@ -99,6 +100,34 @@ void main() {
     ('on a phone', const Size(390, 844), true, 64.0),
   ]) {
     group('the header $name', () {
+      testWidgets('has a QR code button right after Copy link', (tester) async {
+        var shown = 0;
+        await pump(
+          tester,
+          PublicationHeader(
+            coverHeight: compact ? 120 : 200,
+            compact: compact,
+            onDownload: () {},
+            downloadsSelection: false,
+            onCopyLink: () {},
+            onShowQrCode: () => shown++,
+          ),
+          size: size,
+        );
+
+        final qr = find.byTooltip('QR code');
+        expect(qr, findsOneWidget);
+        final copy = compact
+            ? find.byTooltip('Copy link')
+            : find.widgetWithText(ArDriveButtonNew, 'Copy link');
+        expect(
+          tester.getTopLeft(qr).dx,
+          greaterThanOrEqualTo(tester.getTopRight(copy).dx),
+        );
+        await tester.tap(qr);
+        expect(shown, 1);
+      });
+
       testWidgets('cuts the icon into the cover edge, inset from its left',
           (tester) async {
         await pump(tester, header(compact: compact), size: size);

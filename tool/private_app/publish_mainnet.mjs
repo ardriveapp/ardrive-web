@@ -23,8 +23,8 @@
 // to this branch's copies (as tool/check_private_app_release.sh does), says
 // privateApps >= 1 in publication-capabilities.json, and has a version in
 // version.json, which becomes viewer.release. The manifest and the pinned loader
-// transactions are read again on an independent gateway (arweave.net, frostor.xyz,
-// ar.anyone.tech, arweave.fllstck.dev; never the release gateway) and must agree; if none answers, it refuses. The app's manifest points at the
+// transactions are read again on ArDrive's second gateway (turbo-gateway.com or
+// ardrive.net, whichever is not the release gateway; never the release gateway) and must agree; if none answers, it refuses. The app's manifest points at the
 // release's own loader transactions; the loader is not uploaded again.
 //
 // With --go the items are uploaded through Turbo, in this order: every
@@ -431,17 +431,17 @@ const MAX_READ_BYTES = 48 * 1024 * 1024;
 const MAX_GUNZIP_BYTES = 8 * 1024 * 1024;
 
 /**
- * A gateway read: { bytes, type }. A gzip body (magic 1f 8b) is decoded, as the web app's reader does: arweave.net serves
+ * A gateway read: { bytes, type }. A gzip body (magic 1f 8b) is decoded, as the web app's reader does: some gateways (umutdogan.me, arweave.net) serve
  * gzip-stored files as they are, with no Content-Encoding, so fetch leaves them compressed. [type] is the media type
  * essence, lower case, or null. Over the size cap, or a stream that does not decode, is an error. [decode] false is for
  * ciphertext, which may begin 1f 8b without being gzip; [maxBytes] is the cap for this read (a release file by default, an
  * app asset's stored length for verification).
  */
-export async function getTyped(url, { head = false, signal, tries = 4, decode = true, maxBytes = MAX_READ_BYTES } = {}) {
+export async function getTyped(url, { head = false, signal, tries = 4, decode = true, maxBytes = MAX_READ_BYTES, redirect = 'follow' } = {}) {
   let last;
   for (let i = 0; i < tries; i++) {
     try {
-      const r = await fetch(url, { method: head ? 'HEAD' : 'GET', redirect: 'follow', signal });
+      const r = await fetch(url, { method: head ? 'HEAD' : 'GET', redirect, signal });
       if (r.status === 200) {
         if (head) return { bytes: Number(r.headers.get('content-length')), type: null };
         if (Number(r.headers.get('content-length') || 0) > maxBytes) {
@@ -463,6 +463,8 @@ export async function getTyped(url, { head = false, signal, tries = 4, decode = 
         return { bytes, type };
       }
       last = `HTTP ${r.status}`;
+      // A rejected answer's body is not read, and not left open either.
+      await r.body?.cancel().catch(() => {});
       if (r.status === 404 && i >= 1) break;
     } catch (e) {
       last = String(e.message || e).slice(0, 80);
@@ -502,24 +504,23 @@ function decryptStored(entry, stored) {
  * and version.json has a version. [fetchBytes] stands in for the gateway in tests.
  * Returns { version, manifest, loaderIds } (app path -> the release's transaction id).
  */
-// The same independent operators as the web app's witnesses (publication_repository.dart). ar-io.net, permagate.io and
-// ar-io.dev were dropped on 2026-12-02: broken DNS, another host's certificate and a JSON envelope around every body.
-export const INDEPENDENT_GATEWAYS = [
-  'https://arweave.net',
-  'https://frostor.xyz',
-  'https://ar.anyone.tech',
-  'https://arweave.fllstck.dev',
-];
+// The same witnesses as the web app's (publication_repository.dart): ArDrive's own two gateways, whichever is not the release
+// gateway (a host never witnesses itself). They guard against one gateway or cache serving wrong bytes, not against ArDrive's
+// infrastructure as a whole being compromised: all of ArDrive's hosts are one server and one operator, so the byte check catches
+// one host or cache serving wrong bytes and nothing more.
+export const INDEPENDENT_GATEWAYS = ['https://turbo-gateway.com', 'https://ardrive.net'];
 
 /**
  * One gateway cannot vouch for itself: the release manifest and the bytes behind its ids are read again on witnesses,
- * independent gateways (never [gateway] itself). Per file, by the same agreement rule as the web app (docs/ArweaveFS.md):
+ * ArDrive's second gateway (never [gateway] itself). Per file, by the same agreement rule as the web app (docs/ArweaveFS.md):
  * one witness that lists the same id and serves this branch's bytes agrees; a difference counts only when at least two
  * witnesses gave plausible answers that differed and none agreed; otherwise the check cannot be made and it says "try
  * again". A plausible answer is a 200 of the primary's own media type and not a JSON envelope around the body: an
  * error, a timeout, another type or an envelope is a failed read, never a difference.
  */
 const WITNESS_MS = 30000;
+/** The whole cross-check: a healthy one is seconds; this is two stalled reads, so one slow witness does not fail it and nobody waits minutes (7 loader files x 30 s a read alone is over three). Out of time is "try again". */
+const CROSS_CHECK_BUDGET_MS = 60000;
 /** [fn] with one deadline over the whole read, headers and body: when it runs out the read is aborted and the witness counts as unavailable. */
 function within(fn, ms) {
   const ac = new AbortController();
@@ -549,17 +550,29 @@ export function looksLikeEnvelope(bytes) {
   }
 }
 
-async function crossCheckRelease(manifestId, pinned, { gateway, fetchBytes: fetchAny, independent, witnessMs = WITNESS_MS, manifestType = null, primaryTypes = {} }) {
-  const fetchTyped = async (url) => typed(await within((signal) => fetchAny(url, { signal, tries: 1 }), witnessMs));
-  const originOf = (g) => {
+async function crossCheckRelease(manifestId, pinned, { gateway, fetchBytes: fetchAny, independent, witnessMs = WITNESS_MS, budgetMs = CROSS_CHECK_BUDGET_MS, manifestType = null, primaryTypes = {} }) {
+  const deadline = Date.now() + budgetMs;
+  const spent = () => Date.now() >= deadline;
+  // A witness is never followed to another host: a redirect is a failed read, not another gateway's vote (or the primary's).
+  const fetchTyped = async (url) => {
+    const left = deadline - Date.now();
+    if (left <= 0) throw new Error('the cross-check ran out of time');
+    return typed(await within((signal) => fetchAny(url, { signal, tries: 1, redirect: 'manual' }), Math.min(witnessMs, left)));
+  };
+  // One vote per host however it is spelled (scheme, port, case, a trailing slash).
+  const seenOrigins = new Set();
+  const hostOf = (g) => {
     try {
-      return new URL(g).origin;
+      return new URL(g).hostname.toLowerCase();
     } catch (e) {
       return g;
     }
   };
-  const same = (g) => originOf(g) === originOf(gateway);
-  const witnesses = independent.filter((g) => !same(g));
+  // The release gateway is excluded by host too: http://frostor.xyz is frostor.xyz.
+  const same = (g) => hostOf(g) === hostOf(gateway);
+  // The two ArDrive hosts are one operator, so one vote: a release gateway that is neither gets one ArDrive witness.
+  const operatorOf = (g) => (['ardrive.net', 'turbo-gateway.com'].includes(hostOf(g)) ? 'ardrive' : hostOf(g));
+  const witnesses = independent.filter((g) => !same(g) && !seenOrigins.has(operatorOf(g)) && seenOrigins.add(operatorOf(g)));
   const manifests = new Map();
   const manifestAt = async (i) => {
     if (manifests.has(i)) return manifests.get(i);
@@ -594,6 +607,7 @@ async function crossCheckRelease(manifestId, pinned, { gateway, fetchBytes: fetc
     let differs = 0;
     let agreed = false;
     for (const i of order) {
+      if (spent()) break;
       const listed = await manifestAt(i);
       if (!listed) continue;
       const their = listed[rp] && listed[rp].id;
@@ -611,14 +625,14 @@ async function crossCheckRelease(manifestId, pinned, { gateway, fetchBytes: fetc
       if (v === 'differ') differs++;
     }
     if (agreed) continue;
-    if (differs >= 2) die(`release ${manifestId}: ${differs} independent gateways list ${rp} as another transaction or serve other bytes for it than this branch's copy; refusing`);
+    if (differs >= 2) die(`release ${manifestId}: ${differs} witness gateways list ${rp} as another transaction or serve other bytes for it than this branch's copy; refusing`);
     cannotCheck = true;
   }
-  if (cannotCheck || !agreedBy.size) die(`no independent gateway could confirm release ${manifestId} (tried ${witnesses.join(', ')}); try again`);
+  if (cannotCheck || !agreedBy.size) die(`no witness gateway could confirm release ${manifestId} (tried ${witnesses.join(', ')}); try again`);
   return [...agreedBy];
 }
 
-export async function readRelease(manifestId, { gateway = GATEWAY, fetchBytes: fetchAny = getTyped, independent = INDEPENDENT_GATEWAYS, witnessMs, primaryMs = WITNESS_MS } = {}) {
+export async function readRelease(manifestId, { gateway = GATEWAY, fetchBytes: fetchAny = getTyped, independent = INDEPENDENT_GATEWAYS, witnessMs, budgetMs, primaryMs = WITNESS_MS } = {}) {
   // The release gateway's own reads have the same deadline over headers and body: a 200 that never finishes is "try again", not a hang.
   const fetchTyped = (url) => within((signal) => fetchAny(url, { signal }), primaryMs).then(typed).catch((e) => {
     throw new Error(`${url.replace(/^https?:\/\//, '').slice(0, 90)}: ${e.message}; try again`);
@@ -656,7 +670,7 @@ export async function readRelease(manifestId, { gateway = GATEWAY, fetchBytes: f
   const witnesses = await crossCheckRelease(
     manifestId,
     { ...Object.fromEntries(Object.entries(LOADER_FILES).map(([p, [file]]) => [releasePathOf(p), { id: loaderIds[p], file: path.join(repo, file) }])), 'private-app/unlock.html': { id: idOf('private-app/unlock.html'), file: UNLOCK_HTML } },
-    { gateway, fetchBytes: fetchAny, independent, witnessMs, manifestType, primaryTypes },
+    { gateway, fetchBytes: fetchAny, independent, witnessMs, budgetMs, manifestType, primaryTypes },
   );
   idOf('publication-capabilities.json');
   const caps = JSON.parse((await fetchBytes(`${gateway}/${manifestId}/publication-capabilities.json`)).toString('utf8'));

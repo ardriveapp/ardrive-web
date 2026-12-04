@@ -10,6 +10,7 @@ import 'package:ardrive/arns/presentation/names/arns_names_cubit.dart';
 import 'package:ardrive/arns/presentation/widgets/arns_widgets.dart';
 import 'package:ardrive/blocs/drives/drives_cubit.dart';
 import 'package:ardrive/components/copy_button.dart';
+import 'package:ardrive/components/qr_code/qr_code_dialog.dart';
 import 'package:ardrive/components/details_panel.dart';
 import 'package:ardrive/components/list_page/list_page_layout.dart';
 import 'package:ardrive/components/list_page/list_table.dart';
@@ -491,6 +492,15 @@ class ArNSNameMenu extends StatelessWidget {
           Icons.link,
           () => Clipboard.setData(ClipboardData(text: arnsUrlFor(name.name))),
         ),
+        item(
+          strings.qrShow,
+          ArDriveIconsData.qr_code,
+          () => QrCodeDialog.show(
+            context,
+            link: arnsUrlFor(name.name),
+            title: arnsHostFor(name.name),
+          ),
+        ),
       ],
     );
   }
@@ -579,6 +589,15 @@ class ArNSNameDetailsPanel extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               CopyButton(text: arnsUrlFor(name.name), size: 18),
+              ArDriveIconButton(
+                tooltip: strings.qrCode,
+                icon: ArDriveIcons.qrCode(size: 18),
+                onPressed: () => QrCodeDialog.show(
+                  context,
+                  link: arnsUrlFor(name.name),
+                  title: host,
+                ),
+              ),
             ],
           ),
         ),
@@ -1276,6 +1295,15 @@ class ArNSRecordMenu extends StatelessWidget {
         Icons.link,
         () => Clipboard.setData(
           ClipboardData(text: arnsUrlFor(record.literalName)),
+        ),
+      ),
+      item(
+        strings.qrShow,
+        ArDriveIconsData.qr_code,
+        () => QrCodeDialog.show(
+          context,
+          link: arnsUrlFor(record.literalName),
+          title: arnsHostFor(record.literalName),
         ),
       ),
       item(

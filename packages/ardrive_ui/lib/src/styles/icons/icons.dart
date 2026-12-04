@@ -223,6 +223,12 @@ class ArDriveIcons {
         color: color,
       );
 
+  static ArDriveIcon qrCode({double? size, Color? color}) => ArDriveIcon(
+        icon: ArDriveIconsData.qr_code,
+        size: size,
+        color: color,
+      );
+
   static ArDriveIcon dots({double? size, Color? color}) => ArDriveIcon(
         icon: ArDriveIconsData.dots,
         size: size,
