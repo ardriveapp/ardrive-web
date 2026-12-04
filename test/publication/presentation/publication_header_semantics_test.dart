@@ -88,6 +88,7 @@ void main() {
                         downloadsSelection: false,
                         onDownload: () {},
                         onCopyLink: () {},
+                        onShowQrCode: () {},
                       ),
                     ],
                   ),
