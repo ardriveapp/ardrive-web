@@ -90,10 +90,14 @@ void main() {
     when(() => profileCubit.logoutIfWalletMismatch())
         .thenAnswer((_) async => false);
     when(() => auth.canReplaceSignInPassword()).thenAnswer((_) async => true);
-    when(() => auth.replaceSignInPassword(any())).thenAnswer(
-        (invocation) async => user(
-            password: invocation.positionalArguments.first as String,
-            key: newKey));
+    when(() => auth.replaceSignInPassword(any()))
+        .thenAnswer((invocation) async {
+      final replaced = user(
+          password: invocation.positionalArguments.first as String,
+          key: newKey);
+      when(() => auth.currentUser).thenReturn(replaced);
+      return replaced;
+    });
     onChain(() async => null);
     signedInWith('sign-in password');
     drives();

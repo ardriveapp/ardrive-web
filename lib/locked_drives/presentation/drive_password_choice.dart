@@ -5,6 +5,7 @@ import 'package:ardrive/authentication/password/new_password_fields.dart';
 import 'package:ardrive/components/password_autofill.dart';
 import 'package:ardrive/theme/theme.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
+import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive/utils/show_general_dialog.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
@@ -300,9 +301,17 @@ class _DrivePasswordChoiceDialogState extends State<DrivePasswordChoiceDialog> {
       _checking = true;
       _refused = null;
     });
-    final password = await choice.confirmedNewPassword();
-    if (!mounted) return;
-    final outcome = password == null ? null : await widget.replace(password);
+    String? password;
+    SignInPasswordReplacement? outcome;
+    try {
+      password = await choice.confirmedNewPassword();
+      if (!mounted) return;
+      if (password != null) outcome = await widget.replace(password);
+    } catch (e) {
+      // Never left held open with nothing to press.
+      logger.e('Could not replace the sign-in password: ${e.runtimeType}');
+      outcome = SignInPasswordReplacement.failed;
+    }
     if (!mounted) return;
     setState(() {
       _checking = false;

@@ -682,6 +682,22 @@ void main() {
     });
   }
 
+  testWidgets('an unexpected failure is said, and the dialog can be closed',
+      (tester) async {
+    final result = await openChoiceDialog(
+        tester, (_) async => throw ArgumentError('unexpected'));
+    await chooseNew(tester);
+    await tester.tap(savedBox());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('drivePasswordChoiceRefused')), findsOneWidget);
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(await result, isNull);
+  });
+
   testWidgets(
       'once a new password is refused for good, only the sign-in one can '
       'continue', (tester) async {
