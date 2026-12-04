@@ -39,12 +39,12 @@
   const ASK_MS = 8000;
   const UNLOCK_MS = 60000; // an unlock fetches and opens the sealed block: the worker is working, not gone
   const KDF_MS = 120000;
-  const LOADER_BUILD = '2026-12-03'; // the date these files last changed (bump with any change, in sw.js too); shown only in "Copy details", never sent
+  const LOADER_BUILD = '2026-12-04'; // the date these files last changed (bump with any change, in sw.js too); shown only in "Copy details", never sent
 
   // Every word the page shows. English only for 3.0; the shape is one table so
   // the other five locales (hi, ja, es, zh, zh-HK) are a lookup later.
   const STRINGS = {
-    heading: { password: 'This app is private', linkonly: 'This app is private', broken: "This app can't be opened", link: 'This app is private', 'new-password': 'This app has a new password', 'new-link': 'This app has changed', unsupported: 'Open this in a regular browser window', network: "Can't reach the network", starting: '', opening: '' },
+    heading: { password: 'This app is private', linkonly: 'This app is private', broken: "This app can\u2019t be opened", link: 'This app is private', 'new-password': 'This app has a new password', 'new-link': 'This app has changed', unsupported: 'Open this in a regular browser window', network: "Can\u2019t reach the network", starting: '', opening: '' },
     detail: { password: 'Enter the password to open it.', linkonly: 'This app opens with its link. Ask the person who shared it for the full link.', broken: 'It may be damaged.', link: 'Your link opens it.', 'new-password': 'Ask the person who shared it for the new one.', 'new-link': 'Ask the person who shared it for the new link.', unsupported: 'Copy the link, then open it in Safari or Chrome.', network: '', starting: '', opening: '' },
     footnote: 'The key and password stay on this device.',
     placeholder: 'Access key or password',
@@ -55,15 +55,15 @@
     forgetLink: 'Copy forget link',
     showPassword: 'Show password',
     hidePassword: 'Hide password',
-    notKept: "This browser didn't keep it. You'll need it again next time.",
+    notKept: "This browser didn\u2019t keep it. You\u2019ll need it again next time.",
     holdToCopy: 'Press and hold to copy.',
     details: 'Copy details',
-    wrong: "That didn't open this app.",
-    network: "Can't reach the network. Try again.",
+    wrong: "That didn\u2019t open this app.",
+    network: "Can\u2019t reach the network. Try again.",
     kdf: {
-      load: "Couldn't check the password here. Try again.",
+      load: "Couldn\u2019t check the password here. Try again.",
       timeout: 'Checking the password took too long. Try again.',
-      memory: "This device doesn't have enough memory to check the password.",
+      memory: "This device doesn\u2019t have enough memory to check the password.",
     },
     footer: 'Private on ArDrive',
     password: 'Password',

@@ -60,7 +60,7 @@ importScripts('_pa/core.js');
   const PROBE_FAIL_TTL_MS = 60000; // a probe that found nothing is not repeated for this long
   const LOCKED_CONFIG_TTL_MS = 60000; // publication.json, asked for while locked, at most this often
   const LOCKED_CONFIG_FAIL_MS = 10000; // ...and after a failure
-  const LOADER_BUILD = '2026-12-03'; // the date these files last changed (bump with any change); only for "Copy details", never sent
+  const LOADER_BUILD = '2026-12-04'; // the date these files last changed (bump with any change); only for "Copy details", never sent
   const NAV_TTL_MAX_MS = 5 * 60 * 1000; // publication.json is asked for at most this often per session
   const FALLBACK_GATEWAY = 'https://ardrive.net'; // last in the order: the saved gateway, the parent of this host, this host, then this
   // What a request outside the app may still reach on the gateway: GET and HEAD of these.
@@ -997,7 +997,7 @@ importScripts('_pa/core.js');
     return new Response(html, { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...BASE_HEADERS } });
   }
   /** A page that could not be loaded: not the browser's bare error text. */
-  const failPage = () => shellPage(502, 'network', "Couldn't load this page.", 'Check your connection and try again.', '<button id="pa-reload" type="button" class="pa-btn pa-primary" onclick="location.reload()">Try again</button>');
+  const failPage = () => shellPage(502, 'network', "Couldn\u2019t load this page.", 'Check your connection and try again.', '<button id="pa-reload" type="button" class="pa-btn pa-primary" onclick="location.reload()">Try again</button>');
 
   /** What is not the app's goes to the gateway only if it is a gateway route and a read; the rest is a 404 and never leaves the browser. */
   function passThrough(req, url, raw) {

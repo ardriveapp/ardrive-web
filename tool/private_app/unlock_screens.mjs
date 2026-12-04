@@ -242,7 +242,7 @@ await scenario('17-broken', 'broken', {
     if (!seen.br) {
       seen.br = true;
       const t = await p.evaluate(() => [document.getElementById('pa-heading').textContent, document.getElementById('pa-detail').textContent, document.getElementById('pa-form').hidden, document.getElementById('pa-message').textContent]);
-      row('damaged app: "This app can\'t be opened" / "It may be damaged.", no form, no "didn\'t open"', t[0] === "This app can't be opened" && t[1] === 'It may be damaged.' && t[2] === true && t[3] === '', JSON.stringify(t));
+      row('damaged app: "This app can’t be opened" / "It may be damaged.", no form, no "didn’t open"', t[0] === "This app can’t be opened" && t[1] === 'It may be damaged.' && t[2] === true && t[3] === '', JSON.stringify(t));
     }
   },
 });
@@ -289,7 +289,7 @@ await scenario('10-kdf-failure', 'password', {
     if (!seen.kdf) {
       seen.kdf = true;
       const m = await page.evaluate(() => [document.getElementById('pa-message').textContent, document.getElementById('pa-message').dataset.reason, document.getElementById('pa-password').getAttribute('aria-invalid')]);
-      row('KDF failure: calm message, reason kdf-load, never "wrong password", field not marked invalid', m[0] === "Couldn't check the password here. Try again." && m[1] === 'kdf-load' && !/didn't open/.test(m[0]) && m[2] === null, JSON.stringify(m));
+      row('KDF failure: calm message, reason kdf-load, never "wrong password", field not marked invalid', m[0] === "Couldn’t check the password here. Try again." && m[1] === 'kdf-load' && !/didn't open/.test(m[0]) && m[2] === null, JSON.stringify(m));
     }
   },
 });
@@ -408,7 +408,7 @@ await ctl('cover=0&title=');
   await page.fill('#pa-password', 'wrong');
   await page.press('#pa-password', 'Enter');
   await page.waitForFunction(() => document.getElementById('pa-message').textContent.length > 0, null, { timeout: 30000 });
-  row('Enter submits; a wrong password says so', (await page.textContent('#pa-message')) === "That didn't open this app.");
+  row('Enter submits; a wrong password says so', (await page.textContent('#pa-message')) === "That didn’t open this app.");
   row('error is attached to the field and focus returns to it', (await page.getAttribute('#pa-password', 'aria-invalid')) === 'true' && (await page.evaluate(() => document.activeElement.id)) === 'pa-password');
   await page.fill('#pa-password', keys.basic.password);
   await page.press('#pa-password', 'Enter');
@@ -618,7 +618,7 @@ await scenario('23-not-kept', 'opening', {
     if (!seen.nk) {
       seen.nk = true;
       const t = await page.evaluate(() => [document.getElementById('pa-detail').textContent, !!sessionStorage.getItem('__pa_k')]);
-      row('remember on but not kept: "This browser didn\'t keep it. You\'ll need it again next time.", and the tab holds the key', t[0] === "This browser didn't keep it. You'll need it again next time." && t[1] === true, JSON.stringify(t));
+      row('remember on but not kept: "This browser didn’t keep it. You’ll need it again next time.", and the tab holds the key', t[0] === "This browser didn’t keep it. You’ll need it again next time." && t[1] === true, JSON.stringify(t));
       // The worker agrees: the key is not remembered (it lives with this tab), whatever the unlock said first.
       const mem = await page.evaluate(() => new Promise((res) => { const ch = new MessageChannel(); ch.port1.onmessage = (e) => res(e.data.remembered); navigator.serviceWorker.controller.postMessage({ t: 'status' }, [ch.port2]); }));
       row('remember on but not kept: the worker status does not say remembered', mem === false, String(mem));
@@ -649,7 +649,7 @@ await scenario('23-not-kept', 'opening', {
     await page.screenshot({ path: path.join(SHOTS, `24-load-failed-${scheme}-desktop.png`), fullPage: true });
   }
   const t = await page.evaluate(() => [document.getElementById('pa-heading').textContent, document.getElementById('pa-detail').textContent, document.getElementById('pa-reload').textContent]);
-  row('a page that cannot be loaded: styled, "Couldn\'t load this page.", "Check your connection and try again.", Try again', t[0] === "Couldn't load this page." && t[1] === 'Check your connection and try again.' && t[2] === 'Try again', JSON.stringify(t));
+  row('a page that cannot be loaded: styled, "Couldn’t load this page.", "Check your connection and try again.", Try again', t[0] === "Couldn’t load this page." && t[1] === 'Check your connection and try again.' && t[2] === 'Try again', JSON.stringify(t));
   await ctl('down=0');
   await ctx.close();
 }

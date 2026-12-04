@@ -51,7 +51,7 @@ const APEX = `http://gw.localhost:${PORT}`;
 const site = (label, p = '/') => `http://${label}.gw.localhost:${PORT}${p}`;
 const clipPath = [process.env.PA_CLIP, path.join(home, 'work/private-apps-spike/app/media/clip.webm')].filter(Boolean).find((p) => fs.existsSync(p));
 
-const WRONG = "That didn't open this app.";
+const WRONG = "That didn’t open this app.";
 const rows = [];
 const row = (scenario, ok, detail = '') => {
   rows.push({ scenario, ok, detail });
@@ -559,7 +559,7 @@ await guard('N14 refused at open', async () => {
     await page.goto(site(label));
     await settle(page);
     const viaPassword = await unlock(page, 'pw');
-    row(what + ' is refused at open, by link and by password, with a screen of its own ("can\'t be opened", not "wrong password")', s === 'broken' && viaPassword === 'broken' && t[0] === 'broken' && t[1] === "This app can't be opened" && t[2] === 'It may be damaged.' && t[3] === '', `${s} / ${viaPassword} / ${JSON.stringify(t)}`);
+    row(what + ' is refused at open, by link and by password, with a screen of its own ("can\'t be opened", not "wrong password")', s === 'broken' && viaPassword === 'broken' && t[0] === 'broken' && t[1] === "This app can’t be opened" && t[2] === 'It may be damaged.' && t[3] === '', `${s} / ${viaPassword} / ${JSON.stringify(t)}`);
     await ctx.close();
   }
 });
