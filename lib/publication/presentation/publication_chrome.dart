@@ -375,13 +375,16 @@ class PublicationHeader extends StatelessWidget {
           key: titleKey,
           children: [
             Expanded(
-              child: Text(
-                publicationTitle(context, config),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: typography.heading4(
-                  color: colors.textHigh,
-                  fontWeight: ArFontWeight.bold,
+              child: Semantics(
+                header: true,
+                child: Text(
+                  publicationTitle(context, config),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: typography.heading4(
+                    color: colors.textHigh,
+                    fontWeight: ArFontWeight.bold,
+                  ),
                 ),
               ),
             ),
@@ -399,8 +402,9 @@ class PublicationHeader extends StatelessWidget {
       ],
     );
 
+    final Widget head;
     if (cover != null && icon != null) {
-      return PublicationCoverLayout(
+      head = PublicationCoverLayout(
         cover: _CoverImage(path: cover, height: coverHeight),
         icon: _HeaderIcon(path: icon, size: compact ? 64 : 88),
         iconSize: compact ? 64 : 88,
@@ -412,7 +416,7 @@ class PublicationHeader extends StatelessWidget {
         body: titleBlock,
       );
     } else if (cover != null) {
-      return Column(
+      head = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _CoverImage(path: cover, height: coverHeight),
@@ -422,7 +426,7 @@ class PublicationHeader extends StatelessWidget {
       );
     } else if (icon != null) {
       final size = compact ? 48.0 : 56.0;
-      return Row(
+      head = Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _HeaderIcon(path: icon, size: size),
@@ -430,8 +434,13 @@ class PublicationHeader extends StatelessWidget {
           Expanded(child: titleBlock),
         ],
       );
+    } else {
+      head = titleBlock;
     }
-    return titleBlock;
+    // Its own node, with its parts apart: left to merge into whatever
+    // contains the header, the title and description read as one label on a
+    // node the size of the page (seen over the gallery).
+    return Semantics(container: true, explicitChildNodes: true, child: head);
   }
 
   Widget _gate(Widget row) => anchorExtent == null
