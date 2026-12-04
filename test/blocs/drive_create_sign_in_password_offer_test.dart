@@ -398,6 +398,24 @@ void main() {
       await create.close();
     });
 
+    test('withdrawn during the wallet check: the password is not changed',
+        () async {
+      final create = cubit();
+      await create.checkSignInPasswordOffer();
+      when(() => profileCubit.logoutIfWalletMismatch()).thenAnswer((_) async {
+        drives(userDrives: [drive(DrivePrivacyTag.private)]);
+        return false;
+      });
+
+      await create.submit('Photos', newSignInPassword: _strong);
+
+      expect((create.state as DriveCreateFailure).signInPasswordOfferWithdrawn,
+          isTrue);
+      verifyNever(() => auth.replaceSignInPassword(any()));
+      neverCreated();
+      await create.close();
+    });
+
     test('is refused before Arweave has answered, and says so', () async {
       final create = cubit();
 

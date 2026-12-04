@@ -498,6 +498,13 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
       return;
     }
 
+    // Again, after the wallet check: a private drive may have turned up.
+    if (newSignInPassword != null &&
+        signInPasswordOffer != SignInPasswordOffer.offered) {
+      refuseNewSignInPassword();
+      return;
+    }
+
     emit(DriveCreateInProgress(privacy: state.privacy));
 
     // The new password first: a drive made with it while the device kept
