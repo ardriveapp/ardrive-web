@@ -60,7 +60,7 @@ importScripts('_pa/core.js');
   const PROBE_FAIL_TTL_MS = 60000; // a probe that found nothing is not repeated for this long
   const LOCKED_CONFIG_TTL_MS = 60000; // publication.json, asked for while locked, at most this often
   const LOCKED_CONFIG_FAIL_MS = 10000; // ...and after a failure
-  const LOADER_BUILD = '2026-12-02'; // the date these files last changed (bump with any change); only for "Copy details", never sent
+  const LOADER_BUILD = '2026-12-04'; // the date these files last changed (bump with any change); only for "Copy details", never sent
   const NAV_TTL_MAX_MS = 5 * 60 * 1000; // publication.json is asked for at most this often per session
   const FALLBACK_GATEWAY = 'https://ardrive.net'; // last in the order: the saved gateway, the parent of this host, this host, then this
   // What a request outside the app may still reach on the gateway: GET and HEAD of these.
@@ -989,17 +989,15 @@ importScripts('_pa/core.js');
     return Response.redirect(SCOPE_URL + '?pa=locked', 303);
   }
 
-  const NETWORK_ICON = '<svg class="pa-icon pa-icon-network" viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 9a14 14 0 0 1 4-2.4M21 9a14 14 0 0 0-8.5-3.9M6.5 12.5a9 9 0 0 1 2.2-1.5M17.5 12.5a9 9 0 0 0-2.4-1.6M10 16a4 4 0 0 1 4 0"/><circle cx="12" cy="19" r="1"/><path d="M4 4l16 16"/></svg>';
-  const LOCK_ICON = '<svg class="pa-icon pa-icon-lock" viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
-  /** A small page in the unlock page's own style, for what the worker itself has to say. All text is fixed here. */
+  /** A small page in the unlock page's own layout (the mark, a heading, a line, actions), for what the worker itself has to say. All text is fixed here. */
   function shellPage(status, st, heading, detail, actions) {
     const html = '<!doctype html><html lang="en" data-pa-state="' + st + '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><link rel="icon" href="data:,"><title>' + heading + '</title>' +
-      '<link rel="stylesheet" href="' + SCOPE_URL + '_pa/unlock.css"></head><body><main id="pa-root"><div class="pa-card"><div class="pa-band" aria-hidden="true"></div><div class="pa-body">' +
-      (st === 'network' ? NETWORK_ICON : LOCK_ICON) + '<h1 id="pa-heading">' + heading + '</h1><p id="pa-detail">' + detail + '</p><div id="pa-failed">' + actions + '</div></div></div></main></body></html>';
+      '<link rel="stylesheet" href="' + SCOPE_URL + '_pa/unlock.css"></head><body><main id="pa-root"><div class="pa-col"><div class="pa-mark" aria-hidden="true"></div><div class="pa-gate">' +
+      '<h2 id="pa-heading">' + heading + '</h2><p id="pa-detail">' + detail + '</p><div id="pa-failed">' + actions + '</div></div></div></main></body></html>';
     return new Response(html, { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', ...BASE_HEADERS } });
   }
   /** A page that could not be loaded: not the browser's bare error text. */
-  const failPage = () => shellPage(502, 'network', "Couldn't load this page.", 'Check your connection and try again.', '<button id="pa-reload" type="button" class="pa-btn pa-primary" onclick="location.reload()">Try again</button>');
+  const failPage = () => shellPage(502, 'network', "Couldn\u2019t load this page", 'Check your connection and try again.', '<button id="pa-reload" type="button" class="pa-btn pa-primary" onclick="location.reload()">Try again</button>');
 
   /** What is not the app's goes to the gateway only if it is a gateway route and a read; the rest is a 404 and never leaves the browser. */
   function passThrough(req, url, raw) {

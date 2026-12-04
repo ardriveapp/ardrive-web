@@ -38,17 +38,21 @@ const ratio = (fg, bg) => {
 
 // [foreground, background, minimum, what]
 const PAIRS = [
-  ['text-high', 'container-l3', 4.5, 'heading and body on the card'],
-  ['text-mid', 'container-l3', 4.5, 'detail line on the card'],
-  ['text-low', 'container-l3', 4.5, 'label and title on the card'],
-  ['link', 'container-l3', 4.5, 'footer link on the card'],
+  ['text-high', 'container-l0', 4.5, 'heading and title on the page'],
+  ['text-mid', 'container-l0', 4.5, 'detail line, checkbox label, footnote and hint on the page'],
+  ['text-low', 'container-l0', 4.5, 'failure line on the page'],
+  ['text-link', 'container-l0', 4.5, 'footer link on the page'],
   ['text-high', 'input', 4.5, 'typed password on the field'],
+  ['text-low', 'input', 4.5, 'placeholder, the visible label of the field'],
   ['text-high', 'error-container', 4.5, 'error text on the error notice'],
-  ['text-red', 'error-container', 3, 'error dot on the error notice (not text)'],
+  ['error-fg', 'error-container', 3, 'error icon on the error notice (not text)'],
+  ['stroke-red', 'input', 3, 'error edge of the field (a boundary, not text)'],
+  ['icon-high', 'container-l0', 3, 'checkbox edge and tick fill on the page'],
+  ['icon-mid', 'input', 3, 'reveal toggle on the field'],
   ['text-on-primary', 'button-primary', 4.5, 'Open label on the primary button'],
   ['text-on-primary', 'button-primary-hover', 4.5, 'primary label on hover'],
   ['text-on-primary', 'button-primary-press', 4.5, 'primary label pressed'],
-  ['focus', 'container-l3', 3, 'focus ring on the card'],
+  ['text-mid', 'container-l0', 3, 'focus ring on the page (the app\'s own: text-mid, 2 px)'],
   ['text-mid', 'container-l0', 4.5, 'spinner label on the page'],
 ];
 

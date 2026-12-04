@@ -39,28 +39,29 @@
   const ASK_MS = 8000;
   const UNLOCK_MS = 60000; // an unlock fetches and opens the sealed block: the worker is working, not gone
   const KDF_MS = 120000;
-  const LOADER_BUILD = '2026-12-02'; // the date these files last changed (bump with any change, in sw.js too); shown only in "Copy details", never sent
+  const LOADER_BUILD = '2026-12-04'; // the date these files last changed (bump with any change, in sw.js too); shown only in "Copy details", never sent
 
   // Every word the page shows. English only for 3.0; the shape is one table so
   // the other five locales (hi, ja, es, zh, zh-HK) are a lookup later.
   const STRINGS = {
-    heading: { password: 'This app is private', linkonly: 'This app is private', broken: "This app can't be opened", link: 'This app is private', 'new-password': 'This app has a new password', 'new-link': 'This app has changed', unsupported: 'Open this in a regular browser window', network: "Can't reach the network", starting: '', opening: '' },
+    heading: { password: 'This app is private', linkonly: 'This app is private', broken: "This app can\u2019t be opened", link: 'This app is private', 'new-password': 'This app has a new password', 'new-link': 'This app has changed', unsupported: 'Open this in a regular browser window', network: "Can\u2019t reach the network", starting: '', opening: '' },
     detail: { password: 'Enter the password to open it.', linkonly: 'This app opens with its link. Ask the person who shared it for the full link.', broken: 'It may be damaged.', link: 'Your link opens it.', 'new-password': 'Ask the person who shared it for the new one.', 'new-link': 'Ask the person who shared it for the new link.', unsupported: 'Copy the link, then open it in Safari or Chrome.', network: '', starting: '', opening: '' },
-    kicker: 'Private app',
-    newPasswordTitled: 'This app has a new password. Ask the person who shared it for the new one.',
-    newLinkTitled: 'This app has changed. Ask the person who shared it for the new link.',
+    footnote: 'The key and password stay on this device.',
+    placeholder: 'Access key or password',
+    placeholderLink: 'Link or key',
     busy: { starting: 'Loading', opening: 'Opening' },
     checking: 'Checking the password',
-    hint: 'Anyone using this browser can open it. To forget it later, open:',
-    notKept: "This browser didn't keep it. You'll need it again next time.",
+    hint: 'Anyone using this browser can open it.',
+    forgetLink: 'Copy forget link',
+    notKept: "This browser didn\u2019t keep it. You\u2019ll need it again next time.",
     holdToCopy: 'Press and hold to copy.',
     details: 'Copy details',
-    wrong: "That didn't open this app.",
-    network: "Can't reach the network. Try again.",
+    wrong: "That didn\u2019t open this app.",
+    network: "Can\u2019t reach the network. Try again.",
     kdf: {
-      load: "Couldn't check the password here. Try again.",
+      load: "Couldn\u2019t check the password here. Try again.",
       timeout: 'Checking the password took too long. Try again.',
-      memory: "This device doesn't have enough memory to check the password.",
+      memory: "This device doesn\u2019t have enough memory to check the password.",
     },
     footer: 'Private on ArDrive',
     password: 'Password',
@@ -73,6 +74,19 @@
     copied: 'Copied',
   };
 
+  /** "Open" waits for something to open with: disabled while the field is shown and empty (no browser bubble, no empty try). */
+  function syncOpen() {
+    const f = el('pa-password');
+    el('pa-submit').disabled = !!submitBusy || (!f.hidden && f.value.length === 0);
+  }
+  /** The reveal toggle of a password field: shows or hides what is typed, and says which. */
+  function setReveal(on) {
+    const st = root.dataset.paState;
+    const pw = st === 'password' || st === 'new-password';
+    const b = el('pa-reveal');
+    b.setAttribute('aria-pressed', String(on && pw));
+    if (pw) el('pa-password').type = on ? 'text' : 'password';
+  }
   let ownerTitle = '';
   const text = (id, value) => {
     el(id).textContent = value;
@@ -81,13 +95,13 @@
     root.dataset.paState = state;
     if (reason) root.dataset.paReason = reason;
     else delete root.dataset.paReason;
-    // With an owner title it is the heading, under a small "Private app" caption.
-    const titled = !!ownerTitle && (state === 'password' || state === 'linkonly' || state === 'new-password' || state === 'new-link' || state === 'link');
-    root.toggleAttribute('data-pa-titled', titled);
-    el('pa-kicker').hidden = !titled;
-    text('pa-kicker-label', titled ? STRINGS.kicker : '');
-    text('pa-heading', titled ? ownerTitle : STRINGS.heading[state] || '');
-    text('pa-detail', state === 'opening' && notice ? notice : titled && state === 'new-password' ? STRINGS.newPasswordTitled : titled && state === 'new-link' ? STRINGS.newLinkTitled : STRINGS.detail[state] || '');
+    // The owner's title sits under the mark (once the settings are read); the gate's own heading and line are under it.
+    const gate = state === 'password' || state === 'linkonly' || state === 'new-password' || state === 'new-link' || state === 'link';
+    el('pa-title').hidden = !ownerTitle || state === 'starting' || state === 'opening';
+    text('pa-title', ownerTitle);
+    text('pa-heading', STRINGS.heading[state] || '');
+    text('pa-detail', state === 'opening' && notice ? notice : STRINGS.detail[state] || '');
+    text('pa-footnote', gate ? STRINGS.footnote : '');
     text('pa-footer-link', STRINGS.footer);
     el('pa-footer').hidden = state === 'starting' || state === 'opening';
     el('pa-form').hidden = !(state === 'password' || state === 'linkonly' || state === 'new-password' || state === 'new-link' || state === 'link');
@@ -99,7 +113,12 @@
     text('pa-password-label', pasted ? STRINGS.linkOrKey : STRINGS.password);
     // A link that carries the key needs no password, only the choice to remember.
     el('pa-password').hidden = el('pa-password-label').hidden = state === 'link';
-    el('pa-password').required = state !== 'link';
+    // The field is a password (with a reveal toggle) or a link or key (monospace, no toggle).
+    const hasPassword = state === 'password' || state === 'new-password';
+    el('pa-password').placeholder = pasted ? STRINGS.placeholderLink : STRINGS.placeholder;
+    el('pa-password').closest('.pa-field').classList.toggle('pa-has-reveal', hasPassword);
+    setReveal(false);
+    syncOpen();
     el('pa-network').hidden = state !== 'network';
     el('pa-unsupported').hidden = state !== 'unsupported';
     const busy = state === 'starting' || state === 'opening';
@@ -111,6 +130,7 @@
     if (state !== 'network' && state !== 'broken' && state !== 'unsupported') el('pa-copy-fallback').hidden = true;
     // "Forget on this device": only where a key is remembered and the page is not already moving on.
     el('pa-forget-row').hidden = !(remembered && !busy);
+    syncOpen();
   }
   let remembered = false;
   let notice = ''; // a line shown while the page moves on (the key could not be kept)
@@ -119,10 +139,10 @@
   function setBusy(label) {
     submitBusy = label;
     const st = root.dataset.paState;
+    syncOpen();
     if (st === 'starting' || st === 'opening') return; // those states own the status line
     el('pa-busy').hidden = !label;
     text('pa-busy-label', label);
-    el('pa-submit').disabled = !!label;
   }
   // What "Copy details" hands over: the reason, the builds, what the worker says it is doing, a status class and a code for its last failures. Never a path, an id or a key.
   const workerInfo = { state: 'not started', build: '', fails: [] };
@@ -137,9 +157,10 @@
   };
   const detailsText = () =>
     ['Private app details', 'reason: ' + (root.dataset.paReason || root.dataset.paState), 'loader: ' + LOADER_BUILD, 'worker: ' + workerInfo.state + (workerInfo.build ? ' (' + workerInfo.build + ')' : ''), 'recent: ' + (workerInfo.fails.join(', ') || 'none')].join('\n');
-  /** Puts [value] on the clipboard; where that is not allowed, shows it in a field to copy by hand. */
-  function copyText(value, done, label) {
+  /** Puts [value] on the clipboard; where that is not allowed, shows it in a field to copy by hand, if it is still [wanted]. */
+  function copyText(value, done, label, wanted) {
     const manual = () => {
+      if (wanted && !wanted()) return;
       el('pa-copy-fallback').hidden = false;
       text('pa-copy-hint', STRINGS.holdToCopy);
       const box = el('pa-copy-url');
@@ -172,10 +193,7 @@
   }
   function labels() {
     text('pa-remember-hint', STRINGS.hint);
-    const lockUrl = document.createElement('span');
-    lockUrl.id = 'pa-lock-url';
-    lockUrl.textContent = location.origin + base + '_pa/lock'; // the address that works here: under the app's base, not the gateway root
-    el('pa-remember-hint').append(' ', lockUrl);
+    text('pa-forget-link', STRINGS.forgetLink);
     text('pa-details', STRINGS.details);
     text('pa-password-label', STRINGS.password);
     text('pa-remember-label', STRINGS.remember);
@@ -184,31 +202,10 @@
     text('pa-copy', STRINGS.copy);
     text('pa-forget', STRINGS.forget);
   }
-  /** The owner's title and cover, from the head the publisher wrote. Text only
-   * through textContent; the cover only when it is an https URL (or this
-   * origin), loaded once, and hidden again if it does not load. */
+  /** The owner's title, from the head the publisher wrote, through textContent only. */
   function decorate(title) {
     const t = typeof title === 'string' && title ? title : document.title;
     ownerTitle = t && t.trim() && t !== 'Private app' ? t.trim() : '';
-    const meta = document.querySelector('meta[property="og:image"]');
-    const src = meta && meta.getAttribute('content');
-    if (!src) return;
-    let url;
-    try {
-      url = new URL(src, location.href);
-    } catch (e) {
-      return;
-    }
-    if (url.protocol !== 'https:' && url.origin !== location.origin) return;
-    const img = el('pa-cover');
-    if (img.getAttribute('src')) return; // once: a second load would go through the worker
-    img.onload = () => {
-      img.hidden = false;
-    };
-    img.onerror = () => {
-      img.hidden = true;
-    };
-    img.src = url.href;
   }
   const message = (text, reason) => {
     el('pa-message').textContent = text || '';
@@ -386,8 +383,23 @@
     const rememberBox = el('pa-remember');
     const rememberRow = rememberBox.closest('label') || rememberBox;
     rememberRow.hidden = shared;
-    el('pa-remember-hint').hidden = shared;
     if (shared) rememberBox.checked = false;
+    // What it means to remember, and the way out of it, are shown while the box is ticked (never on a shared origin, where nothing is kept).
+    const syncRemember = () => {
+      const on = !shared && rememberBox.checked;
+      el('pa-remember-hint').hidden = !on;
+      el('pa-forget-link-row').hidden = !on;
+      if (!on) el('pa-copy-fallback').hidden = true; // the link, where it could not be copied
+    };
+    rememberBox.addEventListener('change', syncRemember);
+    syncRemember();
+    // The address that forgets the key under this app's base (not the gateway root), copied, never shown.
+    el('pa-forget-link').onclick = () => {
+      copyText(location.origin + base + '_pa/lock', () => {
+        text('pa-forget-link', STRINGS.copied);
+        setTimeout(() => text('pa-forget-link', STRINGS.forgetLink), 2000);
+      }, STRINGS.forgetLink, () => rememberBox.checked);
+    };
     el('pa-retry').onclick = () => location.reload();
 
     let pendingLink = linkKey;
@@ -470,7 +482,11 @@
         el('pa-password').select();
       }
     };
-    el('pa-password').addEventListener('input', () => el('pa-password').removeAttribute('aria-invalid'));
+    el('pa-password').addEventListener('input', () => {
+      el('pa-password').removeAttribute('aria-invalid');
+      syncOpen();
+    });
+    el('pa-reveal').onclick = () => setReveal(el('pa-reveal').getAttribute('aria-pressed') !== 'true');
     el('pa-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       message('');
@@ -498,7 +514,7 @@
         message(STRINGS.wrong, 'wrong');
       } finally {
         if (!/^(starting|opening)$/.test(root.dataset.paState)) setBusy('');
-        el('pa-submit').disabled = false;
+        syncOpen();
       }
     });
 

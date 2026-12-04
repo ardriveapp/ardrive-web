@@ -24,6 +24,9 @@ LOADER_FILES=(
   private-app/unlock.css
   private-app/unlock.html
   js/hash-wasm/argon2.umd.min.js
+  assets/packages/ardrive_ui/assets/fonts/Wavehaus-66Book.otf
+  assets/packages/ardrive_ui/assets/fonts/Wavehaus-95SemiBold.otf
+  assets/packages/ardrive_ui/assets/fonts/Wavehaus-128Bold.otf
 )
 CAPS=publication-capabilities.json
 # Written by the Flutter build, not a file in web/: the publisher reads its
@@ -36,6 +39,15 @@ root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel) \
   || { echo "::error::could not find the checkout" >&2; exit 1; }
 
 fail() { echo "::error::$*" >&2; exit 1; }
+
+# Where a loader file of the release comes from in the checkout: the web app's own files are in web/, the unlock
+# page's Wavehaus (a package asset the build bundles as assets/packages/ardrive_ui/...) in packages/ardrive_ui/.
+source_of() {
+  case "$1" in
+    assets/packages/ardrive_ui/*) echo "$root/packages/ardrive_ui/${1#assets/packages/ardrive_ui/}" ;;
+    *) echo "$root/web/$1" ;;
+  esac
+}
 
 has_version() {
   node -e 'const v = JSON.parse(require("fs").readFileSync(0, "utf8")).version; process.exit(typeof v === "string" && v.length > 0 ? 0 : 1)'
@@ -54,7 +66,7 @@ case "${1:-}" in
     [ -f "$dir/$VERSION" ] && has_version < "$dir/$VERSION" || fail "$dir/$VERSION has no version"
     for f in "${LOADER_FILES[@]}"; do
       [ -f "$dir/$f" ] || fail "$dir/$f is missing"
-      cmp -s "$dir/$f" "$root/web/$f" || fail "$dir/$f differs from web/$f"
+      cmp -s "$dir/$f" "$(source_of "$f")" || fail "$dir/$f differs from $(source_of "$f")"
     done
     echo "The build carries the private app loader (privateApps $level, ${#LOADER_FILES[@]} files)."
     ;;
@@ -75,7 +87,7 @@ case "${1:-}" in
     for f in "${LOADER_FILES[@]}"; do
       curl -fsSL --compressed --retry 5 --retry-delay 10 --retry-all-errors -m 60 -o "$tmp" "$gw/$id/$f" \
         || fail "could not read $f from manifest $id"
-      cmp -s "$tmp" "$root/web/$f" || fail "manifest $id serves a $f that differs from web/$f"
+      cmp -s "$tmp" "$(source_of "$f")" || fail "manifest $id serves a $f that differs from $(source_of "$f")"
     done
     curl -fsSL --compressed --retry 5 --retry-delay 10 --retry-all-errors -m 60 "$gw/$id/$VERSION" | has_version \
       || fail "manifest $id: $VERSION has no version"

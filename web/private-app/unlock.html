@@ -24,31 +24,32 @@
 <!--
   DOM hooks (loader.js sets data-pa-state on <html>, and `hidden` on the parts):
     data-pa-state  starting | password | linkonly | link | new-password | new-link | network | broken | unsupported | opening
+    The layout is the viewer's private page screen: ArDrive's mark, the owner's title, one centred column on the page background.
     data-pa-reason (unsupported) why: no-service-worker, no-crypto, register-<Error>, never-active, not-controlled
   Every text is set with textContent from the STRINGS table in loader.js.
 -->
 <main id="pa-root">
-  <div class="pa-card">
-    <div class="pa-band" aria-hidden="true"></div>
-    <img id="pa-cover" alt="" hidden referrerpolicy="no-referrer" decoding="async">
-    <div class="pa-body">
-      <svg class="pa-icon pa-icon-lock" viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
-      <svg class="pa-icon pa-icon-network" viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 9a14 14 0 0 1 4-2.4M21 9a14 14 0 0 0-8.5-3.9M6.5 12.5a9 9 0 0 1 2.2-1.5M17.5 12.5a9 9 0 0 0-2.4-1.6M10 16a4 4 0 0 1 4 0"/><circle cx="12" cy="19" r="1"/><path d="M4 4l16 16"/></svg>
-      <svg class="pa-icon pa-icon-window" viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18M6.5 7h.01M9 7h.01"/></svg>
-
+  <div class="pa-col">
+    <div class="pa-mark" aria-hidden="true"></div>
+    <h1 id="pa-title" hidden></h1>
+    <div class="pa-gate">
       <noscript><p id="pa-noscript">This app needs JavaScript to open.</p></noscript>
 
-      <p id="pa-kicker" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span id="pa-kicker-label"></span></p>
-      <h1 id="pa-heading"></h1>
+      <h2 id="pa-heading"></h2>
       <p id="pa-detail"></p>
 
-      <form id="pa-form" hidden>
-        <label for="pa-password" id="pa-password-label">Password</label>
-        <input id="pa-password" type="password" autocomplete="current-password" aria-describedby="pa-message" required>
+      <form id="pa-form" hidden novalidate>
+        <label for="pa-password" id="pa-password-label" class="pa-sr">Password</label>
+        <div class="pa-field">
+          <input id="pa-password" type="password" autocomplete="current-password" aria-describedby="pa-message">
+          <button id="pa-reveal" type="button" aria-label="Show password" aria-pressed="false"><svg class="pa-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><svg class="pa-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 3l18 18M10.6 6.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4.2M6.6 6.7C3.9 8.4 2 12 2 12s3.6 7 10 7a9.7 9.7 0 0 0 4.4-1M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg></button>
+        </div>
         <p id="pa-message" role="alert"></p>
-        <label class="pa-check" for="pa-remember"><input id="pa-remember" type="checkbox"> <span id="pa-remember-label">Remember on this device</span></label>
-        <p id="pa-remember-hint"></p>
+        <label class="pa-check" for="pa-remember"><input id="pa-remember" type="checkbox" aria-describedby="pa-remember-hint"> <span id="pa-remember-label">Remember on this device</span></label>
+        <p id="pa-remember-hint" hidden></p>
+        <div id="pa-forget-link-row" aria-live="polite" hidden><button id="pa-forget-link" type="button">Copy forget link</button></div>
         <button id="pa-submit" type="submit" class="pa-btn pa-primary">Open</button>
+        <p id="pa-footnote"></p>
       </form>
 
       <div id="pa-busy" role="status" hidden>
@@ -63,7 +64,7 @@
       <div id="pa-copy-fallback" hidden><textarea id="pa-copy-url" rows="4" readonly spellcheck="false" aria-describedby="pa-copy-hint"></textarea><p id="pa-copy-hint"></p></div>
       <div id="pa-details-row" hidden><button id="pa-details" type="button">Copy details</button></div>
     </div>
-    <footer id="pa-footer" hidden><span class="pa-logo" aria-hidden="true"></span><a id="pa-footer-link" href="https://ardrive.io" target="_blank" rel="noopener noreferrer"></a></footer>
+    <footer id="pa-footer" hidden><a id="pa-footer-link" href="https://ardrive.io" target="_blank" rel="noopener noreferrer"></a></footer>
   </div>
 </main>
 <script>

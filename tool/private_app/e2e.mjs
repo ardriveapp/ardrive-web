@@ -51,7 +51,7 @@ const APEX = `http://gw.localhost:${PORT}`;
 const site = (label, p = '/') => `http://${label}.gw.localhost:${PORT}${p}`;
 const clipPath = [process.env.PA_CLIP, path.join(home, 'work/private-apps-spike/app/media/clip.webm')].filter(Boolean).find((p) => fs.existsSync(p));
 
-const WRONG = "That didn't open this app.";
+const WRONG = "That didn’t open this app.";
 const rows = [];
 const row = (scenario, ok, detail = '') => {
   rows.push({ scenario, ok, detail });
@@ -124,13 +124,26 @@ const CTL = `http://localhost:${PORT}/_ctl`;
 const ctl = (q) => fetch(`${CTL}/set?` + q);
 const point = (label, variant) => fetch(`${CTL}/point?label=${label}&variant=${variant}`);
 const hitsNow = async () => (await fetch(`${CTL}/hits`)).json();
-const fetchIn = (page, url, init) =>
+const fetchIn = async (page, url, init) => {
+  // A page that is still navigating (the loader's own reload after an unlock) destroys the context under a read: ask again.
+  for (let i = 0; ; i++) {
+    try {
+      return await fetchInOnce(page, url, init);
+    } catch (e) {
+      if (i >= 2 || !/Execution context was destroyed/.test(String(e && e.message))) throw e;
+      await sleep(500);
+    }
+  }
+};
+const fetchInOnce = (page, url, init) =>
   page.evaluate(async ([u, i]) => {
     const r = await fetch(u, i || {});
     const b = new Uint8Array(await r.arrayBuffer());
     return { status: r.status, type: r.headers.get('content-type'), cr: r.headers.get('content-range'), ar: r.headers.get('accept-ranges'), serve: r.headers.get('x-private-app-serve'), ce: r.headers.get('content-encoding'), nosniff: r.headers.get('x-content-type-options'), csp: r.headers.get('content-security-policy'), bytes: Array.from(b) };
   }, [url, init]);
 const buf = (r) => Buffer.from(r.bytes);
+// A stand-in clipboard that records what the page copies (the real one needs permissions Firefox does not grant).
+const STUB = "(() => { window.__copied = null; const w = (v) => { window.__copied = v; return Promise.resolve(); }; try { Object.defineProperty(navigator, 'clipboard', { value: { writeText: w, readText: () => Promise.resolve(window.__copied) }, configurable: true }); } catch (e) { /* the browser's own is kept */ } })();";
 
 // ---- start the world ----
 fs.mkdirSync(WORK, { recursive: true });
@@ -546,7 +559,7 @@ await guard('N14 refused at open', async () => {
     await page.goto(site(label));
     await settle(page);
     const viaPassword = await unlock(page, 'pw');
-    row(what + ' is refused at open, by link and by password, with a screen of its own ("can\'t be opened", not "wrong password")', s === 'broken' && viaPassword === 'broken' && t[0] === 'broken' && t[1] === "This app can't be opened" && t[2] === 'It may be damaged.' && t[3] === '', `${s} / ${viaPassword} / ${JSON.stringify(t)}`);
+    row(what + ' is refused at open, by link and by password, with a screen of its own ("can\'t be opened", not "wrong password")', s === 'broken' && viaPassword === 'broken' && t[0] === 'broken' && t[1] === "This app can’t be opened" && t[2] === 'It may be damaged.' && t[3] === '', `${s} / ${viaPassword} / ${JSON.stringify(t)}`);
     await ctx.close();
   }
 });
@@ -1470,8 +1483,8 @@ await guard('U7 a failed page is a styled page', async () => {
   const resp = await page.goto(site('basic', '/lead-space.html'), { waitUntil: 'domcontentloaded' }).catch((e) => null);
   const heading = await page.textContent('#pa-heading').catch(() => '');
   const btn = await page.textContent('#pa-reload').catch(() => '');
-  const sheet = await page.evaluate(() => getComputedStyle(document.querySelector('.pa-card') || document.body).borderRadius).catch(() => '');
-  row('U7 a page that cannot be loaded says so in the unlock page style, with a Try again button', /Couldn.t load this page/.test(heading) && btn === 'Try again' && sheet === '12px', `${resp && resp.status()} "${heading}" "${btn}" ${sheet}`);
+  const sheet = await page.evaluate(() => (getComputedStyle(document.querySelector('.pa-mark')).width === '64px' ? 'styled' : '')).catch(() => '');
+  row('U7 a page that cannot be loaded says so in the unlock page style, with a Try again button', /Couldn.t load this page/.test(heading) && btn === 'Try again' && sheet === 'styled', `${resp && resp.status()} "${heading}" "${btn}" ${sheet}`);
   const sub = await fetchIn(page, 'ünï/café.txt?u7b=' + Math.random()).catch(() => ({ status: 0 }));
   await ctl(RESET);
   row('U7b ...and a file the page asks for keeps a plain status (text/plain, not the styled page)', sub.status === 0 || (sub.status >= 400 && /^text\/plain/.test(sub.type || '')), `${sub.status} ${sub.type}`);
@@ -1658,6 +1671,35 @@ await guard('U14 the status answer does not wait for a gateway that is down', as
   await ctx.close();
 });
 
+await guard('U15 Copy forget link', async () => {
+  await ctl(RESET);
+  const ctx = await mkContext();
+  const page = await ctx.newPage();
+  await page.addInitScript(STUB);
+  await page.goto(SANDBOX);
+  await settle(page);
+  const shownOff = (await page.isVisible('#pa-remember-hint')) || (await page.isVisible('#pa-forget-link'));
+  await page.setChecked('#pa-remember', true);
+  const shownOn = (await page.isVisible('#pa-remember-hint')) && (await page.isVisible('#pa-forget-link'));
+  const hintText = await page.textContent('#pa-remember-hint');
+  await page.click('#pa-forget-link');
+  const copied = await page.evaluate(() => window.__copied);
+  const label = await page.textContent('#pa-forget-link');
+  await page.setChecked('#pa-remember', false);
+  const hiddenAgain = !(await page.isVisible('#pa-remember-hint')) && !(await page.isVisible('#pa-forget-link'));
+  row('U15a the hint and "Copy forget link" show only while "Remember on this device" is ticked', !shownOff && shownOn && hiddenAgain && hintText === 'Anyone using this browser can open it.', `${shownOff} ${shownOn} ${hiddenAgain} "${hintText}"`);
+  row('U15b "Copy forget link" copies the lock address under the app base and says Copied', copied === site('basic', '/_pa/lock') && label === 'Copied', `${copied} "${label}"`);
+  const s = await unlock(page, keys.basic.password, true);
+  const hadKey = (await stores(page)).idb.some((x) => String(x.key).startsWith('key|'));
+  await page.goto(copied);
+  const ask = await page.textContent('#pa-heading').catch(() => '');
+  await page.click('a.pa-btn');
+  const after = await settle(page);
+  const gone = !(await stores(page)).idb.some((x) => String(x.key).startsWith('key|'));
+  row('U15c opening the copied address asks first, and pressing Forget removes the remembered key', s === 'app' && hadKey && ask === 'Forget on this device?' && after.startsWith('modal') && gone, `${s} key ${hadKey}; "${ask}"; ${after}; gone ${gone}`);
+  await ctx.close();
+});
+
 await guard('X sandbox subdomain', async () => {
   await ctl(RESET);
   const SB_TX = 'pRQ4er2E3FpW1gnLSqibGJhdwHeyNbiEBNVOPWWCRac';
@@ -1666,11 +1708,14 @@ await guard('X sandbox subdomain', async () => {
   let ctx = await mkContext();
   let page = await ctx.newPage();
   await hitsNow();
+  await page.addInitScript(STUB);
   await page.goto(sb());
   await settle(page);
   const f = await page.evaluate(() => ({ shared: window.__paShared, base: window.__paBase }));
   const offered = await page.isVisible('#pa-remember');
-  const hint = await page.textContent('#pa-lock-url').catch(() => '');
+  await page.setChecked('#pa-remember', true);
+  await page.click('#pa-forget-link');
+  const hint = await page.evaluate(() => window.__copied); // what "Copy forget link" copied
   const rootMisses = (await hitsNow()).filter((h) => h.rootMiss).map((h) => h.rootMiss); // the first load
   const s = await unlock(page, keys.basic.password, true);
   const st = s === 'app' ? await stores(page) : { idb: [] };
@@ -1678,7 +1723,7 @@ await guard('X sandbox subdomain', async () => {
   await page.reload();
   await settle(page);
   rootMisses.push(...(await hitsNow()).filter((h) => h.rootMiss).map((h) => h.rootMiss)); // and through the unlock and the reload
-  row('X1c under a path prefix nothing is asked of the origin root (no root /_pa/loader.js), and the hint names the lock address under the app base', rootMisses.length === 0 && hint === sb('_pa/lock'), JSON.stringify(rootMisses) + ' ' + hint);
+  row('X1c under a path prefix nothing is asked of the origin root (no root /_pa/loader.js), and "Copy forget link" copies the lock address under the app base', rootMisses.length === 0 && hint === sb('_pa/lock'), JSON.stringify(rootMisses) + ' ' + hint);
   row('X1b ...and it opens again with no form', (await settle(page)) === 'app');
   await ctx.close();
   ctx = await mkContext();

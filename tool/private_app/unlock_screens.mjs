@@ -62,7 +62,7 @@ for (let i = 0; i < 50; i++) {
 const exec = process.env.PA_CHROMIUM || path.join(home, '.cache/ms-playwright/chromium-1254/chrome-linux-arm64/chrome');
 const browser = await pw.chromium.launch({ headless: true, executablePath: exec });
 
-const SIZES = { phone360: { width: 360, height: 740 }, phone390: { width: 390, height: 844 }, desktop: { width: 1280, height: 800 } };
+const SIZES = { phone320: { width: 320, height: 700 }, phone360: { width: 360, height: 740 }, phone390: { width: 390, height: 844 }, desktop: { width: 1280, height: 800 } };
 const SCHEMES = ['dark', 'light'];
 const state = async (page) => page.evaluate(() => document.documentElement.dataset.paState);
 const until = async (page, want, ms = 20000) => {
@@ -81,7 +81,7 @@ const allowed = (u) => {
 };
 
 /** One scenario: open a page per size and scheme, get it into [want], run [shot]. */
-async function scenario(file, want, { prep, setup, sizes = ['phone360', 'desktop'] }) {
+async function scenario(file, want, { prep, setup, sizes = ['phone360', 'phone390', 'desktop'] }) {
   for (const scheme of SCHEMES) {
     for (const size of sizes) {
       const ctx = await browser.newContext({ viewport: SIZES[size], colorScheme: scheme, deviceScaleFactor: 1 });
@@ -127,8 +127,8 @@ await scenario('2b-password-untitled', 'password', {
     await until(p, 'password');
     if (!seen.un) {
       seen.un = true;
-      const h = await p.evaluate(() => [document.getElementById('pa-heading').textContent, document.getElementById('pa-kicker').hidden]);
-      row('no owner title: heading stays "This app is private", no caption', h[0] === 'This app is private' && h[1] === true, JSON.stringify(h));
+      const h = await p.evaluate(() => [document.getElementById('pa-heading').textContent, document.getElementById('pa-title').hidden]);
+      row('no owner title: the gate heading says "This app is private", and there is no title line', h[0] === 'This app is private' && h[1] === true, JSON.stringify(h));
     }
   },
 });
@@ -155,10 +155,10 @@ await scenario('4-new-password', 'new-password', {
     await point('moves', 'basic-v2');
     await page.reload();
     await until(page, 'new-password');
-    const t = await page.evaluate(() => [document.getElementById('pa-heading').textContent, document.getElementById('pa-detail').textContent]);
+    const t = await page.evaluate(() => [document.getElementById('pa-heading').textContent, document.getElementById('pa-detail').textContent, document.getElementById('pa-title').textContent]);
     if (!seen.np) {
       seen.np = true;
-      row('new password: heading is the title, detail has both sentences', t[0] === 'Secret app' && t[1] === 'This app has a new password. Ask the person who shared it for the new one.', JSON.stringify(t));
+      row('new password: the title stays, the heading says so, the line asks for the new one', t[2] === 'Secret app' && t[0] === 'This app has a new password' && t[1] === 'Ask the person who shared it for the new one.', JSON.stringify(t));
     }
   },
 });
@@ -226,7 +226,7 @@ await scenario('16-linkonly', 'linkonly', {
     await until(p, 'linkonly');
     if (!seen.lo) {
       seen.lo = true;
-      const t = await p.evaluate(() => [document.getElementById('pa-heading').textContent, document.getElementById('pa-detail').textContent, document.getElementById('pa-password-label').textContent, document.getElementById('pa-password').type]);
+      const t = await p.evaluate(() => [document.getElementById('pa-title').textContent, document.getElementById('pa-detail').textContent, document.getElementById('pa-password-label').textContent, document.getElementById('pa-password').type]);
       row('link-only app: never asks for a password; "Link or key" box, plain text', t[0] === 'Secret app' && t[1] === 'This app opens with its link. Ask the person who shared it for the full link.' && t[2] === 'Link or key' && t[3] === 'text', JSON.stringify(t));
     }
   },
@@ -242,7 +242,7 @@ await scenario('17-broken', 'broken', {
     if (!seen.br) {
       seen.br = true;
       const t = await p.evaluate(() => [document.getElementById('pa-heading').textContent, document.getElementById('pa-detail').textContent, document.getElementById('pa-form').hidden, document.getElementById('pa-message').textContent]);
-      row('damaged app: "This app can\'t be opened" / "It may be damaged.", no form, no "didn\'t open"', t[0] === "This app can't be opened" && t[1] === 'It may be damaged.' && t[2] === true && t[3] === '', JSON.stringify(t));
+      row('damaged app: "This app can’t be opened" / "It may be damaged.", no form, no "didn’t open"', t[0] === "This app can’t be opened" && t[1] === 'It may be damaged.' && t[2] === true && t[3] === '', JSON.stringify(t));
     }
   },
 });
@@ -289,7 +289,7 @@ await scenario('10-kdf-failure', 'password', {
     if (!seen.kdf) {
       seen.kdf = true;
       const m = await page.evaluate(() => [document.getElementById('pa-message').textContent, document.getElementById('pa-message').dataset.reason, document.getElementById('pa-password').getAttribute('aria-invalid')]);
-      row('KDF failure: calm message, reason kdf-load, never "wrong password", field not marked invalid', m[0] === "Couldn't check the password here. Try again." && m[1] === 'kdf-load' && !/didn't open/.test(m[0]) && m[2] === null, JSON.stringify(m));
+      row('KDF failure: calm message, reason kdf-load, never "wrong password", field not marked invalid', m[0] === "Couldn’t check the password here. Try again." && m[1] === 'kdf-load' && !/didn't open/.test(m[0]) && m[2] === null, JSON.stringify(m));
     }
   },
 });
@@ -303,7 +303,8 @@ await scenario('11-shared-origin', 'password', {
     if (!seen.shared) {
       seen.shared = true;
       const h = await page.evaluate(() => [document.getElementById('pa-remember').closest('label').getBoundingClientRect().height, window.__paShared, document.getElementById('pa-remember-hint').getBoundingClientRect().height]);
-      row('shared origin: the remember box and its hint are not there', h[0] === 0 && h[1] === true && h[2] === 0, JSON.stringify(h));
+      const fl = await page.evaluate(() => document.getElementById('pa-forget-link-row').getBoundingClientRect().height);
+      row('shared origin: the remember box, its hint and "Copy forget link" are not there', h[0] === 0 && h[1] === true && h[2] === 0 && fl === 0, JSON.stringify([...h, fl]));
     }
   },
 });
@@ -361,14 +362,12 @@ await scenario('8-title-cover', 'password', { setup: (p) => p.goto(site('basic')
   await sleep(500);
   const r = await page.evaluate(() => ({
     pwn: window.__pwn === 1,
-    title: document.getElementById('pa-heading').textContent,
-    imgs: document.querySelectorAll('.pa-body img, #pa-heading img').length,
-    cover: document.getElementById('pa-cover').hidden === false && document.getElementById('pa-cover').naturalWidth > 0,
+    title: document.getElementById('pa-title').textContent,
+    imgs: document.querySelectorAll('.pa-col img, #pa-title img').length,
     overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
   }));
   row('footer link goes to ardrive.io in a new tab, noopener noreferrer', await page.evaluate(() => { const a = document.getElementById('pa-footer-link'); return a.href === 'https://ardrive.io/' && a.target === '_blank' && a.rel === 'noopener noreferrer'; }));
   row('title with markup stays text, never runs', !r.pwn && r.imgs === 0 && r.title.startsWith('Marta\'s <img'), JSON.stringify(r.title).slice(0, 60));
-  row('same-origin cover image shows', r.cover);
   row('long title does not overflow at 360 px', !r.overflow);
   await ctx.close();
 }
@@ -386,7 +385,7 @@ await ctl('cover=0&title=');
   const ac = await page.getAttribute('#pa-password', 'autocomplete');
   row('password field has autocomplete=current-password', ac === 'current-password', ac);
   row('remember is off by default (the visitor opts in)', !(await page.isChecked('#pa-remember')));
-  row('the owner title is the heading, under a "Private app" caption', (await page.textContent('#pa-heading')) === 'Secret app' && (await page.textContent('#pa-kicker')) === 'Private app' && (await page.textContent('#pa-detail')) === 'Enter the password to open it.' && (await page.textContent('label[for=pa-password]')) === 'Password');
+  row('the owner title is under the mark, then the gate heading and line, and the field carries its hint as a placeholder', (await page.textContent('#pa-title')) === 'Secret app' && (await page.textContent('#pa-heading')) === 'This app is private' && (await page.textContent('#pa-detail')) === 'Enter the password to open it.' && (await page.textContent('label[for=pa-password]')) === 'Password' && (await page.getAttribute('#pa-password', 'placeholder')) === 'Access key or password');
   row('the error container is an alert', (await page.getAttribute('#pa-message', 'role')) === 'alert');
   // Focus order: the field is focused on arrival, then remember, Open, the footer link.
   const order = [];
@@ -395,7 +394,7 @@ await ctl('cover=0&title=');
     await page.keyboard.press('Tab');
     order.push(await page.evaluate(() => document.activeElement.id));
   }
-  row('focus order: password, remember, open, footer link', order.join(',') === 'pa-password,pa-remember,pa-submit,pa-footer-link', order.join(','));
+  row('focus order: password, reveal toggle, remember, footer link (Open is disabled while the field is empty)', order.join(',') === 'pa-password,pa-reveal,pa-remember,pa-footer-link', order.join(','));
   // Targets.
   const sizes = await page.evaluate(() => ['pa-password', 'pa-submit', 'pa-footer-link'].map((id) => [id, document.getElementById(id).getBoundingClientRect().height]).concat([['remember-row', document.querySelector('.pa-check').getBoundingClientRect().height]]));
   row('targets are at least 44 px tall', sizes.every(([, h]) => h >= 44), JSON.stringify(sizes));
@@ -409,7 +408,7 @@ await ctl('cover=0&title=');
   await page.fill('#pa-password', 'wrong');
   await page.press('#pa-password', 'Enter');
   await page.waitForFunction(() => document.getElementById('pa-message').textContent.length > 0, null, { timeout: 30000 });
-  row('Enter submits; a wrong password says so', (await page.textContent('#pa-message')) === "That didn't open this app.");
+  row('Enter submits; a wrong password says so', (await page.textContent('#pa-message')) === "That didn’t open this app.");
   row('error is attached to the field and focus returns to it', (await page.getAttribute('#pa-password', 'aria-invalid')) === 'true' && (await page.evaluate(() => document.activeElement.id)) === 'pa-password');
   await page.fill('#pa-password', keys.basic.password);
   await page.press('#pa-password', 'Enter');
@@ -436,7 +435,7 @@ await ctl('cover=0&title=');
   await sleep(200);
   const clip = await page.evaluate(() => navigator.clipboard.readText());
   row('Copy link copies the address, and the button says Copied', clip === site('basic', '/some/deep/path') && (await page.textContent('#pa-copy')) === 'Copied', clip);
-  const hasStyle = await page.evaluate(() => getComputedStyle(document.getElementById('pa-heading')).fontWeight);
+  const hasStyle = await page.evaluate(() => getComputedStyle(document.getElementById('pa-title')).fontWeight);
   row('stylesheet loads from a deep path', hasStyle === '700', hasStyle);
   await ctx.close();
 }
@@ -484,8 +483,42 @@ await ctl('configDelay=0');
   await page.waitForFunction(() => document.getElementById('pa-message').textContent.length > 0, null, { timeout: 30000 });
   const r = await page.evaluate(() => ({ busy: document.getElementById('pa-busy').hidden, disabled: document.getElementById('pa-submit').disabled }));
   row('a refused password puts the form back (status line hidden, Open enabled)', r.busy === true && r.disabled === false, JSON.stringify(r));
+  // The hint and "Copy forget link" are there while the box is ticked, and gone when it is not.
+  const vis = () => page.evaluate(() => [!document.getElementById('pa-remember-hint').hidden, !document.getElementById('pa-forget-link-row').hidden]);
+  const off = await vis();
+  const boxTop = () => page.evaluate(() => document.getElementById('pa-remember').getBoundingClientRect().top);
+  const before = await boxTop();
+  await page.check('#pa-remember');
+  const on = await vis();
+  const after = await boxTop();
+  row('ticking remember does not move the checkbox', before === after, `${before} -> ${after}`);
   const hint = await page.textContent('#pa-remember-hint');
-  row('the remember choice says who can open it and how to forget it', hint === 'Anyone using this browser can open it. To forget it later, open: ' + site('basic', '/_pa/lock'), hint);
+  await page.uncheck('#pa-remember');
+  const off2 = await vis();
+  row('the hint and "Copy forget link" show while remember is ticked and hide when it is not', JSON.stringify([off, on, off2]) === '[[false,false],[true,true],[false,false]]' && hint === 'Anyone using this browser can open it.', JSON.stringify([off, on, off2]) + ' ' + hint);
+  await ctx.close();
+}
+// A forget link that could not be copied is shown to copy by hand, unless remember was unticked meanwhile.
+{
+  const ctx = await browser.newContext({ viewport: SIZES.phone360 });
+  const page = await ctx.newPage();
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => new Promise((res, rej) => { window.__refuse = rej; }) } });
+    document.execCommand = () => false;
+  });
+  await page.goto(site('basic'));
+  await until(page, 'password');
+  const shown = () => page.evaluate(async () => { window.__refuse(new Error('no')); await new Promise((r) => setTimeout(r, 50)); return !document.getElementById('pa-copy-fallback').hidden; });
+  await page.check('#pa-remember');
+  await page.click('#pa-forget-link');
+  const kept = await shown();
+  await page.uncheck('#pa-remember');
+  const gone = await page.evaluate(() => document.getElementById('pa-copy-fallback').hidden);
+  await page.check('#pa-remember');
+  await page.click('#pa-forget-link');
+  await page.uncheck('#pa-remember');
+  const late = await shown();
+  row('a forget link to copy by hand shows only while remember is ticked', kept && gone && !late, JSON.stringify([kept, gone, late]));
   await ctx.close();
 }
 // A slow worker is not "can't reach the network": the unlock waits, with the status line up.
@@ -612,7 +645,7 @@ await scenario('23-not-kept', 'opening', {
     if (!seen.nk) {
       seen.nk = true;
       const t = await page.evaluate(() => [document.getElementById('pa-detail').textContent, !!sessionStorage.getItem('__pa_k')]);
-      row('remember on but not kept: "This browser didn\'t keep it. You\'ll need it again next time.", and the tab holds the key', t[0] === "This browser didn't keep it. You'll need it again next time." && t[1] === true, JSON.stringify(t));
+      row('remember on but not kept: "This browser didn’t keep it. You’ll need it again next time.", and the tab holds the key', t[0] === "This browser didn’t keep it. You’ll need it again next time." && t[1] === true, JSON.stringify(t));
       // The worker agrees: the key is not remembered (it lives with this tab), whatever the unlock said first.
       const mem = await page.evaluate(() => new Promise((res) => { const ch = new MessageChannel(); ch.port1.onmessage = (e) => res(e.data.remembered); navigator.serviceWorker.controller.postMessage({ t: 'status' }, [ch.port2]); }));
       row('remember on but not kept: the worker status does not say remembered', mem === false, String(mem));
@@ -643,8 +676,120 @@ await scenario('23-not-kept', 'opening', {
     await page.screenshot({ path: path.join(SHOTS, `24-load-failed-${scheme}-desktop.png`), fullPage: true });
   }
   const t = await page.evaluate(() => [document.getElementById('pa-heading').textContent, document.getElementById('pa-detail').textContent, document.getElementById('pa-reload').textContent]);
-  row('a page that cannot be loaded: styled, "Couldn\'t load this page.", "Check your connection and try again.", Try again', t[0] === "Couldn't load this page." && t[1] === 'Check your connection and try again.' && t[2] === 'Try again', JSON.stringify(t));
+  row('a page that cannot be loaded: styled, "Couldn’t load this page", "Check your connection and try again.", Try again', t[0] === "Couldn’t load this page" && t[1] === 'Check your connection and try again.' && t[2] === 'Try again', JSON.stringify(t));
   await ctl('down=0');
+  await ctx.close();
+}
+
+// "Remember on this device" ticked: the hint and "Copy forget link", at 320, 360 and desktop widths, dark and light.
+await scenario('25-remember-ticked', 'password', {
+  setup: async (page) => {
+    await page.goto(site('basic'));
+    await until(page, 'password');
+    await page.check('#pa-remember');
+    await sleep(150);
+  },
+  sizes: ['phone320', 'phone360', 'phone390', 'desktop'],
+});
+{
+  const ctx = await browser.newContext({ viewport: SIZES.phone320, permissions: PERM });
+  const page = await ctx.newPage();
+  await page.goto(site('basic'));
+  await until(page, 'password');
+  await page.check('#pa-remember');
+  const fit = await page.evaluate(() => ({ over: document.documentElement.scrollWidth > document.documentElement.clientWidth, btn: document.getElementById('pa-forget-link').getBoundingClientRect().height, right: document.getElementById('pa-forget-link').getBoundingClientRect().right <= document.documentElement.clientWidth }));
+  await page.click('#pa-forget-link');
+  await sleep(200);
+  const clip = await page.evaluate(() => navigator.clipboard.readText());
+  const label = await page.textContent('#pa-forget-link');
+  const live = await page.getAttribute('#pa-forget-link-row', 'aria-live');
+  row('320 px: "Copy forget link" fits (no sideways scroll, at least 44 px tall); it copies the lock address and says Copied (the row is aria-live)', !fit.over && fit.right && fit.btn >= 44 && clip === site('basic', '/_pa/lock') && label === 'Copied' && live === 'polite', JSON.stringify({ ...fit, label, live, ok: clip === site('basic', '/_pa/lock') }));
+  await ctx.close();
+}
+await ctl('title=');
+
+// ---- the design system, as computed in the browser (design-system.md) ----
+for (const [scheme, errEdge, errFg, link] of [['dark', 'rgb(192, 21, 30)', 'rgb(223, 86, 93)', 'rgb(166, 166, 166)'], ['light', 'rgb(223, 86, 93)', 'rgb(192, 21, 30)', 'rgb(79, 79, 79)']]) {
+  for (const [size, vp] of [['phone390', SIZES.phone390], ['desktop', SIZES.desktop]]) {
+    const ctx = await browser.newContext({ viewport: vp, colorScheme: scheme });
+    const page = await ctx.newPage();
+    await page.goto(site('basic'));
+    await until(page, 'password');
+    const offCentre = await page.evaluate(() => { const c = document.querySelector('.pa-col').getBoundingClientRect(); return Math.abs((c.top + c.bottom) / 2 - innerHeight / 2); }); // the empty form
+    const tag = `${scheme} ${size}`;
+    const phone = vp.width < 834;
+    const open0 = await page.evaluate(() => ({ disabled: document.getElementById('pa-submit').disabled, required: document.getElementById('pa-password').required, novalidate: document.getElementById('pa-form').noValidate }));
+    row(`design (${tag}): Open is disabled while the field is empty, and no browser bubble (no required, novalidate)`, open0.disabled && !open0.required && open0.novalidate, JSON.stringify(open0));
+    await page.fill('#pa-password', 'x');
+    row(`design (${tag}): typing enables Open`, !(await page.evaluate(() => document.getElementById('pa-submit').disabled)));
+    // focus: the edge only, no ring on the field
+    await page.focus('#pa-password');
+    const foc = await page.evaluate(() => { const c = getComputedStyle(document.getElementById('pa-password')); return [c.outlineStyle, c.outlineWidth, c.borderTopColor]; });
+    row(`design (${tag}): a focused field has no outline ring (its edge goes to stroke-high)`, foc[0] === 'none' || foc[1] === '0px', JSON.stringify(foc));
+    // error edge
+    await page.press('#pa-password', 'Enter');
+    await page.waitForFunction(() => document.getElementById('pa-message').textContent.length > 0, null, { timeout: 30000 });
+    const err = await page.evaluate(() => { const f = getComputedStyle(document.getElementById('pa-password')); const m = getComputedStyle(document.getElementById('pa-message'), '::before'); return { edge: f.borderTopColor, iconW: m.width, iconH: m.height, iconBg: m.backgroundColor, msgSize: getComputedStyle(document.getElementById('pa-message')).fontSize }; });
+    row(`design (${tag}): the invalid edge is stroke-red, also while focused`, err.edge === errEdge, `${err.edge} want ${errEdge}`);
+    row(`design (${tag}): the error notice has a 20 px status icon in error-fg`, err.iconW === '20px' && err.iconH === '20px' && err.iconBg === errFg, JSON.stringify(err));
+    // type scale
+    const t = await page.evaluate(() => { const px = (id) => getComputedStyle(document.getElementById(id)).fontSize; return { title: px('pa-title'), heading: px('pa-heading'), detail: px('pa-detail'), check: getComputedStyle(document.querySelector('.pa-check')).fontSize, btn: px('pa-submit'), footnote: px('pa-footnote'), footer: px('pa-footer-link') }; });
+    const want = phone ? { title: '21px', heading: '16px', detail: '13px', check: '13px', btn: '15px', footnote: '13px', footer: '12px' } : { title: '22px', heading: '18px', detail: '14px', check: '14px', btn: '16px', footnote: '14px', footer: '12px' };
+    row(`design (${tag}): the type scale (title heading4 ${phone ? 21 : 22}, heading paragraphXL ${phone ? 16 : 18}, text paragraphNormal ${phone ? 13 : 14}, button ${phone ? 15 : 16}, footer link small 12)`, JSON.stringify(t) === JSON.stringify(want), JSON.stringify(t));
+    // spacing: no value between the scale's steps in the paddings of the controls
+    const pad = await page.evaluate(() => ['pa-footer-link', 'pa-details', 'pa-forget'].map((id) => { const e = document.getElementById(id); return e ? getComputedStyle(e).paddingTop : null; }).filter(Boolean));
+    row(`design (${tag}): control paddings are on the 4/8/12/16/24 scale`, pad.every((v) => ['4px', '8px', '12px', '16px', '24px'].includes(v)), JSON.stringify(pad));
+    // the checkbox
+    const cb = await page.evaluate(() => { const c = getComputedStyle(document.getElementById('pa-remember')); const l = getComputedStyle(document.querySelector('.pa-check')); return { appearance: c.appearance, w: c.width, h: c.height, border: c.borderTopWidth, radius: c.borderTopLeftRadius, gap: l.columnGap, row: document.querySelector('.pa-check').getBoundingClientRect().height }; });
+    row(`design (${tag}): the checkbox is the app's: 18 px box, 2 px edge, radius 4, 8 px gap, 44 px row`, cb.appearance === 'none' && cb.w === '18px' && cb.h === '18px' && cb.border === '2px' && cb.radius === '4px' && cb.gap === '8px' && cb.row >= 44, JSON.stringify(cb));
+    // the reveal toggle
+    const rv0 = await page.evaluate(() => ({ type: document.getElementById('pa-password').type, pressed: document.getElementById('pa-reveal').getAttribute('aria-pressed'), label: document.getElementById('pa-reveal').getAttribute('aria-label'), h: document.getElementById('pa-reveal').getBoundingClientRect().height }));
+    await page.click('#pa-reveal');
+    const rv1 = await page.evaluate(() => ({ type: document.getElementById('pa-password').type, pressed: document.getElementById('pa-reveal').getAttribute('aria-pressed'), label: document.getElementById('pa-reveal').getAttribute('aria-label') }));
+    row(`design (${tag}): the reveal toggle is a button with a label and a pressed state, and shows the password`, rv0.type === 'password' && rv0.pressed === 'false' && rv0.label === 'Show password' && rv0.h >= 44 && rv1.type === 'text' && rv1.pressed === 'true' && rv1.label === 'Show password', JSON.stringify([rv0, rv1]));
+    // the footer link leaves the app: the new-window icon
+    const ico = await page.evaluate(() => getComputedStyle(document.getElementById('pa-footer-link'), '::after').content);
+    row(`design (${tag}): the footer link, which leaves the app, carries the new-window icon`, ico !== 'none' && ico !== 'normal', ico);
+    // the layout is the viewer's: a bare column on the page background, no card, band, cover or shadow
+    const geo = await page.evaluate(() => {
+      const col = document.querySelector('.pa-col').getBoundingClientRect();
+      const mark = document.querySelector('.pa-mark').getBoundingClientRect();
+      const title = document.getElementById('pa-title');
+      const root = getComputedStyle(document.getElementById('pa-root'));
+      const t = getComputedStyle(title);
+      const g = getComputedStyle(document.getElementById('pa-heading'));
+      const d = getComputedStyle(document.getElementById('pa-detail'));
+      const f = document.getElementById('pa-form').getBoundingClientRect();
+      const field = document.querySelector('.pa-field').getBoundingClientRect();
+      const btn = document.getElementById('pa-submit').getBoundingClientRect();
+      const rem = document.querySelector('.pa-check').getBoundingClientRect();
+      return {
+        cards: document.querySelectorAll('.pa-card, .pa-band, #pa-cover').length, shadow: getComputedStyle(document.querySelector('.pa-col')).boxShadow, bg: getComputedStyle(document.querySelector('.pa-col')).backgroundColor,
+        padding: root.paddingLeft + ' ' + root.paddingRight, colLeft: col.left, colWidth: col.width, maxWidth: getComputedStyle(document.querySelector('.pa-col')).maxWidth,
+        mark: [mark.width, mark.height, Math.round(mark.left + mark.width / 2 - document.documentElement.clientWidth / 2)],
+        titleAlign: t.textAlign, titleWeight: t.fontWeight, titleTop: Math.round(title.getBoundingClientRect().top - mark.bottom),
+        headingAlign: g.textAlign, headingWeight: g.fontWeight, detailAlign: d.textAlign, detailGap: Math.round(document.getElementById('pa-detail').getBoundingClientRect().top - document.getElementById('pa-heading').getBoundingClientRect().bottom),
+        fieldH: field.height, fieldW: Math.round(field.width), colInner: Math.round(col.width), btnH: btn.height, btnW: Math.round(btn.width),
+        fieldGap: Math.round(field.top - document.getElementById('pa-detail').getBoundingClientRect().bottom), checkGap: Math.round(rem.top - Math.max(field.bottom, document.getElementById('pa-message').textContent ? document.getElementById('pa-message').getBoundingClientRect().bottom : 0)), btnGap: Math.round(btn.top - rem.bottom),
+      };
+    });
+    row(`design (${tag}): a bare centred column (no card, band, cover or shadow), 24 px at its sides, in the middle of the page${phone ? '' : ', at most 420 wide'}`, geo.cards === 0 && geo.shadow === 'none' && geo.bg === 'rgba(0, 0, 0, 0)' && geo.padding === '24px 24px' && offCentre <= 8 && (phone ? geo.colLeft === 24 : geo.colWidth <= 420 && geo.maxWidth === '420px'), JSON.stringify({ cards: geo.cards, shadow: geo.shadow, padding: geo.padding, offCentre, colLeft: geo.colLeft, colWidth: geo.colWidth }));
+    row(`design (${tag}): the 64 px ArDrive mark is centred, the title is heading4 Bold centred 16 px under it, the heading and line are centred`, geo.mark[0] === 64 && geo.mark[1] === 64 && Math.abs(geo.mark[2]) <= 1 && geo.titleAlign === 'center' && geo.titleWeight === '700' && geo.titleTop === 16 && geo.headingAlign === 'center' && geo.headingWeight === '600' && geo.detailAlign === 'center' && geo.detailGap === 6, JSON.stringify(geo));
+    row(`design (${tag}): the field is 49 px and full width, 16 px under the line; 12 px to the checkbox; 16 px to the 48 px full-width button`, geo.fieldH === 49 && geo.fieldW === geo.colInner && geo.fieldGap === 16 && geo.checkGap === 12 && geo.btnH === 48 && geo.btnW === geo.colInner, JSON.stringify(geo));
+    // the face is Wavehaus, from the release's font files
+    const face = await page.evaluate(async () => { await document.fonts.ready; return { family: getComputedStyle(document.getElementById('pa-title')).fontFamily.split(',')[0], loaded: [...document.fonts].filter((f) => f.family.replace(/['"]/g, '') === 'Wavehaus' && f.status === 'loaded').map((f) => f.weight).sort() }; });
+    row(`design (${tag}): the face is Wavehaus (Book, SemiBold and Bold loaded from the release's files)`, face.family === 'Wavehaus' && JSON.stringify(face.loaded) === JSON.stringify(['400', '600', '700']), JSON.stringify(face));
+    await ctx.close();
+  }
+}
+// The link or key field is monospace (and has no reveal toggle).
+{
+  const ctx = await browser.newContext({ viewport: SIZES.phone390 });
+  const page = await ctx.newPage();
+  await page.goto(site('linkonly'));
+  await until(page, 'linkonly');
+  const m = await page.evaluate(() => ({ family: getComputedStyle(document.getElementById('pa-password')).fontFamily, reveal: getComputedStyle(document.getElementById('pa-reveal')).display, h: document.getElementById('pa-password').getBoundingClientRect().height }));
+  row('design: the link or key field is monospace, 49 px like the others, and has no reveal toggle', /mono|Menlo|Consolas/i.test(m.family) && m.reveal === 'none' && m.h === 49, JSON.stringify(m));
   await ctx.close();
 }
 

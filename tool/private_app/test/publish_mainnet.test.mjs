@@ -94,7 +94,7 @@ test('the manifest holds the loader and publication files only, with the publica
   const id = () => crypto.randomBytes(32).toString('base64url');
   const loader = Object.fromEntries(Object.keys(LOADER_FILES).map((p) => [p, id()]));
   const m = JSON.parse(buildManifest(loader, { 'index.html': 'I'.repeat(43), 'publication.json': id(), sealed: id() }));
-  assert.deepEqual(Object.keys(m.paths), ['_pa/argon2.umd.min.js', '_pa/core.js', '_pa/kdf-worker.js', '_pa/loader.js', '_pa/unlock.css', 'index.html', 'publication.json', 'sealed', 'sw.js']);
+  assert.deepEqual(Object.keys(m.paths), ['_pa/argon2.umd.min.js', '_pa/core.js', '_pa/kdf-worker.js', '_pa/loader.js', '_pa/unlock.css', '_pa/wavehaus-400.otf', '_pa/wavehaus-600.otf', '_pa/wavehaus-700.otf', 'index.html', 'publication.json', 'sealed', 'sw.js']);
   assert.deepEqual(m.index, { path: 'index.html' });
   assert.deepEqual(m.fallback, { id: 'I'.repeat(43) });
   const tags = Object.fromEntries(manifestTags({ driveId: 'd', publicationId: 'p', appFolderId: 'f' }));
