@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/arns/data/arns_pending_action_store.dart';
 import 'package:ardrive/arns/data/arns_wallet_store.dart';
@@ -16,6 +18,7 @@ import 'package:ardrive/user/repositories/user_repository.dart';
 import 'package:ardrive/user/user.dart';
 import 'package:ardrive/utils/metadata_cache.dart';
 import 'package:ario_sdk/ario_sdk.dart';
+import 'package:cryptography/cryptography.dart';
 import 'package:drift/drift.dart' show Uint8List;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -161,6 +164,50 @@ void main() {
     expect(session.signInPasswordProven(address), isNot(isTrue));
     final next = await newAuth();
     expect((await next.unlockUser(password: _old)).walletAddress, address);
+  });
+
+  test(
+      'once per session: after a replacement it is not offered again, until '
+      'the next sign-in', () async {
+    final auth = await newAuth();
+    await auth.login(wallet, _old, ProfileType.json, skipDriveCheck: true);
+    await auth.replaceSignInPassword(_new);
+
+    expect(await auth.canReplaceSignInPassword(ownsDatabase: true), isFalse,
+        reason: 'a drive keyed with the first new password may still be on '
+            'its way to Arweave');
+
+    await auth.logout();
+    await auth.login(wallet, _new, ProfileType.json, skipDriveCheck: true);
+    expect(await auth.canReplaceSignInPassword(ownsDatabase: true), isTrue);
+  });
+
+  test(
+      'a balance refreshed while the profile is rewritten is kept, with the '
+      'new password and key', () async {
+    final auth = await newAuth();
+    final user =
+        await auth.login(wallet, _old, ProfileType.json, skipDriveCheck: true);
+    final rewrite = Completer<SecretKey>();
+    final slow = _MockUserRepository();
+    when(() => slow.replacePassword(
+          currentPassword: any(named: 'currentPassword'),
+          newPassword: any(named: 'newPassword'),
+        )).thenAnswer((_) => rewrite.future);
+    final replacing = await newAuth(repository: slow);
+    replacing.currentUser = user;
+
+    final done = replacing.replaceSignInPassword(_new);
+    // The background balance refresh lands meanwhile.
+    replacing.currentUser = user.copyWith(walletBalance: BigInt.from(42));
+    final newKey = SecretKey([7, 7, 7]);
+    rewrite.complete(newKey);
+    final updated = await done;
+
+    expect(updated.walletBalance, BigInt.from(42));
+    expect(updated.password, _new);
+    expect(updated.cipherKey, same(newKey));
+    expect(replacing.currentUser, updated);
   });
 
   group('can be replaced', () {

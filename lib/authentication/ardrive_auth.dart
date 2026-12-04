@@ -98,7 +98,8 @@ abstract class ArDriveAuth {
 
   /// Whether [replaceSignInPassword] can be used: the signed-in account is a
   /// keyfile, recovery phrase or generated one, its password opens its
-  /// profile here, and this tab owns the database, so the change lasts.
+  /// profile here, this tab owns the database, so the change lasts, and it
+  /// hasn't been replaced already this session.
   Future<bool> canReplaceSignInPassword();
 
   /// Makes [newPassword] the signed-in account's password: the profile on
@@ -511,10 +512,18 @@ class ArDriveAuthImpl implements ArDriveAuth {
     return currentUser;
   }
 
+  /// The account whose sign-in password [replaceSignInPassword] replaced in
+  /// this session, if any.
+  String? _signInPasswordReplacedFor;
+
   @override
   Future<bool> canReplaceSignInPassword({bool? ownsDatabase}) async {
     final user = _currentUser;
     if (user == null || user.password.isEmpty) return false;
+    // Once per session: after a replacement whose drive then failed, that
+    // drive may still reach Arweave keyed with the new password before it is
+    // indexed, and a second replacement would leave it unopenable.
+    if (_signInPasswordReplacedFor == user.walletAddress) return false;
     // A second tab works on a copy of the database that is lost when it
     // closes: a new password saved there would not last.
     if (!(ownsDatabase ?? Database.ownsDatabase)) return false;
@@ -544,8 +553,16 @@ class ArDriveAuthImpl implements ArDriveAuth {
       currentPassword: user.password,
       newPassword: newPassword,
     );
+    _signInPasswordReplacedFor = user.walletAddress;
 
-    final updated = user.copyWith(password: newPassword, cipherKey: cipherKey);
+    // Onto the user as it is now: a balance refreshed during the rewrite is
+    // kept. A sign-out or another account meanwhile is not this session.
+    final latest = _currentUser;
+    if (latest == null || latest.walletAddress != user.walletAddress) {
+      throw StateError('Signed out while the password was being replaced');
+    }
+    final updated =
+        latest.copyWith(password: newPassword, cipherKey: cipherKey);
     _currentUser = updated;
 
     // Proven: it is the drive password the account's first private drive is
@@ -649,6 +666,7 @@ class ArDriveAuthImpl implements ArDriveAuth {
       SignOutProgress.track(() => _logout(fromAnotherTab: fromAnotherTab));
 
   Future<void> _logout({required bool fromAnotherTab}) async {
+    _signInPasswordReplacedFor = null;
     // Signed Turbo headers belong to the account that signed them.
     TurboSignatureHeadersManager.clearSession();
 
