@@ -10,7 +10,6 @@ import 'package:ardrive/user/name/presentation/bloc/profile_name_bloc.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive/utils/open_view_block.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive/utils/show_general_dialog.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:arweave/arweave.dart';
@@ -132,10 +131,6 @@ class _SecureYourWalletWidgetState extends State<SecureYourWalletWidget> {
   void initState() {
     super.initState();
     _passwordController.addListener(_clearSavedOnChange);
-
-    PlausibleEventTracker.trackPageview(
-      page: PlausiblePageView.createAndConfirmPasswordPage,
-    );
 
     final displayAddress = widget.sourceWalletAddress;
     if (displayAddress != null) {
@@ -439,7 +434,6 @@ class _SecureYourWalletWidgetState extends State<SecureYourWalletWidget> {
                   variant: ButtonVariant.primary,
                   isDisabled: !_canContinue,
                   onPressed: () {
-                    PlausibleEventTracker.trackClickConfirmPassword();
                     _onSubmit();
                   }),
             ],
@@ -478,10 +472,6 @@ class _SecureYourWalletWidgetState extends State<SecureYourWalletWidget> {
         return;
       }
     }
-
-    PlausibleEventTracker.trackPageview(
-      page: PlausiblePageView.createdAndConfirmedPassword,
-    );
 
     if (widget.wallet is EthereumProviderWallet) {
       Navigator.of(context).pop();

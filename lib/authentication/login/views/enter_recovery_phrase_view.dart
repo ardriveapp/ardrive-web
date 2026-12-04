@@ -3,7 +3,6 @@ import 'package:ardrive/authentication/login/blocs/login_bloc.dart';
 import 'package:ardrive/authentication/login/views/log_in_view.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/logger.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive/utils/secret_text_field/secret_text_field.dart';
 import 'package:ardrive_io/ardrive_io.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
@@ -108,9 +107,6 @@ class _EnterRecoveryPhraseViewState extends State<EnterRecoveryPhraseView> {
   @override
   void initState() {
     super.initState();
-    PlausibleEventTracker.trackPageview(
-      page: PlausiblePageView.importWalletPage,
-    );
     _focus.addListener(_markSecret);
   }
 
@@ -136,7 +132,6 @@ class _EnterRecoveryPhraseViewState extends State<EnterRecoveryPhraseView> {
       _keyfileUnreadable = false;
     });
     if (problem != null) return;
-    PlausibleEventTracker.trackClickContinueWithSeedphraseButton();
     context.read<LoginBloc>().add(AddWalletFromSeedPhraseLogin(phrase));
   }
 
@@ -169,7 +164,6 @@ class _EnterRecoveryPhraseViewState extends State<EnterRecoveryPhraseView> {
       setState(() => _keyfileInvalid = true);
       return;
     }
-    PlausibleEventTracker.trackClickUseKeyfileButton();
     // The wallet, not the file: the file isn't read a second time.
     loginBloc.add(AddWalletFile(wallet));
   }

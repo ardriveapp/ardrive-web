@@ -6,7 +6,6 @@ import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/blocs/constants.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/blocs/upload/upload_cubit.dart';
-import 'package:ardrive/core/arfs/entities/arfs_entities.dart';
 import 'package:ardrive/core/upload/cost_calculator.dart';
 import 'package:ardrive/entities/snapshot_entity.dart';
 import 'package:ardrive/models/daos/daos.dart';
@@ -24,7 +23,6 @@ import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive/utils/metadata_cache.dart';
 import 'package:ardrive/utils/snapshot_events.dart';
 import 'package:ardrive/blocs/fs_entry_snapshots/models/snapshot_display_item.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive/utils/snapshots/height_range.dart';
 import 'package:ardrive/utils/snapshots/range.dart';
 import 'package:ardrive/utils/snapshots/snapshot_item_to_be_created.dart';
@@ -722,15 +720,6 @@ class CreateSnapshotCubit extends Cubit<CreateSnapshotState> {
       // Wrap in try-catch so DB/event-bus errors don't mislead users into
       // retrying a snapshot that already went through.
       try {
-        final drive =
-            await _driveDao.driveById(driveId: _driveId).getSingleOrNull();
-        final drivePrivacy = drive?.privacy == DrivePrivacyTag.public
-            ? DrivePrivacy.public
-            : DrivePrivacy.private;
-        PlausibleEventTracker.trackSnapshotCreation(
-          drivePrivacy: drivePrivacy,
-        );
-
         // Track transaction for confirmation via sync process
         await _driveDao.writeToTransaction(
           NetworkTransactionsCompanion.insert(

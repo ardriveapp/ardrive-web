@@ -29,7 +29,6 @@ import 'package:ardrive/user/balance/user_balance_bloc.dart';
 import 'package:ardrive/user/name/presentation/bloc/profile_name_bloc.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/open_urls.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive/utils/truncate_string.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
@@ -1038,8 +1037,6 @@ class __LogoutButtonState extends State<_LogoutButton> {
           arDriveAuth.logout().then(
             (value) {
               profileCubit.logoutProfile();
-              PlausibleEventTracker.trackPageview(
-                  page: PlausiblePageView.logout);
             },
           ).catchError((Object e, StackTrace st) {
             // The cover has gone and the toast says it failed.

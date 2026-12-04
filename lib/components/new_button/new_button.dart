@@ -25,8 +25,6 @@ import 'package:ardrive/upload_entry/domain/upload_start.dart';
 import 'package:ardrive/upload_entry/presentation/start_upload.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/dependency_injection.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_custom_event_properties.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive/utils/show_general_dialog.dart';
 import 'package:ardrive/utils/size_constants.dart';
 import 'package:ardrive/utils/user_utils.dart';
@@ -89,10 +87,6 @@ class NewButton extends StatelessWidget {
               _getPlusButtonItems(context);
 
           _displayPlusModal(context, items);
-
-          PlausibleEventTracker.trackNewButton(
-            location: NewButtonLocation.bottom,
-          );
         });
   }
 
@@ -104,11 +98,7 @@ class NewButton extends StatelessWidget {
           padding: const EdgeInsets.only(top: 8),
           child: _HoverableNewButton(
             tooltip: appLocalizationsOf(context).createNew,
-            onPressed: () {
-              PlausibleEventTracker.trackNewButton(
-                location: NewButtonLocation.sidebar,
-              );
-            },
+            onPressed: () {},
           ),
         );
 
@@ -116,20 +106,10 @@ class NewButton extends StatelessWidget {
 
     return ScreenTypeLayout.builder(
       mobile: (_) => ArDriveSubmenu(
-        onOpen: () {
-          PlausibleEventTracker.trackNewButton(
-            location: NewButtonLocation.sidebar,
-          );
-        },
         menuChildren: menuItems,
         child: subMenuChild,
       ),
       desktop: (_) => ArDriveSubmenu(
-        onOpen: () {
-          PlausibleEventTracker.trackNewButton(
-            location: NewButtonLocation.sidebar,
-          );
-        },
         alignmentOffset: offset,
         menuChildren: menuItems,
         child: subMenuChild,

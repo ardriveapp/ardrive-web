@@ -1,4 +1,3 @@
-fastlane_require "base64"
 import "../../Fastfile"
 
 # Update fastlane
@@ -30,13 +29,6 @@ platform :android do
     sh_on_root(command: "flutter build apk --release --flavor #{flavor} --build-number #{build_number}")
 
     if isProd || isStaging then
-      flags = ["SENTRY_DSN=#{ENV["SENTRY_DSN"]}",
-      "SENTRY_PROJECT=#{ENV["SENTRY_PROJECT"]}" ,
-      "SENTRY_AUTH_TOKEN=#{ENV["SENTRY_AUTH_TOKEN"]}" ,
-      "SENTRY_ORG=#{ENV["SENTRY_ORG"]}"]
-
-      b64flags = flags.map { |s| Base64.encode64(s) }.join(',')
-
       # Build App bundle
       gradle(
         task: "bundle",
@@ -50,7 +42,6 @@ platform :android do
           "android.injected.signing.key.password" => ENV["ANDROID_KEY_PASSWORD"],
           "android.injected.version.code" => build_number,
         },
-        flags: "-Pdart-defines=\"#{b64flags}\"",
       )
     end
   end

@@ -97,7 +97,6 @@ class UploadReadyToPrepare extends UploadState {
 class UploadReady extends UploadState {
   final UploadPaymentMethodInfo paymentInfo;
   final bool isNextButtonEnabled;
-  final bool isDragNDrop;
   final bool uploadIsPublic;
   final int numberOfFiles;
   final UploadParams params;
@@ -116,7 +115,6 @@ class UploadReady extends UploadState {
     required this.paymentInfo,
     required this.uploadIsPublic,
     required this.isNextButtonEnabled,
-    this.isDragNDrop = false,
     required this.params,
     required this.numberOfFiles,
     required this.isArConnect,
@@ -135,7 +133,6 @@ class UploadReady extends UploadState {
     UploadPaymentMethodInfo? paymentInfo,
     UploadMethod? uploadMethod,
     bool? isNextButtonEnabled,
-    bool? isDragNDrop,
     bool? uploadIsPublic,
     int? numberOfFiles,
     UploadParams? params,
@@ -152,7 +149,6 @@ class UploadReady extends UploadState {
     return UploadReady(
       isArConnect: isArConnect ?? this.isArConnect,
       uploadIsPublic: uploadIsPublic ?? this.uploadIsPublic,
-      isDragNDrop: isDragNDrop ?? this.isDragNDrop,
       paymentInfo: paymentInfo ?? this.paymentInfo,
       params: params ?? this.params,
       isNextButtonEnabled: isNextButtonEnabled ?? this.isNextButtonEnabled,

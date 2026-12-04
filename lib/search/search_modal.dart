@@ -13,7 +13,6 @@ import 'package:ardrive/search/search_result_view.dart';
 import 'package:ardrive/search/search_scope.dart';
 import 'package:ardrive/search/search_text_field.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive/utils/show_general_dialog.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
@@ -34,8 +33,6 @@ Future<void> showSearchModalBottomSheet({
   void Function(String driveId, String folderId, {String? itemId})?
       onNavigateToFolder,
 }) {
-  PlausibleEventTracker.trackPageview(page: PlausiblePageView.searchPage);
-
   return showArDriveBottomSheet(
     context,
     builder: (_) => ArDriveBottomSheet(
@@ -70,8 +67,6 @@ Future<void> showSearchModalDesktop({
   void Function(String driveId, String folderId, {String? itemId})?
       onNavigateToFolder,
 }) {
-  PlausibleEventTracker.trackPageview(page: PlausiblePageView.searchPage);
-
   return showArDriveDialog(
     context,
     content: FileSearchModal(

@@ -5,7 +5,6 @@ import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/app_router_delegate.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive/utils/show_general_dialog.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
@@ -51,7 +50,6 @@ class _OpenDriveModalState extends State<OpenDriveModal> {
   @override
   void initState() {
     super.initState();
-    PlausibleEventTracker.trackPageview(page: PlausiblePageView.openDrivePage);
     _inputFocus.addListener(() {
       if (!_inputFocus.hasFocus && mounted) {
         context.read<OpenDriveCubit>().inputBlurred(_inputController.text);

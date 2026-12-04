@@ -4,7 +4,6 @@ import 'package:ardrive/authentication/login/views/modals/solana_wallet_picker_m
 import 'package:ardrive/misc/resources.dart';
 import 'package:ardrive/services/solana/solana_provider.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -72,8 +71,6 @@ class _LogInViewState extends State<LogInView> {
     final type = ArDriveTypographyNew.of(context);
     final loginBloc = context.read<LoginBloc>();
     final signUp = widget.signUp;
-    final pageView =
-        signUp ? PlausiblePageView.signUpPage : PlausiblePageView.loginPage;
     final anyWallet = widget.isArConnectAvailable ||
         widget.isMetamaskAvailable ||
         widget.isSolanaAvailable;
@@ -118,7 +115,6 @@ class _LogInViewState extends State<LogInView> {
                 icon: ArDriveIcons.plus(size: 20, color: colors.iconMid),
                 label: s.logInCreateAccount,
                 onPressed: () {
-                  PlausibleEventTracker.trackClickCreateWallet();
                   loginBloc.add(const CreateNewWallet());
                 },
               )
@@ -128,7 +124,6 @@ class _LogInViewState extends State<LogInView> {
                 icon: Icon(Icons.key_outlined, size: 20, color: colors.iconMid),
                 label: s.logInPhraseOrKeyfile,
                 onPressed: () {
-                  PlausibleEventTracker.trackClickImportWalletButton();
                   loginBloc.add(const EnterSeedPhrase());
                 },
               ),
@@ -148,8 +143,6 @@ class _LogInViewState extends State<LogInView> {
                   ),
                   label: 'Wander',
                   onPressed: () {
-                    PlausibleEventTracker.trackClickContinueWithArconnectButton(
-                        pageView);
                     loginBloc.add(const AddWalletFromArConnect());
                   },
                 ),
@@ -165,8 +158,6 @@ class _LogInViewState extends State<LogInView> {
                   ),
                   label: s.logInPhantomOrSolflare,
                   onPressed: () {
-                    PlausibleEventTracker.trackClickContinueWithSolanaButton(
-                        pageView);
                     _connectSolanaWallet(context);
                   },
                 ),
@@ -183,8 +174,6 @@ class _LogInViewState extends State<LogInView> {
                   ),
                   label: 'MetaMask',
                   onPressed: () {
-                    PlausibleEventTracker.trackClickContinueWithMetamaskButton(
-                        pageView);
                     loginBloc.add(const LoginWithMetamask());
                   },
                 ),
@@ -207,9 +196,6 @@ class _LogInViewState extends State<LogInView> {
                           fontWeight: ArFontWeight.semiBold,
                         ),
                         onTap: () {
-                          PlausibleEventTracker.trackClickAlreadyHaveAWallet();
-                          PlausibleEventTracker.trackPageview(
-                              page: PlausiblePageView.loginPage);
                           loginBloc
                               .add(const SelectLoginFlow(existingUser: true));
                         },
@@ -236,7 +222,6 @@ class _LogInViewState extends State<LogInView> {
                           fontWeight: ArFontWeight.semiBold,
                         ),
                         onTap: () {
-                          PlausibleEventTracker.trackClickSignUp();
                           // Sign up's choice: a wallet in the browser is
                           // offered as a new account first.
                           loginBloc.add(const StartSignUp(fromLogIn: true));

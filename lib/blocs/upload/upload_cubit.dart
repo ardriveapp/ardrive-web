@@ -25,8 +25,6 @@ import 'package:ardrive/utils/constants.dart';
 import 'package:ardrive/utils/is_custom_manifest.dart';
 import 'package:ardrive/utils/leave_page_guard/leave_page_guard.dart';
 import 'package:ardrive/utils/logger.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_custom_event_properties.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive/utils/upload_plan_utils.dart';
 import 'package:ardrive_io/ardrive_io.dart';
 import 'package:ardrive_uploader/ardrive_uploader.dart'
@@ -59,10 +57,8 @@ class UploadCubit extends Cubit<UploadState> {
     required ManifestRepository manifestRepository,
     required CreateManifestCubit createManifestCubit,
     bool uploadFolders = false,
-    bool isDragNDrop = false,
     bool autoReplaceConflicts = false,
   })  : _isUploadFolders = uploadFolders,
-        _isDragNDrop = isDragNDrop,
         _parentFolderId = parentFolderId,
         _driveId = driveId,
         _profileCubit = profileCubit,
@@ -105,7 +101,6 @@ class UploadCubit extends Cubit<UploadState> {
 
   final String _driveId;
   final String _parentFolderId;
-  final bool _isDragNDrop;
   final bool _autoReplaceConflicts;
 
   /// Utils for test
@@ -384,7 +379,6 @@ class UploadCubit extends Cubit<UploadState> {
             paymentInfo: paymentInfo,
             numberOfFiles: _files.length,
             uploadIsPublic: !_targetDrive.isPrivate,
-            isDragNDrop: _isDragNDrop,
             isNextButtonEnabled: canUpload,
             isArConnect: (state as UploadReadyToPrepare).isArConnect,
             totalSize: await _getTotalSize(),
@@ -406,7 +400,6 @@ class UploadCubit extends Cubit<UploadState> {
             paymentInfo: paymentInfo,
             numberOfFiles: _files.length,
             uploadIsPublic: !_targetDrive.isPrivate,
-            isDragNDrop: _isDragNDrop,
             isNextButtonEnabled: canUpload,
             isArConnect: (state as UploadReadyToPrepare).isArConnect,
             totalSize: await _getTotalSize(),
@@ -1099,19 +1092,6 @@ class UploadCubit extends Cubit<UploadState> {
       ),
     );
 
-    final type = _pressedUploadMethod == UploadMethod.ar
-        ? UploadType.d2n
-        : UploadType.turbo;
-    final UploadContains contains = _isUploadFolders
-        ? UploadContains.folder
-        : _files.length == 1
-            ? UploadContains.singleFile
-            : UploadContains.multipleFiles;
-    PlausibleEventTracker.trackUploadConfirm(
-      uploadType: type,
-      uploadContains: contains,
-    );
-
     logger.d(
         'Wallet verified. Starting bundle preparation.... Number of bundles: ${uploadPlanForAr.bundleUploadHandles.length}. Number of V2 files: ${uploadPlanForAr.fileV2UploadHandles.length}');
 
@@ -1382,8 +1362,6 @@ class UploadCubit extends Cubit<UploadState> {
           fileIds: [for (final item in uploaded) item.id],
           numberOfFiles: _files.length,
         ));
-
-        PlausibleEventTracker.trackUploadSuccess();
       },
     );
   }

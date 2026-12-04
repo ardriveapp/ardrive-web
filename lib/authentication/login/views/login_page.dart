@@ -29,7 +29,6 @@ import 'package:ardrive/user/name/presentation/bloc/profile_name_bloc.dart';
 import 'package:ardrive/user/repositories/user_repository.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/logger.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive/utils/pre_cache_assets.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
@@ -72,12 +71,6 @@ class _LoginPageState extends State<LoginPage> {
   @override
   void initState() {
     super.initState();
-
-    PlausibleEventTracker.trackPageview(
-      page: PlausiblePageView.welcomePage,
-    ).then(
-      (value) => PlausibleEventTracker.trackAppLoaded(),
-    );
 
     final arweaveService = context.read<ArweaveService>();
     final downloadService = DownloadService(arweaveService);

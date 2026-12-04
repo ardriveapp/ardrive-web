@@ -2,7 +2,6 @@ import 'package:ardrive/authentication/components/lined_text_divider.dart';
 import 'package:ardrive/authentication/login/blocs/login_bloc.dart';
 import 'package:ardrive/authentication/login/views/modals/open_drive_modal.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -66,10 +65,6 @@ class _LandingViewState extends State<LandingView> {
                   maxWidth: double.maxFinite,
                   isDisabled: !widget.ready,
                   onPressed: () {
-                    PlausibleEventTracker.trackClickLogin();
-                    PlausibleEventTracker.trackPageview(
-                        page: PlausiblePageView.loginPage);
-
                     context
                         .read<LoginBloc>()
                         .add(const SelectLoginFlow(existingUser: true));
@@ -83,8 +78,6 @@ class _LandingViewState extends State<LandingView> {
                   variant: ButtonVariant.primary,
                   isDisabled: !widget.ready,
                   onPressed: () {
-                    PlausibleEventTracker.trackClickSignUp();
-
                     // A wallet in this browser is offered first; with none,
                     // straight to making the account: no "you need a
                     // wallet" step for someone who has none.
@@ -104,7 +97,6 @@ class _LandingViewState extends State<LandingView> {
                   isAction: true,
                   onTap: widget.ready
                       ? () {
-                          PlausibleEventTracker.trackClickOpenDriveAsVisitor();
                           showOpenDriveDialog(context);
                         }
                       : null,

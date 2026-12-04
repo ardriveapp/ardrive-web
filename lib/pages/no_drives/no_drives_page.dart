@@ -8,7 +8,6 @@ import 'package:ardrive/core/arfs/entities/arfs_entities.dart';
 import 'package:ardrive/misc/resources.dart';
 import 'package:ardrive/pages/drive_detail/drive_detail_page.dart';
 import 'package:ardrive/upload_entry/presentation/start_upload.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -22,36 +21,10 @@ import 'package:ardrive/utils/app_localizations_wrapper.dart';
 class NoDrivesPage extends StatelessWidget {
   final bool anonymouslyShowDriveDetail;
 
-  NoDrivesPage({
+  const NoDrivesPage({
     super.key,
     required this.anonymouslyShowDriveDetail,
-  }) {
-    if (anonymouslyShowDriveDetail) {
-      PlausibleEventTracker.trackPageview(
-        page: PlausiblePageView.fileExplorerNonLoggedInUser,
-      );
-
-      PlausibleEventTracker.trackPageview(
-        page: PlausiblePageView.fileExplorerPage,
-        props: {
-          'loggedIn': false,
-          'noDrives': true,
-        },
-      );
-    } else {
-      PlausibleEventTracker.trackPageview(
-        page: PlausiblePageView.fileExplorerNewUserEmpty,
-      );
-
-      PlausibleEventTracker.trackPageview(
-        page: PlausiblePageView.fileExplorerPage,
-        props: {
-          'loggedIn': true,
-          'noDrives': true,
-        },
-      );
-    }
-  }
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -338,9 +311,6 @@ ArDriveLoginModal _privateDrivesCard({
           typography: typography,
           variant: ButtonVariant.secondary,
           onPressed: () {
-            PlausibleEventTracker.trackClickCreatePrivateDriveButton(
-              PlausiblePageView.fileExplorerNewUserEmpty,
-            );
             promptToCreateDrive(context, privacy: DrivePrivacy.private);
           },
         ),
@@ -386,9 +356,6 @@ ArDriveLoginModal _publicDrivesCard({
           typography: typography,
           variant: ButtonVariant.secondary,
           onPressed: () {
-            PlausibleEventTracker.trackClickCreatePublicDriveButton(
-              PlausiblePageView.fileExplorerNewUserEmpty,
-            );
             promptToCreateDrive(context, privacy: DrivePrivacy.public);
           },
         ),

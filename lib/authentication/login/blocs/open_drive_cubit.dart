@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:ardrive/core/arfs/entities/arfs_entities.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/entities/drive_entity.dart';
 import 'package:ardrive/models/models.dart';
@@ -8,7 +7,6 @@ import 'package:ardrive/pages/app_route_path.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/utils/drive_link_input.dart';
 import 'package:ardrive/utils/logger.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:arweave/utils.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:equatable/equatable.dart';
@@ -154,11 +152,6 @@ class OpenDriveCubit extends Cubit<OpenDriveState> {
         // encrypted copy if the visitor signs in later.
         profileKey: null,
       );
-
-      unawaited(PlausibleEventTracker.trackOpenDriveAsVisitor(
-        drivePrivacy:
-            _driveKey == null ? DrivePrivacy.public : DrivePrivacy.private,
-      ));
 
       if (isClosed) return;
 

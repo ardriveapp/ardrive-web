@@ -3,14 +3,12 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:ardrive/blocs/blocs.dart';
-import 'package:ardrive/core/arfs/entities/arfs_entities.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/entities/drive_entity.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 import 'package:ardrive/utils/logger.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:arweave/utils.dart';
 import 'package:cryptography/cryptography.dart';
@@ -168,8 +166,6 @@ class DriveAttachCubit extends Cubit<DriveAttachState> {
         state is DriveAttachPrivate ? state : DriveAttachInitial();
 
     try {
-      final DrivePrivacy drivePrivacy;
-
       if (state is DriveAttachPrivate) {
         if (await driveKeyValidator() != null) {
           if (isClosed) {
@@ -182,10 +178,6 @@ class DriveAttachCubit extends Cubit<DriveAttachState> {
           emit(previousState);
           return;
         }
-
-        drivePrivacy = DrivePrivacy.private;
-      } else {
-        drivePrivacy = DrivePrivacy.public;
       }
 
       if (!await driveNameLoader()) {
@@ -268,10 +260,6 @@ class DriveAttachCubit extends Cubit<DriveAttachState> {
           _drivesBloc.selectDrive(driveId);
         }
       }());
-
-      PlausibleEventTracker.trackAttachDrive(
-        drivePrivacy: drivePrivacy,
-      );
     } catch (err, stacktrace) {
       _handleError(err, stacktrace, previousState);
       // The lookups put the drive's own name in the field; the person's own

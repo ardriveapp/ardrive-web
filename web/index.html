@@ -221,20 +221,8 @@
     <link rel="preload" href="splash/img/splash.svg" as="image">
 
     <!--
-      Plausible's browser script is deliberately NOT loaded.
-
-      It sends `location.href` - fragment included - to plausible.io on load
-      and on every engagement event. On a share link that string can contain
-      the file key: on the hash route the key rides the pseudo-query
-      (`/#/file/{id}/view?...&k=<key>`), and under path routing it becomes
-      `#k=<key>`. Either way `location.href` carries it, so every recipient
-      who opened a key-in-link share would have handed the decryption key to
-      a third party before Flutter even booted. The same applied to
-      `?driveKey=` on drive links.
-
-      Analytics still work: `PlausibleEventTracker` POSTs to
-      https://plausible.io/api/event from Dart with a URL it synthesises from
-      an enum of known pages, so no secret can ride along.
+      No analytics script is loaded here, and none should be. One would read
+      `location.href`, and on a share link that can hold the file or drive key.
     -->
 
     <!--

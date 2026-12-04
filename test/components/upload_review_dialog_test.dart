@@ -103,13 +103,11 @@ void main() {
   late _FakeFunding funding;
   late int uploads;
   late List<UploadMethod> methods;
-  late int shown;
   late int cancels;
 
   setUp(() {
     uploads = 0;
     methods = [];
-    shown = 0;
     cancels = 0;
   });
 
@@ -148,7 +146,6 @@ void main() {
                   uploads++;
                   methods.add(method);
                 },
-                onShown: () => shown++,
                 onCancel: () => cancels++,
                 funding: funding,
                 sourceWalletNotice: notice,
@@ -197,7 +194,6 @@ void main() {
     expect(uploads, 1);
     expect(methods, [UploadMethod.turbo],
         reason: 'the upload is paid the way the review showed');
-    expect(shown, 1);
   });
 
   testWidgets('a private drive shows a lock after the folder, not a word',

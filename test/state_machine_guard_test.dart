@@ -337,7 +337,6 @@ const _legacyPropsGaps = <String, Set<String>>{
   'lib/blocs/upload/upload_state.dart UploadReady': {
     'canShowSettings',
     'isArConnect',
-    'isDragNDrop',
     'isNextButtonEnabled',
     'manifestFiles',
     'numberOfFiles',
