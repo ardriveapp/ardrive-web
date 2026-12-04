@@ -35,6 +35,7 @@ import 'package:ardrive_logger/ardrive_logger.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:arweave/arweave.dart';
 import 'package:arweave/utils.dart';
+import 'package:cryptography/cryptography.dart' show SecretKey;
 import 'package:flutter/foundation.dart';
 import 'package:stash_shared_preferences/stash_shared_preferences.dart';
 
@@ -512,9 +513,12 @@ class ArDriveAuthImpl implements ArDriveAuth {
     return currentUser;
   }
 
-  /// The account whose sign-in password [replaceSignInPassword] replaced in
-  /// this session, if any.
+  /// The account whose sign-in password [replaceSignInPassword] replaced, or
+  /// is replacing, in this session, if any.
   String? _signInPasswordReplacedFor;
+
+  /// Counts sign-outs, so work that began before one can tell.
+  int _signOuts = 0;
 
   @override
   Future<bool> canReplaceSignInPassword({bool? ownsDatabase}) async {
@@ -549,20 +553,36 @@ class ArDriveAuthImpl implements ArDriveAuth {
       throw ArgumentError('Only a password account changes its password');
     }
 
-    final cipherKey = await _userRepository.replacePassword(
-      currentPassword: user.password,
-      newPassword: newPassword,
-    );
+    // Taken before the rewrite, so a second call can't start during it.
+    if (_signInPasswordReplacedFor == user.walletAddress) {
+      throw StateError('The password was already replaced this session');
+    }
     _signInPasswordReplacedFor = user.walletAddress;
 
-    // Onto the user as it is now: a balance refreshed during the rewrite is
-    // kept. A sign-out or another account meanwhile is not this session.
-    final latest = _currentUser;
-    if (latest == null || latest.walletAddress != user.walletAddress) {
+    final signOuts = _signOuts;
+    bool sessionEnded() =>
+        _signOuts != signOuts ||
+        _currentUser?.walletAddress != user.walletAddress;
+
+    final SecretKey cipherKey;
+    try {
+      cipherKey = await _userRepository.replacePassword(
+        currentPassword: user.password,
+        newPassword: newPassword,
+      );
+    } catch (_) {
+      // Nothing changed: it can be tried again.
+      if (!sessionEnded()) _signInPasswordReplacedFor = null;
+      rethrow;
+    }
+
+    if (sessionEnded()) {
       throw StateError('Signed out while the password was being replaced');
     }
+    // Onto the user as it is now: a balance refreshed during the rewrite is
+    // kept.
     final updated =
-        latest.copyWith(password: newPassword, cipherKey: cipherKey);
+        currentUser.copyWith(password: newPassword, cipherKey: cipherKey);
     _currentUser = updated;
 
     // Proven: it is the drive password the account's first private drive is
@@ -574,16 +594,23 @@ class ArDriveAuthImpl implements ArDriveAuth {
       logger.w('Could not clear the unproven mark: ${e.runtimeType}');
     }
     try {
-      if (await _biometricAuthentication.isEnabled()) {
+      if (await _biometricAuthentication.isEnabled() && !sessionEnded()) {
         await _savePasswordInSecureStorage(newPassword);
+        // A sign-out during the save may have cleared it first.
+        if (_currentUser == null) await _secureKeyValueStore.remove('password');
       }
     } catch (e) {
       logger.w('Could not update the password biometrics unlock with: '
           '${e.runtimeType}');
     }
 
-    _userStreamController.add(updated);
-    return updated;
+    // Nobody hears of a user who has signed out.
+    if (sessionEnded()) {
+      throw StateError('Signed out while the password was being replaced');
+    }
+    final latest = currentUser;
+    _userStreamController.add(latest);
+    return latest;
   }
 
   @override
@@ -666,6 +693,7 @@ class ArDriveAuthImpl implements ArDriveAuth {
       SignOutProgress.track(() => _logout(fromAnotherTab: fromAnotherTab));
 
   Future<void> _logout({required bool fromAnotherTab}) async {
+    _signOuts++;
     _signInPasswordReplacedFor = null;
     // Signed Turbo headers belong to the account that signed them.
     TurboSignatureHeadersManager.clearSession();

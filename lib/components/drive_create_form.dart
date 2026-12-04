@@ -275,194 +275,201 @@ class _DriveCreateFormState extends State<DriveCreateForm> {
             final profile =
                 offer == null ? null : context.read<ProfileCubit>().state;
 
-            return ArDriveStandardModalNew(
-              title: appLocalizationsOf(context).createDriveEmphasized,
-              // A new password's fields make it taller than a phone: the
-              // form scrolls above the actions.
-              scrollableContent: offer != null,
-              content: ReactiveForm(
-                formGroup: context.watch<DriveCreateCubit>().form,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    ArDriveTextFieldNew(
-                      controller: _driveNameController,
-                      autofocus: true,
-                      label: appLocalizationsOf(context).driveName,
-                      isFieldRequired: true,
-                      isEnabled: !busy,
-                      onFieldSubmitted: (value) {
-                        // The same path as the button, and its guard.
-                        if (_isDriveNameValid &&
-                            (!needsPassword ||
-                                _drivePassword.text.isNotEmpty) &&
-                            (offer != SignInPasswordOffer.offered ||
-                                _passwordChoiceValid)) {
-                          _create(cubit);
-                        }
-                      },
-                      validator: (value) {
-                        final validation = validateEntityName(value, context);
+            // Held with Cancel: closed by the browser's back while a new
+            // password is being saved, it would hide that it changed.
+            return PopScope(
+              canPop: !busy,
+              child: ArDriveStandardModalNew(
+                title: appLocalizationsOf(context).createDriveEmphasized,
+                // A new password's fields make it taller than a phone: the
+                // form scrolls above the actions.
+                scrollableContent: offer != null,
+                content: ReactiveForm(
+                  formGroup: context.watch<DriveCreateCubit>().form,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      ArDriveTextFieldNew(
+                        controller: _driveNameController,
+                        autofocus: true,
+                        label: appLocalizationsOf(context).driveName,
+                        isFieldRequired: true,
+                        isEnabled: !busy,
+                        onFieldSubmitted: (value) {
+                          // The same path as the button, and its guard.
+                          if (_isDriveNameValid &&
+                              (!needsPassword ||
+                                  _drivePassword.text.isNotEmpty) &&
+                              (offer != SignInPasswordOffer.offered ||
+                                  _passwordChoiceValid)) {
+                            _create(cubit);
+                          }
+                        },
+                        validator: (value) {
+                          final validation = validateEntityName(value, context);
 
-                        if (validation == null) {
-                          setState(() => _isDriveNameValid = true);
-                        } else {
-                          setState(() => _isDriveNameValid = false);
-                        }
+                          if (validation == null) {
+                            setState(() => _isDriveNameValid = true);
+                          } else {
+                            setState(() => _isDriveNameValid = false);
+                          }
 
-                        return validation;
-                      },
-                    ),
-                    const SizedBox(height: ArDriveSpacing.md),
-                    ExcludeFocus(
-                      excluding: busy,
-                      child: IgnorePointer(
-                        ignoring: busy,
-                        child: ReactiveArDriveSelectField<String>(
-                          formControlName: 'privacy',
-                          label: appLocalizationsOf(context).privacy,
-                          showErrors: (control) =>
-                              control.dirty && control.invalid,
-                          validationMessages:
-                              kValidationMessages(appLocalizationsOf(context)),
-                          choices: [
-                            ArDriveChoice(
-                              value: DrivePrivacy.public.name,
-                              label: appLocalizationsOf(context).public,
-                            ),
-                            ArDriveChoice(
-                              value: DrivePrivacy.private.name,
-                              label: appLocalizationsOf(context).private,
-                            ),
-                          ],
-                          onChanged: (_) {
-                            // A failure said about the other kind of drive.
-                            // The password choice starts over with its row.
-                            setState(() {
-                              _failureDismissed = true;
-                              _passwordChoiceValid = true;
-                            });
-                            context.read<DriveCreateCubit>().onPrivacyChanged();
-                          },
-                        ),
+                          return validation;
+                        },
                       ),
-                    ),
-                    const SizedBox(height: ArDriveSpacing.xs),
-                    Text(
-                      privacy == DrivePrivacy.private
-                          ? appLocalizationsOf(context)
-                              .drivePrivacyDescriptionPrivate
-                          : appLocalizationsOf(context)
-                              .drivePrivacyDescriptionPublic,
-                      style: typography.paragraphSmall(
-                        color: colorTokens.textMid,
-                      ),
-                    ),
-                    if (offer != null && profile is ProfileLoggedIn) ...[
-                      const SizedBox(height: ArDriveSpacing.lg),
-                      // Its space is kept while it is being checked, so
-                      // nothing moves when it shows.
-                      Visibility(
-                        visible: offer == SignInPasswordOffer.offered,
-                        maintainSize: true,
-                        maintainAnimation: true,
-                        maintainState: true,
-                        child: DrivePasswordChoice(
-                          key: _passwordChoice,
-                          walletAddress: profile.user.walletAddress,
-                          enabled: !busy,
-                          breachCheck: widget.breachCheck,
-                          onChanged: (valid) =>
-                              setState(() => _passwordChoiceValid = valid),
-                          onSubmitted: () {
-                            if (_isDriveNameValid) _create(cubit);
-                          },
-                        ),
-                      ),
-                    ],
-                    if (needsPassword) ...[
                       const SizedBox(height: ArDriveSpacing.md),
-                      _withAutofill(
-                        context,
-                        ArDriveTextFieldNew(
-                          key: const Key('drivePassword'),
-                          controller: _drivePassword,
-                          focusNode: _drivePasswordFocus,
-                          label: appLocalizationsOf(context)
-                              .enterYourDrivePassword,
-                          obscureText: true,
-                          showObfuscationToggle: true,
-                          autocorrect: false,
-                          enableSuggestions: false,
-                          autofillHints: const [AutofillHints.password],
-                          isEnabled: !busy,
-                          errorMessage: _drivePasswordError(context, state),
-                          showErrorMessage:
-                              _drivePasswordError(context, state) != null,
-                          onChanged: (_) => setState(() {
-                            _rejectionSeen = true;
-                          }),
+                      ExcludeFocus(
+                        excluding: busy,
+                        child: IgnorePointer(
+                          ignoring: busy,
+                          child: ReactiveArDriveSelectField<String>(
+                            formControlName: 'privacy',
+                            label: appLocalizationsOf(context).privacy,
+                            showErrors: (control) =>
+                                control.dirty && control.invalid,
+                            validationMessages: kValidationMessages(
+                                appLocalizationsOf(context)),
+                            choices: [
+                              ArDriveChoice(
+                                value: DrivePrivacy.public.name,
+                                label: appLocalizationsOf(context).public,
+                              ),
+                              ArDriveChoice(
+                                value: DrivePrivacy.private.name,
+                                label: appLocalizationsOf(context).private,
+                              ),
+                            ],
+                            onChanged: (_) {
+                              // A failure said about the other kind of drive.
+                              // The password choice starts over with its row.
+                              setState(() {
+                                _failureDismissed = true;
+                                _passwordChoiceValid = true;
+                              });
+                              context
+                                  .read<DriveCreateCubit>()
+                                  .onPrivacyChanged();
+                            },
+                          ),
                         ),
                       ),
-                    ],
-                    if (failure != null) ...[
-                      const SizedBox(height: ArDriveSpacing.md),
-                      ArDriveNotice(
-                        type: ArDriveNoticeType.error,
-                        message: failure.walletCantMakeDriveKeys
+                      const SizedBox(height: ArDriveSpacing.xs),
+                      Text(
+                        privacy == DrivePrivacy.private
                             ? appLocalizationsOf(context)
-                                .walletCantCreatePrivateDrives
-                            : failure.signInPasswordNotReplaced
-                                ? appLocalizationsOf(context)
-                                    .drivePasswordChangeFailed
-                                : failure.signInPasswordChanged
-                                    ? appLocalizationsOf(context)
-                                        .drivePasswordChangedDriveFailed
-                                    : failure.signInPasswordOfferWithdrawn
-                                        ? appLocalizationsOf(context)
-                                            .drivePasswordCantChangeNow
-                                        : appLocalizationsOf(context)
-                                            .actionFailedTryAgain,
-                        // Not offered with no name to create the drive under.
-                        actionLabel: failure.walletCantMakeDriveKeys ||
-                                // Not a retry that would quietly use the
-                                // sign-in password instead of theirs.
-                                failure.signInPasswordOfferWithdrawn ||
-                                !_isDriveNameValid
-                            ? null
-                            : appLocalizationsOf(context).tryAgain,
-                        onAction: failure.walletCantMakeDriveKeys ||
-                                // Not a retry that would quietly use the
-                                // sign-in password instead of theirs.
-                                failure.signInPasswordOfferWithdrawn ||
-                                !_isDriveNameValid
-                            ? null
-                            : () => _create(cubit),
-                        onDismiss: () =>
-                            setState(() => _failureDismissed = true),
-                        dismissLabel: appLocalizationsOf(context).close,
+                                .drivePrivacyDescriptionPrivate
+                            : appLocalizationsOf(context)
+                                .drivePrivacyDescriptionPublic,
+                        style: typography.paragraphSmall(
+                          color: colorTokens.textMid,
+                        ),
                       ),
+                      if (offer != null && profile is ProfileLoggedIn) ...[
+                        const SizedBox(height: ArDriveSpacing.lg),
+                        // Its space is kept while it is being checked, so
+                        // nothing moves when it shows.
+                        Visibility(
+                          visible: offer == SignInPasswordOffer.offered,
+                          maintainSize: true,
+                          maintainAnimation: true,
+                          maintainState: true,
+                          child: DrivePasswordChoice(
+                            key: _passwordChoice,
+                            walletAddress: profile.user.walletAddress,
+                            enabled: !busy,
+                            breachCheck: widget.breachCheck,
+                            onChanged: (valid) =>
+                                setState(() => _passwordChoiceValid = valid),
+                            onSubmitted: () {
+                              if (_isDriveNameValid) _create(cubit);
+                            },
+                          ),
+                        ),
+                      ],
+                      if (needsPassword) ...[
+                        const SizedBox(height: ArDriveSpacing.md),
+                        _withAutofill(
+                          context,
+                          ArDriveTextFieldNew(
+                            key: const Key('drivePassword'),
+                            controller: _drivePassword,
+                            focusNode: _drivePasswordFocus,
+                            label: appLocalizationsOf(context)
+                                .enterYourDrivePassword,
+                            obscureText: true,
+                            showObfuscationToggle: true,
+                            autocorrect: false,
+                            enableSuggestions: false,
+                            autofillHints: const [AutofillHints.password],
+                            isEnabled: !busy,
+                            errorMessage: _drivePasswordError(context, state),
+                            showErrorMessage:
+                                _drivePasswordError(context, state) != null,
+                            onChanged: (_) => setState(() {
+                              _rejectionSeen = true;
+                            }),
+                          ),
+                        ),
+                      ],
+                      if (failure != null) ...[
+                        const SizedBox(height: ArDriveSpacing.md),
+                        ArDriveNotice(
+                          type: ArDriveNoticeType.error,
+                          message: failure.walletCantMakeDriveKeys
+                              ? appLocalizationsOf(context)
+                                  .walletCantCreatePrivateDrives
+                              : failure.signInPasswordNotReplaced
+                                  ? appLocalizationsOf(context)
+                                      .drivePasswordChangeFailed
+                                  : failure.signInPasswordChanged
+                                      ? appLocalizationsOf(context)
+                                          .drivePasswordChangedDriveFailed
+                                      : failure.signInPasswordOfferWithdrawn
+                                          ? appLocalizationsOf(context)
+                                              .drivePasswordCantChangeNow
+                                          : appLocalizationsOf(context)
+                                              .actionFailedTryAgain,
+                          // Not offered with no name to create the drive under.
+                          actionLabel: failure.walletCantMakeDriveKeys ||
+                                  // Not a retry that would quietly use the
+                                  // sign-in password instead of theirs.
+                                  failure.signInPasswordOfferWithdrawn ||
+                                  !_isDriveNameValid
+                              ? null
+                              : appLocalizationsOf(context).tryAgain,
+                          onAction: failure.walletCantMakeDriveKeys ||
+                                  // Not a retry that would quietly use the
+                                  // sign-in password instead of theirs.
+                                  failure.signInPasswordOfferWithdrawn ||
+                                  !_isDriveNameValid
+                              ? null
+                              : () => _create(cubit),
+                          onDismiss: () =>
+                              setState(() => _failureDismissed = true),
+                          dismissLabel: appLocalizationsOf(context).close,
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
+                actions: [
+                  ModalAction.close(
+                    action: () => Navigator.of(context).pop(),
+                    title: appLocalizationsOf(context).cancelEmphasized,
+                    isEnable: !busy,
+                  ),
+                  ModalAction(
+                    isEnable: _isDriveNameValid &&
+                        (!needsPassword || _drivePassword.text.isNotEmpty) &&
+                        (offer != SignInPasswordOffer.offered ||
+                            _passwordChoiceValid),
+                    isLoading: busy,
+                    action: () => _create(cubit),
+                    title: appLocalizationsOf(context).createDriveEmphasized,
+                  ),
+                ],
               ),
-              actions: [
-                ModalAction.close(
-                  action: () => Navigator.of(context).pop(),
-                  title: appLocalizationsOf(context).cancelEmphasized,
-                  isEnable: !busy,
-                ),
-                ModalAction(
-                  isEnable: _isDriveNameValid &&
-                      (!needsPassword || _drivePassword.text.isNotEmpty) &&
-                      (offer != SignInPasswordOffer.offered ||
-                          _passwordChoiceValid),
-                  isLoading: busy,
-                  action: () => _create(cubit),
-                  title: appLocalizationsOf(context).createDriveEmphasized,
-                ),
-              ],
             );
           }
         },
