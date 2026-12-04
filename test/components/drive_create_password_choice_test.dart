@@ -538,6 +538,33 @@ void main() {
       .length;
 
   testWidgets(
+      "the first upload's dialog can't be closed while the password is being "
+      'replaced', (tester) async {
+    final replacing = Completer<SignInPasswordReplacement>();
+    final result =
+        await openChoiceDialog(tester, (password) => replacing.future);
+    await chooseNew(tester);
+    await tester.tap(find.byKey(const Key('drivePasswordSaved')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue'));
+    await tester.pump();
+
+    final dialog = find.byKey(const Key('drivePasswordChoiceDialog'));
+    await tester.tap(find.text('Cancel'), warnIfMissed: false);
+    await tester.pump(const Duration(seconds: 1));
+    expect(dialog, findsOneWidget, reason: 'Cancel');
+    // The browser's or the phone's back.
+    await tester.binding.handlePopRoute();
+    await tester.pump(const Duration(seconds: 1));
+    expect(dialog, findsOneWidget, reason: 'back');
+
+    replacing.complete(SignInPasswordReplacement.replaced);
+    await tester.pumpAndSettle();
+    expect(dialog, findsNothing);
+    expect(await result, (newPassword: _strong));
+  });
+
+  testWidgets(
       "the first upload's dialog: Continue waits for a valid new password and "
       'the tick, replaces the password, then asks the browser to save it',
       (tester) async {
@@ -572,7 +599,7 @@ void main() {
     ),
     (
       SignInPasswordReplacement.withdrawn,
-      "Your drive password can't be changed now. Try again."
+      "Your drive password can't be changed now. No drive was created."
     ),
   ]) {
     testWidgets(
@@ -628,7 +655,9 @@ void main() {
             signInPasswordOfferWithdrawn: true)));
     await tester.pumpAndSettle();
 
-    expect(find.text("Your drive password can't be changed now. Try again."),
+    expect(
+        find.text(
+            "Your drive password can't be changed now. No drive was created."),
         findsOneWidget);
     expect(
         find.descendant(

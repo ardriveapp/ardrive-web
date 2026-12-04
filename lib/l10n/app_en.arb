@@ -5819,7 +5819,7 @@
   "@drivePasswordChangeFailed": {"description": "Error in Create drive when the new password couldn't be saved on this device. Nothing was created; the old password still works."},
   "drivePasswordChangedDriveFailed": "Your new password is set. The drive wasn't created. Try again.",
   "@drivePasswordChangedDriveFailed": {"description": "Error after a new password was saved but the first private drive then failed: the new password is now the sign-in and drive password; nothing else was made."},
-  "drivePasswordCantChangeNow": "Your drive password can't be changed now. Try again.",
+  "drivePasswordCantChangeNow": "Your drive password can't be changed now. No drive was created.",
   "@drivePasswordCantChangeNow": {"description": "Error when Choose a new one was no longer offered as the person pressed Create or Continue (a private drive of theirs turned up). Nothing changed."},
   "gettingStartedBody": "Upload files to start. They go into a private drive, My files.",
   "@gettingStartedBody": {"description": "Getting started, for an account with no drives, under the title."},

@@ -293,6 +293,7 @@ class _DrivePasswordChoiceDialogState extends State<DrivePasswordChoiceDialog> {
       _refused = null;
     });
     final password = await choice.confirmedNewPassword();
+    if (!mounted) return;
     final outcome = password == null ? null : await widget.replace(password);
     if (!mounted) return;
     setState(() {
@@ -308,52 +309,58 @@ class _DrivePasswordChoiceDialogState extends State<DrivePasswordChoiceDialog> {
   @override
   Widget build(BuildContext context) {
     final s = appLocalizationsOf(context);
-    return ArDriveStandardModalNew(
-      key: const Key('drivePasswordChoiceDialog'),
-      title: s.drivePasswordChoiceTitle,
-      scrollableContent: true,
-      content: SizedBox(
-        width: kMediumDialogWidth,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            DrivePasswordChoice(
-              key: _choice,
-              walletAddress: widget.walletAddress,
-              showTitle: false,
-              enabled: !_checking,
-              breachCheck: widget.breachCheck,
-              onChanged: (valid) => setState(() => _valid = valid),
-              onSubmitted: _submit,
-            ),
-            if (_refused != null) ...[
-              const SizedBox(height: ArDriveSpacing.md),
-              ArDriveNotice(
-                key: const Key('drivePasswordChoiceRefused'),
-                type: ArDriveNoticeType.error,
-                message: _refused == SignInPasswordReplacement.withdrawn
-                    ? s.drivePasswordCantChangeNow
-                    : s.drivePasswordChangeFailed,
-                onDismiss: () => setState(() => _refused = null),
-                dismissLabel: s.close,
+    // Held while the password is being replaced: closed then, it would say
+    // "cancelled" over a password that did change.
+    return PopScope(
+      canPop: !_checking,
+      child: ArDriveStandardModalNew(
+        key: const Key('drivePasswordChoiceDialog'),
+        title: s.drivePasswordChoiceTitle,
+        scrollableContent: true,
+        content: SizedBox(
+          width: kMediumDialogWidth,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              DrivePasswordChoice(
+                key: _choice,
+                walletAddress: widget.walletAddress,
+                showTitle: false,
+                enabled: !_checking,
+                breachCheck: widget.breachCheck,
+                onChanged: (valid) => setState(() => _valid = valid),
+                onSubmitted: _submit,
               ),
+              if (_refused != null) ...[
+                const SizedBox(height: ArDriveSpacing.md),
+                ArDriveNotice(
+                  key: const Key('drivePasswordChoiceRefused'),
+                  type: ArDriveNoticeType.error,
+                  message: _refused == SignInPasswordReplacement.withdrawn
+                      ? s.drivePasswordCantChangeNow
+                      : s.drivePasswordChangeFailed,
+                  onDismiss: () => setState(() => _refused = null),
+                  dismissLabel: s.close,
+                ),
+              ],
             ],
-          ],
+          ),
         ),
+        actions: [
+          ModalAction.dismiss(
+            action: () => Navigator.of(context).pop(),
+            title: s.cancelEmphasized,
+            isEnable: !_checking,
+          ),
+          ModalAction(
+            action: _submit,
+            title: s.continueEmphasized,
+            isEnable: _valid,
+            isLoading: _checking,
+          ),
+        ],
       ),
-      actions: [
-        ModalAction.dismiss(
-          action: () => Navigator.of(context).pop(),
-          title: s.cancelEmphasized,
-        ),
-        ModalAction(
-          action: _submit,
-          title: s.continueEmphasized,
-          isEnable: _valid,
-          isLoading: _checking,
-        ),
-      ],
     );
   }
 }
