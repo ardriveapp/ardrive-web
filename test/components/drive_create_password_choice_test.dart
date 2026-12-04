@@ -216,6 +216,23 @@ void main() {
     });
   }
 
+  testWidgets("back doesn't close Create drive while it works", (tester) async {
+    bool canPop() => tester
+        .widget<PopScope>(find.ancestor(
+            of: find.byType(ArDriveStandardModalNew),
+            matching: find.byType(PopScope)))
+        .canPop;
+    final states = StreamController<DriveCreateState>();
+    addTearDown(states.close);
+    await pump(tester, states: states.stream);
+    expect(canPop(), isTrue);
+
+    states.add(const DriveCreateInProgress(privacy: DrivePrivacy.private));
+    await tester.pump();
+    await tester.pump();
+    expect(canPop(), isFalse);
+  });
+
   testWidgets('a breached new password makes nothing, and says so',
       (tester) async {
     breaches.breached.add(_strong);

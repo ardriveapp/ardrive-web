@@ -210,6 +210,94 @@ void main() {
     expect(replacing.currentUser, updated);
   });
 
+  /// An auth signed in with [_old] whose profile rewrite waits for [rewrite].
+  Future<ArDriveAuthImpl> replacingSlowly(Completer<SecretKey> rewrite) async {
+    final auth = await newAuth();
+    final user =
+        await auth.login(wallet, _old, ProfileType.json, skipDriveCheck: true);
+    final slow = _MockUserRepository();
+    when(() => slow.replacePassword(
+          currentPassword: any(named: 'currentPassword'),
+          newPassword: any(named: 'newPassword'),
+        )).thenAnswer((_) => rewrite.future);
+    when(() => slow.deleteUser()).thenAnswer((_) async {});
+    final replacing = await newAuth(repository: slow);
+    replacing.currentUser = user;
+    return replacing;
+  }
+
+  test(
+      'a second replacement is refused while one is running, and one that '
+      'fails can be tried again', () async {
+    final rewrite = Completer<SecretKey>();
+    final auth = await replacingSlowly(rewrite);
+
+    final first = auth.replaceSignInPassword(_new);
+    await expectLater(
+        auth.replaceSignInPassword('Copper meadow 92 kites'), throwsStateError);
+
+    final failed = expectLater(first, throwsA(isA<Exception>()));
+    rewrite.completeError(Exception('disk full'));
+    await failed;
+    // Past the guard again: the rewrite itself is what fails now.
+    await expectLater(
+        auth.replaceSignInPassword(_new), throwsA(isA<Exception>()));
+  });
+
+  test(
+      'a sign-out while the profile is rewritten: nothing is saved or said '
+      'for the account that left', () async {
+    when(() => biometrics.isEnabled()).thenAnswer((_) async => true);
+    final rewrite = Completer<SecretKey>();
+    final auth = await replacingSlowly(rewrite);
+
+    final replaced =
+        expectLater(auth.replaceSignInPassword(_new), throwsStateError);
+    await auth.logout();
+    final events = <User?>[];
+    final sub = auth.onAuthStateChanged().listen(events.add);
+    addTearDown(sub.cancel);
+    rewrite.complete(SecretKey([7, 7, 7]));
+    await replaced;
+    await pumpEventQueue();
+
+    expect(events.whereType<User>(), isEmpty);
+    verifyNever(() => secure.putString('password', _new));
+  });
+
+  test(
+      'a sign-out while biometrics are updated: the new password does not '
+      'stay stored, and no user is announced', () async {
+    when(() => biometrics.isEnabled()).thenAnswer((_) async => true);
+    final rewrite = Completer<SecretKey>()..complete(SecretKey([7, 7, 7]));
+    final auth = await replacingSlowly(rewrite);
+    final saving = Completer<bool>();
+    final started = Completer<void>();
+    final order = <String>[];
+    when(() => secure.putString('password', _new)).thenAnswer((_) {
+      started.complete();
+      return saving.future.whenComplete(() => order.add('saved'));
+    });
+    when(() => secure.remove('password')).thenAnswer((_) async {
+      order.add('removed');
+      return true;
+    });
+
+    final replaced =
+        expectLater(auth.replaceSignInPassword(_new), throwsStateError);
+    await started.future;
+    await auth.logout();
+    final events = <User?>[];
+    final sub = auth.onAuthStateChanged().listen(events.add);
+    addTearDown(sub.cancel);
+    saving.complete(true);
+    await replaced;
+    await pumpEventQueue();
+
+    expect(order.last, 'removed');
+    expect(events.whereType<User>(), isEmpty);
+  });
+
   group('can be replaced', () {
     test('not in a tab that does not own the database', () async {
       final auth = await newAuth();
