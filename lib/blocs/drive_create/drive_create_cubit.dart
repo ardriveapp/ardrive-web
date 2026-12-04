@@ -1,3 +1,4 @@
+import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/authentication/password/new_password.dart';
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/core/arfs/entities/arfs_entities.dart'
@@ -12,6 +13,7 @@ import 'package:ardrive/models/models.dart';
 import 'package:ardrive/services/arconnect/arconnect_prompt.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/turbo/services/upload_service.dart';
+import 'package:ardrive/user/user.dart';
 import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:arweave/arweave.dart';
@@ -33,6 +35,31 @@ enum DrivePasswordAsk {
   enter,
 }
 
+/// Whether Create drive offers to change the password the account signed in
+/// with before its first private drive takes it. See
+/// [DriveCreateCubit.signInPasswordOffer].
+enum SignInPasswordOffer {
+  /// Not known yet: Arweave and the saved profile are being asked. Nothing is
+  /// offered until they answer.
+  checking,
+
+  /// "Use it" or "Choose a new one".
+  offered,
+}
+
+/// How [DriveCreateCubit.replaceSignInPassword] went.
+enum SignInPasswordReplacement {
+  /// The new password is the sign-in password now.
+  replaced,
+
+  /// It couldn't be saved; the old one still signs in.
+  failed,
+
+  /// No longer offered (a private drive of theirs turned up); nothing
+  /// changed.
+  withdrawn,
+}
+
 class DriveCreateCubit extends Cubit<DriveCreateState> {
   final form = FormGroup({
     'privacy': FormControl<String>(
@@ -46,6 +73,7 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
   final DrivesCubit _drivesCubit;
   final DriveUnlocker? _driveUnlocker;
   final SignInPasswordProofStore _proofStore;
+  final ArDriveAuth? _arDriveAuth;
   final DrivePrivacy privacy;
 
   DriveCreateCubit({
@@ -62,7 +90,13 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
     /// to have failed on.
     DriveUnlocker? driveUnlocker,
     SignInPasswordProofStore? proofStore,
+
+    /// Changes the sign-in password when the user chooses a new one for
+    /// their first private drive ([signInPasswordOffer]). Without it nothing
+    /// is offered.
+    ArDriveAuth? arDriveAuth,
   })  : _driveUnlocker = driveUnlocker,
+        _arDriveAuth = arDriveAuth,
         _proofStore = proofStore ?? SignInPasswordProofStore(),
         _arweave = arweave,
         _turboUploadService = turboUploadService,
@@ -163,6 +197,140 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
     return drivePasswordAsk;
   }
 
+  /// Whether to offer changing the sign-in password before the account's
+  /// first private drive is made with it: a password typed at sign-in may
+  /// have been a throwaway, and once a drive is made with it, it is that
+  /// drive's password for good. Null when nothing is offered.
+  ///
+  /// Offered only when all of these are known:
+  /// - the drive is private, and the account signed in with a password (a
+  ///   keyfile, recovery phrase or generated account), which this session
+  ///   would make the drive with ([drivePasswordAsk] is null);
+  /// - the account has no private drive: none listed or locked here (a list
+  ///   that hasn't loaded counts as having one), and Arweave said it has none
+  ///   ([checkSignInPasswordOffer]);
+  /// - the password can be changed here ([ArDriveAuth.canReplaceSignInPassword]).
+  ///
+  /// [SignInPasswordOffer.checking] while Arweave and the profile are asked.
+  /// Anything unknown, or a failed check, offers nothing.
+  SignInPasswordOffer? get signInPasswordOffer {
+    final profile = _profileCubit.state;
+    if (_arDriveAuth == null ||
+        _driveUnlocker == null ||
+        _signInPasswordReplacedHere ||
+        state.privacy != DrivePrivacy.private ||
+        profile is! ProfileLoggedIn ||
+        profile.user.password.isEmpty ||
+        drivePasswordAsk != null ||
+        _hasPrivateDrives(profile.user.walletAddress)) {
+      return null;
+    }
+    if (_privateDrivesOnChain == false && _signInPasswordReplaceable == true) {
+      return SignInPasswordOffer.offered;
+    }
+    return _checkingOffer ? SignInPasswordOffer.checking : null;
+  }
+
+  /// The sign-in password was replaced through this cubit: it is the new
+  /// one now, so it is not offered again, and Try again makes the drive with
+  /// it.
+  bool _signInPasswordReplacedHere = false;
+
+  /// Whether the current [submit] replaced the sign-in password, so a drive
+  /// that then fails says the password did change
+  /// ([DriveCreateFailure.signInPasswordChanged]).
+  bool _replacedThisTry = false;
+
+  /// Whether [ArDriveAuth.canReplaceSignInPassword] said yes; null until
+  /// asked.
+  bool? _signInPasswordReplaceable;
+  bool _checkingOffer = false;
+
+  /// Asks Arweave whether the account has a private drive, and the profile
+  /// whether its password can be changed here, for [signInPasswordOffer].
+  /// Does nothing when the offer is ruled out without asking.
+  Future<void> checkSignInPasswordOffer() async {
+    final profile = _profileCubit.state;
+    final auth = _arDriveAuth;
+    if (auth == null ||
+        _driveUnlocker == null ||
+        _checkingOffer ||
+        profile is! ProfileLoggedIn ||
+        profile.user.password.isEmpty ||
+        drivePasswordAsk != null ||
+        _hasPrivateDrives(profile.user.walletAddress)) {
+      return;
+    }
+
+    _checkingOffer = true;
+    try {
+      Future<void> onChain() async {
+        if (_privateDrivesOnChain != null) return;
+        try {
+          final first = await _arweave.getFirstPrivateDriveTx(
+            profile.user.wallet,
+            maxRetries: unlockMaxRetries,
+          );
+          _privateDrivesOnChain = first != null;
+        } catch (e) {
+          logger.w('Could not check for private drives on Arweave: $e');
+          // Unknown: never offer over drives that may exist.
+          _privateDrivesOnChain = true;
+        }
+      }
+
+      Future<void> replaceable() async {
+        try {
+          _signInPasswordReplaceable = await auth.canReplaceSignInPassword();
+        } catch (e) {
+          logger.w('Could not tell if the password can be changed: $e');
+          _signInPasswordReplaceable = false;
+        }
+      }
+
+      await Future.wait([onChain(), replaceable()]);
+    } finally {
+      _checkingOffer = false;
+    }
+  }
+
+  /// Says a new password can't be chosen any more (a private drive of theirs
+  /// turned up). Nothing is changed or made.
+  void refuseNewSignInPassword() => emit(DriveCreateFailure(
+        privacy: state.privacy,
+        signInPasswordOfferWithdrawn: true,
+      ));
+
+  /// Replaces the sign-in password with [newPassword]; null when it couldn't
+  /// be (nothing changed then).
+  Future<User?> _replace(String newPassword) async {
+    try {
+      final user = await _arDriveAuth!.replaceSignInPassword(newPassword);
+      _signInPasswordReplacedHere = true;
+      return user;
+    } catch (e, stackTrace) {
+      logger.e('Could not change the sign-in password', e, stackTrace);
+      return null;
+    }
+  }
+
+  /// "Choose a new one" outside Create drive (the first upload's dialog):
+  /// replaces the sign-in password now, while the dialog that typed it is
+  /// still open, so it can say how that went and the browser can save it.
+  /// The next [submit] makes the drive with it.
+  Future<SignInPasswordReplacement> replaceSignInPassword(
+      String newPassword) async {
+    if (signInPasswordOffer != SignInPasswordOffer.offered) {
+      return SignInPasswordReplacement.withdrawn;
+    }
+    if (assessNewPassword(newPassword) != PasswordStrength.strong) {
+      throw ArgumentError('A strong new password is needed', 'newPassword');
+    }
+    return await _replace(newPassword) == null
+        ? SignInPasswordReplacement.failed
+        : SignInPasswordReplacement.replaced;
+  }
+
   /// The password a new private drive's key is made from: the drive password
   /// set or checked this session when there is one and the sign-in password
   /// is absent or unproven, otherwise the sign-in password.
@@ -204,10 +372,16 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
   /// - [DrivePasswordAsk.set]: [newDrivePassword] is the drive password just
   ///   set. It must meet the new-account rules; the breach check is the
   ///   dialog's. The rest of the session uses it.
+  /// - [SignInPasswordOffer.offered] and "Choose a new one":
+  ///   [newSignInPassword] replaces the sign-in password, on this device and
+  ///   for the session, and the drive is made with it. It must meet the
+  ///   new-account rules. If it can't be saved, no drive is made
+  ///   ([DriveCreateFailure.signInPasswordNotReplaced]).
   Future<void> submit(
     String driveName, {
     String? drivePassword,
     String? newDrivePassword,
+    String? newSignInPassword,
   }) async {
     // The button stays enabled while the drive password and the wallet are
     // checked, so a second click lands here before the first has left the
@@ -226,6 +400,7 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
         driveName,
         drivePassword: drivePassword,
         newDrivePassword: newDrivePassword,
+        newSignInPassword: newSignInPassword,
       );
     } finally {
       _submitting = false;
@@ -239,9 +414,24 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
     String driveName, {
     String? drivePassword,
     String? newDrivePassword,
+    String? newSignInPassword,
   }) async {
     final profile = _profileCubit.state as ProfileLoggedIn;
     final ask = drivePasswordAsk;
+    _replacedThisTry = false;
+
+    if (newSignInPassword != null) {
+      // Withdrawn since the form looked (a private drive of theirs turned
+      // up): said, and nothing is made with a password they didn't choose.
+      if (signInPasswordOffer != SignInPasswordOffer.offered) {
+        refuseNewSignInPassword();
+        return;
+      }
+      if (assessNewPassword(newSignInPassword) != PasswordStrength.strong) {
+        throw ArgumentError(
+            'A strong new password is needed', 'newSignInPassword');
+      }
+    }
 
     if (ask == DrivePasswordAsk.set) {
       if (_privateDrivesOnChain != false) {
@@ -308,11 +498,41 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
       return;
     }
 
+    // Again, after the wallet check: a private drive may have turned up.
+    if (newSignInPassword != null &&
+        signInPasswordOffer != SignInPasswordOffer.offered) {
+      refuseNewSignInPassword();
+      return;
+    }
+
     emit(DriveCreateInProgress(privacy: state.privacy));
+
+    // The new password first: a drive made with it while the device kept
+    // the old one would leave the user two passwords.
+    User? replaced;
+    if (newSignInPassword != null) {
+      replaced = await _replace(newSignInPassword);
+      if (replaced != null) {
+        _replacedThisTry = true;
+      } else {
+        if (!isClosed) {
+          emit(DriveCreateFailure(
+            privacy: state.privacy,
+            signInPasswordNotReplaced: true,
+          ));
+        }
+        return;
+      }
+    }
 
     String? driveId;
 
     try {
+      // A password replaced earlier through this cubit (a failed try, or the
+      // first upload's dialog) is the one the drive is made with. Read from
+      // the session, which the profile here may not have caught up with.
+      if (_signInPasswordReplacedHere) replaced ??= _arDriveAuth!.currentUser;
+
       final String drivePrivacy = form.control('privacy').value;
       final walletAddress = await profile.user.wallet.getAddress();
 
@@ -321,8 +541,8 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
         ownerAddress: walletAddress,
         privacy: drivePrivacy,
         wallet: profile.user.wallet,
-        password: _keyPassword(profile),
-        profileKey: profile.user.cipherKey,
+        password: replaced?.password ?? _keyPassword(profile),
+        profileKey: replaced?.cipherKey ?? profile.user.cipherKey,
         signatureType: drivePrivacy == DrivePrivacyTag.private ? '2' : null,
       );
       driveId = createRes.driveId;
@@ -424,6 +644,7 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
         privacy: state.privacy,
         isPaymentError: isTurboPaymentError(error),
         walletCantMakeDriveKeys: error is WalletCantMakeDriveKeysException,
+        signInPasswordChanged: _replacedThisTry,
       ));
     }
     super.onError(error, stackTrace);

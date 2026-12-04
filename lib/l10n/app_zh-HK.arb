@@ -7375,6 +7375,22 @@
   "@setDrivePasswordAction": {
     "description": "Button that sets the drive password and goes on."
   },
+  "drivePasswordChoiceTitle": "檔案盤密碼",
+  "@drivePasswordChoiceTitle": {"description": "Heading of the row in Create drive, shown only before an account that signed in with a password makes its first private drive."},
+  "drivePasswordChoiceShort": "使用你的登入密碼。",
+  "@drivePasswordChoiceShort": {"description": "Under the Drive password heading: the drive password is the sign-in password. The Choose a new one link follows it on the same row."},
+  "drivePasswordChoiceNew": "設定新密碼",
+  "@drivePasswordChoiceNew": {"description": "Link after the Drive password line: opens fields to choose a new password, which replaces the sign-in password and becomes the drive password."},
+  "drivePasswordChoiceKeep": "保留我的登入密碼",
+  "@drivePasswordChoiceKeep": {"description": "Link on the Drive password row once Choose a new one is open: closes the new-password fields and keeps the sign-in password as the drive password."},
+  "drivePasswordSavedConfirm": "我已儲存此密碼。ArDrive 無法找回它。",
+  "@drivePasswordSavedConfirm": {"description": "Required checkbox under a new drive password, as recoverySaved is under the recovery phrase."},
+  "drivePasswordChangeFailed": "無法儲存你的新密碼。未有建立任何檔案盤。",
+  "@drivePasswordChangeFailed": {"description": "Error in Create drive when the new password couldn't be saved on this device. Nothing was created; the old password still works."},
+  "drivePasswordChangedDriveFailed": "你的新密碼已設定。建立檔案盤時發生錯誤。請再試一次。",
+  "@drivePasswordChangedDriveFailed": {"description": "Error after a new password was saved but the first private drive then failed: the new password is now the sign-in and drive password; nothing else was made."},
+  "drivePasswordCantChangeNow": "你的檔案盤密碼現在無法更改。未有建立任何檔案盤。",
+  "@drivePasswordCantChangeNow": {"description": "Error when Choose a new one was no longer offered as the person pressed Create or Continue (a private drive of theirs turned up). Nothing changed."},
   "gettingStartedBody": "上載檔案即可開始。檔案會進入私人檔案盤「My files」。",
   "@gettingStartedBody": {
     "description": "Getting started, for an account with no drives, under the title."
@@ -8685,5 +8701,16 @@
   "publishPrivateViewHint": "所有人都能看到這個選擇。",
   "galleryHintMessage": "大多是相片？試試圖庫檢視。",
   "galleryHintTry": "試試",
-  "privateDriveCaption": "已加密。只有持有密鑰的人才能查看"
+  "privateDriveCaption": "已加密。只有持有密鑰的人才能查看",
+  "qrCode": "二維碼",
+  "qrKeyInLink": "掃描的人都可以開啟。",
+  "qrNeedsPassword": "掃描的人還需要密碼。",
+  "copyFileLink": "複製檔案連結",
+  "qrCodeFor": "{title}的二維碼",
+  "qrNeedsAccessKey": "掃描的人還需要存取金鑰。",
+  "qrTooLong": "此連結太長，無法產生二維碼。",
+  "qrShow": "顯示二維碼",
+  "qrFileLinkCode": "檔案連結二維碼",
+  "qrFileLink": "檔案連結",
+  "qrTooLarge": "太大，無法在此顯示。下載後再掃描。"
 }

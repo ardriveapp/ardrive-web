@@ -7,10 +7,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import zlib from 'node:zlib';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import http from 'node:http';
-import { assemble, buildIndexHtml, buildManifest, buildPlan, go, itemsOf, manifestTags, readRelease, releasePathOf, verify, LOADER_FILES } from '../publish_mainnet.mjs';
+import { INDEPENDENT_GATEWAYS, getTyped, assemble, buildIndexHtml, buildManifest, buildPlan, go, itemsOf, manifestTags, readRelease, releasePathOf, verify, LOADER_FILES } from '../publish_mainnet.mjs';
 import { openPage, readPrivatePublication, readSealedBlock, decodeStoredGzip, checkStoredLength } from '../../publication/seal.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -206,17 +207,199 @@ test('--go refuses without a release, and a release is read and checked before i
     fetchBytes: async (u) => { if (/down\.test|also-down\.test/.test(u)) throw new Error('503'); return good.fetchBytes(u); },
   }), /try again/);
   // The witness lists another transaction, or serves other bytes for the same one: refused.
+  // (Two witnesses must differ: one dissenter alone can not be told from a bad witness.)
   await assert.rejects(readRelease(good.manifestId, {
-    gateway: GW, independent: ['https://liar.test'],
+    gateway: GW, independent: ['https://liar.test', 'https://liar2.test'],
     fetchBytes: async (u) => {
-      if (u === `https://liar.test/raw/${good.manifestId}`) return Buffer.from(JSON.stringify({ paths: { ...good.paths, 'private-app/sw.js': { id: 'Z'.repeat(43) } } }));
+      if (/^https:\/\/liar2?\.test\/raw\/M+$/.test(u)) return Buffer.from(JSON.stringify({ paths: { ...good.paths, 'private-app/sw.js': { id: 'Z'.repeat(43) } } }));
       return good.fetchBytes(u);
     },
-  }), /another transaction/);
+  }), /another transaction or serve other bytes/);
   await assert.rejects(readRelease(good.manifestId, {
-    gateway: GW, independent: ['https://tamper.test'],
-    fetchBytes: async (u) => (u.startsWith('https://tamper.test/raw/') && !u.endsWith(good.manifestId) ? Buffer.from('// changed') : good.fetchBytes(u)),
-  }), /differs from this branch/);
+    gateway: GW, independent: ['https://tamper.test', 'https://tamper2.test'],
+    fetchBytes: async (u) => (/^https:\/\/tamper2?\.test\/raw\//.test(u) && !u.endsWith(good.manifestId) ? Buffer.from('// changed') : good.fetchBytes(u)),
+  }), /another transaction or serve other bytes/);
+  // The agreement rule (docs/ArweaveFS.md): one agreeing witness wins; two plausible dissenters refuse; one alone, or
+  // witnesses that are broken, can not check.
+  const witnessOf = (good, behaviour) => async (u) => {
+    const host = u.replace(/^https:\/\//, '').split('/')[0];
+    if (host === 'release.test') return good.fetchBytes(u);
+    return behaviour[host](u);
+  };
+  const honest = (good) => async (u) => good.fetchBytes(u);
+  const dissent = (good) => async (u) => (u.endsWith(good.manifestId) ? good.fetchBytes(u) : Buffer.from('// changed'));
+  const envelope = async () => ({ bytes: Buffer.from(JSON.stringify({ 'accept-ranges': 'bytes', body: '<!doctype html>' })), type: 'application/json' });
+  const brokenDns = async () => { throw new Error('getaddrinfo ENOTFOUND'); };
+  const run = (behaviour) => readRelease(good.manifestId, { gateway: GW, independent: Object.keys(behaviour).map((h) => `https://${h}`), fetchBytes: witnessOf(good, behaviour) });
+  assert.equal((await run({ 'a.test': envelope, 'b.test': brokenDns, 'c.test': honest(good) })).witness, 'https://c.test', 'broken witnesses, then an honest one');
+  assert.equal((await run({ 'a.test': dissent(good), 'b.test': honest(good) })).witness, 'https://b.test', 'one dissenter, one agreeing');
+  await assert.rejects(run({ 'a.test': dissent(good), 'b.test': dissent(good) }), /refusing/, 'two dissenters');
+  await assert.rejects(run({ 'a.test': dissent(good), 'b.test': brokenDns }), /try again/, 'one dissenter alone');
+  await assert.rejects(run({ 'a.test': envelope, 'b.test': envelope }), /try again/, 'envelopes are not differences');
+  await assert.rejects(run({ 'a.test': brokenDns }), /try again/, 'no witness answering');
+  // The envelope shape matters when the primary's type is JSON too: the type alone can't tell it from a difference.
+  const jsonTyped = (fn) => async (u) => ({ bytes: await fn(u), type: 'application/json' });
+  const jsonEnvelope = async () => ({ bytes: Buffer.from(JSON.stringify({ 'accept-ranges': 'bytes', body: '{}' })), type: 'application/json' });
+  const runJson = (behaviour) => readRelease(good.manifestId, {
+    gateway: GW, independent: Object.keys(behaviour).map((h) => `https://${h}`),
+    fetchBytes: async (u) => (u.startsWith(GW) ? jsonTyped((x) => good.fetchBytes(x))(u) : behaviour[u.replace(/^https:\/\//, '').split('/')[0]](u)),
+  });
+  // The witnesses' manifests are honest; their file reads are wrapped.
+  const wrapsFiles = async (u) => (u.endsWith(good.manifestId) ? { bytes: await good.fetchBytes(u), type: 'application/json' } : jsonEnvelope());
+  await assert.rejects(runJson({ 'a.test': wrapsFiles, 'b.test': wrapsFiles }), /try again/, 'JSON envelopes beside a JSON primary');
+  // A witness of another media type is a bad witness, not a dissenter.
+  const html = async (u) => (u.endsWith(good.manifestId) ? good.fetchBytes(u) : { bytes: Buffer.from('<html>other</html>'), type: 'text/html' });
+  await assert.rejects(run({ 'a.test': html, 'b.test': html }), /try again/, 'another type');
+  // Some gateways hand gzip-stored files over as they are (no Content-Encoding): the tool's reader decodes them.
+  const gz = (bytes) => zlib.gzipSync(bytes);
+  assert.deepEqual(zlib.gunzipSync(gz(Buffer.from('x'))), Buffer.from('x'));
+  // Some gateways hand gzip-stored files over raw (1f8b, no Content-Encoding): getTyped decodes them, so such a witness
+  // agrees; a gzip bomb is refused at the cap.
+  const server = http.createServer(async (req, res) => {
+    if (req.url === '/x') {
+      res.writeHead(200);
+      return res.end(zlib.gzipSync(Buffer.from('decoded body')));
+    }
+    const u = `https://gz.test${req.url}`;
+    if (req.url === '/bomb') {
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      return res.end(zlib.gzipSync(Buffer.alloc(9 * 1024 * 1024)));
+    }
+    const body = u.endsWith(good.manifestId) ? await good.fetchBytes(u) : zlib.gzipSync(await good.fetchBytes(u));
+    res.writeHead(200); // no type, as the stand-in primary has none
+    res.end(body);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const viaRaw = async (u) => {
+      if (u.startsWith('https://gz.test')) return getTyped(base + u.replace('https://gz.test', ''), { tries: 1 });
+      return good.fetchBytes(u);
+    };
+    const gzWitness = await readRelease(good.manifestId, { gateway: GW, independent: ['https://gz.test'], fetchBytes: viaRaw });
+    assert.equal(gzWitness.witness, 'https://gz.test', 'a witness serving the files gzipped raw agrees once decoded');
+    const decoded = await getTyped(`${base}/x`, { tries: 1 });
+    assert.equal(decoded.type, null);
+    assert.ok(decoded.bytes.length > 0, 'decoded, not left as 1f8b');
+    assert.notEqual(decoded.bytes[0], 0x1f);
+    await assert.rejects(getTyped(`${base}/bomb`, { tries: 1 }), /./, 'a gzip over the decoded cap is an error');
+  } finally {
+    server.close();
+  }
+  const bodyOnly = async (u) => (u.endsWith(good.manifestId) ? { bytes: await good.fetchBytes(u), type: 'application/json' } : { bytes: Buffer.from(JSON.stringify({ body: '{}' })), type: 'application/json' });
+  await assert.rejects(runJson({ 'a.test': bodyOnly, 'b.test': bodyOnly }), /try again/, 'a body-only envelope beside a JSON primary');
+  // CodeRabbit round 2: whitespace before an envelope, origins not strings, array paths, plausibility before the hash,
+  // and every witness that confirmed.
+  const padded = async () => ({ bytes: Buffer.from('\n ' + JSON.stringify({ 'accept-ranges': 'bytes', body: '{}' })), type: 'application/json' });
+  const wrapsPadded = async (u) => (u.endsWith(good.manifestId) ? { bytes: await good.fetchBytes(u), type: 'application/json' } : padded());
+  await assert.rejects(runJson({ 'a.test': wrapsPadded, 'b.test': wrapsPadded }), /try again/, 'an envelope with leading whitespace');
+  await assert.rejects(readRelease(good.manifestId, { gateway: 'https://one.test:443', independent: ['https://one.test'], fetchBytes: good.fetchBytes }), /try again/, 'the release gateway by another spelling is never its own witness');
+  const arrayPaths = async (u) => (u.endsWith(good.manifestId) ? Buffer.from(JSON.stringify({ paths: [] })) : good.fetchBytes(u));
+  await assert.rejects(run({ 'a.test': arrayPaths, 'b.test': arrayPaths }), /try again/, 'array paths are not a manifest');
+  const wrongType = async (u) => (u.endsWith(good.manifestId) ? good.fetchBytes(u) : { bytes: await good.fetchBytes(u), type: 'text/html' });
+  await assert.rejects(run({ 'a.test': wrongType }), /try again/, 'the right bytes under another type do not agree');
+  const swId = good.paths['private-app/sw.js'].id;
+  const onlySw = async (u) => (u.endsWith(good.manifestId) || u.endsWith(swId) ? good.fetchBytes(u) : brokenDns());
+  const notSw = async (u) => (u.endsWith(swId) ? brokenDns() : good.fetchBytes(u));
+  const both = await run({ 'a.test': onlySw, 'b.test': notSw });
+  assert.deepEqual([...both.witnesses].sort(), ['https://a.test', 'https://b.test'], 'every witness that confirmed a file is reported');
+  // Reads: ciphertext is never gunzip-sniffed, an asset has its own bound, and a declared length over the cap cancels the body.
+  const cipher = Buffer.concat([Buffer.from([0x1f, 0x8b]), crypto.randomBytes(64)]);
+  let closed;
+  const closedP = new Promise((resolve) => { closed = resolve; });
+  const reads = http.createServer((req, res) => {
+    if (req.url === '/cipher') { res.writeHead(200); return res.end(cipher); }
+    if (req.url === '/big') { res.writeHead(200); return res.end(Buffer.alloc(60 * 1024 * 1024)); }
+    res.on('close', closed);
+    res.writeHead(200, { 'content-length': String(10 * 1024 * 1024) });
+    res.write('x'); // and never finishes
+  });
+  await new Promise((resolve) => reads.listen(0, '127.0.0.1', resolve));
+  const rbase = `http://127.0.0.1:${reads.address().port}`;
+  try {
+    assert.deepEqual((await getTyped(`${rbase}/cipher`, { tries: 1, decode: false })).bytes, cipher, 'ciphertext starting 1f8b is left as it is');
+    await assert.rejects(getTyped(`${rbase}/cipher`, { tries: 1 }), /./, 'but a release read would decode it');
+    assert.equal((await getTyped(`${rbase}/big`, { tries: 1, decode: false, maxBytes: 60 * 1024 * 1024 + 64 })).bytes.length, 60 * 1024 * 1024, 'a 60 MiB asset reads with its own bound');
+    await assert.rejects(getTyped(`${rbase}/big`, { tries: 1 }), /size cap/, 'and not under the release-file cap');
+    await assert.rejects(getTyped(`${rbase}/declared`, { tries: 1, maxBytes: 1024 }), /size cap/);
+    await Promise.race([closedP, new Promise((_, reject) => setTimeout(() => reject(new Error('the body was not cancelled')), 3000))]);
+  } finally {
+    reads.closeAllConnections?.();
+    reads.close();
+  }
+  // Hardening: one vote per origin, no redirects for a witness, one budget for the whole cross-check.
+  await assert.rejects(readRelease(good.manifestId, {
+    gateway: GW, independent: ['https://dis.test', 'https://DIS.test:443/'],
+    fetchBytes: async (u) => (u.startsWith(GW) ? good.fetchBytes(u) : dissent(good)(u)),
+  }), /try again/, 'the same origin spelled twice is one dissenter, not two');
+  await assert.rejects(readRelease(good.manifestId, {
+    gateway: GW, independent: ['https://dis.test', 'https://dis2.test'],
+    fetchBytes: async (u) => (u.startsWith(GW) ? good.fetchBytes(u) : dissent(good)(u)),
+  }), /refusing/, 'two operators that dissent still refuse');
+  await assert.rejects(readRelease(good.manifestId, {
+    gateway: GW, independent: ['https://dis.test', 'http://DIS.test:8080/'],
+    fetchBytes: async (u) => (u.startsWith(GW) ? good.fetchBytes(u) : dissent(good)(u)),
+  }), /try again/, 'another scheme, port and case of the same host is one operator');
+  // The witnesses are ArDrive's own two gateways, whichever is not the release gateway.
+  assert.deepEqual(INDEPENDENT_GATEWAYS, ['https://turbo-gateway.com', 'https://ardrive.net']);
+  const askedHosts = [];
+  const recording = async (u) => { askedHosts.push(new URL(u).hostname); return good.fetchBytes(u.replace(/^https:\/\/[^/]+/, 'https://release.test')); };
+  const recordingDissent = async (u) => { const h = new URL(u).hostname; askedHosts.push(h); return h === 'other.example' ? good.fetchBytes(u.replace(/^https:\/\/[^/]+/, 'https://release.test')) : (u.endsWith(good.manifestId) ? good.fetchBytes(u.replace(/^https:\/\/[^/]+/, 'https://release.test')) : Buffer.from('// changed')); };
+  await readRelease(good.manifestId, { gateway: 'https://turbo-gateway.com', fetchBytes: recording }).catch(() => {});
+  assert.ok(askedHosts.includes('ardrive.net') && askedHosts.every((h) => h === 'turbo-gateway.com' || h === 'ardrive.net'), 'the witness of turbo-gateway.com is ardrive.net');
+  askedHosts.length = 0;
+  await readRelease(good.manifestId, { gateway: 'https://ardrive.net', fetchBytes: recording }).catch(() => {});
+  assert.ok(askedHosts.includes('turbo-gateway.com'), 'and of ardrive.net it is turbo-gateway.com');
+  // A release gateway that is neither ArDrive host gets one ArDrive witness, not two: they are one operator.
+  askedHosts.length = 0;
+  await readRelease(good.manifestId, { gateway: 'https://other.example', fetchBytes: recordingDissent }).catch(() => {});
+  assert.deepEqual([...new Set(askedHosts.filter((h) => h !== 'other.example'))], ['turbo-gateway.com'], 'one ArDrive witness for a third release gateway');
+  // The release gateway is excluded by host: http://one.test is one.test.
+  await assert.rejects(readRelease(good.manifestId, { gateway: 'http://one.test', independent: ['https://one.test'], fetchBytes: good.fetchBytes }), /try again/, 'the release gateway by another scheme is never its own witness');
+  // A rejected answer's body is cancelled, not left open.
+  let rejectedClosed;
+  const rejectedP = new Promise((resolve) => { rejectedClosed = resolve; });
+  const rejects503 = http.createServer((req, res) => {
+    res.on('close', rejectedClosed);
+    res.writeHead(503);
+    res.write('x'); // and never finishes
+  });
+  await new Promise((resolve) => rejects503.listen(0, '127.0.0.1', resolve));
+  try {
+    await assert.rejects(getTyped(`http://127.0.0.1:${rejects503.address().port}/`, { tries: 1 }), /HTTP 503/);
+    await Promise.race([rejectedP, new Promise((_, reject) => setTimeout(() => reject(new Error('the rejected body was left open')), 3000))]);
+  } finally {
+    rejects503.closeAllConnections?.();
+    rejects503.close();
+  }
+  const hopServer = http.createServer((req, res) => {
+    res.writeHead(302, { location: `${hopTarget}${req.url}` });
+    res.end();
+  });
+  let hopTarget = '';
+  await new Promise((resolve) => hopServer.listen(0, '127.0.0.1', resolve));
+  const hopBase = `http://127.0.0.1:${hopServer.address().port}`;
+  const okServer = http.createServer(async (req, res) => {
+    res.writeHead(200);
+    res.end(await good.fetchBytes(`https://release.test${req.url}`));
+  });
+  await new Promise((resolve) => okServer.listen(0, '127.0.0.1', resolve));
+  hopTarget = `http://127.0.0.1:${okServer.address().port}`;
+  try {
+    await assert.rejects(getTyped(`${hopBase}/raw/x`, { tries: 1, redirect: 'manual' }), /HTTP 302/, 'a redirect is a failed read');
+    // The options are the cross-check's own: whether it asks for redirects not to be followed is what is under test.
+    const viaHop = async (u, o) => (u.startsWith('https://hop.test') ? getTyped(hopBase + u.replace('https://hop.test', ''), { ...o, tries: 1 }) : good.fetchBytes(u));
+    await assert.rejects(readRelease(good.manifestId, { gateway: GW, independent: ['https://hop.test'], fetchBytes: (u, o) => viaHop(u, o) }), /try again/, 'a witness that redirects does not vouch, whoever it points at');
+  } finally {
+    hopServer.close();
+    okServer.close();
+  }
+  const clock = Date.now();
+  await assert.rejects(readRelease(good.manifestId, {
+    gateway: GW, independent: ['a', 'b', 'c', 'd', 'e', 'f'].map((h) => `https://${h}.test`), witnessMs: 300, budgetMs: 500,
+    fetchBytes: async (u) => (u.startsWith(GW) ? good.fetchBytes(u) : new Promise(() => {})),
+  }), /no witness gateway could confirm/);
+  assert.ok(Date.now() - clock < 1500, 'six stalled witnesses at 300 ms are bounded by the 500 ms budget');
   // A witness that answers and then never finishes its body is given up on at the deadline, and the next one is asked.
   const slow = await readRelease(good.manifestId, {
     gateway: GW, independent: ['https://hang.test', 'https://up2.test'], witnessMs: 50,

@@ -475,4 +475,72 @@ void main() {
     expect(find.bySemanticsLabel('Saved it\u00A0all.'), findsNothing);
     handle.dispose();
   });
+
+  testWidgets('a wrapped title keeps the box on its first line',
+      (tester) async {
+    Future<(Rect, Rect)> layout(String title) async {
+      await tester.pumpWidget(ArDriveApp(
+        builder: (context) => MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 160,
+                child: ArDriveCheckBox(title: title),
+              ),
+            ),
+          ),
+        ),
+      ));
+      return (
+        tester.getRect(find.byKey(const Key('checkboxFocusRing'))),
+        tester.getRect(find.text(title)),
+      );
+    }
+
+    final (oneBox, oneText) = await layout('Saved');
+    final (twoBox, twoText) =
+        await layout('I have saved this password somewhere safe');
+
+    expect(twoText.height, greaterThan(oneText.height * 1.5),
+        reason: 'the long title wraps');
+    // The box sits where it does beside one line, not lower.
+    expect(twoBox.top - twoText.top, closeTo(oneBox.top - oneText.top, 0.01));
+    // Beside one line it is centred on the line, as before (the title has
+    // 4 px of padding under it).
+    expect(oneBox.center.dy,
+        closeTo((oneText.top + oneText.bottom + 4) / 2, 0.01));
+  });
+  testWidgets(
+      'a partial title style is measured as drawn, merged over the inherited '
+      'one, and an un-inherited style as given', (tester) async {
+    Future<(Rect, Rect)> layout(TextStyle titleStyle) async {
+      await tester.pumpWidget(ArDriveApp(
+        builder: (context) => MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              child: DefaultTextStyle(
+                style: const TextStyle(fontSize: 32, height: 2),
+                child: ArDriveCheckBox(title: 'Saved', titleStyle: titleStyle),
+              ),
+            ),
+          ),
+        ),
+      ));
+      return (
+        tester.getRect(find.byKey(const Key('checkboxFocusRing'))),
+        tester.getRect(find.text('Saved')),
+      );
+    }
+
+    for (final style in [
+      const TextStyle(color: Color(0xFF123456)),
+      const TextStyle(inherit: false, fontSize: 12, color: Color(0xFF123456)),
+    ]) {
+      final (box, text) = await layout(style);
+      expect(box.center.dy, closeTo((text.top + text.bottom + 4) / 2, 0.01),
+          reason: 'centred on the one line as drawn ($style)');
+    }
+  });
 }

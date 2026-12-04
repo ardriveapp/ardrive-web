@@ -17,6 +17,7 @@ import 'package:ardrive/locked_drives/domain/drive_unlocker.dart';
 import 'package:ardrive/permanence/permanence_cache.dart';
 import 'package:ardrive/entities/profile_types.dart';
 import 'package:ardrive/models/daos/daos.dart';
+import 'package:ardrive/models/database/database.dart' show Database;
 import 'package:ardrive/models/database/database_helpers.dart';
 import 'package:ardrive/services/arconnect/arconnect.dart';
 import 'package:ardrive/services/arconnect/arconnect_prompt.dart';
@@ -34,6 +35,7 @@ import 'package:ardrive_logger/ardrive_logger.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:arweave/arweave.dart';
 import 'package:arweave/utils.dart';
+import 'package:cryptography/cryptography.dart' show SecretKey;
 import 'package:flutter/foundation.dart';
 import 'package:stash_shared_preferences/stash_shared_preferences.dart';
 
@@ -94,6 +96,18 @@ abstract class ArDriveAuth {
 
   /// The account saved on this device, for Welcome back; null when none.
   Future<SavedAccount?> savedAccount();
+
+  /// Whether [replaceSignInPassword] can be used: the signed-in account is a
+  /// keyfile, recovery phrase or generated one, its password opens its
+  /// profile here, this tab owns the database, so the change lasts, and it
+  /// hasn't been replaced already this session.
+  Future<bool> canReplaceSignInPassword();
+
+  /// Makes [newPassword] the signed-in account's password: the profile on
+  /// this device is locked with it instead ([UserRepository.replacePassword]),
+  /// biometrics unlock with it, and the session treats it as proven. Nothing
+  /// changes if this throws. Returns the updated [currentUser].
+  Future<User> replaceSignInPassword(String newPassword);
 
   /// Signs out and clears this device of the account: the profile, every
   /// remembered drive key, and the copies older builds left. Unless
@@ -499,6 +513,107 @@ class ArDriveAuthImpl implements ArDriveAuth {
     return currentUser;
   }
 
+  /// The account whose sign-in password [replaceSignInPassword] replaced, or
+  /// is replacing, in this session, if any.
+  String? _signInPasswordReplacedFor;
+
+  /// Counts the accounts forgotten here, so work that began before one was
+  /// can tell. A sign-out that fails with the account still saved isn't one.
+  int _signOuts = 0;
+
+  @override
+  Future<bool> canReplaceSignInPassword({bool? ownsDatabase}) async {
+    final user = _currentUser;
+    if (user == null || user.password.isEmpty) return false;
+    // Once per session: after a replacement whose drive then failed, that
+    // drive may still reach Arweave keyed with the new password before it is
+    // indexed, and a second replacement would leave it unopenable.
+    if (_signInPasswordReplacedFor == user.walletAddress) return false;
+    // A second tab works on a copy of the database that is lost when it
+    // closes: a new password saved there would not last.
+    if (!(ownsDatabase ?? Database.ownsDatabase)) return false;
+    try {
+      final profile = await _userRepository.getSavedProfile();
+      return profile != null &&
+          profile.id == user.walletAddress &&
+          profile.formatVersion == currentProfileFormat &&
+          profile.profileType == ProfileType.json.index &&
+          profile.sourceWalletAddress == null &&
+          DeviceUnlockMethod.fromValue(profile.unlockMethod) ==
+              DeviceUnlockMethod.password;
+    } catch (e) {
+      logger.w('Could not read the saved profile: ${e.runtimeType}');
+      return false;
+    }
+  }
+
+  @override
+  Future<User> replaceSignInPassword(String newPassword) async {
+    final user = currentUser;
+    if (newPassword.isEmpty || user.password.isEmpty) {
+      throw ArgumentError('Only a password account changes its password');
+    }
+
+    // Taken before the rewrite, so a second call can't start during it.
+    if (_signInPasswordReplacedFor == user.walletAddress) {
+      throw StateError('The password was already replaced this session');
+    }
+    _signInPasswordReplacedFor = user.walletAddress;
+
+    final signOuts = _signOuts;
+    bool sessionEnded() =>
+        _signOuts != signOuts ||
+        _currentUser?.walletAddress != user.walletAddress;
+
+    final SecretKey cipherKey;
+    try {
+      cipherKey = await _userRepository.replacePassword(
+        currentPassword: user.password,
+        newPassword: newPassword,
+      );
+    } catch (_) {
+      // Nothing changed: it can be tried again.
+      if (!sessionEnded()) _signInPasswordReplacedFor = null;
+      rethrow;
+    }
+
+    if (sessionEnded()) {
+      throw StateError('Signed out while the password was being replaced');
+    }
+    // Onto the user as it is now: a balance refreshed during the rewrite is
+    // kept.
+    final updated =
+        currentUser.copyWith(password: newPassword, cipherKey: cipherKey);
+    _currentUser = updated;
+
+    // Proven: it is the drive password the account's first private drive is
+    // made with.
+    _driveUnlocker.session.setSignInPasswordProven(user.walletAddress, true);
+    try {
+      await _proofStore.clear(user.walletAddress);
+    } catch (e) {
+      logger.w('Could not clear the unproven mark: ${e.runtimeType}');
+    }
+    try {
+      if (await _biometricAuthentication.isEnabled() && !sessionEnded()) {
+        await _savePasswordInSecureStorage(newPassword);
+        // A sign-out during the save may have cleared it first.
+        if (sessionEnded()) await _secureKeyValueStore.remove('password');
+      }
+    } catch (e) {
+      logger.w('Could not update the password biometrics unlock with: '
+          '${e.runtimeType}');
+    }
+
+    // Nobody hears of a user who has signed out.
+    if (sessionEnded()) {
+      throw StateError('Signed out while the password was being replaced');
+    }
+    final latest = currentUser;
+    _userStreamController.add(latest);
+    return latest;
+  }
+
   @override
   Future<SavedAccount?> savedAccount() async {
     final profile = await _userRepository.getSavedProfile();
@@ -674,6 +789,8 @@ class ArDriveAuthImpl implements ArDriveAuth {
     // Strict: the tables first, so a failure leaves the account whole.
     if (strict) await _databaseHelpers.deleteAllTables(rethrowOnError: true);
     await _userRepository.deleteUser();
+    _signOuts++;
+    _signInPasswordReplacedFor = null;
 
     // Past the tables and the profile, a switch (strict) must still save the
     // new account: whatever else fails here is logged and left behind. A

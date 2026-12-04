@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/components/drive_share_dialog.dart';
 import 'package:ardrive/models/models.dart';
@@ -51,12 +53,16 @@ void main() {
         ),
       );
 
-  Future<void> pumpState(WidgetTester tester, DriveShareState state) async {
+  Future<void> pumpState(
+    WidgetTester tester,
+    DriveShareState state, {
+    Stream<DriveShareState>? updates,
+  }) async {
     tester.view.physicalSize = const Size(1200, 1600);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    whenListen(cubit, const Stream<DriveShareState>.empty(),
+    whenListen(cubit, updates ?? const Stream<DriveShareState>.empty(),
         initialState: state);
 
     await tester.pumpWidget(
@@ -98,6 +104,124 @@ void main() {
         'https://app.ardrive.io/#/drives/$driveId?name=My+Drive',
       );
     });
+
+    testWidgets('offers a QR code of the link, and of no key', (tester) async {
+      await pumpState(
+        tester,
+        DriveShareLoadSuccess(
+          drive: drive(isPrivate: true),
+          driveShareLink: Uri.parse('https://app.ardrive.io/#/drives/$driveId'),
+          driveKeyBase64: driveKeyBase64,
+          keyIsInLink: false,
+        ),
+      );
+
+      expect(find.byTooltip('QR code'), findsOneWidget);
+    });
+
+    testWidgets(
+        'the code swaps in, says the access key is needed, and Back '
+        'returns', (tester) async {
+      await pumpState(
+        tester,
+        DriveShareLoadSuccess(
+          drive: drive(isPrivate: true),
+          driveShareLink: Uri.parse('https://app.ardrive.io/#/drives/$driveId'),
+          driveKeyBase64: driveKeyBase64,
+          keyIsInLink: false,
+        ),
+      );
+      await tester.tap(find.byTooltip('QR code'));
+      await tester.pumpAndSettle();
+      expect(find.text('Anyone who scans this will also need the access key.'),
+          findsOneWidget);
+      expect(find.byType(ArDriveStandardModalNew), findsOneWidget);
+
+      await tester.tap(find.text('Back'));
+      await tester.pumpAndSettle();
+      expect(find.text('Share drive with others'), findsOneWidget);
+    });
+
+    for (final (name, size) in [
+      ('desktop', const Size(1200, 1600)),
+      ('phone', const Size(390, 844)),
+    ]) {
+      testWidgets('lines the link row up with the access key row on a $name',
+          (tester) async {
+        await pumpState(
+          tester,
+          DriveShareLoadSuccess(
+            drive: drive(isPrivate: true),
+            driveShareLink:
+                Uri.parse('https://app.ardrive.io/#/drives/$driveId'),
+            driveKeyBase64: driveKeyBase64,
+            keyIsInLink: false,
+          ),
+        );
+        tester.view.physicalSize = size;
+
+        await tester.pump();
+        double right(Finder f) => tester.getTopRight(f.first).dx;
+        final fields = find.byType(ArDriveCopyField).evaluate().toList();
+        Finder box(int i) => find.descendant(
+            of: find.byWidget(fields[i].widget),
+            matching: find.byType(ArDriveTextFieldNew));
+        expect(right(box(0)), right(box(1)), reason: 'fields');
+        expect(
+          tester
+              .getTopLeft(find.text('Copy link', findRichText: true).first)
+              .dx,
+          tester.getTopLeft(find.text('Copy key', findRichText: true).first).dx,
+        );
+        final qr = tester.getRect(find.byTooltip('QR code').first);
+        final copy =
+            tester.getRect(find.text('Copy link', findRichText: true).first);
+        expect(qr.left, greaterThanOrEqualTo(copy.right + ArDriveSpacing.xs));
+      });
+
+      // One place for it: ticking "Include the key" does not move it, nor
+      // change how wide the link's field is.
+      testWidgets(
+          'keeps the QR control where it is when the key is ticked on '
+          'a $name', (tester) async {
+        DriveShareLoadSuccess state({required bool keyIsInLink}) =>
+            DriveShareLoadSuccess(
+              drive: drive(isPrivate: true),
+              driveShareLink:
+                  Uri.parse('https://app.ardrive.io/#/drives/$driveId'),
+              driveKeyBase64: driveKeyBase64,
+              keyIsInLink: keyIsInLink,
+            );
+        // The state changes under a mounted dialog, as it does when the
+        // sharer ticks the box: a second pump on the same cubit would never
+        // reach it.
+        final updates = StreamController<DriveShareState>();
+        addTearDown(updates.close);
+        await pumpState(tester, state(keyIsInLink: false),
+            updates: updates.stream);
+        tester.view.physicalSize = size;
+        await tester.pump();
+        Rect qr() => tester.getRect(find.byTooltip('QR code').first);
+        double fieldWidth() => tester
+            .getRect(find
+                .descendant(
+                    of: find.byType(ArDriveCopyField).first,
+                    matching: find.byType(ArDriveTextFieldNew))
+                .first)
+            .width;
+        final qrBefore = qr();
+        final fieldBefore = fieldWidth();
+        expect(find.byType(ArDriveCopyField), findsNWidgets(2));
+
+        updates.add(state(keyIsInLink: true));
+        await tester.pump();
+        // And the state did change: the access key's row is gone.
+        expect(find.byType(ArDriveCopyField), findsOneWidget);
+
+        expect(qr().left, qrBefore.left);
+        expect(fieldWidth(), fieldBefore);
+      });
+    }
 
     testWidgets('a keyless private drive does not claim the link is enough',
         (tester) async {

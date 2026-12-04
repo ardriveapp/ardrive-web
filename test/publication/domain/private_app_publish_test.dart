@@ -1054,12 +1054,17 @@ void main() {
 
     test('a second gateway with other bytes for a loader file refuses it',
         () async {
+      final dissent = everything(loader: {
+        'private-app/core.js': 'other bytes',
+      });
       final release = await twoGateways({
         'g.net': everything(),
-        'two.net': everything(loader: {
-          'private-app/core.js': 'other bytes',
-        }),
-      }).readRelease(_tx('release-manifest'));
+        'two.net': dissent,
+        'three.net': dissent,
+      }, second: const [
+        'https://two.net',
+        'https://three.net'
+      ]).readRelease(_tx('release-manifest'));
       expect(release.loaderProblem, contains('not the one in this version'));
     });
 
@@ -1075,18 +1080,20 @@ void main() {
       final repository = PublicationRepository(
         graphQLRetry: MockGraphQLRetry(),
         gatewayUrl: () => 'https://g.net',
-        crossCheckGatewayUrls: () => const ['https://two.net'],
+        crossCheckGatewayUrls: () =>
+            const ['https://two.net', 'https://three.net'],
         ownFile: same,
         client: MockClient((request) async {
           final served = request.url.host == 'g.net' ? everything() : witness;
-          if (request.url.host == 'two.net') asked.add(request.url.path);
+          if (request.url.host != 'g.net') asked.add(request.url.host);
           final body = served[request.url.pathSegments.last];
           if (body == null) return http.Response('no', 404);
           return http.Response(body is String ? body : jsonEncode(body), 200);
         }),
       );
       final release = await repository.readRelease(_tx('release-manifest'));
-      expect(asked, isNotEmpty, reason: 'the witness was queried');
+      expect(asked.toSet(), {'two.net', 'three.net'},
+          reason: 'the witnesses were queried');
       expect(release.loaderProblem, contains('not the one in this version'));
     });
 
@@ -1099,7 +1106,11 @@ void main() {
       final release = await twoGateways({
         'g.net': everything(),
         'two.net': other,
-      }).readRelease(_tx('release-manifest'));
+        'three.net': other,
+      }, second: const [
+        'https://two.net',
+        'https://three.net'
+      ]).readRelease(_tx('release-manifest'));
       expect(release.loaderProblem, contains('not the one in this version'));
     });
 
@@ -1333,7 +1344,8 @@ void main() {
       final repository = PublicationRepository(
         graphQLRetry: MockGraphQLRetry(),
         gatewayUrl: () => 'https://g.net',
-        crossCheckGatewayUrls: () => const ['https://two.net'],
+        crossCheckGatewayUrls: () =>
+            const ['https://two.net', 'https://three.net'],
         client: MockClient((request) async {
           final id = request.url.pathSegments.last;
           if (id == manifestId) {
@@ -1375,7 +1387,11 @@ void main() {
       final release = await twoGateways({
         'g.net': everything(),
         'two.net': other,
-      }).readRelease(_tx('release-manifest'));
+        'three.net': other,
+      }, second: const [
+        'https://two.net',
+        'https://three.net'
+      ]).readRelease(_tx('release-manifest'));
       expect(release.loaderProblem, contains('not the one in this version'));
     });
 
@@ -1578,6 +1594,246 @@ void main() {
       expect(requests, after, reason: 'a fresh "none" is not read again');
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString('publicationTitle_$manifestId'), endsWith('|'));
+    });
+
+    PublicationRepository witnessed(
+      Map<String, http.Response Function(http.Request)> witnesses,
+    ) {
+      final real = everything();
+      return PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        crossCheckGatewayUrls: () =>
+            [for (final h in witnesses.keys) 'https://$h'],
+        ownFile: same,
+        client: MockClient((request) async {
+          if (request.url.host != 'g.net') {
+            return witnesses[request.url.host]!(request);
+          }
+          final body = real[request.url.pathSegments.last];
+          if (body == null) return http.Response('no', 404);
+          return http.Response(body is String ? body : jsonEncode(body), 200);
+        }),
+      );
+    }
+
+    http.Response Function(http.Request) honestWitness() {
+      final real = everything();
+      return (request) {
+        final body = real[request.url.pathSegments.last];
+        if (body == null) return http.Response('no', 404);
+        return http.Response(body is String ? body : jsonEncode(body), 200);
+      };
+    }
+
+    http.Response Function(http.Request) dissentingWitness() {
+      final other = everything(loader: {'private-app/core.js': 'other bytes'});
+      return (request) {
+        final body = other[request.url.pathSegments.last];
+        if (body == null) return http.Response('no', 404);
+        return http.Response(body is String ? body : jsonEncode(body), 200);
+      };
+    }
+
+    // ar-io.dev on 2026-12-02: every body in a JSON envelope.
+    http.Response envelopeWitness(http.Request request) => http.Response(
+        jsonEncode({'accept-ranges': 'bytes', 'body': '<!doctype html>'}), 200,
+        headers: {'content-type': 'application/json'});
+    http.Response brokenWitness(http.Request request) =>
+        throw http.ClientException('Failed host lookup');
+
+    test(
+        'a witness manifest that is an envelope is a failed read, not a difference',
+        () async {
+      // Both witnesses wrap the manifest, with the primary's own type. They
+      // would otherwise name no loader files, which two plausible witnesses
+      // would make a difference.
+      const manifestType = 'application/x.arweave-manifest+json';
+      final real = everything();
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        crossCheckGatewayUrls: () => const ['https://a.net', 'https://b.net'],
+        ownFile: same,
+        client: MockClient((request) async {
+          final id = request.url.pathSegments.last;
+          final body = real[id];
+          if (body == null) return http.Response('no', 404);
+          final headers = {
+            'content-type': id == _tx('release-manifest')
+                ? manifestType
+                : 'application/octet-stream'
+          };
+          if (request.url.host != 'g.net' && id == _tx('release-manifest')) {
+            return http.Response(
+                jsonEncode(
+                    {'accept-ranges': 'bytes', 'body': '{}', 'paths': {}}),
+                200,
+                headers: headers);
+          }
+          return http.Response(body is String ? body : jsonEncode(body), 200,
+              headers: headers);
+        }),
+      );
+      final release = await repository.readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, contains('Try again'));
+      expect(release.loaderProblem, isNot(contains('not the one')));
+    });
+
+    test('a witness manifest of another type is a failed read', () async {
+      final real = everything();
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        crossCheckGatewayUrls: () => const ['https://a.net', 'https://b.net'],
+        ownFile: same,
+        client: MockClient((request) async {
+          final id = request.url.pathSegments.last;
+          final body = real[id];
+          if (body == null) return http.Response('no', 404);
+          final isManifest = id == _tx('release-manifest');
+          final type = isManifest && request.url.host != 'g.net'
+              ? 'text/html'
+              : 'application/octet-stream';
+          final bytes = isManifest && request.url.host != 'g.net'
+              ? utf8.encode('{"paths": {}}')
+              : utf8.encode(body is String ? body : jsonEncode(body));
+          return http.Response.bytes(bytes, 200,
+              headers: {'content-type': type});
+        }),
+      );
+      final release = await repository.readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, contains('Try again'));
+    });
+
+    PublicationRepository timed({
+      required Duration primaryDelay,
+      required bool witnessesStallOnFiles,
+      required Duration readTimeout,
+      required Duration budget,
+      int witnesses = 4,
+    }) {
+      final real = everything();
+      final loaderIds = {
+        for (final path in privateAppLoaderPaths.values)
+          (_releaseManifest()['paths'] as Map)[path]['id'] as String,
+        (_releaseManifest()['paths'] as Map)['private-app/unlock.html']['id']
+            as String,
+      };
+      return PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        crossCheckGatewayUrls: () =>
+            [for (var i = 0; i < witnesses; i++) 'https://w$i.net'],
+        ownFile: same,
+        readTimeout: readTimeout,
+        crossCheckBudget: budget,
+        client: MockClient((request) async {
+          final id = request.url.pathSegments.last;
+          final isPrimary = request.url.host == 'g.net';
+          if (isPrimary) await Future<void>.delayed(primaryDelay);
+          if (!isPrimary && witnessesStallOnFiles && loaderIds.contains(id)) {
+            return Completer<http.Response>().future;
+          }
+          final body = real[id];
+          if (body == null) return http.Response('no', 404);
+          return http.Response(body is String ? body : jsonEncode(body), 200);
+        }),
+      );
+    }
+
+    test('the loader check keeps to a tight budget, per read and in all',
+        () async {
+      final clock = Stopwatch()..start();
+      final release = await timed(
+        primaryDelay: Duration.zero,
+        witnessesStallOnFiles: true,
+        readTimeout: const Duration(milliseconds: 800),
+        budget: const Duration(milliseconds: 900),
+      ).readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, contains('Try again'));
+      expect(clock.elapsed, lessThan(const Duration(milliseconds: 1500)),
+          reason: 'without the clip the second stalled read adds 800 ms');
+    });
+
+    test('a slow primary does not use up the witnesses\' budget', () async {
+      // Seven loader files at 150 ms from the primary is over a second; the
+      // witnesses are quick and the budget is half a second.
+      final release = await timed(
+        primaryDelay: const Duration(milliseconds: 150),
+        witnessesStallOnFiles: false,
+        readTimeout: const Duration(seconds: 5),
+        budget: const Duration(milliseconds: 500),
+      ).readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, isNull);
+    });
+
+    test('a name that the gateway resolves with a HEAD of no body still works',
+        () async {
+      // Firefox gives a fetch HEAD no body stream, which the fetch-based
+      // client can't handle: the repository must read names with the plain
+      // client, and cope with an empty response.
+      final manifestId = _tx('release-manifest');
+      final repository = PublicationRepository(
+        graphQLRetry: MockGraphQLRetry(),
+        gatewayUrl: () => 'https://g.net',
+        client: _NoBodyHeadClient(manifestId),
+      );
+      await expectLater(
+        repository.readRelease('ardrive'),
+        throwsA(isA<PublicationReadException>()
+            .having((e) => e.message, 'message', contains(manifestId))),
+      );
+    });
+
+    test('the shared client of the repository is the plain one', () {
+      // `_resolveName` is a HEAD. On Firefox the fetch-based client throws on
+      // a HEAD (no body stream), which would block every publish of an app or
+      // page whose viewer is an ArNS name. A browser run is the real test and
+      // is not in CI (tool/browser_tests.sh runs Chrome); this keeps the
+      // regression from coming back unseen.
+      final source = File('lib/publication/data/publication_repository.dart')
+          .readAsStringSync();
+      expect(
+          source,
+          contains(
+              'late final http.Client _client = _injectedClient ?? http.Client();'));
+    });
+
+    test('broken witnesses are skipped, an honest one decides the release',
+        () async {
+      final release = await witnessed({
+        'dns.net': brokenWitness,
+        'envelope.net': envelopeWitness,
+        'ok.net': honestWitness(),
+      }).readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, isNull);
+    });
+
+    test('one dissenting witness and one that agrees: the release passes',
+        () async {
+      final release = await witnessed({
+        'bad.net': dissentingWitness(),
+        'ok.net': honestWitness(),
+      }).readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, isNull);
+    });
+
+    test('one dissenting witness alone can not refuse: try again', () async {
+      final release = await witnessed({
+        'bad.net': dissentingWitness(),
+        'dns.net': brokenWitness,
+      }).readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, contains('Try again'));
+    });
+
+    test('only broken witnesses: try again, never a difference', () async {
+      final release = await witnessed({
+        'dns.net': brokenWitness,
+        'envelope.net': envelopeWitness,
+      }).readRelease(_tx('release-manifest'));
+      expect(release.loaderProblem, contains('Try again'));
+      expect(release.loaderProblem, isNot(contains('not the one')));
     });
 
     test('a failed read of the capabilities is not remembered', () async {
@@ -1972,4 +2228,22 @@ extension on PublicationRelease {
         publicationVersion: publicationVersion,
         privateApps: privateApps,
       );
+}
+
+/// A client whose HEAD answers carry no body stream at all, as a fetch HEAD
+/// does on Firefox: [x-arns-resolved-id] names [manifestId], and anything else
+/// is a 404.
+class _NoBodyHeadClient extends http.BaseClient {
+  _NoBodyHeadClient(this.manifestId);
+
+  final String manifestId;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.method == 'HEAD') {
+      return http.StreamedResponse(const Stream.empty(), 200,
+          headers: {'x-arns-resolved-id': manifestId});
+    }
+    return http.StreamedResponse(const Stream.empty(), 404);
+  }
 }

@@ -1,3 +1,4 @@
+import 'package:ardrive/pages/drive_detail/components/hover_widget.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
@@ -19,6 +20,10 @@ class CopyableShareArtifact extends StatelessWidget {
     this.isSecret = false,
     this.alignsWithSecret = false,
     this.isKey = false,
+    this.onShowQrCode,
+    this.qrFocusNode,
+    this.copyLabelWidth,
+    this.reservesQrSlot = false,
   });
 
   final String label;
@@ -44,6 +49,21 @@ class CopyableShareArtifact extends StatelessWidget {
   /// characters to check one by one.
   final bool isKey;
 
+  /// Opens the artifact's QR code, as an icon button after Copy. Null for an
+  /// artifact that is not a link: a key is never put in a code of its own.
+  final VoidCallback? onShowQrCode;
+
+  /// Lets a host put keyboard focus back on the QR control after its code is
+  /// closed.
+  final FocusNode? qrFocusNode;
+
+  /// See [ArDriveCopyField.copyLabelWidth].
+  final double? copyLabelWidth;
+
+  /// Keeps the QR control's room when this artifact has none: the access key,
+  /// above or below a link that has one, so their fields end together.
+  final bool reservesQrSlot;
+
   @override
   Widget build(BuildContext context) {
     final localizations = appLocalizationsOf(context);
@@ -57,6 +77,17 @@ class CopyableShareArtifact extends StatelessWidget {
       isSecret: isSecret,
       alignsWithSecret: alignsWithSecret,
       isMonospace: isKey,
+      copyLabelWidth: copyLabelWidth,
+      reservesTrailingSlot: reservesQrSlot,
+      trailing: onShowQrCode == null
+          ? null
+          : ArDriveIconButton(
+              tooltip: localizations.qrCode,
+              // The reveal eye's size, which this sits beside.
+              icon: ArDriveIcons.qrCode(size: ArDriveCopyField.trailingWidth),
+              focusNode: qrFocusNode,
+              onPressed: onShowQrCode,
+            ),
     );
   }
 }

@@ -5,7 +5,10 @@ import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/components/details_panel.dart';
 import 'package:ardrive/entities/entities.dart';
 import 'package:ardrive/models/models.dart';
+import 'package:ardrive/pages/drive_detail/components/drive_explorer_item_tile.dart'
+    show EntityActionsMenu;
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
+import 'package:ardrive/publication/domain/publication_mode.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 import 'package:ardrive/utils/truncate_string.dart';
@@ -116,6 +119,9 @@ void main() {
     bool enableArNS = false,
     List<String>? assignedNames,
     NetworkTransaction? dataTx,
+    double panelWidth = 420,
+    bool privateDrive = false,
+    String? status,
   }) async {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1;
@@ -173,7 +179,7 @@ void main() {
                   supportedLocales: const [Locale('en', '')],
                   home: Scaffold(
                     body: SizedBox(
-                      width: 420,
+                      width: panelWidth,
                       child: DetailsPanel(
                         item: FileDataTableItem(
                           driveId: driveId,
@@ -192,8 +198,11 @@ void main() {
                           index: 0,
                           isOwner: isOwner,
                           assignedNames: assignedNames,
+                          fileStatusFromTransactions: status,
                         ),
-                        currentDrive: drive,
+                        currentDrive: privateDrive
+                            ? drive.copyWith(privacy: DrivePrivacyTag.private)
+                            : drive,
                         canNavigateThroughImages: false,
                         onClose: () {},
                       ),
@@ -225,6 +234,141 @@ void main() {
         await tester.pumpWidget(const SizedBox());
         await Future<void>.delayed(const Duration(milliseconds: 50));
       });
+
+  // The toolbar has no room for two more icons; the file link and its code
+  // are in the panel's menu, which the file's own menu is.
+  testWidgets("a public file's link actions are in its menu, not the toolbar",
+      (tester) async {
+    await pumpPanel(tester);
+
+    expect(find.byTooltip('Share file'), findsOneWidget);
+    expect(find.byTooltip('Copy file link'), findsNothing);
+    expect(find.byTooltip('QR code'), findsNothing);
+    expect(find.byType(EntityActionsMenu), findsOneWidget);
+    await takeDown(tester);
+  });
+
+  // The menu is only for a public file with its data on the network.
+  for (final (name, privateDrive, status) in [
+    ('a private file', true, null),
+    ('a pending file', false, TransactionStatus.pending),
+    ('a failed file', false, TransactionStatus.failed),
+  ]) {
+    testWidgets('$name has no menu in the panel on desktop', (tester) async {
+      await pumpPanel(tester, privateDrive: privateDrive, status: status);
+
+      expect(find.byTooltip('Share file'), findsOneWidget);
+      expect(find.byType(EntityActionsMenu), findsNothing);
+      await takeDown(tester);
+    });
+  }
+
+  testWidgets('a file on a publication has no menu in the panel on desktop',
+      (tester) async {
+    PublicationMode.debugSet('publication.json');
+    addTearDown(() => PublicationMode.debugSet(null));
+    await pumpPanel(tester);
+
+    expect(find.byType(EntityActionsMenu), findsNothing);
+    await takeDown(tester);
+  });
+
+  test('the panel has a menu on desktop for a drive and a public file only',
+      () {
+    final publicDrive = Drive(
+      id: 'd',
+      rootFolderId: 'r',
+      ownerAddress: 'o',
+      name: 'Notes',
+      privacy: DrivePrivacyTag.public,
+      isHidden: false,
+      dateCreated: DateTime.utc(2026),
+      lastUpdated: DateTime.utc(2026),
+    );
+    final privateDrive = publicDrive.copyWith(privacy: DrivePrivacyTag.private);
+    FileDataTableItem file({String? status, String dataTxId = 'tx'}) =>
+        FileDataTableItem(
+          driveId: 'd',
+          fileId: 'f',
+          parentFolderId: 'r',
+          name: 'notes.txt',
+          size: 1,
+          lastUpdated: DateTime.utc(2026),
+          dateCreated: DateTime.utc(2026),
+          lastModifiedDate: DateTime.utc(2026),
+          contentType: 'text/plain',
+          dataTxId: dataTxId,
+          metadataTx: null,
+          dataTx: null,
+          pinnedDataOwnerAddress: null,
+          index: 0,
+          isOwner: true,
+          fileStatusFromTransactions: status,
+        );
+
+    expect(panelHasMenuOnDesktop(file(), publicDrive), isTrue);
+    expect(panelHasMenuOnDesktop(file(), privateDrive), isFalse);
+    expect(panelHasMenuOnDesktop(file(), null), isFalse);
+    expect(panelHasMenuOnDesktop(file(dataTxId: ''), publicDrive), isFalse);
+    expect(
+      panelHasMenuOnDesktop(
+          file(status: TransactionStatus.pending), publicDrive),
+      isFalse,
+    );
+    expect(
+      panelHasMenuOnDesktop(
+          file(status: TransactionStatus.failed), publicDrive),
+      isFalse,
+    );
+    expect(
+      panelHasMenuOnDesktop(
+        FolderDataTableItem(
+          driveId: 'd',
+          folderId: 'f',
+          name: 'Trips',
+          lastUpdated: DateTime.utc(2026),
+          dateCreated: DateTime.utc(2026),
+          contentType: 'folder',
+          index: 0,
+          isOwner: true,
+        ),
+        publicDrive,
+      ),
+      isFalse,
+    );
+    expect(
+      panelHasMenuOnDesktop(
+        DriveDataItem(
+          id: 'd',
+          driveId: 'd',
+          name: 'Notes',
+          lastUpdated: DateTime.utc(2026),
+          dateCreated: DateTime.utc(2026),
+          index: 0,
+          isOwner: true,
+        ),
+        publicDrive,
+      ),
+      isTrue,
+    );
+
+    PublicationMode.debugSet('publication.json');
+    addTearDown(() => PublicationMode.debugSet(null));
+    expect(panelHasMenuOnDesktop(file(), publicDrive), isFalse);
+  });
+
+  // The panel is never narrower than 375. At that width the toolbar's icons
+  // and the close button, with its padding, fit in it.
+  testWidgets('the toolbar fits a public file at the panel\'s minimum width',
+      (tester) async {
+    await pumpPanel(tester, panelWidth: 375);
+
+    expect(tester.takeException(), isNull);
+    final close = tester.getRect(find.byTooltip('Close'));
+    // Inside the toolbar's own 8 px padding, not pushed against the edge.
+    expect(close.right, lessThanOrEqualTo(375 - 8));
+    await takeDown(tester);
+  });
 
   testWidgets('shows each ID it offers to copy', (tester) async {
     await pumpPanel(tester);

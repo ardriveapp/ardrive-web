@@ -26,9 +26,11 @@ class NewPasswordFields extends StatefulWidget {
     required this.username,
     this.enabled = true,
     this.onChanged,
+    this.onPasswordChanged,
     this.onSubmitted,
     this.breachCheck,
     this.autofocus = true,
+    this.showPasswordLabel = true,
   });
 
   final String username;
@@ -37,12 +39,22 @@ class NewPasswordFields extends StatefulWidget {
   /// Told whenever the fields become usable or stop being so.
   final ValueChanged<bool>? onChanged;
 
+  /// Told whenever the password itself changes (typed, pasted or a new
+  /// suggestion), even when the fields stay usable; not when only the
+  /// confirmation does.
+  final VoidCallback? onPasswordChanged;
+
   /// Enter in the confirm field, when the fields are usable.
   final VoidCallback? onSubmitted;
 
   /// Asks whether a typed password is in a known breach. Replaced in tests.
   final BreachedPasswordCheck? breachCheck;
   final bool autofocus;
+
+  /// Whether the Password field has its visible label. Off where a heading
+  /// above already says it (Create drive's "Drive password"); the field is
+  /// still labelled "Password" for a screen reader.
+  final bool showPasswordLabel;
 
   @override
   State<NewPasswordFields> createState() => NewPasswordFieldsState();
@@ -51,6 +63,11 @@ class NewPasswordFields extends StatefulWidget {
 class NewPasswordFieldsState extends State<NewPasswordFields> {
   final _password = TextEditingController();
   final _confirm = TextEditingController();
+  final _passwordFocus = FocusNode(debugLabel: 'newPassword');
+
+  /// Moves the keyboard to the Password field, for a caller that opens the
+  /// fields from a control that held the focus (autofocus then doesn't).
+  void focusPassword() => _passwordFocus.requestFocus();
 
   /// The passphrase last suggested, while it is what the field holds.
   String? _suggestion;
@@ -77,6 +94,7 @@ class NewPasswordFieldsState extends State<NewPasswordFields> {
   bool get isValid => _strong && _matches && _password.text != _breached;
 
   bool _lastValid = false;
+  String _lastPassword = '';
 
   void _changed() {
     setState(() {
@@ -84,6 +102,10 @@ class NewPasswordFieldsState extends State<NewPasswordFields> {
         _suggestion = null;
       }
     });
+    if (_password.text != _lastPassword) {
+      _lastPassword = _password.text;
+      widget.onPasswordChanged?.call();
+    }
     final valid = isValid;
     if (valid != _lastValid) {
       _lastValid = valid;
@@ -93,7 +115,8 @@ class NewPasswordFieldsState extends State<NewPasswordFields> {
 
   Future<void> _suggest() async {
     final words = await loadPassphraseWords(DefaultAssetBundle.of(context));
-    if (!mounted) return;
+    // Not over a password being submitted.
+    if (!mounted || !widget.enabled) return;
     final phrase = suggestPassphrase(words);
     // The caret after it, not the whole of it selected.
     final filled = TextEditingValue(
@@ -139,10 +162,18 @@ class NewPasswordFieldsState extends State<NewPasswordFields> {
     };
   }
 
+  /// [field] named [label] to a screen reader when its visible label is
+  /// off; as it is otherwise.
+  Widget _labelledForScreenReaders(String label, Widget field) =>
+      widget.showPasswordLabel
+          ? field
+          : MergeSemantics(child: Semantics(label: label, child: field));
+
   @override
   void dispose() {
     _password.dispose();
     _confirm.dispose();
+    _passwordFocus.dispose();
     super.dispose();
   }
 
@@ -165,32 +196,38 @@ class NewPasswordFieldsState extends State<NewPasswordFields> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
+          if (widget.showPasswordLabel) ...[
+            Text(
+              s.password,
+              style: type.paragraphNormal(
+                color: colors.textLow,
+                fontWeight: ArFontWeight.semiBold,
+              ),
+            ),
+            const SizedBox(height: ArDriveSpacing.xs),
+          ],
+          _labelledForScreenReaders(
             s.password,
-            style: type.paragraphNormal(
-              color: colors.textLow,
-              fontWeight: ArFontWeight.semiBold,
+            ArDriveTextFieldNew(
+              key: const Key('newPassword'),
+              controller: _password,
+              focusNode: _passwordFocus,
+              hintText: s.newPasswordHint,
+              obscureText: _obscured,
+              suffixIcon: PasswordRevealToggle(
+                key: const Key('newPasswordReveal'),
+                obscured: _obscured,
+                onToggle: () => setState(() => _obscured = !_obscured),
+              ),
+              autofocus: widget.autofocus,
+              autocorrect: false,
+              autofillHints: const [AutofillHints.newPassword],
+              textInputAction: TextInputAction.next,
+              isEnabled: widget.enabled,
+              errorMessage: passwordError,
+              showErrorMessage: passwordError != null,
+              onChanged: (_) => _changed(),
             ),
-          ),
-          const SizedBox(height: ArDriveSpacing.xs),
-          ArDriveTextFieldNew(
-            key: const Key('newPassword'),
-            controller: _password,
-            hintText: s.newPasswordHint,
-            obscureText: _obscured,
-            suffixIcon: PasswordRevealToggle(
-              key: const Key('newPasswordReveal'),
-              obscured: _obscured,
-              onToggle: () => setState(() => _obscured = !_obscured),
-            ),
-            autofocus: widget.autofocus,
-            autocorrect: false,
-            autofillHints: const [AutofillHints.newPassword],
-            textInputAction: TextInputAction.next,
-            isEnabled: widget.enabled,
-            errorMessage: passwordError,
-            showErrorMessage: passwordError != null,
-            onChanged: (_) => _changed(),
           ),
           if (strength != null) ...[
             const SizedBox(height: ArDriveSpacing.xs),

@@ -31,6 +31,7 @@ void main() {
     }));
     when(() => cubit.needsDrivePassword).thenReturn(true);
     when(() => cubit.drivePasswordAsk).thenReturn(DrivePasswordAsk.enter);
+    when(() => cubit.checkSignInPasswordOffer()).thenAnswer((_) async {});
     when(() => cubit.submit(any(), drivePassword: any(named: 'drivePassword')))
         .thenAnswer((_) async {});
   });

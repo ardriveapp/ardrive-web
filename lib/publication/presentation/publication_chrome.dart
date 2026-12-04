@@ -1,9 +1,13 @@
 import 'package:ardrive/blocs/blocs.dart' show LinkVerification;
 import 'package:ardrive/components/icon_theme_switcher.dart';
+import 'package:ardrive/components/qr_code/qr_code_dialog.dart';
+import 'package:ardrive/components/qr_code/qr_link.dart' show qrLinkHasKey;
 import 'package:ardrive/pages/shared_file/shared_file_identity.dart'
     show SharedFileVerificationBadge;
 import 'package:ardrive/publication/domain/publication_config.dart';
 import 'package:ardrive/publication/domain/publication_stats.dart';
+import 'package:ardrive/publication/domain/sealed/seal_codec.dart'
+    show SealError, readPrivatePublication;
 import 'package:ardrive/publication/presentation/publication_loader/publication_loader_cubit.dart';
 import 'package:ardrive/publication/presentation/publication_loader_page.dart';
 import 'package:ardrive/misc/resources.dart';
@@ -66,6 +70,27 @@ String publicationLink({
   return page.removeFragment().replace(fragment: route).toString();
 }
 
+/// The link "Copy link" copies on a publication, for a folder or for a file
+/// in its folder.
+String _publicationLinkFor(
+  BuildContext context, {
+  required String folderId,
+  String? fileId,
+}) {
+  final config = publicationConfigOf(context);
+  // The scope's root is the publication's own link, not a folder in it. So is
+  // the drive's root, which drive-level menus name: in a folder publication it
+  // is outside the publication, and its id is not the publication's to hand out.
+  final atRoot = fileId == null &&
+      (folderId == config?.scopeRootFolderId ||
+          folderId == config?.rootFolderId);
+  return publicationLink(
+    page: Uri.base,
+    folderId: atRoot ? null : folderId,
+    fileId: fileId,
+  );
+}
+
 /// "Copy link" on a publication: copies [publicationLink] for a folder, or for
 /// a file in its folder, and says so.
 Future<void> copyPublicationLink(
@@ -74,18 +99,8 @@ Future<void> copyPublicationLink(
   String? fileId,
 }) async {
   final config = publicationConfigOf(context);
-  // The scope's root is the publication's own link, not a folder in it. So is
-  // the drive's root, which drive-level menus name: in a folder publication it
-  // is outside the publication, and its id is not the publication's to hand out.
-  final atRoot = fileId == null &&
-      (folderId == config?.scopeRootFolderId ||
-          folderId == config?.rootFolderId);
   await Clipboard.setData(ClipboardData(
-    text: publicationLink(
-      page: Uri.base,
-      folderId: atRoot ? null : folderId,
-      fileId: fileId,
-    ),
+    text: _publicationLinkFor(context, folderId: folderId, fileId: fileId),
   ));
   if (!context.mounted) return;
   // A link with the key opens the page for whoever has it: said every
@@ -97,6 +112,56 @@ Future<void> copyPublicationLink(
           ? strings.publishFileKeyInLink
           : strings.publishPageKeyInLink;
   _sayCopied(context, keyNote: keyNote);
+}
+
+/// What a scan of [link], a publication's own, needs besides the link.
+///
+/// A private page opened by its password, or by a key typed into it, hands out
+/// a link without the key (see [publicationLink]): a scan alone opens nothing,
+/// and which of the two the page asks for is in its slots. A link that carries
+/// the key needs nothing more, and neither does a public page.
+@visibleForTesting
+({bool needsPassword, bool needsAccessKey}) publicationQrNote(
+  PublicationConfig? config,
+  String link,
+) {
+  final private = (config?.isPrivate ?? false) && !qrLinkHasKey(link);
+  final settings = config?.sealed?.settings;
+  // The password slot the reader can use, not any slot that says "password":
+  // it skips one it doesn't support, and then asks for the key instead.
+  var hasPassword = false;
+  if (private && settings != null) {
+    try {
+      hasPassword = readPrivatePublication(settings).passwordSlot != null;
+    } on SealError {
+      hasPassword = false;
+    }
+  }
+  return (needsPassword: hasPassword, needsAccessKey: private && !hasPassword);
+}
+
+/// "QR code" on a publication: the QR code of the link [copyPublicationLink]
+/// copies, titled [title], or by the publication's own title when null: the
+/// top bar's code is the page's.
+Future<void> showPublicationQrCode(
+  BuildContext context, {
+  required String folderId,
+  String? fileId,
+  String? title,
+}) {
+  final config = publicationConfigOf(context);
+  final link = _publicationLinkFor(context, folderId: folderId, fileId: fileId);
+  final needs = publicationQrNote(config, link);
+  return QrCodeDialog.show(
+    context,
+    link: link,
+    title: title ?? (config == null ? '' : publicationTitle(context, config)),
+    needsPassword: needs.needsPassword,
+    needsAccessKey: needs.needsAccessKey,
+    // A file page is titled by its file's name, and so is a file's own code.
+    titleIsFileName: (fileId != null && title != null) ||
+        config?.scope is PublicationFileScope,
+  );
 }
 
 /// The app's own "Copied!" snackbar, as a failed sync shows its message,
@@ -253,6 +318,7 @@ class PublicationHeader extends StatelessWidget {
     required this.onDownload,
     required this.downloadsSelection,
     required this.onCopyLink,
+    required this.onShowQrCode,
     this.titleKey,
     this.anchorExtent,
   });
@@ -267,6 +333,7 @@ class PublicationHeader extends StatelessWidget {
   /// whole publication, which its label then says.
   final bool downloadsSelection;
   final VoidCallback onCopyLink;
+  final VoidCallback onShowQrCode;
   final GlobalKey? titleKey;
 
   /// The collapsing header this sits in, which gates the title row once the
@@ -308,13 +375,16 @@ class PublicationHeader extends StatelessWidget {
           key: titleKey,
           children: [
             Expanded(
-              child: Text(
-                publicationTitle(context, config),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: typography.heading4(
-                  color: colors.textHigh,
-                  fontWeight: ArFontWeight.bold,
+              child: Semantics(
+                header: true,
+                child: Text(
+                  publicationTitle(context, config),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: typography.heading4(
+                    color: colors.textHigh,
+                    fontWeight: ArFontWeight.bold,
+                  ),
                 ),
               ),
             ),
@@ -324,6 +394,7 @@ class PublicationHeader extends StatelessWidget {
               onDownload: onDownload,
               downloadsSelection: downloadsSelection,
               onCopyLink: onCopyLink,
+              onShowQrCode: onShowQrCode,
             ),
           ],
         )),
@@ -331,8 +402,9 @@ class PublicationHeader extends StatelessWidget {
       ],
     );
 
+    final Widget head;
     if (cover != null && icon != null) {
-      return PublicationCoverLayout(
+      head = PublicationCoverLayout(
         cover: _CoverImage(path: cover, height: coverHeight),
         icon: _HeaderIcon(path: icon, size: compact ? 64 : 88),
         iconSize: compact ? 64 : 88,
@@ -344,7 +416,7 @@ class PublicationHeader extends StatelessWidget {
         body: titleBlock,
       );
     } else if (cover != null) {
-      return Column(
+      head = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _CoverImage(path: cover, height: coverHeight),
@@ -354,7 +426,7 @@ class PublicationHeader extends StatelessWidget {
       );
     } else if (icon != null) {
       final size = compact ? 48.0 : 56.0;
-      return Row(
+      head = Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _HeaderIcon(path: icon, size: size),
@@ -362,8 +434,13 @@ class PublicationHeader extends StatelessWidget {
           Expanded(child: titleBlock),
         ],
       );
+    } else {
+      head = titleBlock;
     }
-    return titleBlock;
+    // Its own node, with its parts apart: left to merge into whatever
+    // contains the header, the title and description read as one label on a
+    // node the size of the page (seen over the gallery).
+    return Semantics(container: true, explicitChildNodes: true, child: head);
   }
 
   Widget _gate(Widget row) => anchorExtent == null
@@ -390,6 +467,7 @@ class PublicationBar extends StatelessWidget {
     required this.onDownload,
     required this.downloadsSelection,
     required this.onCopyLink,
+    required this.onShowQrCode,
     this.divider = false,
   });
 
@@ -400,6 +478,7 @@ class PublicationBar extends StatelessWidget {
   final VoidCallback onDownload;
   final bool downloadsSelection;
   final VoidCallback onCopyLink;
+  final VoidCallback onShowQrCode;
 
   /// A hairline under the bar, for a list with no card to end against.
   final bool divider;
@@ -436,6 +515,7 @@ class PublicationBar extends StatelessWidget {
             onDownload: onDownload,
             downloadsSelection: downloadsSelection,
             onCopyLink: onCopyLink,
+            onShowQrCode: onShowQrCode,
           ),
         ],
       ),
@@ -684,12 +764,14 @@ class _Actions extends StatelessWidget {
     required this.onDownload,
     required this.downloadsSelection,
     required this.onCopyLink,
+    required this.onShowQrCode,
   });
 
   final bool compact;
   final VoidCallback onDownload;
   final bool downloadsSelection;
   final VoidCallback onCopyLink;
+  final VoidCallback onShowQrCode;
 
   @override
   Widget build(BuildContext context) {
@@ -712,6 +794,12 @@ class _Actions extends StatelessWidget {
             icon: ArDriveIcons.copy(),
             onPressed: onCopyLink,
           ),
+          const SizedBox(width: 4),
+          ArDriveIconButton(
+            tooltip: strings.qrCode,
+            icon: ArDriveIcons.qrCode(),
+            onPressed: onShowQrCode,
+          ),
         ],
       );
     }
@@ -728,6 +816,12 @@ class _Actions extends StatelessWidget {
           icon: ArDriveIcons.copy(size: 20),
           label: strings.copyLink,
           onPressed: onCopyLink,
+        ),
+        const SizedBox(width: 4),
+        ArDriveIconButton(
+          tooltip: strings.qrCode,
+          icon: ArDriveIcons.qrCode(size: 20),
+          onPressed: onShowQrCode,
         ),
       ],
     );

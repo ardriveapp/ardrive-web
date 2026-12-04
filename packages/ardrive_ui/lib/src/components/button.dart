@@ -1,6 +1,7 @@
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:ardrive_ui/src/components/breakpoint_layout_builder.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 enum ButtonVariant { primary, secondary, outline }
 
@@ -44,10 +45,18 @@ class ArDriveButtonNew extends StatefulWidget {
     this.customContent,
     this.content,
     this.external = false,
+    this.autofocus = false,
+    this.focusNode,
   });
 
   final String text;
   final ArdriveTypographyNew typography;
+
+  /// Takes focus when it first appears, for the safe action of a dialog.
+  final bool autofocus;
+
+  /// For moving keyboard focus to the button from outside.
+  final FocusNode? focusNode;
   final Function()? onPressed;
   final ButtonVariant variant;
   final Color? backgroundColor;
@@ -148,8 +157,42 @@ class _ArDriveButtonNewState extends State<ArDriveButtonNew> {
         hover;
   }
 
-  /// Whether the button has focus from the keyboard, which draws the ring.
-  bool _keyboardFocused = false;
+  /// Whether the button has focus. The ring is drawn when it has it from the
+  /// keyboard, which is Flutter's highlight mode.
+  bool _hasFocus = false;
+
+  /// For an [ArDriveButtonNew.autofocus] button that appeared with no key in
+  /// use: it holds focus without showing it, so a dialog opened with the mouse
+  /// doesn't open with a ring and a pressed look on its button. Lifted when the
+  /// focus leaves, so Tab coming back to it shows the ring as on any button.
+  late bool _focusHidden =
+      widget.autofocus && HardwareKeyboard.instance.logicalKeysPressed.isEmpty;
+
+  bool get _showsFocus =>
+      _hasFocus &&
+      !_focusHidden &&
+      FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addHighlightModeListener(_onHighlightMode);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeHighlightModeListener(_onHighlightMode);
+    super.dispose();
+  }
+
+  void _onHighlightMode(FocusHighlightMode mode) {
+    if (!mounted) return;
+    // The keyboard took over: whatever opened the button with the mouse is
+    // over, and a focus it was holding quietly can show.
+    setState(() {
+      if (mode == FocusHighlightMode.traditional) _focusHidden = false;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -159,11 +202,19 @@ class _ArDriveButtonNewState extends State<ArDriveButtonNew> {
       canRequestFocus: false,
       skipTraversal: true,
       includeSemantics: false,
-      onFocusChange: (focused) => setState(() => _keyboardFocused = focused &&
-          FocusManager.instance.highlightMode ==
-              FocusHighlightMode.traditional),
+      onFocusChange: (focused) => setState(() {
+        _hasFocus = focused;
+        if (!focused) _focusHidden = false;
+      }),
+      onKeyEvent: (node, event) {
+        // A key while the button holds focus: the keyboard is in use.
+        if (_focusHidden && event is KeyDownEvent) {
+          setState(() => _focusHidden = false);
+        }
+        return KeyEventResult.ignored;
+      },
       child: CustomPaint(
-        foregroundPainter: _keyboardFocused
+        foregroundPainter: _showsFocus
             ? ArDriveFocusRingPainter(
                 ArDriveTheme.of(context).themeData.colorTokens.focusRing,
                 radius: widget.borderRadius + 2,
@@ -217,6 +268,13 @@ class _ArDriveButtonNewState extends State<ArDriveButtonNew> {
           widget.backgroundColor ?? defaultColor),
       overlayColor:
           MaterialStateProperty.resolveWith<Color>((Set<MaterialState> states) {
+        // Focused without a key: no tint, so it doesn't look pressed.
+        if (_focusHidden &&
+            states.contains(MaterialState.focused) &&
+            !states.contains(MaterialState.hovered) &&
+            !states.contains(MaterialState.pressed)) {
+          return Colors.transparent;
+        }
         if (states.contains(MaterialState.hovered)) {
           return hoverColor;
         }
@@ -288,6 +346,8 @@ class _ArDriveButtonNewState extends State<ArDriveButtonNew> {
           maxHeight: buttonH,
         ),
         child: TextButton(
+          autofocus: widget.autofocus,
+          focusNode: widget.focusNode,
           onPressed: widget.onPressed,
           style: style,
           child: widget.content!,
@@ -303,6 +363,8 @@ class _ArDriveButtonNewState extends State<ArDriveButtonNew> {
           // button with an icon lines up with everything else in its column.
           // It was inset 24 px on each side when it had an icon.
           TextButton(
+              autofocus: widget.autofocus,
+              focusNode: widget.focusNode,
               onPressed: widget.isDisabled ? null : widget.onPressed,
               onHover: widget.hoverIcon == null || isMobile(context)
                   ? null

@@ -14,6 +14,7 @@ class ArDriveToggleSwitch extends StatefulWidget {
     this.value = false,
     this.isEnabled = true,
     this.alignRight = false,
+    this.wrapsLabel = false,
   });
 
   final String text;
@@ -22,6 +23,12 @@ class ArDriveToggleSwitch extends StatefulWidget {
   final bool isEnabled;
   final FutureOr Function(bool value)? onChanged;
   final bool alignRight;
+
+  /// Whether a long label wraps beside the switch rather than running off the
+  /// row. Only where the row has an end: in one with no width limit (inside an
+  /// intrinsic width, say) a flexible label cannot be laid out, so it is off
+  /// by default.
+  final bool wrapsLabel;
 
   @override
   State<ArDriveToggleSwitch> createState() => ArDriveToggleSwitchState();
@@ -183,7 +190,11 @@ class ArDriveToggleSwitchState extends State<ArDriveToggleSwitch> {
               const SizedBox(
                 width: 8,
               ),
-              widget.alignRight ? _toggle() : textWidget
+              widget.alignRight
+                  ? _toggle()
+                  : widget.wrapsLabel
+                      ? Flexible(child: textWidget)
+                      : textWidget,
             ],
           ),
         ),

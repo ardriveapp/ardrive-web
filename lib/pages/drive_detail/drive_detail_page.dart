@@ -785,100 +785,20 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
   ) =>
       hasContents && _atPublicationRoot(state);
 
-  /// The desktop table's share of a collapsing header.
-  _CollapsingHeader _collapsingPublicationHeader(
-          DriveDetailLoadSuccess state) =>
-      _CollapsingHeader(
-        slivers: [
-          _publicationHeaderSliver(
-            state,
-            compact: false,
-            // The gap to the table is part of what scrolls away.
-            padding: const EdgeInsets.only(bottom: 24),
-          ),
-        ],
-        extent: _publicationHeaderExtent,
-        pinnedInset: PublicationBar.height,
-        staticHeader: Padding(
-          padding: const EdgeInsets.only(bottom: 24),
-          child: _publicationHeader(state, compact: false),
-        ),
-      );
-
-  /// A publication root's header on its own, above an empty folder: there is
-  /// no list to scroll it with.
-  /// The List/Gallery switch under a publication root's header on a phone,
-  /// where the folder bar that holds it elsewhere is not shown.
-  Widget _phoneViewSwitchRow(DriveDetailLoadSuccess state) => Align(
-        alignment: AlignmentDirectional.centerEnd,
-        child: ExplorerViewSwitch(
-          compact: true,
-          mode: state.viewMode,
-          onChanged: (mode) =>
-              context.read<DriveDetailCubit>().setViewMode(mode),
-        ),
-      );
-
-  Widget _publicationHeader(
-    DriveDetailLoadSuccess state, {
-    required bool compact,
-  }) {
-    return PublicationHeader(
-      coverHeight: compact ? 120 : 200,
-      compact: compact,
-      downloadsSelection: state.multiselect &&
-          context.read<DriveDetailCubit>().selectedItems.isNotEmpty,
+  /// The pieces of a publication root's header, for the folder in [state].
+  PublicationRootHeader _rootHeader(DriveDetailLoadSuccess state) {
+    final cubit = context.read<DriveDetailCubit>();
+    return PublicationRootHeader(
+      context: context,
+      mode: state.viewMode,
+      selecting: state.multiselect && cubit.selectedItems.isNotEmpty,
+      extent: _publicationHeaderExtent,
+      titleKey: _publicationTitleKey,
       onDownload: () => _downloadFromPublicationHeader(state),
       onCopyLink: () =>
           copyPublicationLink(context, folderId: state.folderInView.folder.id),
-    );
-  }
-
-  /// A publication root's header as the first sliver of its list's scroll:
-  /// it moves up with the rows, and [PublicationBar] takes its place at the
-  /// top as its title leaves. [below] is whatever else scrolls with it.
-  Widget _publicationHeaderSliver(
-    DriveDetailLoadSuccess state, {
-    required bool compact,
-    required EdgeInsets padding,
-    Widget? below,
-  }) {
-    final selecting = state.multiselect &&
-        context.read<DriveDetailCubit>().selectedItems.isNotEmpty;
-    void download() => _downloadFromPublicationHeader(state);
-    void copyLink() =>
-        copyPublicationLink(context, folderId: state.folderInView.folder.id);
-    return SliverCollapsingHeader(
-      barHeight: PublicationBar.height,
-      anchorKey: _publicationTitleKey,
-      extent: _publicationHeaderExtent,
-      header: Padding(
-        padding: padding,
-        child: Column(
-          children: [
-            PublicationHeader(
-              titleKey: _publicationTitleKey,
-              anchorExtent: _publicationHeaderExtent,
-              coverHeight: compact ? 120 : 200,
-              compact: compact,
-              downloadsSelection: selecting,
-              onDownload: download,
-              onCopyLink: copyLink,
-            ),
-            if (below != null) below,
-          ],
-        ),
-      ),
-      bar: Padding(
-        padding: EdgeInsets.symmetric(horizontal: padding.horizontal / 2),
-        child: PublicationBar(
-          compact: compact,
-          divider: compact,
-          downloadsSelection: selecting,
-          onDownload: download,
-          onCopyLink: copyLink,
-        ),
-      ),
+      onShowQrCode: () => showPublicationQrCode(context,
+          folderId: state.folderInView.folder.id),
     );
   }
 
@@ -930,8 +850,8 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
                                 ...const <Widget>[]
                               else if (_atPublicationRoot(
                                   driveDetailState)) ...[
-                                _publicationHeader(driveDetailState,
-                                    compact: false),
+                                _rootHeader(driveDetailState)
+                                    .header(compact: false),
                                 const SizedBox(height: 24),
                               ] else ...[
                                 ArDriveCard(
@@ -1123,8 +1043,9 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
                                           collapsingHeader:
                                               _collapsesPublicationHeader(
                                                       driveDetailState, true)
-                                                  ? _collapsingPublicationHeader(
-                                                      driveDetailState)
+                                                  ? _rootHeader(
+                                                          driveDetailState)
+                                                      .wide()
                                                   : null,
                                         ),
                                       ),
@@ -1388,14 +1309,7 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
           drive: state.currentDrive,
           items: filteredItems,
           selectedItem: state.selectedItem,
-          leadingSlivers: [
-            _publicationHeaderSliver(
-              state,
-              compact: true,
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              below: _phoneViewSwitchRow(state),
-            ),
-          ],
+          leadingSlivers: _rootHeader(state).phoneListSlivers(),
           leadingExtent: _publicationHeaderExtent,
           pinnedInset: PublicationBar.height,
           bottomClearance: SyncingDriveNotice.clearance,
@@ -1405,16 +1319,9 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
 
     return Column(
       children: [
-        if (_atPublicationRoot(state)) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: _publicationHeader(state, compact: true),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: _phoneViewSwitchRow(state),
-          ),
-        ] else
+        if (_atPublicationRoot(state))
+          ..._rootHeader(state).phoneGalleryTop()
+        else
           // The search field used to sit here, 16px of padding either side of it,
           // and did nothing until it was submitted - at which point it opened the
           // same sheet the bar's search icon now opens. Nothing was lost by
@@ -2173,4 +2080,137 @@ String _publicationTitleOr(BuildContext context, String fallback) =>
 String? _publicationTitle(BuildContext context) {
   final publication = publicationConfigOf(context);
   return publication == null ? null : publicationTitle(context, publication);
+}
+
+/// A publication root's header and the List/Gallery switch, laid out for each
+/// way the root is shown, so the switch is in the same place in the list and
+/// in the gallery. A class of its own so a test can build what the page does.
+@visibleForTesting
+class PublicationRootHeader {
+  PublicationRootHeader({
+    required this.context,
+    required this.mode,
+    required this.selecting,
+    required this.extent,
+    required this.titleKey,
+    required this.onDownload,
+    required this.onCopyLink,
+    required this.onShowQrCode,
+  });
+
+  final BuildContext context;
+  final ExplorerViewMode mode;
+  final bool selecting;
+  final CollapsingHeaderExtent extent;
+  final GlobalKey titleKey;
+  final VoidCallback onDownload;
+  final VoidCallback onCopyLink;
+  final VoidCallback onShowQrCode;
+
+  /// The List/Gallery switch under the header, where the folder bar that
+  /// holds it elsewhere is not shown.
+  Widget switchRow({required bool compact}) => Align(
+        alignment: AlignmentDirectional.centerEnd,
+        child: ExplorerViewSwitch(
+          compact: compact,
+          mode: mode,
+          onChanged: (mode) =>
+              context.read<DriveDetailCubit>().setViewMode(mode),
+        ),
+      );
+
+  /// The header on its own, above an empty folder or the gallery: there is
+  /// no list to scroll it with.
+  Widget header({required bool compact}) => PublicationHeader(
+        coverHeight: compact ? 120 : 200,
+        compact: compact,
+        downloadsSelection: selecting,
+        onDownload: onDownload,
+        onCopyLink: onCopyLink,
+        onShowQrCode: onShowQrCode,
+      );
+
+  /// The header as the first sliver of its list's scroll: it moves up with
+  /// the rows, and [PublicationBar] takes its place at the top as its title
+  /// leaves. [below] is whatever else scrolls with it.
+  Widget sliver({
+    required bool compact,
+    required EdgeInsets padding,
+    Widget? below,
+  }) =>
+      SliverCollapsingHeader(
+        barHeight: PublicationBar.height,
+        anchorKey: titleKey,
+        extent: extent,
+        header: Padding(
+          padding: padding,
+          child: Column(
+            children: [
+              PublicationHeader(
+                titleKey: titleKey,
+                anchorExtent: extent,
+                coverHeight: compact ? 120 : 200,
+                compact: compact,
+                downloadsSelection: selecting,
+                onDownload: onDownload,
+                onCopyLink: onCopyLink,
+                onShowQrCode: onShowQrCode,
+              ),
+              if (below != null) below,
+            ],
+          ),
+        ),
+        bar: Padding(
+          padding: EdgeInsets.symmetric(horizontal: padding.horizontal / 2),
+          child: PublicationBar(
+            compact: compact,
+            divider: compact,
+            downloadsSelection: selecting,
+            onDownload: onDownload,
+            onCopyLink: onCopyLink,
+            onShowQrCode: onShowQrCode,
+          ),
+        ),
+      );
+
+  /// The desktop table's share of a collapsing header.
+  // ignore: library_private_types_in_public_api
+  _CollapsingHeader wide() => _CollapsingHeader(
+        slivers: [
+          sliver(
+            compact: false,
+            // The gap to the table is part of what scrolls away.
+            padding: const EdgeInsets.only(bottom: 24),
+            below: switchRow(compact: false),
+          ),
+        ],
+        extent: extent,
+        pinnedInset: PublicationBar.height,
+        staticHeader: Padding(
+          padding: const EdgeInsets.only(bottom: 24),
+          child: header(compact: false),
+        ),
+        bareHeader: header(compact: false),
+      );
+
+  /// A phone's list: the header and the switch, first in its scroll.
+  List<Widget> phoneListSlivers() => [
+        sliver(
+          compact: true,
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          below: switchRow(compact: true),
+        ),
+      ];
+
+  /// A phone's gallery: the same header and switch, above it.
+  List<Widget> phoneGalleryTop() => [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: header(compact: true),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: switchRow(compact: true),
+        ),
+      ];
 }

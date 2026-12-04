@@ -7375,6 +7375,22 @@
   "@setDrivePasswordAction": {
     "description": "Button that sets the drive password and goes on."
   },
+  "drivePasswordChoiceTitle": "Contraseña de unidad",
+  "@drivePasswordChoiceTitle": {"description": "Heading of the row in Create drive, shown only before an account that signed in with a password makes its first private drive."},
+  "drivePasswordChoiceShort": "Usa tu contraseña de inicio de sesión.",
+  "@drivePasswordChoiceShort": {"description": "Under the Drive password heading: the drive password is the sign-in password. The Choose a new one link follows it on the same row."},
+  "drivePasswordChoiceNew": "Elegir una nueva",
+  "@drivePasswordChoiceNew": {"description": "Link after the Drive password line: opens fields to choose a new password, which replaces the sign-in password and becomes the drive password."},
+  "drivePasswordChoiceKeep": "Mantener mi contraseña de inicio de sesión",
+  "@drivePasswordChoiceKeep": {"description": "Link on the Drive password row once Choose a new one is open: closes the new-password fields and keeps the sign-in password as the drive password."},
+  "drivePasswordSavedConfirm": "He guardado esta contraseña. ArDrive no puede recuperarla.",
+  "@drivePasswordSavedConfirm": {"description": "Required checkbox under a new drive password, as recoverySaved is under the recovery phrase."},
+  "drivePasswordChangeFailed": "No se pudo guardar tu nueva contraseña. No se creó ninguna unidad.",
+  "@drivePasswordChangeFailed": {"description": "Error in Create drive when the new password couldn't be saved on this device. Nothing was created; the old password still works."},
+  "drivePasswordChangedDriveFailed": "Tu nueva contraseña está establecida. Se produjo un error al crear la unidad. Inténtalo de nuevo.",
+  "@drivePasswordChangedDriveFailed": {"description": "Error after a new password was saved but the first private drive then failed: the new password is now the sign-in and drive password; nothing else was made."},
+  "drivePasswordCantChangeNow": "No se puede cambiar la contraseña de tu unidad ahora. No se creó ninguna unidad.",
+  "@drivePasswordCantChangeNow": {"description": "Error when Choose a new one was no longer offered as the person pressed Create or Continue (a private drive of theirs turned up). Nothing changed."},
   "gettingStartedBody": "Carga archivos para empezar. Irán a una unidad privada, My files.",
   "@gettingStartedBody": {
     "description": "Getting started, for an account with no drives, under the title."
@@ -8685,5 +8701,16 @@
   "publishPrivateViewHint": "Todos pueden ver esta elección.",
   "galleryHintMessage": "¿Sobre todo fotos? Prueba la vista de galería.",
   "galleryHintTry": "Probar",
-  "privateDriveCaption": "Cifrado. Solo quienes tienen la clave pueden verlos"
+  "privateDriveCaption": "Cifrado. Solo quienes tienen la clave pueden verlos",
+  "qrCode": "Código QR",
+  "qrKeyInLink": "Quien lo escanee podrá abrirlo.",
+  "qrNeedsPassword": "Quien lo escanee también necesitará la contraseña.",
+  "copyFileLink": "Copiar enlace del archivo",
+  "qrCodeFor": "Código QR de {title}",
+  "qrNeedsAccessKey": "Quien lo escanee también necesitará la clave de acceso.",
+  "qrTooLong": "Este enlace es demasiado largo para un código QR.",
+  "qrShow": "Mostrar código QR",
+  "qrFileLinkCode": "Código QR del enlace del archivo",
+  "qrFileLink": "Enlace del archivo",
+  "qrTooLarge": "Es demasiado grande para mostrarlo aquí. Descárgalo para escanearlo."
 }
