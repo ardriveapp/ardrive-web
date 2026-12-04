@@ -7387,7 +7387,7 @@
   "@drivePasswordSavedConfirm": {"description": "Required checkbox under a new drive password, as recoverySaved is under the recovery phrase."},
   "drivePasswordChangeFailed": "आपका नया पासवर्ड सेव नहीं हो सका। कोई ड्राइव नहीं बनाई गई।",
   "@drivePasswordChangeFailed": {"description": "Error in Create drive when the new password couldn't be saved on this device. Nothing was created; the old password still works."},
-  "drivePasswordChangedDriveFailed": "आपका नया पासवर्ड सेट हो गया है। ड्राइव नहीं बनी। फिर से कोशिश करें।",
+  "drivePasswordChangedDriveFailed": "आपका नया पासवर्ड सेट हो गया है। ड्राइव बनाते समय गड़बड़ी हुई। फिर से कोशिश करें।",
   "@drivePasswordChangedDriveFailed": {"description": "Error after a new password was saved but the first private drive then failed: the new password is now the sign-in and drive password; nothing else was made."},
   "drivePasswordCantChangeNow": "आपका ड्राइव पासवर्ड अभी नहीं बदला जा सकता। कोई ड्राइव नहीं बनाई गई।",
   "@drivePasswordCantChangeNow": {"description": "Error when Choose a new one was no longer offered as the person pressed Create or Continue (a private drive of theirs turned up). Nothing changed."},

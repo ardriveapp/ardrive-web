@@ -517,7 +517,8 @@ class ArDriveAuthImpl implements ArDriveAuth {
   /// is replacing, in this session, if any.
   String? _signInPasswordReplacedFor;
 
-  /// Counts sign-outs, so work that began before one can tell.
+  /// Counts the accounts forgotten here, so work that began before one was
+  /// can tell. A sign-out that fails with the account still saved isn't one.
   int _signOuts = 0;
 
   @override
@@ -597,7 +598,7 @@ class ArDriveAuthImpl implements ArDriveAuth {
       if (await _biometricAuthentication.isEnabled() && !sessionEnded()) {
         await _savePasswordInSecureStorage(newPassword);
         // A sign-out during the save may have cleared it first.
-        if (_currentUser == null) await _secureKeyValueStore.remove('password');
+        if (sessionEnded()) await _secureKeyValueStore.remove('password');
       }
     } catch (e) {
       logger.w('Could not update the password biometrics unlock with: '
@@ -693,8 +694,6 @@ class ArDriveAuthImpl implements ArDriveAuth {
       SignOutProgress.track(() => _logout(fromAnotherTab: fromAnotherTab));
 
   Future<void> _logout({required bool fromAnotherTab}) async {
-    _signOuts++;
-    _signInPasswordReplacedFor = null;
     // Signed Turbo headers belong to the account that signed them.
     TurboSignatureHeadersManager.clearSession();
 
@@ -790,6 +789,8 @@ class ArDriveAuthImpl implements ArDriveAuth {
     // Strict: the tables first, so a failure leaves the account whole.
     if (strict) await _databaseHelpers.deleteAllTables(rethrowOnError: true);
     await _userRepository.deleteUser();
+    _signOuts++;
+    _signInPasswordReplacedFor = null;
 
     // Past the tables and the profile, a switch (strict) must still save the
     // new account: whatever else fails here is logged and left behind. A

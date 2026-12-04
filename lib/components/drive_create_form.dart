@@ -83,13 +83,13 @@ class _DriveCreateFormState extends State<DriveCreateForm> {
     // Arweave and the profile are asked once, when the dialog opens; the row
     // keeps its space while they are, so the dialog doesn't move when it
     // shows.
-    final cubit = context.read<DriveCreateCubit>();
-    final pending = cubit.checkSignInPasswordOffer();
-    if (cubit.signInPasswordOffer == SignInPasswordOffer.checking) {
-      pending.whenComplete(() {
-        if (mounted) setState(() {});
-      });
-    }
+    // Whatever the privacy is now: it may be Private by the time they answer.
+    context
+        .read<DriveCreateCubit>()
+        .checkSignInPasswordOffer()
+        .whenComplete(() {
+      if (mounted) setState(() {});
+    });
   }
 
   Future<void> _create(DriveCreateCubit cubit) async {
@@ -120,12 +120,17 @@ class _DriveCreateFormState extends State<DriveCreateForm> {
     switch (cubit.drivePasswordAsk) {
       case null:
         final choice = _passwordChoice.currentState;
-        if (cubit.signInPasswordOffer == SignInPasswordOffer.offered &&
-            choice != null &&
-            choice.choosesNew) {
+        // Even if the offer has just gone: that is said, rather than making
+        // the drive with a password they didn't choose.
+        if (choice != null && choice.choosesNew) {
           // Checked for breaches first; a breached one says so in its field.
           final newPassword = await choice.confirmedNewPassword();
-          if (newPassword == null || !mounted) return;
+          if (!mounted) return;
+          if (cubit.signInPasswordOffer != SignInPasswordOffer.offered) {
+            cubit.refuseNewSignInPassword();
+            return;
+          }
+          if (newPassword == null) return;
           await cubit.submit(_driveNameController.text,
               newSignInPassword: newPassword);
           return;

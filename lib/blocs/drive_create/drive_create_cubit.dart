@@ -294,6 +294,13 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
     }
   }
 
+  /// Says a new password can't be chosen any more (a private drive of theirs
+  /// turned up). Nothing is changed or made.
+  void refuseNewSignInPassword() => emit(DriveCreateFailure(
+        privacy: state.privacy,
+        signInPasswordOfferWithdrawn: true,
+      ));
+
   /// The sign-in password as replaced through this cubit, if it was.
   User? _replacedUser;
 
@@ -421,10 +428,7 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
       // Withdrawn since the form looked (a private drive of theirs turned
       // up): said, and nothing is made with a password they didn't choose.
       if (signInPasswordOffer != SignInPasswordOffer.offered) {
-        emit(DriveCreateFailure(
-          privacy: state.privacy,
-          signInPasswordOfferWithdrawn: true,
-        ));
+        refuseNewSignInPassword();
         return;
       }
       if (assessNewPassword(newSignInPassword) != PasswordStrength.strong) {

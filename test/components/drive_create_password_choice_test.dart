@@ -233,6 +233,48 @@ void main() {
     expect(canPop(), isFalse);
   });
 
+  testWidgets(
+      'the choice shows once the checks answer, though the form opened as '
+      'Public', (tester) async {
+    final checks = Completer<void>();
+    when(() => cubit.checkSignInPasswordOffer())
+        .thenAnswer((_) => checks.future);
+    when(() => cubit.signInPasswordOffer).thenReturn(null);
+    await pump(tester);
+    expect(find.text('Choose a new one'), findsNothing);
+
+    // Switched to Private meanwhile; the cubit emits nothing when they answer.
+    when(() => cubit.signInPasswordOffer)
+        .thenReturn(SignInPasswordOffer.offered);
+    checks.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Choose a new one'), findsOneWidget);
+  });
+
+  testWidgets(
+      'an offer gone as Create is pressed is said: no drive is made with the '
+      'sign-in password instead', (tester) async {
+    await pump(tester);
+    await tester.enterText(find.byType(EditableText).first, 'Drive');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choose a new one'));
+    await tester.pumpAndSettle();
+    await tester.enterText(field('newPassword'), _strong);
+    await tester.enterText(field('confirmNewPassword'), _strong);
+    await tester.pumpAndSettle();
+    await tester.tap(savedBox());
+    await tester.pumpAndSettle();
+
+    when(() => cubit.signInPasswordOffer).thenReturn(null);
+    await tester.tap(createButton());
+    await tester.pumpAndSettle();
+
+    verify(() => cubit.refuseNewSignInPassword()).called(1);
+    verifyNever(() => cubit.submit(any()));
+    verifyNever(() => cubit.submit(any(),
+        newSignInPassword: any(named: 'newSignInPassword')));
+  });
+
   testWidgets('a breached new password makes nothing, and says so',
       (tester) async {
     breaches.breached.add(_strong);
@@ -488,9 +530,9 @@ void main() {
 
       expect(
           find.text(
-              "Your new password is set. The drive wasn't created. Try again."),
+              'Your new password is set. Something went wrong creating the drive. Try again.'),
           findsOneWidget);
-      expect(find.textContaining('Something went wrong'), findsNothing);
+      expect(find.textContaining('check your connection'), findsNothing);
       expect(find.byType(DriveCreateForm), findsOneWidget,
           reason: 'the dialog stays open to say so');
       expect(tester.takeException(), isNull);
@@ -639,6 +681,33 @@ void main() {
       expect(autofillSaves(tester), 0);
     });
   }
+
+  testWidgets(
+      'once a new password is refused for good, only the sign-in one can '
+      'continue', (tester) async {
+    var tries = 0;
+    final result = await openChoiceDialog(tester, (_) async {
+      tries++;
+      return SignInPasswordReplacement.withdrawn;
+    });
+    await chooseNew(tester);
+    await tester.tap(savedBox());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(continueEnabled(tester), isFalse);
+    await tester.showKeyboard(field('confirmNewPassword'));
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(tries, 1);
+
+    await tester.tap(find.text('Keep my sign-in password'));
+    await tester.pumpAndSettle();
+    expect(continueEnabled(tester), isTrue);
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(await result, (newPassword: null));
+  });
 
   for (final (name, state, saves) in [
     (
