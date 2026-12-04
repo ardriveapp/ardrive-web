@@ -192,6 +192,13 @@ class DrivePasswordChoiceState extends State<DrivePasswordChoice> {
             setState(() => _fieldsValid = valid);
             widget.onChanged?.call(isValid);
           },
+          // "I've saved this password" is about the one typed when it was
+          // ticked: another one, typed or suggested, needs it again.
+          onPasswordChanged: () {
+            if (!_saved) return;
+            setState(() => _saved = false);
+            widget.onChanged?.call(isValid);
+          },
           onSubmitted: () {
             if (isValid) widget.onSubmitted?.call();
           },

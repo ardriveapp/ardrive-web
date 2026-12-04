@@ -307,6 +307,55 @@ void main() {
   });
 
   testWidgets(
+      'the tick is for the password it was given: another password, typed or '
+      'suggested, clears it; editing only the confirmation does not',
+      (tester) async {
+    await pump(tester);
+    await tester.enterText(find.byType(EditableText).first, 'Drive');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choose a new one'));
+    await tester.pumpAndSettle();
+    await tester.enterText(field('newPassword'), _strong);
+    await tester.enterText(field('confirmNewPassword'), _strong);
+    await tester.tap(savedBox());
+    await tester.pumpAndSettle();
+    bool ticked() => tester.widget<ArDriveCheckBox>(savedBox()).checked;
+    expect(ticked(), isTrue);
+    expect(createEnabled(tester), isTrue);
+
+    // The same password again: still the one they saved.
+    await tester.enterText(field('confirmNewPassword'), '${_strong}x');
+    await tester.enterText(field('confirmNewPassword'), _strong);
+    await tester.pumpAndSettle();
+    expect(ticked(), isTrue);
+
+    // Another valid password in both fields: validity never changes, the
+    // tick still goes.
+    const other = 'Copper meadow 82 kites wander';
+    await tester.enterText(field('newPassword'), other);
+    await tester.enterText(field('confirmNewPassword'), other);
+    await tester.pumpAndSettle();
+    expect(ticked(), isFalse);
+    expect(createEnabled(tester), isFalse);
+
+    await tester.tap(savedBox());
+    await tester.pumpAndSettle();
+    expect(createEnabled(tester), isTrue);
+
+    // A suggestion fills both fields with a new password. Its word list is
+    // read from the assets with real time.
+    await tester.runAsync(() async {
+      await tester.tap(find.byKey(const Key('suggestPasswordButton')));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(field('newPassword')).controller.text,
+        isNot(other));
+    expect(ticked(), isFalse);
+    expect(createEnabled(tester), isFalse);
+  });
+
+  testWidgets(
       'the saved box never shows by default, and the fields sit under the '
       'heading without their own Password label, still named for a screen '
       'reader', (tester) async {

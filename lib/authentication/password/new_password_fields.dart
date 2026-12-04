@@ -26,6 +26,7 @@ class NewPasswordFields extends StatefulWidget {
     required this.username,
     this.enabled = true,
     this.onChanged,
+    this.onPasswordChanged,
     this.onSubmitted,
     this.breachCheck,
     this.autofocus = true,
@@ -37,6 +38,11 @@ class NewPasswordFields extends StatefulWidget {
 
   /// Told whenever the fields become usable or stop being so.
   final ValueChanged<bool>? onChanged;
+
+  /// Told whenever the password itself changes (typed, pasted or a new
+  /// suggestion), even when the fields stay usable; not when only the
+  /// confirmation does.
+  final VoidCallback? onPasswordChanged;
 
   /// Enter in the confirm field, when the fields are usable.
   final VoidCallback? onSubmitted;
@@ -88,6 +94,7 @@ class NewPasswordFieldsState extends State<NewPasswordFields> {
   bool get isValid => _strong && _matches && _password.text != _breached;
 
   bool _lastValid = false;
+  String _lastPassword = '';
 
   void _changed() {
     setState(() {
@@ -95,6 +102,10 @@ class NewPasswordFieldsState extends State<NewPasswordFields> {
         _suggestion = null;
       }
     });
+    if (_password.text != _lastPassword) {
+      _lastPassword = _password.text;
+      widget.onPasswordChanged?.call();
+    }
     final valid = isValid;
     if (valid != _lastValid) {
       _lastValid = valid;
