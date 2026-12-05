@@ -1487,6 +1487,50 @@ class ArweaveService {
     return firstTx;
   }
 
+  /// One page of [owner]'s `drive-key` records, newest first: all of them,
+  /// or only [driveId]'s. Throws when GraphQL can't answer.
+  Future<
+      ({
+        List<TransactionCommonMixin> transactions,
+        String? nextCursor,
+      })> driveKeyRecordPage(
+    String owner, {
+    String? driveId,
+    required String after,
+  }) async {
+    final List<({String cursor, TransactionCommonMixin node})> edges;
+    final bool hasNextPage;
+    if (driveId == null) {
+      final data = (await graphQLRetry.execute(OwnerDriveKeyRecordsQuery(
+        variables:
+            OwnerDriveKeyRecordsArguments(after: after, ownerAddress: owner),
+      )))
+          .data;
+      if (data == null) throw StateError('GraphQL returned no data');
+      edges = [
+        for (final e in data.transactions.edges)
+          (cursor: e.cursor, node: e.node),
+      ];
+      hasNextPage = data.transactions.pageInfo.hasNextPage;
+    } else {
+      final data = (await graphQLRetry.execute(DriveKeyRecordsOfDriveQuery(
+        variables: DriveKeyRecordsOfDriveArguments(
+            after: after, ownerAddress: owner, driveId: driveId),
+      )))
+          .data;
+      if (data == null) throw StateError('GraphQL returned no data');
+      edges = [
+        for (final e in data.transactions.edges)
+          (cursor: e.cursor, node: e.node),
+      ];
+      hasNextPage = data.transactions.pageInfo.hasNextPage;
+    }
+    return (
+      transactions: [for (final e in edges) e.node],
+      nextCursor: hasNextPage && edges.isNotEmpty ? edges.last.cursor : null,
+    );
+  }
+
   /// The drive signature, read through the multi-gateway waterfall.
   ///
   /// This is the login path (`ArDriveAuth`), where one unreachable gateway
@@ -1846,6 +1890,34 @@ class ArweaveService {
       );
       return null;
     }
+  }
+
+  /// The first metadata transaction of [driveId] by [driveOwner]: the drive
+  /// as it was created, which is always under its original key. Null when
+  /// none is mined yet. Throws when GraphQL can't answer.
+  Future<TransactionCommonMixin?> getEarliestDriveTx(
+    String driveId,
+    String driveOwner, {
+    int maxRetries = defaultMaxRetries,
+  }) async {
+    final data = (await graphQLRetry.execute(
+      EarliestDriveEntityWithIdQuery(
+        variables: EarliestDriveEntityWithIdArguments(
+            driveId: driveId, owner: driveOwner),
+      ),
+      maxAttempts: maxRetries,
+    ))
+        .data;
+    if (data == null) throw StateError('GraphQL returned no data');
+    for (final edge in data.transactions.edges) {
+      // Mined ones come first; one still pending has no block to order by.
+      if (edge.node.block != null &&
+          doesTagsContainValidArFSVersion(
+              edge.node.tags.map((e) => Tag(e.name, e.value)).toList())) {
+        return edge.node;
+      }
+    }
+    return null;
   }
 
   /// The newest valid metadata transaction of [driveId] by [driveOwner], or

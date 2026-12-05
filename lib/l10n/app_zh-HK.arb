@@ -7232,6 +7232,10 @@
   "@unlockWrongPassword": {
     "description": "The password didn't open the drive. Only shown when decryption proves the key wrong."
   },
+  "unlockPasswordChanged": "此檔案盤的密碼已更改。請輸入新密碼。",
+  "@unlockPasswordChanged": {
+    "description": "The drive's password was changed, and the one typed is the password it had before."
+  },
   "unlockNetworkError": "無法連接網絡。請重試。",
   "@unlockNetworkError": {
     "description": "The drive couldn't be read to check the password; the password may be right."
