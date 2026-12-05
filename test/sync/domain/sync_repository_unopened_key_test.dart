@@ -89,7 +89,8 @@ void main() {
   /// those entities when the sync asks what the transactions were.
   void gatewayReturns(List<Entity> entities,
       {List<String> unopened = const [],
-      List<String> unopenedPending = const []}) {
+      List<String> unopenedPending = const [],
+      int? lowestUnopened}) {
     var parses = 0;
     when(() => arweave.getSegmentedTransactionsFromDrive(
           any(),
@@ -115,7 +116,8 @@ void main() {
       final pending = parses++ > 0;
       final block = BlockEntities(10)..entities = pending ? [] : [...entities];
       return DriveEntityHistory(10, [block],
-          unopenedKeyedTxIds: pending ? unopenedPending : unopened);
+          unopenedKeyedTxIds: pending ? unopenedPending : unopened,
+          lowestUnopenedKeyedHeight: pending ? null : lowestUnopened);
     });
     when(() => arweave.getPendingTransactionsForDrive(
           any(),
@@ -278,6 +280,40 @@ void main() {
 
     expect(await savedPosition(), 100);
     expect(await folderIds(), contains('missing-folder'));
+  });
+
+  test(
+      'a held drive goes down to just below what held it, so a second '
+      'sync in the same session reads it again', () async {
+    when(() => arweave.getCurrentBlockHeight()).thenAnswer((_) async => 2000);
+    await insertDrive(lastBlockHeight: 1000);
+    gatewayReturns(historyWithAnOrphan(),
+        unopened: ['tx-800'], lowestUnopened: 800);
+
+    await syncToCompletion();
+    expect(await savedPosition(), 799);
+
+    // Later in the session: no look-back, so it starts at the saved
+    // position itself.
+    await syncToCompletion();
+    final starts = verify(() => arweave.getSegmentedTransactionsFromDrive(
+          any(),
+          ownerAddress: any(named: 'ownerAddress'),
+          minBlockHeight: captureAny(named: 'minBlockHeight'),
+          maxBlockHeight: any(named: 'maxBlockHeight'),
+          strategy: any(named: 'strategy'),
+        )).captured;
+    expect(starts.last as int, lessThanOrEqualTo(800));
+  });
+
+  test('a held drive already below what held it is not moved', () async {
+    await insertDrive(lastBlockHeight: 40);
+    gatewayReturns(historyWithAnOrphan(),
+        unopened: ['tx-800'], lowestUnopened: 800);
+
+    await syncToCompletion();
+
+    expect(await savedPosition(), 40);
   });
 
   test('a drive never synced stays never synced', () async {
