@@ -20,6 +20,7 @@ import 'package:arweave/arweave.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:drift/drift.dart';
 import 'package:equatable/equatable.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:rxdart/rxdart.dart';
 import 'package:stash/stash_api.dart';
 import 'package:stash_memory/stash_memory.dart';
@@ -1094,7 +1095,23 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
   static bool _storesKey(DrivesCompanion companion) =>
       companion.encryptedKey.present && companion.encryptedKey.value != null;
 
+  /// Runs after a key write has wrapped its keys and before the transaction
+  /// that writes them, so a test can put a "Forget on this device" exactly
+  /// there.
+  @visibleForTesting
+  Future<void> Function()? afterKeysWrappedForTesting;
+
   Future<_KeyWrite> _keyWrite(
+    DrivesCompanion drive,
+    SecretKey profileKey,
+    DriveKey driveKey,
+  ) async {
+    final write = await _prepareKeyWrite(drive, profileKey, driveKey);
+    await afterKeysWrappedForTesting?.call();
+    return write;
+  }
+
+  Future<_KeyWrite> _prepareKeyWrite(
     DrivesCompanion drive,
     SecretKey profileKey,
     DriveKey driveKey,

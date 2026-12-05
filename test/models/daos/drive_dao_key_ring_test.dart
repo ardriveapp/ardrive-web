@@ -412,27 +412,36 @@ void main() {
           second.bytes);
     }
 
-    Future<void> forget() => dao.keepDriveKeyForSession(
-        driveId: driveId, driveKey: DriveKey(second.key, true));
+    // The forget runs to its end after the write has checked the drive and
+    // wrapped its keys, and before the transaction that stores them.
+    void forgetOnceKeysAreWrapped() {
+      var forgets = 0;
+      dao.afterKeysWrappedForTesting = () async {
+        dao.afterKeysWrappedForTesting = null;
+        forgets++;
+        await dao.keepDriveKeyForSession(
+            driveId: driveId, driveKey: DriveKey(second.key, true));
+      };
+      addTearDown(() => expect(forgets, 1));
+    }
 
     test('writeDriveEntity', () async {
       await remember(driveId, ring);
-      // Started first, so its keys are being wrapped when the forget runs.
-      final write = dao.writeDriveEntity(
+      forgetOnceKeysAreWrapped();
+      await dao.writeDriveEntity(
         name: 'drive',
         entity: entity(driveId),
         driveKey: DriveKey(second.key, true),
         profileKey: deviceKey,
       );
-      await Future.wait([write, forget()]);
       await expectNothingStored();
     });
 
     test('updateUserDrives', () async {
       await remember(driveId, ring);
-      final write = dao.updateUserDrives(
+      forgetOnceKeysAreWrapped();
+      await dao.updateUserDrives(
           {entity(driveId): DriveKey(second.key, true)}, deviceKey);
-      await Future.wait([write, forget()]);
       await expectNothingStored();
     });
 
@@ -443,8 +452,8 @@ void main() {
         driveKey: DriveKey(second.key, true),
       );
       await dao.putDriveKeyRing(driveId: driveId, ring: ring);
-      final write = dao.persistInMemoryDriveKeys(deviceKey);
-      await Future.wait([write, forget()]);
+      forgetOnceKeysAreWrapped();
+      expect(await dao.persistInMemoryDriveKeys(deviceKey), isEmpty);
       await expectNothingStored();
     });
   });
