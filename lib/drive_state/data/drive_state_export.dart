@@ -786,6 +786,12 @@ List<GeneratedColumn> driveStateWithheldColumns(TableInfo table) =>
 /// column can only go missing from both if the two are written in different
 /// places.
 ///
+/// `driveKeyId` and `dataDriveKeyId` (which of a drive's keys a row was
+/// encrypted with, docs/ArweaveFS.md "Drive key versions") are withheld from
+/// every table. They are not secret: the same id is a public tag on the
+/// row's transaction. They stay off this projection until the readers of
+/// key versions exist and the artifact's format says how it carries them.
+///
 /// Refusing an unlisted table is the point of this function, not an accident
 /// of falling off the end of it: `profiles`, `network_transactions` and every
 /// other table in the schema throw here.
@@ -800,27 +806,33 @@ List<GeneratedColumn> driveStateWithheldColumns(TableInfo table) =>
       );
     }
     if (table is FolderEntries) {
-      return (exported: _exportedFolderEntryColumns(table), withheld: const []);
+      return (
+        exported: _exportedFolderEntryColumns(table),
+        withheld: [table.driveKeyId],
+      );
     }
     if (table is FileEntries) {
-      return (exported: _exportedFileEntryColumns(table), withheld: const []);
+      return (
+        exported: _exportedFileEntryColumns(table),
+        withheld: [table.driveKeyId, table.dataDriveKeyId],
+      );
     }
     if (table is DriveRevisions) {
       return (
         exported: _exportedDriveRevisionColumns(table),
-        withheld: const [],
+        withheld: [table.driveKeyId],
       );
     }
     if (table is FolderRevisions) {
       return (
         exported: _exportedFolderRevisionColumns(table),
-        withheld: const [],
+        withheld: [table.driveKeyId],
       );
     }
     if (table is FileRevisions) {
       return (
         exported: _exportedFileRevisionColumns(table),
-        withheld: const [],
+        withheld: [table.driveKeyId, table.dataDriveKeyId],
       );
     }
     if (table is Licenses) {
@@ -838,6 +850,8 @@ List<GeneratedColumn> _withheldDriveColumns(Drives t) => [
       t.encryptedKey,
       t.driveKeyGenerated,
       t.keyEncryptionIv,
+      // Which of the drive's keys the device stored: local, like the key.
+      t.currentKeyId,
       // Not secret, but not portable, and unsafe to adopt.
       //
       // `syncCursor` is an opaque GraphQL cursor issued by one gateway's
