@@ -968,6 +968,7 @@ class ArweaveService {
 
     final blockHistory = <BlockEntities>[];
     final unopenedKeyedTxIds = <String>[];
+    int? lowestUnopenedKeyedHeight;
 
     for (var i = 0; i < entityTxs.length; i++) {
       final transaction = entityTxs[i].transactionCommonMixin;
@@ -1040,11 +1041,21 @@ class ArweaveService {
         // of. Not corrupt, and not to be read past and lost. A missing
         // cipher tag or a malformed body is broken whatever the key, and
         // stays on the broken-entity path.
+        // Only the drive owner's: anyone can post a transaction with this
+        // drive's tags, and one from another wallet must not hold the drive,
+        // just as its parsed entities are dropped below.
         if (driveKey != null &&
             parseException.keyRejected &&
             tags[driveKeyIdTag] != null &&
-            entityDatas[i].isNotEmpty) {
+            entityDatas[i].isNotEmpty &&
+            transaction.owner.address == ownerAddress) {
           unopenedKeyedTxIds.add(transaction.id);
+          final height = transaction.block?.height;
+          if (height != null &&
+              (lowestUnopenedKeyedHeight == null ||
+                  height < lowestUnopenedKeyedHeight)) {
+            lowestUnopenedKeyedHeight = height;
+          }
         }
       } on GatewayError catch (fetchException) {
         logger.e(
@@ -1076,6 +1087,7 @@ class ArweaveService {
       blockHistory,
       skippedTxIds: skippedTxIds,
       unopenedKeyedTxIds: unopenedKeyedTxIds,
+      lowestUnopenedKeyedHeight: lowestUnopenedKeyedHeight,
     );
   }
 
@@ -3104,11 +3116,16 @@ class DriveEntityHistory {
   /// position past them, or they would never be read once the key arrives.
   final List<String> unopenedKeyedTxIds;
 
+  /// The lowest block of [unopenedKeyedTxIds], or null when none is mined.
+  /// The next sync must read from there.
+  final int? lowestUnopenedKeyedHeight;
+
   DriveEntityHistory(
     this.lastBlockHeight,
     this.blockHistory, {
     this.skippedTxIds = const [],
     this.unopenedKeyedTxIds = const [],
+    this.lowestUnopenedKeyedHeight,
   });
 }
 
