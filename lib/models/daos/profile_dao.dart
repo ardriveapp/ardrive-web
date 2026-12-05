@@ -372,6 +372,75 @@ class ProfileDao extends DatabaseAccessor<Database> with _$ProfileDaoMixin {
     return deviceKey;
   }
 
+  /// The same for the earlier keys of drives whose password was changed
+  /// (`drive_keys`). A ring is only useful whole: if one of a drive's keys
+  /// can't be opened, all of that drive's stored keys go and it starts
+  /// locked. Returns how many drives that happened to.
+  Future<int> _rewrapEarlierDriveKeys({
+    required SecretKey from,
+    required SecretKey to,
+  }) async {
+    final db = attachedDatabase;
+    final rows = await select(db.driveKeys).get();
+    final byDrive = <String, List<StoredDriveKey>>{};
+    for (final row in rows) {
+      byDrive.putIfAbsent(row.driveId, () => []).add(row);
+    }
+
+    var dropped = 0;
+    for (final entry in byDrive.entries) {
+      final driveId = entry.key;
+      final stillStored = await (select(db.drives)
+            ..where((d) => d.id.equals(driveId) & d.encryptedKey.isNotNull()))
+          .getSingleOrNull();
+      try {
+        // A drive whose current key was just dropped keeps none.
+        if (stillStored == null) throw SecretBoxAuthenticationError();
+        final rewrapped = [
+          for (final row in entry.value)
+            (
+              row.keyId,
+              await wrapDriveKey(
+                await unwrapDriveKey(
+                  encryptedKey: row.encryptedKey,
+                  iv: row.keyEncryptionIv,
+                  wrapKey: from,
+                  driveId: '$driveId/${row.keyId}',
+                ),
+                to,
+                '$driveId/${row.keyId}',
+              ),
+            ),
+        ];
+        for (final (keyId, box) in rewrapped) {
+          await (update(db.driveKeys)
+                ..where(
+                    (k) => k.driveId.equals(driveId) & k.keyId.equals(keyId)))
+              .write(DriveKeysCompanion(
+            encryptedKey: Value(box.concatenation(nonce: false)),
+            keyEncryptionIv: Value(Uint8List.fromList(box.nonce)),
+          ));
+        }
+      } on SecretBoxAuthenticationError {
+        await (delete(db.driveKeys)..where((k) => k.driveId.equals(driveId)))
+            .go();
+        if (stillStored != null) {
+          dropped++;
+          await (update(db.drives)..where((d) => d.id.equals(driveId)))
+              .write(const DrivesCompanion(
+            encryptedKey: Value(null),
+            keyEncryptionIv: Value(null),
+          ));
+          await into(db.forgottenDrives).insert(
+            ForgottenDrivesCompanion.insert(driveId: driveId),
+            mode: InsertMode.insertOrIgnore,
+          );
+        }
+      }
+    }
+    return dropped;
+  }
+
   /// Wraps every drive key stored on this device with [to] instead of
   /// [from]. Run inside the transaction that changes the profile's key.
   ///
@@ -418,6 +487,7 @@ class ProfileDao extends DatabaseAccessor<Database> with _$ProfileDaoMixin {
         keyEncryptionIv: Value(Uint8List.fromList(box.nonce)),
       ));
     }
+    dropped += await _rewrapEarlierDriveKeys(from: from, to: to);
     if (dropped > 0) {
       logger.w('Dropped $dropped stored drive keys the profile key could '
           'not open; those drives start locked');

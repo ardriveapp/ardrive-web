@@ -1,0 +1,24 @@
+-- A private drive's earlier keys (docs/ArweaveFS.md, "Drive key versions"):
+-- every key on its ring except the current one, which stays on the drive's
+-- own row. Wrapped by the device key, exactly as that one is. A drive whose
+-- password never changed has no rows here.
+--
+-- keyId is 'original' or a Drive-Key-Id. Deleted with the drive's stored
+-- key ("Forget on this device"), with the drive, and at sign-out.
+CREATE TABLE drive_keys (
+    driveId TEXT NOT NULL,
+    keyId TEXT NOT NULL,
+
+    encryptedKey BLOB NOT NULL,
+    keyEncryptionIv BLOB NOT NULL,
+
+    PRIMARY KEY (driveId, keyId)
+) AS StoredDriveKey;
+
+-- Drives known to have had their password changed. Not secret. It outlives
+-- the drive's row and its stored keys, so a gateway that hides the drive's
+-- key records can never make this device write with the original key again.
+-- Sign-out deletes this with every table.
+CREATE TABLE drives_with_key_versions (
+    driveId TEXT NOT NULL PRIMARY KEY
+);

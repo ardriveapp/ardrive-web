@@ -93,6 +93,23 @@ class DriveKeyRing {
     return DriveKeyRing._([only], only);
   }
 
+  /// A ring read back from where this device keeps it: [current] and the
+  /// keys before it, as [DriveKeyRing.fromRecords] once made them.
+  factory DriveKeyRing.stored({
+    required DriveKeyVersion current,
+    required List<DriveKeyVersion> earlier,
+  }) =>
+      DriveKeyRing._([...earlier, current], current);
+
+  /// Every key but [current].
+  List<DriveKeyVersion> get earlier => [
+        for (final k in keys)
+          if (!identical(k, current)) k
+      ];
+
+  /// Whether the drive's password was ever changed.
+  bool get hasVersions => keys.length > 1 || current.id != originalDriveKeyId;
+
   /// The ring from every record that opened, each with the key that opened
   /// it. Every record lists the drive's original key, so a ring made here
   /// always holds it.

@@ -22,6 +22,7 @@ part 'database.g.dart';
     '../tables/network_transactions.drift',
     '../tables/profiles.drift',
     '../tables/forgotten_drives.drift',
+    '../tables/drive_keys.drift',
     '../tables/arns_records.drift',
     '../tables/ant_records.drift',
   },
@@ -53,7 +54,7 @@ class Database extends _$Database {
   }
 
   @override
-  int get schemaVersion => 32;
+  int get schemaVersion => 33;
   @override
   MigrationStrategy get migration => MigrationStrategy(
         // Both run in one transaction, which also stamps the new version, so
@@ -268,6 +269,33 @@ class Database extends _$Database {
                 'CREATE TABLE IF NOT EXISTS forgotten_drives '
                 '(driveId TEXT NOT NULL PRIMARY KEY)',
               );
+            }
+
+            if (from < 33) {
+              logger.d('Migrating schema from v32 to v33');
+
+              // Drive key versions: where each drive's earlier keys are
+              // kept, and which key every drive, folder and file was
+              // encrypted with. Every existing row reads as "the original
+              // key", which is what it was.
+              await customStatement(
+                'CREATE TABLE IF NOT EXISTS drive_keys ('
+                'driveId TEXT NOT NULL, keyId TEXT NOT NULL, '
+                'encryptedKey BLOB NOT NULL, keyEncryptionIv BLOB NOT NULL, '
+                'PRIMARY KEY (driveId, keyId))',
+              );
+              await customStatement(
+                'CREATE TABLE IF NOT EXISTS drives_with_key_versions '
+                '(driveId TEXT NOT NULL PRIMARY KEY)',
+              );
+              await _addColumn(m, drives, drives.currentKeyId);
+              await _addColumn(m, driveRevisions, driveRevisions.driveKeyId);
+              await _addColumn(m, folderEntries, folderEntries.driveKeyId);
+              await _addColumn(m, folderRevisions, folderRevisions.driveKeyId);
+              await _addColumn(m, fileEntries, fileEntries.driveKeyId);
+              await _addColumn(m, fileEntries, fileEntries.dataDriveKeyId);
+              await _addColumn(m, fileRevisions, fileRevisions.driveKeyId);
+              await _addColumn(m, fileRevisions, fileRevisions.dataDriveKeyId);
             }
 
             await _stampSchemaVersion();

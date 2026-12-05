@@ -408,6 +408,60 @@ void main() {
     });
 
     test(
+        'the earlier keys of a drive whose password was changed are '
+        'rewrapped with it; a ring with a key the old key cannot open is '
+        'dropped whole and its drive starts locked', () async {
+      Future<void> addEarlier(
+          String drive, String keyId, List<int> key, SecretKey wrap) async {
+        final box = await wrapDriveKey(key, wrap, '$drive/$keyId');
+        await db.into(db.driveKeys).insert(DriveKeysCompanion.insert(
+              driveId: drive,
+              keyId: keyId,
+              encryptedKey: box.concatenation(nonce: false),
+              keyEncryptionIv: Uint8List.fromList(box.nonce),
+            ));
+      }
+
+      Future<List<int>> earlier(
+          String drive, String keyId, SecretKey wrap) async {
+        final row = await (db.select(db.driveKeys)
+              ..where((k) => k.driveId.equals(drive) & k.keyId.equals(keyId)))
+            .getSingle();
+        return unwrapDriveKey(
+          encryptedKey: row.encryptedKey,
+          iv: row.keyEncryptionIv,
+          wrapKey: wrap,
+          driveId: '$drive/$keyId',
+        );
+      }
+
+      final oldWrap = await db.profileDao
+          .addProfile('user', _password, wallet, ProfileType.json);
+      await addWrapped('a', driveKeyA, oldWrap);
+      await addEarlier('a', 'original', driveKeyB, oldWrap);
+      await addWrapped('torn', driveKeyA, oldWrap);
+      await addEarlier('torn', 'original', driveKeyB, oldWrap);
+      await addEarlier(
+          'torn', 'another', driveKeyA, SecretKey(List.filled(32, 9)));
+      // Earlier keys whose drive has no stored key are no use to anyone.
+      await addEarlier('gone', 'original', driveKeyB, oldWrap);
+
+      final newWrap = await db.profileDao.replacePassword(
+          currentPassword: _password, newPassword: newPassword);
+
+      expect(await _unwrap(db, 'a', newWrap), driveKeyA);
+      expect(await earlier('a', 'original', newWrap), driveKeyB);
+      await expectLater(earlier('a', 'original', oldWrap),
+          throwsA(isA<SecretBoxAuthenticationError>()));
+
+      final rows = await db.select(db.driveKeys).get();
+      expect(rows.map((k) => k.driveId).toSet(), {'a'});
+      final torn = await db.driveDao.driveById(driveId: 'torn').getSingle();
+      expect(torn.encryptedKey, isNull);
+      expect(await db.driveDao.forgottenDriveIds(), {'torn'});
+    });
+
+    test(
         'a profile update that fails after the drive keys were rewrapped '
         'rolls all of it back: the old password and old drive keys still '
         'work, the new password does not', () async {
