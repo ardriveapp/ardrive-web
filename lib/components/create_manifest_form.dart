@@ -4,6 +4,7 @@ import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog.dart';
 import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog_cubit.dart';
 import 'package:ardrive/turbo/services/credit_sharing_service.dart';
 import 'package:ardrive/components/copyable_share_artifact.dart';
+import 'package:ardrive/components/folder_picker_body.dart';
 import 'package:ardrive/components/turbo_credits_funding.dart';
 import 'package:ardrive/components/upload_review_dialog.dart';
 import 'package:ardrive/blocs/upload/models/upload_review_summary.dart';
@@ -142,6 +143,11 @@ class CreateManifestForm extends StatefulWidget {
 
 class _CreateManifestFormState extends State<CreateManifestForm> {
   final _manifestNameController = TextEditingController();
+  final _fallbackController = TextEditingController();
+
+  /// The folder to go back to if choosing another is canceled; null while the
+  /// folder list is closed.
+  FolderID? _folderBeforeChoosing;
 
   /// The name step (docs/NAMES.md): null while names are off.
   ArNSFlowNameCubit? _names;
@@ -207,6 +213,7 @@ class _CreateManifestFormState extends State<CreateManifestForm> {
   void dispose() {
     _names?.close();
     _manifestNameController.dispose();
+    _fallbackController.dispose();
     super.dispose();
   }
 
@@ -335,7 +342,9 @@ class _CreateManifestFormState extends State<CreateManifestForm> {
       } else if (state is CreateManifestUploadReview) {
         return _createManifestUploadReview(state: state, context: context);
       } else if (state is CreateManifestFolderLoadSuccess) {
-        return _selectFolder(state, context);
+        return _folderBeforeChoosing == null
+            ? _details(state, context)
+            : _chooseFolder(state, context);
       }
 
       return const SizedBox();
@@ -824,94 +833,20 @@ class _CreateManifestFormState extends State<CreateManifestForm> {
         ),
       );
 
-  /// The folder to deploy, the deployment's name and, if wanted, its
-  /// fallback page: one screen, then the review with the cost.
-  Widget _selectFolder(
-      CreateManifestFolderLoadSuccess state, BuildContext context) {
+  /// The name of the folder in view: the drive's for its root folder, whose
+  /// own name is an internal one.
+  String _folderName(CreateManifestFolderLoadSuccess state) =>
+      state.viewingRootFolder
+          ? context.read<CreateManifestCubit>().driveName
+          : state.viewingFolder.folder.name;
+
+  /// The deployment's name, its folder and, if wanted, its fallback page: one
+  /// screen, then the review with the cost.
+  Widget _details(CreateManifestFolderLoadSuccess state, BuildContext context) {
     final cubit = context.read<CreateManifestCubit>();
     final l10n = appLocalizationsOf(context);
-
     final typography = ArDriveTypographyNew.of(context);
     final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
-
-    final rowStyle = typography.paragraphLarge(
-      fontWeight: ArFontWeight.bold,
-      color: colorTokens.textHigh,
-    );
-    final disabledStyle = typography.paragraphLarge(
-      color: colorTokens.iconLow,
-    );
-
-    final items = <Widget>[
-      ...state.viewingFolder.subfolders
-          .where((element) => !element.isHidden)
-          .map(
-        (f) {
-          final enabled = !_isFolderEmpty(f.id, cubit.rootFolderNode);
-
-          return ArDriveClickArea(
-            showCursor: enabled,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: enabled
-                  ? () {
-                      cubit.loadFolder(f.id);
-                      // Review waits for the folder, which is not here yet.
-                      setState(() {});
-                    }
-                  : null,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  vertical: ArDriveSpacing.sm,
-                  horizontal: ArDriveSpacing.md,
-                ),
-                child: Row(
-                  children: [
-                    ArDriveIcons.folderOutline(
-                      size: 20,
-                      color:
-                          enabled ? colorTokens.textHigh : colorTokens.iconLow,
-                    ),
-                    const SizedBox(width: ArDriveSpacing.xs),
-                    Expanded(
-                      child: Text(
-                        f.name,
-                        style: enabled ? rowStyle : disabledStyle,
-                      ),
-                    ),
-                    ArDriveIcons.carretRight(
-                      size: 24,
-                      color:
-                          enabled ? colorTokens.textHigh : colorTokens.iconLow,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          );
-        },
-      ),
-      ...state.viewingFolder.files.where((element) => !element.isHidden).map(
-            (f) => Padding(
-              padding: const EdgeInsets.symmetric(
-                vertical: ArDriveSpacing.sm,
-                horizontal: ArDriveSpacing.md,
-              ),
-              child: Row(
-                children: [
-                  ArDriveIcons.file(size: 20, color: colorTokens.iconLow),
-                  const SizedBox(width: ArDriveSpacing.xs),
-                  Expanded(child: Text(f.name, style: disabledStyle)),
-                ],
-              ),
-            ),
-          ),
-    ];
-
-    void goBack() {
-      cubit.loadParentFolder();
-      setState(() {});
-    }
 
     final canContinue = state.enableManifestCreationButton &&
         _isFormValid &&
@@ -941,7 +876,7 @@ class _CreateManifestFormState extends State<CreateManifestForm> {
               ),
             ]),
           ),
-          const SizedBox(height: ArDriveSpacing.lg),
+          const SizedBox(height: ArDriveSpacing.md),
           manifestNameForm(
             onSubmit: (name) {
               if (state.enableManifestCreationButton &&
@@ -950,7 +885,7 @@ class _CreateManifestFormState extends State<CreateManifestForm> {
               }
             },
           ),
-          const SizedBox(height: ArDriveSpacing.lg),
+          const SizedBox(height: ArDriveSpacing.md),
           Text(
             l10n.deploymentFolder,
             style: typography.paragraphNormal(
@@ -959,96 +894,61 @@ class _CreateManifestFormState extends State<CreateManifestForm> {
             ),
           ),
           const SizedBox(height: ArDriveSpacing.xs),
-          Container(
-            decoration: BoxDecoration(
-              border: Border.all(color: colorTokens.strokeLow),
-              borderRadius: BorderRadius.circular(ArDriveRadius.md),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+          // One button to a screen reader, named with the folder it changes.
+          MergeSemantics(
+            child: Row(
               children: [
-                Container(
-                  color: colorTokens.containerL1,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: ArDriveSpacing.md,
-                    vertical: ArDriveSpacing.sm,
-                  ),
-                  child: Row(
-                    children: [
-                      if (!state.viewingRootFolder)
-                        Semantics(
-                          button: true,
-                          label: l10n.back,
-                          onTap: goBack,
-                          excludeSemantics: true,
-                          child: ArDriveClickArea(
-                            child: GestureDetector(
-                              onTap: goBack,
-                              child: Padding(
-                                padding: const EdgeInsets.only(
-                                  right: ArDriveSpacing.xs,
-                                ),
-                                child: ArDriveIcons.arrowLeft(size: 20),
-                              ),
-                            ),
-                          ),
-                        ),
-                      Expanded(
-                        child: Text(
-                          state.viewingFolder.folder.name,
-                          overflow: TextOverflow.ellipsis,
-                          style: typography.paragraphLarge(
-                            color: colorTokens.textHigh,
-                            fontWeight: ArFontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ],
+                ArDriveIcons.folderOutline(
+                    size: 20, color: colorTokens.iconMid),
+                const SizedBox(width: ArDriveSpacing.xs),
+                Expanded(
+                  child: Text(
+                    _folderName(state),
+                    overflow: TextOverflow.ellipsis,
+                    style:
+                        typography.paragraphLarge(color: colorTokens.textHigh),
                   ),
                 ),
-                // The one list that scrolls on its own: a folder can hold
-                // hundreds of entries, and the name and the fallback page
-                // stay in reach.
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 240),
-                  child: ListView(
-                    shrinkWrap: true,
-                    padding: EdgeInsets.zero,
-                    children: items,
+                const SizedBox(width: ArDriveSpacing.sm),
+                ArDriveButtonNew(
+                  variant: ButtonVariant.outline,
+                  size: ArDriveButtonSize.compact,
+                  typography: typography,
+                  // While a folder loads, the one on screen is not the one chosen.
+                  isDisabled: _submitting || cubit.isLoadingFolder(state),
+                  text: l10n.settingsChange,
+                  onPressed: () => setState(
+                    () => _folderBeforeChoosing = state.viewingFolder.folder.id,
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: ArDriveSpacing.lg),
-          ArDriveTextFieldNew(
-            label: l10n.deploymentFallbackLabel,
-            textStyle: typography.code(),
-            isEnabled: !_submitting,
-            onChanged: (value) {
-              cubit.setFallbackTxId(value);
-            },
-            validator: (value) {
-              if (value == null || value.isEmpty) {
-                return null;
-              }
-
-              return isValidArweaveTxId(value)
+          const SizedBox(height: ArDriveSpacing.xs),
+          Text(
+            l10n.deploymentHiddenNotice,
+            style: typography.paragraphSmall(color: colorTokens.textMid),
+          ),
+          const SizedBox(height: ArDriveSpacing.md),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _fallbackController,
+            builder: (context, value, _) => ArDriveTextFieldNew(
+              label: l10n.deploymentFallbackLabel,
+              controller: _fallbackController,
+              textStyle: typography.code(),
+              isEnabled: !_submitting,
+              onChanged: cubit.setFallbackTxId,
+              // Read from the text, not found by a validator as it is typed:
+              // the field is a new one after a folder is chosen.
+              errorMessage: value.text.isEmpty || isValidArweaveTxId(value.text)
                   ? null
-                  : l10n.deploymentInvalidTxId;
-            },
+                  : l10n.deploymentInvalidTxId,
+            ),
           ),
           const SizedBox(height: ArDriveSpacing.xs),
           Text(
             l10n.deploymentFallbackHelp,
             style: typography.paragraphSmall(color: colorTokens.textMid),
-          ),
-          const SizedBox(height: ArDriveSpacing.lg),
-          ArDriveNotice(
-            type: ArDriveNoticeType.info,
-            message: l10n.deploymentHiddenNotice,
           ),
         ],
       ),
@@ -1065,6 +965,53 @@ class _CreateManifestFormState extends State<CreateManifestForm> {
             () => cubit.checkForConflicts(_manifestNameController.text),
           ),
           title: l10n.review,
+        ),
+      ],
+    );
+  }
+
+  /// The folder list, in place of the details: the one Move uses. A folder
+  /// with nothing to deploy can't be opened.
+  Widget _chooseFolder(
+      CreateManifestFolderLoadSuccess state, BuildContext context) {
+    final cubit = context.read<CreateManifestCubit>();
+    final l10n = appLocalizationsOf(context);
+
+    return ArDriveStandardModalNew(
+      width: kMediumDialogWidth,
+      scrollableContent: true,
+      title: _folderName(state),
+      content: FolderPickerBody(
+        folders:
+            state.viewingFolder.subfolders.where((f) => !f.isHidden).toList(),
+        fileNames: state.viewingFolder.files
+            .where((f) => !f.isHidden)
+            .map((f) => f.name)
+            .toList(),
+        atRoot: state.viewingRootFolder,
+        isFolderEnabled: (f) => !_isFolderEmpty(f.id, cubit.rootFolderNode),
+        onOpenFolder: (id) {
+          cubit.loadFolder(id);
+          // The button waits for the folder, which is not here yet.
+          setState(() {});
+        },
+        onBack: () {
+          cubit.loadParentFolder();
+          setState(() {});
+        },
+      ),
+      actions: [
+        ModalAction.close(
+          action: () {
+            cubit.loadFolder(_folderBeforeChoosing!);
+            setState(() => _folderBeforeChoosing = null);
+          },
+          title: l10n.cancelEmphasized,
+        ),
+        ModalAction(
+          isEnable: !cubit.isLoadingFolder(state),
+          action: () => setState(() => _folderBeforeChoosing = null),
+          title: l10n.deploymentUseFolder,
         ),
       ],
     );

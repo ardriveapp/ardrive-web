@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog_cubit.dart';
 import 'package:ardrive/blocs/create_manifest/create_manifest_cubit.dart';
 import 'package:ardrive/components/create_manifest_form.dart';
+import 'package:ardrive/components/folder_picker_body.dart';
 import 'package:ardrive/core/activity_tracker.dart';
 import 'package:ardrive/services/config/app_config.dart';
 import 'package:ardrive/services/config/config_service.dart';
@@ -60,6 +61,8 @@ void main() {
     cubit = _MockCreateManifestCubit();
     when(() => cubit.isLoadingFolder(any())).thenReturn(false);
     when(() => cubit.loadParentFolder()).thenAnswer((_) async {});
+    when(() => cubit.loadFolder(any())).thenAnswer((_) async {});
+    when(() => cubit.driveName).thenReturn('My drive');
     when(() => cubit.checkForConflicts(any())).thenAnswer((_) async {});
     when(() => cubit.reCheckConflicts(any())).thenAnswer((_) async {});
     when(() => cubit.confirmRevision(any())).thenAnswer((_) async {});
@@ -72,6 +75,7 @@ void main() {
     CreateManifestState state, {
     Size size = const Size(1200, 900),
     ArNSFlowNameCubit? names,
+    Stream<CreateManifestState> states = const Stream.empty(),
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -79,7 +83,7 @@ void main() {
 
     whenListen(
       cubit,
-      const Stream<CreateManifestState>.empty(),
+      states,
       initialState: state,
     );
 
@@ -116,7 +120,7 @@ void main() {
   CreateManifestFolderLoadSuccess picker() => CreateManifestFolderLoadSuccess(
         viewingRootFolder: true,
         viewingFolder: FolderWithContents(
-          folder: folder('root', name: 'My drive'),
+          folder: folder('root', name: 'internal-root-name'),
           subfolders: const [],
           files: const [],
         ),
@@ -169,15 +173,143 @@ void main() {
       await tester.pump();
     });
 
-    testWidgets('never say manifest', (tester) async {
+    testWidgets('say once that a deployment is an Arweave manifest',
+        (tester) async {
       await pumpForm(tester, picker());
 
-      expect(find.textContaining(RegExp('manifest', caseSensitive: false)),
-          findsNothing);
       expect(
-        find.textContaining('Arweave address', findRichText: true),
+        find.textContaining('as an Arweave manifest', findRichText: true),
         findsOneWidget,
       );
+    });
+
+    testWidgets('fit a desktop window with nothing to scroll', (tester) async {
+      await pumpForm(tester, picker());
+
+      for (final scrollable in tester
+          .stateList<ScrollableState>(find.byType(Scrollable))
+          .where((s) => s.axisDirection == AxisDirection.down)) {
+        expect(scrollable.position.maxScrollExtent, 0);
+      }
+    });
+
+    group('Change opens the folder list', () {
+      late StreamController<CreateManifestState> states;
+
+      CreateManifestFolderLoadSuccess photos({bool reviewable = true}) =>
+          CreateManifestFolderLoadSuccess(
+            viewingRootFolder: false,
+            viewingFolder: FolderWithContents(
+              folder: folder('photos', parent: 'root', name: 'Photos'),
+              subfolders: const [],
+              files: const [],
+            ),
+            enableManifestCreationButton: reviewable,
+          );
+
+      setUp(() {
+        states = StreamController<CreateManifestState>.broadcast();
+        addTearDown(states.close);
+        when(() => cubit.loadFolder('root'))
+            .thenAnswer((_) async => states.add(picker()));
+      });
+
+      /// Types a name and a fallback page, then opens Photos in the list.
+      Future<void> openPhotos(
+        WidgetTester tester, {
+        bool reviewable = true,
+        String? fallback,
+      }) async {
+        await pumpForm(tester, picker(), states: states.stream);
+        await tester.enterText(find.byType(TextField).first, 'my-site');
+        await tester.enterText(
+            find.byType(TextField).last, fallback ?? 'a' * 43);
+        await tester.pump();
+        await tester.tap(primary('Change'));
+        await tester.pumpAndSettle();
+        expect(find.byType(FolderPickerBody), findsOneWidget);
+        expect(find.text('Create folder'), findsNothing);
+        states.add(photos(reviewable: reviewable));
+        await tester.pumpAndSettle();
+      }
+
+      testWidgets('and Use this folder keeps it, and what was typed',
+          (tester) async {
+        await openPhotos(tester);
+        await tester.tap(primary('Use this folder'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(FolderPickerBody), findsNothing);
+        expect(find.text('Photos'), findsOneWidget);
+        expect(find.text('my-site'), findsOneWidget);
+        expect(find.text('a' * 43), findsOneWidget);
+        expect(
+          tester.widget<ArDriveButtonNew>(primary('Review')).isDisabled,
+          isFalse,
+        );
+        verifyNever(() => cubit.loadFolder(any()));
+      });
+
+      testWidgets('and Cancel goes back to the folder chosen before',
+          (tester) async {
+        await openPhotos(tester);
+        await tester.tap(primary('Cancel'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(CreateManifestForm), findsOneWidget);
+        expect(find.byType(FolderPickerBody), findsNothing);
+        expect(find.text('My drive'), findsOneWidget);
+        expect(find.text('Photos'), findsNothing);
+      });
+
+      testWidgets('and a wrong fallback page holds back Review, not the folder',
+          (tester) async {
+        await openPhotos(tester, reviewable: false);
+        await tester.tap(primary('Use this folder'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Photos'), findsOneWidget);
+        expect(
+          tester.widget<ArDriveButtonNew>(primary('Review')).isDisabled,
+          isTrue,
+        );
+      });
+
+      testWidgets('and a wrong fallback page still says so afterwards',
+          (tester) async {
+        await openPhotos(tester, reviewable: false, fallback: 'abc');
+        expect(find.text('Invalid transaction ID'), findsNothing);
+        await tester.tap(primary('Use this folder'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Invalid transaction ID'), findsOneWidget);
+
+        await tester.enterText(find.byType(TextField).last, 'a' * 43);
+        await tester.pumpAndSettle();
+        expect(find.text('Invalid transaction ID'), findsNothing);
+      });
+
+      testWidgets('with a button a screen reader names with the folder',
+          (tester) async {
+        final semantics = tester.ensureSemantics();
+        await pumpForm(tester, picker());
+
+        expect(
+          tester.getSemantics(primary('Change')),
+          containsSemantics(label: 'My drive\nChange', hasTapAction: true),
+        );
+        semantics.dispose();
+      });
+
+      testWidgets('but not while a folder is loading', (tester) async {
+        when(() => cubit.isLoadingFolder(any())).thenReturn(true);
+        await pumpForm(tester, picker());
+
+        expect(
+          tester.widget<ArDriveButtonNew>(primary('Change')).isDisabled,
+          isTrue,
+        );
+      });
     });
 
     testWidgets('Cancel is the close button, and so is the X', (tester) async {
@@ -462,6 +594,9 @@ void main() {
           enableManifestCreationButton: true,
         ),
       );
+
+      await tester.tap(primary('Change'));
+      await tester.pumpAndSettle();
 
       final back = tester.getSemantics(find.bySemanticsLabel('Back'));
       expect(back.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);

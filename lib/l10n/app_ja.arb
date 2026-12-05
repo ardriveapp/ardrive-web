@@ -34,7 +34,7 @@
   "@aggreeToTerms_main": {
     "description": "Checkbox for agreeing to the terms of service and privacy policy"
   },
-  "aManifestIsASpecialKindOfFile": "デプロイは、フォルダーを1つのArweaveアドレスで公開し、各ファイルにわかりやすいパスを割り当てます。",
+  "aManifestIsASpecialKindOfFile": "デプロイは、フォルダーをArweaveマニフェストとして公開し、各ファイルにわかりやすいパスを割り当てます。",
   "@aManifestIsASpecialKindOfFile": {
     "description": "Simple explanation of what a manifest is"
   },
@@ -8409,6 +8409,7 @@
   "@logsExportFailedNotice": {"description": "Notice in Help when exporting the logs failed."},
   "logsExportedWebNotice": "ログをエクスポートしました。ダウンロードに保存されました。",
   "@logsExportedWebNotice": {"description": "Notice in Help on the web once the logs were exported."},
+  "deploymentUseFolder": "このフォルダーを使用",
   "deploymentFolder": "フォルダー",
   "deploymentFallbackLabel": "フォールバックページ（任意）",
   "deploymentFallbackHelp": "デプロイ内のパスが存在しないときに表示されるページです（404ページなど）。そのファイルのトランザクションIDを入力してください。",

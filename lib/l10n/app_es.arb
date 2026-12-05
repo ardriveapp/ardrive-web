@@ -34,7 +34,7 @@
   "@aggreeToTerms_main": {
     "description": "Checkbox for agreeing to the terms of service and privacy policy"
   },
-  "aManifestIsASpecialKindOfFile": "Un despliegue publica una carpeta en una sola dirección de Arweave, con cada archivo en una ruta legible.",
+  "aManifestIsASpecialKindOfFile": "Un despliegue publica una carpeta como un manifiesto de Arweave, con cada archivo en una ruta legible.",
   "@aManifestIsASpecialKindOfFile": {
     "description": "Simple explanation of what a manifest is"
   },
@@ -8409,6 +8409,7 @@
   "@logsExportFailedNotice": {"description": "Notice in Help when exporting the logs failed."},
   "logsExportedWebNotice": "Registros exportados. Se guardaron en tus descargas.",
   "@logsExportedWebNotice": {"description": "Notice in Help on the web once the logs were exported."},
+  "deploymentUseFolder": "Usar esta carpeta",
   "deploymentFolder": "Carpeta",
   "deploymentFallbackLabel": "Página de respaldo (opcional)",
   "deploymentFallbackHelp": "Se muestra cuando una ruta del despliegue no existe, como una página 404. Introduce el ID de transacción de su archivo.",

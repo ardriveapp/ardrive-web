@@ -34,7 +34,7 @@
   "@aggreeToTerms_main": {
     "description": "Checkbox for agreeing to the terms of service and privacy policy"
   },
-  "aManifestIsASpecialKindOfFile": "部署會將一個資料夾發佈到同一個 Arweave 地址，每個檔案都有易讀的路徑。",
+  "aManifestIsASpecialKindOfFile": "部署會將一個資料夾發佈為 Arweave 清單，每個檔案都有易讀的路徑。",
   "@aManifestIsASpecialKindOfFile": {
     "description": "Simple explanation of what a manifest is"
   },
@@ -8409,6 +8409,7 @@
   "@logsExportFailedNotice": {"description": "Notice in Help when exporting the logs failed."},
   "logsExportedWebNotice": "記錄已匯出。已儲存到您的下載項目。",
   "@logsExportedWebNotice": {"description": "Notice in Help on the web once the logs were exported."},
+  "deploymentUseFolder": "使用此資料夾",
   "deploymentFolder": "資料夾",
   "deploymentFallbackLabel": "備用頁面（選填）",
   "deploymentFallbackHelp": "當部署中的路徑不存在時顯示的頁面，例如 404 頁面。請輸入其檔案的交易識別碼。",

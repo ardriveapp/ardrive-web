@@ -25,6 +25,9 @@ part 'create_manifest_state.dart';
 class CreateManifestCubit extends Cubit<CreateManifestState> {
   late FolderNode rootFolderNode;
 
+  /// What the root folder is called on screen: its own name is an internal one.
+  String get driveName => _drive.name;
+
   final ProfileCubit _profileCubit;
   final Drive _drive;
 
