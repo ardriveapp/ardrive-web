@@ -598,10 +598,11 @@ class DriveUnlocker {
   /// The `Drive-Key-Derivation` tag is only a hint: a tool that doesn't know
   /// it may drop it on a rename, so every v2 drive is tried. That costs one
   /// Argon2id hash per password in a session, not one per drive
-  /// ([DriveKeyArgon2id.stretch] keeps it). The tag only decides what a
-  /// failure means: a drive that says it is `argon2id-v1`, or names a
-  /// derivation this app doesn't know, is never called a wrong password when
-  /// its key couldn't be made or tried.
+  /// ([DriveKeyArgon2id.stretch] keeps it). When Argon2id can't run the
+  /// password is unchecked, not wrong, on any drive: a tool that dropped the
+  /// tag on a rename would otherwise get a right password refused. A drive
+  /// naming a derivation this app doesn't know is never called a wrong
+  /// password either.
   Future<DriveKeyAttempt> _tryArgon2id({
     required TransactionCommonMixin driveTx,
     required Uint8List data,
@@ -622,9 +623,7 @@ class DriveUnlocker {
       stretched = await _argon2id.stretch(password, owner);
     } on DrivePasswordHashException catch (e) {
       logger.w('Could not hash the password for $driveId: $e');
-      return DriveKeyAttempt.failed(derivation == null
-          ? DriveUnlockFailure.wrongPassword
-          : DriveUnlockFailure.unavailable);
+      return const DriveKeyAttempt.failed(DriveUnlockFailure.unavailable);
     }
 
     final key = await _argon2id.driveKey(

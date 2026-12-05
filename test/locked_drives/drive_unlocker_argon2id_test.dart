@@ -140,14 +140,27 @@ void main() {
   });
 
   test(
-      'Argon2id failing on an untagged drive leaves the old answer: a wrong '
-      'password', () async {
+      'Argon2id failing on a drive whose tag was dropped is unavailable: the '
+      'password may be right', () async {
+    final drive = await makeArgon2idPrivateDrive(
+        wallet: wallet,
+        driveId: _driveA,
+        password: 'pw',
+        kdf: kdf,
+        derivationTag: null);
+    DriveKeyArgon2id.clearCache();
+    argon2.fail = true;
+
+    expect(
+        (await attempt(drive, 'pw')).failure, DriveUnlockFailure.unavailable);
+  });
+
+  test('an old drive still opens when Argon2id can\'t run', () async {
     final drive = await makeWebPrivateDrive(
         wallet: wallet, driveId: _driveA, password: 'pw');
     argon2.fail = true;
 
-    expect((await attempt(drive, 'nope')).failure,
-        DriveUnlockFailure.wrongPassword);
+    expect((await attempt(drive, 'pw')).opened, isTrue);
   });
 
   test('a key this app does not know is unavailable, not a wrong password',
