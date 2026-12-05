@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:uuid/uuid.dart';
 
 /// The tag that names the drive key an entity was encrypted with, and the key
@@ -20,6 +21,10 @@ const originalDriveKeyId = 'original';
 const _keyInfoPrefix = 'ArDrive drive key version argon2id-v1';
 const _recordLabel = 'ArDrive drive key record v1';
 const _padTo = 1024;
+const _ivLength = 12;
+
+/// No real record comes near this: a key is about 80 bytes of it.
+const _maxRecordLength = 1024 * 1024;
 
 /// A record that didn't open, or opened and isn't the record it claims to be.
 class DriveKeyRecordException implements Exception {
@@ -38,7 +43,13 @@ class DriveKeyVersion {
     if (this.bytes.length != keyByteLength) {
       throw const DriveKeyRecordException('a drive key is 32 bytes');
     }
-    if (id != originalDriveKeyId) _uuidBytes(id);
+    if (id != originalDriveKeyId) {
+      _uuidBytes(id);
+      // One spelling of an id, so ids compare as text.
+      if (id != id.toLowerCase()) {
+        throw const DriveKeyRecordException('a key id is lowercase');
+      }
+    }
   }
 
   final String id;
@@ -83,48 +94,63 @@ class DriveKeyRing {
   }
 
   /// The ring from every record that opened, each with the key that opened
-  /// it. [original] is the drive's first key when the password itself makes
-  /// it; a record usually gives it too.
+  /// it. Every record lists the drive's original key, so a ring made here
+  /// always holds it.
   ///
   /// The current key is the one no opened record lists as earlier. Two
   /// devices that changed the password at once leave two such keys: the one
   /// whose record lists more keys wins, then the greater id, so every client
   /// picks the same one without trusting a public time tag.
   ///
-  /// Returns null when there is nothing to open the drive with.
-  static DriveKeyRing? fromRecords({
-    List<int>? original,
-    required Map<DriveKeyVersion, OpenedDriveKeyRecord> opened,
-  }) {
+  /// Throws [DriveKeyRecordException] when the records contradict each
+  /// other: one id with two keys, one key with two ids, or records that list
+  /// each other. Only a faulty writer that holds the password makes those.
+  factory DriveKeyRing.fromRecords(
+    Map<DriveKeyVersion, OpenedDriveKeyRecord> opened,
+  ) {
+    if (opened.isEmpty) {
+      throw const DriveKeyRecordException('no record opened');
+    }
     final keys = <DriveKeyVersion>[];
     void add(DriveKeyVersion k) {
-      if (!keys.any((e) => _same(e.bytes, k.bytes))) keys.add(k);
+      for (final e in keys) {
+        final sameId = e.id == k.id;
+        final sameBytes = _same(e.bytes, k.bytes);
+        if (sameId && sameBytes) return;
+        if (sameId || sameBytes) {
+          throw const DriveKeyRecordException('the records disagree');
+        }
+      }
+      keys.add(k);
     }
 
-    if (original != null) add(DriveKeyVersion(originalDriveKeyId, original));
-    for (final record in opened.values) {
-      record.earlier.forEach(add);
+    for (final entry in opened.entries) {
+      entry.value.earlier.forEach(add);
+      add(entry.key);
     }
-    opened.keys.forEach(add);
-    if (keys.isEmpty) return null;
-    if (opened.isEmpty) return DriveKeyRing._(keys, keys.first);
+    // The same list whatever order the records came in.
+    keys.sort((a, b) => a.id == b.id
+        ? 0
+        : a.id == originalDriveKeyId
+            ? -1
+            : b.id == originalDriveKeyId
+                ? 1
+                : a.id.compareTo(b.id));
 
-    final listed = [
+    final listed = {
       for (final record in opened.values)
-        for (final k in record.earlier) k.bytes,
-    ];
-    final leaves = opened.entries
-        .where((e) => !listed.any((b) => _same(b, e.key.bytes)))
-        .toList();
-    // Records can't list each other in a loop: each lists only keys that
-    // existed before it. Guarded anyway.
-    final candidates = leaves.isEmpty ? opened.entries.toList() : leaves;
-    candidates.sort((a, b) {
+        for (final k in record.earlier) k.id,
+    };
+    final leaves =
+        opened.entries.where((e) => !listed.contains(e.key.id)).toList();
+    if (leaves.isEmpty) {
+      throw const DriveKeyRecordException('the records list each other');
+    }
+    leaves.sort((a, b) {
       final byCount = b.value.earlier.length.compareTo(a.value.earlier.length);
       return byCount != 0 ? byCount : b.key.id.compareTo(a.key.id);
     });
-    final current =
-        keys.firstWhere((k) => _same(k.bytes, candidates.first.key.bytes));
+    final current = keys.firstWhere((k) => k.id == leaves.first.key.id);
     return DriveKeyRing._(keys, current);
   }
 
@@ -186,14 +212,16 @@ class DriveKeyVersions {
     required String driveId,
     required DriveKeyVersion key,
     required List<DriveKeyVersion> earlier,
-    List<int>? iv,
+    @visibleForTesting List<int>? iv,
   }) async {
+    if (iv != null && iv.length != _ivLength) {
+      throw const DriveKeyRecordException('the IV is 12 bytes');
+    }
     if (key.id == originalDriveKeyId) {
       throw const DriveKeyRecordException('the original key has no record');
     }
-    if (earlier.isEmpty || earlier.any((k) => _same(k.bytes, key.bytes))) {
-      throw const DriveKeyRecordException('a record lists the earlier keys');
-    }
+    _checkEarlier(key, earlier);
+    driveId = driveId.toLowerCase();
     final json = utf8.encode(jsonEncode({
       'driveId': driveId,
       'keyId': key.id,
@@ -229,7 +257,10 @@ class DriveKeyVersions {
     required List<int> iv,
     required Uint8List data,
   }) async {
-    if (data.length <= 16) {
+    driveId = driveId.toLowerCase();
+    if (iv.length != _ivLength ||
+        data.length <= 16 ||
+        data.length > _maxRecordLength) {
       throw const DriveKeyRecordException('not a record');
     }
     final Uint8List plain;
@@ -259,9 +290,7 @@ class DriveKeyVersions {
         for (final k in (body['keys'] as List).cast<Map<String, dynamic>>())
           DriveKeyVersion(k['id'] as String, _unb64u(k['key'] as String)),
       ];
-      if (earlier.isEmpty) {
-        throw const DriveKeyRecordException('no earlier keys');
-      }
+      _checkEarlier(key, earlier);
       return OpenedDriveKeyRecord(key.id, earlier);
     } on DriveKeyRecordException {
       rethrow;
@@ -281,6 +310,26 @@ class DriveKeyVersions {
         ..._uuidBytes(driveId),
         ..._uuidBytes(keyId),
       ];
+}
+
+/// What a record's list of earlier keys must be: the drive's original key
+/// first, then keys with their own ids, none of them twice and none of them
+/// the record's own key.
+void _checkEarlier(DriveKeyVersion key, List<DriveKeyVersion> earlier) {
+  if (earlier.isEmpty || earlier.first.id != originalDriveKeyId) {
+    throw const DriveKeyRecordException('the original key comes first');
+  }
+  for (var i = 0; i < earlier.length; i++) {
+    final k = earlier[i];
+    if (k.id == key.id || _same(k.bytes, key.bytes)) {
+      throw const DriveKeyRecordException('a record does not list its key');
+    }
+    for (var j = 0; j < i; j++) {
+      if (earlier[j].id == k.id || _same(earlier[j].bytes, k.bytes)) {
+        throw const DriveKeyRecordException('a key is listed twice');
+      }
+    }
+  }
 }
 
 Uint8List _uuidBytes(String id) {

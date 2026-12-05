@@ -32,7 +32,7 @@ const original = Buffer.from(v.rows[0].key, 'hex');        // the drive's first 
 const id1 = '3f0e6c1a-8d2b-4f57-9a61-0c5d7e2b4a10';
 const id2 = 'b7a4d9e2-15c3-4e88-a0f6-92d1c3b5e7f4';
 const k1 = versionKey(v.rows[1].stretched, id1);
-const k2 = versionKey(v.rows[2].stretched, id2);
+const k2 = versionKey(v.rows[3].stretched, id2);
 const iv1 = det('iv1', 12), iv2 = det('iv2', 12);
 const r1 = seal(k1, id1, [{ id: 'original', key: b64u(original) }], iv1);
 const r2 = seal(k2, id2, [{ id: 'original', key: b64u(original) }, { id: id1, key: b64u(k1) }], iv2);
@@ -40,11 +40,11 @@ const r2 = seal(k2, id2, [{ id: 'original', key: b64u(original) }, { id: id1, ke
 const k1b = versionKey(v.rows[1].stretched, id2);
 
 writeFileSync(`${repo}/test/core/crypto/drive_key_versions_vectors.json`, JSON.stringify({
-  note: 'Drive key versions (docs/ArweaveFS.md, "Drive key versions"). Made with Node\'s HKDF and AES-GCM from the stretched passwords in drive_key_argon2id_vectors.json (rows 0, 1, 2); matched by ArDrive web\'s Dart code.',
+  note: 'Drive key versions (docs/ArweaveFS.md, "Drive key versions"). Made with Node\'s HKDF and AES-GCM from the stretched passwords in drive_key_argon2id_vectors.json (rows 0, 1, 3); matched by ArDrive web\'s Dart code.',
   driveId: v.driveId, sig: v.sig, original: hex(original),
   records: [
     { keyId: id1, passwordRow: 1, key: hex(k1), recordKey: hex(recordKey(k1)), iv: hex(iv1), ...r1 },
-    { keyId: id2, passwordRow: 2, key: hex(k2), recordKey: hex(recordKey(k2)), iv: hex(iv2), ...r2 },
+    { keyId: id2, passwordRow: 3, key: hex(k2), recordKey: hex(recordKey(k2)), iv: hex(iv2), ...r2 },
   ],
   samePasswordOtherId: { keyId: id2, passwordRow: 1, key: hex(k1b) },
 }, null, 2) + '\n');

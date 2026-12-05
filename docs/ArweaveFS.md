@@ -289,7 +289,13 @@ data      = AES-256-GCM(key = recordKey, iv = Cipher-IV, plain,
             the ciphertext followed by the 16-byte tag
 ```
 
-`keys` lists **every** key the drive had before this one, so a single entity is enough and a reader never follows a chain. A `Drive-Key-Id` is a random version 4 UUID, never the nil UUID. Test vectors: `test/core/crypto/drive_key_versions_vectors.json`.
+`keys` lists **every** key the drive had before this one, so a single entity is enough and a reader never follows a chain. The original key is always there, and first. No key and no id is listed twice, and the record's own key is not listed.
+
+- A `Drive-Key-Id` is a random version 4 UUID, never the nil UUID, written in lowercase with hyphens. `driveId` and `keyId` in the JSON are lowercase too; a reader lowercases the tags before comparing.
+- When the 4 bytes and the JSON already fill a multiple of 1024, no zeros are added. A reader takes the JSON by its length and ignores what follows.
+- A reader may accept base64url with padding. A writer never writes it.
+- `data` is at most 1 MiB. A reader refuses more.
+- A record that breaks any of these is not a record: a reader ignores it. Test vectors: `test/core/crypto/drive_key_versions_vectors.json`.
 
 **The `Drive-Key-Id` tag.** A Drive, Folder or File metadata transaction, a File data transaction, and a Drive State transaction encrypted with a key other than the original carry `Drive-Key-Id: <that key's id>`. Entities under the original key carry no such tag, so every drive whose password never changed is exactly as before.
 
@@ -305,7 +311,7 @@ Rules for a reader:
 
 - Query the owner's `drive-key` entities. Try the password on **every** one of a drive's entities, not only the latest. One that doesn't open is ignored, as long as another does: an entity nobody can open must not lock a drive.
 - After opening, check that `driveId` and `keyId` inside match the tags. The tags alone prove nothing.
-- The ring is the original key, when the password or a record gives it, and every key in every record that opened. Compare keys by their bytes.
+- The ring is every key in every record that opened, with the keys that opened them. If two opened records give one id two keys, or one key two ids, or list each other's keys, the drive can't be opened from them: report it, don't guess.
 - **The current key** is the key of an opened entity that no opened record lists in `keys`. If there are two (two clients changed the password at once), take the one whose record lists more keys, then the greater `Drive-Key-Id` as text. Never use `Unix-Time` for this, and never the drive's latest Drive entity: an older client can still write one under an earlier key.
 - If a drive has `drive-key` entities and the password opens none of them but does make the original key, the password was changed. Don't unlock the drive for writing.
 - `Drive-Key-Id` on an entity is a hint. Try the key it names, then the rest of the ring.
