@@ -1,0 +1,358 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
+import 'package:ardrive/locked_drives/domain/drive_key_records.dart';
+import 'package:ardrive/services/arweave/graphql/graphql.dart';
+import 'package:ardrive_utils/ardrive_utils.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// Listing and opening a drive's `drive-key` records (docs/ArweaveFS.md,
+/// "Drive key versions"). Records decide which key is current; a failure to
+/// read them is never "none" and never "wrong password".
+void main() {
+  const owner = 'owner-address';
+  const driveId = '5f0c4d0a-1b2c-4d3e-8f90-a1b2c3d4e5f6';
+  const otherDrive = '6a1d5e1b-2c3d-4e4f-9a01-b2c3d4e5f6a7';
+  const keyId1 = '11111111-1111-4111-8111-111111111111';
+  const keyId2 = '22222222-2222-4222-8222-222222222222';
+  const keyId3 = '33333333-3333-4333-8333-333333333333';
+
+  final signature = Uint8List.fromList(List.filled(512, 5));
+  Uint8List stretchedOf(int password) =>
+      Uint8List.fromList(List.filled(32, password));
+  final original = DriveKeyVersion(originalDriveKeyId, List.filled(32, 7));
+  final junkBody = Uint8List(64);
+
+  Future<DriveKeyVersion> keyOf(int password, String keyId,
+          {String drive = driveId}) =>
+      DriveKeyVersions.key(
+        stretched: stretchedOf(password),
+        walletSignature: signature,
+        driveId: drive,
+        keyId: keyId,
+      );
+
+  var txCount = 0;
+  final bodies = <String, Uint8List>{};
+
+  /// A posted transaction tagged as a record. With [sealed] it is a real
+  /// one; otherwise its body is [body].
+  TransactionCommonMixin tx(
+    String keyId, {
+    SealedDriveKeyRecord? sealed,
+    Uint8List? body,
+    String drive = driveId,
+    String from = owner,
+    String? cipher = 'AES256-GCM',
+    String? iv,
+  }) {
+    final id = 'record-${txCount++}';
+    bodies[id] = body ?? sealed?.data ?? junkBody;
+    return DriveEntityHistory$Query$TransactionConnection$TransactionEdge$Transaction
+        .fromJson({
+      'id': id,
+      'owner': {'address': from},
+      'bundledIn': null,
+      'tags': <dynamic>[
+        {'name': EntityTag.entityType, 'value': EntityTypeTag.driveKey},
+        {'name': EntityTag.driveId, 'value': drive},
+        {'name': driveKeyIdTag, 'value': keyId},
+        if (cipher != null) {'name': EntityTag.cipher, 'value': cipher},
+        {
+          'name': EntityTag.cipherIv,
+          'value': iv ??
+              base64Url
+                  .encode(sealed?.iv ?? List.filled(12, 1))
+                  .replaceAll('=', ''),
+        },
+      ],
+      'block': {'height': 100, 'timestamp': 1700000000},
+    });
+  }
+
+  /// A record that [password] opens, introducing [keyId] after [earlier].
+  Future<SealedDriveKeyRecord> seal(
+    int password,
+    String keyId,
+    List<DriveKeyVersion> earlier, {
+    String drive = driveId,
+  }) async =>
+      DriveKeyVersions.seal(
+        driveId: drive,
+        key: await keyOf(password, keyId, drive: drive),
+        earlier: earlier,
+      );
+
+  Future<TransactionCommonMixin> record(
+    int password,
+    String keyId,
+    List<DriveKeyVersion> earlier, {
+    String drive = driveId,
+  }) async =>
+      tx(keyId,
+          sealed: await seal(password, keyId, earlier, drive: drive),
+          drive: drive);
+
+  late List<TransactionCommonMixin> posted;
+  late int listings;
+  late int perDriveListings;
+  late int bodyReads;
+  late bool listingFails;
+  late Set<String> unreadableBodies;
+
+  DriveKeyRecordReader reader() => DriveKeyRecordReader(
+        page: (owner, {driveId, required after}) async {
+          if (listingFails) throw Exception('offline');
+          if (after.isEmpty) {
+            driveId == null ? listings++ : perDriveListings++;
+          }
+          final all = [
+            for (final t in posted)
+              if (driveId == null || t.getTag(EntityTag.driveId) == driveId) t,
+          ];
+          final start = after.isEmpty ? 0 : int.parse(after);
+          final end = (start + 100).clamp(0, all.length);
+          return (
+            transactions: all.sublist(start, end),
+            nextCursor: end < all.length ? '$end' : null,
+          );
+        },
+        body: (txId) async {
+          bodyReads++;
+          if (unreadableBodies.contains(txId)) throw Exception('offline');
+          return bodies[txId]!;
+        },
+      );
+
+  setUp(() {
+    txCount = 0;
+    bodies.clear();
+    posted = [];
+    listings = 0;
+    perDriveListings = 0;
+    bodyReads = 0;
+    listingFails = false;
+    unreadableBodies = {};
+  });
+
+  group('listing', () {
+    test('one listing for the account serves every drive', () async {
+      posted = [
+        await record(1, keyId1, [original]),
+        await record(1, keyId2, [original], drive: otherDrive),
+      ];
+      final r = reader();
+
+      expect((await r.recordsOf(owner, driveId)).single.sealed.keyId, keyId1);
+      expect(
+          (await r.recordsOf(owner, otherDrive)).single.sealed.keyId, keyId2);
+      expect(await r.recordsOf(owner, 'a-drive-with-none'), isEmpty);
+      expect(listings, 1);
+
+      // A record never changes: its body is read once.
+      await r.recordsOf(owner, driveId);
+      expect(bodyReads, 2);
+
+      r.refresh(owner);
+      await r.recordsOf(owner, driveId);
+      expect(listings, 2);
+      expect(bodyReads, 2);
+    });
+
+    test('a listing that fails is not "none", and is asked again', () async {
+      posted = [
+        await record(1, keyId1, [original])
+      ];
+      final r = reader();
+      listingFails = true;
+
+      await expectLater(r.recordsOf(owner, driveId),
+          throwsA(isA<DriveKeyRecordsUnreadException>()));
+
+      listingFails = false;
+      expect(await r.recordsOf(owner, driveId), hasLength(1));
+    });
+
+    test('a record whose body cannot be read is not skipped', () async {
+      posted = [
+        await record(1, keyId1, [original])
+      ];
+      unreadableBodies = {posted.single.id};
+
+      await expectLater(reader().recordsOf(owner, driveId),
+          throwsA(isA<DriveKeyRecordsUnreadException>()));
+    });
+
+    test(
+        'an account with more records than one listing reads is read '
+        'drive by drive', () async {
+      final mine = await record(1, keyId1, [original]);
+      posted = [
+        for (var i = 0; i < DriveKeyRecordReader.maxListed + 1; i++)
+          tx(keyId2, drive: otherDrive),
+        mine,
+      ];
+      final r = reader();
+
+      expect((await r.recordsOf(owner, driveId)).single.txId, mine.id);
+      expect(listings, 1);
+      expect(perDriveListings, 1);
+      // One drive with that many is refused, not read in part.
+      await expectLater(r.recordsOf(owner, otherDrive),
+          throwsA(isA<DriveKeyRecordsUnreadException>()));
+    });
+
+    test('junk is left out and stops nothing', () async {
+      final good = await record(1, keyId1, [original]);
+      posted = [
+        tx('not-a-uuid'),
+        tx(originalDriveKeyId),
+        tx('00000000-0000-0000-0000-000000000000'),
+        tx('ABCDEF12-3456-4789-8ABC-DEF123456789'),
+        tx(keyId2, cipher: 'AES256-CTR'),
+        tx(keyId2, cipher: null),
+        tx(keyId2, iv: 'AAAA'),
+        tx(keyId2, from: 'someone-else'),
+        tx(keyId2, body: Uint8List(DriveKeyRecordReader.maxRecordLength + 1)),
+        good,
+      ];
+
+      final records = await reader().recordsOf(owner, driveId);
+
+      expect([for (final r in records) r.txId], [good.id]);
+    });
+  });
+
+  group('opening', () {
+    Future<DriveKeyRecordsOutcome> open(int password) async =>
+        openDriveKeyRecords(
+          driveId: driveId,
+          records: await reader().recordsOf(owner, driveId),
+          stretched: stretchedOf(password),
+          signature: signature,
+        );
+
+    test('the newest record gives the current key and every earlier one',
+        () async {
+      final k1 = await keyOf(1, keyId1);
+      posted = [
+        await record(2, keyId2, [original, k1]),
+        await record(1, keyId1, [original]),
+      ];
+
+      final outcome = await open(2) as DriveKeyRecordsOpened;
+
+      expect(outcome.ring.current.id, keyId2);
+      expect({for (final k in outcome.ring.keys) k.id},
+          {originalDriveKeyId, keyId1, keyId2});
+      // The first change's record is another password's.
+      expect(outcome.unopenedTxIds, [posted[1].id]);
+    });
+
+    test('the same password on both changes opens both', () async {
+      final k1 = await keyOf(1, keyId1);
+      posted = [
+        await record(1, keyId2, [original, k1]),
+        await record(1, keyId1, [original]),
+      ];
+
+      final outcome = await open(1) as DriveKeyRecordsOpened;
+
+      expect(outcome.ring.current.id, keyId2);
+      expect(outcome.unopenedTxIds, isEmpty);
+    });
+
+    test(
+        'an old password that opens only an earlier record is told a record '
+        'stays unopened', () async {
+      final k1 = await keyOf(1, keyId1);
+      posted = [
+        await record(2, keyId2, [original, k1]),
+        await record(1, keyId1, [original]),
+      ];
+
+      final outcome = await open(1) as DriveKeyRecordsOpened;
+
+      // The caller keeps the drive read-only on this.
+      expect(outcome.ring.current.id, keyId1);
+      expect(outcome.unopenedTxIds, [posted[0].id]);
+    });
+
+    test('no record opens', () async {
+      posted = [
+        await record(1, keyId1, [original])
+      ];
+
+      expect(await open(9), isA<DriveKeyRecordsNotOpened>());
+    });
+
+    test('a record copied from another drive does not open here', () async {
+      final elsewhere = await seal(1, keyId1, [original], drive: otherDrive);
+      posted = [tx(keyId1, sealed: elsewhere)];
+
+      expect(await open(1), isA<DriveKeyRecordsNotOpened>());
+    });
+
+    test('a record posted twice counts once', () async {
+      final sealed = await seal(1, keyId1, [original]);
+      posted = [tx(keyId1, sealed: sealed), tx(keyId1, sealed: sealed)];
+
+      final outcome = await open(1) as DriveKeyRecordsOpened;
+
+      expect(outcome.ring.current.id, keyId1);
+      expect(outcome.unopenedTxIds, isEmpty);
+    });
+
+    test(
+        'junk under a key id whose real record opened is not held against '
+        'the drive', () async {
+      posted = [
+        tx(keyId1),
+        await record(1, keyId1, [original]),
+      ];
+
+      final outcome = await open(1) as DriveKeyRecordsOpened;
+
+      expect(outcome.unopenedTxIds, isEmpty);
+    });
+
+    test('junk under its own key id leaves the drive with an unopened record',
+        () async {
+      posted = [
+        tx(keyId3),
+        await record(1, keyId1, [original]),
+      ];
+
+      final outcome = await open(1) as DriveKeyRecordsOpened;
+
+      expect(outcome.ring.current.id, keyId1);
+      expect(outcome.unopenedTxIds, [posted[0].id]);
+    });
+
+    test('two changes at once with one password: every app picks the same key',
+        () async {
+      posted = [
+        await record(1, keyId1, [original]),
+        await record(1, keyId2, [original]),
+      ];
+
+      final outcome = await open(1) as DriveKeyRecordsOpened;
+
+      // Neither lists the other: the greater id.
+      expect(outcome.ring.current.id, keyId2);
+      expect(outcome.ring.keys, hasLength(3));
+    });
+
+    test('records that list each other are refused', () async {
+      final k1 = await keyOf(1, keyId1);
+      final k2 = await keyOf(1, keyId2);
+      posted = [
+        await record(1, keyId1, [original, k2]),
+        await record(1, keyId2, [original, k1]),
+      ];
+
+      expect(await open(1), isA<DriveKeyRecordsContradict>());
+    });
+  });
+}

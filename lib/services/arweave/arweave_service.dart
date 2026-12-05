@@ -1487,6 +1487,50 @@ class ArweaveService {
     return firstTx;
   }
 
+  /// One page of [owner]'s `drive-key` records, newest first: all of them,
+  /// or only [driveId]'s. Throws when GraphQL can't answer.
+  Future<
+      ({
+        List<TransactionCommonMixin> transactions,
+        String? nextCursor,
+      })> driveKeyRecordPage(
+    String owner, {
+    String? driveId,
+    required String after,
+  }) async {
+    final List<({String cursor, TransactionCommonMixin node})> edges;
+    final bool hasNextPage;
+    if (driveId == null) {
+      final data = (await graphQLRetry.execute(OwnerDriveKeyRecordsQuery(
+        variables:
+            OwnerDriveKeyRecordsArguments(after: after, ownerAddress: owner),
+      )))
+          .data;
+      if (data == null) throw StateError('GraphQL returned no data');
+      edges = [
+        for (final e in data.transactions.edges)
+          (cursor: e.cursor, node: e.node),
+      ];
+      hasNextPage = data.transactions.pageInfo.hasNextPage;
+    } else {
+      final data = (await graphQLRetry.execute(DriveKeyRecordsOfDriveQuery(
+        variables: DriveKeyRecordsOfDriveArguments(
+            after: after, ownerAddress: owner, driveId: driveId),
+      )))
+          .data;
+      if (data == null) throw StateError('GraphQL returned no data');
+      edges = [
+        for (final e in data.transactions.edges)
+          (cursor: e.cursor, node: e.node),
+      ];
+      hasNextPage = data.transactions.pageInfo.hasNextPage;
+    }
+    return (
+      transactions: [for (final e in edges) e.node],
+      nextCursor: hasNextPage && edges.isNotEmpty ? edges.last.cursor : null,
+    );
+  }
+
   /// The drive signature, read through the multi-gateway waterfall.
   ///
   /// This is the login path (`ArDriveAuth`), where one unreachable gateway
