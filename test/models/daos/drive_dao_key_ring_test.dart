@@ -258,18 +258,20 @@ void main() {
 
   test('a row given another key keeps nothing of the old ring', () async {
     await remember(driveId, ring);
-    // Attached again with the key the drive was created with.
+    // A key that is no part of the ring. (One of its earlier keys would
+    // change nothing: the drive never goes back to one.)
+    final other = List.filled(32, 66);
     await dao.writeDriveEntity(
       name: 'drive',
       entity: entity(driveId),
-      driveKey: DriveKey(original.key, true),
+      driveKey: DriveKey(SecretKey(other), true),
       profileKey: deviceKey,
     );
 
     for (final reload in [false, true]) {
       if (reload) await newSession();
       final read = await dao.getDriveKeyRing(driveId, profileKey: deviceKey);
-      expect(keysOf(read), {originalDriveKeyId: original.bytes});
+      expect(keysOf(read), {originalDriveKeyId: other});
       expect(read!.current.id, originalDriveKeyId);
     }
     expect(await storedRows(), 0);
@@ -314,12 +316,35 @@ void main() {
       () async {
     await remember(driveId, ring);
     await newSession();
+    final unrelated = SecretKey(List.filled(32, 77));
     await dao.updateUserDrives(
-        {entity(driveId): DriveKey(original.key, true)}, deviceKey);
+        {entity(driveId): DriveKey(unrelated, true)}, deviceKey);
 
     final read = await dao.getDriveKeyRing(driveId, profileKey: deviceKey);
-    expect(keysOf(read), {originalDriveKeyId: original.bytes});
+    expect(keysOf(read), {originalDriveKeyId: List.filled(32, 77)});
     expect(await storedRows(), 0);
+  });
+
+  test('a write of an earlier key never takes the drive back to it', () async {
+    await remember(driveId, ring);
+
+    // With the ring in memory, and after a reload.
+    for (final reload in [false, true]) {
+      if (reload) await newSession();
+      for (final earlier in [original, first]) {
+        await dao.updateUserDrives(
+            {entity(driveId): DriveKey(earlier.key, true)}, deviceKey);
+        await dao.writeDriveEntity(
+          name: 'drive',
+          entity: entity(driveId),
+          driveKey: DriveKey(earlier.key, true),
+          profileKey: deviceKey,
+        );
+      }
+      final read = await dao.getDriveKeyRing(driveId, profileKey: deviceKey);
+      expect(keysOf(read), whole, reason: 'reload: $reload');
+      expect(read!.current.id, keyId2);
+    }
   });
 
   test(
@@ -456,6 +481,104 @@ void main() {
       expect(await dao.persistInMemoryDriveKeys(deviceKey), isEmpty);
       await expectNothingStored();
     });
+  });
+
+  group('a writer that decided before another one committed decides again:',
+      () {
+    // Runs once, after the first writer has wrapped its keys and before
+    // its transaction.
+    void meanwhile(Future<void> Function() other) {
+      var ran = 0;
+      dao.afterKeysWrappedForTesting = () async {
+        dao.afterKeysWrappedForTesting = null;
+        ran++;
+        await other();
+      };
+      addTearDown(() => expect(ran, 1));
+    }
+
+    test('a same-key rewrite does not undo a ring stored meanwhile', () async {
+      // The row holds the original key alone, and memory holds no ring.
+      await remember(driveId, DriveKeyRing.original(original.bytes));
+      await newSession();
+
+      meanwhile(() async {
+        await dao.putDriveKeyRing(driveId: driveId, ring: ring);
+        await dao.writeDriveEntity(
+          name: 'drive',
+          entity: entity(driveId),
+          driveKey: DriveKey(second.key, true),
+          profileKey: deviceKey,
+        );
+      });
+      await dao.updateUserDrives(
+          {entity(driveId): DriveKey(original.key, true)}, deviceKey);
+      await newSession();
+
+      // The stale rewrite of the original key changed nothing.
+      final read = await dao.getDriveKeyRing(driveId, profileKey: deviceKey);
+      expect(keysOf(read), whole);
+      expect(read!.current.id, keyId2);
+    });
+
+    test('an older ring wrapped earlier does not replace a newer one',
+        () async {
+      final older = DriveKeyRing.stored(current: first, earlier: [original]);
+      await remember(driveId, older);
+
+      meanwhile(() async {
+        await dao.putDriveKeyRing(driveId: driveId, ring: ring);
+        await dao.writeDriveEntity(
+          name: 'drive',
+          entity: entity(driveId),
+          driveKey: DriveKey(second.key, true),
+          profileKey: deviceKey,
+        );
+      });
+      await dao.updateUserDrives(
+          {entity(driveId): DriveKey(first.key, true)}, deviceKey);
+      await newSession();
+
+      // The stale write of the older ring's key changed nothing.
+      final read = await dao.getDriveKeyRing(driveId, profileKey: deviceKey);
+      expect(keysOf(read), whole);
+      expect(read!.current.id, keyId2);
+    });
+  });
+
+  test('a row whose key this device key cannot open keeps its ring untouched',
+      () async {
+    await remember(driveId, ring);
+    await newSession();
+    final rowBefore = await dao.driveById(driveId: driveId).getSingle();
+    final keysBefore = await db.select(db.driveKeys).get();
+
+    await dao.updateUserDrives({entity(driveId): DriveKey(first.key, true)},
+        SecretKey(List.filled(32, 8)));
+
+    final row = await dao.driveById(driveId: driveId).getSingle();
+    expect(row.encryptedKey, rowBefore.encryptedKey);
+    expect(row.currentKeyId, rowBefore.currentKeyId);
+    expect(await db.select(db.driveKeys).get(), keysBefore);
+    expect(keysOf(await dao.getDriveKeyRing(driveId, profileKey: deviceKey)),
+        whole);
+  });
+
+  test('a drive detached while its key was being wrapped gets nothing stored',
+      () async {
+    await dao.writeDriveEntity(
+      name: 'drive',
+      entity: entity(driveId),
+      driveKey: DriveKey(second.key, true),
+    );
+    await dao.putDriveKeyRing(driveId: driveId, ring: ring);
+    dao.afterKeysWrappedForTesting = () async {
+      dao.afterKeysWrappedForTesting = null;
+      await (db.delete(db.drives)..where((d) => d.id.equals(driveId))).go();
+    };
+
+    expect(await dao.persistInMemoryDriveKeys(deviceKey), isEmpty);
+    expect(await storedRows(), 0);
   });
 
   test('stored keys that contradict each other are not a ring', () async {
