@@ -1361,6 +1361,7 @@ class _SyncRepository implements SyncRepository {
         // Invalidate drive caches so next sync re-fetches fresh data
         _userDrivesUpdateFuture = null;
         _arweave.clearUserDriveTxsCache();
+        _driveUnlocker.refreshKeyRecords();
 
         // Exactly 1.0, and only here.
         syncProgress = syncProgress.copyWith(
@@ -1855,6 +1856,7 @@ class _SyncRepository implements SyncRepository {
         // Invalidate drive caches so next sync re-fetches fresh data
         _userDrivesUpdateFuture = null;
         _arweave.clearUserDriveTxsCache();
+        _driveUnlocker.refreshKeyRecords();
 
         // Exactly 1.0, and only here.
         syncProgress = syncProgress.copyWith(
@@ -2390,6 +2392,8 @@ class _SyncRepository implements SyncRepository {
           password: checkedDrivePassword ?? password,
           storedKey: (driveId) =>
               _driveDao.getStoredDriveKey(driveId, cipherKey),
+          storedRing: (driveId) =>
+              _driveDao.getDriveKeyRing(driveId, profileKey: cipherKey),
           mayAskWallet: false,
           promptBudget: promptBudget,
           forgotten: forgotten.contains(driveId),

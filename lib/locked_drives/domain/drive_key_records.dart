@@ -76,12 +76,9 @@ class DriveKeyRecordReader {
   Future<({Map<String, List<TransactionCommonMixin>> byDrive, bool complete})>?
       _listing;
 
-  /// Starts a new listing for [owner]: call once at the start of a sync.
-  /// Nothing is read until a drive asks.
-  void refresh(String owner) {
-    _owner = owner;
-    _listing = null;
-  }
+  /// Starts a new listing: call once at the start of a sync, and when the
+  /// user acts (Unlock). Nothing is read until a drive asks.
+  void refresh() => _listing = null;
 
   /// Forgets everything. Called on sign-out.
   void clear() {
@@ -100,7 +97,10 @@ class DriveKeyRecordReader {
     String driveId,
   ) async {
     driveId = driveId.toLowerCase();
-    if (_owner != owner) refresh(owner);
+    if (_owner != owner) {
+      _owner = owner;
+      refresh();
+    }
 
     final List<TransactionCommonMixin> transactions;
     try {

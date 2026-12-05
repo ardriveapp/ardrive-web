@@ -1892,6 +1892,34 @@ class ArweaveService {
     }
   }
 
+  /// The first metadata transaction of [driveId] by [driveOwner]: the drive
+  /// as it was created, which is always under its original key. Null when
+  /// none is mined yet. Throws when GraphQL can't answer.
+  Future<TransactionCommonMixin?> getEarliestDriveTx(
+    String driveId,
+    String driveOwner, {
+    int maxRetries = defaultMaxRetries,
+  }) async {
+    final data = (await graphQLRetry.execute(
+      EarliestDriveEntityWithIdQuery(
+        variables: EarliestDriveEntityWithIdArguments(
+            driveId: driveId, owner: driveOwner),
+      ),
+      maxAttempts: maxRetries,
+    ))
+        .data;
+    if (data == null) throw StateError('GraphQL returned no data');
+    for (final edge in data.transactions.edges) {
+      // Mined ones come first; one still pending has no block to order by.
+      if (edge.node.block != null &&
+          doesTagsContainValidArFSVersion(
+              edge.node.tags.map((e) => Tag(e.name, e.value)).toList())) {
+        return edge.node;
+      }
+    }
+    return null;
+  }
+
   /// The newest valid metadata transaction of [driveId] by [driveOwner], or
   /// null when it has none. Its data is read by [getEntityDataBytes].
   ///

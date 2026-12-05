@@ -177,6 +177,7 @@ class _UnlockDriveDialogState extends State<UnlockDriveDialog> {
             widget.onUnlocked?.call(state.openedDriveIds);
             Navigator.of(context).pop();
           case UnlockDriveStatus.wrongPassword:
+          case UnlockDriveStatus.passwordChanged:
           case UnlockDriveStatus.networkError:
           case UnlockDriveStatus.walletFailed:
           case UnlockDriveStatus.idle:

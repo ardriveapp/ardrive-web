@@ -154,7 +154,7 @@ void main() {
       await r.recordsOf(owner, driveId);
       expect(bodyReads, 2);
 
-      r.refresh(owner);
+      r.refresh();
       await r.recordsOf(owner, driveId);
       expect(listings, 2);
       expect(bodyReads, 2);

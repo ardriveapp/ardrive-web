@@ -1088,6 +1088,9 @@ class ArDriveAuthImpl implements ArDriveAuth {
           return;
         case DriveUnlockFailure.wrongPassword:
         case DriveUnlockFailure.notTried:
+        // The password this drive had before its password was changed:
+        // it doesn't open the drive.
+        case DriveUnlockFailure.passwordChanged:
           continue;
         case DriveUnlockFailure.walletDeclined when outOfPrompts:
           // Not the user: the budget (a v1 drive whose own signature isn't
