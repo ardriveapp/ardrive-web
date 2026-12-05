@@ -15,6 +15,7 @@ void main() {
         Tag(arFsTagName, '0.14'),
         Tag(arFsTagName, '0.15'),
         Tag(arFsTagName, '0.16'),
+        Tag(arFsTagName, '0.17'),
       ];
 
       for (final tag in tags) {
@@ -26,7 +27,7 @@ void main() {
         () {
       final tags = [
         Tag(arFsTagName, '0.9'),
-        Tag(arFsTagName, '0.17'),
+        Tag(arFsTagName, '0.18'),
         Tag(arFsTagName, 'Supercalifragilisticoespialidoso'),
       ];
 
