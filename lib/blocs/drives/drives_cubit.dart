@@ -332,7 +332,7 @@ class DrivesCubit extends Cubit<DrivesState> {
 
     _resetDriveSelection(driveId);
     await Future.delayed(const Duration(seconds: 1));
-    await _driveDao.deleteDriveById(driveId: driveId);
+    await _driveDao.deleteDriveRow(driveId);
   }
 
   @override

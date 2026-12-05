@@ -194,7 +194,7 @@ Menus section.
 
 ### Database (Drift ORM)
 
-- Main database: `lib/models/database/database.dart` (currently `schemaVersion => 32`)
+- Main database: `lib/models/database/database.dart` (currently `schemaVersion => 33`)
 - Table definitions: `lib/models/tables/*.drift`
 - DAOs: `DriveDao`, `ProfileDao`, `ARNSDao`
 - Drift codegen options live in `build.yaml` (`named_parameters: true`); the same file

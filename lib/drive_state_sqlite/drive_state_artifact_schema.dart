@@ -418,6 +418,8 @@ const withheldDriveColumns = <String>{
   'encryptedKey',
   'driveKeyGenerated',
   'keyEncryptionIv',
+  // Which of the drive's keys this device stored: local, like the key.
+  'currentKeyId',
   'syncCursor',
   'lastBlockHeight',
   'importedArtifactTxId',

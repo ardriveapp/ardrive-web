@@ -97,7 +97,7 @@ void main() {
     );
 
     if (privacy == DrivePrivacyTag.private) {
-      // Exactly what `DriveDao._addDriveKeyToDriveCompanion` writes, so that
+      // Exactly what `DriveDao._keyWrite` writes, so that
       // `getDriveKey` reads the drive key back out.
       final encryption = await AesGcm.with256bits().encrypt(
         await driveKey.extractBytes(),
