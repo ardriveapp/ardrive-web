@@ -660,6 +660,24 @@ void main() {
     expect(await dao.allDrives().get(), isEmpty);
   });
 
+  test(
+      'a cached ring is not stored over a lone key the given device key '
+      'cannot open', () async {
+    await remember(driveId, DriveKeyRing.original(original.bytes));
+    await newSession();
+    await dao.putDriveKeyRing(driveId: driveId, ring: ring);
+    final rowBefore = await dao.driveById(driveId: driveId).getSingle();
+
+    // A writer whose device key predates a sign-in password change.
+    await dao.updateUserDrives({entity(driveId): DriveKey(second.key, true)},
+        SecretKey(List.filled(32, 8)));
+
+    final row = await dao.driveById(driveId: driveId).getSingle();
+    expect(row.encryptedKey, rowBefore.encryptedKey);
+    expect(row.currentKeyId, isNull);
+    expect(await storedRows(), 0);
+  });
+
   test('a row whose key this device key cannot open keeps its ring untouched',
       () async {
     await remember(driveId, ring);
