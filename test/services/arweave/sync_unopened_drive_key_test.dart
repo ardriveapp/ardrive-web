@@ -39,6 +39,7 @@ void main() {
     String id, {
     String? driveKeyId,
     String type = EntityTypeTag.folder,
+    String? cipher = 'AES256-GCM',
   }) =>
       DriveEntityHistoryTransactionModel(
         transactionCommonMixin:
@@ -51,7 +52,7 @@ void main() {
             {'name': EntityTag.entityType, 'value': type},
             {'name': EntityTag.driveId, 'value': driveId},
             {'name': EntityTag.folderId, 'value': 'folder-$id'},
-            {'name': EntityTag.cipher, 'value': 'AES256-GCM'},
+            if (cipher != null) {'name': EntityTag.cipher, 'value': cipher},
             {
               'name': EntityTag.cipherIv,
               'value': base64Url.encode(List.filled(12, 3)),
@@ -118,6 +119,35 @@ void main() {
     gatewayReturnsSealedBodies();
 
     final history = await parse([folderTx('broken')]);
+
+    expect(history.unopenedKeyedTxIds, isEmpty);
+  });
+
+  test(
+      'one whose tags are broken is a broken entity whatever the key, '
+      'not held for another', () async {
+    gatewayReturnsSealedBodies();
+
+    final history = await parse([
+      folderTx('no-cipher', driveKeyId: keyId, cipher: null),
+      folderTx('unknown-cipher', driveKeyId: keyId, cipher: 'AES256-XYZ'),
+    ]);
+
+    expect(history.unopenedKeyedTxIds, isEmpty);
+  });
+
+  test('one the key opens but whose body is not JSON is a broken entity',
+      () async {
+    final sealed = await AesGcm.with256bits().encrypt(
+      utf8.encode('not json'),
+      secretKey: heldKey,
+      nonce: List.filled(12, 3),
+    );
+    when(() => api.getSandboxedTx(any())).thenAnswer((_) async =>
+        Response.bytes(
+            Uint8List.fromList(sealed.concatenation(nonce: false)), 200));
+
+    final history = await parse([folderTx('garbled', driveKeyId: keyId)]);
 
     expect(history.unopenedKeyedTxIds, isEmpty);
   });

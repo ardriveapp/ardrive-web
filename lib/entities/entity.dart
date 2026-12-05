@@ -196,7 +196,14 @@ abstract class EntityWithCustomMetadata extends Entity {
 class EntityTransactionParseException implements UntrackedException {
   final String transactionId;
 
-  EntityTransactionParseException({required this.transactionId});
+  /// Why it failed, when known. [EntityKeyRejectedException] means another
+  /// drive key may open it.
+  final Object? cause;
+
+  EntityTransactionParseException({required this.transactionId, this.cause});
+
+  /// Its metadata is well formed and the drive key given did not open it.
+  bool get keyRejected => cause is EntityKeyRejectedException;
 }
 
 class EntityTransactionDataNetworkException implements Exception {

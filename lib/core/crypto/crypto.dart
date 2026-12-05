@@ -307,10 +307,18 @@ class ArDriveCrypto {
           nonce: cipherIv,
         );
 
-        final decryptedDataAsListInt = await aesGcm.decrypt(
-          secretBox,
-          secretKey: key,
-        );
+        final List<int> decryptedDataAsListInt;
+        try {
+          decryptedDataAsListInt = await aesGcm.decrypt(
+            secretBox,
+            secretKey: key,
+          );
+        } on SecretBoxAuthenticationError {
+          throw EntityKeyRejectedException(
+            corruptedDataAppVersion: transaction.getTag(EntityTag.appVersion),
+            corruptedTransactionId: transaction.id,
+          );
+        }
 
         decryptedData = Uint8List.fromList(decryptedDataAsListInt);
       } else {
@@ -320,10 +328,22 @@ class ArDriveCrypto {
         );
       }
 
-      final jsonStr = utf8.decode(decryptedData);
-      final jsonMap = json.decode(jsonStr);
+      final Object? jsonMap;
+      try {
+        jsonMap = json.decode(utf8.decode(decryptedData));
+      } on FormatException {
+        // AES-CTR has no tag: a wrong key shows only as bytes that are not
+        // JSON. GCM got here with the right key, so its body is malformed.
+        if (cipher == Cipher.aes256ctr) {
+          throw EntityKeyRejectedException(
+            corruptedDataAppVersion: transaction.getTag(EntityTag.appVersion),
+            corruptedTransactionId: transaction.id,
+          );
+        }
+        rethrow;
+      }
 
-      return jsonMap;
+      return jsonMap as Map<String, dynamic>?;
     } catch (e) {
       if (e is ArDriveDecryptionException) {
         rethrow;
@@ -490,4 +510,15 @@ class _GivenSignature implements Signer {
     signedMessage = message;
     return _signature;
   }
+}
+
+/// The key given did not open an entity's metadata: its tags and body are
+/// well formed, so another key may. Anything else that stops it opening (a
+/// missing or unknown cipher, a bad IV, a malformed body) is a
+/// [TransactionDecryptionException] of another kind and no key mends it.
+class EntityKeyRejectedException extends TransactionDecryptionException {
+  EntityKeyRejectedException({
+    super.corruptedDataAppVersion,
+    super.corruptedTransactionId,
+  });
 }

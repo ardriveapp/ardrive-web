@@ -165,7 +165,8 @@ class FileEntity extends EntityWithCustomMetadata {
       return file;
     } catch (e, s) {
       logger.e('Failed to parse transaction: ${transaction.id}', e, s);
-      throw EntityTransactionParseException(transactionId: transaction.id);
+      throw EntityTransactionParseException(
+          transactionId: transaction.id, cause: e);
     }
   }
 
