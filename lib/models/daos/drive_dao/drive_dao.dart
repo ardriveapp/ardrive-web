@@ -1233,9 +1233,12 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     final current = stored.current;
     if (stored.row?.encryptedKey != null) {
       if (current == null || !stored.readable) {
-        // Unless it is a lone key nothing opens: that one is replaced, as
-        // it always was.
-        if (current != null || stored.hasRing) return untouched;
+        // Unless it is a lone key nothing opens and a lone key is being
+        // written: that one is replaced, as it always was. A ring is never
+        // stored over a key the given device key can't open.
+        final writesRing =
+            memoryRing != null && memoryRing.holdsAsCurrent(keyBytes);
+        if (current != null || stored.hasRing || writesRing) return untouched;
       } else if (stored.earlier.any((k) => _sameBytes(k.bytes, keyBytes))) {
         return untouched;
       }
