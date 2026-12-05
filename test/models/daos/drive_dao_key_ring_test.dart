@@ -290,12 +290,75 @@ void main() {
     expect(read!.current.id, keyId2);
   });
 
+  test('after a reload, writing the same key again keeps the ring', () async {
+    await remember(driveId, ring);
+    await newSession();
+
+    // Nothing in memory says what ring this key belongs to: the row does.
+    await dao.updateUserDrives(
+        {entity(driveId): DriveKey(second.key, true)}, deviceKey);
+    await dao.writeDriveEntity(
+      name: 'drive',
+      entity: entity(driveId),
+      driveKey: DriveKey(second.key, true),
+      profileKey: deviceKey,
+    );
+
+    final read = await dao.getDriveKeyRing(driveId, profileKey: deviceKey);
+    expect(keysOf(read), whole);
+    expect(read!.current.id, keyId2);
+    expect(await storedRows(), 2);
+  });
+
+  test('after a reload, a batch write of another key leaves a lone key',
+      () async {
+    await remember(driveId, ring);
+    await newSession();
+    await dao.updateUserDrives(
+        {entity(driveId): DriveKey(original.key, true)}, deviceKey);
+
+    final read = await dao.getDriveKeyRing(driveId, profileKey: deviceKey);
+    expect(keysOf(read), {originalDriveKeyId: original.bytes});
+    expect(await storedRows(), 0);
+  });
+
+  test(
+      'a ring put with a device key from before a password change '
+      'changes nothing stored', () async {
+    await remember(driveId, ring);
+    final before = await db.select(db.driveKeys).get();
+    final staleKey = SecretKey(List.filled(32, 8));
+
+    await dao.putDriveKeyRing(
+        driveId: driveId,
+        ring: DriveKeyRing.stored(current: second, earlier: [original]),
+        profileKey: staleKey);
+    await newSession();
+
+    expect(await db.select(db.driveKeys).get(), before);
+    final read = await dao.getDriveKeyRing(driveId, profileKey: deviceKey);
+    expect(keysOf(read), whole);
+  });
+
+  test('a ring whose current key is not the row\'s is not stored beside it',
+      () async {
+    await remember(driveId, ring);
+    await dao.putDriveKeyRing(
+        driveId: driveId,
+        ring: DriveKeyRing.stored(current: first, earlier: [original]),
+        profileKey: deviceKey);
+    await newSession();
+
+    final read = await dao.getDriveKeyRing(driveId, profileKey: deviceKey);
+    expect(keysOf(read), whole);
+    expect(read!.current.id, keyId2);
+  });
+
   test('detaching from the menu, then attaching with the first password',
       () async {
     await remember(driveId, ring);
     // What DrivesCubit.detachDrive does.
-    await dao.deleteDriveById(driveId: driveId);
-    await dao.forgetDriveKeyRing(driveId);
+    await dao.deleteDriveRow(driveId);
     expect(await storedRows(), 0);
 
     await dao.writeDriveEntity(
