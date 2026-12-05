@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/core/crypto/drive_key_versions.dart';
+import 'package:ardrive/device_unlock/domain/device_key.dart';
 import 'package:ardrive/entities/entities.dart';
 import 'package:ardrive/models/database/database_helpers.dart';
 import 'package:ardrive/models/models.dart';
@@ -437,17 +440,23 @@ void main() {
           second.bytes);
     }
 
-    // The forget runs to its end after the write has checked the drive and
-    // wrapped its keys, and before the transaction that stores them.
+    // The forget begins after the write has decided and wrapped its keys,
+    // inside the write's transaction: as for real, it marks the drive at
+    // once and its own transaction waits for the write's to end. Started
+    // in the root zone so that it is not taken for part of that transaction.
+    Future<void>? forgetting;
     void forgetOnceKeysAreWrapped() {
-      var forgets = 0;
+      forgetting = null;
       dao.afterKeysWrappedForTesting = () async {
         dao.afterKeysWrappedForTesting = null;
-        forgets++;
-        await dao.keepDriveKeyForSession(
-            driveId: driveId, driveKey: DriveKey(second.key, true));
+        forgetting = Zone.root.run(() => dao.keepDriveKeyForSession(
+            driveId: driveId, driveKey: DriveKey(second.key, true)));
       };
-      addTearDown(() => expect(forgets, 1));
+    }
+
+    Future<void> forgotten() async {
+      expect(forgetting, isNotNull, reason: 'the forget never began');
+      await forgetting;
     }
 
     test('writeDriveEntity', () async {
@@ -459,6 +468,7 @@ void main() {
         driveKey: DriveKey(second.key, true),
         profileKey: deviceKey,
       );
+      await forgotten();
       await expectNothingStored();
     });
 
@@ -467,6 +477,7 @@ void main() {
       forgetOnceKeysAreWrapped();
       await dao.updateUserDrives(
           {entity(driveId): DriveKey(second.key, true)}, deviceKey);
+      await forgotten();
       await expectNothingStored();
     });
 
@@ -479,71 +490,174 @@ void main() {
       await dao.putDriveKeyRing(driveId: driveId, ring: ring);
       forgetOnceKeysAreWrapped();
       expect(await dao.persistInMemoryDriveKeys(deviceKey), isEmpty);
+      await forgotten();
       await expectNothingStored();
     });
   });
 
-  group('a writer that decided before another one committed decides again:',
-      () {
-    // Runs once, after the first writer has wrapped its keys and before
-    // its transaction.
-    void meanwhile(Future<void> Function() other) {
-      var ran = 0;
-      dao.afterKeysWrappedForTesting = () async {
-        dao.afterKeysWrappedForTesting = null;
-        ran++;
-        await other();
-      };
-      addTearDown(() => expect(ran, 1));
-    }
-
-    test('a same-key rewrite does not undo a ring stored meanwhile', () async {
-      // The row holds the original key alone, and memory holds no ring.
-      await remember(driveId, DriveKeyRing.original(original.bytes));
+  group('writers of one drive, whatever order they commit in:', () {
+    test('a ring put that knows less than what is stored drops nothing',
+        () async {
+      await remember(driveId, ring);
       await newSession();
 
-      meanwhile(() async {
-        await dao.putDriveKeyRing(driveId: driveId, ring: ring);
-        await dao.writeDriveEntity(
-          name: 'drive',
-          entity: entity(driveId),
-          driveKey: DriveKey(second.key, true),
-          profileKey: deviceKey,
-        );
-      });
+      await dao.putDriveKeyRing(
+          driveId: driveId,
+          ring: DriveKeyRing.stored(current: second, earlier: [original]),
+          profileKey: deviceKey);
+      await newSession();
+
+      expect(keysOf(await dao.getDriveKeyRing(driveId, profileKey: deviceKey)),
+          whole);
+    });
+
+    test('a row write whose session ring knows less drops nothing', () async {
+      await remember(driveId, ring);
+      await newSession();
+      // Memory only: a ring for the same current key with less history.
+      await dao.putDriveKeyRing(
+          driveId: driveId,
+          ring: DriveKeyRing.stored(current: second, earlier: [original]));
+
       await dao.updateUserDrives(
-          {entity(driveId): DriveKey(original.key, true)}, deviceKey);
+          {entity(driveId): DriveKey(second.key, true)}, deviceKey);
       await newSession();
 
-      // The stale rewrite of the original key changed nothing.
       final read = await dao.getDriveKeyRing(driveId, profileKey: deviceKey);
       expect(keysOf(read), whole);
       expect(read!.current.id, keyId2);
     });
 
-    test('an older ring wrapped earlier does not replace a newer one',
-        () async {
-      final older = DriveKeyRing.stored(current: first, earlier: [original]);
-      await remember(driveId, older);
+    test(
+        'a session ring that calls an earlier key current does not take the '
+        'stored drive back to it', () async {
+      await remember(driveId, ring);
+      await newSession();
+      await dao.putDriveKeyRing(
+          driveId: driveId,
+          ring: DriveKeyRing.stored(current: first, earlier: [original]),
+          profileKey: deviceKey);
 
-      meanwhile(() async {
-        await dao.putDriveKeyRing(driveId: driveId, ring: ring);
-        await dao.writeDriveEntity(
-          name: 'drive',
-          entity: entity(driveId),
-          driveKey: DriveKey(second.key, true),
-          profileKey: deviceKey,
-        );
-      });
       await dao.updateUserDrives(
           {entity(driveId): DriveKey(first.key, true)}, deviceKey);
       await newSession();
 
-      // The stale write of the older ring's key changed nothing.
       final read = await dao.getDriveKeyRing(driveId, profileKey: deviceKey);
       expect(keysOf(read), whole);
       expect(read!.current.id, keyId2);
     });
+
+    test('a ring stored while another writer was mid-write survives it',
+        () async {
+      await remember(driveId, DriveKeyRing.original(original.bytes));
+      await newSession();
+      Future<void>? other;
+      dao.afterKeysWrappedForTesting = () async {
+        dao.afterKeysWrappedForTesting = null;
+        other = Zone.root.run(() async {
+          await dao.putDriveKeyRing(driveId: driveId, ring: ring);
+          await dao.writeDriveEntity(
+            name: 'drive',
+            entity: entity(driveId),
+            driveKey: DriveKey(second.key, true),
+            profileKey: deviceKey,
+          );
+        });
+      };
+
+      await dao.updateUserDrives(
+          {entity(driveId): DriveKey(original.key, true)}, deviceKey);
+      await other;
+      // And a late rewrite of the original key after that.
+      await dao.updateUserDrives(
+          {entity(driveId): DriveKey(original.key, true)}, deviceKey);
+      await newSession();
+
+      final read = await dao.getDriveKeyRing(driveId, profileKey: deviceKey);
+      expect(keysOf(read), whole);
+      expect(read!.current.id, keyId2);
+    });
+  });
+
+  test('a key memory holds is not stored on a row another writer gave a key',
+      () async {
+    await dao.writeDriveEntity(
+      name: 'drive',
+      entity: entity(driveId),
+      driveKey: DriveKey(first.key, true),
+    );
+    // Stored by another writer after sign-in listed the row as keyless.
+    final row = await dao.driveById(driveId: driveId).getSingle();
+    final box = await wrapDriveKey(second.bytes, deviceKey, driveId);
+    await (db.update(db.drives)..where((d) => d.id.equals(driveId))).write(
+      DrivesCompanion(
+        encryptedKey: Value(box.concatenation(nonce: false)),
+        keyEncryptionIv: Value(Uint8List.fromList(box.nonce)),
+      ),
+    );
+    expect(row.encryptedKey, isNull);
+
+    // As sign-in would run it had it read the list before that write.
+    dao.afterKeysWrappedForTesting = null;
+    expect(await dao.persistInMemoryDriveKeys(deviceKey), isEmpty);
+    expect(
+        await (await dao.getDriveKey(driveId, deviceKey))!.key.extractBytes(),
+        second.bytes);
+  });
+
+  test(
+      'forgetting keeps the session on the newest key, even when a stale '
+      'write of an earlier key follows', () async {
+    await remember(driveId, ring);
+    await newSession();
+
+    expect(await dao.forgetDriveKey(driveId, deviceKey), isTrue);
+    await dao.updateUserDrives(
+        {entity(driveId): DriveKey(original.key, true)}, deviceKey);
+
+    final read = await dao.getDriveKeyRing(driveId);
+    expect(keysOf(read), whole);
+    expect(read!.current.id, keyId2);
+    expect(await storedRows(), 0);
+  });
+
+  test(
+      'a ring with one unreadable earlier key is not replaced by a write of '
+      'a key it holds', () async {
+    await remember(driveId, ring);
+    await newSession();
+    // One earlier key no longer opens with the device key.
+    await (db.update(db.driveKeys)..where((k) => k.keyId.equals(keyId1))).write(
+        DriveKeysCompanion(
+            encryptedKey: Value(Uint8List.fromList(List.filled(48, 1)))));
+    final before = await db.select(db.driveKeys).get();
+    final rowBefore = await dao.driveById(driveId: driveId).getSingle();
+
+    await dao.updateUserDrives(
+        {entity(driveId): DriveKey(original.key, true)}, deviceKey);
+
+    expect(await db.select(db.driveKeys).get(), before);
+    final row = await dao.driveById(driveId: driveId).getSingle();
+    expect(row.encryptedKey, rowBefore.encryptedKey);
+    expect(row.currentKeyId, keyId2);
+  });
+
+  test('discarding stored keys leaves a drive whose detach failed its ring',
+      () async {
+    await remember(driveId, ring);
+    // An earlier key beside no row at all goes; a drive's own stay until
+    // its own detach.
+    await db.into(db.driveKeys).insert(DriveKeysCompanion.insert(
+          driveId: 'no-such-drive',
+          keyId: originalDriveKeyId,
+          encryptedKey: Uint8List(48),
+          keyEncryptionIv: Uint8List(12),
+        ));
+
+    await dao.discardStoredDriveKeys(ownerAddress: 'someone');
+
+    expect(await db.select(db.driveKeys).get(), isEmpty);
+    expect(await dao.allDrives().get(), isEmpty);
   });
 
   test('a row whose key this device key cannot open keeps its ring untouched',

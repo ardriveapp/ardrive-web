@@ -430,6 +430,7 @@ class ProfileDao extends DatabaseAccessor<Database> with _$ProfileDaoMixin {
               .write(const DrivesCompanion(
             encryptedKey: Value(null),
             keyEncryptionIv: Value(null),
+            currentKeyId: Value(null),
           ));
           await into(db.forgottenDrives).insert(
             ForgottenDrivesCompanion.insert(driveId: driveId),
@@ -472,6 +473,7 @@ class ProfileDao extends DatabaseAccessor<Database> with _$ProfileDaoMixin {
             .write(const DrivesCompanion(
           encryptedKey: Value(null),
           keyEncryptionIv: Value(null),
+          currentKeyId: Value(null),
         ));
         await into(attachedDatabase.forgottenDrives).insert(
           ForgottenDrivesCompanion.insert(driveId: drive.id),
