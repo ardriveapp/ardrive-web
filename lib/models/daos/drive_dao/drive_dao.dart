@@ -251,7 +251,8 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
         wrapKey: profileKey,
         driveId: row.id,
       );
-    } on SecretBoxAuthenticationError {
+    } catch (_) {
+      // Not this device key's, or not a wrapped key at all.
       return null;
     }
   }
@@ -347,16 +348,19 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
           continue;
         }
 
-        final write = await _keyWrite(
-            DrivesCompanion(id: Value(drive.id)), profileKey, driveKey);
+        final plain = DrivesCompanion(id: Value(drive.id));
+        final prepared = await _keyWrite(plain, profileKey, driveKey);
         final stored = await transaction(() async {
           // Forgotten while its key was being wrapped: nothing is stored.
-          if (_sessionHeldDriveIds.contains(drive.id) ||
-              (await forgottenDriveIds()).contains(drive.id)) {
-            return false;
-          }
-          await (update(this.drives)..where((d) => d.id.equals(drive.id)))
+          if ((await forgottenDriveIds()).contains(drive.id)) return false;
+          final write =
+              await _atWriteTime(prepared, plain, profileKey, driveKey);
+          if (!_storesKey(write.drive)) return false;
+          final rows = await (update(this.drives)
+                ..where((d) => d.id.equals(drive.id)))
               .write(write.drive);
+          // Detached meanwhile: no row, so nothing beside it either.
+          if (rows == 0) return false;
           await _applyRingWrite(drive.id, write);
           return true;
         });
@@ -937,7 +941,8 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
       for (final (entity, plain, prepared, driveKey, createdAt) in prepared) {
         var driveCompanion = plain;
         if (prepared != null) {
-          final write = _atWriteTime(entity.id!, prepared, driveKey!);
+          final write =
+              await _atWriteTime(prepared, plain, profileKey!, driveKey!);
           driveCompanion = write.drive;
           // With the row: the keys kept beside it.
           await _applyRingWrite(entity.id!, write);
@@ -1002,6 +1007,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
       customGQLTags: _customGqlTagsOf(entity),
     );
 
+    final plainCompanion = companion;
     _KeyWrite? keyWrite;
     if (entity.privacy == DrivePrivacyTag.private) {
       if (profileKey != null) {
@@ -1024,7 +1030,8 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
       // [entity] is the drive's newest revision, so a re-attach wrote the
       // rename's date over the creation date.
       if (keyWrite != null) {
-        keyWrite = _atWriteTime(entity.id!, keyWrite!, driveKey!);
+        keyWrite = await _atWriteTime(
+            keyWrite!, plainCompanion, profileKey!, driveKey!);
         companion = keyWrite!.drive;
       }
       await into(drives).insert(
@@ -1129,6 +1136,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
           currentKeyId: const Value(null),
         ),
         replacesEarlierKeys: true,
+        memoryRing: _ringsInMemory[driveId],
       );
     }
 
@@ -1143,23 +1151,41 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     // The key's place on the drive's ring is written with it, always.
     //
     // This session's ring, when [driveKey] is its current key: stored whole.
+    final memoryRing = _ringsInMemory[driveId];
     final ring = _ringFor(driveId, keyBytes);
     if (ring != null) {
       return _KeyWrite(
         withKey.copyWith(currentKeyId: Value(_idOnRow(ring))),
         replacesEarlierKeys: true,
         earlierKeys: await _wrapEarlierKeys(driveId, ring, profileKey),
+        ring: ring,
+        memoryRing: memoryRing,
       );
     }
 
-    // No ring in memory (after a reload, say). The row decides.
     final row = await driveById(driveId: driveId).getSingleOrNull();
+
+    // An earlier key of the ring this device holds for the drive: a writer
+    // that is behind (a sync pass begun before the password change, a
+    // gateway that hasn't caught up). The drive never goes back to it, so
+    // the row's key and its ring are left exactly as they are.
+    if (await _isEarlierKey(driveId, keyBytes, profileKey, memoryRing)) {
+      return _KeyWrite(drive, row: row, memoryRing: memoryRing);
+    }
+
+    // No ring in memory (after a reload, say). The row decides.
     if (row?.encryptedKey != null) {
       final stored = await _tryUnwrapStoredKey(row!, profileKey);
-      // The same key again, or a key this profile key can't compare: what
-      // is stored beside the row stays as it is.
-      if (stored == null || DriveKeyRing.original(stored).holds(keyBytes)) {
-        return _KeyWrite(withKey);
+      // The same key again: what is stored beside the row stays as it is.
+      if (stored != null && DriveKeyRing.original(stored).holds(keyBytes)) {
+        return _KeyWrite(withKey, row: row, memoryRing: memoryRing);
+      }
+      // A key this device key can't open, with a ring beside it: nothing
+      // says whether the incoming key is that ring's, so the row's key and
+      // its ring are both left exactly as they are.
+      if (stored == null &&
+          (row.currentKeyId != null || await _hasStoredEarlierKeys(driveId))) {
+        return _KeyWrite(drive, row: row, memoryRing: memoryRing);
       }
     }
     // A first key, or another key than the row's: a lone key, which is
@@ -1167,21 +1193,62 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     return _KeyWrite(
       withKey.copyWith(currentKeyId: const Value(null)),
       replacesEarlierKeys: true,
+      row: row,
+      memoryRing: memoryRing,
     );
   }
 
-  /// [write] as it must be written now. Its keys were wrapped a moment ago,
-  /// and "Forget on this device" may have run since: a drive kept for this
-  /// session only gets its key in memory and nothing on disk.
+  Future<bool> _isEarlierKey(
+    DriveID driveId,
+    List<int> keyBytes,
+    SecretKey profileKey,
+    DriveKeyRing? memoryRing,
+  ) async {
+    if (memoryRing != null) {
+      return memoryRing.holds(keyBytes) && !memoryRing.holdsAsCurrent(keyBytes);
+    }
+    if (!await _hasStoredEarlierKeys(driveId)) return false;
+    try {
+      final stored = await getDriveKeyRing(driveId, profileKey: profileKey);
+      return stored != null &&
+          stored.holds(keyBytes) &&
+          !stored.holdsAsCurrent(keyBytes);
+    } catch (_) {
+      // A stored ring this device key can't open: handled by the caller.
+      return false;
+    }
+  }
+
+  Future<bool> _hasStoredEarlierKeys(DriveID driveId) async =>
+      (await (select(attachedDatabase.driveKeys)
+                ..where((k) => k.driveId.equals(driveId))
+                ..limit(1))
+              .get())
+          .isNotEmpty;
+
+  /// [write] as it must be written now, inside the transaction that writes
+  /// the row. Its keys were wrapped a moment ago, outside it, and since then:
   ///
-  /// Called inside the transaction that writes the row, with no await
-  /// between the check and the statements that follow.
-  _KeyWrite _atWriteTime(DriveID driveId, _KeyWrite write, DriveKey driveKey) {
+  /// - another writer may have given the drive another key or ring. What
+  ///   [write] was decided on (this session's ring, or the row as it was) is
+  ///   checked again, and when it no longer holds the decision is made
+  ///   again here, from the row as this transaction sees it;
+  /// - "Forget on this device" may have run: a drive kept for this session
+  ///   only gets nothing on disk. Checked last, with no await between it
+  ///   and the statements that follow.
+  Future<_KeyWrite> _atWriteTime(
+    _KeyWrite write,
+    DrivesCompanion drive,
+    SecretKey profileKey,
+    DriveKey driveKey,
+  ) async {
+    final driveId = drive.id.value;
+    if (!await _stillHolds(driveId, write)) {
+      write = await _prepareKeyWrite(drive, profileKey, driveKey);
+    }
     if (!_storesKey(write.drive) || !_sessionHeldDriveIds.contains(driveId)) {
       return write;
     }
-    // Synchronously: the vault exists once any key write got this far.
-    unawaited(_driveKeyVault.put(driveId, driveKey));
     return _KeyWrite(
       write.drive.copyWith(
         encryptedKey: const Value(null),
@@ -1190,6 +1257,26 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
       ),
       replacesEarlierKeys: true,
     );
+  }
+
+  Future<bool> _stillHolds(DriveID driveId, _KeyWrite write) async {
+    if (!identical(_ringsInMemory[driveId], write.memoryRing)) return false;
+    if (write.ring != null) return true;
+    final row = await driveById(driveId: driveId).getSingleOrNull();
+    final seen = write.row;
+    if (row == null || seen == null) return row == null && seen == null;
+    return row.currentKeyId == seen.currentKeyId &&
+        _sameBytes(row.encryptedKey, seen.encryptedKey) &&
+        _sameBytes(row.keyEncryptionIv, seen.keyEncryptionIv);
+  }
+
+  static bool _sameBytes(List<int>? a, List<int>? b) {
+    if (a == null || b == null) return a == null && b == null;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   /// Inside the transaction that writes the row [write] was made for.
@@ -2175,9 +2262,19 @@ class _KeyWrite {
     this.drive, {
     this.replacesEarlierKeys = false,
     this.earlierKeys = const [],
+    this.ring,
+    this.memoryRing,
+    this.row,
   });
 
   final DrivesCompanion drive;
+
+  /// What this was decided on, checked again when it is written
+  /// ([DriveDao._atWriteTime]): the session's ring whose keys were wrapped,
+  /// the ring memory held for the drive at all, and the row as it was read.
+  final DriveKeyRing? ring;
+  final DriveKeyRing? memoryRing;
+  final Drive? row;
 
   /// Whether the `drive_keys` rows of the drive are replaced by
   /// [earlierKeys]. False leaves them as they are.
