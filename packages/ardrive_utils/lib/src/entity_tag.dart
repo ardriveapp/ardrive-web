@@ -75,6 +75,10 @@ class EntityTypeTag {
   static const driveSignature = 'drive-signature';
   static const driveState = 'drive-state';
   static const publication = 'publication';
+
+  /// The record a private drive's password change writes
+  /// (docs/ArweaveFS.md, "Drive key versions").
+  static const driveKey = 'drive-key';
 }
 
 class ContentEncodingTag {
