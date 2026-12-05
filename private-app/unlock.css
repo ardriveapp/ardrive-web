@@ -1,0 +1,588 @@
+/* The unlock screens of a private app. The layout is the viewer's private page
+   screen (publication_loader_page.dart, shared_file_locked_view.dart): ArDrive's
+   mark, the owner's title and one centred column on the page background, no card.
+   Tokens and rules are the ArDrive design system (ardrive.io/brand-kit/
+   design-system.md). Wavehaus comes from the release's own font files (the
+   loader's `_pa/wavehaus-*.otf`), and the system stack stands in until they load
+   or where an older loader has none. */
+
+/* Wavehaus, from the release: Book 400, SemiBold 600, Bold 700 (design-system.md 3.1). */
+@font-face {
+  font-family: 'Wavehaus';
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  src: url('wavehaus-400.otf') format('opentype');
+}
+@font-face {
+  font-family: 'Wavehaus';
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+  src: url('wavehaus-600.otf') format('opentype');
+}
+@font-face {
+  font-family: 'Wavehaus';
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  src: url('wavehaus-700.otf') format('opentype');
+}
+
+:root {
+  color-scheme: dark light;
+  --container-l0: #080808;
+  --text-high: #e0e0e0;
+  --text-mid: #a6a6a6;
+  --text-low: #7d7d7d;
+  --text-xlow: #424241;
+  --text-link: #a6a6a6;
+  --text-on-primary: #ffffff;
+  --stroke-low: rgba(237, 237, 237, 0.08);
+  --stroke-mid: rgba(237, 237, 237, 0.12);
+  --stroke-high: rgba(237, 237, 237, 0.16);
+  --stroke-red: #c0151e;
+  --button-primary: #d31721;
+  --button-primary-hover: #c0151e;
+  --button-primary-press: #9a1118;
+  --button-disabled: #2e2e2e;
+  --input: #0d0d0d;
+  --icon-mid: #a6a6a6;
+  --icon-high: #ffffff;
+  --error-fg: #df565d;
+  --error-container: #260406;
+  --error-stroke: #730d12;
+  /* The scale (design-system.md 3.2): phone sizes apply under 834 px. */
+  --t-normal: 14px;
+  --t-small: 12px;
+  --t-l: 16px;
+  --t-xl: 18px;
+  --t-h4: 22px;
+  --t-h5: 20px;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --container-l0: #f8f6f7;
+    --text-high: #3b3b3b;
+    --text-mid: #4f4f4f;
+    --text-low: #666666;
+    --text-xlow: #8a8a8a;
+    --text-link: #4f4f4f;
+    --text-on-primary: #f8f6f7;
+    --stroke-low: rgba(30, 0, 10, 0.12);
+    --stroke-mid: rgba(30, 0, 10, 0.16);
+    --stroke-high: #d1cbce;
+    --stroke-red: #df565d;
+    /* Departure from the system's light hover and press (#df565d, #e78086): the label cannot be read on them at
+       4.5:1, so light hovers and presses go darker, as in dark. */
+    --button-primary-hover: #c0151e;
+    --button-primary-press: #9a1118;
+    --button-disabled: #d1cbce;
+    --input: #edeaeb;
+    --icon-mid: #666666;
+    --icon-high: #4f4f4f;
+    --error-fg: #c0151e;
+    --error-container: #fcf9fa;
+    --error-stroke: #f2b6b9;
+  }
+}
+
+@media (max-width: 833px) {
+  :root {
+    --t-normal: 13px;
+    --t-l: 15px;
+    --t-xl: 16px;
+    --t-h4: 21px;
+    --t-h5: 19px;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--container-l0);
+  color: var(--text-high);
+  font-family: Wavehaus, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-size: var(--t-normal);
+  line-height: 1.5;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* One centred column on the page background, 24 px around it, at most 420 px wide (the viewer's frame). */
+#pa-root {
+  min-height: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+/* With the form up, the column hangs from where the empty form is centred (it is 468 px tall), so a hint or an error
+   under the field never moves what is being pressed. Browsers without :has() centre it. */
+#pa-root:has(#pa-form:not([hidden])) {
+  align-items: flex-start;
+  padding-top: max(24px, calc(50vh - 234px));
+  padding-top: max(24px, calc(50dvh - 234px));
+}
+.pa-col {
+  width: 100%;
+  max-width: 420px;
+}
+
+/* ArDrive's mark (assets/images/brand/1x.png, inlined so nothing is fetched), 64 px. */
+.pa-mark {
+  width: 64px;
+  height: 64px;
+  margin: 0 auto;
+  background: url(data:image/png;base64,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) center / contain no-repeat;
+}
+
+/* The owner's title: heading4 Bold, centred, 16 px under the mark. */
+#pa-title {
+  margin: 16px 0 0;
+  overflow-wrap: anywhere;
+  text-align: center;
+  font-size: var(--t-h4);
+  line-height: 1.4;
+  font-weight: 700;
+  color: var(--text-high);
+}
+
+.pa-gate {
+  margin-top: 24px;
+}
+
+/* The gate's heading: paragraphXL SemiBold, centred; the line under it paragraphNormal in text-mid, 6 px below. */
+#pa-heading {
+  margin: 0;
+  text-align: center;
+  font-size: var(--t-xl);
+  line-height: 1.5;
+  font-weight: 600;
+  color: var(--text-high);
+}
+#pa-heading:empty,
+#pa-detail:empty {
+  display: none;
+}
+#pa-detail {
+  margin: 6px 0 0;
+  text-align: center;
+  font-size: var(--t-normal);
+  color: var(--text-mid);
+}
+/* An error or unsupported screen: heading5 SemiBold, the line in text-low (the viewer's failure screens). */
+html[data-pa-state='network'] #pa-heading,
+html[data-pa-state='broken'] #pa-heading,
+html[data-pa-state='unsupported'] #pa-heading {
+  font-size: var(--t-h5);
+  line-height: 1.4;
+}
+html[data-pa-state='network'] #pa-detail,
+html[data-pa-state='broken'] #pa-detail,
+html[data-pa-state='unsupported'] #pa-detail {
+  margin-top: 8px;
+  color: var(--text-low);
+}
+
+/* Said to a screen reader only: the field carries its hint as a placeholder, as in the viewer. */
+.pa-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+form {
+  margin-top: 16px;
+}
+#pa-network,
+#pa-failed,
+#pa-unsupported {
+  margin-top: 24px;
+}
+
+label {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--text-low);
+  font-size: var(--t-normal);
+  font-weight: 600;
+}
+
+/* The field and its reveal toggle. */
+.pa-field {
+  position: relative;
+}
+#pa-password {
+  display: block;
+  width: 100%;
+  height: 49px;
+  padding: 0 20px;
+  color: var(--text-high);
+  background: var(--input);
+  border: 1px solid var(--stroke-mid);
+  border-radius: 6px;
+  /* A key or password is monospace, as the viewer's field is (code style, 3.1); the face is not shipped, so the system's stands in.
+     Departure from the scale (code 13 / 12): 16 px, so a phone browser does not zoom into the field. */
+  font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 16px;
+}
+/* The hint is the viewer's: paragraphNormal SemiBold, in the face of the text, not the field's monospace.
+   Departure from the system's text-xlow: it is the field's only visible label, so it is text-low, readable at 4.5:1. */
+#pa-password::placeholder {
+  color: var(--text-low);
+  opacity: 1;
+  font-family: Wavehaus, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-size: var(--t-normal);
+  font-weight: 600;
+}
+
+.pa-has-reveal #pa-password {
+  padding-right: 52px;
+}
+/* Focused: the edge goes to stroke-high and nothing else (Text fields); the error edge stays red while focused. */
+#pa-password:focus,
+#pa-password:focus-visible {
+  outline: none;
+  border-color: var(--stroke-high);
+}
+#pa-password[aria-invalid='true'],
+#pa-password[aria-invalid='true']:focus {
+  border-color: var(--stroke-red);
+}
+#pa-reveal {
+  display: none;
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 44px;
+  height: 49px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--icon-mid);
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+}
+.pa-has-reveal #pa-reveal {
+  display: flex;
+}
+#pa-reveal svg {
+  width: 20px;
+  height: 20px;
+}
+#pa-reveal .pa-eye-off,
+#pa-reveal[aria-pressed='true'] .pa-eye {
+  display: none;
+}
+#pa-reveal[aria-pressed='true'] .pa-eye-off {
+  display: block;
+}
+
+/* Errors get a notice under the field (Notices): the error's own colours, 12 px padding, radius 8, a 20 px status
+   icon in error-fg, the text in the normal colour. */
+#pa-message {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 12px;
+  color: var(--text-high);
+  background: var(--error-container);
+  border: 1px solid var(--error-stroke);
+  border-radius: 8px;
+  font-size: var(--t-normal);
+}
+#pa-message:empty {
+  display: none;
+}
+#pa-message::before {
+  content: '';
+  flex: none;
+  width: 20px;
+  height: 20px;
+  background-color: var(--error-fg);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M12 7v6M12 16.5v.01'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M12 7v6M12 16.5v.01'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.pa-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  margin: 12px 0 0;
+  color: var(--text-mid);
+  font-size: var(--t-normal);
+  font-weight: 400;
+  cursor: pointer;
+}
+/* ArDriveCheckBox: an 18 px box, a 2 px icon-high edge, radius 4; ticked it is filled icon-high with an L0 tick. */
+.pa-check input {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  border: 2px solid var(--icon-high);
+  border-radius: 4px;
+  background: transparent center / 14px 14px no-repeat;
+  cursor: pointer;
+}
+.pa-check input:checked {
+  background-color: var(--icon-high);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23080808' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7'/%3E%3C/svg%3E");
+}
+@media (prefers-color-scheme: light) {
+  .pa-check input:checked {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f8f6f7' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7'/%3E%3C/svg%3E");
+  }
+}
+.pa-check input:focus-visible {
+  outline: 2px solid var(--text-mid);
+  outline-offset: 2px;
+}
+
+.pa-btn {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  margin-top: 12px;
+  padding: 0 24px;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  font-size: var(--t-l);
+  font-weight: 600;
+  cursor: pointer;
+}
+.pa-primary {
+  color: var(--text-on-primary);
+  background: var(--button-primary);
+}
+.pa-primary:hover {
+  background: var(--button-primary-hover);
+}
+.pa-primary:active {
+  background: var(--button-primary-press);
+}
+.pa-btn:disabled {
+  /* The system's disabled label is text-xlow (disabled controls are exempt from the contrast rule). */
+  color: var(--text-xlow);
+  background: var(--button-disabled);
+  cursor: default;
+}
+/* Open: 16 px under the checkbox and its hint; the failure screens' button is 240 px wide, centred (the viewer's). */
+form .pa-btn {
+  margin-top: 16px;
+}
+#pa-network .pa-btn,
+#pa-failed .pa-btn,
+#pa-unsupported .pa-btn {
+  max-width: 240px;
+  margin: 0 auto;
+}
+/* The footnote under Open: paragraphNormal in text-mid, centred, 12 px below. */
+#pa-footnote {
+  margin: 12px 0 0;
+  text-align: center;
+  font-size: var(--t-normal);
+  color: var(--text-mid);
+}
+#pa-footnote:empty {
+  display: none;
+}
+
+:focus {
+  outline: none;
+}
+:focus-visible {
+  outline: 2px solid var(--text-mid);
+  outline-offset: 2px;
+}
+
+#pa-footer a {
+  display: inline-block;
+  min-height: 44px;
+  padding: 12px 8px;
+  color: var(--text-link);
+  text-decoration: underline;
+}
+/* The link leaves the app: the new-window icon (Links). */
+#pa-footer a::after {
+  content: '';
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-left: 4px;
+  vertical-align: -1px;
+  background-color: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+#pa-footer a:hover {
+  color: var(--text-high);
+}
+#pa-footer[hidden] {
+  display: none;
+}
+
+/* Waiting: a calm spinner, centred, never a blank page. */
+#pa-busy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 0;
+  color: var(--text-mid);
+  font-size: var(--t-normal);
+}
+#pa-busy-label:empty {
+  display: none;
+}
+.pa-spinner {
+  width: 32px;
+  height: 32px;
+  border: 3px solid var(--stroke-high);
+  border-top-color: var(--text-mid);
+  border-radius: 50%;
+  animation: pa-spin 1.1s linear infinite;
+}
+@keyframes pa-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pa-spinner {
+    animation-duration: 3s;
+  }
+}
+
+/* The footer: a small link under the column. */
+#pa-footer {
+  margin-top: 24px;
+  text-align: center;
+  font-size: var(--t-small);
+}
+
+/* Without script nothing else on the page runs: one plain sentence. */
+#pa-noscript {
+  margin: 0;
+  text-align: center;
+  color: var(--text-high);
+  font-size: var(--t-l);
+}
+
+/* "Forget on this device": a small link-style control, 44 px to touch. */
+#pa-forget-row,
+#pa-details-row {
+  margin-top: 16px;
+  text-align: center;
+}
+#pa-forget,
+#pa-details {
+  min-height: 44px;
+  padding: 12px 8px;
+  border: 0;
+  background: none;
+  color: var(--text-link);
+  font: inherit;
+  font-size: var(--t-small);
+  text-decoration: underline;
+  cursor: pointer;
+}
+#pa-forget:hover,
+#pa-details:hover {
+  color: var(--text-high);
+}
+#pa-forget-row[hidden],
+#pa-details-row[hidden],
+#pa-copy-fallback[hidden] {
+  display: none;
+}
+
+/* The hint under "Remember on this device": small text in line with the label (18 px box, 8 px gap). */
+#pa-remember-hint {
+  margin: 0 0 0 26px;
+  color: var(--text-mid);
+  font-size: var(--t-small);
+}
+#pa-remember-hint:empty {
+  display: none;
+}
+
+/* "Copy forget link": a link-style button under the hint, in line with it (its own padding is 8 px), 44 px to touch. */
+#pa-forget-link-row {
+  margin: 0 0 0 18px;
+}
+#pa-forget-link {
+  min-height: 44px;
+  padding: 12px 8px;
+  border: 0;
+  background: none;
+  color: var(--text-link);
+  font: inherit;
+  font-size: var(--t-small);
+  text-decoration: underline;
+  cursor: pointer;
+}
+#pa-forget-link:hover {
+  color: var(--text-high);
+}
+#pa-forget-link-row[hidden],
+#pa-remember-hint[hidden] {
+  display: none;
+}
+
+/* Where a copy is not allowed: the text itself, to press and hold. */
+#pa-copy-fallback {
+  margin-top: 16px;
+}
+#pa-copy-url {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 12px;
+  resize: none;
+  border: 1px solid var(--stroke-high);
+  border-radius: 6px;
+  background: var(--container-l0);
+  color: var(--text-high);
+  font: inherit;
+  font-size: 16px;
+  user-select: all;
+  -webkit-user-select: all;
+}
+#pa-copy-hint {
+  margin: 8px 0 0;
+  color: var(--text-mid);
+  font-size: var(--t-small);
+}
+
+/* A button that is a link (the page the worker itself writes). */
+a.pa-btn {
+  text-align: center;
+  line-height: 48px;
+  text-decoration: none;
+}
