@@ -1,4 +1,4 @@
-# Arweave File System "ArFS" (version 0.16)
+# Arweave File System "ArFS" (version 0.17)
 
 ArweaveFS is a data model designed to emulate file systems on Arweave.
 
@@ -39,9 +39,9 @@ All metadata transactions that store these entities unencrypted should define a 
 
 ### Version history
 
-Old entities stay valid. Readers must accept entities tagged `ArFS: 0.10` to `ArFS: 0.16`.
+Old entities stay valid. Readers must accept entities tagged `ArFS: 0.10` to `ArFS: 0.17`. A reader accepts the `0.17` tag only once it follows the reader rules of Drive key versions: ArDrive web does not accept it yet.
 
-**Writers tag entities `0.15` for now.** ArDrive web 2.90 and earlier drop an entity whose version they don't know, so a drive tagged `0.16` would disappear there, and sign-in would stop checking the password. Version 0.16 changes only how a drive key is made from a password, so anything that holds the drive key reads the drive as before. Writers move to the `0.16` tag once the readers in use accept it.
+**Writers tag entities `0.15` for now.** ArDrive web 2.90 and earlier drop an entity whose version they don't know, so a drive tagged `0.16` would disappear there, and sign-in would stop checking the password. Version 0.16 changes only how a drive key is made from a password, so anything that holds the drive key reads the drive as before. Version 0.17 adds drive key versions, which a reader that doesn't know them can't open at all, whatever the tag says. Writers move to a newer tag once the readers in use accept it.
 
 | Version | Added |
 |---|---|
@@ -50,6 +50,7 @@ Old entities stay valid. Readers must accept entities tagged `ArFS: 0.10` to `Ar
 | 0.14 | The optional `isHidden` field in File and Folder metadata JSON. A hidden entity stays on the drive but is not shown by default. |
 | 0.15 | The `Signature-Type` tag on Drive entities and the Drive Signature entity (see Drive privacy). |
 | 0.16 | The `Drive-Key-Derivation` tag on Drive entities and the `argon2id-v1` drive key (see Drive privacy). |
+| 0.17 | Drive key versions: the Drive Key entity, the `Drive-Key-Id` tag and the optional `dataKey` field in File metadata JSON (see Drive key versions). |
 
 Three additions are not tied to a version bump. They were written under `ArFS: 0.15`:
 
@@ -131,6 +132,7 @@ Drive-Id: <uuid>
 Drive-Privacy: <public | private>
 Drive-Auth-Mode?: password
 Drive-Key-Derivation?: argon2id-v1
+Drive-Key-Id?: <uuid>
 Entity-Type: drive
 Signature-Type?: <1 | 2>
 Unix-Time: <seconds since unix epoch>
@@ -223,7 +225,7 @@ Data-End: <last block where there's data on the snapshot>
 { Snapshot Data }
 ```
 
-The snapshot data is a JSON array of objects containing `gqlNode` and `jsonMetadata` fields. The `gqlNode` field contains the transaction node returned from GQL, and the `jsonMetadata` field contains the transaction's JSON metadata (Base64-encoded if private). It is `null` for entities whose body is not JSON metadata: snapshots, drive state artifacts and publications. Their nodes are still listed, and readers that need their data fetch it by transaction ID.
+The snapshot data is a JSON array of objects containing `gqlNode` and `jsonMetadata` fields. The `gqlNode` field contains the transaction node returned from GQL, and the `jsonMetadata` field contains the transaction's JSON metadata (Base64-encoded if private). It is `null` for entities whose body is not JSON metadata: snapshots, drive state artifacts, publications and drive keys. Their nodes are still listed, and readers that need their data fetch it by transaction ID.
 
 ```Snapshot Data
 [
@@ -249,6 +251,85 @@ Cipher-IV: <12 byte initialization vector as Base64>
 
 { the encrypted version 1 wallet signature }
 ```
+
+## Drive key versions
+
+A private drive's password can be changed. Each change gives the drive a new key and writes a Drive Key entity that carries the drive's earlier keys, encrypted under the new one. A reader with the newest password makes the newest key, opens that entity, and so holds every key the drive ever had (the one exception, two changes made at once, is below). Nothing already written is encrypted again: data on Arweave stays under the key it was written with.
+
+A drive's keys are its **original** key (made as in Drive privacy) and one key for each Drive Key entity. Together they are the drive's **ring**.
+
+```Drive Key Transaction
+ArFS: 0.15
+Entity-Type: drive-key
+Drive-Id: <drive uuid>
+Drive-Key-Id: <uuid of the key this entity introduces>
+Drive-Key-Derivation: argon2id-v1
+Signature-Type: 2
+Cipher: AES256-GCM
+Cipher-IV: <12 byte initialization vector as Base64>
+Content-Type: application/octet-stream
+Unix-Time: <seconds since unix epoch>
+
+{ the encrypted record }
+```
+
+The key it introduces, byte for byte, with `stretched` and `signature` as in `argon2id-v1`:
+
+```
+K         = HKDF-SHA256(ikm  = stretched || signature,
+                        salt = 32 zero bytes,
+                        info = "ArDrive drive key version argon2id-v1" || <Drive-Id, 16 bytes> || <Drive-Key-Id, 16 bytes>), 32 bytes
+recordKey = HKDF-SHA256(ikm = K, salt = 32 zero bytes, info = "ArDrive drive key record v1"), 32 bytes
+record    = { "driveId": "<Drive-Id>", "keyId": "<Drive-Key-Id>",
+              "keys": [ { "id": "original", "key": "<32 bytes, base64url, no padding>" },
+                        { "id": "<an earlier Drive-Key-Id>", "key": "…" } ] }
+plain     = <length of the record's UTF-8 JSON, 4 bytes big-endian> || <the JSON> || <zero bytes up to the next multiple of 1024>
+data      = AES-256-GCM(key = recordKey, iv = Cipher-IV, plain,
+                        additional data = "ArDrive drive key record v1" || <Drive-Id, 16 bytes> || <Drive-Key-Id, 16 bytes>),
+            the ciphertext followed by the 16-byte tag
+```
+
+`keys` lists **every** key the drive had before this one, so a single entity is enough and a reader never follows a chain. The original key is always there, and first. No key and no id is listed twice, and the record's own key is not listed.
+
+- A `Drive-Key-Id` is a random version 4 UUID, never the nil UUID, written in lowercase with hyphens. `driveId` and `keyId` in the JSON are lowercase too; a reader lowercases the tags before comparing.
+- When the 4 bytes and the JSON already fill a multiple of 1024, no zeros are added. A reader takes the JSON by its length and ignores what follows.
+- A reader may accept base64url with padding. A writer never writes it.
+- `data` is at most 1 MiB. A reader refuses more.
+- A record that breaks any of these is not a record: a reader ignores it. Test vectors: `test/core/crypto/drive_key_versions_vectors.json`.
+
+**The `Drive-Key-Id` tag.** A Drive, Folder or File metadata transaction, a File data transaction, and a Drive State transaction encrypted with a key other than the original carry `Drive-Key-Id: <that key's id>`. Entities under the original key carry no such tag, so every drive whose password never changed is exactly as before.
+
+**`dataKey`.** A file's metadata and data are encrypted with one file key, made from a drive key and the File-Id. When a file's metadata is written under a newer drive key than its data, the metadata JSON carries the file key of the data:
+
+```
+"dataKey?": "<32 bytes, base64url, no padding: the file key the File data transaction was encrypted with>"
+```
+
+Absent, the file key that opens the metadata opens the data. A writer copies `dataKey` to every later revision of the file until new data is uploaded, and never writes it on a public file.
+
+Rules for a reader:
+
+- Query the owner's `drive-key` entities. Try the password on **every** one of a drive's entities, not only the latest. One that doesn't open is ignored, as long as another does: an entity nobody can open must not lock a drive.
+- After opening, check that `driveId` and `keyId` inside match the tags. The tags alone prove nothing.
+- The ring is every key in every record that opened, with the keys that opened them. If two opened records give one id two keys, or one key two ids, or list each other's keys, the drive can't be opened from them: report it, don't guess.
+- **The current key** is the key of an opened entity that no opened record lists in `keys`. If there are two (two clients changed the password at once), take the one whose record lists more keys, then the greater `Drive-Key-Id` as text. Never use `Unix-Time` for this, and never the drive's latest Drive entity: an older client can still write one under an earlier key.
+- If a drive has `drive-key` entities and the password opens none of them but does make the original key, the password was changed. Don't unlock the drive for writing.
+- `Drive-Key-Id` on an entity is a hint. Try the key it names, then the rest of the ring.
+- An entity with a `Drive-Key-Id` that no key on the ring opens belongs to a key this reader lacks. Keep it for later: don't treat it as corrupt, and don't move past it in a way that loses it. While any such entity exists, don't write to the drive.
+- For AES256-CTR data, which carries no authentication tag, the data transaction's `Drive-Key-Id` must agree with the key about to be used. If it doesn't, fail.
+- Don't parse a `drive-key` entity as JSON metadata.
+
+Rules for a writer:
+
+- Write everything with the current key: new files and folders, and every later revision of an existing drive, folder or file.
+- To change a password: make a `Drive-Key-Id`, derive `K`, write the Drive Key entity, and **read it back and open it** before writing anything else with `K`. Then write the Drive entity again under `K`, so a client that doesn't know key versions shows the drive as locked.
+- Never write the same entity again with other contents: the IV would repeat. Post the same bytes, or make a new `Drive-Key-Id`.
+- Don't write to a drive unless the ring is known to be whole. If the `drive-key` query failed, fail.
+- A new password must not make a key already on the ring.
+
+**Two changes at once.** Two clients that change the password at the same moment each write an entity that lists the keys before it and not the other's key. With one password for both, a reader opens both entities and has the whole ring. With two different passwords, a reader that has one of them opens that entity, holds a ring that lacks the other key, and so finds entities it can't open: by the rules above it keeps them and does not write. It asks for the other password, opens the other entity with it, and then writes a new Drive Key entity, under a new `Drive-Key-Id` and the password the user keeps, that lists every key of both. From then on one password opens everything again. A client never drops the entities it couldn't open to get out of this state on its own; only the user may tell it to ignore them.
+
+The newest password opens every key, except in the state just described until it is resolved, so a drive is only as safe as its newest password. A key or password from before a change opens nothing written after it by a client that follows these rules. Anyone can see that and when a drive's password changed.
 
 ## Drive State
 
