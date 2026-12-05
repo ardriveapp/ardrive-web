@@ -39,7 +39,7 @@ All metadata transactions that store these entities unencrypted should define a 
 
 ### Version history
 
-Old entities stay valid. Readers must accept entities tagged `ArFS: 0.10` to `ArFS: 0.17`.
+Old entities stay valid. Readers must accept entities tagged `ArFS: 0.10` to `ArFS: 0.17`. A reader accepts the `0.17` tag only once it follows the reader rules of Drive key versions: ArDrive web does not accept it yet.
 
 **Writers tag entities `0.15` for now.** ArDrive web 2.90 and earlier drop an entity whose version they don't know, so a drive tagged `0.16` would disappear there, and sign-in would stop checking the password. Version 0.16 changes only how a drive key is made from a password, so anything that holds the drive key reads the drive as before. Version 0.17 adds drive key versions, which a reader that doesn't know them can't open at all, whatever the tag says. Writers move to a newer tag once the readers in use accept it.
 
@@ -254,7 +254,7 @@ Cipher-IV: <12 byte initialization vector as Base64>
 
 ## Drive key versions
 
-A private drive's password can be changed. Each change gives the drive a new key and writes a Drive Key entity that carries the drive's earlier keys, encrypted under the new one. A reader with the newest password makes the newest key, opens that entity, and so holds every key the drive ever had. Nothing already written is encrypted again: data on Arweave stays under the key it was written with.
+A private drive's password can be changed. Each change gives the drive a new key and writes a Drive Key entity that carries the drive's earlier keys, encrypted under the new one. A reader with the newest password makes the newest key, opens that entity, and so holds every key the drive ever had (the one exception, two changes made at once, is below). Nothing already written is encrypted again: data on Arweave stays under the key it was written with.
 
 A drive's keys are its **original** key (made as in Drive privacy) and one key for each Drive Key entity. Together they are the drive's **ring**.
 
@@ -327,7 +327,9 @@ Rules for a writer:
 - Don't write to a drive unless the ring is known to be whole. If the `drive-key` query failed, fail.
 - A new password must not make a key already on the ring.
 
-The newest password opens every key, so a drive is only as safe as its newest password. A key or password from before a change opens nothing written after it by a client that follows these rules. Anyone can see that and when a drive's password changed.
+**Two changes at once.** Two clients that change the password at the same moment each write an entity that lists the keys before it and not the other's key. With one password for both, a reader opens both entities and has the whole ring. With two different passwords, a reader that has one of them opens that entity, holds a ring that lacks the other key, and so finds entities it can't open: by the rules above it keeps them and does not write. It asks for the other password, opens the other entity with it, and then writes a new Drive Key entity, under a new `Drive-Key-Id` and the password the user keeps, that lists every key of both. From then on one password opens everything again. A client never drops the entities it couldn't open to get out of this state on its own; only the user may tell it to ignore them.
+
+The newest password opens every key, except in the state just described until it is resolved, so a drive is only as safe as its newest password. A key or password from before a change opens nothing written after it by a client that follows these rules. Anyone can see that and when a drive's password changed.
 
 ## Drive State
 
