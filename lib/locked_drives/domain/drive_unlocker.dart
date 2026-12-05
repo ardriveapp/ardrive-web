@@ -472,6 +472,9 @@ class DriveUnlocker {
       return const DriveKeyAttempt.failed(DriveUnlockFailure.wrongPassword);
     }
 
+    // Before any await: a sign-out while the wallet signs must not leave
+    // this password's hash cached for the next account.
+    final generation = DriveKeyArgon2id.generation;
     final driveId = driveTx.getTag(EntityTag.driveId)!;
     final signatureType = DriveSignatureType.fromString(
         driveTx.getTag(EntityTag.signatureType) ?? '1');
@@ -590,6 +593,7 @@ class DriveUnlocker {
       password: password,
       owner: owner,
       signature: signature,
+      generation: generation,
     );
   }
 
@@ -609,6 +613,7 @@ class DriveUnlocker {
     required String password,
     required String owner,
     required Uint8List signature,
+    required int generation,
   }) async {
     final driveId = driveTx.getTag(EntityTag.driveId)!;
     final derivation = driveTx.getTag(driveKeyDerivationTag);
@@ -620,7 +625,8 @@ class DriveUnlocker {
 
     final Uint8List stretched;
     try {
-      stretched = await _argon2id.stretch(password, owner);
+      stretched =
+          await _argon2id.stretch(password, owner, generation: generation);
     } on DrivePasswordHashException catch (e) {
       logger.w('Could not hash the password for $driveId: $e');
       return const DriveKeyAttempt.failed(DriveUnlockFailure.unavailable);

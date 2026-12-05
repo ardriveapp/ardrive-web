@@ -85,6 +85,25 @@ void main() {
     expect(counting.calls, 3);
   });
 
+  test('a sign-out during an attempt leaves nothing cached', () async {
+    final counting = _CountingArgon2id();
+    final kdf = DriveKeyArgon2id(sealing: Sealing(argon2id: counting));
+
+    // Cleared while the hash runs.
+    final during = kdf.stretch('pw', address);
+    DriveKeyArgon2id.clearCache();
+    await during;
+    await kdf.stretch('pw', address);
+    expect(counting.calls, 2);
+
+    // An attempt that began before the sign-out and hashes after it.
+    final before = DriveKeyArgon2id.generation;
+    DriveKeyArgon2id.clearCache();
+    await kdf.stretch('other', address, generation: before);
+    await kdf.stretch('other', address);
+    expect(counting.calls, 4);
+  });
+
   test('a failed hash is reported as such and not kept', () async {
     final failing = _CountingArgon2id(fail: true);
     final kdf = DriveKeyArgon2id(sealing: Sealing(argon2id: failing));

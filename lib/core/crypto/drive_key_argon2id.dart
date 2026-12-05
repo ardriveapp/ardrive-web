@@ -53,9 +53,17 @@ class DriveKeyArgon2id {
   static final _hkdf = Hkdf(hmac: Hmac.sha256(), outputLength: keyByteLength);
 
   static final _cache = <String, Future<Uint8List>>{};
+  static var _generation = 0;
+
+  /// Changes at every [clearCache]. An attempt that began before a sign-out
+  /// passes the value it began with to [stretch], which then keeps nothing.
+  static int get generation => _generation;
 
   /// Forgets every stretched password. Called on sign-out.
-  static void clearCache() => _cache.clear();
+  static void clearCache() {
+    _generation++;
+    _cache.clear();
+  }
 
   /// SHA-256 of "ArDrive drive password v1" and the owner's address as its
   /// 32 decoded bytes.
@@ -68,9 +76,19 @@ class DriveKeyArgon2id {
   /// Argon2id of the NFC-normalised password, salted by the owner's address.
   ///
   /// Throws [DrivePasswordHashException] when Argon2id couldn't run.
-  Future<Uint8List> stretch(String password, String ownerAddress) async {
+  ///
+  /// [generation] is [DriveKeyArgon2id.generation] when the caller's attempt
+  /// began. If the cache was cleared since (a sign-out), the hash is made but
+  /// neither read from nor kept in the cache.
+  Future<Uint8List> stretch(
+    String password,
+    String ownerAddress, {
+    int? generation,
+  }) async {
+    final startedIn = generation ?? _generation;
     final cacheKey = await _cacheKey(password, ownerAddress);
-    final cached = _cache[cacheKey];
+    final current = startedIn == _generation;
+    final cached = current ? _cache[cacheKey] : null;
     if (cached != null) return cached;
 
     final pending = () async {
@@ -84,6 +102,9 @@ class DriveKeyArgon2id {
         throw DrivePasswordHashException(e);
       }
     }();
+    // Checked again with no await between it and the insert: a sign-out
+    // during the hash above clears the map, so nothing outlives it.
+    if (!current) return pending;
     _cache[cacheKey] = pending;
     try {
       return await pending;
