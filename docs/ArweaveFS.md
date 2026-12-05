@@ -1,4 +1,4 @@
-# Arweave File System "ArFS" (version 0.15)
+# Arweave File System "ArFS" (version 0.16)
 
 ArweaveFS is a data model designed to emulate file systems on Arweave.
 
@@ -35,11 +35,13 @@ Fields suffixed with `?` are optional.
 
 Field enum values are defined in the format "value 1 | value 2".
 
-All metadata transactions that store these entities unencrypted should define a `Content-Type` tag with value `application/json` and an `ArFS` tag with the version of ArFS specification it implements, currently `0.15`.
+All metadata transactions that store these entities unencrypted should define a `Content-Type` tag with value `application/json` and an `ArFS` tag with the version of ArFS specification it implements. Writers still use `0.15`: see Version history.
 
 ### Version history
 
-Old entities stay valid. Readers must accept entities tagged `ArFS: 0.10` to `ArFS: 0.15` (the ArDrive web app accepts exactly 0.10, 0.11, 0.12, 0.13, 0.14 and 0.15). A writer tags every entity with the current version.
+Old entities stay valid. Readers must accept entities tagged `ArFS: 0.10` to `ArFS: 0.16`.
+
+**Writers tag entities `0.15` for now.** ArDrive web 2.90 and earlier drop an entity whose version they don't know, so a drive tagged `0.16` would disappear there, and sign-in would stop checking the password. Version 0.16 changes only how a drive key is made from a password, so anything that holds the drive key reads the drive as before. Writers move to the `0.16` tag once the readers in use accept it.
 
 | Version | Added |
 |---|---|
@@ -47,8 +49,9 @@ Old entities stay valid. Readers must accept entities tagged `ArFS: 0.10` to `Ar
 | 0.13 | The optional `pinnedDataOwner` field in File metadata JSON: a File entity that pins data owned by another address. |
 | 0.14 | The optional `isHidden` field in File and Folder metadata JSON. A hidden entity stays on the drive but is not shown by default. |
 | 0.15 | The `Signature-Type` tag on Drive entities and the Drive Signature entity (see Drive privacy). |
+| 0.16 | The `Drive-Key-Derivation` tag on Drive entities and the `argon2id-v1` drive key (see Drive privacy). |
 
-Three additions are not tied to a version bump. They were written under `ArFS: 0.15` and no later version exists:
+Three additions are not tied to a version bump. They were written under `ArFS: 0.15`:
 
 - Drive State and Publication entities (Drive State from August 2026, Publication from October 2026 in the ArDrive web repository).
 - The optional `dataContentEncoding` field in File metadata JSON (`"gzip"` when the stored data is gzip; November 2026 in the ArDrive web repository), the metadata side of the `Content-Encoding: gzip` data tag of a public file, and, for a private file, the only signal that its data is gzip (see File). A reader that does not know it ignores it, and for a private file that means it hands over the gzip bytes: see File.
@@ -81,6 +84,38 @@ So a reader that unlocks a drive with a non-ASCII password must try the canonica
 - `1`: the wallet signs the bytes of `drive` followed by the drive id's 16 bytes.
 - `2`: the wallet signs an ANS-104 data item with those same bytes as data, no target or anchor, and the tag `Action: Drive-Signature-V2`. The signature must be RSA-PSS with a salt of length 0, so it is unique. This lets a wallet that only signs data items (such as a browser wallet) make a drive key.
 
+**Key derivation.** `D` is made in one of two ways. Everything after `D` is the same for both: file keys, sharing and encryption.
+
+- **HKDF**, described above. A drive without `Drive-Key-Derivation` normally uses it, and existing drives never change.
+- **`argon2id-v1`**, for new private drives. It makes each password guess slow, so the password still protects the drive if the wallet's signature can be forged. It needs `Signature-Type: 2`.
+
+`argon2id-v1`, byte for byte (`||` joins bytes):
+
+```
+password  = UTF-8(NFC(<password>)), at least 1 byte
+salt      = SHA-256("ArDrive drive password v1" || <owner address, 32 decoded bytes>)
+stretched = Argon2id version 0x13 (password, salt, m = 65536 KiB, t = 3, p = 1), 32 bytes
+signature = <the wallet's Signature-Type 2 signature>
+D         = HKDF-SHA256(ikm  = stretched || signature,
+                        salt = 32 zero bytes,
+                        info = "ArDrive drive key argon2id-v1" || <Drive-Id, 16 bytes>), 32 bytes
+```
+
+Text in quotes is ASCII. The settings belong to the name: other settings need a new name. A client computes `stretched` once for each password and owner, and never stores it on disk. Test vectors: `test/core/crypto/drive_key_argon2id_vectors.json`.
+
+Rules for a reader:
+
+- The tag is a hint. An older client may drop it when it renames a drive. Try both derivations on a `Signature-Type: 2` drive before reporting a wrong password.
+- If neither opens the drive and the tag's value is unknown, report that a newer client is needed.
+- If Argon2id can't run, report that. It is not a wrong password.
+
+Rules for a writer:
+
+- Tag every revision of the drive with the derivation it uses.
+- If Argon2id can't run, fail. Never make the drive with HKDF instead.
+
+Argon2id protects a drive only as well as its password is protected elsewhere. A password also used on an HKDF drive can be guessed there.
+
 ### Drive
 
 A Drive is a logical grouping of folders and files. All folders and files must be part of a drive, and reference the Drive ID.
@@ -95,6 +130,7 @@ Content-Type: <application/json | application/octet-stream>
 Drive-Id: <uuid>
 Drive-Privacy: <public | private>
 Drive-Auth-Mode?: password
+Drive-Key-Derivation?: argon2id-v1
 Entity-Type: drive
 Signature-Type?: <1 | 2>
 Unix-Time: <seconds since unix epoch>
