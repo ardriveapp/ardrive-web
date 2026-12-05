@@ -517,8 +517,22 @@ class _SyncRepository implements SyncRepository {
             entry.key: entry.value,
       };
 
-  void _recordUnopenedKeyedEntities(String driveId, List<String> txIds) {
+  /// The lowest block of a drive's entities in [_unopenedKeyedTxIdsByDrive],
+  /// when any of them is mined.
+  final Map<String, int> _lowestUnopenedHeightByDrive = {};
+
+  void _recordUnopenedKeyedEntities(
+    String driveId,
+    List<String> txIds, {
+    int? lowestHeight,
+  }) {
     if (txIds.isEmpty) return;
+    if (lowestHeight != null) {
+      final known = _lowestUnopenedHeightByDrive[driveId];
+      if (known == null || lowestHeight < known) {
+        _lowestUnopenedHeightByDrive[driveId] = lowestHeight;
+      }
+    }
     _unopenedKeyedTxIdsByDrive
         .putIfAbsent(driveId, () => <String>{})
         .addAll(txIds);
@@ -682,6 +696,7 @@ class _SyncRepository implements SyncRepository {
     _pendingSyncedEntityIdsByDrive.clear();
     _drivesWalkedToTheEnd.clear();
     _unopenedKeyedTxIdsByDrive.clear();
+    _lowestUnopenedHeightByDrive.clear();
     _drivesSkippedWithNoKey.clear();
     _resetMetadataFetchCounts();
 
@@ -1470,6 +1485,7 @@ class _SyncRepository implements SyncRepository {
     _pendingSyncedEntityIdsByDrive.clear();
     _drivesWalkedToTheEnd.clear();
     _unopenedKeyedTxIdsByDrive.clear();
+    _lowestUnopenedHeightByDrive.clear();
     _drivesSkippedWithNoKey.clear();
     _resetMetadataFetchCounts();
 
@@ -3316,11 +3332,24 @@ class _SyncRepository implements SyncRepository {
       // doesn't hold, in its history or among its pending transactions: its
       // position stays where it was, so the next sync reads them again, and
       // it is not counted as walked to the end.
+      //
+      // Nor is it left above them: a sync later in this session starts at
+      // the saved position itself, without the look-back of the first, and
+      // would never read them again. The position goes down to just below
+      // the lowest of them; a drive never synced keeps no position.
       final unopened = _unopenedKeyedTxIdsByDrive[drive.id];
       if (unopened != null) {
         logger.w('Drive ${drive.id} has ${unopened.length} entities written '
             'with a drive key this device does not hold; its sync position '
-            'is not moved');
+            'is not moved past them');
+        final lowest = _lowestUnopenedHeightByDrive[drive.id];
+        final saved = drive.lastBlockHeight;
+        if (lowest != null && saved != null && lowest - 1 < saved) {
+          await _driveDao.writeToDrive(DrivesCompanion(
+            id: Value(drive.id),
+            lastBlockHeight: Value(max(lowest - 1, 0)),
+          ));
+        }
       } else if (totalTransactionsReceived > 0) {
         await _driveDao.writeToDrive(DrivesCompanion(
           id: Value(drive.id),
@@ -3577,7 +3606,10 @@ class _SyncRepository implements SyncRepository {
 
           _recordSkippedEntities(drive.id, entityHistory.skippedTxIds);
           _recordUnopenedKeyedEntities(
-              drive.id, entityHistory.unopenedKeyedTxIds);
+            drive.id,
+            entityHistory.unopenedKeyedTxIds,
+            lowestHeight: entityHistory.lowestUnopenedKeyedHeight,
+          );
 
           // Create entries for all the new revisions of file and folders in this drive.
           final newEntities = entityHistory.blockHistory

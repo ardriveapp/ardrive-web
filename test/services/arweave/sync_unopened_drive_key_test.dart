@@ -40,13 +40,15 @@ void main() {
     String? driveKeyId,
     String type = EntityTypeTag.folder,
     String? cipher = 'AES256-GCM',
+    String from = ownerAddress,
+    int height = 100,
   }) =>
       DriveEntityHistoryTransactionModel(
         transactionCommonMixin:
             DriveEntityHistory$Query$TransactionConnection$TransactionEdge$Transaction
                 .fromJson({
           'id': id,
-          'owner': {'address': ownerAddress},
+          'owner': {'address': from},
           'bundledIn': null,
           'tags': <dynamic>[
             {'name': EntityTag.entityType, 'value': type},
@@ -61,7 +63,7 @@ void main() {
             if (driveKeyId != null)
               {'name': driveKeyIdTag, 'value': driveKeyId},
           ],
-          'block': {'height': 100, 'timestamp': 1700000000},
+          'block': {'height': height, 'timestamp': 1700000000},
         }),
         cursor: 'cursor-$id',
       );
@@ -112,6 +114,29 @@ void main() {
 
     expect(history.unopenedKeyedTxIds, ['newer', 'also-newer']);
     expect(history.blockHistory.expand((b) => b.entities), isEmpty);
+  });
+
+  test('the lowest block of what did not open is reported', () async {
+    gatewayReturnsSealedBodies();
+
+    final history = await parse([
+      folderTx('at-120', driveKeyId: keyId, height: 120),
+      folderTx('at-80', driveKeyId: keyId, height: 80),
+    ]);
+
+    expect(history.lowestUnopenedKeyedHeight, 80);
+  });
+
+  test("another wallet's transaction with this drive's tags holds nothing",
+      () async {
+    gatewayReturnsSealedBodies();
+
+    final history = await parse([
+      folderTx('foreign', driveKeyId: keyId, from: 'someone-else', height: 5),
+    ]);
+
+    expect(history.unopenedKeyedTxIds, isEmpty);
+    expect(history.lowestUnopenedKeyedHeight, isNull);
   });
 
   test('one without the tag that does not open is only a broken entity',
