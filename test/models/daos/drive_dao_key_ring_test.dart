@@ -399,6 +399,56 @@ void main() {
     expect(await storedRows(), 0);
   });
 
+  group('"Forget on this device" while a key write is under way wins:', () {
+    Future<void> expectNothingStored() async {
+      expect(await storedRows(), 0);
+      final row = await dao.driveById(driveId: driveId).getSingle();
+      expect(row.encryptedKey, isNull);
+      expect(row.currentKeyId, isNull);
+      expect(await dao.forgottenDriveIds(), {driveId});
+      // Still open for this session.
+      expect(
+          await (await dao.getDriveKey(driveId, deviceKey))!.key.extractBytes(),
+          second.bytes);
+    }
+
+    Future<void> forget() => dao.keepDriveKeyForSession(
+        driveId: driveId, driveKey: DriveKey(second.key, true));
+
+    test('writeDriveEntity', () async {
+      await remember(driveId, ring);
+      // Started first, so its keys are being wrapped when the forget runs.
+      final write = dao.writeDriveEntity(
+        name: 'drive',
+        entity: entity(driveId),
+        driveKey: DriveKey(second.key, true),
+        profileKey: deviceKey,
+      );
+      await Future.wait([write, forget()]);
+      await expectNothingStored();
+    });
+
+    test('updateUserDrives', () async {
+      await remember(driveId, ring);
+      final write = dao.updateUserDrives(
+          {entity(driveId): DriveKey(second.key, true)}, deviceKey);
+      await Future.wait([write, forget()]);
+      await expectNothingStored();
+    });
+
+    test('persistInMemoryDriveKeys', () async {
+      await dao.writeDriveEntity(
+        name: 'drive',
+        entity: entity(driveId),
+        driveKey: DriveKey(second.key, true),
+      );
+      await dao.putDriveKeyRing(driveId: driveId, ring: ring);
+      final write = dao.persistInMemoryDriveKeys(deviceKey);
+      await Future.wait([write, forget()]);
+      await expectNothingStored();
+    });
+  });
+
   test('stored keys that contradict each other are not a ring', () async {
     await remember(driveId, ring);
     await newSession();

@@ -348,11 +348,18 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
 
         final write = await _keyWrite(
             DrivesCompanion(id: Value(drive.id)), profileKey, driveKey);
-        await transaction(() async {
+        final stored = await transaction(() async {
+          // Forgotten while its key was being wrapped: nothing is stored.
+          if (_sessionHeldDriveIds.contains(drive.id) ||
+              (await forgottenDriveIds()).contains(drive.id)) {
+            return false;
+          }
           await (update(this.drives)..where((d) => d.id.equals(drive.id)))
               .write(write.drive);
           await _applyRingWrite(drive.id, write);
+          return true;
         });
+        if (!stored) continue;
 
         written.add(drive.id);
       }
@@ -898,69 +905,73 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     Map<DriveEntity, DriveKey?> driveEntities,
     SecretKey? profileKey, {
     Map<String, DateTime> creationTimes = const {},
-  }) =>
-      db.batch(
-        (b) async {
-          for (final entry in driveEntities.entries) {
-            final entity = entry.key;
-            final createdAt = creationTimes[entity.id];
+  }) async {
+    // Keys are wrapped first; every row is then written in one transaction,
+    // which looks again at what may be stored for each drive.
+    final prepared =
+        <(DriveEntity, DrivesCompanion, _KeyWrite?, DriveKey?, DateTime?)>[];
+    for (final entry in driveEntities.entries) {
+      final entity = entry.key;
+      final createdAt = creationTimes[entity.id];
 
-            var driveCompanion = DrivesCompanion.insert(
-              id: entity.id!,
-              name: entity.name!,
-              ownerAddress: entity.ownerAddress,
-              rootFolderId: entity.rootFolderId!,
-              privacy: entity.privacy!,
-              dateCreated: Value(createdAt ?? entity.createdAt),
-              lastUpdated: Value(entity.createdAt),
-              isHidden: Value(entity.isHidden ?? false),
-              signatureType: Value.absentIfNull(entity.signatureType?.value),
-              customGQLTags: _customGqlTagsOf(entity),
-            );
-
-            if (entity.privacy == DrivePrivacyTag.private) {
-              final write =
-                  await _keyWrite(driveCompanion, profileKey!, entry.value!);
-              driveCompanion = write.drive;
-              // With the row, in this batch: the keys kept beside it.
-              if (write.replacesEarlierKeys) {
-                b.deleteWhere(attachedDatabase.driveKeys,
-                    (k) => k.driveId.equals(entity.id!));
-                b.insertAll(attachedDatabase.driveKeys, write.earlierKeys);
-              }
-              if (_storesKey(driveCompanion)) {
-                b.deleteWhere(attachedDatabase.forgottenDrives,
-                    (f) => f.driveId.equals(entity.id!));
-              }
-            }
-
-            // `copyWith(dateCreated: null)` kept the value rather than
-            // dropping it, so every pass wrote the newest revision's time over
-            // the creation date. Absent leaves the stored one alone; a known
-            // creation time replaces it, which also repairs a drive that pass
-            // got wrong.
-            final onConflict = createdAt == null
-                ? driveCompanion.copyWith(dateCreated: const Value.absent())
-                : driveCompanion;
-
-            b.insert(
-              drives,
-              driveCompanion,
-              onConflict: DoUpdate((dynamic _) => onConflict),
-            );
-
-            b.insert(
-              folderEntries,
-              _rootFolderPlaceholder(
-                driveId: entity.id!,
-                rootFolderId: entity.rootFolderId!,
-                name: entity.name!,
-              ),
-              mode: InsertMode.insertOrIgnore,
-            );
-          }
-        },
+      final driveCompanion = DrivesCompanion.insert(
+        id: entity.id!,
+        name: entity.name!,
+        ownerAddress: entity.ownerAddress,
+        rootFolderId: entity.rootFolderId!,
+        privacy: entity.privacy!,
+        dateCreated: Value(createdAt ?? entity.createdAt),
+        lastUpdated: Value(entity.createdAt),
+        isHidden: Value(entity.isHidden ?? false),
+        signatureType: Value.absentIfNull(entity.signatureType?.value),
+        customGQLTags: _customGqlTagsOf(entity),
       );
+      final write = entity.privacy == DrivePrivacyTag.private
+          ? await _keyWrite(driveCompanion, profileKey!, entry.value!)
+          : null;
+      prepared.add((entity, driveCompanion, write, entry.value, createdAt));
+    }
+
+    await db.transaction(() async {
+      for (final (entity, plain, prepared, driveKey, createdAt) in prepared) {
+        var driveCompanion = plain;
+        if (prepared != null) {
+          final write = _atWriteTime(entity.id!, prepared, driveKey!);
+          driveCompanion = write.drive;
+          // With the row: the keys kept beside it.
+          await _applyRingWrite(entity.id!, write);
+          if (_storesKey(driveCompanion)) {
+            await (delete(attachedDatabase.forgottenDrives)
+                  ..where((f) => f.driveId.equals(entity.id!)))
+                .go();
+          }
+        }
+
+        // `copyWith(dateCreated: null)` kept the value rather than
+        // dropping it, so every pass wrote the newest revision's time over
+        // the creation date. Absent leaves the stored one alone; a known
+        // creation time replaces it, which also repairs a drive that pass
+        // got wrong.
+        final onConflict = createdAt == null
+            ? driveCompanion.copyWith(dateCreated: const Value.absent())
+            : driveCompanion;
+
+        await into(drives).insert(
+          driveCompanion,
+          onConflict: DoUpdate((dynamic _) => onConflict),
+        );
+
+        await into(folderEntries).insert(
+          _rootFolderPlaceholder(
+            driveId: entity.id!,
+            rootFolderId: entity.rootFolderId!,
+            name: entity.name!,
+          ),
+          mode: InsertMode.insertOrIgnore,
+        );
+      }
+    });
+  }
 
   /// The drive's own tags, `Drive-Key-Derivation` among them, so the next
   /// revision this app writes (a rename, hiding it) carries them on. Absent
@@ -1011,6 +1022,10 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
       // Absent, not null: `copyWith(dateCreated: null)` keeps the value, and
       // [entity] is the drive's newest revision, so a re-attach wrote the
       // rename's date over the creation date.
+      if (keyWrite != null) {
+        keyWrite = _atWriteTime(entity.id!, keyWrite!, driveKey!);
+        companion = keyWrite!.drive;
+      }
       await into(drives).insert(
         companion,
         onConflict: DoUpdate(
@@ -1018,7 +1033,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
         ),
       );
       // With the row: the keys kept beside it.
-      if (keyWrite != null) await _applyRingWrite(entity.id!, keyWrite);
+      if (keyWrite != null) await _applyRingWrite(entity.id!, keyWrite!);
 
       // A key stored on this device is remembered, whatever was chosen
       // before: attaching a forgotten drive by its key, say.
@@ -1134,6 +1149,28 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     // stored as the original, with nothing of an old ring beside it.
     return _KeyWrite(
       withKey.copyWith(currentKeyId: const Value(null)),
+      replacesEarlierKeys: true,
+    );
+  }
+
+  /// [write] as it must be written now. Its keys were wrapped a moment ago,
+  /// and "Forget on this device" may have run since: a drive kept for this
+  /// session only gets its key in memory and nothing on disk.
+  ///
+  /// Called inside the transaction that writes the row, with no await
+  /// between the check and the statements that follow.
+  _KeyWrite _atWriteTime(DriveID driveId, _KeyWrite write, DriveKey driveKey) {
+    if (!_storesKey(write.drive) || !_sessionHeldDriveIds.contains(driveId)) {
+      return write;
+    }
+    // Synchronously: the vault exists once any key write got this far.
+    unawaited(_driveKeyVault.put(driveId, driveKey));
+    return _KeyWrite(
+      write.drive.copyWith(
+        encryptedKey: const Value(null),
+        keyEncryptionIv: const Value(null),
+        currentKeyId: const Value(null),
+      ),
       replacesEarlierKeys: true,
     );
   }
