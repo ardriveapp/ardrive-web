@@ -14,6 +14,7 @@
   "enableSyncFromDriveState": true,
   "publicationViewer": "ardrive",
   "publicationGatewayUrl": "https://ardrive.net",
+  "argon2idDriveKeys": false,
   "enableDriveStatePublishing": true,
   "enableArNS": true,
   "arnsPlaceholderTxId": "hAs_l8a7vXqD2LTZ8MtM09-HpwYo21ynvZwoJtbYaTk",

@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:ardrive/core/crypto/drive_key_argon2id.dart';
 import 'package:ardrive/entities/drive_signature_type.dart';
 import 'package:ardrive/locked_drives/domain/locked_drive.dart';
 import 'package:rxdart/rxdart.dart';
@@ -211,6 +212,7 @@ class DriveUnlockSession {
 
   /// Forgets everything. Called on sign-out.
   void clear() {
+    DriveKeyArgon2id.clearCache();
     _signatures.clear();
     _walletDeclined.clear();
     _batchSigningUnusable.clear();

@@ -5,6 +5,9 @@ import 'dart:typed_data';
 
 import 'package:ardrive/utils/key_value_store.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_key_argon2id.dart';
+import 'package:ardrive/publication/domain/sealed/seal_codec.dart';
+import 'package:ardrive/publication/domain/sealed/sealing.dart';
 import 'package:ardrive/entities/drive_signature.dart';
 import 'package:ardrive/entities/drive_signature_type.dart';
 import 'package:ardrive/services/arconnect/arconnect.dart';
@@ -14,6 +17,7 @@ import 'package:ardrive/services/arweave/arweave.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:arweave/arweave.dart';
 import 'package:arweave/utils.dart' as utils;
+import 'package:cryptography/cryptography.dart' show Sha256;
 import 'package:flutter_test/flutter_test.dart';
 
 /// A drive transaction as the gateway lists it, built in memory.
@@ -134,6 +138,84 @@ Future<PrivateDriveFixture> makePrivateDrive({
     key: key,
     record: record,
   );
+}
+
+/// A private drive with the ArFS 0.16 `argon2id-v1` key, made by [kdf] (pass
+/// the one the unlocker under test uses: tests swap in a fast Argon2id).
+/// [derivationTag] is the `Drive-Key-Derivation` tag; null leaves it off, as
+/// a tool that dropped it on a rename would.
+Future<PrivateDriveFixture> makeArgon2idPrivateDrive({
+  required Wallet wallet,
+  required String driveId,
+  required String password,
+  required DriveKeyArgon2id kdf,
+  String? derivationTag = driveKeyArgon2idV1,
+  String name = 'Drive',
+  String rootFolderId = '11111111-1111-4111-8111-111111111111',
+  int unixTime = 1790000000,
+}) async {
+  final crypto = ArDriveCrypto();
+  final owner = await wallet.getAddress();
+  final signature = await crypto.walletSignatureForDrive(
+      wallet, driveId, DriveSignatureType.v2);
+  final key = await kdf.driveKey(
+    stretched: await kdf.stretch(password, owner),
+    walletSignature: signature,
+    driveId: driveId,
+  );
+
+  final box = await crypto.encrypt(
+    Uint8List.fromList(
+        utf8.encode(json.encode({'name': name, 'rootFolderId': rootFolderId}))),
+    key.key,
+  );
+
+  final tx = FakeDriveTx(
+    id: 'drive-tx-${_txCounter++}',
+    ownerAddress: owner,
+    tags: {
+      EntityTag.arFs: '0.15',
+      EntityTag.entityType: EntityTypeTag.drive,
+      EntityTag.driveId: driveId,
+      EntityTag.drivePrivacy: DrivePrivacyTag.private,
+      EntityTag.driveAuthMode: DriveAuthModeTag.password,
+      EntityTag.signatureType: DriveSignatureType.v2.value,
+      if (derivationTag != null) driveKeyDerivationTag: derivationTag,
+      EntityTag.cipher: 'AES256-GCM',
+      EntityTag.cipherIv: utils.encodeBytesToBase64(box.nonce),
+      EntityTag.unixTime: '$unixTime',
+    },
+  );
+
+  return PrivateDriveFixture(
+    driveId: driveId,
+    tx: tx,
+    data: Uint8List.fromList(box.concatenation(nonce: false)),
+    key: key,
+  );
+}
+
+/// A fast stand-in for Argon2id that counts its calls: SHA-256 of the
+/// password and salt. Not Argon2id, so its keys match no vector; for tests
+/// of how often and when the hash runs.
+class CountingArgon2id implements Argon2idKdf {
+  int calls = 0;
+
+  /// Throws as an Argon2id that couldn't load.
+  bool fail = false;
+
+  @override
+  Future<Uint8List> derive({
+    required List<int> password,
+    required List<int> salt,
+    required Argon2Settings settings,
+  }) async {
+    calls++;
+    await Future<void>.delayed(Duration.zero);
+    if (fail) throw StateError('Argon2id did not load');
+    final hash = await Sha256().hash([...password, ...salt]);
+    return Uint8List.fromList(hash.bytes);
+  }
 }
 
 /// [makePrivateDrive] with a password, encoded as web encodes it.

@@ -38,6 +38,8 @@ Future<void> promptToCreateDrive(
           drivesCubit: context.read<DrivesCubit>(),
           driveUnlocker: context.read<DriveUnlocker>(),
           arDriveAuth: context.read<ArDriveAuth>(),
+          argon2idDriveKeys:
+              context.read<ConfigService>().config.argon2idDriveKeys,
         ),
         child: const DriveCreateForm(),
       ),

@@ -1,3 +1,4 @@
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
@@ -26,13 +27,20 @@ class _DartArgon2id implements Argon2idKdf {
     required List<int> password,
     required List<int> salt,
     required Argon2Settings settings,
-  }) async {
-    final key = await DartArgon2id(
-      parallelism: settings.p,
-      memory: settings.m,
-      iterations: settings.t,
-      hashLength: keyBytes,
-    ).deriveKey(secretKey: SecretKey(password), nonce: salt);
-    return Uint8List.fromList(await key.extractBytes());
+  }) {
+    // On its own isolate: at the drive-key settings it takes most of a
+    // second, which would freeze the app's UI on mobile and desktop.
+    final (m, t, p) = (settings.m, settings.t, settings.p);
+    final pw = List<int>.of(password);
+    final s = List<int>.of(salt);
+    return Isolate.run(() async {
+      final key = await DartArgon2id(
+        parallelism: p,
+        memory: m,
+        iterations: t,
+        hashLength: keyBytes,
+      ).deriveKey(secretKey: SecretKey(pw), nonce: s);
+      return Uint8List.fromList(await key.extractBytes());
+    });
   }
 }

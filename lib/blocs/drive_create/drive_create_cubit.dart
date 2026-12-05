@@ -4,6 +4,7 @@ import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/core/arfs/entities/arfs_entities.dart'
     show DrivePrivacy;
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_key_argon2id.dart';
 import 'package:ardrive/entities/drive_entity.dart';
 import 'package:ardrive/entities/drive_signature_type.dart';
 import 'package:ardrive/entities/folder_entity.dart';
@@ -72,6 +73,7 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
   final ProfileCubit _profileCubit;
   final DrivesCubit _drivesCubit;
   final DriveUnlocker? _driveUnlocker;
+  final bool _argon2idDriveKeys;
   final SignInPasswordProofStore _proofStore;
   final ArDriveAuth? _arDriveAuth;
   final DrivePrivacy privacy;
@@ -95,7 +97,12 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
     /// their first private drive ([signInPasswordOffer]). Without it nothing
     /// is offered.
     ArDriveAuth? arDriveAuth,
+
+    /// Whether a new private drive gets the `argon2id-v1` key
+    /// ([AppConfig.argon2idDriveKeys]).
+    bool argon2idDriveKeys = false,
   })  : _driveUnlocker = driveUnlocker,
+        _argon2idDriveKeys = argon2idDriveKeys,
         _arDriveAuth = arDriveAuth,
         _proofStore = proofStore ?? SignInPasswordProofStore(),
         _arweave = arweave,
@@ -535,6 +542,8 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
 
       final String drivePrivacy = form.control('privacy').value;
       final walletAddress = await profile.user.wallet.getAddress();
+      final argon2id =
+          _argon2idDriveKeys && drivePrivacy == DrivePrivacyTag.private;
 
       final createRes = await _driveDao.createDrive(
         name: driveName,
@@ -544,6 +553,7 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
         password: replaced?.password ?? _keyPassword(profile),
         profileKey: replaced?.cipherKey ?? profile.user.cipherKey,
         signatureType: drivePrivacy == DrivePrivacyTag.private ? '2' : null,
+        argon2id: argon2id,
       );
       driveId = createRes.driveId;
 
@@ -559,6 +569,7 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
             ? DriveSignatureType.v2
             : null,
       );
+      if (argon2id) drive.customGqlTags = [...driveKeyArgon2idTags];
 
       final driveDataItem = await _arweave.prepareEntityDataItem(
         drive,

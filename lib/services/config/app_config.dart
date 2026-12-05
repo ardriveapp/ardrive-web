@@ -89,6 +89,13 @@ class AppConfig {
   /// so a stored config written before the key existed leaves it off.
   @JsonKey(defaultValue: false)
   final bool compressDeployments;
+
+  /// Whether new private drives get the `argon2id-v1` key (ArFS 0.16), which
+  /// makes every password guess slow. Drives of either kind are always read;
+  /// this only decides what a new one is made with. A code default of off,
+  /// so a stored config written before the key existed leaves it off.
+  @JsonKey(defaultValue: false)
+  final bool argon2idDriveKeys;
   final int? configVersion;
   final String? solanaRpcUrl;
   final String? solanaCoreProgramId;
@@ -120,6 +127,7 @@ class AppConfig {
     this.autoSync = true,
     this.uploadThumbnails = true,
     this.compressDeployments = false,
+    this.argon2idDriveKeys = false,
     this.configVersion,
     this.solanaRpcUrl,
     this.solanaCoreProgramId,
@@ -149,6 +157,7 @@ class AppConfig {
     bool? autoSync,
     bool? uploadThumbnails,
     bool? compressDeployments,
+    bool? argon2idDriveKeys,
     int? configVersion,
     String? solanaRpcUrl,
     String? solanaCoreProgramId,
@@ -186,6 +195,7 @@ class AppConfig {
       autoSync: autoSync ?? this.autoSync,
       uploadThumbnails: uploadThumbnails ?? this.uploadThumbnails,
       compressDeployments: compressDeployments ?? this.compressDeployments,
+      argon2idDriveKeys: argon2idDriveKeys ?? this.argon2idDriveKeys,
       configVersion: configVersion ?? this.configVersion,
       solanaRpcUrl: solanaRpcUrl ?? this.solanaRpcUrl,
       solanaCoreProgramId: solanaCoreProgramId ?? this.solanaCoreProgramId,

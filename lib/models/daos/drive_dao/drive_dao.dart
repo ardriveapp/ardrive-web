@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:ardrive/utils/snapshots/misdecoded_text.dart';
 import 'package:ardrive/utils/preview_byte_cache.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_key_argon2id.dart';
 import 'package:ardrive/device_unlock/domain/device_key.dart';
 import 'package:ardrive/entities/drive_signature_type.dart';
 import 'package:ardrive/entities/entities.dart';
@@ -46,6 +47,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
   final PreviewByteCache _previewCache = PreviewByteCache();
 
   final ArDriveCrypto _crypto = ArDriveCrypto();
+  final DriveKeyArgon2id _argon2id = DriveKeyArgon2id();
 
   DriveDao(
     super.db,
@@ -552,6 +554,11 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
   }
 
   /// Creates a drive with its accompanying root folder.
+  ///
+  /// A private drive's key is `argon2id-v1` (ArFS 0.16) with [argon2id], and
+  /// the HKDF key every ArDrive app made before it otherwise. If Argon2id
+  /// can't run this throws [DrivePasswordHashException]: it never falls back
+  /// to the older key.
   Future<CreateDriveResult> createDrive({
     required String name,
     required String ownerAddress,
@@ -560,6 +567,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     required String password,
     required String? signatureType,
     required SecretKey profileKey,
+    bool argon2id = false,
   }) async {
     // TODO: A DAO object should not be responsible for generating UUIDs.
     final driveId = _uuid.v4();
@@ -578,8 +586,23 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     DriveKey? driveKey;
     switch (privacy) {
       case DrivePrivacyTag.private:
-        driveKey = await _crypto.deriveDriveKey(
-            wallet, driveId, password, DriveSignatureType.v2, null);
+        if (argon2id) {
+          // The hash first: it can fail without the wallet having been asked.
+          final stretched = await _argon2id.stretch(password, ownerAddress);
+          final signature = await _crypto.walletSignatureForDrive(
+              wallet, driveId, DriveSignatureType.v2);
+          driveKey = await _argon2id.driveKey(
+            stretched: stretched,
+            walletSignature: signature,
+            driveId: driveId,
+          );
+          insertDriveOp = insertDriveOp.copyWith(
+            customGQLTags: Value(jsonEncode(driveKeyArgon2idTags)),
+          );
+        } else {
+          driveKey = await _crypto.deriveDriveKey(
+              wallet, driveId, password, DriveSignatureType.v2, null);
+        }
         insertDriveOp = await _addDriveKeyToDriveCompanion(
             insertDriveOp, profileKey, driveKey);
         break;
@@ -695,6 +718,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
               lastUpdated: Value(entity.createdAt),
               isHidden: Value(entity.isHidden ?? false),
               signatureType: Value.absentIfNull(entity.signatureType?.value),
+              customGQLTags: _customGqlTagsOf(entity),
             );
 
             if (entity.privacy == DrivePrivacyTag.private) {
@@ -734,6 +758,16 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
         },
       );
 
+  /// The drive's own tags, `Drive-Key-Derivation` among them, so the next
+  /// revision this app writes (a rename, hiding it) carries them on. Absent
+  /// when the entity has none, so a row's tags are never wiped.
+  Value<String?> _customGqlTagsOf(DriveEntity entity) {
+    final tags = entity.customGqlTags;
+    return tags == null || tags.isEmpty
+        ? const Value.absent()
+        : Value(entity.customGqlTagsAsString);
+  }
+
   Future<void> writeDriveEntity({
     required String name,
     required DriveEntity entity,
@@ -749,6 +783,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
       dateCreated: Value(entity.createdAt),
       lastUpdated: Value(entity.createdAt),
       signatureType: Value.absentIfNull(entity.signatureType?.value),
+      customGQLTags: _customGqlTagsOf(entity),
     );
 
     if (entity.privacy == DrivePrivacyTag.private) {

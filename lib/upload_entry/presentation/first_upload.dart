@@ -116,6 +116,7 @@ DriveCreateCubit firstDriveCubit({
   required DrivesCubit drivesCubit,
   required DriveUnlocker driveUnlocker,
   ArDriveAuth? arDriveAuth,
+  bool argon2idDriveKeys = false,
 }) =>
     DriveCreateCubit(
       arDriveAuth: arDriveAuth,
@@ -126,6 +127,7 @@ DriveCreateCubit firstDriveCubit({
       profileCubit: profileCubit,
       drivesCubit: drivesCubit,
       driveUnlocker: driveUnlocker,
+      argon2idDriveKeys: argon2idDriveKeys,
     );
 
 /// Upload pressed with no drive at all (Getting started's "Upload your first
@@ -157,6 +159,8 @@ Future<void> uploadIntoFirstDrive(
         drivesCubit: drivesCubit,
         driveUnlocker: context.read<DriveUnlocker>(),
         arDriveAuth: context.read<ArDriveAuth>(),
+        argon2idDriveKeys:
+            context.read<ConfigService>().config.argon2idDriveKeys,
       );
 
   // Creating the drive selects it, and the selection opens it with the
