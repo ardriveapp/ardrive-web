@@ -85,8 +85,9 @@ class FolderEntity extends EntityWithCustomMetadata {
       );
 
       return folder;
-    } catch (_) {
-      throw EntityTransactionParseException(transactionId: transaction.id);
+    } catch (e) {
+      throw EntityTransactionParseException(
+          transactionId: transaction.id, cause: e);
     }
   }
 

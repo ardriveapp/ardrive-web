@@ -88,7 +88,9 @@ void main() {
   /// What the gateway returns for this drive: one transaction per entity, and
   /// those entities when the sync asks what the transactions were.
   void gatewayReturns(List<Entity> entities,
-      {List<String> unopened = const []}) {
+      {List<String> unopened = const [],
+      List<String> unopenedPending = const []}) {
+    var parses = 0;
     when(() => arweave.getSegmentedTransactionsFromDrive(
           any(),
           ownerAddress: any(named: 'ownerAddress'),
@@ -109,9 +111,28 @@ void main() {
           onEntityFetched: any(named: 'onEntityFetched'),
           cancellationToken: any(named: 'cancellationToken'),
         )).thenAnswer((_) async {
-      final block = BlockEntities(10)..entities = [...entities];
-      return DriveEntityHistory(10, [block], unopenedKeyedTxIds: unopened);
+      // The history pass parses first; any later parse is the pending pass.
+      final pending = parses++ > 0;
+      final block = BlockEntities(10)..entities = pending ? [] : [...entities];
+      return DriveEntityHistory(10, [block],
+          unopenedKeyedTxIds: pending ? unopenedPending : unopened);
     });
+    when(() => arweave.getPendingTransactionsForDrive(
+          any(),
+          ownerAddress: any(named: 'ownerAddress'),
+        )).thenAnswer((_) => Stream.value([transactionAt(150)]));
+  }
+
+  /// An upload of this device's that the gateway has not mined yet: what
+  /// makes the sync read pending transactions.
+  Future<void> uploadStillPending() async {
+    await db.customStatement(
+        "INSERT INTO network_transactions (id, status) VALUES ('pending-meta', 'pending')");
+    await db.customStatement(
+        'INSERT INTO file_revisions (fileId, driveId, name, parentFolderId, '
+        'size, lastModifiedDate, metadataTxId, dataTxId, [action]) VALUES '
+        "('pending-file', '$driveId', 'p', '$rootFolderId', 1, 0, "
+        "'pending-meta', 'pending-data', 'create')");
   }
 
   Future<void> insertDrive({int? lastBlockHeight}) async {
@@ -232,6 +253,31 @@ void main() {
         ['file-a']);
     // The folder that seems missing may be one of the unopened entities.
     expect(await folderIds(), isNot(contains('missing-folder')));
+  });
+
+  test(
+      'a pending upload under a key this device lacks holds the position '
+      'too', () async {
+    await insertDrive(lastBlockHeight: 40);
+    await uploadStillPending();
+    gatewayReturns(historyWithAnOrphan(), unopenedPending: ['tx-150']);
+
+    await syncToCompletion();
+
+    expect(await savedPosition(), 40);
+    expect(syncRepository.drivesNeedingAnotherKey, {driveId});
+    expect(await folderIds(), isNot(contains('missing-folder')));
+  });
+
+  test('pending uploads that open move the position as before', () async {
+    await insertDrive(lastBlockHeight: 40);
+    await uploadStillPending();
+    gatewayReturns(historyWithAnOrphan());
+
+    await syncToCompletion();
+
+    expect(await savedPosition(), 100);
+    expect(await folderIds(), contains('missing-folder'));
   });
 
   test('a drive never synced stays never synced', () async {

@@ -1035,10 +1035,13 @@ class ArweaveService {
           'Failed to parse transaction '
           'with id ${parseException.transactionId}',
         );
-        // Its body arrived and the key didn't open it, and it names a drive
-        // key: written after a password change this device doesn't have
-        // the key of. Not corrupt, and not to be read past and lost.
+        // Well formed, the key didn't open it, and it names a drive key:
+        // written after a password change this device doesn't have the key
+        // of. Not corrupt, and not to be read past and lost. A missing
+        // cipher tag or a malformed body is broken whatever the key, and
+        // stays on the broken-entity path.
         if (driveKey != null &&
+            parseException.keyRejected &&
             tags[driveKeyIdTag] != null &&
             entityDatas[i].isNotEmpty) {
           unopenedKeyedTxIds.add(transaction.id);

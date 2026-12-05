@@ -3217,44 +3217,6 @@ class _SyncRepository implements SyncRepository {
       logger.d(
           'Done processing all $totalTransactionsProcessed transactions - ${gqlDriveHistory.driveId}');
 
-      // The watermark says every row below it is stored, so it is raised once,
-      // here, after the last chunk has committed. It used to be raised inside
-      // the parse, on any page shorter than the batch: the last page of every
-      // 1000-transaction chunk whenever the batch size does not divide 1000
-      // (it is 200 shared between the drives left to sync), or any page with
-      // a skipped entity, and before that page's own rows were written. A sync
-      // that stopped after that point - a closed tab, a cancel, a failed
-      // fetch - left the drive claiming the tip without the rest of its
-      // history, and later syncs re-read only the look-back below it. A drive
-      // state artifact published from such a drive carried the same claim.
-      //
-      // Only when something was processed, as before: a sync that found no
-      // transactions leaves the watermark where it was. Counted as received:
-      // every one received went into a chunk, and every chunk has committed
-      // by here. `totalTransactionsProcessed` undercounts, since the batch
-      // processor empties the final chunk's list before it is added. `isHidden` is no
-      // longer rewritten with the value from the start of this sync, which
-      // could only undo a hide or unhide applied since. The sync cursor is
-      // reset to pick up files from other instances of the app (a different
-      // tab, window or device).
-      //
-      // Never when the drive has entities that need a drive key this device
-      // doesn't hold: its position stays where it was, so the next sync
-      // reads them again, and it is not counted as walked to the end.
-      final unopened = _unopenedKeyedTxIdsByDrive[drive.id];
-      if (unopened != null) {
-        logger.w('Drive ${drive.id} has ${unopened.length} entities written '
-            'with a drive key this device does not hold; its sync position '
-            'is not moved');
-      } else if (totalTransactionsReceived > 0) {
-        await _driveDao.writeToDrive(DrivesCompanion(
-          id: Value(drive.id),
-          lastBlockHeight: Value(currentBlockHeight),
-          syncCursor: const Value(null),
-        ));
-        _drivesWalkedToTheEnd.add(drive.id);
-      }
-
       txFechedCallback?.call(drive.id, gqlDriveHistory.txCount);
 
       final fetchPhaseTotalTime =
@@ -3327,6 +3289,45 @@ class _SyncRepository implements SyncRepository {
                 'Processed $pendingTransactionCount pending transactions for drive ${drive.name}');
           }
         }
+      }
+
+      // The watermark says every row below it is stored, so it is raised once,
+      // here, after the last chunk and the pending transactions have committed. It used to be raised inside
+      // the parse, on any page shorter than the batch: the last page of every
+      // 1000-transaction chunk whenever the batch size does not divide 1000
+      // (it is 200 shared between the drives left to sync), or any page with
+      // a skipped entity, and before that page's own rows were written. A sync
+      // that stopped after that point - a closed tab, a cancel, a failed
+      // fetch - left the drive claiming the tip without the rest of its
+      // history, and later syncs re-read only the look-back below it. A drive
+      // state artifact published from such a drive carried the same claim.
+      //
+      // Only when something was processed, as before: a sync that found no
+      // transactions leaves the watermark where it was. Counted as received:
+      // every one received went into a chunk, and every chunk has committed
+      // by here. `totalTransactionsProcessed` undercounts, since the batch
+      // processor empties the final chunk's list before it is added. `isHidden` is no
+      // longer rewritten with the value from the start of this sync, which
+      // could only undo a hide or unhide applied since. The sync cursor is
+      // reset to pick up files from other instances of the app (a different
+      // tab, window or device).
+      //
+      // Never when the drive has entities that need a drive key this device
+      // doesn't hold, in its history or among its pending transactions: its
+      // position stays where it was, so the next sync reads them again, and
+      // it is not counted as walked to the end.
+      final unopened = _unopenedKeyedTxIdsByDrive[drive.id];
+      if (unopened != null) {
+        logger.w('Drive ${drive.id} has ${unopened.length} entities written '
+            'with a drive key this device does not hold; its sync position '
+            'is not moved');
+      } else if (totalTransactionsReceived > 0) {
+        await _driveDao.writeToDrive(DrivesCompanion(
+          id: Value(drive.id),
+          lastBlockHeight: Value(currentBlockHeight),
+          syncCursor: const Value(null),
+        ));
+        _drivesWalkedToTheEnd.add(drive.id);
       }
 
       // Yield final progress before cleanup
