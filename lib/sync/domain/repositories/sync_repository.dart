@@ -205,6 +205,12 @@ class MonotonicProgressSink {
 }
 
 abstract class SyncRepository {
+  /// The drives the last sync found entities of that were written with a
+  /// drive key this device doesn't hold (the drive's password was changed
+  /// elsewhere). Their saved position was not moved. Empty before a sync and
+  /// after one that found none.
+  Set<String> get drivesNeedingAnotherKey;
+
   // `syncDriveById` used to live here. It had no callers anywhere in the app -
   // not on this branch, not on `dev` - and it passed `currentBlockHeight: 0`
   // into `_syncDrive`, which writes that value back as the drive's
@@ -488,6 +494,36 @@ class _SyncRepository implements SyncRepository {
           entry.key: [...entry.value],
       };
 
+  /// Entities this sync could not open because they were written with a
+  /// drive key this device doesn't hold, by drive
+  /// ([DriveEntityHistory.unopenedKeyedTxIds]).
+  ///
+  /// A drive in here keeps the position it had before this sync: the next
+  /// sync reads the same history again, and once the key is on the device
+  /// these entities open. Its ghost folders are not made either, since a
+  /// folder that looks missing may be one of these.
+  final Map<String, Set<String>> _unopenedKeyedTxIdsByDrive = {};
+
+  @override
+  Set<String> get drivesNeedingAnotherKey =>
+      Set.unmodifiable(_unopenedKeyedTxIdsByDrive.keys);
+
+  /// The ghost folders to make: not those of a drive with entities this
+  /// device can't open yet. A folder such a drive seems to lack may be one
+  /// of them, and a ghost made for it would be a false repair.
+  Map<String, GhostFolder> _ghostsOfDrivesReadInFull() => {
+        for (final entry in _ghostFolders.entries)
+          if (!_unopenedKeyedTxIdsByDrive.containsKey(entry.value.driveId))
+            entry.key: entry.value,
+      };
+
+  void _recordUnopenedKeyedEntities(String driveId, List<String> txIds) {
+    if (txIds.isEmpty) return;
+    _unopenedKeyedTxIdsByDrive
+        .putIfAbsent(driveId, () => <String>{})
+        .addAll(txIds);
+  }
+
   void _recordSkippedEntities(String driveId, List<String> txIds) {
     if (txIds.isEmpty) return;
     _skippedEntityTxIdsByDrive
@@ -645,6 +681,7 @@ class _SyncRepository implements SyncRepository {
     _syncedEntityIdsByDrive.clear();
     _pendingSyncedEntityIdsByDrive.clear();
     _drivesWalkedToTheEnd.clear();
+    _unopenedKeyedTxIdsByDrive.clear();
     _drivesSkippedWithNoKey.clear();
     _resetMetadataFetchCounts();
 
@@ -1152,7 +1189,7 @@ class _SyncRepository implements SyncRepository {
         await createGhosts(
           driveDao: _driveDao,
           ownerAddress: await wallet?.getAddress(),
-          ghostFolders: _ghostFolders,
+          ghostFolders: _ghostsOfDrivesReadInFull(),
           onProgress: (fraction) {
             syncProgress = syncProgress.copyWith(
               progress: _phaseProgress(
@@ -1431,6 +1468,7 @@ class _SyncRepository implements SyncRepository {
     _syncedEntityIdsByDrive.clear();
     _pendingSyncedEntityIdsByDrive.clear();
     _drivesWalkedToTheEnd.clear();
+    _unopenedKeyedTxIdsByDrive.clear();
     _drivesSkippedWithNoKey.clear();
     _resetMetadataFetchCounts();
 
@@ -1611,7 +1649,7 @@ class _SyncRepository implements SyncRepository {
         syncProgress = syncProgressController.add(syncProgress);
 
         // Copy ghost folders for this drive only
-        for (final entry in _ghostFolders.entries) {
+        for (final entry in _ghostsOfDrivesReadInFull().entries) {
           if (entry.value.driveId == driveId) {
             driveGhostFolders[entry.key] = entry.value;
           }
@@ -3195,7 +3233,16 @@ class _SyncRepository implements SyncRepository {
       // could only undo a hide or unhide applied since. The sync cursor is
       // reset to pick up files from other instances of the app (a different
       // tab, window or device).
-      if (totalTransactionsReceived > 0) {
+      //
+      // Never when the drive has entities that need a drive key this device
+      // doesn't hold: its position stays where it was, so the next sync
+      // reads them again, and it is not counted as walked to the end.
+      final unopened = _unopenedKeyedTxIdsByDrive[drive.id];
+      if (unopened != null) {
+        logger.w('Drive ${drive.id} has ${unopened.length} entities written '
+            'with a drive key this device does not hold; its sync position '
+            'is not moved');
+      } else if (totalTransactionsReceived > 0) {
         await _driveDao.writeToDrive(DrivesCompanion(
           id: Value(drive.id),
           lastBlockHeight: Value(currentBlockHeight),
@@ -3329,7 +3376,7 @@ class _SyncRepository implements SyncRepository {
   }) async {
     final finished = finishedDriveIds.toSet();
     final ghosts = {
-      for (final entry in _ghostFolders.entries)
+      for (final entry in _ghostsOfDrivesReadInFull().entries)
         if (finished.contains(entry.value.driveId)) entry.key: entry.value,
     };
     if (ghosts.isEmpty) return;
@@ -3524,6 +3571,8 @@ class _SyncRepository implements SyncRepository {
           );
 
           _recordSkippedEntities(drive.id, entityHistory.skippedTxIds);
+          _recordUnopenedKeyedEntities(
+              drive.id, entityHistory.unopenedKeyedTxIds);
 
           // Create entries for all the new revisions of file and folders in this drive.
           final newEntities = entityHistory.blockHistory

@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:convert';
 
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:flutter/foundation.dart';
 import 'package:ardrive/entities/drive_signature.dart';
 import 'package:ardrive/entities/drive_signature_type.dart';
@@ -81,6 +82,8 @@ const _entityTypesSyncNeverReads = {
   EntityTypeTag.snapshot,
   EntityTypeTag.driveState,
   EntityTypeTag.publication,
+  // Encrypted keys, not metadata: the unlock reads them, by GraphQL.
+  EntityTypeTag.driveKey,
 };
 
 /// Whether sync downloads the body of the entity with [tags], before any
@@ -964,6 +967,7 @@ class ArweaveService {
     );
 
     final blockHistory = <BlockEntities>[];
+    final unopenedKeyedTxIds = <String>[];
 
     for (var i = 0; i < entityTxs.length; i++) {
       final transaction = entityTxs[i].transactionCommonMixin;
@@ -1031,6 +1035,14 @@ class ArweaveService {
           'Failed to parse transaction '
           'with id ${parseException.transactionId}',
         );
+        // Its body arrived and the key didn't open it, and it names a drive
+        // key: written after a password change this device doesn't have
+        // the key of. Not corrupt, and not to be read past and lost.
+        if (driveKey != null &&
+            tags[driveKeyIdTag] != null &&
+            entityDatas[i].isNotEmpty) {
+          unopenedKeyedTxIds.add(transaction.id);
+        }
       } on GatewayError catch (fetchException) {
         logger.e(
           'Failed to fetch entity data with the exception ${fetchException.runtimeType}'
@@ -1060,6 +1072,7 @@ class ArweaveService {
       blockHistory.isNotEmpty ? blockHistory.last.blockHeight : lastBlockHeight,
       blockHistory,
       skippedTxIds: skippedTxIds,
+      unopenedKeyedTxIds: unopenedKeyedTxIds,
     );
   }
 
@@ -3081,10 +3094,18 @@ class DriveEntityHistory {
   /// report them rather than dropping them silently.
   final List<String> skippedTxIds;
 
+  /// Transactions of a private drive that carry a `Drive-Key-Id` and that
+  /// the drive key did not open (docs/ArweaveFS.md, "Drive key versions"):
+  /// the drive's password was changed, and this device lacks that key. They
+  /// are left out of [blockHistory], and the sync must not move the drive's
+  /// position past them, or they would never be read once the key arrives.
+  final List<String> unopenedKeyedTxIds;
+
   DriveEntityHistory(
     this.lastBlockHeight,
     this.blockHistory, {
     this.skippedTxIds = const [],
+    this.unopenedKeyedTxIds = const [],
   });
 }
 
