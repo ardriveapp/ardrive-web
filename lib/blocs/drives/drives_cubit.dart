@@ -333,6 +333,9 @@ class DrivesCubit extends Cubit<DrivesState> {
     _resetDriveSelection(driveId);
     await Future.delayed(const Duration(seconds: 1));
     await _driveDao.deleteDriveById(driveId: driveId);
+    // With the earlier keys kept beside its row, if its password was ever
+    // changed.
+    await _driveDao.forgetDriveKeyRing(driveId);
   }
 
   @override

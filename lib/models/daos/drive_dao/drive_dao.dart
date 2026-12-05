@@ -100,6 +100,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
         await deleteFileRevisionsByDriveId(driveId: driveId);
         await deleteLicensesByDriveId(driveId: driveId);
         await _deleteStoredEarlierKeys(driveId);
+        _ringsInMemory.remove(driveId);
       });
     } catch (e) {
       throw _handleError('Error detaching drive', e);
@@ -127,14 +128,28 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     }
   }
 
-  /// The earlier keys of drives whose password was changed, for this
-  /// session. The current key is where a drive's one key always was: its
-  /// row, or [_driveKeyVault]. Cleared with it.
-  final Map<DriveID, List<DriveKeyVersion>> _earlierKeysInMemory = {};
+  /// The rings of drives whose password was changed, for this session. The
+  /// current key is also where a drive's one key always was: its row, or
+  /// [_driveKeyVault]. Cleared with it.
+  ///
+  /// A ring here describes a drive only while the drive's current key is
+  /// this ring's current key ([_ringFor]): a drive re-attached with another
+  /// key is not this ring's drive any more.
+  final Map<DriveID, DriveKeyRing> _ringsInMemory = {};
 
-  /// The id of the key in [_driveKeyVault] for a drive that has no row, or
-  /// whose row holds no key. Absent means the original key.
-  final Map<DriveID, String> _currentKeyIdInMemory = {};
+  /// The ring in memory for [driveId], if [currentKey] is its current key.
+  DriveKeyRing? _ringFor(DriveID driveId, List<int> currentKey) {
+    final ring = _ringsInMemory[driveId];
+    return ring != null && ring.holdsAsCurrent(currentKey) ? ring : null;
+  }
+
+  /// Everything this device keeps of [driveId]'s ring besides its row: the
+  /// stored earlier keys and the ring in memory. Not the mark that its
+  /// password was changed ([hasKeyVersions]).
+  Future<void> forgetDriveKeyRing(DriveID driveId) async {
+    _ringsInMemory.remove(driveId);
+    await _deleteStoredEarlierKeys(driveId);
+  }
 
   /// What wraps one of a drive's earlier keys: bound to the drive and to
   /// the key's id, so a row moved to another drive or id opens nothing.
@@ -158,32 +173,31 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
 
   /// Keeps the rest of [ring] beside the drive's current key, which the
   /// caller stores as it stores any drive key ([writeDriveEntity],
-  /// [putDriveKeyInMemory] or [keepDriveKeyForSession]).
+  /// [putDriveKeyInMemory] or [keepDriveKeyForSession]), before or after
+  /// this.
   ///
   /// The earlier keys go on disk, wrapped by [profileKey], only where the
-  /// current one may: never for a drive kept for this session only, a
-  /// forgotten one, or without a profile. They are always kept in memory.
+  /// current one is: on a row that stores this ring's current key. Never for
+  /// a drive kept for this session only, a forgotten one, or without a
+  /// profile. They are always kept in memory.
   Future<void> putDriveKeyRing({
     required DriveID driveId,
     required DriveKeyRing ring,
     SecretKey? profileKey,
   }) async {
-    final earlier = ring.earlier;
-    final currentId =
-        ring.current.id == originalDriveKeyId ? null : ring.current.id;
-    _earlierKeysInMemory[driveId] = earlier;
-    if (currentId == null) {
-      _currentKeyIdInMemory.remove(driveId);
-    } else {
-      _currentKeyIdInMemory[driveId] = currentId;
-    }
+    _ringsInMemory[driveId] = ring;
+    if (ring.hasVersions) await markKeyVersions(driveId);
+    await _storeEarlierKeys(driveId, profileKey);
+  }
 
-    final onDisk = profileKey != null &&
-        !_sessionHeldDriveIds.contains(driveId) &&
-        !(await forgottenDriveIds()).contains(driveId);
+  /// Writes the earlier keys of the ring in memory beside [driveId]'s row,
+  /// when the row stores that ring's current key under [profileKey]; else
+  /// leaves none on disk.
+  Future<void> _storeEarlierKeys(DriveID driveId, SecretKey? profileKey) async {
+    final ring = _ringsInMemory[driveId];
     final wrapped = [
-      if (onDisk)
-        for (final key in earlier)
+      if (ring != null && profileKey != null)
+        for (final key in ring.earlier)
           (
             key.id,
             await wrapDriveKey(
@@ -192,12 +206,35 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     ];
 
     await transaction(() async {
-      if (ring.hasVersions) await markKeyVersions(driveId);
+      await _deleteStoredEarlierKeys(driveId);
+      if (ring == null || profileKey == null) return;
+
+      // Checked here, with the write: a "Forget on this device" that ran
+      // while the keys above were being wrapped must win.
+      final row = await driveById(driveId: driveId).getSingleOrNull();
+      if (row == null ||
+          row.encryptedKey == null ||
+          _sessionHeldDriveIds.contains(driveId) ||
+          (await forgottenDriveIds()).contains(driveId)) {
+        return;
+      }
+      final List<int> stored;
+      try {
+        stored = await unwrapDriveKey(
+          encryptedKey: row.encryptedKey!,
+          iv: row.keyEncryptionIv!,
+          wrapKey: profileKey,
+          driveId: driveId,
+        );
+      } on SecretBoxAuthenticationError {
+        return;
+      }
+      if (!ring.holdsAsCurrent(stored)) return;
+
+      final currentId =
+          ring.current.id == originalDriveKeyId ? null : ring.current.id;
       await (update(drives)..where((d) => d.id.equals(driveId)))
           .write(DrivesCompanion(currentKeyId: Value(currentId)));
-      await (delete(attachedDatabase.driveKeys)
-            ..where((k) => k.driveId.equals(driveId)))
-          .go();
       for (final (keyId, box) in wrapped) {
         await into(attachedDatabase.driveKeys).insert(
           DriveKeysCompanion.insert(
@@ -215,47 +252,48 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
   ///
   /// The current key is the one [getDriveKey] gives (pass [profileKey]), or
   /// the one in memory for a drive opened without a profile.
+  ///
+  /// Throws [SecretBoxAuthenticationError] when a stored earlier key doesn't
+  /// open, and [DriveKeyRecordException] when the stored keys contradict
+  /// each other: a ring is whole or it is not a ring.
   Future<DriveKeyRing?> getDriveKeyRing(
     DriveID driveId, {
     SecretKey? profileKey,
   }) async {
     final row = await driveById(driveId: driveId).getSingleOrNull();
-    final DriveKey? currentKey;
-    final String? currentId;
-    if (row != null && row.encryptedKey != null && profileKey != null) {
-      currentKey = await getDriveKey(driveId, profileKey);
-      currentId = row.currentKeyId;
-    } else {
-      currentKey = await getDriveKeyFromMemory(driveId);
-      currentId = _currentKeyIdInMemory[driveId] ?? row?.currentKeyId;
-    }
+    final fromRow =
+        row != null && row.encryptedKey != null && profileKey != null;
+    final currentKey = fromRow
+        ? await getDriveKey(driveId, profileKey)
+        : await getDriveKeyFromMemory(driveId);
     if (currentKey == null) return null;
-    final current = DriveKeyVersion(
-      currentId ?? originalDriveKeyId,
-      await currentKey.key.extractBytes(),
-    );
+    final currentBytes = await currentKey.key.extractBytes();
 
-    var earlier = _earlierKeysInMemory[driveId];
-    if (earlier == null) {
-      final stored = await (select(attachedDatabase.driveKeys)
-            ..where((k) => k.driveId.equals(driveId))
-            ..orderBy([(k) => OrderingTerm(expression: k.keyId)]))
-          .get();
-      if (stored.isNotEmpty && profileKey == null) return null;
-      earlier = [
+    // This session's ring, while the drive's key is still its current key.
+    final inMemory = _ringFor(driveId, currentBytes);
+    if (inMemory != null) return inMemory;
+    if (!fromRow) return DriveKeyRing.original(currentBytes);
+
+    final stored = await (select(attachedDatabase.driveKeys)
+          ..where((k) => k.driveId.equals(driveId))
+          ..orderBy([(k) => OrderingTerm(expression: k.keyId)]))
+        .get();
+    return DriveKeyRing.stored(
+      current:
+          DriveKeyVersion(row.currentKeyId ?? originalDriveKeyId, currentBytes),
+      earlier: [
         for (final key in stored)
           DriveKeyVersion(
             key.keyId,
             await unwrapDriveKey(
               encryptedKey: key.encryptedKey,
               iv: key.keyEncryptionIv,
-              wrapKey: profileKey!,
+              wrapKey: profileKey,
               driveId: _earlierKeyBinding(driveId, key.keyId),
             ),
           ),
-      ];
-    }
-    return DriveKeyRing.stored(current: current, earlier: earlier);
+      ],
+    );
   }
 
   /// Deletes [driveId]'s earlier keys from disk, with its stored key.
@@ -311,11 +349,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
           ),
         );
         // With the rest of its ring, when its password was ever changed.
-        final ring = await getDriveKeyRing(drive.id, profileKey: profileKey);
-        if (ring != null && ring.hasVersions) {
-          await putDriveKeyRing(
-              driveId: drive.id, ring: ring, profileKey: profileKey);
-        }
+        await _storeEarlierKeys(drive.id, profileKey);
 
         written.add(drive.id);
       }
@@ -363,8 +397,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     _previewCache.clear();
 
     _sessionHeldDriveIds.clear();
-    _earlierKeysInMemory.clear();
-    _currentKeyIdInMemory.clear();
+    _ringsInMemory.clear();
     try {
       await _vaultsReady;
       await _driveKeyVault.clear();
@@ -428,13 +461,14 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
   Future<bool> forgetDriveKey(DriveID driveId, SecretKey profileKey) async {
     final driveKey = await getStoredDriveKey(driveId, profileKey);
     if (driveKey == null) return false;
-    // The whole ring moves to memory before its stored copy goes.
-    final ring = await getDriveKeyRing(driveId, profileKey: profileKey);
-    if (ring != null) {
-      _earlierKeysInMemory[driveId] = ring.earlier;
-      if (ring.current.id != originalDriveKeyId) {
-        _currentKeyIdInMemory[driveId] = ring.current.id;
-      }
+    // The whole ring moves to memory before its stored copy goes. A ring
+    // that can't be read is forgotten all the same.
+    try {
+      final ring = await getDriveKeyRing(driveId, profileKey: profileKey);
+      if (ring != null) _ringsInMemory[driveId] = ring;
+    } catch (e) {
+      logger.w('Could not read a drive\'s earlier keys; forgetting them: $e');
+      _ringsInMemory.remove(driveId);
     }
     await keepDriveKeyForSession(driveId: driveId, driveKey: driveKey);
     return true;
@@ -992,6 +1026,12 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
         mode: InsertMode.insertOrIgnore,
       );
     });
+
+    // The earlier keys stored beside a row belong to the key it stores: a
+    // row just given another key keeps none of the old ring's.
+    if (entity.privacy == DrivePrivacyTag.private) {
+      await _storeEarlierKeys(entity.id!, profileKey);
+    }
   }
 
   /// Seeds the drive a publication (`PublicationMode`) imports into: its row
@@ -1050,13 +1090,14 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
       );
     }
 
-    final encryptionRes = await wrapDriveKey(
-      await driveKey.key.extractBytes(),
-      profileKey,
-      driveId!,
-    );
+    final keyBytes = await driveKey.key.extractBytes();
+    final encryptionRes = await wrapDriveKey(keyBytes, profileKey, driveId!);
+    // The id goes with the key, always: a key this session's ring doesn't
+    // call current is stored as what any lone key is, the original.
+    final currentId = _ringFor(driveId, keyBytes)?.current.id;
 
     return drive.copyWith(
+      currentKeyId: Value(currentId == originalDriveKeyId ? null : currentId),
       encryptedKey: Value(encryptionRes.concatenation(nonce: false)),
       driveKeyGenerated: Value(driveKey.generated),
       keyEncryptionIv: Value(Uint8List.fromList(encryptionRes.nonce)),

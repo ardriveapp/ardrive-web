@@ -98,8 +98,19 @@ class DriveKeyRing {
   factory DriveKeyRing.stored({
     required DriveKeyVersion current,
     required List<DriveKeyVersion> earlier,
-  }) =>
-      DriveKeyRing._([...earlier, current], current);
+  }) {
+    final keys = <DriveKeyVersion>[];
+    for (final k in [...earlier, current]) {
+      if (keys.any((e) => e.id == k.id || _same(e.bytes, k.bytes))) {
+        throw const DriveKeyRecordException('the stored keys disagree');
+      }
+      keys.add(k);
+    }
+    return DriveKeyRing._(keys, current);
+  }
+
+  /// Whether [key] is this ring's current key.
+  bool holdsAsCurrent(List<int> key) => _same(current.bytes, key);
 
   /// Every key but [current].
   List<DriveKeyVersion> get earlier => [
