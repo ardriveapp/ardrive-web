@@ -7232,6 +7232,10 @@
   "@unlockWrongPassword": {
     "description": "The password didn't open the drive. Only shown when decryption proves the key wrong."
   },
+  "unlockPasswordChanged": "इस ड्राइव का पासवर्ड बदल दिया गया है। नया पासवर्ड डालें।",
+  "@unlockPasswordChanged": {
+    "description": "The drive's password was changed, and the one typed is the password it had before."
+  },
   "unlockNetworkError": "नेटवर्क तक नहीं पहुंच सका। दोबारा कोशिश करें।",
   "@unlockNetworkError": {
     "description": "The drive couldn't be read to check the password; the password may be right."

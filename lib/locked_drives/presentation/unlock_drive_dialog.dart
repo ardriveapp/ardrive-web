@@ -230,11 +230,16 @@ class _UnlockDriveDialogState extends State<UnlockDriveDialog> {
                   enableSuggestions: false,
                   autofillHints: const [AutofillHints.password],
                   isEnabled: !working,
-                  errorMessage: state.status == UnlockDriveStatus.wrongPassword
-                      ? strings.unlockWrongPassword
-                      : null,
+                  errorMessage: switch (state.status) {
+                    UnlockDriveStatus.wrongPassword =>
+                      strings.unlockWrongPassword,
+                    UnlockDriveStatus.passwordChanged =>
+                      strings.unlockPasswordChanged,
+                    _ => null,
+                  },
                   showErrorMessage:
-                      state.status == UnlockDriveStatus.wrongPassword,
+                      state.status == UnlockDriveStatus.wrongPassword ||
+                          state.status == UnlockDriveStatus.passwordChanged,
                   onChanged: (_) {
                     cubit.edited();
                     // The Unlock button follows whether there is anything
