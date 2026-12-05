@@ -1,8 +1,10 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:collection/collection.dart' show IterableExtension;
 
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_key_argon2id.dart';
 import 'package:ardrive/entities/drive_signature.dart';
 import 'package:ardrive/entities/drive_signature_type.dart';
 import 'package:ardrive/entities/entities.dart' hide Cipher;
@@ -179,12 +181,15 @@ class DriveUnlocker {
     required ArweaveService arweave,
     required DriveDao driveDao,
     required DriveUnlockSession session,
+    DriveKeyArgon2id? argon2id,
   })  : _crypto = crypto,
         _arweave = arweave,
         _driveDao = driveDao,
-        _session = session;
+        _session = session,
+        _argon2id = argon2id ?? DriveKeyArgon2id();
 
   final ArDriveCrypto _crypto;
+  final DriveKeyArgon2id _argon2id;
   final ArweaveService _arweave;
   final DriveDao _driveDao;
   final DriveUnlockSession _session;
@@ -575,7 +580,77 @@ class DriveUnlocker {
       }
     }
 
-    return const DriveKeyAttempt.failed(DriveUnlockFailure.wrongPassword);
+    if (record != null || signatureType != DriveSignatureType.v2) {
+      return const DriveKeyAttempt.failed(DriveUnlockFailure.wrongPassword);
+    }
+
+    return _tryArgon2id(
+      driveTx: driveTx,
+      data: data,
+      password: password,
+      owner: owner,
+      signature: signature,
+    );
+  }
+
+  /// The ArFS 0.16 key, `argon2id-v1`, tried once the HKDF key failed.
+  ///
+  /// The `Drive-Key-Derivation` tag is only a hint: a tool that doesn't know
+  /// it may drop it on a rename, so every v2 drive is tried. That costs one
+  /// Argon2id hash per password in a session, not one per drive
+  /// ([DriveKeyArgon2id.stretch] keeps it). The tag only decides what a
+  /// failure means: a drive that says it is `argon2id-v1`, or names a
+  /// derivation this app doesn't know, is never called a wrong password when
+  /// its key couldn't be made or tried.
+  Future<DriveKeyAttempt> _tryArgon2id({
+    required TransactionCommonMixin driveTx,
+    required Uint8List data,
+    required String password,
+    required String owner,
+    required Uint8List signature,
+  }) async {
+    final driveId = driveTx.getTag(EntityTag.driveId)!;
+    final derivation = driveTx.getTag(driveKeyDerivationTag);
+    final unknownDerivation =
+        derivation != null && derivation != driveKeyArgon2idV1;
+    final notOpened = unknownDerivation
+        ? DriveUnlockFailure.unavailable
+        : DriveUnlockFailure.wrongPassword;
+
+    final Uint8List stretched;
+    try {
+      stretched = await _argon2id.stretch(password, owner);
+    } on DrivePasswordHashException catch (e) {
+      logger.w('Could not hash the password for $driveId: $e');
+      return DriveKeyAttempt.failed(derivation == null
+          ? DriveUnlockFailure.wrongPassword
+          : DriveUnlockFailure.unavailable);
+    }
+
+    final key = await _argon2id.driveKey(
+      stretched: stretched,
+      walletSignature: signature,
+      driveId: driveId,
+    );
+
+    final DriveEntity? entity;
+    try {
+      entity = await openWithKey(driveTx, data, key);
+    } on DriveUnreadableException {
+      return const DriveKeyAttempt.failed(DriveUnlockFailure.unavailable);
+    }
+
+    if (entity == null) {
+      if (unknownDerivation) {
+        logger.w('$driveId uses the drive key "$derivation", which this '
+            'version of ArDrive does not know');
+      }
+      return DriveKeyAttempt.failed(notOpened);
+    }
+
+    // Not kept for the v1 migration: an argon2id-v1 drive is never v1.
+    return DriveKeyAttempt.opened(
+        key: key, entity: entity, passwordInfo: utf8.encode(password));
   }
 
   /// Drive discovery's answer for one private drive.

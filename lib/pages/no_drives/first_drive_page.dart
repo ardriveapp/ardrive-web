@@ -309,6 +309,8 @@ FirstDriveAttempt createMyFiles(BuildContext context) {
   // its password is proven and "My files" takes it as every first drive
   // always has; and if it ever weren't, the drive would not be made with it.
   final driveUnlocker = context.read<DriveUnlocker>();
+  final argon2idDriveKeys =
+      context.read<ConfigService>().config.argon2idDriveKeys;
 
   return () => makeMyFiles(DriveCreateCubit(
         driveUnlocker: driveUnlocker,
@@ -318,6 +320,7 @@ FirstDriveAttempt createMyFiles(BuildContext context) {
         driveDao: driveDao,
         profileCubit: profileCubit,
         drivesCubit: drivesCubit,
+        argon2idDriveKeys: argon2idDriveKeys,
       ));
 }
 

@@ -41,13 +41,6 @@ class _HashWasmArgon2id implements Argon2idKdf {
     required List<int> salt,
     required Argon2Settings settings,
   }) async {
-    final Object hashwasm;
-    try {
-      hashwasm = await (_module ??= _load());
-    } catch (_) {
-      _module = null; // A later attempt may load it.
-      rethrow;
-    }
     final options = js_util.newObject<Object>();
     js_util.setProperty(options, 'password', Uint8List.fromList(password));
     js_util.setProperty(options, 'salt', Uint8List.fromList(salt));
@@ -56,6 +49,23 @@ class _HashWasmArgon2id implements Argon2idKdf {
     js_util.setProperty(options, 'memorySize', settings.m);
     js_util.setProperty(options, 'hashLength', keyBytes);
     js_util.setProperty(options, 'outputType', 'binary');
+
+    // In a worker where the loader offers one, so the page keeps drawing.
+    final lazyLoader =
+        js_util.getProperty<Object?>(js_util.globalThis, 'LazyLoader');
+    if (lazyLoader != null && js_util.hasProperty(lazyLoader, 'argon2id')) {
+      final out = await js_util.promiseToFuture<Uint8List>(
+          js_util.callMethod(lazyLoader, 'argon2id', [options]));
+      return Uint8List.fromList(out);
+    }
+
+    final Object hashwasm;
+    try {
+      hashwasm = await (_module ??= _load());
+    } catch (_) {
+      _module = null; // A later attempt may load it.
+      rethrow;
+    }
     final out = await js_util.promiseToFuture<Uint8List>(
         js_util.callMethod(hashwasm, 'argon2id', [options]));
     return Uint8List.fromList(out);

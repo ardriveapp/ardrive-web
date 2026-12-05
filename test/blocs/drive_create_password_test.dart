@@ -92,6 +92,7 @@ void main() {
   DriveCreateCubit cubit({
     DrivePrivacy privacy = DrivePrivacy.private,
     bool withUnlocker = true,
+    bool argon2idDriveKeys = false,
   }) =>
       DriveCreateCubit(
         arweave: MockArweaveService(),
@@ -102,7 +103,19 @@ void main() {
         privacy: privacy,
         driveUnlocker: withUnlocker ? unlocker : null,
         proofStore: proofStore,
+        argon2idDriveKeys: argon2idDriveKeys,
       );
+
+  bool argon2idUsed() => verify(() => driveDao.createDrive(
+        name: any(named: 'name'),
+        ownerAddress: any(named: 'ownerAddress'),
+        privacy: any(named: 'privacy'),
+        wallet: any(named: 'wallet'),
+        password: any(named: 'password'),
+        signatureType: any(named: 'signatureType'),
+        profileKey: any(named: 'profileKey'),
+        argon2id: captureAny(named: 'argon2id'),
+      )).captured.last as bool;
 
   String passwordUsed() => verify(() => driveDao.createDrive(
         name: any(named: 'name'),
@@ -150,6 +163,20 @@ void main() {
     await next.submit('Another');
     expect(passwordUsed(), 'drive password');
     await next.close();
+  });
+
+  test('the argon2id-v1 key is used for private drives only when switched on',
+      () async {
+    for (final (on, privacy, expected) in [
+      (true, DrivePrivacy.private, true),
+      (false, DrivePrivacy.private, false),
+      (true, DrivePrivacy.public, false),
+    ]) {
+      final create = cubit(argon2idDriveKeys: on, privacy: privacy);
+      await create.submit('Drive');
+      expect(argon2idUsed(), expected, reason: '$on $privacy');
+      await create.close();
+    }
   });
 
   test(

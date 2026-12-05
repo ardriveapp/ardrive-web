@@ -179,6 +179,64 @@
     await loadGlobalScript('./js/hash-wasm/argon2.umd.min.js');
   }
 
+  /**
+   * Argon2id (hash-wasm's options; the output is always bytes) in a worker,
+   * so the page keeps drawing while it runs. Where a worker can't start (or
+   * its script can't load), it runs on the page as before.
+   */
+  let _argon2Worker;
+  let _argon2NextId = 0;
+  const _argon2Pending = new Map();
+
+  function _startArgon2Worker() {
+    const worker = new Worker('./js/argon2_worker.js');
+    worker.onmessage = (event) => {
+      const { id, out, error } = event.data;
+      const pending = _argon2Pending.get(id);
+      if (!pending) return;
+      _argon2Pending.delete(id);
+      if (error) pending.reject(new Error(error));
+      else pending.resolve(out);
+    };
+    worker.onerror = (event) => {
+      // The worker is gone: what it held is run on the page.
+      if (event && event.preventDefault) event.preventDefault();
+      _argon2Worker = null;
+      const stranded = Array.from(_argon2Pending.values());
+      _argon2Pending.clear();
+      for (const pending of stranded) pending.fallback();
+    };
+    return worker;
+  }
+
+  async function _argon2idOnPage(options) {
+    await loadArgon2();
+    return window.hashwasm.argon2id(Object.assign({}, options, {
+      outputType: 'binary',
+    }));
+  }
+
+  function argon2id(options) {
+    if (typeof Worker === 'undefined' || _argon2Worker === null) {
+      return _argon2idOnPage(options);
+    }
+    try {
+      if (!_argon2Worker) _argon2Worker = _startArgon2Worker();
+    } catch (_) {
+      _argon2Worker = null;
+      return _argon2idOnPage(options);
+    }
+    return new Promise((resolve, reject) => {
+      const id = _argon2NextId++;
+      _argon2Pending.set(id, {
+        resolve,
+        reject,
+        fallback: () => _argon2idOnPage(options).then(resolve, reject),
+      });
+      _argon2Worker.postMessage({ id, options });
+    });
+  }
+
   window.LazyLoader = {
     loadScript,
     loadGlobalScript,
@@ -189,5 +247,6 @@
     loadPst,
     loadArweaveWallet,
     loadArgon2,
+    argon2id,
   };
 })();
