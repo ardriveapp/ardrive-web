@@ -13,8 +13,11 @@ void main() {
         if (sealed) EntityTag.cipherIv: 'iv',
       };
 
-  test('publications, drive states and snapshots are never fetched', () {
+  test(
+      'publications, drive states, snapshots and drive key records are '
+      'never fetched', () {
     for (final type in [
+      EntityTypeTag.driveKey,
       EntityTypeTag.publication,
       EntityTypeTag.driveState,
       EntityTypeTag.snapshot,

@@ -1,0 +1,259 @@
+import 'package:ardrive/entities/entities.dart';
+import 'package:ardrive/models/database/database.dart';
+import 'package:ardrive/services/arweave/arweave_service.dart';
+import 'package:ardrive/services/arweave/graphql/graphql_api.graphql.dart';
+import 'package:ardrive/services/config/app_config.dart';
+import 'package:ardrive/sync/data/snapshot_validation_service.dart';
+import 'package:ardrive/sync/domain/models/drive_entity_history.dart';
+import 'package:ardrive/sync/domain/repositories/sync_repository.dart';
+import 'package:ardrive/sync/domain/sync_progress.dart';
+import 'package:ardrive/sync/utils/batch_processor.dart';
+import 'package:ardrive/user/repositories/user_preferences_repository.dart';
+import 'package:ardrive/user/user_preferences.dart';
+import 'package:ardrive_ui/ardrive_ui.dart';
+import 'package:ardrive_utils/ardrive_utils.dart';
+import 'package:arweave/arweave.dart';
+import 'package:drift/drift.dart' hide isNull;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
+
+import '../../test_utils/utils.dart';
+
+class _MockSnapshotValidationService extends Mock
+    implements SnapshotValidationService {}
+
+class _MockWallet extends Mock implements Wallet {}
+
+class _MockUserPreferencesRepository extends Mock
+    implements UserPreferencesRepository {}
+
+/// After a private drive's password is changed, what is written carries a
+/// `Drive-Key-Id`. A device holding only the earlier key can't open it, and
+/// must not read past it for good: the drive's saved position stays where it
+/// was, so the next sync reads the same history, and once the key is on the
+/// device those entities open.
+void main() {
+  const driveId = 'drive-id';
+  const rootFolderId = 'root-folder-id';
+  const ownerAddress = 'owner-address';
+
+  late Database db;
+  late MockArweaveService arweave;
+  late MockConfigService configService;
+  late _MockSnapshotValidationService snapshotValidation;
+  late _MockUserPreferencesRepository userPreferences;
+  late SyncRepository syncRepository;
+
+  /// The transactions the gateway hands back. Their contents do not matter:
+  /// what they parse into is stubbed below, entity by entity.
+  DriveEntityHistoryTransactionModel transactionAt(int height) {
+    return DriveEntityHistoryTransactionModel(
+      transactionCommonMixin:
+          DriveEntityHistory$Query$TransactionConnection$TransactionEdge$Transaction
+              .fromJson({
+        'id': 'tx-$height',
+        'owner': {'address': ownerAddress},
+        'tags': <dynamic>[],
+        'block': {'height': height, 'timestamp': height * 100},
+      }),
+      cursor: 'cursor-$height',
+    );
+  }
+
+  FolderEntity folder(String id, {String? parentFolderId}) => FolderEntity(
+        id: id,
+        driveId: driveId,
+        parentFolderId: parentFolderId,
+        name: id,
+      )
+        ..txId = 'metadata-$id'
+        ..ownerAddress = ownerAddress
+        ..createdAt = DateTime(2026, 8, 29);
+
+  FileEntity file(String id, {String parentFolderId = rootFolderId}) =>
+      FileEntity(
+        id: id,
+        driveId: driveId,
+        parentFolderId: parentFolderId,
+        name: id,
+        size: 1024,
+        lastModifiedDate: DateTime(2026, 8, 29),
+        dataTxId: 'data-$id',
+        dataContentType: 'text/plain',
+      )
+        ..txId = 'metadata-$id'
+        ..ownerAddress = ownerAddress
+        ..createdAt = DateTime(2026, 8, 29);
+
+  /// What the gateway returns for this drive: one transaction per entity, and
+  /// those entities when the sync asks what the transactions were.
+  void gatewayReturns(List<Entity> entities,
+      {List<String> unopened = const []}) {
+    when(() => arweave.getSegmentedTransactionsFromDrive(
+          any(),
+          ownerAddress: any(named: 'ownerAddress'),
+          minBlockHeight: any(named: 'minBlockHeight'),
+          maxBlockHeight: any(named: 'maxBlockHeight'),
+          strategy: any(named: 'strategy'),
+        )).thenAnswer((_) => Stream.value([
+          for (var i = 0; i < entities.length; i++) transactionAt(10 + i),
+        ]));
+
+    when(() => arweave.createDriveEntityHistoryFromTransactions(
+          any(),
+          any(),
+          any(),
+          driveId: any(named: 'driveId'),
+          ownerAddress: any(named: 'ownerAddress'),
+          currentBlockHeight: any(named: 'currentBlockHeight'),
+          onEntityFetched: any(named: 'onEntityFetched'),
+          cancellationToken: any(named: 'cancellationToken'),
+        )).thenAnswer((_) async {
+      final block = BlockEntities(10)..entities = [...entities];
+      return DriveEntityHistory(10, [block], unopenedKeyedTxIds: unopened);
+    });
+  }
+
+  Future<void> insertDrive({int? lastBlockHeight}) async {
+    await db.into(db.drives).insert(
+          DrivesCompanion.insert(
+            id: driveId,
+            name: 'Test Drive',
+            ownerAddress: ownerAddress,
+            rootFolderId: rootFolderId,
+            privacy: DrivePrivacyTag.public,
+            lastBlockHeight: Value(lastBlockHeight),
+          ),
+        );
+  }
+
+  /// Runs a real single-drive sync to exhaustion and hands back the last
+  /// thing it reported - the progress the cubit turns into a result.
+  Future<SyncProgress> syncToCompletion() async {
+    final emitted = <SyncProgress>[];
+    // The drive's owner: ghost folders are only made in one's own drives.
+    final wallet = _MockWallet();
+    when(() => wallet.getAddress()).thenAnswer((_) async => ownerAddress);
+    await for (final progress in syncRepository.syncSingleDrive(
+      driveId: driveId,
+      wallet: wallet,
+    )) {
+      emitted.add(progress);
+    }
+    return emitted.last;
+  }
+
+  setUp(() {
+    db = getTestDb();
+    arweave = MockArweaveService();
+    configService = MockConfigService();
+    snapshotValidation = _MockSnapshotValidationService();
+    userPreferences = _MockUserPreferencesRepository();
+
+    when(() => configService.config).thenReturn(AppConfig(
+      allowedDataItemSizeForTurbo: 0,
+      stripePublishableKey: '',
+      enableSyncFromSnapshot: false,
+      autoSync: true,
+    ));
+
+    when(() => arweave.getCurrentBlockHeight()).thenAnswer((_) async => 100);
+    when(() => arweave.clearUserDriveTxsCache()).thenReturn(null);
+    when(() => arweave.snapshotMetadataHits).thenReturn(<String, int>{});
+    when(() => arweave.snapshotMetadataMisses).thenReturn(<String, int>{});
+    when(() => arweave.getTransactionConfirmations(
+          any(),
+          owner: any(named: 'owner'),
+          ownersByTxId: any(named: 'ownersByTxId'),
+          ownerOverrides: any(named: 'ownerOverrides'),
+          verifiedSink: any(named: 'verifiedSink'),
+        )).thenAnswer((_) async => <String?, int>{});
+    when(() => userPreferences.load()).thenAnswer(
+      (_) async => const UserPreferences(
+        currentTheme: ArDriveThemes.light,
+        lastSelectedDriveId: null,
+      ),
+    );
+    when(() => userPreferences.saveUserHasHiddenItem(any()))
+        .thenAnswer((_) async {});
+
+    gatewayReturns([]);
+
+    syncRepository = SyncRepository(
+      arweave: arweave,
+      driveDao: db.driveDao,
+      configService: configService,
+      batchProcessor: BatchProcessor(),
+      snapshotValidationService: snapshotValidation,
+      userPreferencesRepository: userPreferences,
+    );
+  });
+
+  tearDown(() async {
+    await db.close();
+  });
+
+  Future<int?> savedPosition() async =>
+      (await db.driveDao.driveById(driveId: driveId).getSingle())
+          .lastBlockHeight;
+
+  Future<List<String>> folderIds() async => [
+        for (final f in await db.select(db.folderEntries).get()) f.id,
+      ];
+
+  /// A file in a folder the history didn't give: what calls for a ghost.
+  List<Entity> historyWithAnOrphan() => [
+        folder(rootFolderId),
+        file('file-a', parentFolderId: 'missing-folder'),
+      ];
+
+  test('with nothing unopened the position moves and the ghost is made',
+      () async {
+    await insertDrive(lastBlockHeight: 40);
+    gatewayReturns(historyWithAnOrphan());
+
+    await syncToCompletion();
+
+    expect(await savedPosition(), 100);
+    expect(await folderIds(), contains('missing-folder'));
+    expect(syncRepository.drivesNeedingAnotherKey, isEmpty);
+  });
+
+  test('an entity under a key this device lacks holds the position', () async {
+    await insertDrive(lastBlockHeight: 40);
+    gatewayReturns(historyWithAnOrphan(), unopened: ['tx-newer']);
+
+    await syncToCompletion();
+
+    expect(await savedPosition(), 40);
+    expect(syncRepository.drivesNeedingAnotherKey, {driveId});
+    // The rest of the history is still read and stored.
+    expect([for (final f in await db.select(db.fileEntries).get()) f.id],
+        ['file-a']);
+    // The folder that seems missing may be one of the unopened entities.
+    expect(await folderIds(), isNot(contains('missing-folder')));
+  });
+
+  test('a drive never synced stays never synced', () async {
+    await insertDrive();
+    gatewayReturns(historyWithAnOrphan(), unopened: ['tx-newer']);
+
+    await syncToCompletion();
+
+    expect(await savedPosition(), isNull);
+  });
+
+  test('once they open, the next sync moves the position and repairs',
+      () async {
+    await insertDrive(lastBlockHeight: 40);
+    gatewayReturns(historyWithAnOrphan(), unopened: ['tx-newer']);
+    await syncToCompletion();
+
+    gatewayReturns(historyWithAnOrphan());
+    await syncToCompletion();
+
+    expect(await savedPosition(), 100);
+    expect(syncRepository.drivesNeedingAnotherKey, isEmpty);
+    expect(await folderIds(), contains('missing-folder'));
+  });
+}
