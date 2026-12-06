@@ -1996,6 +1996,8 @@ class ArweaveService {
       return null;
     }
 
+    noteNewestDriveTx(driveId, fileTx.tags.map((t) => t.name));
+
     final entityBytes = await getEntityDataBytes(
       fileTx.id,
       configuredGatewayOnly: configuredGatewayOnly,
@@ -2014,16 +2016,27 @@ class ArweaveService {
     }
   }
 
+  /// Whether the newest metadata [getLatestDriveEntityWithId] read for a
+  /// drive carries a `Drive-Key-Id`: only then has its password changed.
+  final _newestDriveTxIsKeyed = <String, bool>{};
+
+  @visibleForTesting
+  void noteNewestDriveTx(String driveId, Iterable<String> tagNames) =>
+      _newestDriveTxIsKeyed[driveId] = tagNames.contains(driveKeyIdTag);
+
   /// Whether [driveKey], which does not open [driveId]'s newest metadata,
   /// opens the drive as it was created: a key, usually from a link, from
   /// before the drive's password changed (docs/ArweaveFS.md, "Drive key
-  /// versions"). Asked only once the newest metadata refused the key, so a
-  /// drive that never changed costs nothing more. False when it can't tell.
+  /// versions"). Ask only after [getLatestDriveEntityWithId] refused the
+  /// key. Unless that read found the newest metadata under a later key,
+  /// the answer is no without a request: a drive that never changed, or
+  /// was not found, costs nothing more. False when it can't tell.
   Future<bool> driveKeyPredatesChange(
     String driveId,
     SecretKey driveKey, {
     String? driveOwner,
   }) async {
+    if (_newestDriveTxIsKeyed[driveId] != true) return false;
     try {
       driveOwner ??= await getOwnerForDriveEntityWithId(driveId);
       if (driveOwner == null) return false;
