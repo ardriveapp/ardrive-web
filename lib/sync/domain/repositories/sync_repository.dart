@@ -548,6 +548,23 @@ class _SyncRepository implements SyncRepository {
         .addAll(txIds);
   }
 
+  /// Moves [driveId]'s stored position to just below the lowest entity of
+  /// [_unopenedKeyedTxIdsByDrive], if it is above that. Never raises it, and
+  /// a drive never synced keeps no position.
+  Future<void> _lowerPositionBelowUnopened(String driveId) async {
+    final lowest = _lowestUnopenedHeightByDrive[driveId];
+    if (lowest == null) return;
+    // As stored now: an artifact read earlier in the sync may have moved it.
+    final saved = (await _driveDao.driveById(driveId: driveId).getSingle())
+        .lastBlockHeight;
+    if (saved != null && lowest - 1 < saved) {
+      await _driveDao.writeToDrive(DrivesCompanion(
+        id: Value(driveId),
+        lastBlockHeight: Value(max(lowest - 1, 0)),
+      ));
+    }
+  }
+
   void _recordSkippedEntities(String driveId, List<String> txIds) {
     if (txIds.isEmpty) return;
     _skippedEntityTxIdsByDrive
@@ -3405,17 +3422,7 @@ class _SyncRepository implements SyncRepository {
         logger.w('Drive ${drive.id} has ${unopened.length} entities written '
             'with a drive key this device does not hold; its sync position '
             'is not moved past them');
-        final lowest = _lowestUnopenedHeightByDrive[drive.id];
-        // As stored now: an artifact read above may have moved it since
-        // `drive` was read.
-        final saved = (await _driveDao.driveById(driveId: drive.id).getSingle())
-            .lastBlockHeight;
-        if (lowest != null && saved != null && lowest - 1 < saved) {
-          await _driveDao.writeToDrive(DrivesCompanion(
-            id: Value(drive.id),
-            lastBlockHeight: Value(max(lowest - 1, 0)),
-          ));
-        }
+        await _lowerPositionBelowUnopened(drive.id);
         // After the position: a stop between the two then leaves a lower
         // position and no hold, and the next sync finds them again. The
         // other order could leave a hold above what it holds, for good.
@@ -3703,6 +3710,16 @@ class _SyncRepository implements SyncRepository {
             entityHistory.unopenedKeyedTxIds,
             lowestHeight: entityHistory.lowestUnopenedKeyedHeight,
           );
+          // Stored now, not only when the drive's sync ends: a later batch
+          // that fails would otherwise lose them, and the next sync, not
+          // held, could take a drive state file or snapshot past them. Added
+          // to, never replaced; the end of the sync stores the exact set.
+          // Kept even if this batch's own write rolls back.
+          if (entityHistory.unopenedKeyedTxIds.isNotEmpty) {
+            await _lowerPositionBelowUnopened(drive.id);
+            await _driveDao.addHeldTxIds(
+                drive.id, entityHistory.unopenedKeyedTxIds.toSet());
+          }
 
           // Create entries for all the new revisions of file and folders in this drive.
           final newEntities = entityHistory.blockHistory
