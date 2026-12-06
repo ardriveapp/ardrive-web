@@ -5,6 +5,7 @@ import 'dart:math' as math;
 
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/core/crypto/drive_key_versions.dart';
+import 'package:ardrive/services/arweave/newest_openable.dart';
 import 'package:flutter/foundation.dart';
 import 'package:ardrive/entities/drive_signature.dart';
 import 'package:ardrive/entities/drive_signature_type.dart';
@@ -2370,6 +2371,8 @@ class ArweaveService {
     }
 
     String cursor = '';
+    // With a key, the key ids it failed on (see [openNewest]).
+    final tried = <String?>{};
 
     while (true) {
       final latestFileQuery = await graphQLRetry.execute(
@@ -2397,23 +2400,48 @@ class ArweaveService {
         continue;
       }
 
-      final fileTx = filteredEdges.first.node;
-      final fileDataRes = await _gatewayFallback.fetchData(fileTx.id, client);
-
-      try {
-        return await FileEntity.fromTransaction(
+      Future<FileEntity> open(
+          LatestFileEntityWithId$Query$TransactionConnection$TransactionEdge
+              edge) async {
+        final fileTx = edge.node;
+        final fileDataRes = await _gatewayFallback.fetchData(fileTx.id, client);
+        return FileEntity.fromTransaction(
           fileTx,
           fileDataRes.bodyBytes,
           fileKey: fileKey,
           crypto: _crypto,
         );
-      } on EntityTransactionParseException catch (parseException) {
-        logger.e(
-          'Failed to parse transaction '
-          'with id ${parseException.transactionId}',
-        );
-        return null;
       }
+
+      if (fileKey == null) {
+        try {
+          return await open(filteredEdges.first);
+        } on EntityTransactionParseException catch (parseException) {
+          logger.e(
+            'Failed to parse transaction '
+            'with id ${parseException.transactionId}',
+          );
+          return null;
+        }
+      }
+
+      // A private file: the newest revision this key opens.
+      final opened = await openNewest(
+        filteredEdges,
+        keyIdOf: (edge) => edge.node.tags
+            .where((t) => t.name == driveKeyIdTag)
+            .firstOrNull
+            ?.value,
+        open: open,
+        tried: tried,
+        onSkipped: (e) => logger.i(
+            'Revision ${e.transactionId} is under another key; trying older'),
+      );
+      if (opened != null) return opened;
+      // Older revisions than one under the original key are under it too,
+      // so once it fails nothing older opens: no more pages to read.
+      if (tried.contains(null)) return null;
+      cursor = queryEdges.last.cursor;
     }
   }
 
