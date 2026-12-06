@@ -137,9 +137,8 @@ void main() {
     when(() => mockArweave.clearUserDriveTxsCache()).thenReturn(null);
 
     // No drive is held for entities its key doesn't open.
-    when(() => mockDriveDao.isHeldForKeys(any()))
-        .thenAnswer((_) async => false);
-    when(() => mockDriveDao.setHeldForKeys(any(), held: any(named: 'held')))
+    when(() => mockDriveDao.heldTxIds(any())).thenAnswer((_) async => {});
+    when(() => mockDriveDao.setHeldTxIds(any(), any()))
         .thenAnswer((_) async {});
 
     // Post-sync phase.

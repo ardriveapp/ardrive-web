@@ -301,11 +301,12 @@ class Database extends _$Database {
             if (from < 34) {
               logger.d('Migrating schema from v33 to v34');
 
-              // Drives held for entities their key doesn't open, kept across
-              // restarts (SyncRepository). None are held to begin with.
+              // The transactions that hold a drive for a key it lacks, kept
+              // across restarts (SyncRepository). None to begin with.
               await customStatement(
                 'CREATE TABLE IF NOT EXISTS drives_held_for_keys '
-                '(driveId TEXT NOT NULL PRIMARY KEY)',
+                '(driveId TEXT NOT NULL, txId TEXT NOT NULL, '
+                'PRIMARY KEY (driveId, txId))',
               );
             }
 

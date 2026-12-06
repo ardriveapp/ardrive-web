@@ -247,6 +247,10 @@ void main() {
         for (final f in await db.select(db.folderEntries).get()) f.id,
       ];
 
+  /// What [txId] gives once this device holds the key it needs.
+  Entity opened(String txId) =>
+      folder('opened-$txId', parentFolderId: rootFolderId)..txId = txId;
+
   /// A file in a folder the history didn't give: what calls for a ghost.
   List<Entity> historyWithAnOrphan() => [
         folder(rootFolderId),
@@ -378,7 +382,7 @@ void main() {
     expect(await savedPosition(), 799);
 
     // Once nothing holds it, artifacts are read again.
-    gatewayReturns(historyWithAnOrphan());
+    gatewayReturns([...historyWithAnOrphan(), opened('tx-800')]);
     await syncToCompletion();
     await syncToCompletion();
     expect(discovery.calls, 2);
@@ -443,12 +447,12 @@ void main() {
     await syncToCompletion();
 
     expect(await savedPosition(), 40);
-    expect(await db.driveDao.isHeldForKeys(driveId), isTrue);
+    expect(await db.driveDao.heldTxIds(driveId), isNotEmpty);
     expect(await folderIds(), isNot(contains('missing-folder')));
 
-    gatewayReturns(historyWithAnOrphan());
+    gatewayReturns([...historyWithAnOrphan(), opened('tx-newer')]);
     await syncToCompletion();
-    expect(await db.driveDao.isHeldForKeys(driveId), isFalse);
+    expect(await db.driveDao.heldTxIds(driveId), isEmpty);
     expect(await savedPosition(), 100);
   });
 
@@ -462,11 +466,12 @@ void main() {
     await syncToCompletion();
     expect(await folderIds(), isNot(contains('missing-folder')));
 
-    // The next walk starts at 799 and meets nothing new: not the file.
-    gatewayReturns([]);
+    // The next walk starts at 799 and meets what held it, now opened: not
+    // the file.
+    gatewayReturns([opened('tx-800')]);
     await syncToCompletion();
 
-    expect(await db.driveDao.isHeldForKeys(driveId), isFalse);
+    expect(await db.driveDao.heldTxIds(driveId), isEmpty);
     expect(await folderIds(), contains('missing-folder'));
   });
 
@@ -483,15 +488,15 @@ void main() {
     await db.customStatement('CREATE TRIGGER no_ghosts BEFORE INSERT ON '
         'folder_entries WHEN NEW.isGhost = 1 '
         "BEGIN SELECT RAISE(ABORT, 'stopped'); END");
-    gatewayReturns([]);
+    gatewayReturns([opened('tx-800')]);
     await syncToCompletion();
-    expect(await db.driveDao.isHeldForKeys(driveId), isTrue);
+    expect(await db.driveDao.heldTxIds(driveId), isNotEmpty);
     expect(await folderIds(), isNot(contains('missing-folder')));
 
     await db.customStatement('DROP TRIGGER no_ghosts');
-    gatewayReturns([]);
+    gatewayReturns([opened('tx-800')]);
     await syncToCompletion();
-    expect(await db.driveDao.isHeldForKeys(driveId), isFalse);
+    expect(await db.driveDao.heldTxIds(driveId), isEmpty);
     expect(await folderIds(), contains('missing-folder'));
   });
 
@@ -501,7 +506,7 @@ void main() {
     await uploadStillPending();
     gatewayReturns(historyWithAnOrphan(), unopenedPending: ['tx-150']);
     await syncToCompletion();
-    expect(await db.driveDao.isHeldForKeys(driveId), isTrue);
+    expect(await db.driveDao.heldTxIds(driveId), isNotEmpty);
 
     gatewayReturns(historyWithAnOrphan());
     when(() => arweave.getPendingTransactionsForDrive(
@@ -510,7 +515,7 @@ void main() {
         )).thenAnswer((_) => Stream.error(Exception('gateway down')));
     await syncToCompletion();
 
-    expect(await db.driveDao.isHeldForKeys(driveId), isTrue);
+    expect(await db.driveDao.heldTxIds(driveId), isNotEmpty);
     expect(await savedPosition(), 40);
     expect(await folderIds(), isNot(contains('missing-folder')));
   });
@@ -522,7 +527,7 @@ void main() {
     await uploadStillPending();
     gatewayReturns(historyWithAnOrphan(), unopenedPending: ['tx-150']);
     await syncToCompletion();
-    expect(await db.driveDao.isHeldForKeys(driveId), isTrue);
+    expect(await db.driveDao.heldTxIds(driveId), isNotEmpty);
 
     // This device's upload is mined; what held the drive, another
     // device's, is still pending.
@@ -531,7 +536,7 @@ void main() {
     gatewayReturns(historyWithAnOrphan(), unopenedPending: ['tx-150']);
     await syncToCompletion();
 
-    expect(await db.driveDao.isHeldForKeys(driveId), isTrue);
+    expect(await db.driveDao.heldTxIds(driveId), isNotEmpty);
     expect(await savedPosition(), 40);
   });
 
@@ -554,13 +559,48 @@ void main() {
     expect(await savedPosition(), isNull);
   });
 
+  test(
+      'a held drive stays held when a sync does not read what held it, '
+      'whatever the reason', () async {
+    await insertDrive(lastBlockHeight: 40);
+    gatewayReturns(historyWithAnOrphan(), unopened: ['tx-newer']);
+    await syncToCompletion();
+
+    // No failure anywhere: the gateway just doesn't hand it back.
+    gatewayReturns(historyWithAnOrphan());
+    await syncToCompletion();
+
+    expect(await db.driveDao.heldTxIds(driveId), {'tx-newer'});
+    expect(await savedPosition(), 40);
+    expect(await folderIds(), isNot(contains('missing-folder')));
+    expect(syncRepository.drivesNeedingAnotherKey, {driveId});
+  });
+
+  test('a deep sync starts a held drive over, holds included', () async {
+    await insertDrive(lastBlockHeight: 40);
+    gatewayReturns(historyWithAnOrphan(), unopened: ['tx-gone']);
+    await syncToCompletion();
+    expect(await db.driveDao.heldTxIds(driveId), {'tx-gone'});
+
+    // A transaction no gateway serves any more: the way out.
+    gatewayReturns(historyWithAnOrphan());
+    final wallet = _MockWallet();
+    when(() => wallet.getAddress()).thenAnswer((_) async => ownerAddress);
+    await syncRepository
+        .syncSingleDrive(driveId: driveId, wallet: wallet, syncDeep: true)
+        .drain<void>();
+
+    expect(await db.driveDao.heldTxIds(driveId), isEmpty);
+    expect(await savedPosition(), 100);
+  });
+
   test('once they open, the next sync moves the position and repairs',
       () async {
     await insertDrive(lastBlockHeight: 40);
     gatewayReturns(historyWithAnOrphan(), unopened: ['tx-newer']);
     await syncToCompletion();
 
-    gatewayReturns(historyWithAnOrphan());
+    gatewayReturns([...historyWithAnOrphan(), opened('tx-newer')]);
     await syncToCompletion();
 
     expect(await savedPosition(), 100);

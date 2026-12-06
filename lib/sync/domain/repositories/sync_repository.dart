@@ -521,6 +521,12 @@ class _SyncRepository implements SyncRepository {
   /// when any of them is mined.
   final Map<String, int> _lowestUnopenedHeightByDrive = {};
 
+  /// The transactions holding each drive when its sync began
+  /// (drives_held_for_keys), and those of them this sync read and opened:
+  /// what lifts a hold. Only these are kept, not every transaction read.
+  final Map<String, Set<String>> _heldTxIdsAtStartByDrive = {};
+  final Map<String, Set<String>> _openedTxIdsByDrive = {};
+
   void _recordUnopenedKeyedEntities(
     String driveId,
     List<String> txIds, {
@@ -697,6 +703,8 @@ class _SyncRepository implements SyncRepository {
     _drivesWalkedToTheEnd.clear();
     _unopenedKeyedTxIdsByDrive.clear();
     _lowestUnopenedHeightByDrive.clear();
+    _openedTxIdsByDrive.clear();
+    _heldTxIdsAtStartByDrive.clear();
     _drivesSkippedWithNoKey.clear();
     _resetMetadataFetchCounts();
 
@@ -1486,6 +1494,8 @@ class _SyncRepository implements SyncRepository {
     _drivesWalkedToTheEnd.clear();
     _unopenedKeyedTxIdsByDrive.clear();
     _lowestUnopenedHeightByDrive.clear();
+    _openedTxIdsByDrive.clear();
+    _heldTxIdsAtStartByDrive.clear();
     _drivesSkippedWithNoKey.clear();
     _resetMetadataFetchCounts();
 
@@ -2983,10 +2993,19 @@ class _SyncRepository implements SyncRepository {
     // covered, the snapshot and GraphQL passes below need not. Off by default,
     // never on a deep sync, and every failure inside is a fallback - so this
     // can only ever move the start of the work below forward.
-    // Held for entities its key doesn't open (drives_held_for_keys): neither
-    // an artifact nor a snapshot may take the walk past them, since either
-    // can claim their blocks and leave them out.
-    final heldForKeys = await _driveDao.isHeldForKeys(driveId);
+    // Held for transactions its key didn't open (drives_held_for_keys):
+    // neither an artifact nor a snapshot may take the walk past them, since
+    // either can claim their blocks and leave them out. A deep sync starts
+    // the drive over, holds included: it is the way out of a hold on a
+    // transaction no gateway will ever serve again.
+    final heldTxIds =
+        syncDeep ? <String>{} : await _driveDao.heldTxIds(driveId);
+    final heldForKeys = heldTxIds.isNotEmpty;
+    if (heldForKeys) {
+      _heldTxIdsAtStartByDrive[driveId] = heldTxIds;
+    } else {
+      _heldTxIdsAtStartByDrive.remove(driveId);
+    }
 
     final syncFromBlockHeight = await _readDriveStateArtifact(
       driveId: driveId,
@@ -3268,7 +3287,6 @@ class _SyncRepository implements SyncRepository {
       // Skip for non-owned drives (can't have this user's pending uploads)
       // and when no locally-tracked pending transactions exist for this drive.
       int pendingTransactionCount = 0;
-      var pendingReadFailed = false;
 
       if (skipPendingTxFetch) {
         logger.d(
@@ -3320,8 +3338,8 @@ class _SyncRepository implements SyncRepository {
               }
             }
           } catch (e) {
-            // Log but don't rethrow - pending tx fetch is best-effort
-            pendingReadFailed = true;
+            // Log but don't rethrow - pending tx fetch is best-effort. A
+            // drive held for its key stays held: what held it is not read.
             logger.w(
                 'Error fetching pending transactions for drive ${drive.id}: $e');
           }
@@ -3364,20 +3382,19 @@ class _SyncRepository implements SyncRepository {
       // would never read them again. The position goes down to just below
       // the lowest of them; a drive never synced keeps no position.
       //
-      // A drive held when this sync began stays held while any of its
-      // entities could not be read, or its pending transactions could not
-      // be: one of them may be what held it, and a failed read is not the
-      // key opening it.
-      final skipped = _skippedEntityTxIdsByDrive[drive.id];
-      if (heldForKeys &&
-          ((skipped != null && skipped.isNotEmpty) || pendingReadFailed)) {
+      // What held the drive when this sync began holds it still unless this
+      // sync read it and opened it: a read that failed, a page that never
+      // came, a pending pass that was skipped, all leave it held.
+      final carried = heldTxIds
+          .difference(_openedTxIdsByDrive[drive.id] ?? const <String>{});
+      if (carried.isNotEmpty) {
         _unopenedKeyedTxIdsByDrive
             .putIfAbsent(drive.id, () => <String>{})
-            .addAll(skipped ?? const <String>{});
+            .addAll(carried);
       }
       final unopened = _unopenedKeyedTxIdsByDrive[drive.id];
       if (unopened != null) {
-        await _driveDao.setHeldForKeys(drive.id, held: true);
+        await _driveDao.setHeldTxIds(drive.id, unopened);
         logger.w('Drive ${drive.id} has ${unopened.length} entities written '
             'with a drive key this device does not hold; its sync position '
             'is not moved past them');
@@ -3412,7 +3429,7 @@ class _SyncRepository implements SyncRepository {
           );
           ghosts.keys.forEach(_ghostFolders.remove);
         }
-        await _driveDao.setHeldForKeys(drive.id, held: false);
+        await _driveDao.setHeldTxIds(drive.id, const {});
         if (totalTransactionsReceived > 0) {
           await _driveDao.writeToDrive(DrivesCompanion(
             id: Value(drive.id),
@@ -3679,6 +3696,14 @@ class _SyncRepository implements SyncRepository {
           final newEntities = entityHistory.blockHistory
               .map((b) => b.entities)
               .expand((entities) => entities);
+
+          final held = _heldTxIdsAtStartByDrive[drive.id];
+          if (held != null) {
+            _openedTxIdsByDrive.putIfAbsent(drive.id, () => <String>{}).addAll([
+              for (final entity in newEntities)
+                if (entity != null && held.contains(entity.txId)) entity.txId,
+            ]);
+          }
 
           numberOfDriveEntitiesParsed += items.length - newEntities.length;
 

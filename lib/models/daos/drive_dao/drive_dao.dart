@@ -176,14 +176,32 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
         mode: InsertMode.insertOrIgnore,
       );
 
-  /// Whether [driveId]'s last sync found entities its key doesn't open
-  /// (SyncRepository): no drive state artifact is read for it until a sync
-  /// finds none.
-  Future<bool> isHeldForKeys(DriveID driveId) async =>
-      await (select(attachedDatabase.drivesHeldForKeys)
-            ..where((d) => d.driveId.equals(driveId)))
-          .getSingleOrNull() !=
-      null;
+  /// The transactions of [driveId] its key didn't open, that no sync has
+  /// read and opened since (SyncRepository). The drive is held while there
+  /// are any.
+  Future<Set<String>> heldTxIds(DriveID driveId) async => {
+        for (final row in await (select(attachedDatabase.drivesHeldForKeys)
+              ..where((d) => d.driveId.equals(driveId)))
+            .get())
+          row.txId,
+      };
+
+  /// Makes [txIds] the transactions holding [driveId]: none lifts the hold.
+  Future<void> setHeldTxIds(DriveID driveId, Set<String> txIds) =>
+      transaction(() async {
+        await (delete(attachedDatabase.drivesHeldForKeys)
+              ..where((d) => d.driveId.equals(driveId)))
+            .go();
+        await batch((b) => b.insertAll(
+              attachedDatabase.drivesHeldForKeys,
+              [
+                for (final txId in txIds)
+                  DrivesHeldForKeysCompanion.insert(
+                      driveId: driveId, txId: txId),
+              ],
+              mode: InsertMode.insertOrIgnore,
+            ));
+      });
 
   /// The folders [driveId]'s stored files and folders name as their parent
   /// that the drive doesn't have: what ghost folders stand in for.
@@ -201,15 +219,6 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     ).get();
     return [for (final r in rows) r.read<String>('id')];
   }
-
-  Future<void> setHeldForKeys(DriveID driveId, {required bool held}) => held
-      ? into(attachedDatabase.drivesHeldForKeys).insert(
-          DrivesHeldForKeysCompanion.insert(driveId: driveId),
-          mode: InsertMode.insertOrIgnore,
-        )
-      : (delete(attachedDatabase.drivesHeldForKeys)
-            ..where((d) => d.driveId.equals(driveId)))
-          .go();
 
   /// Keeps the rest of [ring] beside the drive's current key, which the
   /// caller stores as it stores any drive key ([writeDriveEntity],
