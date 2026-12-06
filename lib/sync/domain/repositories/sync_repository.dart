@@ -511,9 +511,13 @@ class _SyncRepository implements SyncRepository {
   /// The ghost folders to make: not those of a drive with entities this
   /// device can't open yet. A folder such a drive seems to lack may be one
   /// of them, and a ghost made for it would be a false repair.
+  ///
+  /// Nor those of a drive held when its sync began whose hold this sync has
+  /// not lifted: a sync that failed part way never got to decide.
   Map<String, GhostFolder> _ghostsOfDrivesReadInFull() => {
         for (final entry in _ghostFolders.entries)
-          if (!_unopenedKeyedTxIdsByDrive.containsKey(entry.value.driveId))
+          if (!_unopenedKeyedTxIdsByDrive.containsKey(entry.value.driveId) &&
+              !_heldTxIdsAtStartByDrive.containsKey(entry.value.driveId))
             entry.key: entry.value,
       };
 
@@ -3433,6 +3437,7 @@ class _SyncRepository implements SyncRepository {
           ghosts.keys.forEach(_ghostFolders.remove);
         }
         await _driveDao.setHeldTxIds(drive.id, const {});
+        _heldTxIdsAtStartByDrive.remove(drive.id);
         if (totalTransactionsReceived > 0) {
           await _driveDao.writeToDrive(DrivesCompanion(
             id: Value(drive.id),
@@ -3700,13 +3705,17 @@ class _SyncRepository implements SyncRepository {
               .map((b) => b.entities)
               .expand((entities) => entities);
 
+          // Held transactions this batch opened. They count as read only
+          // once the batch has committed, like the tally below: a batch that
+          // rolled back stored nothing.
           final held = _heldTxIdsAtStartByDrive[drive.id];
-          if (held != null) {
-            _openedTxIdsByDrive.putIfAbsent(drive.id, () => <String>{}).addAll([
-              for (final entity in newEntities)
-                if (entity != null && held.contains(entity.txId)) entity.txId,
-            ]);
-          }
+          final openedHeld = held == null
+              ? const <String>{}
+              : {
+                  for (final entity in newEntities)
+                    if (entity != null && held.contains(entity.txId))
+                      entity.txId,
+                };
 
           numberOfDriveEntitiesParsed += items.length - newEntities.length;
 
@@ -3797,6 +3806,11 @@ class _SyncRepository implements SyncRepository {
               latestFileRevisions.clear();
             });
             committed = true;
+            if (openedHeld.isNotEmpty) {
+              _openedTxIdsByDrive
+                  .putIfAbsent(drive.id, () => <String>{})
+                  .addAll(openedHeld);
+            }
           } finally {
             if (committed) {
               _commitSyncedEntities();
