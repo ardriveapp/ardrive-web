@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:ardrive/core/crypto/crypto.dart';
@@ -5,6 +6,8 @@ import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/entities/entities.dart';
 import 'package:ardrive/models/daos/drive_dao/drive_dao.dart';
+import 'package:ardrive/services/arweave/arweave.dart';
+import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -166,6 +169,74 @@ void main() {
       idsAre(null, dataTxId: 'unknown-data');
 
       expect(await keyOf(dataTxId: 'unknown-data'), await derived(key1));
+    });
+  });
+
+  group('large data under another key', () {
+    // AES256-CTR has no tag: only the data's Drive-Key-Id can tell a wrong
+    // key, which would otherwise give garbage.
+    setUp(() => ringIs(changed, profileKey: cipherKey));
+
+    Future<SecretKey> keyNamed(String? dataDriveKeyId) async {
+      idsAre((driveKeyId: keyId1, dataDriveKeyId: dataDriveKeyId));
+      return (await fileKeys.keyFor(
+          driveId: 'drive', fileId: fileId, cipherKey: cipherKey))!;
+    }
+
+    test('a key from the drive keys says which it is', () async {
+      expect(driveKeyIdOf(await keyNamed(null)), keyId1);
+      expect(
+          driveKeyIdOf(await keyNamed(originalDriveKeyId)), originalDriveKeyId);
+      expect(driveKeyIdOf(SecretKey(List.filled(32, 9))), isNull);
+    });
+
+    test('data whose tag names the key opens', () async {
+      final key = await keyNamed(null);
+      checkDataKeyId(key, cipher: 'AES256-CTR', dataKeyIdTag: keyId1);
+    });
+
+    test('untagged data is under the original key', () async {
+      final key = await keyNamed(originalDriveKeyId);
+      checkDataKeyId(key, cipher: 'AES256-CTR', dataKeyIdTag: null);
+      expect(
+          () => checkDataKeyId(key, cipher: 'AES256-CTR', dataKeyIdTag: keyId1),
+          throwsA(isA<DataKeyMismatchException>()));
+    });
+
+    test('data whose tag names another key is refused', () async {
+      final key = await keyNamed(null);
+      expect(
+          () => checkDataKeyId(key, cipher: 'AES256-CTR', dataKeyIdTag: null),
+          throwsA(isA<DataKeyMismatchException>()));
+      expect(
+          () => checkDataKeyId(key, cipher: 'AES256-CTR', dataKeyIdTag: keyId2),
+          throwsA(isA<DataKeyMismatchException>()));
+    });
+
+    test('GCM data, and a key from anywhere else, are not checked here',
+        () async {
+      final key = await keyNamed(null);
+      checkDataKeyId(key, cipher: 'AES256-GCM', dataKeyIdTag: keyId2);
+      checkDataKeyId(SecretKey(List.filled(32, 9)),
+          cipher: 'AES256-CTR', dataKeyIdTag: keyId2);
+    });
+
+    test('decrypting refuses it before reading a byte', () async {
+      final key = await keyNamed(null);
+      final tx = MockTransactionCommonMixin();
+      when(() => tx.id).thenReturn('data');
+      when(() => tx.tags).thenReturn([
+        TransactionCommonMixin$Tag()
+          ..name = EntityTag.cipher
+          ..value = 'AES256-CTR',
+        TransactionCommonMixin$Tag()
+          ..name = EntityTag.cipherIv
+          ..value = base64Url.encode(List.filled(16, 0)),
+      ]);
+
+      await expectLater(
+          crypto.decryptDataFromTransaction(tx, Uint8List(64), key),
+          throwsA(isA<DataKeyMismatchException>()));
     });
   });
 

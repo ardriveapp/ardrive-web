@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/publication/domain/private_app.dart';
@@ -10,6 +11,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
+import '../../test_utils/drive_key_stubs.dart';
 import '../../test_utils/mocks.dart';
 
 const _driveId = 'c863be1f-a725-4554-9a9e-18268ed8a035';
@@ -127,7 +129,7 @@ Future<PrivateAppPlanResult> _prepare(
   _Drive drive,
   FolderNode tree, {
   _Lookup? lookup,
-  _Keys? keys,
+  FileKeyRing? keys,
   String index = 'index.html',
   String? fallback,
   Uint8List? publicationKey,
@@ -574,6 +576,52 @@ void main() {
       final result = await _prepare(drive, tree, lookup: _Lookup(answer));
       expect(result.report.blocker(AppBlockerKind.unsupportedCipher)!.paths,
           ['eleven.js', 'padded.js']);
+    });
+
+    group('a large (CTR) file under a drive key', () {
+      // The drive's own keys, as publishing gets them.
+      Future<FileKeyRing> drivesKeys() async {
+        registerFallbackValue(SecretKey(const [0]));
+        final dao = MockDriveDao();
+        stubDriveKeys(dao,
+            driveKey: DriveKey(SecretKey(List.filled(32, 3)), true),
+            anyProfile: true);
+        when(() => dao.getFileKey(any(), any())).thenAnswer((call) =>
+            ArDriveCrypto().deriveFileKey(
+                call.positionalArguments[1] as SecretKey,
+                call.positionalArguments[0] as String));
+        return (await FileKeys(driveDao: dao)
+            .forDrive('drive', cipherKey: null))!;
+      }
+
+      Future<PrivateAppPlanResult> planMovieTagged(String? driveKeyId) async {
+        final tree = drive.app(files: [
+          drive.file('index.html'),
+          drive.file('movie.mp4'),
+        ]);
+        final answer = drive.indexed(tree);
+        answer[tree.files.values
+                .firstWhere((f) => f.name == 'movie.mp4')
+                .dataTxId] =
+            DataCipherTags(
+                cipher: 'AES256-CTR', iv: _iv, driveKeyId: driveKeyId);
+        return _prepare(drive, tree,
+            lookup: _Lookup(answer), keys: await drivesKeys());
+      }
+
+      test('whose data names the key found is sealed', () async {
+        final plan = (await planMovieTagged(null)).plan!;
+        expect(plan.paths['movie.mp4']!.cipher, 'AES256-CTR');
+      });
+
+      test('whose data names another key blocks: visitors would get garbage',
+          () async {
+        final result =
+            await planMovieTagged('3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10');
+        expect(result.plan, isNull);
+        expect(
+            result.report.blocker(AppBlockerKind.noKey)!.paths, ['movie.mp4']);
+      });
     });
 
     test('both ciphers are listed as they are', () async {

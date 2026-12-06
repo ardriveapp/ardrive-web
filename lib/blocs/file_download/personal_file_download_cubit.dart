@@ -194,6 +194,12 @@ class ProfileFileDownloadCubit extends FileDownloadCubit {
       cipher = dataTx.getTag(EntityTag.cipher);
       cipherIvTag = dataTx.getTag(EntityTag.cipherIv);
       verifyDownload = dataTx.getTag(EntityTag.appName) == 'ArDrive-CLI';
+      checkDataKeyId(
+        fileKey,
+        cipher: cipher,
+        dataKeyIdTag: dataTx.getTag(driveKeyIdTag),
+        dataTxId: _file.txId,
+      );
     }
 
     // log file size

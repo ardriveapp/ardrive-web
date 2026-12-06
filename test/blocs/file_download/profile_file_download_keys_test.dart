@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:ardrive/blocs/file_download/file_download_cubit.dart';
 import 'package:ardrive/core/arfs/entities/arfs_entities.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/download/ardrive_downloader.dart';
 import 'package:ardrive/services/arweave/arweave.dart';
@@ -182,5 +183,49 @@ void main() {
           contentType: any(named: 'contentType'),
           isManifest: any(named: 'isManifest'),
         ));
+  });
+
+  group('a large file (AES256-CTR)', () {
+    void dataTagged(String? driveKeyId) {
+      final ctrTx = MockTransactionCommonMixin();
+      when(() => ctrTx.tags).thenReturn([
+        tag(EntityTag.cipher, 'AES256-CTR'),
+        tag(EntityTag.cipherIv, 'the-iv'),
+        tag(EntityTag.appName, 'ArDrive-Web'),
+        if (driveKeyId != null) tag(driveKeyIdTag, driveKeyId),
+      ]);
+      when(() => arweave.getTransactionDetails('data'))
+          .thenAnswer((_) async => ctrTx);
+    }
+
+    setUp(() => stubDriveKeys(driveDao,
+        driveId: 'drive', driveKey: driveKey, profileKey: cipherKey));
+
+    test('under the key found downloads', () async {
+      dataTagged(null);
+
+      await cubit().download(cipherKey);
+
+      expect(started().cipher, 'AES256-CTR');
+    });
+
+    test(
+        'whose data names another key fails and never starts: the key found '
+        'would give garbage', () async {
+      dataTagged('3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10');
+      final c = cubit();
+
+      await c.download(cipherKey);
+
+      expect(c.state, isA<FileDownloadFailure>());
+      verifyNever(() => downloader.downloadFile(
+            txId: any(named: 'txId'),
+            fileSize: any(named: 'fileSize'),
+            fileName: any(named: 'fileName'),
+            lastModifiedDate: any(named: 'lastModifiedDate'),
+            contentType: any(named: 'contentType'),
+            isManifest: any(named: 'isManifest'),
+          ));
+    });
   });
 }

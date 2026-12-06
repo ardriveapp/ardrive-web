@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart' show Sha256;
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
+import 'package:ardrive/core/crypto/drive_key_versions.dart' show driveKeyIdTag;
 import 'package:ardrive/core/crypto/stored_encoding.dart' show decodeStoredData;
 import 'package:ardrive/services/arweave/gateway_http_client.dart';
 import 'package:ardrive/publication/domain/private_app.dart'
@@ -925,6 +926,7 @@ class PublicationRepository {
           cipher: tags[EntityTag.cipher],
           iv: tags[EntityTag.cipherIv],
           storedSize: int.tryParse(edge.node.data.size),
+          driveKeyId: tags[driveKeyIdTag],
         );
       }
     }
