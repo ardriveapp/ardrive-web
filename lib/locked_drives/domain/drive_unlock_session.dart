@@ -127,13 +127,30 @@ class DriveUnlockSession {
   /// Unlock can be reached.
   bool keyIsStale(String driveId) => _staleKeys.contains(driveId);
 
-  void setKeyStale(String driveId, bool stale) =>
-      stale ? _staleKeys.add(driveId) : _staleKeys.remove(driveId);
+  /// The posted key records that made [driveId]'s key stale: named under a
+  /// key id the ring lacked. Empty when nothing says which.
+  Set<String> staleEvidence(String driveId) =>
+      Set.unmodifiable(_staleEvidence[driveId] ?? const <String>{});
+
+  final _staleEvidence = <String, Set<String>>{};
+
+  /// [evidence]: the record transactions that made the key stale.
+  void setKeyStale(String driveId, bool stale,
+      {Iterable<String> evidence = const []}) {
+    if (stale) {
+      _staleKeys.add(driveId);
+      _staleEvidence.putIfAbsent(driveId, () => {}).addAll(evidence);
+    } else {
+      _staleKeys.remove(driveId);
+      _staleEvidence.remove(driveId);
+    }
+  }
 
   /// Takes [driveId] off the locked list, once a key has opened it.
   void markUnlocked(String driveId) {
     _unlockedAt[driveId] = ++_unlockGeneration;
     _staleKeys.remove(driveId);
+    _staleEvidence.remove(driveId);
 
     if (!isLocked(driveId)) {
       return;

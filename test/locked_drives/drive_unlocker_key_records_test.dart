@@ -342,12 +342,41 @@ void main() {
     const tooBig = DriveKeyRecordReader.maxRecordLength + 1;
     bodies[posted.first.id] = Uint8List(tooBig);
     declaredSizes[posted.first.id] = tooBig;
-    session.setKeyStale(_drive, true);
+    session.setKeyStale(_drive, true, evidence: [posted.first.id]);
 
     final result = await attempt(drive, 'old');
 
     expect(result.opened, isTrue);
     expect(session.keyIsStale(_drive), isFalse);
+  });
+
+  test(
+      'junk in a listing that no longer names the record that made the key '
+      'stale proves nothing: the original password still opens nothing',
+      () async {
+    final drive = await createdWith('old');
+    postJunkRecord();
+    const tooBig = DriveKeyRecordReader.maxRecordLength + 1;
+    bodies[posted.first.id] = Uint8List(tooBig);
+    declaredSizes[posted.first.id] = tooBig;
+    // Made stale by a record this listing no longer has.
+    session.setKeyStale(_drive, true, evidence: ['record-gone-from-listing']);
+
+    final result = await attempt(drive, 'old');
+
+    expect(result.opened, isFalse);
+    expect(session.keyIsStale(_drive), isTrue);
+  });
+
+  test('a stale mark with no evidence is never cleared by junk', () async {
+    final drive = await createdWith('old');
+    postJunkRecord();
+    const tooBig = DriveKeyRecordReader.maxRecordLength + 1;
+    bodies[posted.first.id] = Uint8List(tooBig);
+    declaredSizes[posted.first.id] = tooBig;
+    session.setKeyStale(_drive, true);
+
+    expect((await attempt(drive, 'old')).opened, isFalse);
   });
 
   test('the new password opens it with the new key and the whole ring',
@@ -842,6 +871,9 @@ void main() {
       expect(result.opened, isFalse);
       expect(await db.driveDao.getDriveKeyFromMemory(_drive), isNull);
       expect(session.keyIsStale(_drive), isTrue);
+      // The record that showed it: only that record found to be junk can
+      // clear the mark.
+      expect(session.staleEvidence(_drive), {posted.single.id});
     });
 
     test(

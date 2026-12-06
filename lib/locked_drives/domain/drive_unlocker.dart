@@ -596,11 +596,11 @@ class DriveUnlocker {
             'a changed drive with no records listed');
       }
       if (_session.keyIsStale(driveId)) {
-        // Stale on a key id the listing named. If the listing still has the
-        // drive's records and reading them showed every one to be junk (too
-        // big on chain), junk is no change: the drive was never changed. A
-        // listing with none is behind, and proves nothing.
-        if (!await reader.listsOnlyJunk(owner, driveId)) {
+        // Stale on records named under a key id the ring lacked. If reading
+        // showed every one of those to be junk (too big on chain), junk is
+        // no change: the drive was never changed. Junk elsewhere in a
+        // listing that no longer names them proves nothing about them.
+        if (!reader.areJunk(_session.staleEvidence(driveId))) {
           throw const DriveKeyRecordsUnreadException(
               'a changed drive with no records listed');
         }
@@ -1019,8 +1019,10 @@ class DriveUnlocker {
     // junk) is known: the drive is already read-only for it, and it must not
     // lock the drive on every pass.
     final known = _session.recordsNeedingAnotherPassword(driveId);
-    // Set when a key this device holds is found no longer current.
+    // Set when a key this device holds is found no longer current, with
+    // the records that showed it.
     var stale = false;
+    final staleBecause = <String>{};
     // [heldOpen]: the key is the one this session already reads the drive
     // with (in memory), not one remembered from an earlier session.
     Future<bool> isCurrent(DriveKeyRing? ring, {required bool heldOpen}) async {
@@ -1038,10 +1040,15 @@ class DriveUnlocker {
         // drive whose password went back.
         return false;
       }
-      final current = postedKeyIds.entries
-          .every((r) => known.contains(r.key) || ring?.byId(r.value) != null);
-      if (!current) stale = true;
-      return current;
+      final unknown = [
+        for (final r in postedKeyIds.entries)
+          if (!known.contains(r.key) && ring?.byId(r.value) == null) r.key,
+      ];
+      if (unknown.isNotEmpty) {
+        stale = true;
+        staleBecause.addAll(unknown);
+      }
+      return unknown.isEmpty;
     }
 
     // What this pass found, written under the drive's lock unless an Unlock
@@ -1063,7 +1070,7 @@ class DriveUnlocker {
           // drive is listed as locked so the new password can be entered,
           // also when the new record couldn't be read this pass.
           await _driveDao.dropDriveKeyFromMemory(driveId);
-          _session.setKeyStale(driveId, true);
+          _session.setKeyStale(driveId, true, evidence: staleBecause);
           if (PrivateDriveVerdict.of(attempt) != PrivateDriveVerdict.locked) {
             result = const DriveKeyAttempt.failed(DriveUnlockFailure.notTried);
           }
