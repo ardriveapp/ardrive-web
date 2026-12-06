@@ -296,6 +296,7 @@ class DriveUnlockSession {
     _provenDrivePasswordKeepsKeys.clear();
     _unlockedAt.clear();
     _staleKeys.clear();
+    _staleEvidence.clear();
     _seenLockedAt.clear();
     _needingAnotherPassword.clear();
     _lockedDrives.add(const []);

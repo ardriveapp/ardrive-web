@@ -117,9 +117,13 @@ void main() {
             'me', 'a', DriveSignatureType.v2, Uint8List.fromList([1]))
         ..markWalletDeclined('me', 'b')
         ..rememberProvenPasswordInfo('a', [1, 2])
-        ..setSignInPasswordProven('me', false);
+        ..setSignInPasswordProven('me', false)
+        ..setKeyStale('a', true, evidence: ['record']);
 
       session.clear();
+
+      expect(session.keyIsStale('a'), isFalse);
+      expect(session.staleEvidence('a'), isEmpty);
 
       expect(session.signInPasswordProven('me'), isNull);
       expect(session.currentLockedDrives, isEmpty);
