@@ -110,6 +110,7 @@ void main() {
       {List<String> unopened = const [],
       List<String> unopenedPending = const [],
       List<String> skipped = const [],
+      List<Entity> pendingEntities = const [],
       int? lowestUnopened,
       Future<void> Function()? duringHistory}) {
     var parses = 0;
@@ -136,7 +137,8 @@ void main() {
       // The history pass parses first; any later parse is the pending pass.
       final pending = parses++ > 0;
       if (!pending) await duringHistory?.call();
-      final block = BlockEntities(10)..entities = pending ? [] : [...entities];
+      final block = BlockEntities(10)
+        ..entities = pending ? [...pendingEntities] : [...entities];
       return DriveEntityHistory(10, [block],
           skippedTxIds: pending ? const [] : skipped,
           unopenedKeyedTxIds: pending ? unopenedPending : unopened,
@@ -519,6 +521,27 @@ void main() {
     await syncToCompletion();
     expect(await db.driveDao.heldTxIds(driveId), isEmpty);
     expect(await folderIds(), contains('missing-folder'));
+  });
+
+  test(
+      'a held transaction opened in a batch that did not commit still holds '
+      'the drive', () async {
+    await insertDrive(lastBlockHeight: 40);
+    await uploadStillPending();
+    gatewayReturns(historyWithAnOrphan(), unopenedPending: ['tx-p']);
+    await syncToCompletion();
+    expect(await db.driveDao.heldTxIds(driveId), {'tx-p'});
+
+    // The pending pass opens it, and its batch's write fails: the pass is
+    // best effort, so the sync goes on.
+    await db.customStatement('CREATE TRIGGER no_write BEFORE INSERT ON '
+        "folder_revisions WHEN NEW.folderId = 'opened-tx-p' "
+        "BEGIN SELECT RAISE(ABORT, 'stopped'); END");
+    gatewayReturns(historyWithAnOrphan(), pendingEntities: [opened('tx-p')]);
+    await syncToCompletion();
+
+    expect(await db.driveDao.heldTxIds(driveId), {'tx-p'});
+    expect(await savedPosition(), 40);
   });
 
   test('a held drive whose pending transactions cannot be read stays held',
