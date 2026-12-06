@@ -1,5 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 enum ArDriveNoticeType { info, warning, error, success }
 
@@ -131,10 +134,15 @@ class ArDriveNotice extends StatelessWidget {
       ],
     );
 
-    Widget button(String label, VoidCallback? onPressed) => ArDriveButtonNew(
+    Widget button(
+      String label,
+      VoidCallback? onPressed, {
+      ButtonVariant variant = ButtonVariant.outline,
+    }) =>
+        ArDriveButtonNew(
           text: label,
           typography: typography,
-          variant: ButtonVariant.outline,
+          variant: variant,
           size: ArDriveButtonSize.compact,
           // A withdrawn action looks disabled as well as doing nothing.
           isDisabled: onPressed == null,
@@ -148,9 +156,14 @@ class ArDriveNotice extends StatelessWidget {
             : Wrap(
                 spacing: ArDriveSpacing.xs,
                 runSpacing: ArDriveSpacing.xs,
+                // At the end, should even the pair not fit on one row.
+                alignment: WrapAlignment.end,
                 children: [
                   button(secondaryActionLabel!, onSecondaryAction),
-                  button(actionLabel!, onAction),
+                  // The main one carries the tint, so it reads as the one
+                  // to press without the weight of a primary.
+                  button(actionLabel!, onAction,
+                      variant: ButtonVariant.secondary),
                 ],
               );
 
@@ -206,14 +219,14 @@ class ArDriveNotice extends StatelessWidget {
             Expanded(
               child: action == null
                   ? text
-                  // The action follows the text, and drops under it when
-                  // the two don't fit on one line.
-                  : Wrap(
-                      spacing: ArDriveSpacing.sm,
-                      runSpacing: ArDriveSpacing.xs,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      alignment: WrapAlignment.spaceBetween,
-                      children: [text, action],
+                  // The action follows the text at the end of its line, and
+                  // drops under it, still at the end, when the two don't fit.
+                  : _TextThenAction(
+                      gap: ArDriveSpacing.sm,
+                      runGap: ArDriveSpacing.xs,
+                      textDirection: Directionality.of(context),
+                      text: text,
+                      action: action,
                     ),
             ),
             if (onDismiss != null) ...[
@@ -244,4 +257,154 @@ class ArDriveNotice extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A notice's text and its action: on one line with the action at the end
+/// when both fit, otherwise the action under the text, still at the end, as
+/// a dialog's action row is.
+class _TextThenAction extends MultiChildRenderObjectWidget {
+  _TextThenAction({
+    required this.gap,
+    required this.runGap,
+    required this.textDirection,
+    required Widget text,
+    required Widget action,
+  }) : super(children: [text, action]);
+
+  final double gap;
+  final double runGap;
+  final TextDirection textDirection;
+
+  @override
+  _RenderTextThenAction createRenderObject(BuildContext context) =>
+      _RenderTextThenAction(gap, runGap, textDirection);
+
+  @override
+  void updateRenderObject(
+      BuildContext context, _RenderTextThenAction renderObject) {
+    renderObject
+      ..gap = gap
+      ..runGap = runGap
+      ..textDirection = textDirection;
+  }
+}
+
+class _TextThenActionParentData extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderTextThenAction extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _TextThenActionParentData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _TextThenActionParentData> {
+  _RenderTextThenAction(this._gap, this._runGap, this._textDirection);
+
+  double _gap;
+  set gap(double value) {
+    if (value == _gap) return;
+    _gap = value;
+    markNeedsLayout();
+  }
+
+  double _runGap;
+  set runGap(double value) {
+    if (value == _runGap) return;
+    _runGap = value;
+    markNeedsLayout();
+  }
+
+  TextDirection _textDirection;
+  set textDirection(TextDirection value) {
+    if (value == _textDirection) return;
+    _textDirection = value;
+    markNeedsLayout();
+  }
+
+  RenderBox get _text => firstChild!;
+  RenderBox get _action => childAfter(firstChild!)!;
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _TextThenActionParentData) {
+      child.parentData = _TextThenActionParentData();
+    }
+  }
+
+  /// Where each child goes and the size of the whole, for [constraints];
+  /// [size] lays a child out (or measures it, for a dry layout).
+  ({Size size, Offset text, Offset action}) _arrange(
+    BoxConstraints constraints,
+    Size Function(RenderBox child, BoxConstraints constraints) sizeOf,
+  ) {
+    final action =
+        sizeOf(_action, BoxConstraints(maxWidth: constraints.maxWidth));
+    final natural = _text.getMaxIntrinsicWidth(double.infinity);
+    final oneLine = natural + _gap + action.width;
+    final width =
+        constraints.maxWidth.isFinite ? constraints.maxWidth : oneLine;
+    final rtl = _textDirection == TextDirection.rtl;
+    double atStart(double w) => rtl ? width - w : 0;
+    double atEnd(double w) => rtl ? 0 : width - w;
+
+    if (oneLine <= width) {
+      final text =
+          sizeOf(_text, BoxConstraints(maxWidth: width - _gap - action.width));
+      final height = math.max(text.height, action.height);
+      return (
+        size: constraints.constrain(Size(width, height)),
+        text: Offset(atStart(text.width), (height - text.height) / 2),
+        action: Offset(atEnd(action.width), (height - action.height) / 2),
+      );
+    }
+    final text = sizeOf(_text, BoxConstraints(maxWidth: width));
+    return (
+      size: constraints
+          .constrain(Size(width, text.height + _runGap + action.height)),
+      text: Offset(atStart(text.width), 0),
+      action: Offset(atEnd(action.width), text.height + _runGap),
+    );
+  }
+
+  @override
+  void performLayout() {
+    final placed = _arrange(constraints, (child, c) {
+      child.layout(c, parentUsesSize: true);
+      return child.size;
+    });
+    (_text.parentData! as _TextThenActionParentData).offset = placed.text;
+    (_action.parentData! as _TextThenActionParentData).offset = placed.action;
+    size = placed.size;
+  }
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) =>
+      _arrange(constraints, (child, c) => child.getDryLayout(c)).size;
+
+  @override
+  double computeMinIntrinsicWidth(double height) => math.max(
+      _text.getMinIntrinsicWidth(height), _action.getMinIntrinsicWidth(height));
+
+  @override
+  double computeMaxIntrinsicWidth(double height) =>
+      _text.getMaxIntrinsicWidth(height) +
+      _gap +
+      _action.getMaxIntrinsicWidth(height);
+
+  @override
+  double computeMinIntrinsicHeight(double width) =>
+      getDryLayout(BoxConstraints(maxWidth: width)).height;
+
+  @override
+  double computeMaxIntrinsicHeight(double width) =>
+      computeMinIntrinsicHeight(width);
+
+  @override
+  double? computeDistanceToActualBaseline(TextBaseline baseline) =>
+      defaultComputeDistanceToFirstActualBaseline(baseline);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
+
+  @override
+  void paint(PaintingContext context, Offset offset) =>
+      defaultPaint(context, offset);
 }

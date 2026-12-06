@@ -54,6 +54,9 @@ void main() {
     expect([for (final b in buttons) b.text], ['Ignore these', 'Unlock']);
     expect([for (final b in buttons) b.size],
         everyElement(ArDriveButtonSize.compact));
+    // The main one tinted, the other outlined: never a red primary here.
+    expect([for (final b in buttons) b.variant],
+        [ButtonVariant.outline, ButtonVariant.secondary]);
     expect(tester.getTopLeft(find.text('Ignore these')).dx,
         lessThan(tester.getTopLeft(find.text('Unlock')).dx));
 
@@ -88,6 +91,39 @@ void main() {
             .dy));
     expect(
         tester.getBottomRight(find.text('Unlock')).dx, lessThanOrEqualTo(390));
+    // At the end, as a dialog's action row: the main one's right edge on
+    // the text's right margin.
+    final unlock =
+        tester.getRect(find.widgetWithText(ArDriveButtonNew, 'Unlock'));
+    final ignore =
+        tester.getRect(find.widgetWithText(ArDriveButtonNew, 'Ignore these'));
+    final notice = tester.getRect(find.byType(ArDriveNotice));
+    expect(notice.right - unlock.right, ArDriveSpacing.md,
+        reason: 'the side padding of the banner, nothing more');
+    // The test font is wider than the app's, so here the pair may stack;
+    // each row still ends at the margin.
+    expect(notice.right - ignore.right, ArDriveSpacing.md);
+  });
+
+  testWidgets('one action dropped under the text sits at the end too',
+      (tester) async {
+    await tester.pumpWidget(wrap(SizedBox(
+      width: 300,
+      child: ArDriveNotice(
+        type: ArDriveNoticeType.info,
+        message: 'These images have no thumbnails yet, so the gallery is slow.',
+        actionLabel: 'Fix',
+        onAction: () {},
+      ),
+    )));
+
+    final action = tester.getRect(find.byType(ArDriveButtonNew));
+    final notice = tester.getRect(find.byType(ArDriveNotice));
+    expect(action.top,
+        greaterThan(tester.getRect(find.textContaining('These images')).top));
+    // The padding and the 1 px edge.
+    expect(notice.right - action.right, ArDriveSpacing.sm + 1,
+        reason: 'the padding of an inline notice, nothing more');
   });
 
   testWidgets('each type takes its own status colours', (tester) async {
