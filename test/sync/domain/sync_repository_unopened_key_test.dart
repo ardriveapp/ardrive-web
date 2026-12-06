@@ -109,7 +109,9 @@ void main() {
   void gatewayReturns(List<Entity> entities,
       {List<String> unopened = const [],
       List<String> unopenedPending = const [],
-      int? lowestUnopened}) {
+      List<String> skipped = const [],
+      int? lowestUnopened,
+      Future<void> Function()? duringHistory}) {
     var parses = 0;
     when(() => arweave.getSegmentedTransactionsFromDrive(
           any(),
@@ -133,8 +135,10 @@ void main() {
         )).thenAnswer((_) async {
       // The history pass parses first; any later parse is the pending pass.
       final pending = parses++ > 0;
+      if (!pending) await duringHistory?.call();
       final block = BlockEntities(10)..entities = pending ? [] : [...entities];
       return DriveEntityHistory(10, [block],
+          skippedTxIds: pending ? const [] : skipped,
           unopenedKeyedTxIds: pending ? unopenedPending : unopened,
           lowestUnopenedKeyedHeight: pending ? null : lowestUnopened);
     });
@@ -378,6 +382,92 @@ void main() {
     await syncToCompletion();
     await syncToCompletion();
     expect(discovery.calls, 2);
+  });
+
+  test(
+      'the position lowered is the one stored now, not the one the sync '
+      'began with', () async {
+    when(() => arweave.getCurrentBlockHeight()).thenAnswer((_) async => 3000);
+    await insertDrive(lastBlockHeight: 100);
+    // What a drive state import does before the walk: moves the stored
+    // position on.
+    gatewayReturns(historyWithAnOrphan(),
+        unopened: ['tx-1800'],
+        lowestUnopened: 1800,
+        duringHistory: () => db.driveDao.writeToDrive(const DrivesCompanion(
+              id: Value(driveId),
+              lastBlockHeight: Value(2000),
+            )));
+
+    await syncToCompletion();
+
+    expect(await savedPosition(), 1799);
+  });
+
+  test(
+      'a held drive does not read snapshots, which could leave out what held '
+      'it', () async {
+    when(() => configService.config).thenReturn(AppConfig(
+      allowedDataItemSizeForTurbo: 0,
+      stripePublishableKey: '',
+      enableSyncFromSnapshot: true,
+      autoSync: true,
+    ));
+    when(() => arweave.getAllSnapshotsOfDrive(any(), any(),
+            ownerAddress: any(named: 'ownerAddress')))
+        .thenAnswer((_) => const Stream.empty());
+    when(() => snapshotValidation.validateSnapshotItems(any()))
+        .thenAnswer((_) async => []);
+    await insertDrive(lastBlockHeight: 40);
+    gatewayReturns(historyWithAnOrphan(), unopened: ['tx-newer']);
+
+    await syncToCompletion();
+    verify(() => arweave.getAllSnapshotsOfDrive(any(), any(),
+        ownerAddress: any(named: 'ownerAddress'))).called(1);
+
+    gatewayReturns(historyWithAnOrphan(), unopened: ['tx-newer']);
+    await syncToCompletion();
+    verifyNever(() => arweave.getAllSnapshotsOfDrive(any(), any(),
+        ownerAddress: any(named: 'ownerAddress')));
+  });
+
+  test('a held drive stays held while any of its entities could not be read',
+      () async {
+    await insertDrive(lastBlockHeight: 40);
+    gatewayReturns(historyWithAnOrphan(), unopened: ['tx-newer']);
+    await syncToCompletion();
+
+    // The read of what held it fails this time: nothing unopened, one
+    // skipped.
+    gatewayReturns(historyWithAnOrphan(), skipped: ['tx-newer']);
+    await syncToCompletion();
+
+    expect(await savedPosition(), 40);
+    expect(await db.driveDao.isHeldForKeys(driveId), isTrue);
+    expect(await folderIds(), isNot(contains('missing-folder')));
+
+    gatewayReturns(historyWithAnOrphan());
+    await syncToCompletion();
+    expect(await db.driveDao.isHeldForKeys(driveId), isFalse);
+    expect(await savedPosition(), 100);
+  });
+
+  test(
+      'when the hold lifts, the folders its stored files lack are made, '
+      'though the walk began after those files', () async {
+    when(() => arweave.getCurrentBlockHeight()).thenAnswer((_) async => 2000);
+    await insertDrive(lastBlockHeight: 1000);
+    gatewayReturns(historyWithAnOrphan(),
+        unopened: ['tx-800'], lowestUnopened: 800);
+    await syncToCompletion();
+    expect(await folderIds(), isNot(contains('missing-folder')));
+
+    // The next walk starts at 799 and meets nothing new: not the file.
+    gatewayReturns([]);
+    await syncToCompletion();
+
+    expect(await db.driveDao.isHeldForKeys(driveId), isFalse);
+    expect(await folderIds(), contains('missing-folder'));
   });
 
   test('a held drive already below what held it is not moved', () async {
