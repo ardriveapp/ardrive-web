@@ -2803,6 +2803,7 @@ class _SyncRepository implements SyncRepository {
     required int lastBlockHeight,
     required int currentBlockHeight,
     required bool syncDeep,
+    required bool heldForKeys,
     required SyncCancellationToken token,
   }) async {
     // Before anything is fetched. This runs ahead of the fetch loop's own
@@ -2851,6 +2852,20 @@ class _SyncRepository implements SyncRepository {
     if (syncDeep) {
       logger.i('${DriveStateOutcomeReporter.logPrefix} $driveId: deep sync, so '
           'the artifact is not read and the whole range is walked');
+      return lastBlockHeight;
+    }
+
+    // A drive held for entities its key doesn't open has its position just
+    // below them, so the walk reads them again. An artifact covering past
+    // them would start the walk above them, and they would never be read:
+    // not even once the newer password is entered. An artifact can claim
+    // their blocks and still leave them out, so nothing in it can say
+    // otherwise. The hold is on disk (drives_held_for_keys), so a restart
+    // does not lift it.
+    if (heldForKeys) {
+      logger.i('${DriveStateOutcomeReporter.logPrefix} $driveId: has entities '
+          'its key does not open, so the artifact is not read and the walk '
+          'starts below them');
       return lastBlockHeight;
     }
 
@@ -2975,6 +2990,7 @@ class _SyncRepository implements SyncRepository {
       lastBlockHeight: lastBlockHeight,
       currentBlockHeight: currentBlockHeight,
       syncDeep: syncDeep,
+      heldForKeys: await _driveDao.isHeldForKeys(driveId),
       token: token,
     );
 
@@ -3339,6 +3355,7 @@ class _SyncRepository implements SyncRepository {
       // the lowest of them; a drive never synced keeps no position.
       final unopened = _unopenedKeyedTxIdsByDrive[drive.id];
       if (unopened != null) {
+        await _driveDao.setHeldForKeys(drive.id, held: true);
         logger.w('Drive ${drive.id} has ${unopened.length} entities written '
             'with a drive key this device does not hold; its sync position '
             'is not moved past them');
@@ -3350,13 +3367,16 @@ class _SyncRepository implements SyncRepository {
             lastBlockHeight: Value(max(lowest - 1, 0)),
           ));
         }
-      } else if (totalTransactionsReceived > 0) {
-        await _driveDao.writeToDrive(DrivesCompanion(
-          id: Value(drive.id),
-          lastBlockHeight: Value(currentBlockHeight),
-          syncCursor: const Value(null),
-        ));
-        _drivesWalkedToTheEnd.add(drive.id);
+      } else {
+        await _driveDao.setHeldForKeys(drive.id, held: false);
+        if (totalTransactionsReceived > 0) {
+          await _driveDao.writeToDrive(DrivesCompanion(
+            id: Value(drive.id),
+            lastBlockHeight: Value(currentBlockHeight),
+            syncCursor: const Value(null),
+          ));
+          _drivesWalkedToTheEnd.add(drive.id);
+        }
       }
 
       // Yield final progress before cleanup
