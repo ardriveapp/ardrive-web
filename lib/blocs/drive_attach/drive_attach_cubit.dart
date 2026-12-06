@@ -201,6 +201,20 @@ class DriveAttachCubit extends Cubit<DriveAttachState> {
 
       emit(DriveAttachInProgress());
 
+      // The keys already held, so a link from before a later password change
+      // can't replace a ring that already holds all of its keys.
+      DriveKeyRing? heldRing;
+      if (_linkRing != null) {
+        try {
+          heldRing = await _driveDao.getDriveKeyRing(
+            driveId,
+            profileKey: _profileKey,
+          );
+        } catch (e) {
+          logger.w('Could not read the keys held for drive $driveId: $e');
+        }
+      }
+
       // Reuse cached entity from driveNameLoader to avoid redundant GraphQL call
       final driveEntity = cachedDriveEntity ??
           await _arweave.getLatestDriveEntityWithId(
@@ -228,7 +242,8 @@ class DriveAttachCubit extends Cubit<DriveAttachState> {
       final attachedKey = _driveKey;
       if (ring != null &&
           attachedKey != null &&
-          ring.holdsAsCurrent(await attachedKey.key.extractBytes())) {
+          ring.holdsAsCurrent(await attachedKey.key.extractBytes()) &&
+          !(heldRing?.holdsAll(ring) ?? false)) {
         await _driveDao.putDriveKeyRing(
           driveId: driveId,
           ring: ring,

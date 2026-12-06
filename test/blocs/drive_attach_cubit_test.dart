@@ -287,6 +287,28 @@ void main() {
             )).called(1);
       });
 
+      test('an older link never replaces keys already held', () async {
+        final linkRing =
+            await ringWithNewest(await validPrivateDriveKey.key.extractBytes());
+        // Held from a later change: every key of the link's, and one more.
+        final held = DriveKeyRing.stored(
+          current: DriveKeyVersion(
+              '7c1d2e3f-4a5b-4c6d-8e7f-901234567890', List.filled(32, 6)),
+          earlier: linkRing.keys,
+        );
+        when(() => driveDao.getDriveKeyRing(validPrivateDriveId,
+            profileKey: profileKey)).thenAnswer((_) async => held);
+
+        final cubit = withRing(linkRing);
+        await cubit.stream.firstWhere((s) => s is DriveAttachSuccess);
+
+        verifyNever(() => driveDao.putDriveKeyRing(
+              driveId: any(named: 'driveId'),
+              ring: any(named: 'ring'),
+              profileKey: any(named: 'profileKey'),
+            ));
+      });
+
       test('a ring whose newest key is not the one attached with is dropped',
           () async {
         final cubit = withRing(await ringWithNewest(List.filled(32, 8)));

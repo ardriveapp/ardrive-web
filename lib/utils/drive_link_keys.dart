@@ -12,6 +12,10 @@ const driveKeyIdQueryParamName = 'driveKeyId';
 /// doesn't know this parameter still opens what the newest key opens.
 const driveKeysQueryParamName = 'driveKeys';
 
+/// The most earlier keys a link is read with. A drive gains one per password
+/// change; a longer list is refused rather than parsed.
+const maxDriveLinkEarlierKeys = 64;
+
 /// The parameters that carry [ring]'s current key id and earlier keys, beside
 /// `driveKey`. Empty for a drive whose password never changed: its links
 /// stay exactly as they were.
@@ -41,11 +45,17 @@ DriveKeyRing? driveKeyRingFromLink(
       earlier.isEmpty) {
     return null;
   }
+  final entries = earlier.split(',');
+  if (entries.length > maxDriveLinkEarlierKeys) {
+    logger.e('Dropped the earlier drive keys in a drive link: '
+        '${entries.length} is more than $maxDriveLinkEarlierKeys');
+    return null;
+  }
   try {
     return DriveKeyRing.stored(
       current: DriveKeyVersion(currentId, current),
       earlier: [
-        for (final entry in earlier.split(',')) _earlierKey(entry),
+        for (final entry in entries) _earlierKey(entry),
       ],
     );
   } catch (e) {

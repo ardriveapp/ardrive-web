@@ -82,6 +82,23 @@ void main() {
       expect(readWith({driveKeyIdQueryParamName: 'not-an-id'}), isNull);
     });
 
+    test('more earlier keys than any drive has', () {
+      String entries(int count) => [
+            for (var i = 0; i < count; i++)
+              '00000000-0000-4000-8000-${i.toString().padLeft(12, '0')}.'
+                  '${encodeBytesToBase64(List.filled(32, 100 + i))}',
+          ].join(',');
+
+      expect(
+          readWith({driveKeysQueryParamName: entries(maxDriveLinkEarlierKeys)}),
+          isNotNull);
+      expect(
+          readWith({
+            driveKeysQueryParamName: entries(maxDriveLinkEarlierKeys + 1),
+          }),
+          isNull);
+    });
+
     test('the newest key listed again as an earlier one', () {
       expect(
           readWith({

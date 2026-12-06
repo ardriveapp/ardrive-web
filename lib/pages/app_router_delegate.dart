@@ -633,6 +633,7 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
                 driveId = null;
                 driveName = null;
                 sharedDriveKey = null;
+                sharedRawDriveKey = null;
                 sharedDriveKeyRing = null;
                 notifyListeners();
               }
