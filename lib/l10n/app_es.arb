@@ -7232,6 +7232,10 @@
   "@unlockWrongPassword": {
     "description": "The password didn't open the drive. Only shown when decryption proves the key wrong."
   },
+  "unlockPasswordChanged": "La contraseña de esta unidad ha cambiado. Introduce la nueva.",
+  "@unlockPasswordChanged": {
+    "description": "The drive's password was changed, and the one typed is the password it had before."
+  },
   "unlockNetworkError": "No se pudo conectar con la red. Inténtalo de nuevo.",
   "@unlockNetworkError": {
     "description": "The drive couldn't be read to check the password; the password may be right."

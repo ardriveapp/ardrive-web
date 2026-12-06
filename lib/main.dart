@@ -9,6 +9,7 @@ import 'package:ardrive/billing/data/billing_session_cache.dart';
 import 'package:ardrive/core/upload/metadata_write_cost.dart';
 import 'package:ardrive/components/drive_fingerprint.dart';
 import 'package:ardrive/locked_drives/domain/drive_unlock_session.dart';
+import 'package:ardrive/locked_drives/domain/drive_key_records.dart';
 import 'package:ardrive/locked_drives/domain/drive_unlocker.dart';
 import 'package:ardrive/authentication/password/new_password.dart';
 import 'package:ardrive/arns/data/arns_names_repository.dart';
@@ -254,6 +255,11 @@ Future<void> _initializeServices() async {
     arweave: arweave,
     driveDao: db.driveDao,
     session: DriveUnlockSession(),
+    keyRecords: DriveKeyRecordReader(
+      page: arweave.driveKeyRecordPage,
+      body: (txId) => arweave.getEntityDataBytes(txId),
+      declaredSize: arweave.declaredDataSize,
+    ),
   );
   // A publication uploads nothing, and a live service would ask Turbo for
   // its limits as soon as it is built.

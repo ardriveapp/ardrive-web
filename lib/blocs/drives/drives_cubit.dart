@@ -160,9 +160,14 @@ class DrivesCubit extends Cubit<DrivesState> {
       final sharedDrives =
           drives.where((d) => !isDriveOwner(auth, d.ownerAddress)).toList();
 
+      final lockedDrives = _lockedDrivesFor(profileState, drives);
+      final listedLocked = {for (final d in lockedDrives) d.driveId};
+
       final userDrives = drives
           .where((d) => profileState is ProfileLoggedIn
-              ? d.ownerAddress == walletAddress
+              ? d.ownerAddress == walletAddress &&
+                  // Listed once, as locked: see [_lockedDrivesFor].
+                  !listedLocked.contains(d.id)
               : false)
           .toList();
 
@@ -174,7 +179,7 @@ class DrivesCubit extends Cubit<DrivesState> {
           // If the user is not logged in, all drives are considered shared ones.
           userDrives: userDrives,
           sharedDrives: sharedDrives,
-          lockedDrives: _lockedDrivesFor(profileState, drives),
+          lockedDrives: lockedDrives,
           drivesWithAlerts: ghostFolders.map((e) => e.driveId).toList(),
           canCreateNewDrive: _profileCubit.state is ProfileLoggedIn,
         ),
@@ -188,6 +193,10 @@ class DrivesCubit extends Cubit<DrivesState> {
   /// attached, or unlocked a moment ago and the list has not caught up. Either
   /// way it is readable, and listing it twice - once readable, once locked -
   /// would be two claims about one drive.
+  ///
+  /// Except a drive whose key is no longer current (its password was changed
+  /// elsewhere): it is listed as locked, and not as readable, so the new
+  /// password can be entered.
   List<LockedDrive> _lockedDrivesFor(ProfileState profile, List<Drive> rows) {
     final session = _unlockSession;
 
@@ -200,7 +209,8 @@ class DrivesCubit extends Cubit<DrivesState> {
     return [
       for (final locked in session.currentLockedDrives)
         if (locked.ownerAddress == profile.user.walletAddress &&
-            !withRows.contains(locked.driveId))
+            (!withRows.contains(locked.driveId) ||
+                session.keyIsStale(locked.driveId)))
           locked,
     ];
   }

@@ -728,6 +728,10 @@ class _SyncRepository implements SyncRepository {
     _heldTxIdsAtStartByDrive.clear();
     _drivesSkippedWithNoKey.clear();
     _resetMetadataFetchCounts();
+    // A fresh listing of the account's drive key records for every sync,
+    // before any drive is looked at and before any early return: one kept
+    // from an earlier sync, or from Unlock, could miss a newer record.
+    _driveUnlocker.refreshKeyRecords();
 
     // Names a snapshot damaged before snapshots were read as UTF-8 - see
     // [DriveDao.repairMisdecodedNames]. Once per device, before anything
@@ -1519,6 +1523,10 @@ class _SyncRepository implements SyncRepository {
     _heldTxIdsAtStartByDrive.clear();
     _drivesSkippedWithNoKey.clear();
     _resetMetadataFetchCounts();
+    // A fresh listing of the account's drive key records for every sync,
+    // before any drive is looked at and before any early return: one kept
+    // from an earlier sync, or from Unlock, could miss a newer record.
+    _driveUnlocker.refreshKeyRecords();
 
     // Names a snapshot damaged before snapshots were read as UTF-8 - see
     // [DriveDao.repairMisdecodedNames]. Once per device, before anything
@@ -2331,6 +2339,9 @@ class _SyncRepository implements SyncRepository {
       return _userDrivesUpdateFuture!;
     }
 
+    // Discovery decides from the account's drive key records, and the app
+    // runs it before a sync starts: a fresh listing for it too.
+    _driveUnlocker.refreshKeyRecords();
     final future = _doUpdateUserDrives(
       wallet: wallet,
       password: password,
@@ -2439,6 +2450,8 @@ class _SyncRepository implements SyncRepository {
           password: checkedDrivePassword ?? password,
           storedKey: (driveId) =>
               _driveDao.getStoredDriveKey(driveId, cipherKey),
+          storedRing: (driveId) =>
+              _driveDao.getDriveKeyRing(driveId, profileKey: cipherKey),
           mayAskWallet: false,
           promptBudget: promptBudget,
           forgotten: forgotten.contains(driveId),

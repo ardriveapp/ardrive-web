@@ -170,6 +170,12 @@ class _UnlockDriveDialogState extends State<UnlockDriveDialog> {
     final cubit = context.read<UnlockDriveCubit>();
 
     return BlocConsumer<UnlockDriveCubit, UnlockDriveState>(
+      // Back to idle because the user typed: nothing to do, and selecting the
+      // field would make the next keystroke replace what they typed. Only a
+      // status that follows a submit refocuses it.
+      listenWhen: (previous, current) =>
+          current.status != UnlockDriveStatus.idle ||
+          previous.status == UnlockDriveStatus.working,
       listener: (context, state) {
         switch (state.status) {
           case UnlockDriveStatus.unlocked:
@@ -177,6 +183,7 @@ class _UnlockDriveDialogState extends State<UnlockDriveDialog> {
             widget.onUnlocked?.call(state.openedDriveIds);
             Navigator.of(context).pop();
           case UnlockDriveStatus.wrongPassword:
+          case UnlockDriveStatus.passwordChanged:
           case UnlockDriveStatus.networkError:
           case UnlockDriveStatus.walletFailed:
           case UnlockDriveStatus.idle:
@@ -229,11 +236,16 @@ class _UnlockDriveDialogState extends State<UnlockDriveDialog> {
                   enableSuggestions: false,
                   autofillHints: const [AutofillHints.password],
                   isEnabled: !working,
-                  errorMessage: state.status == UnlockDriveStatus.wrongPassword
-                      ? strings.unlockWrongPassword
-                      : null,
+                  errorMessage: switch (state.status) {
+                    UnlockDriveStatus.wrongPassword =>
+                      strings.unlockWrongPassword,
+                    UnlockDriveStatus.passwordChanged =>
+                      strings.unlockPasswordChanged,
+                    _ => null,
+                  },
                   showErrorMessage:
-                      state.status == UnlockDriveStatus.wrongPassword,
+                      state.status == UnlockDriveStatus.wrongPassword ||
+                          state.status == UnlockDriveStatus.passwordChanged,
                   onChanged: (_) {
                     cubit.edited();
                     // The Unlock button follows whether there is anything

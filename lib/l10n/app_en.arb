@@ -5747,6 +5747,8 @@
   "@tryOnOtherLockedDrives": {"description": "Checkbox in the unlock drive dialog: the password is also tried on every other locked drive."},
   "unlockWrongPassword": "Wrong password",
   "@unlockWrongPassword": {"description": "The password didn't open the drive. Only shown when decryption proves the key wrong."},
+  "unlockPasswordChanged": "This drive's password was changed. Enter the new one.",
+  "@unlockPasswordChanged": {"description": "The drive's password was changed, and the one typed is the password it had before."},
   "unlockNetworkError": "Couldn't reach the network. Try again.",
   "@unlockNetworkError": {"description": "The drive couldn't be read to check the password; the password may be right."},
   "driveIsLocked": "This drive is locked",

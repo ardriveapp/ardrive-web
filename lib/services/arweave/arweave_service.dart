@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/core/crypto/drive_key_versions.dart';
@@ -1235,10 +1236,15 @@ class ArweaveService {
   /// fails is not skipped, because a missing first revision would make the
   /// next one read as the creation. The first failure stops the reads still
   /// to start.
+  ///
+  /// [moreDriveKeys] are tried on a revision [driveKey] doesn't open: the
+  /// rest of a drive's keys after a password change. The list is still in
+  /// the history's own order, whichever key opened each revision.
   Future<List<DriveEntity>?> getDriveEntityRevisions(
     String driveId, {
     required String ownerAddress,
     SecretKey? driveKey,
+    List<SecretKey> moreDriveKeys = const [],
     bool Function()? isCancelled,
   }) async {
     bool stopped() => isCancelled?.call() ?? false;
@@ -1325,19 +1331,26 @@ class ArweaveService {
     }
 
     final revisions = <DriveEntity>[];
+    final keys = driveKey == null ? [null] : [driveKey, ...moreDriveKeys];
     for (var i = 0; i < ordered.length; i++) {
-      try {
-        final entity = await DriveEntity.fromTransaction(
-          ordered[i],
-          _crypto,
-          bodies[i]!,
-          driveKey,
-        );
-        if (entity.ownerAddress == ownerAddress) {
-          revisions.add(entity);
+      DriveEntity? entity;
+      for (final key in keys) {
+        try {
+          entity = await DriveEntity.fromTransaction(
+            ordered[i],
+            _crypto,
+            bodies[i]!,
+            key,
+          );
+          break;
+        } on EntityTransactionParseException {
+          // The next key, if any.
         }
-      } on EntityTransactionParseException {
+      }
+      if (entity == null) {
         logger.w('Skipping drive revision ${ordered[i].id}: it does not parse');
+      } else if (entity.ownerAddress == ownerAddress) {
+        revisions.add(entity);
       }
     }
 
@@ -1506,6 +1519,69 @@ class ArweaveService {
     final firstTx = privateDriveTxs.isNotEmpty ? privateDriveTxs.first : null;
 
     return firstTx;
+  }
+
+  /// One page of [owner]'s `drive-key` records, newest first: all of them,
+  /// or only [driveId]'s. Throws when GraphQL can't answer.
+  Future<
+      ({
+        List<TransactionCommonMixin> transactions,
+        String? nextCursor,
+      })> driveKeyRecordPage(
+    String owner, {
+    String? driveId,
+    required String after,
+  }) async {
+    final List<({String cursor, TransactionCommonMixin node})> edges;
+    final bool hasNextPage;
+    if (driveId == null) {
+      final data = (await graphQLRetry.execute(OwnerDriveKeyRecordsQuery(
+        variables:
+            OwnerDriveKeyRecordsArguments(after: after, ownerAddress: owner),
+      )))
+          .data;
+      if (data == null) throw StateError('GraphQL returned no data');
+      edges = [
+        for (final e in data.transactions.edges)
+          (cursor: e.cursor, node: e.node),
+      ];
+      hasNextPage = data.transactions.pageInfo.hasNextPage;
+    } else {
+      final data = (await graphQLRetry.execute(DriveKeyRecordsOfDriveQuery(
+        variables: DriveKeyRecordsOfDriveArguments(
+            after: after, ownerAddress: owner, driveId: driveId),
+      )))
+          .data;
+      if (data == null) throw StateError('GraphQL returned no data');
+      edges = [
+        for (final e in data.transactions.edges)
+          (cursor: e.cursor, node: e.node),
+      ];
+      hasNextPage = data.transactions.pageInfo.hasNextPage;
+    }
+    // An empty page that says more follow is a read that failed, not the
+    // end: ending there would take part of the records for all of them.
+    if (hasNextPage && edges.isEmpty) {
+      throw StateError('an empty page with more to follow');
+    }
+    return (
+      transactions: [for (final e in edges) e.node],
+      nextCursor: hasNextPage ? edges.last.cursor : null,
+    );
+  }
+
+  /// The size of [txId]'s data as the network indexed it. Null when the
+  /// transaction isn't found; throws when the query fails.
+  Future<int?> declaredDataSize(String txId) async {
+    final data = (await graphQLRetry.execute(DataCiphersByIdsQuery(
+      variables: DataCiphersByIdsArguments(ids: [txId], first: 1),
+    )))
+        .data;
+    if (data == null) throw StateError('GraphQL returned no data');
+    for (final edge in data.transactions.edges) {
+      if (edge.node.id == txId) return int.tryParse(edge.node.data.size);
+    }
+    return null;
   }
 
   /// The drive signature, read through the multi-gateway waterfall.
@@ -1867,6 +1943,101 @@ class ArweaveService {
       );
       return null;
     }
+  }
+
+  /// How many pages [getEarliestDriveTx] reads before giving up: a hundred
+  /// revisions of one drive in its first block is not a drive anyone made.
+  static const earliestDriveTxMaxPages = 10;
+
+  /// The first metadata transaction of [driveId] by [driveOwner]: the drive
+  /// as it was created, which is always under its original key. Null when
+  /// none is mined yet. Throws when GraphQL can't answer.
+  Future<TransactionCommonMixin?> getEarliestDriveTx(
+    String driveId,
+    String driveOwner, {
+    int maxRetries = defaultMaxRetries,
+  }) async {
+    // The first mined one by block, then by Unix-Time within a block, as
+    // drive history orders them: the index orders by height only, so a
+    // revision in the creation's block can come back before it. One still
+    // pending has no block to order by.
+    //
+    // Only the earliest block can hold the creation, and a busy one can
+    // run past a page: pages are read until one reaches a later block.
+    // Every valid entry of the earliest block seen so far, with its
+    // Unix-Time (null when it has none usable).
+    int? earliestHeight;
+    var inEarliest = <(TransactionCommonMixin, int?)>[];
+    String? after;
+    for (var page = 0;; page++) {
+      if (page == earliestDriveTxMaxPages) {
+        throw StateError('the first block of $driveId never ended');
+      }
+      final data = (await graphQLRetry.execute(
+        EarliestDriveEntityWithIdQuery(
+          variables: EarliestDriveEntityWithIdArguments(
+            driveId: driveId,
+            owner: driveOwner,
+            after: after,
+          ),
+        ),
+        maxAttempts: maxRetries,
+      ))
+          .data;
+      if (data == null) throw StateError('GraphQL returned no data');
+      final edges = data.transactions.edges;
+      var reachedLater = false;
+      for (final edge in edges) {
+        final tags = edge.node.tags.map((e) => Tag(e.name, e.value)).toList();
+        final height = edge.node.block?.height;
+        if (height == null) continue;
+        if (earliestHeight != null && height > earliestHeight) {
+          reachedLater = true;
+        }
+        if (!doesTagsContainValidArFSVersion(tags)) continue;
+        final unixTime = int.tryParse(edge.node.tags
+                .where((t) => t.name == EntityTag.unixTime)
+                .firstOrNull
+                ?.value ??
+            '');
+        if (earliestHeight == null || height < earliestHeight) {
+          earliestHeight = height;
+          inEarliest = [(edge.node, unixTime)];
+        } else if (height == earliestHeight) {
+          inEarliest.add((edge.node, unixTime));
+        }
+      }
+      if (edges.isEmpty ||
+          reachedLater ||
+          !data.transactions.pageInfo.hasNextPage) {
+        break;
+      }
+      after = edges.last.cursor;
+    }
+    if (inEarliest.isEmpty) return null;
+    if (inEarliest.length == 1) return inEarliest.single.$1;
+    // Several in the first block: only Unix-Time tells the creation, so one
+    // without it makes the choice a guess, and a guess here would call the
+    // right password wrong.
+    if (inEarliest.any((e) => e.$2 == null)) {
+      throw StateError('the first block of $driveId has an undated entry');
+    }
+    final first = inEarliest.map((e) => e.$2!).reduce(math.min);
+    final atFirst = [
+      for (final e in inEarliest)
+        if (e.$2 == first) e.$1,
+    ];
+    // Entries posted in the same second have no order. The same entry posted
+    // twice (a retry) is still the creation; ones under different keys make
+    // the choice a guess.
+    String? keyIdOf(TransactionCommonMixin tx) =>
+        tx.tags.where((t) => t.name == driveKeyIdTag).firstOrNull?.value;
+    if (atFirst.map(keyIdOf).toSet().length > 1) {
+      throw StateError(
+          'the first block of $driveId has entries of the same second under '
+          'different keys');
+    }
+    return atFirst.first;
   }
 
   /// The newest valid metadata transaction of [driveId] by [driveOwner], or
