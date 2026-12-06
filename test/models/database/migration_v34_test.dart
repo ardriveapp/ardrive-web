@@ -5,9 +5,9 @@ import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
 
-/// Schema 34 adds `drives_held_for_keys`: drives whose last sync found
-/// entities their key doesn't open, kept across restarts. A version 33
-/// database holds none.
+/// Schema 34 adds `drives_held_for_keys`: the transactions holding a drive
+/// for a key it lacks, kept across restarts. A version 33 database holds
+/// none.
 void main() {
   late Directory dir;
 
@@ -34,12 +34,14 @@ void main() {
 
     final drive = await upgraded.select(upgraded.drives).getSingle();
     expect(drive.lastBlockHeight, 77);
-    expect(await upgraded.driveDao.isHeldForKeys('drive'), isFalse);
+    expect(await upgraded.driveDao.heldTxIds('drive'), isEmpty);
 
-    await upgraded.driveDao.setHeldForKeys('drive', held: true);
-    expect(await upgraded.driveDao.isHeldForKeys('drive'), isTrue);
-    await upgraded.driveDao.setHeldForKeys('drive', held: false);
-    expect(await upgraded.driveDao.isHeldForKeys('drive'), isFalse);
+    await upgraded.driveDao.setHeldTxIds('drive', {'a', 'b'});
+    expect(await upgraded.driveDao.heldTxIds('drive'), {'a', 'b'});
+    await upgraded.driveDao.setHeldTxIds('drive', {'b'});
+    expect(await upgraded.driveDao.heldTxIds('drive'), {'b'});
+    await upgraded.driveDao.setHeldTxIds('drive', const {});
+    expect(await upgraded.driveDao.heldTxIds('drive'), isEmpty);
 
     expect(
       (await upgraded.customSelect('PRAGMA user_version').getSingle())
