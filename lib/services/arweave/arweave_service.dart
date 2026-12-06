@@ -973,7 +973,7 @@ class ArweaveService {
     );
 
     final blockHistory = <BlockEntities>[];
-    final unopenedKeyedTxIds = <String>[];
+    final unopenedKeyed = <String, String>{};
     int? lowestUnopenedKeyedHeight;
 
     for (var i = 0; i < entityTxs.length; i++) {
@@ -1055,7 +1055,7 @@ class ArweaveService {
             tags[driveKeyIdTag] != null &&
             entityDatas[i].isNotEmpty &&
             transaction.owner.address == ownerAddress) {
-          unopenedKeyedTxIds.add(transaction.id);
+          unopenedKeyed[transaction.id] = tags[driveKeyIdTag]!.toLowerCase();
           final height = transaction.block?.height;
           if (height != null &&
               (lowestUnopenedKeyedHeight == null ||
@@ -1092,7 +1092,7 @@ class ArweaveService {
       blockHistory.isNotEmpty ? blockHistory.last.blockHeight : lastBlockHeight,
       blockHistory,
       skippedTxIds: skippedTxIds,
-      unopenedKeyedTxIds: unopenedKeyedTxIds,
+      unopenedKeyed: unopenedKeyed,
       lowestUnopenedKeyedHeight: lowestUnopenedKeyedHeight,
     );
   }
@@ -3223,7 +3223,10 @@ class DriveEntityHistory {
   /// the drive's password was changed, and this device lacks that key. They
   /// are left out of [blockHistory], and the sync must not move the drive's
   /// position past them, or they would never be read once the key arrives.
-  final List<String> unopenedKeyedTxIds;
+  /// Transaction id to the (lowercased) key ID it names.
+  final Map<String, String> unopenedKeyed;
+
+  List<String> get unopenedKeyedTxIds => unopenedKeyed.keys.toList();
 
   /// The lowest block of [unopenedKeyedTxIds], or null when none is mined.
   /// The next sync must read from there.
@@ -3233,7 +3236,7 @@ class DriveEntityHistory {
     this.lastBlockHeight,
     this.blockHistory, {
     this.skippedTxIds = const [],
-    this.unopenedKeyedTxIds = const [],
+    this.unopenedKeyed = const {},
     this.lowestUnopenedKeyedHeight,
   });
 }

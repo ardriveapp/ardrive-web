@@ -502,7 +502,7 @@ class _SyncRepository implements SyncRepository {
   /// sync reads the same history again, and once the key is on the device
   /// these entities open. Its ghost folders are not made either, since a
   /// folder that looks missing may be one of these.
-  final Map<String, Set<String>> _unopenedKeyedTxIdsByDrive = {};
+  final Map<String, Map<String, String>> _unopenedKeyedTxIdsByDrive = {};
 
   @override
   Set<String> get drivesNeedingAnotherKey =>
@@ -528,12 +528,12 @@ class _SyncRepository implements SyncRepository {
   /// The transactions holding each drive when its sync began
   /// (drives_held_for_keys), and those of them this sync read and opened:
   /// what lifts a hold. Only these are kept, not every transaction read.
-  final Map<String, Set<String>> _heldTxIdsAtStartByDrive = {};
+  final Map<String, Map<String, String>> _heldTxIdsAtStartByDrive = {};
   final Map<String, Set<String>> _openedTxIdsByDrive = {};
 
   void _recordUnopenedKeyedEntities(
     String driveId,
-    List<String> txIds, {
+    Map<String, String> txIds, {
     int? lowestHeight,
   }) {
     if (txIds.isEmpty) return;
@@ -544,7 +544,7 @@ class _SyncRepository implements SyncRepository {
       }
     }
     _unopenedKeyedTxIdsByDrive
-        .putIfAbsent(driveId, () => <String>{})
+        .putIfAbsent(driveId, () => <String, String>{})
         .addAll(txIds);
   }
 
@@ -3033,7 +3033,7 @@ class _SyncRepository implements SyncRepository {
     // the drive over, holds included: it is the way out of a hold on a
     // transaction no gateway will ever serve again.
     final heldTxIds =
-        syncDeep ? <String>{} : await _driveDao.heldTxIds(driveId);
+        syncDeep ? <String, String>{} : await _driveDao.heldTxs(driveId);
     final heldForKeys = heldTxIds.isNotEmpty;
     if (heldForKeys) {
       _heldTxIdsAtStartByDrive[driveId] = heldTxIds;
@@ -3419,11 +3419,14 @@ class _SyncRepository implements SyncRepository {
       // What held the drive when this sync began holds it still unless this
       // sync read it and opened it: a read that failed, a page that never
       // came, a pending pass that was skipped, all leave it held.
-      final carried = heldTxIds
-          .difference(_openedTxIdsByDrive[drive.id] ?? const <String>{});
+      final opened = _openedTxIdsByDrive[drive.id] ?? const <String>{};
+      final carried = {
+        for (final held in heldTxIds.entries)
+          if (!opened.contains(held.key)) held.key: held.value,
+      };
       if (carried.isNotEmpty) {
         _unopenedKeyedTxIdsByDrive
-            .putIfAbsent(drive.id, () => <String>{})
+            .putIfAbsent(drive.id, () => <String, String>{})
             .addAll(carried);
       }
       final unopened = _unopenedKeyedTxIdsByDrive[drive.id];
@@ -3435,7 +3438,7 @@ class _SyncRepository implements SyncRepository {
         // After the position: a stop between the two then leaves a lower
         // position and no hold, and the next sync finds them again. The
         // other order could leave a hold above what it holds, for good.
-        await _driveDao.setHeldTxIds(drive.id, unopened);
+        await _driveDao.setHeldTxs(drive.id, unopened);
       } else {
         // While it was held, no ghost folder was made for it: a folder it
         // seemed to lack might have been one of the entities that held it.
@@ -3456,7 +3459,7 @@ class _SyncRepository implements SyncRepository {
           );
           ghosts.keys.forEach(_ghostFolders.remove);
         }
-        await _driveDao.setHeldTxIds(drive.id, const {});
+        await _driveDao.setHeldTxs(drive.id, const {});
         _heldTxIdsAtStartByDrive.remove(drive.id);
         if (totalTransactionsReceived > 0) {
           await _driveDao.writeToDrive(DrivesCompanion(
@@ -3651,6 +3654,10 @@ class _SyncRepository implements SyncRepository {
       'no. of entities in drive with id ${drive.id} to be parsed are: $numberOfDriveEntitiesToParse\n',
     );
 
+    // Key IDs the person chose to ignore here (Ignore these): items under
+    // them don't hold the drive.
+    final ignoredKeyIds = await _driveDao.ignoredKeyIds(drive.id);
+
     // Pre-load all latest/oldest revisions for this drive into maps.
     // Replaces thousands of individual DB queries with 4 bulk queries.
     final isFirstSync =
@@ -3714,9 +3721,15 @@ class _SyncRepository implements SyncRepository {
           );
 
           _recordSkippedEntities(drive.id, entityHistory.skippedTxIds);
+          // Items under a key ID the person chose to ignore hold nothing.
+          final unopenedKeyed = {
+            for (final tx in entityHistory.unopenedKeyed.entries)
+              if (!ignoredKeyIds.contains(tx.value)) tx.key: tx.value,
+          };
           _recordUnopenedKeyedEntities(
             drive.id,
-            entityHistory.unopenedKeyedTxIds,
+            unopenedKeyed,
+            // Lowest of all, ignored ones included: lower is only safer.
             lowestHeight: entityHistory.lowestUnopenedKeyedHeight,
           );
           // Stored now, not only when the drive's sync ends: a later batch
@@ -3724,10 +3737,9 @@ class _SyncRepository implements SyncRepository {
           // held, could take a drive state file or snapshot past them. Added
           // to, never replaced; the end of the sync stores the exact set.
           // Kept even if this batch's own write rolls back.
-          if (entityHistory.unopenedKeyedTxIds.isNotEmpty) {
+          if (unopenedKeyed.isNotEmpty) {
             await _lowerPositionBelowUnopened(drive.id);
-            await _driveDao.addHeldTxIds(
-                drive.id, entityHistory.unopenedKeyedTxIds.toSet());
+            await _driveDao.addHeldTxs(drive.id, unopenedKeyed);
           }
 
           // Create entries for all the new revisions of file and folders in this drive.
@@ -3743,7 +3755,7 @@ class _SyncRepository implements SyncRepository {
               ? const <String>{}
               : {
                   for (final entity in newEntities)
-                    if (entity != null && held.contains(entity.txId))
+                    if (entity != null && held.containsKey(entity.txId))
                       entity.txId,
                 };
 

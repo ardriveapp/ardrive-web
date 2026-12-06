@@ -54,7 +54,7 @@ class Database extends _$Database {
   }
 
   @override
-  int get schemaVersion => 34;
+  int get schemaVersion => 35;
   @override
   MigrationStrategy get migration => MigrationStrategy(
         // Both run in one transaction, which also stamps the new version, so
@@ -307,6 +307,30 @@ class Database extends _$Database {
                 'CREATE TABLE IF NOT EXISTS drives_held_for_keys '
                 '(driveId TEXT NOT NULL, txId TEXT NOT NULL, '
                 'PRIMARY KEY (driveId, txId))',
+              );
+            }
+
+            if (from < 35) {
+              logger.d('Migrating schema from v34 to v35');
+
+              // Held rows gain the key ID they wait for. Those from 34 never
+              // left dev and staging: dropped, they are held again by the
+              // next sync, whose position was already lowered below them.
+              await customStatement('DROP TABLE IF EXISTS drives_held_for_keys');
+              await customStatement(
+                'CREATE TABLE drives_held_for_keys '
+                '(driveId TEXT NOT NULL, txId TEXT NOT NULL, '
+                'keyId TEXT NOT NULL, PRIMARY KEY (driveId, txId))',
+              );
+              await customStatement(
+                'CREATE TABLE IF NOT EXISTS drive_key_records_unopened '
+                '(driveId TEXT NOT NULL, txId TEXT NOT NULL, '
+                'keyId TEXT NOT NULL, PRIMARY KEY (driveId, txId))',
+              );
+              await customStatement(
+                'CREATE TABLE IF NOT EXISTS drive_key_ids_ignored '
+                '(driveId TEXT NOT NULL, keyId TEXT NOT NULL, '
+                'PRIMARY KEY (driveId, keyId))',
               );
             }
 

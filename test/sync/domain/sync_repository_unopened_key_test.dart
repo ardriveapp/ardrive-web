@@ -51,6 +51,8 @@ class _CountingDiscovery implements DriveStateDiscovery {
 /// must not read past it for good: the drive's saved position stays where it
 /// was, so the next sync reads the same history, and once the key is on the
 /// device those entities open.
+const _keyId = '11111111-1111-4111-8111-111111111111';
+
 void main() {
   const driveId = 'drive-id';
   const rootFolderId = 'root-folder-id';
@@ -141,7 +143,9 @@ void main() {
         ..entities = pending ? [...pendingEntities] : [...entities];
       return DriveEntityHistory(10, [block],
           skippedTxIds: pending ? const [] : skipped,
-          unopenedKeyedTxIds: pending ? unopenedPending : unopened,
+          unopenedKeyed: {
+            for (final t in pending ? unopenedPending : unopened) t: _keyId
+          },
           lowestUnopenedKeyedHeight: pending ? null : lowestUnopened);
     });
     when(() => arweave.getPendingTransactionsForDrive(
@@ -456,6 +460,23 @@ void main() {
     await syncToCompletion();
     verifyNever(() => arweave.getAllSnapshotsOfDrive(any(), any(),
         ownerAddress: any(named: 'ownerAddress')));
+  });
+
+  test(
+      'an item under a key ID the person chose to ignore holds nothing: the '
+      'drive is walked to the end', () async {
+    await insertDrive(lastBlockHeight: 40);
+    gatewayReturns(historyWithAnOrphan(), unopened: ['tx-newer']);
+    await syncToCompletion();
+    expect(await db.driveDao.heldTxIds(driveId), isNotEmpty);
+
+    await db.driveDao.ignoreUnreadKeys(driveId);
+    expect(await db.driveDao.ignoredKeyIds(driveId), {_keyId});
+    gatewayReturns(historyWithAnOrphan(), unopened: ['tx-newer']);
+    await syncToCompletion();
+
+    expect(await db.driveDao.heldTxIds(driveId), isEmpty);
+    expect(await savedPosition(), 100);
   });
 
   test('a held drive stays held while any of its entities could not be read',

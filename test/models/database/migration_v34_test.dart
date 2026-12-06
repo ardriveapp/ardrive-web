@@ -19,6 +19,8 @@ void main() {
     final file = File('${dir.path}/db.sqlite');
     final created = Database(NativeDatabase(file));
     await created.customStatement('DROP TABLE drives_held_for_keys');
+    await created.customStatement('DROP TABLE drive_key_records_unopened');
+    await created.customStatement('DROP TABLE drive_key_ids_ignored');
     await created.customStatement('''
       INSERT INTO drives (id, rootFolderId, ownerAddress, name, privacy,
         lastBlockHeight) VALUES
@@ -36,11 +38,11 @@ void main() {
     expect(drive.lastBlockHeight, 77);
     expect(await upgraded.driveDao.heldTxIds('drive'), isEmpty);
 
-    await upgraded.driveDao.setHeldTxIds('drive', {'a', 'b'});
+    await upgraded.driveDao.setHeldTxs('drive', {'a': 'k', 'b': 'k'});
     expect(await upgraded.driveDao.heldTxIds('drive'), {'a', 'b'});
-    await upgraded.driveDao.setHeldTxIds('drive', {'b'});
+    await upgraded.driveDao.setHeldTxs('drive', {'b': 'k'});
     expect(await upgraded.driveDao.heldTxIds('drive'), {'b'});
-    await upgraded.driveDao.setHeldTxIds('drive', const {});
+    await upgraded.driveDao.setHeldTxs('drive', const {});
     expect(await upgraded.driveDao.heldTxIds('drive'), isEmpty);
 
     expect(

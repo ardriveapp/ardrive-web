@@ -648,7 +648,7 @@ void main() {
               .key
               .extractBytes(),
           drive.key.bytes);
-      expect(session.needsAnotherPassword(_drive), isFalse);
+      expect(await db.driveDao.unopenedKeyRecords(_drive), isEmpty);
     });
 
     test('with "Remember on this device" off nothing of the ring is on disk',
@@ -702,8 +702,73 @@ void main() {
           password: 'new',
           tryOthers: false);
 
-      expect(session.needsAnotherPassword(_drive), isTrue);
-      expect(session.recordsNeedingAnotherPassword(_drive), {posted.first.id});
+      expect((await db.driveDao.unopenedKeyRecords(_drive)).keys,
+          [posted.first.id]);
+    });
+
+    test(
+        'after a restart, a record the last Unlock did not open does not '
+        'lock the drive again', () async {
+      final drive = await changedOnce();
+      postJunkRecord();
+      await unlocker.unlock(
+          wallet: wallet,
+          profileKey: deviceKey,
+          driveId: _drive,
+          password: 'new',
+          tryOthers: false);
+      final key = (await db.driveDao.getDriveKeyFromMemory(_drive))!;
+      final ring = (await db.driveDao.getDriveKeyRing(_drive))!;
+
+      // A restart: an empty session, a listing read afresh, nothing in
+      // memory; the remembered key and ring are on disk.
+      await db.driveDao.dropDriveKeyFromMemory(_drive);
+      reader.clear();
+      final restarted = DriveUnlocker(
+        crypto: ArDriveCrypto(),
+        arweave: arweave,
+        driveDao: db.driveDao,
+        session: DriveUnlockSession(),
+        argon2id: kdf,
+        keyRecords: reader,
+      );
+      final result = await restarted.resolveForDiscovery(
+        wallet: wallet,
+        driveTx: drive.latest.tx,
+        data: drive.latest.data,
+        password: 'nope',
+        storedKey: (_) async => key,
+        storedRing: (_) async => ring,
+      );
+
+      expect(result.opened, isTrue);
+      expect((await db.driveDao.unopenedKeyRecords(_drive)).keys,
+          [posted.first.id]);
+    });
+
+    test(
+        'Ignore these: the drive is no longer read-only, and stays so '
+        'after the password is entered again', () async {
+      await changedOnce();
+      postJunkRecord();
+      Future<Set<String>> readOnly() =>
+          db.driveDao.watchDriveIdsNeedingAnotherPassword().first;
+      Future<void> unlockNew() => unlocker.unlock(
+          wallet: wallet,
+          profileKey: deviceKey,
+          driveId: _drive,
+          password: 'new',
+          tryOthers: false);
+
+      await unlockNew();
+      expect(await readOnly(), {_drive});
+
+      await db.driveDao.ignoreUnreadKeys(_drive);
+      expect(await readOnly(), isEmpty);
+
+      await unlockNew();
+      expect(await readOnly(), isEmpty);
+      expect(await db.driveDao.unopenedKeyRecords(_drive), isEmpty);
     });
   });
 

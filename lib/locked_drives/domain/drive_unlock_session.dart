@@ -49,28 +49,6 @@ class DriveUnlockSession {
   /// Counts unlocks, so a discovery pass can tell which happened after it
   /// started. See [setLockedDrives].
   int _unlockGeneration = 0;
-  final _needingAnotherPassword = <String, Set<String>>{};
-
-  /// The `drive-key` records of [driveId] that the password it was opened
-  /// with didn't open (docs/ArweaveFS.md, "Drive key versions"): another
-  /// password's, or junk. While there are any the drive is read-only, since
-  /// the newest key may be one of theirs.
-  Set<String> recordsNeedingAnotherPassword(String driveId) =>
-      Set.unmodifiable(_needingAnotherPassword[driveId] ?? const {});
-
-  bool needsAnotherPassword(String driveId) =>
-      _needingAnotherPassword[driveId]?.isNotEmpty ?? false;
-
-  /// Replaces what is known for [driveId]: an unlock that opened every
-  /// record clears it.
-  void setRecordsNeedingAnotherPassword(
-      String driveId, Iterable<String> txIds) {
-    if (txIds.isEmpty) {
-      _needingAnotherPassword.remove(driveId);
-    } else {
-      _needingAnotherPassword[driveId] = txIds.toSet();
-    }
-  }
 
   final _unlockedAt = <String, int>{};
 
@@ -269,7 +247,6 @@ class DriveUnlockSession {
     _provenDrivePasswordKeepsKeys.clear();
     _unlockedAt.clear();
     _staleKeys.clear();
-    _needingAnotherPassword.clear();
     _lockedDrives.add(const []);
   }
 }

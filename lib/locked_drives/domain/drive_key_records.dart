@@ -286,14 +286,17 @@ sealed class DriveKeyRecordsOutcome {
 /// At least one record opened: [ring] holds every key the opened records
 /// give, and its current key is the one new writes use.
 class DriveKeyRecordsOpened extends DriveKeyRecordsOutcome {
-  const DriveKeyRecordsOpened(this.ring, {required this.unopenedTxIds});
+  const DriveKeyRecordsOpened(this.ring, {required this.unopened});
 
   final DriveKeyRing ring;
 
   /// Records of the drive this password didn't open: another password's
   /// (two devices changed it at once), or junk. The drive stays read-only
-  /// while there are any, until the user resolves them.
-  final List<String> unopenedTxIds;
+  /// while there are any, until the user resolves them. Transaction id to
+  /// the key ID it names.
+  final Map<String, String> unopened;
+
+  List<String> get unopenedTxIds => unopened.keys.toList();
 }
 
 /// No record opened.
@@ -329,7 +332,7 @@ Future<DriveKeyRecordsOutcome> openDriveKeyRecords({
   required Uint8List signature,
 }) async {
   final opened = <DriveKeyVersion, OpenedDriveKeyRecord>{};
-  final unopened = <String>[];
+  final unopened = <String, String>{};
 
   final unopenedByKeyId = <String, List<String>>{};
   // One derivation per key id; every record is still opened.
@@ -367,14 +370,18 @@ Future<DriveKeyRecordsOutcome> openDriveKeyRecords({
   // A record that didn't open under a key id whose record did open is not
   // another password's: this password makes that id's key. It is junk.
   for (final MapEntry(key: keyId, value: txIds) in unopenedByKeyId.entries) {
-    if (!opened.keys.any((k) => k.id == keyId)) unopened.addAll(txIds);
+    if (!opened.keys.any((k) => k.id == keyId)) {
+      for (final txId in txIds) {
+        unopened[txId] = keyId;
+      }
+    }
   }
 
   if (opened.isEmpty) return const DriveKeyRecordsNotOpened();
   try {
     return DriveKeyRecordsOpened(
       DriveKeyRing.fromRecords(opened),
-      unopenedTxIds: unopened,
+      unopened: unopened,
     );
   } on DriveKeyRecordException catch (e) {
     return DriveKeyRecordsContradict(e.reason);
