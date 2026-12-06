@@ -13,6 +13,8 @@ import 'package:provider/provider.dart';
 import '../test_utils/utils.dart';
 
 const _driveId = '6939b9e0-cc98-42cb-bae0-5888eca78885';
+const _banner =
+    'Some files need another password. Until then, this drive is read-only.';
 const _keyId = '22222222-2222-4222-8222-222222222222';
 
 /// The banner on a drive with files that need another password, and its
@@ -102,7 +104,7 @@ void main() {
         await tester.pumpWidget(app(dark: dark, width: width));
         await readOnly(tester);
 
-        expect(find.text('Some files need another password'), findsOneWidget);
+        expect(find.text(_banner), findsOneWidget);
         expect(find.text('Ignore these'), findsOneWidget);
         expect(find.text('Unlock'), findsOneWidget);
         expect(tester.takeException(), isNull);
@@ -123,7 +125,8 @@ void main() {
     expect(find.text('Ignore these files?'), findsOneWidget);
     expect(
         find.text(
-            "They stay unread on this device. Only do this if you didn't add them."),
+            "They won't open on this device, and you can edit the drive again. "
+            "Only do this if you didn't add them."),
         findsOneWidget);
 
     await tester.tap(find.text('Cancel'));
@@ -131,7 +134,7 @@ void main() {
     await settle(tester);
 
     expect(find.text('Ignore these files?'), findsNothing);
-    expect(find.text('Some files need another password'), findsOneWidget);
+    expect(find.text(_banner), findsOneWidget);
     expect(await tester.runAsync(() => db.driveDao.ignoredKeyIds(_driveId)),
         isEmpty);
   });
@@ -150,7 +153,7 @@ void main() {
     await settle(tester);
 
     expect(find.text('Ignore these files?'), findsNothing);
-    expect(find.text('Some files need another password'), findsNothing);
+    expect(find.text(_banner), findsNothing);
     expect(await tester.runAsync(() => db.driveDao.ignoredKeyIds(_driveId)),
         {_keyId});
   });
