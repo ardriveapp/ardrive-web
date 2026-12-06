@@ -710,7 +710,7 @@ class ArDriveAuthImpl implements ArDriveAuth {
       } catch (e) {
         logger.w('Could not clear session memory: ${e.runtimeType}');
       }
-      _injectedDriveUnlocker?.session.clear();
+      _injectedDriveUnlocker?.clear();
       _deviceUnlocker.clear();
       return;
     }
@@ -736,7 +736,7 @@ class ArDriveAuthImpl implements ArDriveAuth {
   Future<void> _clearSessionState() async {
     TurboSignatureHeadersManager.clearSession();
     await _databaseHelpers.clearSessionMemory();
-    _injectedDriveUnlocker?.session.clear();
+    _injectedDriveUnlocker?.clear();
     _deviceUnlocker.clear();
   }
 
@@ -818,7 +818,7 @@ class ArDriveAuthImpl implements ArDriveAuth {
       await _databaseHelpers.clearSessionMemory();
       // Locked drives, wallet signatures and proven passwords: memory only,
       // and none of it may outlive the session.
-      _injectedDriveUnlocker?.session.clear();
+      _injectedDriveUnlocker?.clear();
       _deviceUnlocker.clear();
     }
     await step(_permanenceCache.clear);
@@ -1088,6 +1088,9 @@ class ArDriveAuthImpl implements ArDriveAuth {
           return;
         case DriveUnlockFailure.wrongPassword:
         case DriveUnlockFailure.notTried:
+        // The password this drive had before its password was changed:
+        // it doesn't open the drive.
+        case DriveUnlockFailure.passwordChanged:
           continue;
         case DriveUnlockFailure.walletDeclined when outOfPrompts:
           // Not the user: the budget (a v1 drive whose own signature isn't

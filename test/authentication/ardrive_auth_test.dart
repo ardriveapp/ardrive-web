@@ -179,6 +179,9 @@ void main() {
     registerFallbackValue(fakePrivateDriveV1);
     when(() => mockDriveUnlocker.session)
         .thenReturn(unlockSession = DriveUnlockSession());
+    // Sign-out clears the session and the key-record listing together.
+    when(() => mockDriveUnlocker.clear())
+        .thenAnswer((_) => unlockSession.clear());
     registerFallbackValue(Uint8List(0));
     registerFallbackValue(DriveEntity(
       id: 'some_id',
@@ -740,6 +743,7 @@ void main() {
         await arDriveAuth.logout();
 
         verify(() => mockDatabaseHelpers.clearSessionMemory()).called(1);
+        verify(() => mockDriveUnlocker.clear()).called(1);
         expect(unlockSession.signature('owner', 'drive', DriveSignatureType.v2),
             isNull);
         verifyNever(() => mockUserRepository.deleteUser());

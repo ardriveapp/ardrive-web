@@ -17,6 +17,9 @@ enum UnlockDriveStatus {
   /// AES-GCM authentication failed: the password is wrong.
   wrongPassword,
 
+  /// The drive's password was changed, and this is the one it had before.
+  passwordChanged,
+
   /// Anything else that stopped the check.
   networkError,
 
@@ -160,6 +163,8 @@ class UnlockDriveCubit extends Cubit<UnlockDriveState> {
     switch (result.failure!) {
       case DriveUnlockFailure.wrongPassword:
         emit(const UnlockDriveState(status: UnlockDriveStatus.wrongPassword));
+      case DriveUnlockFailure.passwordChanged:
+        emit(const UnlockDriveState(status: UnlockDriveStatus.passwordChanged));
       case DriveUnlockFailure.walletDeclined:
       // Never the dialog's answer: it always tries the password.
       case DriveUnlockFailure.notTried:
@@ -201,6 +206,7 @@ class UnlockDriveCubit extends Cubit<UnlockDriveState> {
   /// Typing again clears what the last attempt said.
   void edited() {
     if (state.status == UnlockDriveStatus.wrongPassword ||
+        state.status == UnlockDriveStatus.passwordChanged ||
         state.status == UnlockDriveStatus.networkError ||
         state.status == UnlockDriveStatus.walletFailed) {
       emit(const UnlockDriveState());

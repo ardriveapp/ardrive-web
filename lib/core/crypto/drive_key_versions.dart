@@ -169,6 +169,29 @@ class DriveKeyRing {
       for (final record in opened.values)
         for (final k in record.earlier) k.id,
     };
+    // Records that list each other, directly or round a longer loop, are
+    // refused even when another record stands apart from them.
+    final lists = {
+      for (final e in opened.entries)
+        e.key.id: {for (final k in e.value.earlier) k.id},
+    };
+    final done = <String>{};
+    bool loops(String id, Set<String> path) {
+      if (path.contains(id)) return true;
+      if (!done.add(id)) return false;
+      path.add(id);
+      for (final next in lists[id] ?? const <String>{}) {
+        if (lists.containsKey(next) && loops(next, path)) return true;
+      }
+      path.remove(id);
+      return false;
+    }
+
+    for (final id in lists.keys) {
+      if (loops(id, <String>{})) {
+        throw const DriveKeyRecordException('the records list each other');
+      }
+    }
     final leaves =
         opened.entries.where((e) => !listed.contains(e.key.id)).toList();
     if (leaves.isEmpty) {

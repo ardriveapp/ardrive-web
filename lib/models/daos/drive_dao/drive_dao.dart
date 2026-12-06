@@ -117,6 +117,18 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     }
   }
 
+  /// Drops [driveId]'s key and ring from memory: a key found no longer
+  /// current must not be the one a write picks up.
+  Future<void> dropDriveKeyFromMemory(DriveID driveId) async {
+    try {
+      await _vaultsReady;
+      await _driveKeyVault.remove(driveId);
+      _ringsInMemory.remove(driveId);
+    } catch (e) {
+      throw _handleError('Error dropping drive key from memory', e);
+    }
+  }
+
   Future<void> putDriveKeyInMemory({
     required DriveID driveID,
     required DriveKey driveKey,

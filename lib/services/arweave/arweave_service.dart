@@ -1235,10 +1235,15 @@ class ArweaveService {
   /// fails is not skipped, because a missing first revision would make the
   /// next one read as the creation. The first failure stops the reads still
   /// to start.
+  ///
+  /// [moreDriveKeys] are tried on a revision [driveKey] doesn't open: the
+  /// rest of a drive's keys after a password change. The list is still in
+  /// the history's own order, whichever key opened each revision.
   Future<List<DriveEntity>?> getDriveEntityRevisions(
     String driveId, {
     required String ownerAddress,
     SecretKey? driveKey,
+    List<SecretKey> moreDriveKeys = const [],
     bool Function()? isCancelled,
   }) async {
     bool stopped() => isCancelled?.call() ?? false;
@@ -1325,19 +1330,26 @@ class ArweaveService {
     }
 
     final revisions = <DriveEntity>[];
+    final keys = driveKey == null ? [null] : [driveKey, ...moreDriveKeys];
     for (var i = 0; i < ordered.length; i++) {
-      try {
-        final entity = await DriveEntity.fromTransaction(
-          ordered[i],
-          _crypto,
-          bodies[i]!,
-          driveKey,
-        );
-        if (entity.ownerAddress == ownerAddress) {
-          revisions.add(entity);
+      DriveEntity? entity;
+      for (final key in keys) {
+        try {
+          entity = await DriveEntity.fromTransaction(
+            ordered[i],
+            _crypto,
+            bodies[i]!,
+            key,
+          );
+          break;
+        } on EntityTransactionParseException {
+          // The next key, if any.
         }
-      } on EntityTransactionParseException {
+      }
+      if (entity == null) {
         logger.w('Skipping drive revision ${ordered[i].id}: it does not parse');
+      } else if (entity.ownerAddress == ownerAddress) {
+        revisions.add(entity);
       }
     }
 
@@ -1506,6 +1518,69 @@ class ArweaveService {
     final firstTx = privateDriveTxs.isNotEmpty ? privateDriveTxs.first : null;
 
     return firstTx;
+  }
+
+  /// One page of [owner]'s `drive-key` records, newest first: all of them,
+  /// or only [driveId]'s. Throws when GraphQL can't answer.
+  Future<
+      ({
+        List<TransactionCommonMixin> transactions,
+        String? nextCursor,
+      })> driveKeyRecordPage(
+    String owner, {
+    String? driveId,
+    required String after,
+  }) async {
+    final List<({String cursor, TransactionCommonMixin node})> edges;
+    final bool hasNextPage;
+    if (driveId == null) {
+      final data = (await graphQLRetry.execute(OwnerDriveKeyRecordsQuery(
+        variables:
+            OwnerDriveKeyRecordsArguments(after: after, ownerAddress: owner),
+      )))
+          .data;
+      if (data == null) throw StateError('GraphQL returned no data');
+      edges = [
+        for (final e in data.transactions.edges)
+          (cursor: e.cursor, node: e.node),
+      ];
+      hasNextPage = data.transactions.pageInfo.hasNextPage;
+    } else {
+      final data = (await graphQLRetry.execute(DriveKeyRecordsOfDriveQuery(
+        variables: DriveKeyRecordsOfDriveArguments(
+            after: after, ownerAddress: owner, driveId: driveId),
+      )))
+          .data;
+      if (data == null) throw StateError('GraphQL returned no data');
+      edges = [
+        for (final e in data.transactions.edges)
+          (cursor: e.cursor, node: e.node),
+      ];
+      hasNextPage = data.transactions.pageInfo.hasNextPage;
+    }
+    // An empty page that says more follow is a read that failed, not the
+    // end: ending there would take part of the records for all of them.
+    if (hasNextPage && edges.isEmpty) {
+      throw StateError('an empty page with more to follow');
+    }
+    return (
+      transactions: [for (final e in edges) e.node],
+      nextCursor: hasNextPage ? edges.last.cursor : null,
+    );
+  }
+
+  /// The size of [txId]'s data as the network indexed it. Null when the
+  /// transaction isn't found; throws when the query fails.
+  Future<int?> declaredDataSize(String txId) async {
+    final data = (await graphQLRetry.execute(DataCiphersByIdsQuery(
+      variables: DataCiphersByIdsArguments(ids: [txId], first: 1),
+    )))
+        .data;
+    if (data == null) throw StateError('GraphQL returned no data');
+    for (final edge in data.transactions.edges) {
+      if (edge.node.id == txId) return int.tryParse(edge.node.data.size);
+    }
+    return null;
   }
 
   /// The drive signature, read through the multi-gateway waterfall.
@@ -1867,6 +1942,34 @@ class ArweaveService {
       );
       return null;
     }
+  }
+
+  /// The first metadata transaction of [driveId] by [driveOwner]: the drive
+  /// as it was created, which is always under its original key. Null when
+  /// none is mined yet. Throws when GraphQL can't answer.
+  Future<TransactionCommonMixin?> getEarliestDriveTx(
+    String driveId,
+    String driveOwner, {
+    int maxRetries = defaultMaxRetries,
+  }) async {
+    final data = (await graphQLRetry.execute(
+      EarliestDriveEntityWithIdQuery(
+        variables: EarliestDriveEntityWithIdArguments(
+            driveId: driveId, owner: driveOwner),
+      ),
+      maxAttempts: maxRetries,
+    ))
+        .data;
+    if (data == null) throw StateError('GraphQL returned no data');
+    for (final edge in data.transactions.edges) {
+      // Mined ones come first; one still pending has no block to order by.
+      if (edge.node.block != null &&
+          doesTagsContainValidArFSVersion(
+              edge.node.tags.map((e) => Tag(e.name, e.value)).toList())) {
+        return edge.node;
+      }
+    }
+    return null;
   }
 
   /// The newest valid metadata transaction of [driveId] by [driveOwner], or

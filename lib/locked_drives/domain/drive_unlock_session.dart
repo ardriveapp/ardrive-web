@@ -49,6 +49,29 @@ class DriveUnlockSession {
   /// Counts unlocks, so a discovery pass can tell which happened after it
   /// started. See [setLockedDrives].
   int _unlockGeneration = 0;
+  final _needingAnotherPassword = <String, Set<String>>{};
+
+  /// The `drive-key` records of [driveId] that the password it was opened
+  /// with didn't open (docs/ArweaveFS.md, "Drive key versions"): another
+  /// password's, or junk. While there are any the drive is read-only, since
+  /// the newest key may be one of theirs.
+  Set<String> recordsNeedingAnotherPassword(String driveId) =>
+      Set.unmodifiable(_needingAnotherPassword[driveId] ?? const {});
+
+  bool needsAnotherPassword(String driveId) =>
+      _needingAnotherPassword[driveId]?.isNotEmpty ?? false;
+
+  /// Replaces what is known for [driveId]: an unlock that opened every
+  /// record clears it.
+  void setRecordsNeedingAnotherPassword(
+      String driveId, Iterable<String> txIds) {
+    if (txIds.isEmpty) {
+      _needingAnotherPassword.remove(driveId);
+    } else {
+      _needingAnotherPassword[driveId] = txIds.toSet();
+    }
+  }
+
   final _unlockedAt = <String, int>{};
 
   /// Read when a discovery pass starts, and handed back to [setLockedDrives].
@@ -65,9 +88,16 @@ class DriveUnlockSession {
     Iterable<LockedDrive> drives, {
     int? since,
   }) {
+    final found = {for (final drive in drives) drive.driveId};
     final next = [
       for (final drive in _lockedDrives.value)
-        if (drive.ownerAddress != ownerAddress) drive,
+        if (drive.ownerAddress != ownerAddress ||
+            // A drive whose key is no longer current keeps its entry when
+            // this pass couldn't read it: nothing says its key is current
+            // again, and the entry is the way to Unlock.
+            (_staleKeys.contains(drive.driveId) &&
+                !found.contains(drive.driveId)))
+          drive,
       for (final drive in drives)
         if (since == null || (_unlockedAt[drive.driveId] ?? 0) <= since) drive,
     ]..sort((a, b) => a.driveId.compareTo(b.driveId));
@@ -75,9 +105,25 @@ class DriveUnlockSession {
     _lockedDrives.add(List.unmodifiable(next));
   }
 
+  /// Whether [driveId] was unlocked after [generation] (an
+  /// [unlockGeneration] read earlier).
+  bool unlockedSince(String driveId, int generation) =>
+      (_unlockedAt[driveId] ?? 0) > generation;
+
+  final _staleKeys = <String>{};
+
+  /// Drives this device has a key for that is no longer current: a password
+  /// change made elsewhere. Listed as locked although they have a row, so
+  /// Unlock can be reached.
+  bool keyIsStale(String driveId) => _staleKeys.contains(driveId);
+
+  void setKeyStale(String driveId, bool stale) =>
+      stale ? _staleKeys.add(driveId) : _staleKeys.remove(driveId);
+
   /// Takes [driveId] off the locked list, once a key has opened it.
   void markUnlocked(String driveId) {
     _unlockedAt[driveId] = ++_unlockGeneration;
+    _staleKeys.remove(driveId);
 
     if (!isLocked(driveId)) {
       return;
@@ -222,6 +268,8 @@ class DriveUnlockSession {
     _provenDrivePassword.clear();
     _provenDrivePasswordKeepsKeys.clear();
     _unlockedAt.clear();
+    _staleKeys.clear();
+    _needingAnotherPassword.clear();
     _lockedDrives.add(const []);
   }
 }
