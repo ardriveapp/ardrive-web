@@ -137,10 +137,10 @@ class DriveKeyRecordReader {
 
   /// Whether the listing has records of [driveId] and every one was found
   /// to be junk when read ([recordsOf]). False for a listing with none.
-  Future<bool> listsOnlyJunk(String owner, String driveId) async {
-    final listed = await _listed(owner, driveId.toLowerCase());
-    return listed.isNotEmpty && listed.every((tx) => _junk.contains(tx.id));
-  }
+  /// Whether every one of [txIds] was read and found to be junk (too big
+  /// on chain). False for none: no evidence is not evidence of junk.
+  bool areJunk(Iterable<String> txIds) =>
+      txIds.isNotEmpty && txIds.every(_junk.contains);
 
   Future<List<TransactionCommonMixin>> _listed(
       String owner, String driveId) async {
