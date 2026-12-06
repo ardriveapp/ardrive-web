@@ -136,6 +136,12 @@ void main() {
     when(() => mockArweave.snapshotMetadataMisses).thenReturn(<String, int>{});
     when(() => mockArweave.clearUserDriveTxsCache()).thenReturn(null);
 
+    // No drive is held for entities its key doesn't open.
+    when(() => mockDriveDao.isHeldForKeys(any()))
+        .thenAnswer((_) async => false);
+    when(() => mockDriveDao.setHeldForKeys(any(), held: any(named: 'held')))
+        .thenAnswer((_) async {});
+
     // Post-sync phase.
     when(() => mockDriveDao.hasHiddenItems())
         .thenReturn(FakeSelectable([false]));

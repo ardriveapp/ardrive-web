@@ -521,12 +521,6 @@ class _SyncRepository implements SyncRepository {
   /// when any of them is mined.
   final Map<String, int> _lowestUnopenedHeightByDrive = {};
 
-  /// Drives a sync this session held for entities their key doesn't open,
-  /// until one of their syncs finds none. Unlike the maps above, kept from
-  /// one sync to the next: a drive state artifact would move the next sync's
-  /// start past the entities that held it (see [_readDriveStateArtifact]).
-  final Set<String> _drivesHeldForKeys = {};
-
   void _recordUnopenedKeyedEntities(
     String driveId,
     List<String> txIds, {
@@ -2805,6 +2799,7 @@ class _SyncRepository implements SyncRepository {
     required int lastBlockHeight,
     required int currentBlockHeight,
     required bool syncDeep,
+    required bool heldForKeys,
     required SyncCancellationToken token,
   }) async {
     // Before anything is fetched. This runs ahead of the fetch loop's own
@@ -2859,8 +2854,11 @@ class _SyncRepository implements SyncRepository {
     // A drive held for entities its key doesn't open has its position just
     // below them, so the walk reads them again. An artifact covering past
     // them would start the walk above them, and they would never be read:
-    // not even once the newer password is entered.
-    if (_drivesHeldForKeys.contains(driveId)) {
+    // not even once the newer password is entered. An artifact can claim
+    // their blocks and still leave them out, so nothing in it can say
+    // otherwise. The hold is on disk (drives_held_for_keys), so a restart
+    // does not lift it.
+    if (heldForKeys) {
       logger.i('${DriveStateOutcomeReporter.logPrefix} $driveId: has entities '
           'its key does not open, so the artifact is not read and the walk '
           'starts below them');
@@ -2988,6 +2986,7 @@ class _SyncRepository implements SyncRepository {
       lastBlockHeight: lastBlockHeight,
       currentBlockHeight: currentBlockHeight,
       syncDeep: syncDeep,
+      heldForKeys: await _driveDao.isHeldForKeys(driveId),
       token: token,
     );
 
@@ -3352,7 +3351,7 @@ class _SyncRepository implements SyncRepository {
       // the lowest of them; a drive never synced keeps no position.
       final unopened = _unopenedKeyedTxIdsByDrive[drive.id];
       if (unopened != null) {
-        _drivesHeldForKeys.add(drive.id);
+        await _driveDao.setHeldForKeys(drive.id, held: true);
         logger.w('Drive ${drive.id} has ${unopened.length} entities written '
             'with a drive key this device does not hold; its sync position '
             'is not moved past them');
@@ -3365,7 +3364,7 @@ class _SyncRepository implements SyncRepository {
           ));
         }
       } else {
-        _drivesHeldForKeys.remove(drive.id);
+        await _driveDao.setHeldForKeys(drive.id, held: false);
         if (totalTransactionsReceived > 0) {
           await _driveDao.writeToDrive(DrivesCompanion(
             id: Value(drive.id),
