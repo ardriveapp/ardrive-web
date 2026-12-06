@@ -21,6 +21,11 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 Future<void> showUnlockDriveDialog(
   BuildContext context, {
   required String driveId,
+
+  /// The drive's name, when it is open and only some of its files wait for
+  /// another password. A locked drive's name is inside what the password
+  /// opens.
+  String? driveName,
 }) {
   final user = context.read<ArDriveAuth>().currentUser;
   final syncCubit = context.read<SyncCubit>();
@@ -39,6 +44,7 @@ Future<void> showUnlockDriveDialog(
       ),
       child: UnlockDriveDialog(
         walletAddress: user.walletAddress,
+        driveName: driveName,
         onUnlocked: (openedDriveIds) =>
             _sayHowManyOpened(messenger, openedDriveIds.length),
       ),
@@ -108,7 +114,15 @@ void _sayHowManyOpened(ScaffoldMessengerState? messenger, int count) {
 /// network couldn't be reached; a wallet prompt that is cancelled says
 /// nothing at all.
 class UnlockDriveDialog extends StatefulWidget {
-  const UnlockDriveDialog({super.key, this.onUnlocked, this.walletAddress});
+  const UnlockDriveDialog({
+    super.key,
+    this.onUnlocked,
+    this.walletAddress,
+    this.driveName,
+  });
+
+  /// Shown in place of "Locked drive" when the drive's name is known.
+  final String? driveName;
 
   /// The account the drive password belongs to, for the browser's password
   /// manager. See [PasswordAutofillGroup].
@@ -215,7 +229,8 @@ class _UnlockDriveDialogState extends State<UnlockDriveDialog> {
                   TextSpan(
                     style: typography.paragraphNormal(color: colors.textMid),
                     children: ArDriveIdText.spansIn(
-                      '${strings.lockedDriveName} · ${shortenId(cubit.driveId)}',
+                      '${widget.driveName ?? strings.lockedDriveName} · '
+                      '${shortenId(cubit.driveId)}',
                       shortenId(cubit.driveId),
                       idStyle: typography.code(color: colors.textMid),
                     ),

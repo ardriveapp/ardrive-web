@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/components/components.dart';
 import 'package:ardrive/components/drive_picker/drive_picker_cubit.dart';
 import 'package:ardrive/components/drive_picker/drive_picker_dialog.dart';
@@ -62,6 +63,7 @@ class _SharingFileListenerState extends State<SharingFileListener> {
     final syncCubit = context.read<SyncCubit>();
     final driveDao = context.read<DriveDao>();
     final drivesState = context.read<DrivesCubit>().state;
+    final readOnly = readOnlyDrivesOf(context)?.current ?? const <String>{};
     final profile = context.read<ProfileCubit>().state;
     final wallet = profile is ProfileLoggedIn ? profile.user.walletAddress : '';
     // Owned drives, the last one used first, as Upload anywhere offers them;
@@ -71,9 +73,11 @@ class _SharingFileListenerState extends State<SharingFileListener> {
         ? uploadDestinations(
             ownedDrives: drivesState.userDrives,
             lastSelectedDriveId: drivesState.selectedDriveId,
+            readOnlyDriveIds: readOnly,
           )
         : (await driveDao.allDrives().get())
-            .where((drive) => drive.ownerAddress == wallet)
+            .where((drive) =>
+                drive.ownerAddress == wallet && !readOnly.contains(drive.id))
             .toList();
     if (!outer.mounted) {
       sharingFileBloc.add(SharingFileCleared());

@@ -1,10 +1,11 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:ardrive/locked_drives/presentation/needs_another_password_notice.dart';
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/locked_drives/presentation/locked_drive_view.dart';
 import 'package:ardrive/arns/presentation/item/arns_item_names.dart';
 import 'package:ardrive/app_shell.dart';
-import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/authentication/components/breakpoint_layout_builder.dart';
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/blocs/fs_entry_preview/fs_entry_preview_cubit.dart';
@@ -68,7 +69,6 @@ import 'package:ardrive/gallery/explorer/explorer_gallery.dart';
 import 'package:ardrive/gallery/explorer/gallery_hint.dart';
 import 'package:ardrive/utils/mobile_screen_orientation.dart';
 import 'package:ardrive/utils/mobile_status_bar.dart';
-import 'package:ardrive/utils/user_utils.dart';
 import 'package:ardrive_io/ardrive_io.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
@@ -443,9 +443,10 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
                         ),
                       );
                     } else if (driveDetailState is DriveDetailLoadUnsynced) {
-                      final isOwner = isDriveOwner(
-                        context.read<ArDriveAuth>(),
-                        driveDetailState.drive.ownerAddress,
+                      final isOwner = canWriteToDrive(
+                        context,
+                        driveId: driveDetailState.drive.id,
+                        ownerAddress: driveDetailState.drive.ownerAddress,
                       );
 
                       return ArDriveDevToolsShortcuts(
@@ -579,9 +580,11 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
                             driveDetailState.folderInView.files.isNotEmpty;
                       }
 
-                      final isOwner = isDriveOwner(
-                        context.read<ArDriveAuth>(),
-                        driveDetailState.currentDrive.ownerAddress,
+                      final isOwner = canWriteToDrive(
+                        context,
+                        driveId: driveDetailState.currentDrive.id,
+                        ownerAddress:
+                            driveDetailState.currentDrive.ownerAddress,
                       );
 
                       final canDownloadMultipleFiles = canDownloadSelection(
@@ -972,6 +975,10 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
                                 ),
                                 const SizedBox(height: explorerHeadingGap),
                               ],
+                              NeedsAnotherPasswordNotice(
+                                driveId: driveDetailState.currentDrive.id,
+                                driveName: driveDetailState.currentDrive.name,
+                              ),
                               if (hasFiles || hasSubfolders)
                                 Expanded(
                                   child: Row(
@@ -1190,9 +1197,10 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
     }
 
     final cubit = context.read<DriveDetailCubit>();
-    final isOwner = isDriveOwner(
-      context.read<ArDriveAuth>(),
-      driveDetailLoadSuccessState.currentDrive.ownerAddress,
+    final isOwner = canWriteToDrive(
+      context,
+      driveId: driveDetailLoadSuccessState.currentDrive.id,
+      ownerAddress: driveDetailLoadSuccessState.currentDrive.ownerAddress,
     );
 
     // Back ends a selection before it leaves the folder.
@@ -1327,6 +1335,13 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
         // phone reads a half-walked drive exactly as a desktop does, and this
         // is the surface with the least room to work out for itself that a
         // short list is short because a sync is still running.
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: ArDriveSpacing.md),
+          child: NeedsAnotherPasswordNotice(
+            driveId: state.currentDrive.id,
+            driveName: state.currentDrive.name,
+          ),
+        ),
         Expanded(
           child: SyncingDriveNotice(
             driveId: state.currentDrive.id,
@@ -1793,8 +1808,9 @@ class _MobileFolderNavigationState extends State<MobileFolderNavigation> {
           BlocBuilder<DriveDetailCubit, DriveDetailState>(
             builder: (context, state) {
               if (state is DriveDetailLoadSuccess) {
-                final isOwner = isDriveOwner(context.read<ArDriveAuth>(),
-                    state.currentDrive.ownerAddress);
+                final isOwner = canWriteToDrive(context,
+                    driveId: state.currentDrive.id,
+                    ownerAddress: state.currentDrive.ownerAddress);
                 final shownFolder = state.folderInView.folder;
 
                 // Inside a folder the header names the folder, so its menu

@@ -61,6 +61,7 @@ void main() {
     String? openDriveId,
     String? openFolderId,
     DrivesState? drivesState,
+    Set<String> readOnlyDriveIds = const {},
   }) =>
       decideUploadStart(
         detailState: detailState ?? DriveDetailLoadInProgress(),
@@ -69,7 +70,49 @@ void main() {
         openDriveId: openDriveId,
         openFolderId: openFolderId,
         drivesState: drivesState ?? drives([photos]),
+        readOnlyDriveIds: readOnlyDriveIds,
       );
+
+  group('a read-only drive', () {
+    test('from inside one, the upload goes to another drive', () {
+      final step = decide(
+        detailState: loaded(photos),
+        openDriveId: photos.id,
+        drivesState: drives([photos, website]),
+        readOnlyDriveIds: {photos.id},
+      );
+
+      expect(
+        step,
+        isA<UploadIntoDrive>().having((s) => s.drive.id, 'drive', website.id),
+      );
+    });
+
+    test('is never offered as a destination', () {
+      final step = decide(
+        showingDrivesList: true,
+        drivesState: drives([photos, website, _drive('notes')]),
+        readOnlyDriveIds: {photos.id},
+      );
+
+      expect(
+        step,
+        isA<UploadChooseDrive>().having((s) => [for (final d in s.drives) d.id],
+            'drives', isNot(contains(photos.id))),
+      );
+    });
+
+    test('when it is the only one, a drive is needed', () {
+      final step = decide(
+        detailState: loaded(photos),
+        openDriveId: photos.id,
+        drivesState: drives([photos]),
+        readOnlyDriveIds: {photos.id},
+      );
+
+      expect(step, isA<UploadNeedsDrive>());
+    });
+  });
 
   group('inside a drive', () {
     test('an open one uploads to the folder in view, as it always has', () {

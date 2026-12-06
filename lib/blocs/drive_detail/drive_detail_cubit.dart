@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/blocs/drive_detail/licensed_files_cache.dart';
@@ -60,6 +61,7 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
   final SyncCubit _syncCubit;
 
   final DriveRepository _driveRepository;
+  final ReadOnlyDrives? _readOnlyDrives;
 
   StreamSubscription? _folderSubscription;
   StreamSubscription? _syncSubscription;
@@ -93,6 +95,7 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
   /// The drive row last drawn, for the same reason. A rename or a hide
   /// changes only this, and the folder contents arrive identical.
   Drive? _lastDrive;
+  bool? _lastReadOnly;
 
   /// The drive this screen is waiting to open, if any: for its root revision,
   /// or for the first of its contents while a sync is still reading it.
@@ -211,9 +214,11 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
     required BreadcrumbBuilder breadcrumbBuilder,
     required SyncCubit syncCubit,
     required DriveRepository driveRepository,
+    ReadOnlyDrives? readOnlyDrives,
     this.publicationScopeRootFolderId,
     this.publicationDefaultView,
   })  : _profileCubit = profileCubit,
+        _readOnlyDrives = readOnlyDrives,
         _activityTracker = activityTracker,
         _driveDao = driveDao,
         _auth = auth,
@@ -925,6 +930,7 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
     _trailingRedraw = null;
     _lastFolderContents = null;
     _lastDrive = null;
+    _lastReadOnly = null;
 
     if (isClosed) {
       return;
@@ -979,8 +985,8 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
 
       await _folderSubscription?.cancel();
 
-      _folderSubscription =
-          Rx.combineLatest3<Drive?, FolderWithContents, ProfileState, void>(
+      _folderSubscription = Rx.combineLatest4<Drive?, FolderWithContents,
+          ProfileState, Set<String>, void>(
         _driveRepository.watchDrive(driveId: driveId),
         _driveDao
             .watchFolderContents(
@@ -999,7 +1005,11 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
           }
         }),
         _profileCubit.stream.startWith(ProfileCheckingAvailability()),
-        (drive, folderContents, _) async {
+        _readOnlyDrives?.driveIds ?? Stream.value(const <String>{}),
+        (drive, folderContents, _, readOnlyDriveIds) async {
+          // A drive with records no password here opens is read-only: it
+          // acts as one the user doesn't own (ReadOnlyDrives).
+          final readOnly = readOnlyDriveIds.contains(driveId);
           if (isClosed) {
             return;
           }
@@ -1040,8 +1050,11 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
           // not one per batch. Comparing only the fields this page shows
           // would save them, at the price of a list to keep in step with the
           // page.
+          // And whether it is read-only, which changes with no row written
+          // to the drive or the folder.
           if (_lastFolderContents == folderContents &&
               _lastDrive == drive &&
+              _lastReadOnly == readOnly &&
               this.state is DriveDetailLoadSuccess) {
             return;
           }
@@ -1122,6 +1135,7 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
           // file did not appear until something else changed the folder.
           _lastFolderContents = folderContents;
           _lastDrive = drive;
+          _lastReadOnly = readOnly;
           // The refresh the sync asked for has its rows: the rule may decide.
           _folderRefreshPending = false;
 
@@ -1281,7 +1295,7 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
 
           final currentFolderContents = parseEntitiesToDatatableItem(
             folder: folderContents,
-            isOwner: isDriveOwner(_auth, drive.ownerAddress),
+            isOwner: isDriveOwner(_auth, drive.ownerAddress) && !readOnly,
           );
 
           // Only for the first draw of the folder: later ticks are the folder
@@ -1331,7 +1345,8 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
                 selectedItem: _selectedItem,
                 currentDrive: drive,
                 hasWritePermissions: profile is ProfileLoggedIn &&
-                    drive.ownerAddress == profile.user.walletAddress,
+                    drive.ownerAddress == profile.user.walletAddress &&
+                    !readOnly,
                 folderInView: folderContents,
                 contentOrderBy: contentOrderBy,
                 contentOrderingMode: contentOrderingMode,
@@ -1397,7 +1412,8 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
                 selectedItem: _selectedItem,
                 currentDrive: drive,
                 hasWritePermissions: profile is ProfileLoggedIn &&
-                    drive.ownerAddress == profile.user.walletAddress,
+                    drive.ownerAddress == profile.user.walletAddress &&
+                    !readOnly,
                 folderInView: folderContents,
                 contentOrderBy: contentOrderBy,
                 contentOrderingMode: contentOrderingMode,

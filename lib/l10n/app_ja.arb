@@ -8719,5 +8719,11 @@
   "qrShow": "QRコードを表示",
   "qrFileLinkCode": "ファイルリンクのQRコード",
   "qrFileLink": "ファイルリンク",
-  "qrTooLarge": "大きすぎてここには表示できません。ダウンロードしてスキャンしてください。"
+  "qrTooLarge": "大きすぎてここには表示できません。ダウンロードしてスキャンしてください。",
+  "someFilesNeedAnotherPassword": "一部のファイルには別のパスワードが必要です",
+  "ignoreThese": "これらを無視",
+  "ignoreTheseFilesTitle": "これらのファイルを無視しますか？",
+  "ignoreTheseFilesBody": "このデバイスでは読み込まれません。ご自身で追加していない場合にのみ実行してください。",
+  "ignore": "無視",
+  "ignoreTheseFailed": "問題が発生しました。もう一度お試しください。"
 }

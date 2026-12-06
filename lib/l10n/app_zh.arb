@@ -8719,5 +8719,11 @@
   "qrShow": "显示二维码",
   "qrFileLinkCode": "文件链接二维码",
   "qrFileLink": "文件链接",
-  "qrTooLarge": "太大，无法在此显示。下载后再扫描。"
+  "qrTooLarge": "太大，无法在此显示。下载后再扫描。",
+  "someFilesNeedAnotherPassword": "部分文件需要另一个密码",
+  "ignoreThese": "忽略这些",
+  "ignoreTheseFilesTitle": "忽略这些文件？",
+  "ignoreTheseFilesBody": "它们将在此设备上保持未读。仅当这些文件不是您添加的时才这样做。",
+  "ignore": "忽略",
+  "ignoreTheseFailed": "出了点问题。请重试。"
 }

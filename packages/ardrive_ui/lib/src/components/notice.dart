@@ -27,12 +27,16 @@ class ArDriveNotice extends StatelessWidget {
     this.title,
     this.actionLabel,
     this.onAction,
+    this.secondaryActionLabel,
+    this.onSecondaryAction,
     this.onDismiss,
     this.dismissLabel = 'Dismiss',
     this.layout = ArDriveNoticeLayout.inline,
     this.leading,
-  }) : assert(message != null || content != null,
-            'A notice needs a message or content');
+  })  : assert(message != null || content != null,
+            'A notice needs a message or content'),
+        assert(secondaryActionLabel == null || actionLabel != null,
+            'A second action goes beside a first one');
 
   final ArDriveNoticeType type;
 
@@ -48,6 +52,11 @@ class ArDriveNotice extends StatelessWidget {
   /// An optional button, such as "Retry", shown after the text.
   final String? actionLabel;
   final VoidCallback? onAction;
+
+  /// An optional second button, shown before [actionLabel], which is the
+  /// main one: the dismissive choice first, as in a dialog's action row.
+  final String? secondaryActionLabel;
+  final VoidCallback? onSecondaryAction;
 
   /// Shows a close button when set.
   final VoidCallback? onDismiss;
@@ -122,17 +131,28 @@ class ArDriveNotice extends StatelessWidget {
       ],
     );
 
+    Widget button(String label, VoidCallback? onPressed) => ArDriveButtonNew(
+          text: label,
+          typography: typography,
+          variant: ButtonVariant.outline,
+          size: ArDriveButtonSize.compact,
+          // A withdrawn action looks disabled as well as doing nothing.
+          isDisabled: onPressed == null,
+          onPressed: onPressed,
+        );
     final action = actionLabel == null
         ? null
-        : ArDriveButtonNew(
-            text: actionLabel!,
-            typography: typography,
-            variant: ButtonVariant.outline,
-            size: ArDriveButtonSize.compact,
-            // A withdrawn action looks disabled as well as doing nothing.
-            isDisabled: onAction == null,
-            onPressed: onAction,
-          );
+        : secondaryActionLabel == null
+            ? button(actionLabel!, onAction)
+            // Kept together: the pair moves under the text as one.
+            : Wrap(
+                spacing: ArDriveSpacing.xs,
+                runSpacing: ArDriveSpacing.xs,
+                children: [
+                  button(secondaryActionLabel!, onSecondaryAction),
+                  button(actionLabel!, onAction),
+                ],
+              );
 
     // An icon set on a line of body text, centred on it, so the icon has
     // that line's baseline.

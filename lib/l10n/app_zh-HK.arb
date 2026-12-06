@@ -8719,5 +8719,11 @@
   "qrShow": "顯示二維碼",
   "qrFileLinkCode": "檔案連結二維碼",
   "qrFileLink": "檔案連結",
-  "qrTooLarge": "太大，無法在此顯示。下載後再掃描。"
+  "qrTooLarge": "太大，無法在此顯示。下載後再掃描。",
+  "someFilesNeedAnotherPassword": "部分檔案需要另一個密碼",
+  "ignoreThese": "忽略這些",
+  "ignoreTheseFilesTitle": "忽略這些檔案？",
+  "ignoreTheseFilesBody": "它們會在此裝置上保持未讀。只在這些檔案不是你加入的時候才這樣做。",
+  "ignore": "忽略",
+  "ignoreTheseFailed": "出了點問題。請重試。"
 }

@@ -1,3 +1,4 @@
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/locked_drives/presentation/unlock_drive_dialog.dart';
 import 'package:ardrive/pages/no_drives/first_drive_page.dart';
 import 'package:ardrive/drives_list/domain/drive_list_sort.dart';
@@ -24,10 +25,8 @@ import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/components/details_panel.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
-import 'package:ardrive/utils/user_utils.dart';
 import 'package:flutter/services.dart';
 
 // The list pages' shared measures (lib/components/list_page/).
@@ -279,7 +278,8 @@ Widget? _drivePanel(
           drive,
           (_) {},
           0,
-          isDriveOwner(context.read<ArDriveAuth>(), drive.ownerAddress),
+          canWriteToDrive(context,
+              driveId: drive.id, ownerAddress: drive.ownerAddress),
         ),
         currentDrive: drive,
         // The row's own answer, so the panel's menu offers what the row's

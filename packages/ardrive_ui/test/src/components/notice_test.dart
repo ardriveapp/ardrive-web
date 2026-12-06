@@ -36,6 +36,60 @@ void main() {
         reason: 'a button inside a notice is the compact size');
   });
 
+  testWidgets('a second action comes first, both compact, each its own',
+      (tester) async {
+    final pressed = <String>[];
+    await tester.pumpWidget(wrap(ArDriveNotice(
+      type: ArDriveNoticeType.warning,
+      message: 'Some files need another password',
+      actionLabel: 'Unlock',
+      onAction: () => pressed.add('main'),
+      secondaryActionLabel: 'Ignore these',
+      onSecondaryAction: () => pressed.add('second'),
+    )));
+
+    final buttons = tester
+        .widgetList<ArDriveButtonNew>(find.byType(ArDriveButtonNew))
+        .toList();
+    expect([for (final b in buttons) b.text], ['Ignore these', 'Unlock']);
+    expect([for (final b in buttons) b.size],
+        everyElement(ArDriveButtonSize.compact));
+    expect(tester.getTopLeft(find.text('Ignore these')).dx,
+        lessThan(tester.getTopLeft(find.text('Unlock')).dx));
+
+    await tester.tap(find.text('Ignore these'));
+    await tester.tap(find.text('Unlock'));
+    expect(pressed, ['second', 'main']);
+  });
+
+  testWidgets('on a phone the two actions wrap under the text, unclipped',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(wrap(SizedBox(
+      width: 390,
+      child: ArDriveNotice(
+        type: ArDriveNoticeType.warning,
+        layout: ArDriveNoticeLayout.banner,
+        message: 'Some files need another password',
+        actionLabel: 'Unlock',
+        onAction: () {},
+        secondaryActionLabel: 'Ignore these',
+        onSecondaryAction: () {},
+      ),
+    )));
+
+    expect(tester.takeException(), isNull);
+    expect(
+        tester.getTopLeft(find.text('Unlock')).dy,
+        greaterThan(tester
+            .getTopLeft(find.text('Some files need another password'))
+            .dy));
+    expect(
+        tester.getBottomRight(find.text('Unlock')).dx, lessThanOrEqualTo(390));
+  });
+
   testWidgets('each type takes its own status colours', (tester) async {
     final tokens = ArDriveColorTokens.darkMode();
     final expected = {
