@@ -637,6 +637,16 @@ class DriveUnlocker {
       signature: signature,
     );
 
+    // A record this password didn't open may have come back cut short: the
+    // next Unlock reads it again. Not for a sync, which would fetch junk
+    // every pass.
+    if (!forSync) {
+      _keyRecords?.forgetBodies(switch (outcome) {
+        DriveKeyRecordsOpened(:final unopenedTxIds) => unopenedTxIds,
+        _ => [for (final r in records) r.txId],
+      });
+    }
+
     switch (outcome) {
       case DriveKeyRecordsContradict(:final reason):
         logger.w('The key records of $driveId contradict each other: $reason');
@@ -996,16 +1006,40 @@ class DriveUnlocker {
     // Set when a key this device holds is found no longer current.
     var stale = false;
     Future<bool> isCurrent(DriveKeyRing? ring) async {
-      final current = postedKeyIds.entries
-          .every((r) => known.contains(r.key) || ring?.byId(r.value) != null);
+      final current = postedKeyIds == null
+          // Unlisted: a drive already open stays open, but a key already
+          // found no longer current is not taken back on no evidence.
+          ? !_session.keyIsStale(driveId)
+          : postedKeyIds.entries.every(
+              (r) => known.contains(r.key) || ring?.byId(r.value) != null);
       if (!current) stale = true;
       return current;
     }
 
-    // What this pass found, unless an Unlock overtook it: then the pass
-    // starts again from the key that Unlock put in memory.
-    Future<DriveKeyAttempt> settle(DriveKeyAttempt attempt) async {
-      if (_session.unlockedSince(driveId, generation)) {
+    // What this pass found, written under the drive's lock unless an Unlock
+    // overtook it: then nothing is written and the pass starts again from
+    // the key that Unlock put in memory.
+    Future<DriveKeyAttempt> settle(
+      DriveKeyAttempt attempt, {
+      Future<void> Function()? writes,
+    }) async {
+      final kept = await _lockedFor(driveId, () async {
+        if (_session.unlockedSince(driveId, generation)) return false;
+        await writes?.call();
+        if (attempt.opened) {
+          _session.setKeyStale(driveId, false);
+        } else if (stale &&
+            PrivateDriveVerdict.of(attempt) == PrivateDriveVerdict.locked) {
+          // Nothing may write with it, and the drive is listed as locked so
+          // the new password can be entered. Only for a drive listed as
+          // locked: one that couldn't be read is skipped this pass, and
+          // stays as it was.
+          await _driveDao.dropDriveKeyFromMemory(driveId);
+          _session.setKeyStale(driveId, true);
+        }
+        return true;
+      });
+      if (!kept) {
         return resolveForDiscovery(
           wallet: wallet,
           driveTx: driveTx,
@@ -1017,17 +1051,6 @@ class DriveUnlocker {
           promptBudget: promptBudget,
           forgotten: forgotten,
         );
-      }
-      if (attempt.opened) {
-        _session.setKeyStale(driveId, false);
-      } else if (stale &&
-          PrivateDriveVerdict.of(attempt) == PrivateDriveVerdict.locked) {
-        // Only for a drive listed as locked: one that couldn't be read is
-        // skipped this pass, and stays as it was.
-        // Nothing may write with it, and the drive is listed as locked so
-        // the new password can be entered.
-        await _driveDao.dropDriveKeyFromMemory(driveId);
-        _session.setKeyStale(driveId, true);
       }
       return attempt;
     }
@@ -1073,15 +1096,16 @@ class DriveUnlocker {
             : null;
 
         if (entity != null) {
-          if (_session.unlockedSince(driveId, generation)) {
-            return settle(DriveKeyAttempt.opened(key: stored, entity: entity));
-          }
-          await _driveDao.putDriveKeyInMemory(
-              driveID: driveId, driveKey: stored);
-          if (ring != null && ring.hasVersions) {
-            await _driveDao.putDriveKeyRing(driveId: driveId, ring: ring);
-          }
-          return settle(DriveKeyAttempt.opened(key: stored, entity: entity));
+          return settle(
+            DriveKeyAttempt.opened(key: stored, entity: entity),
+            writes: () async {
+              await _driveDao.putDriveKeyInMemory(
+                  driveID: driveId, driveKey: stored!);
+              if (ring != null && ring.hasVersions) {
+                await _driveDao.putDriveKeyRing(driveId: driveId, ring: ring);
+              }
+            },
+          );
         }
       }
     }
@@ -1096,26 +1120,44 @@ class DriveUnlocker {
       promptBudget: promptBudget,
     );
 
-    if (attempt.opened && !_session.unlockedSince(driveId, generation)) {
-      await _driveDao.putDriveKeyInMemory(
-          driveID: driveId, driveKey: attempt.key!);
-      // In memory before the sync writes the row, which then stores the
-      // whole ring with the key.
-      final ring = attempt.ring;
-      if (ring != null) {
-        await _driveDao.putDriveKeyRing(driveId: driveId, ring: ring);
-      }
-      _session.setRecordsNeedingAnotherPassword(
-          driveId, attempt.unopenedRecordTxIds);
-    }
-
-    return settle(attempt);
+    return settle(
+      attempt,
+      writes: !attempt.opened
+          ? null
+          : () async {
+              await _driveDao.putDriveKeyInMemory(
+                  driveID: driveId, driveKey: attempt.key!);
+              // In memory before the sync writes the row, which then stores
+              // the whole ring with the key.
+              final ring = attempt.ring;
+              if (ring != null) {
+                await _driveDao.putDriveKeyRing(driveId: driveId, ring: ring);
+              }
+              _session.setRecordsNeedingAnotherPassword(
+                  driveId, attempt.unopenedRecordTxIds);
+            },
+    );
   }
 
-  /// The key ids of [driveId]'s posted records. Empty when it has none, and
-  /// when they couldn't be listed: a drive already open on this device is
-  /// not locked because a gateway didn't answer.
-  Future<Map<String, String>> _postedKeyIds(
+  final _driveLocks = <String, Future<void>>{};
+
+  /// Runs [action] once every earlier one for [driveId] has finished: an
+  /// Unlock and a discovery pass never interleave their writes to one
+  /// drive's key, ring and records.
+  Future<T> _lockedFor<T>(String driveId, Future<T> Function() action) {
+    final before = _driveLocks[driveId] ?? Future<void>.value();
+    final result = before.then((_) => action());
+    final done = result.then<void>((_) {}, onError: (_) {});
+    _driveLocks[driveId] = done;
+    done.then((_) {
+      if (identical(_driveLocks[driveId], done)) _driveLocks.remove(driveId);
+    });
+    return result;
+  }
+
+  /// The key ids of [driveId]'s posted records, by transaction id. Empty
+  /// when it has none; null when they couldn't be listed.
+  Future<Map<String, String>?> _postedKeyIds(
       Wallet wallet, String driveId) async {
     final reader = _keyRecords;
     if (reader == null) return const {};
@@ -1125,7 +1167,7 @@ class DriveUnlocker {
       return await reader.keyIdsOf(await wallet.getAddress(), driveId);
     } on DriveKeyRecordsUnreadException catch (e) {
       logger.w('Could not list the key records of $driveId: $e');
-      return const {};
+      return null;
     }
   }
 
@@ -1478,10 +1520,21 @@ class DriveUnlocker {
   }) async {
     final entity = attempt.entity!;
     final driveId = entity.id!;
-    // Before the first write: a discovery pass already under way sees it
-    // and leaves this key alone.
-    _session.markUnlocking(driveId);
+    // Under the drive's lock: a discovery pass already under way writes
+    // before this or not at all (see resolveForDiscovery's settle).
+    await _lockedFor(
+        driveId,
+        () => _keepLocked(attempt, profileKey,
+            remember: remember, entity: entity, driveId: driveId));
+  }
 
+  Future<void> _keepLocked(
+    DriveKeyAttempt attempt,
+    SecretKey? profileKey, {
+    required bool remember,
+    required DriveEntity entity,
+    required String driveId,
+  }) async {
     await _driveDao.putDriveKeyInMemory(
         driveID: driveId, driveKey: attempt.key!);
 

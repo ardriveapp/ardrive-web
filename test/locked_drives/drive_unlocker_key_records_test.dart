@@ -39,6 +39,24 @@ class _PausedDriveDao extends DriveDao {
   final paused = Completer<void>();
   final release = Completer<void>();
 
+  /// When set, the first key put in memory waits for [memoryRelease].
+  bool pauseMemory = false;
+  final memoryPaused = Completer<void>();
+  final memoryRelease = Completer<void>();
+  bool rowWritten = false;
+
+  @override
+  Future<void> putDriveKeyInMemory({
+    required String driveID,
+    required DriveKey driveKey,
+  }) async {
+    if (pauseMemory && !memoryPaused.isCompleted) {
+      memoryPaused.complete();
+      await memoryRelease.future;
+    }
+    return super.putDriveKeyInMemory(driveID: driveID, driveKey: driveKey);
+  }
+
   @override
   Future<void> writeDriveEntity({
     required String name,
@@ -46,6 +64,7 @@ class _PausedDriveDao extends DriveDao {
     DriveKey? driveKey,
     SecretKey? profileKey,
   }) async {
+    rowWritten = true;
     if (!paused.isCompleted) paused.complete();
     await release.future;
     return super.writeDriveEntity(
@@ -70,6 +89,8 @@ void main() {
   late Map<String, Uint8List> bodies;
   late bool listingFails;
   late Set<String> unreadableBodies;
+  // Bodies a gateway hands back empty, with a success status.
+  late Set<String> cutShortBodies;
 
   /// Runs while a listing is read: what lands meanwhile.
   Future<void> Function()? onListed;
@@ -91,6 +112,7 @@ void main() {
     bodies = {};
     listingFails = false;
     unreadableBodies = {};
+    cutShortBodies = {};
     onListed = null;
     reader = DriveKeyRecordReader(
       page: (owner, {driveId, required after}) async {
@@ -100,6 +122,7 @@ void main() {
       },
       body: (txId) async {
         if (unreadableBodies.contains(txId)) throw Exception('offline');
+        if (cutShortBodies.contains(txId)) return Uint8List(0);
         return bodies[txId]!;
       },
     );
@@ -491,9 +514,10 @@ void main() {
 
       // Discovery has read memory (nothing there) and is reading the stored
       // key, the original one, no longer current, when the user unlocks
-      // with the new password. Unlock stops just before writing the row.
+      // with the new password. Unlock stops just before writing the row;
+      // discovery waits for it to finish before it writes or drops anything.
       late Future<DriveUnlockResult> unlocking;
-      final found = await both.resolveForDiscovery(
+      final discovering = both.resolveForDiscovery(
         wallet: wallet,
         driveTx: latest.tx,
         data: latest.data,
@@ -511,14 +535,94 @@ void main() {
         storedRing: (_) async =>
             DriveKeyRing.stored(current: original, earlier: const []),
       );
+      await dao.paused.future;
       dao.release.complete();
       await unlocking;
+      final found = await discovering;
 
       expect(found.opened, isTrue);
       expect(
           await (await dao.getDriveKeyFromMemory(_drive))!.key.extractBytes(),
           key.bytes);
       expect(session.keyIsStale(_drive), isFalse);
+    });
+
+    test(
+        'an Unlock waits while a discovery pass writes the key: their writes '
+        'never interleave, and the Unlock\'s are the ones kept', () async {
+      final first = await createdWith('old');
+      final original = await originalOf(first);
+      final key = await change('new', _keyId1, [original]);
+      final latest = await entryUnder(key.key, keyId: _keyId1);
+      onChain(first: first, latest: latest);
+      final dao = _PausedDriveDao(db)
+        ..pauseMemory = true
+        ..release.complete();
+      final both = DriveUnlocker(
+        crypto: ArDriveCrypto(),
+        arweave: arweave,
+        driveDao: dao,
+        session: session,
+        argon2id: kdf,
+        keyRecords: reader,
+      );
+
+      // Discovery opens the drive with the stored key and stops inside its
+      // first write.
+      final discovering = both.resolveForDiscovery(
+        wallet: wallet,
+        driveTx: latest.tx,
+        data: latest.data,
+        password: 'old',
+        storedKey: (_) async => DriveKey(key.key, true),
+        storedRing: (_) async =>
+            DriveKeyRing.stored(current: key, earlier: [original]),
+      );
+      await dao.memoryPaused.future;
+      final unlocking = both.unlock(
+          wallet: wallet,
+          profileKey: deviceKey,
+          driveId: _drive,
+          password: 'new',
+          tryOthers: false);
+      // Give Unlock every chance to run ahead.
+      for (var i = 0; i < 50; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      final rowWrittenDuringDiscovery = dao.rowWritten;
+      dao.memoryRelease.complete();
+      final found = await discovering;
+      final result = await unlocking;
+
+      expect(rowWrittenDuringDiscovery, isFalse);
+      expect(found.opened, isTrue);
+      expect(result.openedDriveIds, [_drive]);
+      final row = await db.driveDao.driveById(driveId: _drive).getSingle();
+      expect(row.currentKeyId, _keyId1);
+    });
+
+    test('a record that came back cut short is read again on the next Unlock',
+        () async {
+      await changedOnce();
+      cutShortBodies = {posted.first.id};
+
+      final failed = await unlocker.unlock(
+          wallet: wallet,
+          profileKey: deviceKey,
+          driveId: _drive,
+          password: 'new',
+          tryOthers: false);
+      expect(failed.openedDriveIds, isEmpty);
+
+      cutShortBodies = {};
+      final result = await unlocker.unlock(
+          wallet: wallet,
+          profileKey: deviceKey,
+          driveId: _drive,
+          password: 'new',
+          tryOthers: false);
+
+      expect(result.openedDriveIds, [_drive]);
     });
 
     test('keeps the whole ring with the key, on the row and beside it',
@@ -683,6 +787,56 @@ void main() {
       expect(result.failure, DriveUnlockFailure.unavailable);
       expect(await db.driveDao.getDriveKeyFromMemory(_drive), isNotNull);
       expect(session.keyIsStale(_drive), isFalse);
+    });
+
+    test(
+        'a key found no longer current is not taken back when the next '
+        'listing fails', () async {
+      final first = await createdWith('old');
+      await change('new', _keyId1, [await originalOf(first)]);
+      onChain(first: first, latest: first);
+      await discover(first, signInPassword: 'old', stored: first.key);
+      expect(session.keyIsStale(_drive), isTrue);
+
+      listingFails = true;
+      unlocker.refreshKeyRecords();
+      final result =
+          await discover(first, signInPassword: 'old', stored: first.key);
+
+      expect(result.opened, isFalse);
+      expect(await db.driveDao.getDriveKeyFromMemory(_drive), isNull);
+      expect(session.keyIsStale(_drive), isTrue);
+    });
+
+    test('a drive open with a current key stays open when the listing fails',
+        () async {
+      final drive = await createdWith('old');
+      listingFails = true;
+
+      final result =
+          await discover(drive, signInPassword: 'nope', stored: drive.key);
+
+      expect(result.opened, isTrue);
+    });
+
+    test(
+        'a record posted after the listing was read is seen once the listing '
+        'is refreshed', () async {
+      final first = await createdWith('old');
+      onChain(first: first, latest: first);
+      expect(
+          (await discover(first, signInPassword: 'old', stored: first.key))
+              .opened,
+          isTrue);
+
+      await change('new', _keyId1, [await originalOf(first)]);
+      onChain(first: first, latest: first);
+      unlocker.refreshKeyRecords();
+      final result =
+          await discover(first, signInPassword: 'old', stored: first.key);
+
+      expect(result.failure, DriveUnlockFailure.passwordChanged);
+      expect(session.keyIsStale(_drive), isTrue);
     });
 
     test('a record whose body cannot be read still makes a held key stale',

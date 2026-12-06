@@ -99,6 +99,10 @@ void main() {
   late int perDriveListings;
   late int bodyReads;
   late bool listingFails;
+  // A gateway that says more pages follow and hands back the cursor it was
+  // asked for, then answers that cursor with an empty last page.
+  late bool stuckCursor;
+  var stuckPages = 0;
   late Set<String> unreadableBodies;
   // The data sizes the network indexed; null for no lookup at all.
   late Map<String, int>? declaredSizes;
@@ -113,6 +117,11 @@ void main() {
             for (final t in posted)
               if (driveId == null || t.getTag(EntityTag.driveId) == driveId) t,
           ];
+          if (stuckCursor) {
+            return stuckPages++ == 0
+                ? (transactions: all.take(1).toList(), nextCursor: after)
+                : (transactions: <TransactionCommonMixin>[], nextCursor: null);
+          }
           final start = after.isEmpty ? 0 : int.parse(after);
           final end = (start + 100).clamp(0, all.length);
           return (
@@ -137,6 +146,8 @@ void main() {
     perDriveListings = 0;
     bodyReads = 0;
     listingFails = false;
+    stuckCursor = false;
+    stuckPages = 0;
     unreadableBodies = {};
     declaredSizes = null;
   });
@@ -214,7 +225,6 @@ void main() {
         tx('not-a-uuid'),
         tx(originalDriveKeyId),
         tx('00000000-0000-0000-0000-000000000000'),
-        tx('ABCDEF12-3456-4789-8ABC-DEF123456789'),
         tx(keyId2, cipher: 'AES256-CTR'),
         tx(keyId2, cipher: null),
         tx(keyId2, iv: 'AAAA'),
@@ -225,6 +235,28 @@ void main() {
       final records = await reader().recordsOf(owner, driveId);
 
       expect([for (final r in records) r.txId], [good.id]);
+    });
+
+    test('a key id tag in upper case is read in lower case, as the spec says',
+        () async {
+      const keyId = 'abcdef12-3456-4789-8abc-def123456789';
+      posted = [tx(keyId.toUpperCase())];
+
+      final records = await reader().recordsOf(owner, driveId);
+
+      expect(records.single.sealed.keyId, keyId);
+    });
+
+    test('a page that says more follow but repeats its cursor is unread',
+        () async {
+      posted = [
+        await record(1, keyId1, [original]),
+        await record(2, keyId2, [original]),
+      ];
+      stuckCursor = true;
+
+      await expectLater(reader().recordsOf(owner, driveId),
+          throwsA(isA<DriveKeyRecordsUnreadException>()));
     });
 
     group('a body over the limit', () {

@@ -88,9 +88,16 @@ class DriveUnlockSession {
     Iterable<LockedDrive> drives, {
     int? since,
   }) {
+    final found = {for (final drive in drives) drive.driveId};
     final next = [
       for (final drive in _lockedDrives.value)
-        if (drive.ownerAddress != ownerAddress) drive,
+        if (drive.ownerAddress != ownerAddress ||
+            // A drive whose key is no longer current keeps its entry when
+            // this pass couldn't read it: nothing says its key is current
+            // again, and the entry is the way to Unlock.
+            (_staleKeys.contains(drive.driveId) &&
+                !found.contains(drive.driveId)))
+          drive,
       for (final drive in drives)
         if (since == null || (_unlockedAt[drive.driveId] ?? 0) <= since) drive,
     ]..sort((a, b) => a.driveId.compareTo(b.driveId));
@@ -112,11 +119,6 @@ class DriveUnlockSession {
 
   void setKeyStale(String driveId, bool stale) =>
       stale ? _staleKeys.add(driveId) : _staleKeys.remove(driveId);
-
-  /// An Unlock is about to store [driveId]'s key: from here a discovery
-  /// pass that started earlier must not write or drop one.
-  void markUnlocking(String driveId) =>
-      _unlockedAt[driveId] = ++_unlockGeneration;
 
   /// Takes [driveId] off the locked list, once a key has opened it.
   void markUnlocked(String driveId) {
@@ -267,6 +269,7 @@ class DriveUnlockSession {
     _provenDrivePasswordKeepsKeys.clear();
     _unlockedAt.clear();
     _staleKeys.clear();
+    _needingAnotherPassword.clear();
     _lockedDrives.add(const []);
   }
 }

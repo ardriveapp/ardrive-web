@@ -50,6 +50,30 @@ void main() {
       expect(session.isLocked('a'), isTrue);
     });
 
+    test(
+        'a drive whose key is no longer current keeps its entry when a pass '
+        'could not read it; any other drive is replaced as before', () {
+      final session = DriveUnlockSession()
+        ..setLockedDrives(
+            'me', [_locked('a', 'me', 2024), _locked('b', 'me', 2024)])
+        ..setKeyStale('a', true);
+
+      session.setLockedDrives('me', const []);
+
+      expect(session.currentLockedDrives.map((d) => d.driveId), ['a']);
+      session.markUnlocked('a');
+      expect(session.currentLockedDrives, isEmpty);
+    });
+
+    test('clear forgets the records a password did not open', () {
+      final session = DriveUnlockSession()
+        ..setRecordsNeedingAnotherPassword('a', ['tx-1']);
+
+      session.clear();
+
+      expect(session.recordsNeedingAnotherPassword('a'), isEmpty);
+    });
+
     test('markUnlocked takes a drive off the list', () {
       final session = DriveUnlockSession()
         ..setLockedDrives('me', [_locked('a', 'me', 2024)])

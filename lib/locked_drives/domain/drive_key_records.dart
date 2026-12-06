@@ -87,6 +87,10 @@ class DriveKeyRecordReader {
   /// user acts (Unlock). Nothing is read until a drive asks.
   void refresh() => _listing = null;
 
+  /// Drops the bodies of [txIds], so the next read fetches them again: a
+  /// record that didn't open may have come back cut short.
+  void forgetBodies(Iterable<String> txIds) => txIds.forEach(_bodies.remove);
+
   /// Forgets everything. Called on sign-out.
   void clear() {
     _owner = null;
@@ -181,6 +185,12 @@ class DriveKeyRecordReader {
       if (read.transactions.isEmpty || next == null) {
         return (transactions: transactions, complete: true);
       }
+      // A page that says more follow but hands back the cursor it was asked
+      // for hasn't moved: asking again could end on a page that looks final.
+      if (next == cursor) {
+        throw const DriveKeyRecordsUnreadException(
+            'the listing did not move on');
+      }
       cursor = next;
     }
     // One drive with more records than this is not a drive anyone made by
@@ -205,7 +215,8 @@ class DriveKeyRecordReader {
         tx.getTag(EntityTag.cipher) != Cipher.aes256gcm) {
       return null;
     }
-    final keyId = tx.getTag(driveKeyIdTag);
+    // docs/ArweaveFS.md: a reader lowercases the tags before comparing.
+    final keyId = tx.getTag(driveKeyIdTag)?.toLowerCase();
     final cipherIv = tx.getTag(EntityTag.cipherIv);
     if (keyId == null ||
         cipherIv == null ||
