@@ -128,10 +128,14 @@ class FileKeys {
       return key == null ? null : (key: key, dataKey: null);
     }
     final shown = revision == null ? null : await revision();
-    final details = shown == null
-        ? await ring.detailsKeyFor(fileId)
-        : await ring.detailsKeyForRevision(fileId, shown.metadataTxId);
-    final data = await ring.keyFor(fileId, dataTxId: shown?.dataTxId);
+    // The shown revision's own keys, from its row. One this device lacks
+    // gets the newest keys, as a page published just now would.
+    final own = shown == null
+        ? null
+        : await ring.revisionKeys(fileId, shown.metadataTxId);
+    final details =
+        own == null ? await ring.detailsKeyFor(fileId) : own.details;
+    final data = own == null ? await ring.keyFor(fileId) : own.data;
     if (details == null || data == null) return null;
     final same =
         _sameBytes(await details.extractBytes(), await data.extractBytes());
@@ -198,9 +202,10 @@ class _DriveFileKeys implements FileKeyRing {
     return _derive(fileId, driveKey);
   }
 
-  /// The key of the details of [fileId]'s revision [metadataTxId], or null
-  /// when this device has no such revision or the ring lacks its key.
-  Future<SecretKey?> detailsKeyForRevision(
+  /// The keys of [fileId]'s revision [metadataTxId]: its details' and its
+  /// data's, each null when the ring lacks it. Null when this device has no
+  /// such revision.
+  Future<({SecretKey? details, SecretKey? data})?> revisionKeys(
     String fileId,
     String metadataTxId,
   ) async {
@@ -209,7 +214,13 @@ class _DriveFileKeys implements FileKeyRing {
       fileId: fileId,
       metadataTxId: metadataTxId,
     );
-    return ids == null ? null : _derive(fileId, _ring.byId(ids.driveKeyId));
+    if (ids == null) return null;
+    return (
+      details: await _derive(fileId, _ring.byId(ids.driveKeyId)),
+      // As [keyFor]: a dataKey no ring key makes names none.
+      data: await _derive(
+          fileId, _ring.byId(ids.dataDriveKeyId ?? ids.driveKeyId)),
+    );
   }
 
   /// The key of [fileId]'s newest details, or null when the ring lacks it.

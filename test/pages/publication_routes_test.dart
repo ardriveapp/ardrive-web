@@ -169,6 +169,8 @@ void main() {
       addTearDown(db.close);
       final router = AppRouterDelegate();
       await router.setNewRoutePath(await _parse('/?k=$key&dk=$dataKey'));
+      // While the page loads too, so a reload then still opens it.
+      expect(_restore(router.currentConfiguration), '/?k=$key&dk=$dataKey');
 
       await router.openPublication(filePage(), db.driveDao);
 
