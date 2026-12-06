@@ -259,6 +259,74 @@ void main() {
     });
   });
 
+  group('the keys a link carries', () {
+    Future<List<List<int>?>?> linkKeys({
+      ({String metadataTxId, String dataTxId})? shown,
+      void Function()? asked,
+    }) async {
+      final keys = await fileKeys.linkKeysFor(
+        driveId: 'drive',
+        fileId: fileId,
+        cipherKey: cipherKey,
+        revision: () async {
+          asked?.call();
+          return shown;
+        },
+      );
+      if (keys == null) return null;
+      return [
+        List.of(await keys.key.extractBytes()),
+        switch (keys.dataKey) {
+          final k? => List.of(await k.extractBytes()),
+          null => null,
+        },
+      ];
+    }
+
+    test('one key, as before, and no revision is read for it', () async {
+      ringIs(unchanged, profileKey: cipherKey);
+      var asked = false;
+
+      expect(await linkKeys(asked: () => asked = true),
+          [await derived(original), null]);
+      expect(asked, isFalse);
+    });
+
+    test('a renamed file: the newest details key, and the contents key',
+        () async {
+      ringIs(changed, profileKey: cipherKey);
+      idsAre((driveKeyId: keyId1, dataDriveKeyId: originalDriveKeyId));
+
+      expect(await linkKeys(), [await derived(key1), await derived(original)]);
+    });
+
+    test("a page's revision from before the change: its own key, alone",
+        () async {
+      ringIs(changed, profileKey: cipherKey);
+      idsAre((driveKeyId: keyId1, dataDriveKeyId: originalDriveKeyId));
+      when(() => driveDao.revisionKeyIds(
+              driveId: 'drive', fileId: fileId, metadataTxId: 'm-old'))
+          .thenAnswer((_) async => (driveKeyId: null, dataDriveKeyId: null));
+      idsAre((driveKeyId: null, dataDriveKeyId: null), dataTxId: 'd-old');
+
+      expect(await linkKeys(shown: (metadataTxId: 'm-old', dataTxId: 'd-old')),
+          [await derived(original), null]);
+    });
+
+    test('a revision this device lacks gives no keys', () async {
+      ringIs(changed, profileKey: cipherKey);
+      when(() => driveDao.revisionKeyIds(
+          driveId: 'drive',
+          fileId: fileId,
+          metadataTxId: 'm-gone')).thenAnswer((_) async => null);
+      idsAre((driveKeyId: keyId1, dataDriveKeyId: null), dataTxId: 'd-gone');
+
+      expect(
+          await linkKeys(shown: (metadataTxId: 'm-gone', dataTxId: 'd-gone')),
+          isNull);
+    });
+  });
+
   group('a private page', () {
     final pageKey = Uint8List.fromList(List.filled(32, 4));
 

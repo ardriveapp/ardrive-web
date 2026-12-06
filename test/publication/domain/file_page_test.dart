@@ -269,5 +269,12 @@ void main() {
       expect(withFileKey('https://ardrive.net/PAGE/', null),
           'https://ardrive.net/PAGE/');
     });
+
+    test('the contents key goes beside the key, never alone', () {
+      expect(withFileKey('https://ardrive.net/PAGE/', 'KEY', dataKey: 'DATA'),
+          'https://ardrive.net/PAGE/#/?k=KEY&dk=DATA');
+      expect(withFileKey('https://ardrive.net/PAGE/', null, dataKey: 'DATA'),
+          'https://ardrive.net/PAGE/');
+    });
   });
 }

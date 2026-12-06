@@ -513,15 +513,14 @@ class PublishCubit extends Cubit<PublishState> {
   /// link: the key stays in the fragment, which never leaves the browser.
   Future<String> _withFileKey(String page) async {
     if (!isPrivateFile) return page;
-    return withFileKey(
-      page,
-      await fileKeyForLink(
-        _deps.fileKeys,
-        _deps.profileCubit.state,
-        driveId: drive.id,
-        fileId: file!.id,
-      ),
+    // Published just now: the file's newest revision.
+    final keys = await fileKeyForLink(
+      _deps.fileKeys,
+      _deps.profileCubit.state,
+      driveId: drive.id,
+      fileId: file!.id,
     );
+    return withFileKey(page, keys?.key, dataKey: keys?.dataKey);
   }
 
   /// Whether a dialog blocked by sync can sync the drive itself.

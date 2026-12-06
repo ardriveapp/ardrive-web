@@ -504,15 +504,29 @@ class _WebPageActions {
     }
     final fileId = publication?.scope.fileIdOrNull;
     if (fileId != null) {
-      return withFileKey(
-        link.url,
-        await fileKeyForLink(
-          context.read<FileKeys>(),
-          context.read<ProfileCubit>().state,
-          driveId: page.driveId,
-          fileId: fileId,
-        ),
+      final repository = context.read<PublicationRepository>();
+      final keys = await fileKeyForLink(
+        context.read<FileKeys>(),
+        context.read<ProfileCubit>().state,
+        driveId: page.driveId,
+        fileId: fileId,
+        // The page shows the revision it was published with.
+        revision: publication == null
+            ? null
+            : () async {
+                final file =
+                    (await repository.readContent(publication.latest.txId))
+                        .config
+                        .file;
+                return file == null
+                    ? null
+                    : (
+                        metadataTxId: file.metadataTxId,
+                        dataTxId: file.dataTxId,
+                      );
+              },
       );
+      return withFileKey(link.url, keys?.key, dataKey: keys?.dataKey);
     }
     if (publication == null) return link.url;
     final key = await _pageKey(publication);

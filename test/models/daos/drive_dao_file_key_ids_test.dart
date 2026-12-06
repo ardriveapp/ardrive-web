@@ -84,6 +84,28 @@ void main() {
         isNull);
   });
 
+  test("a revision's key ids, by its metadata", () async {
+    await store(revision('m1', 'd1'), at: DateTime(2026, 1, 1));
+    await store(
+      revision('m2', 'd1',
+          driveKeyId: keyId1, dataDriveKeyId: originalDriveKeyId),
+      at: DateTime(2026, 2, 1),
+    );
+
+    expect(
+        await db.driveDao.revisionKeyIds(
+            driveId: driveId, fileId: fileId, metadataTxId: 'm1'),
+        (driveKeyId: null, dataDriveKeyId: null));
+    expect(
+        await db.driveDao.revisionKeyIds(
+            driveId: driveId, fileId: fileId, metadataTxId: 'm2'),
+        (driveKeyId: keyId1, dataDriveKeyId: originalDriveKeyId));
+    expect(
+        await db.driveDao.revisionKeyIds(
+            driveId: driveId, fileId: fileId, metadataTxId: 'gone'),
+        isNull);
+  });
+
   test('a file this device has no row for has no key ids', () async {
     expect(await db.driveDao.fileKeyIds(driveId: driveId, fileId: 'other'),
         isNull);

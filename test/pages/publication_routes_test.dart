@@ -160,6 +160,22 @@ void main() {
       expect(_restore(router.currentConfiguration), '/?k=$key');
     });
 
+    test('a contents key travels with the key into the page and the address',
+        () async {
+      // After a password change, a file renamed since keeps its contents
+      // under the earlier key.
+      final dataKey = '${'D' * 42}A';
+      final db = getTestDb();
+      addTearDown(db.close);
+      final router = AppRouterDelegate();
+      await router.setNewRoutePath(await _parse('/?k=$key&dk=$dataKey'));
+
+      await router.openPublication(filePage(), db.driveDao);
+
+      expect(router.sharedFileLinkPayload?.dataKey.raw, dataKey);
+      expect(_restore(router.currentConfiguration), '/?k=$key&dk=$dataKey');
+    });
+
     test('a damaged key is kept as damaged, for the page to say so', () async {
       final router = AppRouterDelegate();
       await router.setNewRoutePath(await _parse('/?k=not-a-key'));

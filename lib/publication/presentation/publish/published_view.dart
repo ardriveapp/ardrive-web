@@ -110,6 +110,9 @@ class _PublishedViewState extends State<PublishedView> {
   /// A private file page's links carry the file's key, for the owner.
   String? _fileKey;
 
+  /// A private file page's contents key, when it isn't [_fileKey].
+  String? _fileDataKey;
+
   /// A file page made from an earlier version of its file.
   bool _outOfDate = false;
 
@@ -195,6 +198,7 @@ class _PublishedViewState extends State<PublishedView> {
     if (!mounted) return;
     setState(() {
       _fileKey = key;
+      _fileDataKey = null;
       _hasPassword = hasPassword;
       _locked = locked;
       _keyChecked = true;
@@ -204,19 +208,29 @@ class _PublishedViewState extends State<PublishedView> {
   Future<void> _checkFile(FileEntry file) async {
     final driveDao = context.read<DriveDao>();
     final profile = context.read<ProfileCubit>().state;
-    final key = _isPrivateFile
+    final published = (await _content)?.config.file;
+    if (!mounted) return;
+    final keys = _isPrivateFile
         ? await fileKeyForLink(context.read<FileKeys>(), profile,
-            driveId: file.driveId, fileId: file.id)
+            driveId: file.driveId,
+            fileId: file.id,
+            // The page shows the revision it was published with.
+            revision: () async => published == null
+                ? null
+                : (
+                    metadataTxId: published.metadataTxId,
+                    dataTxId: published.dataTxId,
+                  ))
         : null;
     // Out of date by the share page's own rule: the metadata it was made
     // from is not the file's latest.
     final revision = await driveDao
         .latestFileRevisionByFileId(driveId: file.driveId, fileId: file.id)
         .getSingleOrNull();
-    final published = (await _content)?.config.file;
     if (!mounted) return;
     setState(() {
-      _fileKey = key;
+      _fileKey = keys?.key;
+      _fileDataKey = keys?.dataKey;
       _keyChecked = true;
       _outOfDate = revision != null &&
           published != null &&
@@ -226,7 +240,8 @@ class _PublishedViewState extends State<PublishedView> {
 
   String _link(String txId, {bool withKey = true}) => withFileKey(
       '${context.read<ConfigService>().config.publicationGatewayUrl}/$txId/',
-      withKey ? _fileKey : null);
+      withKey ? _fileKey : null,
+      dataKey: withKey ? _fileDataKey : null);
 
   @override
   Widget build(BuildContext context) {

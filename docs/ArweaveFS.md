@@ -335,6 +335,8 @@ The newest password opens every key, except in the state just described until it
 
 - A drive link's `driveKey` is the current key. After a change the link also carries `driveKeyId=<the current key's id>` and `driveKeys=<id>.<key>,<id>.<key>`: every earlier key with its id, base64url without padding, `original` for the first. Older apps ignore both and open what the current key opens.
 - A file link's `k` is the file key of the file's newest metadata. When `dataKey` names another key, the link also carries it as `dk`, beside `k` and placed like it. Without `dk`, a reader that has opened the metadata uses its `dataKey`.
+- A private file page's link does the same for the revision the page shows: `#/?k=<its metadata's file key>&dk=<its data's, when it differs>`.
+- A private drive or folder page carries its files' data keys and its catalog's own key, so nothing changes for it. A catalog never carries `dataKey`.
 
 ## Drive State
 

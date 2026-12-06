@@ -1524,6 +1524,25 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
         : (driveKeyId: row.driveKeyId, dataDriveKeyId: row.dataDriveKeyId);
   }
 
+  /// The key ids of the revision whose metadata is [metadataTxId], or null
+  /// when this device has no such revision.
+  Future<FileKeyIds?> revisionKeyIds({
+    required String driveId,
+    required String fileId,
+    required String metadataTxId,
+  }) async {
+    final row = await (select(fileRevisions)
+          ..where((r) =>
+              r.driveId.equals(driveId) &
+              r.fileId.equals(fileId) &
+              r.metadataTxId.equals(metadataTxId))
+          ..limit(1))
+        .getSingleOrNull();
+    return row == null
+        ? null
+        : (driveKeyId: row.driveKeyId, dataDriveKeyId: row.dataDriveKeyId);
+  }
+
   /// Returns the encryption key for the specified file.
   ///
   /// `null` if the file is public and unencrypted.

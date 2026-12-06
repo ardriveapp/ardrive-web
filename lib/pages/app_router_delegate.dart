@@ -288,6 +288,9 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
   String? sharedRawFileKey;
   bool sharedFileKeyIsDamaged = false;
 
+  /// A private file page's contents key, from its link (`dk`).
+  SharedFileLinkKey sharedFileDataKey = SharedFileLinkKey.absent;
+
   /// The v2 payload the shared file link embedded, or `null` for a v1 link.
   SharedFileLinkPayload? sharedFileLinkPayload;
 
@@ -414,6 +417,7 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
       sharedFileKey: sharedFileKey,
       sharedRawFileKey: sharedRawFileKey,
       sharedFileKeyIsDamaged: sharedFileKeyIsDamaged,
+      sharedFileDataKey: sharedFileDataKey,
     );
     // A private drive or folder page's key, from its link, stays in every
     // route the page reports, so a reload anywhere in it still opens it. A
@@ -535,7 +539,8 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
     // link carried.
     if (config.scope case PublicationFileScope(:final fileId)) {
       sharedFileId = fileId;
-      sharedFileLinkPayload = filePagePayload(config);
+      sharedFileLinkPayload =
+          filePagePayload(config).copyWith(dataKey: sharedFileDataKey);
       notifyListeners();
       return;
     }
@@ -1370,6 +1375,7 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
     sharedRawFileKey = null;
     sharedFileLinkPayload = null;
     sharedFileKeyIsDamaged = false;
+    sharedFileDataKey = SharedFileLinkKey.absent;
     rawTransactionId = null;
     rawTransactionName = null;
     rawTransactionContentType = null;
@@ -1584,6 +1590,7 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
     sharedRawFileKey = null;
     sharedFileLinkPayload = null;
     sharedFileKeyIsDamaged = false;
+    sharedFileDataKey = SharedFileLinkKey.absent;
     rawTransactionId = null;
     rawTransactionName = null;
     rawTransactionContentType = null;
@@ -1698,6 +1705,7 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
         sharedFileKey = configuration.sharedFileKey;
         sharedRawFileKey = configuration.sharedRawFileKey;
         sharedFileKeyIsDamaged = configuration.sharedFileKeyIsDamaged;
+        sharedFileDataKey = configuration.sharedFileDataKey;
       }
       // Before the publication is in, [openPublication] follows it.
       if (publication != null && publication?.scope is! PublicationFileScope) {
@@ -2015,6 +2023,7 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
     sharedFileKey = null;
     sharedRawFileKey = null;
     sharedFileKeyIsDamaged = false;
+    sharedFileDataKey = SharedFileLinkKey.absent;
     sharedFileLinkPayload = null;
     rawTransactionId = null;
     rawTransactionName = null;

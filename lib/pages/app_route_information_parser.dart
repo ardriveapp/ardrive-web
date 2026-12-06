@@ -374,6 +374,7 @@ class AppRouteInformationParser extends RouteInformationParser<AppRoutePath> {
 @visibleForTesting
 AppRoutePath parsePublicationRoute(Uri uri) {
   final fileKey = SharedFileLinkKey.resolve(uri);
+  final dataKey = SharedFileLinkKey.resolveDataKey(uri);
   final segments = uri.pathSegments;
   if (segments.length == 2 && segments.first == 'folders') {
     final file = uri.queryParameters['file'];
@@ -381,9 +382,10 @@ AppRoutePath parsePublicationRoute(Uri uri) {
       folderId: segments[1],
       fileId: file == null || file.isEmpty ? null : file,
       fileKey: fileKey,
+      dataKey: dataKey,
     );
   }
-  return AppRoutePath.publication(fileKey: fileKey);
+  return AppRoutePath.publication(fileKey: fileKey, dataKey: dataKey);
 }
 
 @visibleForTesting
@@ -393,8 +395,14 @@ RouteInformation restorePublicationRoute(AppRoutePath configuration) {
   // and so does a private drive or folder page, in any folder. Only a key
   // from the link is ever here: one typed into the page stays in the page.
   final rawKey = configuration.sharedRawFileKey;
+  final rawDataKey = configuration.sharedFileDataKey.raw;
   final key = rawKey != null && rawKey.isNotEmpty
-      ? {SharedFileLinkParams.key: rawKey}
+      ? {
+          SharedFileLinkParams.key: rawKey,
+          // The contents key only ever travels beside the key.
+          if (rawDataKey != null && rawDataKey.isNotEmpty)
+            SharedFileLinkParams.dataKey: rawDataKey,
+        }
       : const <String, String>{};
   if (folderId == null) {
     return RouteInformation(

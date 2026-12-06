@@ -71,6 +71,11 @@ class AppRoutePath {
   /// left to guess why the key they were sent is not being used.
   final bool sharedFileKeyIsDamaged;
 
+  /// A private file page's contents key (`dk`), when its link carried one
+  /// beside [sharedRawFileKey]: after a password change, a file renamed since
+  /// keeps its contents under the earlier key.
+  final SharedFileLinkKey sharedFileDataKey;
+
   /// Everything a v2 shared file link embedded, parsed.
   ///
   /// `null` for a v1 link - every link ArDrive produced before this schema -
@@ -124,6 +129,7 @@ class AppRoutePath {
     this.sharedFileKey,
     this.sharedRawFileKey,
     this.sharedFileKeyIsDamaged = false,
+    this.sharedFileDataKey = SharedFileLinkKey.absent,
     this.sharedFileLinkPayload,
     this.rawTransactionId,
     this.rawTransactionName,
@@ -232,6 +238,7 @@ class AppRoutePath {
     String? folderId,
     String? fileId,
     SharedFileLinkKey fileKey = SharedFileLinkKey.absent,
+    SharedFileLinkKey dataKey = SharedFileLinkKey.absent,
   }) =>
       AppRoutePath(
         publicationFolderId: folderId,
@@ -239,5 +246,6 @@ class AppRoutePath {
         sharedFileKey: fileKey.secretKey,
         sharedRawFileKey: fileKey.raw,
         sharedFileKeyIsDamaged: fileKey.isDamaged,
+        sharedFileDataKey: dataKey,
       );
 }

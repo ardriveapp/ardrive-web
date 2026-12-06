@@ -110,6 +110,34 @@ class FileKeys {
     return ring?.keyFor(fileId, dataTxId: dataTxId);
   }
 
+  /// The keys a link to a private file carries: [key] opens the details,
+  /// and [dataKey], only when it differs, the contents. [revision] names the
+  /// revision the link shows, when it isn't the newest: asked for only once
+  /// the drive's password has changed, since until then every revision of
+  /// the file is under one key. Null when this device can't open the file.
+  Future<({SecretKey key, SecretKey? dataKey})?> linkKeysFor({
+    required String driveId,
+    required String fileId,
+    required SecretKey? cipherKey,
+    Future<({String metadataTxId, String dataTxId})?> Function()? revision,
+  }) async {
+    final ring = await forDrive(driveId, cipherKey: cipherKey);
+    if (ring == null) return null;
+    if (ring is! _DriveFileKeys || !ring._ring.hasVersions) {
+      final key = await ring.keyFor(fileId);
+      return key == null ? null : (key: key, dataKey: null);
+    }
+    final shown = revision == null ? null : await revision();
+    final details = shown == null
+        ? await ring.detailsKeyFor(fileId)
+        : await ring.detailsKeyForRevision(fileId, shown.metadataTxId);
+    final data = await ring.keyFor(fileId, dataTxId: shown?.dataTxId);
+    if (details == null || data == null) return null;
+    final same =
+        _sameBytes(await details.extractBytes(), await data.extractBytes());
+    return (key: details, dataKey: same ? null : data);
+  }
+
   /// The key of a file's newest details (its metadata), which after a
   /// password change can differ from the key of its data ([keyFor]). A file
   /// link carries both when they differ. Null when this device can't open
@@ -170,6 +198,20 @@ class _DriveFileKeys implements FileKeyRing {
     return _derive(fileId, driveKey);
   }
 
+  /// The key of the details of [fileId]'s revision [metadataTxId], or null
+  /// when this device has no such revision or the ring lacks its key.
+  Future<SecretKey?> detailsKeyForRevision(
+    String fileId,
+    String metadataTxId,
+  ) async {
+    final ids = await _driveDao.revisionKeyIds(
+      driveId: _driveId,
+      fileId: fileId,
+      metadataTxId: metadataTxId,
+    );
+    return ids == null ? null : _derive(fileId, _ring.byId(ids.driveKeyId));
+  }
+
   /// The key of [fileId]'s newest details, or null when the ring lacks it.
   Future<SecretKey?> detailsKeyFor(String fileId) async {
     final ids = await _driveDao.fileKeyIds(driveId: _driveId, fileId: fileId);
@@ -197,4 +239,12 @@ class _PageKeyRing implements FileKeyRing {
     final key = _files[fileId];
     return key == null ? null : SecretKey(key);
   }
+}
+
+bool _sameBytes(List<int> a, List<int> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }
