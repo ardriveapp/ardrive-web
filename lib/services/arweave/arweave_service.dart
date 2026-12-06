@@ -1961,15 +1961,30 @@ class ArweaveService {
     ))
         .data;
     if (data == null) throw StateError('GraphQL returned no data');
+    // The first mined one by block, then by Unix-Time within a block, as
+    // drive history orders them: the index orders by height only, so a
+    // revision in the creation's block can come back before it. One still
+    // pending has no block to order by.
+    TransactionCommonMixin? earliest;
+    (int, int)? earliestAt;
     for (final edge in data.transactions.edges) {
-      // Mined ones come first; one still pending has no block to order by.
-      if (edge.node.block != null &&
-          doesTagsContainValidArFSVersion(
-              edge.node.tags.map((e) => Tag(e.name, e.value)).toList())) {
-        return edge.node;
+      final tags = edge.node.tags.map((e) => Tag(e.name, e.value)).toList();
+      final height = edge.node.block?.height;
+      if (height == null || !doesTagsContainValidArFSVersion(tags)) continue;
+      final unixTime = int.tryParse(edge.node.tags
+              .where((t) => t.name == EntityTag.unixTime)
+              .firstOrNull
+              ?.value ??
+          '');
+      final at = (height, unixTime ?? 0);
+      if (earliestAt == null ||
+          at.$1 < earliestAt.$1 ||
+          (at.$1 == earliestAt.$1 && at.$2 < earliestAt.$2)) {
+        earliest = edge.node;
+        earliestAt = at;
       }
     }
-    return null;
+    return earliest;
   }
 
   /// The newest valid metadata transaction of [driveId] by [driveOwner], or

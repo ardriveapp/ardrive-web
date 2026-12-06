@@ -99,7 +99,12 @@ class DriveUnlockSession {
                 !found.contains(drive.driveId)))
           drive,
       for (final drive in drives)
-        if (since == null || (_unlockedAt[drive.driveId] ?? 0) <= since) drive,
+        if (since == null ||
+            (_unlockedAt[drive.driveId] ?? 0) <= since ||
+            // Found locked after its last Unlock, by this same pass.
+            (_seenLockedAt[drive.driveId] ?? -1) >=
+                (_unlockedAt[drive.driveId] ?? 0))
+          drive,
     ]..sort((a, b) => a.driveId.compareTo(b.driveId));
 
     _lockedDrives.add(List.unmodifiable(next));
@@ -111,6 +116,11 @@ class DriveUnlockSession {
       (_unlockedAt[driveId] ?? 0) > generation;
 
   final _staleKeys = <String>{};
+  final _seenLockedAt = <String, int>{};
+
+  /// A discovery pass found [driveId] locked, after every Unlock so far.
+  void markSeenLocked(String driveId) =>
+      _seenLockedAt[driveId] = _unlockGeneration;
 
   /// Drives this device has a key for that is no longer current: a password
   /// change made elsewhere. Listed as locked although they have a row, so
@@ -269,6 +279,7 @@ class DriveUnlockSession {
     _provenDrivePasswordKeepsKeys.clear();
     _unlockedAt.clear();
     _staleKeys.clear();
+    _seenLockedAt.clear();
     _needingAnotherPassword.clear();
     _lockedDrives.add(const []);
   }

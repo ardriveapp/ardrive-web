@@ -103,6 +103,8 @@ void main() {
   // asked for, then answers that cursor with an empty last page.
   late bool stuckCursor;
   var stuckPages = 0;
+  // A gateway whose cursors go round, A to B to A, then end the listing.
+  late bool cycleCursor;
   late Set<String> unreadableBodies;
   // The data sizes the network indexed; null for no lookup at all.
   late Map<String, int>? declaredSizes;
@@ -117,6 +119,15 @@ void main() {
             for (final t in posted)
               if (driveId == null || t.getTag(EntityTag.driveId) == driveId) t,
           ];
+          if (cycleCursor) {
+            final page = switch (after) {
+              '' => (all.take(1).toList(), 'A'),
+              'A' when stuckPages++ == 0 => (all.take(1).toList(), 'B'),
+              'B' => (all.take(1).toList(), 'A'),
+              _ => (<TransactionCommonMixin>[], null),
+            };
+            return (transactions: page.$1, nextCursor: page.$2);
+          }
           if (stuckCursor) {
             return stuckPages++ == 0
                 ? (transactions: all.take(1).toList(), nextCursor: after)
@@ -148,6 +159,7 @@ void main() {
     listingFails = false;
     stuckCursor = false;
     stuckPages = 0;
+    cycleCursor = false;
     unreadableBodies = {};
     declaredSizes = null;
   });
@@ -259,6 +271,18 @@ void main() {
           throwsA(isA<DriveKeyRecordsUnreadException>()));
     });
 
+    test('cursors that go round are unread, not a listing that ended',
+        () async {
+      posted = [
+        await record(1, keyId1, [original]),
+        await record(2, keyId2, [original]),
+      ];
+      cycleCursor = true;
+
+      await expectLater(reader().recordsOf(owner, driveId),
+          throwsA(isA<DriveKeyRecordsUnreadException>()));
+    });
+
     group('a body over the limit', () {
       late TransactionCommonMixin good;
       late TransactionCommonMixin big;
@@ -275,6 +299,18 @@ void main() {
         final records = await reader().recordsOf(owner, driveId);
 
         expect([for (final r in records) r.txId], [good.id]);
+      });
+
+      test('once found junk, its key id is not named either', () async {
+        declaredSizes = {big.id: DriveKeyRecordReader.maxRecordLength + 1};
+        final r = reader();
+        expect(
+            await r.keyIdsOf(owner, driveId), {big.id: keyId2, good.id: keyId1},
+            reason: 'not yet read: still named');
+
+        await r.recordsOf(owner, driveId);
+
+        expect(await r.keyIdsOf(owner, driveId), {good.id: keyId1});
       });
 
       test('posted smaller is a read that failed, never junk', () async {

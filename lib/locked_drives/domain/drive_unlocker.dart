@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:collection/collection.dart' show IterableExtension;
 
 import 'package:ardrive/core/crypto/crypto.dart';
@@ -1005,13 +1006,25 @@ class DriveUnlocker {
     final known = _session.recordsNeedingAnotherPassword(driveId);
     // Set when a key this device holds is found no longer current.
     var stale = false;
-    Future<bool> isCurrent(DriveKeyRing? ring) async {
-      final current = postedKeyIds == null
-          // Unlisted: a drive already open stays open, but a key already
-          // found no longer current is not taken back on no evidence.
-          ? !_session.keyIsStale(driveId)
-          : postedKeyIds.entries.every(
-              (r) => known.contains(r.key) || ring?.byId(r.value) != null);
+    // [heldOpen]: the key is the one this session already reads the drive
+    // with (in memory), not one remembered from an earlier session.
+    Future<bool> isCurrent(DriveKeyRing? ring, {required bool heldOpen}) async {
+      if (postedKeyIds == null) {
+        // Unlisted. A drive this session already reads stays open, unless
+        // its key was found no longer current; a remembered key opens
+        // nothing on no evidence, since the password may have changed
+        // elsewhere. Neither is stale: the pass skips the drive.
+        return heldOpen && !_session.keyIsStale(driveId);
+      }
+      if (postedKeyIds.isEmpty &&
+          (_session.keyIsStale(driveId) ||
+              await _driveDao.hasKeyVersions(driveId))) {
+        // A drive known changed lists no record: an index behind, not a
+        // drive whose password went back.
+        return false;
+      }
+      final current = postedKeyIds.entries
+          .every((r) => known.contains(r.key) || ring?.byId(r.value) != null);
       if (!current) stale = true;
       return current;
     }
@@ -1023,19 +1036,27 @@ class DriveUnlocker {
       DriveKeyAttempt attempt, {
       Future<void> Function()? writes,
     }) async {
+      var result = attempt;
       final kept = await _lockedFor(driveId, () async {
         if (_session.unlockedSince(driveId, generation)) return false;
         await writes?.call();
         if (attempt.opened) {
           _session.setKeyStale(driveId, false);
-        } else if (stale &&
-            PrivateDriveVerdict.of(attempt) == PrivateDriveVerdict.locked) {
-          // Nothing may write with it, and the drive is listed as locked so
-          // the new password can be entered. Only for a drive listed as
-          // locked: one that couldn't be read is skipped this pass, and
-          // stays as it was.
+        } else if (stale) {
+          // The listing named a key the ring lacks: the password was
+          // changed elsewhere. Nothing may write with the old key, and the
+          // drive is listed as locked so the new password can be entered,
+          // also when the new record couldn't be read this pass.
           await _driveDao.dropDriveKeyFromMemory(driveId);
           _session.setKeyStale(driveId, true);
+          if (PrivateDriveVerdict.of(attempt) != PrivateDriveVerdict.locked) {
+            result = const DriveKeyAttempt.failed(DriveUnlockFailure.notTried);
+          }
+        }
+        // Seen locked now, after every Unlock so far: published even if the
+        // pass as a whole began before one of them.
+        if (PrivateDriveVerdict.of(result) == PrivateDriveVerdict.locked) {
+          _session.markSeenLocked(driveId);
         }
         return true;
       });
@@ -1052,14 +1073,14 @@ class DriveUnlocker {
           forgotten: forgotten,
         );
       }
-      return attempt;
+      return result;
     }
 
     final inMemory = await _driveDao.getDriveKeyFromMemory(driveId);
 
     if (inMemory != null) {
       final ring = await _driveDao.getDriveKeyRing(driveId);
-      final entity = await isCurrent(ring)
+      final entity = await isCurrent(ring, heldOpen: true)
           ? await _openHeld(driveTx, data, inMemory, ring)
           : null;
 
@@ -1091,7 +1112,7 @@ class DriveUnlocker {
         } catch (e) {
           logger.w('Could not read the stored keys of $driveId: $e');
         }
-        final entity = await isCurrent(ring)
+        final entity = await isCurrent(ring, heldOpen: false)
             ? await _openHeld(driveTx, data, stored, ring)
             : null;
 
@@ -1140,6 +1161,11 @@ class DriveUnlocker {
   }
 
   final _driveLocks = <String, Future<void>>{};
+
+  /// Called as an Unlock starts waiting for a drive's lock, before it
+  /// writes anything. For tests only.
+  @visibleForTesting
+  void Function(String driveId)? debugWaitingForDriveLock;
 
   /// Runs [action] once every earlier one for [driveId] has finished: an
   /// Unlock and a discovery pass never interleave their writes to one
@@ -1522,6 +1548,7 @@ class DriveUnlocker {
     final driveId = entity.id!;
     // Under the drive's lock: a discovery pass already under way writes
     // before this or not at all (see resolveForDiscovery's settle).
+    debugWaitingForDriveLock?.call(driveId);
     await _lockedFor(
         driveId,
         () => _keepLocked(attempt, profileKey,

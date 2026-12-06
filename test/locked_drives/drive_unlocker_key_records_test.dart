@@ -10,6 +10,7 @@ import 'package:ardrive/entities/entities.dart';
 import 'package:ardrive/locked_drives/domain/drive_key_records.dart';
 import 'package:ardrive/locked_drives/domain/drive_unlock_session.dart';
 import 'package:ardrive/locked_drives/domain/drive_unlocker.dart';
+import 'package:ardrive/locked_drives/domain/user_drive_discovery.dart';
 import 'package:ardrive/locked_drives/domain/locked_drive.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/publication/domain/sealed/sealing.dart';
@@ -579,14 +580,17 @@ void main() {
             DriveKeyRing.stored(current: key, earlier: [original]),
       );
       await dao.memoryPaused.future;
+      final waiting = Completer<void>();
+      both.debugWaitingForDriveLock = (_) => waiting.complete();
       final unlocking = both.unlock(
           wallet: wallet,
           profileKey: deviceKey,
           driveId: _drive,
           password: 'new',
           tryOthers: false);
-      // Give Unlock every chance to run ahead.
-      for (var i = 0; i < 50; i++) {
+      // Unlock has read and opened the records and waits for the lock.
+      await waiting.future;
+      for (var i = 0; i < 20; i++) {
         await Future<void>.delayed(Duration.zero);
       }
       final rowWrittenDuringDiscovery = dao.rowWritten;
@@ -771,8 +775,9 @@ void main() {
     });
 
     test(
-        'a held key is not dropped when the drive could not be read: it is '
-        'skipped this pass, not locked', () async {
+        'a new record whose body could not be read still makes a held key '
+        'stale: dropped, and the drive listed as locked so Unlock can be '
+        'reached', () async {
       final first = await createdWith('old');
       await change('new', _keyId1, [await originalOf(first)]);
       onChain(first: first, latest: first);
@@ -784,8 +789,22 @@ void main() {
 
       final result = await discover(first, signInPassword: 'old');
 
-      expect(result.failure, DriveUnlockFailure.unavailable);
-      expect(await db.driveDao.getDriveKeyFromMemory(_drive), isNotNull);
+      expect(PrivateDriveVerdict.of(result), PrivateDriveVerdict.locked);
+      expect(await db.driveDao.getDriveKeyFromMemory(_drive), isNull);
+      expect(session.keyIsStale(_drive), isTrue);
+    });
+
+    test('a listing that fails is no evidence: a key in memory stays in use',
+        () async {
+      final first = await createdWith('old');
+      onChain(first: first, latest: first);
+      await db.driveDao
+          .putDriveKeyInMemory(driveID: _drive, driveKey: first.key);
+      listingFails = true;
+
+      final result = await discover(first, signInPassword: 'nope');
+
+      expect(result.opened, isTrue);
       expect(session.keyIsStale(_drive), isFalse);
     });
 
@@ -808,15 +827,38 @@ void main() {
       expect(session.keyIsStale(_drive), isTrue);
     });
 
-    test('a drive open with a current key stays open when the listing fails',
+    test(
+        'a remembered key opens nothing when the listing fails: the password '
+        'may have changed elsewhere, so the drive is skipped this pass',
         () async {
       final drive = await createdWith('old');
+      onChain(first: drive, latest: drive);
       listingFails = true;
 
       final result =
           await discover(drive, signInPassword: 'nope', stored: drive.key);
 
-      expect(result.opened, isTrue);
+      expect(result.opened, isFalse);
+      expect(PrivateDriveVerdict.of(result), PrivateDriveVerdict.skipped);
+      expect(await db.driveDao.getDriveKeyFromMemory(_drive), isNull);
+    });
+
+    test('an empty listing does not bring back a key found no longer current',
+        () async {
+      final first = await createdWith('old');
+      await change('new', _keyId1, [await originalOf(first)]);
+      onChain(first: first, latest: first);
+      await discover(first, signInPassword: 'old', stored: first.key);
+      expect(session.keyIsStale(_drive), isTrue);
+
+      // An index behind: the record is not listed this time.
+      posted = [];
+      unlocker.refreshKeyRecords();
+      final result =
+          await discover(first, signInPassword: 'old', stored: first.key);
+
+      expect(result.opened, isFalse);
+      expect(session.keyIsStale(_drive), isTrue);
     });
 
     test(
