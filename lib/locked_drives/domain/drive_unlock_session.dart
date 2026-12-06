@@ -98,9 +98,25 @@ class DriveUnlockSession {
     _lockedDrives.add(List.unmodifiable(next));
   }
 
+  /// Whether [driveId] was unlocked after [generation] (an
+  /// [unlockGeneration] read earlier).
+  bool unlockedSince(String driveId, int generation) =>
+      (_unlockedAt[driveId] ?? 0) > generation;
+
+  final _staleKeys = <String>{};
+
+  /// Drives this device has a key for that is no longer current: a password
+  /// change made elsewhere. Listed as locked although they have a row, so
+  /// Unlock can be reached.
+  bool keyIsStale(String driveId) => _staleKeys.contains(driveId);
+
+  void setKeyStale(String driveId, bool stale) =>
+      stale ? _staleKeys.add(driveId) : _staleKeys.remove(driveId);
+
   /// Takes [driveId] off the locked list, once a key has opened it.
   void markUnlocked(String driveId) {
     _unlockedAt[driveId] = ++_unlockGeneration;
+    _staleKeys.remove(driveId);
 
     if (!isLocked(driveId)) {
       return;
@@ -245,6 +261,7 @@ class DriveUnlockSession {
     _provenDrivePassword.clear();
     _provenDrivePasswordKeepsKeys.clear();
     _unlockedAt.clear();
+    _staleKeys.clear();
     _lockedDrives.add(const []);
   }
 }

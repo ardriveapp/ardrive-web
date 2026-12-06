@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:ardrive/core/crypto/drive_key_versions.dart';
@@ -97,32 +98,55 @@ class DriveKeyRecordReader {
     String driveId,
   ) async {
     driveId = driveId.toLowerCase();
+    final records = <PostedDriveKeyRecord>[];
+    for (final tx in await _listed(owner, driveId)) {
+      final record = await _read(tx, owner, driveId);
+      if (record != null) records.add(record);
+    }
+    return records;
+  }
+
+  /// The key id of each of [driveId]'s records, by transaction id, from
+  /// the listing alone: no body is read. Throws
+  /// [DriveKeyRecordsUnreadException] only when the listing couldn't be
+  /// read.
+  Future<Map<String, String>> keyIdsOf(String owner, String driveId) async {
+    driveId = driveId.toLowerCase();
+    return {
+      for (final tx in await _listed(owner, driveId))
+        if (_wellFormed(tx, owner, driveId) case (:final keyId, iv: _))
+          tx.id: keyId,
+    };
+  }
+
+  Future<List<TransactionCommonMixin>> _listed(
+      String owner, String driveId) async {
     if (_owner != owner) {
       _owner = owner;
       refresh();
     }
 
     final List<TransactionCommonMixin> transactions;
+    final pending = _listing ??= _list(owner);
+    // Not kept: the next drive, or the next try, asks again. Only this
+    // listing is dropped: a newer one a refresh started stays.
+    void drop() {
+      if (identical(_listing, pending)) _listing = null;
+    }
+
     try {
-      final listing = await (_listing ??= _list(owner));
+      final listing = await pending;
       transactions = listing.complete
           ? listing.byDrive[driveId] ?? const []
           : (await _readAll(owner, driveId: driveId)).transactions;
     } on DriveKeyRecordsUnreadException {
-      // Not kept: the next drive, or the next try, asks again.
-      _listing = null;
+      drop();
       rethrow;
     } catch (e) {
-      _listing = null;
+      drop();
       throw DriveKeyRecordsUnreadException('listing failed: $e');
     }
-
-    final records = <PostedDriveKeyRecord>[];
-    for (final tx in transactions) {
-      final record = await _read(tx, owner, driveId);
-      if (record != null) records.add(record);
-    }
-    return records;
+    return transactions;
   }
 
   Future<({Map<String, List<TransactionCommonMixin>> byDrive, bool complete})>
@@ -162,13 +186,13 @@ class DriveKeyRecordReader {
     return (transactions: transactions, complete: false);
   }
 
-  /// Null for a transaction that isn't a record of [driveId] by [owner]:
-  /// junk, which never stops the records beside it from being read.
-  Future<PostedDriveKeyRecord?> _read(
+  /// The key id and IV of a transaction whose tags make it a record of
+  /// [driveId] by [owner]; null for junk.
+  ({String keyId, Uint8List iv})? _wellFormed(
     TransactionCommonMixin tx,
     String owner,
     String driveId,
-  ) async {
+  ) {
     if (tx.owner.address != owner ||
         tx.getTag(EntityTag.entityType) != EntityTypeTag.driveKey ||
         tx.getTag(EntityTag.driveId)?.toLowerCase() != driveId ||
@@ -193,6 +217,19 @@ class DriveKeyRecordReader {
       return null;
     }
     if (iv.length != 12) return null;
+    return (keyId: keyId, iv: iv);
+  }
+
+  /// Null for a transaction that isn't a record of [driveId] by [owner]:
+  /// junk, which never stops the records beside it from being read.
+  Future<PostedDriveKeyRecord?> _read(
+    TransactionCommonMixin tx,
+    String owner,
+    String driveId,
+  ) async {
+    final formed = _wellFormed(tx, owner, driveId);
+    if (formed == null) return null;
+    final (:keyId, :iv) = formed;
 
     var data = _bodies[tx.id];
     if (data == null) {
@@ -202,7 +239,16 @@ class DriveKeyRecordReader {
         logger.w('Could not read the drive key record ${tx.id}: $e');
         throw DriveKeyRecordsUnreadException('record ${tx.id} not read');
       }
-      if (data.length > maxRecordLength) return null;
+      if (data.length > maxRecordLength) {
+        // Refused as a record, but not dropped: a gateway can hand back
+        // more than was posted, and a record that vanished could leave an
+        // older password opening the drive. Kept with no body, it opens
+        // under no password and counts as a record this one didn't open.
+        logger.w('The drive key record ${tx.id} is over $maxRecordLength '
+            'bytes');
+        return PostedDriveKeyRecord(
+            tx.id, driveId, SealedDriveKeyRecord(keyId, iv, Uint8List(0)));
+      }
       _bodies[tx.id] = data;
     }
     return PostedDriveKeyRecord(
@@ -241,6 +287,14 @@ class DriveKeyRecordsContradict extends DriveKeyRecordsOutcome {
   final String reason;
 }
 
+bool _sameEarlier(OpenedDriveKeyRecord a, OpenedDriveKeyRecord b) {
+  String of(OpenedDriveKeyRecord r) => ([
+        for (final k in r.earlier) '${k.id}:${base64Url.encode(k.bytes)}'
+      ]..sort())
+          .join(',');
+  return of(a) == of(b);
+}
+
 /// Tries one password on every record of a drive.
 ///
 /// [stretched] is the Argon2id of the password and [signature] the wallet's
@@ -256,18 +310,19 @@ Future<DriveKeyRecordsOutcome> openDriveKeyRecords({
   final unopened = <String>[];
 
   final unopenedByKeyId = <String, List<String>>{};
+  // One derivation per key id; every record is still opened.
+  final keys = <String, DriveKeyVersion>{};
 
   for (final record in records) {
-    // The same record posted twice (a change that was sent again): once.
-    if (opened.keys.any((k) => k.id == record.sealed.keyId)) continue;
-    final key = await DriveKeyVersions.key(
+    final key = keys[record.sealed.keyId] ??= await DriveKeyVersions.key(
       stretched: stretched,
       walletSignature: signature,
       driveId: driveId,
       keyId: record.sealed.keyId,
     );
+    final OpenedDriveKeyRecord contents;
     try {
-      opened[key] = await DriveKeyVersions.open(
+      contents = await DriveKeyVersions.open(
         driveId: driveId,
         key: key,
         iv: record.sealed.iv,
@@ -275,6 +330,16 @@ Future<DriveKeyRecordsOutcome> openDriveKeyRecords({
       );
     } on DriveKeyRecordException {
       unopenedByKeyId.putIfAbsent(key.id, () => []).add(record.txId);
+      continue;
+    }
+    final earlier = opened[key];
+    if (earlier == null) {
+      opened[key] = contents;
+    } else if (!_sameEarlier(earlier, contents)) {
+      // The same change posted twice counts once; two different records
+      // for one key id are a faulty writer's.
+      return const DriveKeyRecordsContradict(
+          'two records for one key id disagree');
     }
   }
   // A record that didn't open under a key id whose record did open is not

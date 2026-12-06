@@ -1235,10 +1235,15 @@ class ArweaveService {
   /// fails is not skipped, because a missing first revision would make the
   /// next one read as the creation. The first failure stops the reads still
   /// to start.
+  ///
+  /// [moreDriveKeys] are tried on a revision [driveKey] doesn't open: the
+  /// rest of a drive's keys after a password change. The list is still in
+  /// the history's own order, whichever key opened each revision.
   Future<List<DriveEntity>?> getDriveEntityRevisions(
     String driveId, {
     required String ownerAddress,
     SecretKey? driveKey,
+    List<SecretKey> moreDriveKeys = const [],
     bool Function()? isCancelled,
   }) async {
     bool stopped() => isCancelled?.call() ?? false;
@@ -1325,19 +1330,26 @@ class ArweaveService {
     }
 
     final revisions = <DriveEntity>[];
+    final keys = driveKey == null ? [null] : [driveKey, ...moreDriveKeys];
     for (var i = 0; i < ordered.length; i++) {
-      try {
-        final entity = await DriveEntity.fromTransaction(
-          ordered[i],
-          _crypto,
-          bodies[i]!,
-          driveKey,
-        );
-        if (entity.ownerAddress == ownerAddress) {
-          revisions.add(entity);
+      DriveEntity? entity;
+      for (final key in keys) {
+        try {
+          entity = await DriveEntity.fromTransaction(
+            ordered[i],
+            _crypto,
+            bodies[i]!,
+            key,
+          );
+          break;
+        } on EntityTransactionParseException {
+          // The next key, if any.
         }
-      } on EntityTransactionParseException {
+      }
+      if (entity == null) {
         logger.w('Skipping drive revision ${ordered[i].id}: it does not parse');
+      } else if (entity.ownerAddress == ownerAddress) {
+        revisions.add(entity);
       }
     }
 
@@ -1546,9 +1558,14 @@ class ArweaveService {
       ];
       hasNextPage = data.transactions.pageInfo.hasNextPage;
     }
+    // An empty page that says more follow is a read that failed, not the
+    // end: ending there would take part of the records for all of them.
+    if (hasNextPage && edges.isEmpty) {
+      throw StateError('an empty page with more to follow');
+    }
     return (
       transactions: [for (final e in edges) e.node],
-      nextCursor: hasNextPage && edges.isNotEmpty ? edges.last.cursor : null,
+      nextCursor: hasNextPage ? edges.last.cursor : null,
     );
   }
 

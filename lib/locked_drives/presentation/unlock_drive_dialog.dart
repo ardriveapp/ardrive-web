@@ -170,6 +170,12 @@ class _UnlockDriveDialogState extends State<UnlockDriveDialog> {
     final cubit = context.read<UnlockDriveCubit>();
 
     return BlocConsumer<UnlockDriveCubit, UnlockDriveState>(
+      // Back to idle because the user typed: nothing to do, and selecting the
+      // field would make the next keystroke replace what they typed. Only a
+      // status that follows a submit refocuses it.
+      listenWhen: (previous, current) =>
+          current.status != UnlockDriveStatus.idle ||
+          previous.status == UnlockDriveStatus.working,
       listener: (context, state) {
         switch (state.status) {
           case UnlockDriveStatus.unlocked:

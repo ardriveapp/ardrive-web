@@ -516,6 +516,24 @@ void main() {
       expect(find.text('Wrong password'), findsNothing);
     });
 
+    testWidgets(
+        'typing after an error keeps what was typed: the field is not '
+        'selected again', (tester) async {
+      answers(const DriveUnlockResult.failed(DriveUnlockFailure.wrongPassword));
+      await open(tester);
+      await typeAndPressEnter(tester, 'typo');
+      // The error selects the field, ready for a new try.
+      expect(field(tester).controller.selection.isCollapsed, isFalse);
+
+      await tester.enterText(
+          find.byKey(const Key('unlockDrivePassword')).first, 'n');
+      await tester.pumpAndSettle();
+
+      final selection = field(tester).controller.selection;
+      expect(selection.isCollapsed, isTrue);
+      expect(selection.baseOffset, 1);
+    });
+
     testWidgets('an empty field does not submit', (tester) async {
       answers(const DriveUnlockResult.opened([_driveId]));
       await open(tester);

@@ -5,6 +5,7 @@ import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/core/crypto/drive_key_argon2id.dart';
 import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/entities/drive_signature_type.dart';
+import 'package:ardrive/entities/entities.dart';
 import 'package:ardrive/locked_drives/domain/drive_key_records.dart';
 import 'package:ardrive/locked_drives/domain/drive_unlock_session.dart';
 import 'package:ardrive/locked_drives/domain/drive_unlocker.dart';
@@ -46,6 +47,10 @@ void main() {
   late List<TransactionCommonMixin> posted;
   late Map<String, Uint8List> bodies;
   late bool listingFails;
+  late Set<String> unreadableBodies;
+
+  /// Runs while a listing is read: what lands meanwhile.
+  Future<void> Function()? onListed;
   var txCount = 0;
 
   setUpAll(() => registerFallbackValue(getTestWallet()));
@@ -63,12 +68,18 @@ void main() {
     posted = [];
     bodies = {};
     listingFails = false;
+    unreadableBodies = {};
+    onListed = null;
     reader = DriveKeyRecordReader(
       page: (owner, {driveId, required after}) async {
         if (listingFails) throw Exception('offline');
+        await onListed?.call();
         return (transactions: posted, nextCursor: null);
       },
-      body: (txId) async => bodies[txId]!,
+      body: (txId) async {
+        if (unreadableBodies.contains(txId)) throw Exception('offline');
+        return bodies[txId]!;
+      },
     );
     unlocker = DriveUnlocker(
       crypto: ArDriveCrypto(),
@@ -167,6 +178,34 @@ void main() {
     );
   }
 
+  /// The drive's history is [entries], oldest first: each read returns the
+  /// ones the keys it is given open, as the gateway read does.
+  void historyOf(List<PrivateDriveFixture> entries) {
+    when(() => arweave.getDriveEntityRevisions(_drive,
+            ownerAddress: owner,
+            driveKey: any(named: 'driveKey'),
+            moreDriveKeys: any(named: 'moreDriveKeys')))
+        .thenAnswer((invocation) async {
+      final keys = [
+        invocation.namedArguments[#driveKey] as SecretKey,
+        ...invocation.namedArguments[#moreDriveKeys] as List<SecretKey>,
+      ];
+      final revisions = <DriveEntity>[];
+      for (final entry in entries) {
+        for (final key in keys) {
+          try {
+            revisions.add(await DriveEntity.fromTransaction(
+                entry.tx, ArDriveCrypto(), entry.data, key));
+            break;
+          } on EntityTransactionParseException {
+            // Not this key.
+          }
+        }
+      }
+      return revisions;
+    });
+  }
+
   Future<PrivateDriveFixture> createdWith(String password) =>
       makeArgon2idPrivateDrive(
           wallet: wallet,
@@ -247,11 +286,33 @@ void main() {
 
     final result = await attempt(drive.latest, 'old');
 
+    // Known changed from now on, and no proof of the old password is kept.
+    expect(await db.driveDao.hasKeyVersions(_drive), isTrue);
+    expect(session.provenPasswordInfo(_drive), isNull);
+
     expect(result.failure, DriveUnlockFailure.passwordChanged);
     expect(result.opened, isFalse);
     expect(await result.originalKey!.key.extractBytes(),
         await drive.first.key.key.extractBytes());
     expect(result.originalEntity!.name, 'Created');
+  });
+
+  test(
+      'the old password of a drive made before Argon2id is told the '
+      'password was changed, and leaves no proof of it', () async {
+    final first = await makePrivateDrive(
+        wallet: wallet,
+        driveId: _drive,
+        passwordInfo: utf8.encode('old'),
+        name: 'Created');
+    final key = await change('new', _keyId1, [await originalOf(first)]);
+    final latest = await entryUnder(key.key, keyId: _keyId1);
+    onChain(first: first, latest: latest);
+
+    final result = await attempt(latest, 'old');
+
+    expect(result.failure, DriveUnlockFailure.passwordChanged);
+    expect(session.provenPasswordInfo(_drive), isNull);
   });
 
   test('any other password is a wrong password', () async {
@@ -312,18 +373,7 @@ void main() {
   test('a junk newest entry: the newest entry any key opens is used', () async {
     final drive = await changedOnce();
     final junk = await entryUnder(SecretKey(List.filled(32, 99)));
-    final opened = await attempt(drive.latest, 'new');
-    when(() => arweave.getDriveEntityRevisions(_drive,
-        ownerAddress: owner,
-        driveKey: any(named: 'driveKey'))).thenAnswer((invocation) async {
-      final key = invocation.namedArguments[#driveKey] as SecretKey;
-      final current = await key.extractBytes();
-      return [
-        if (current.first == drive.key.bytes.first &&
-            current.last == drive.key.bytes.last)
-          opened.entity!,
-      ];
-    });
+    historyOf([drive.latest, junk]);
 
     final result = await attempt(junk, 'new');
 
@@ -349,6 +399,8 @@ void main() {
     final original = await originalOf(first);
     final k1 = await change('second', _keyId1, [original]);
     final k2 = await change('third', _keyId2, [original, k1]);
+    final bySecond =
+        await entryUnder(k1.key, keyId: _keyId1, name: 'By the second');
     final latest = await entryUnder(k2.key, keyId: _keyId2);
     onChain(first: first, latest: latest);
 
@@ -358,11 +410,11 @@ void main() {
     expect(result.ring!.keys, hasLength(3));
     // The middle password opens its record but not the newest one, nor
     // the newest entry: it gets the newest entry its keys do open.
-    when(() => arweave.getDriveEntityRevisions(_drive,
-            ownerAddress: owner, driveKey: any(named: 'driveKey')))
-        .thenAnswer((_) async => [result.entity!]);
+    historyOf([first, bySecond, latest]);
     final middle = await attempt(latest, 'second');
     expect(middle.opened, isTrue);
+    expect(middle.entity!.name, 'By the second');
+    expect(middle.ring!.current.id, _keyId1);
     expect(middle.unopenedRecordTxIds, hasLength(1));
   });
 
@@ -505,6 +557,74 @@ void main() {
 
       expect(result.failure, DriveUnlockFailure.passwordChanged);
       expect(await db.driveDao.getDriveKeyFromMemory(_drive), isNull);
+    });
+
+    test(
+        'a key in memory that is no longer current is dropped, and the '
+        'drive marked so it is listed as locked', () async {
+      final first = await createdWith('old');
+      await change('new', _keyId1, [await originalOf(first)]);
+      onChain(first: first, latest: first);
+      await db.driveDao
+          .putDriveKeyInMemory(driveID: _drive, driveKey: first.key);
+
+      final result = await discover(first, signInPassword: 'old');
+
+      expect(result.opened, isFalse);
+      expect(await db.driveDao.getDriveKeyFromMemory(_drive), isNull);
+      expect(session.keyIsStale(_drive), isTrue);
+    });
+
+    test('a record whose body cannot be read still makes a held key stale',
+        () async {
+      final first = await createdWith('old');
+      await change('new', _keyId1, [await originalOf(first)]);
+      onChain(first: first, latest: first);
+      unreadableBodies = {posted.first.id};
+
+      final result =
+          await discover(first, signInPassword: 'old', stored: first.key);
+
+      expect(result.opened, isFalse);
+      expect(await db.driveDao.getDriveKeyFromMemory(_drive), isNull);
+    });
+
+    test(
+        'an Unlock that lands while discovery waits keeps its key: the pass '
+        'starts again from it', () async {
+      final first = await createdWith('old');
+      final original = await originalOf(first);
+      final key = await change('new', _keyId1, [original]);
+      final latest = await entryUnder(key.key, keyId: _keyId1);
+      onChain(first: first, latest: latest);
+      final newRing = DriveKeyRing.stored(current: key, earlier: [original]);
+
+      // Discovery holds the original key, no longer current, and the user
+      // unlocks with the new password while it reads that key.
+      final result = await unlocker.resolveForDiscovery(
+        wallet: wallet,
+        driveTx: latest.tx,
+        data: latest.data,
+        password: 'old',
+        storedKey: (_) async {
+          await db.driveDao.putDriveKeyInMemory(
+              driveID: _drive, driveKey: DriveKey(key.key, true));
+          await db.driveDao.putDriveKeyRing(driveId: _drive, ring: newRing);
+          session.markUnlocked(_drive);
+          return first.key;
+        },
+        storedRing: (_) async =>
+            DriveKeyRing.stored(current: original, earlier: const []),
+      );
+
+      expect(result.opened, isTrue);
+      expect(await result.key!.key.extractBytes(), key.bytes);
+      expect(
+          await (await db.driveDao.getDriveKeyFromMemory(_drive))!
+              .key
+              .extractBytes(),
+          key.bytes);
+      expect(session.keyIsStale(_drive), isFalse);
     });
 
     test('and the new sign-in password then opens it with the new key',

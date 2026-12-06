@@ -214,13 +214,69 @@ void main() {
         tx(keyId2, cipher: null),
         tx(keyId2, iv: 'AAAA'),
         tx(keyId2, from: 'someone-else'),
-        tx(keyId2, body: Uint8List(DriveKeyRecordReader.maxRecordLength + 1)),
         good,
       ];
 
       final records = await reader().recordsOf(owner, driveId);
 
       expect([for (final r in records) r.txId], [good.id]);
+    });
+
+    test(
+        'a body over the limit is refused as a record but not dropped: it '
+        'opens under no password', () async {
+      final good = await record(1, keyId1, [original]);
+      final big =
+          tx(keyId2, body: Uint8List(DriveKeyRecordReader.maxRecordLength + 1));
+      posted = [big, good];
+
+      final records = await reader().recordsOf(owner, driveId);
+      expect([for (final r in records) r.txId], [big.id, good.id]);
+
+      final outcome = await openDriveKeyRecords(
+        driveId: driveId,
+        records: records,
+        stretched: stretchedOf(1),
+        signature: signature,
+      ) as DriveKeyRecordsOpened;
+      // Counted as another password's: the drive stays read-only.
+      expect(outcome.unopenedTxIds, [big.id]);
+    });
+
+    test('key ids come from the listing: an unreadable body still names one',
+        () async {
+      posted = [
+        await record(1, keyId1, [original]),
+        tx(keyId2),
+        tx('not-a-uuid'),
+      ];
+      unreadableBodies = {posted[1].id};
+
+      expect(await reader().keyIdsOf(owner, driveId),
+          {posted[0].id: keyId1, posted[1].id: keyId2});
+      expect(bodyReads, 0);
+    });
+
+    test('a listing that fails does not drop a newer one a refresh started',
+        () async {
+      posted = [
+        await record(1, keyId1, [original])
+      ];
+      final r = reader();
+      listingFails = true;
+      final failing = r.recordsOf(owner, driveId);
+      // A refresh while the first listing is out; the next one succeeds.
+      r.refresh();
+      listingFails = false;
+      final fresh = r.recordsOf(owner, driveId);
+
+      await expectLater(
+          failing, throwsA(isA<DriveKeyRecordsUnreadException>()));
+      expect(await fresh, hasLength(1));
+      // Another drive shares the newer listing rather than listing again
+      // (a failed listing is not counted).
+      await r.recordsOf(owner, otherDrive);
+      expect(listings, 1);
     });
   });
 
@@ -342,6 +398,32 @@ void main() {
       // Neither lists the other: the greater id.
       expect(outcome.ring.current.id, keyId2);
       expect(outcome.ring.keys, hasLength(3));
+    });
+
+    test(
+        'two different records under one key id are refused; the same one '
+        'posted twice is not', () async {
+      final k2 = await keyOf(1, keyId2);
+      posted = [
+        await record(1, keyId1, [original]),
+        await record(1, keyId1, [original, k2]),
+      ];
+
+      expect(await open(1), isA<DriveKeyRecordsContradict>());
+    });
+
+    test(
+        'records that list each other are refused even beside one that '
+        'stands apart', () async {
+      final k1 = await keyOf(1, keyId1);
+      final k2 = await keyOf(1, keyId2);
+      posted = [
+        await record(1, keyId1, [original, k2]),
+        await record(1, keyId2, [original, k1]),
+        await record(1, keyId3, [original]),
+      ];
+
+      expect(await open(1), isA<DriveKeyRecordsContradict>());
     });
 
     test('records that list each other are refused', () async {

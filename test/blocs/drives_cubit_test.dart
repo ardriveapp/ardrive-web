@@ -427,6 +427,25 @@ void main() {
       await cubit.close();
     });
 
+    test(
+        'a drive whose key is no longer current is listed once, as locked, '
+        'though it has a row', () async {
+      await insertDrive('changed-elsewhere');
+      final session = DriveUnlockSession()
+        ..setKeyStale('changed-elsewhere', true)
+        ..setLockedDrives(ownerAddress, [locked('changed-elsewhere')]);
+      final cubit = buildWith(session);
+
+      final state = await cubit.stream.firstWhere(
+              (s) => s is DrivesLoadSuccess && s.lockedDrives.isNotEmpty)
+          as DrivesLoadSuccess;
+
+      expect(state.lockedDrives.map((d) => d.driveId), ['changed-elsewhere']);
+      expect(state.userDrives, isEmpty);
+
+      await cubit.close();
+    });
+
     test('a drive unlocking redraws the lists', () async {
       final session = DriveUnlockSession()
         ..setLockedDrives(ownerAddress, [locked('locked-1')]);

@@ -728,6 +728,10 @@ class _SyncRepository implements SyncRepository {
     _heldTxIdsAtStartByDrive.clear();
     _drivesSkippedWithNoKey.clear();
     _resetMetadataFetchCounts();
+    // A fresh listing of the account's drive key records for every sync,
+    // before any drive is looked at and before any early return: one kept
+    // from an earlier sync, or from Unlock, could miss a newer record.
+    _driveUnlocker.refreshKeyRecords();
 
     // Names a snapshot damaged before snapshots were read as UTF-8 - see
     // [DriveDao.repairMisdecodedNames]. Once per device, before anything
@@ -1406,7 +1410,6 @@ class _SyncRepository implements SyncRepository {
         // Invalidate drive caches so next sync re-fetches fresh data
         _userDrivesUpdateFuture = null;
         _arweave.clearUserDriveTxsCache();
-        _driveUnlocker.refreshKeyRecords();
 
         // Exactly 1.0, and only here.
         syncProgress = syncProgress.copyWith(
@@ -1520,6 +1523,10 @@ class _SyncRepository implements SyncRepository {
     _heldTxIdsAtStartByDrive.clear();
     _drivesSkippedWithNoKey.clear();
     _resetMetadataFetchCounts();
+    // A fresh listing of the account's drive key records for every sync,
+    // before any drive is looked at and before any early return: one kept
+    // from an earlier sync, or from Unlock, could miss a newer record.
+    _driveUnlocker.refreshKeyRecords();
 
     // Names a snapshot damaged before snapshots were read as UTF-8 - see
     // [DriveDao.repairMisdecodedNames]. Once per device, before anything
@@ -1905,7 +1912,6 @@ class _SyncRepository implements SyncRepository {
         // Invalidate drive caches so next sync re-fetches fresh data
         _userDrivesUpdateFuture = null;
         _arweave.clearUserDriveTxsCache();
-        _driveUnlocker.refreshKeyRecords();
 
         // Exactly 1.0, and only here.
         syncProgress = syncProgress.copyWith(

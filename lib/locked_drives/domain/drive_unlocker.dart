@@ -251,6 +251,12 @@ class DriveUnlocker {
   /// needs them: at the start of a sync, and when the user acts.
   void refreshKeyRecords() => _keyRecords?.refresh();
 
+  /// Sign-out: forgets the session and the account's key-record listing.
+  void clear() {
+    session.clear();
+    _keyRecords?.clear();
+  }
+
   /// The most drives one approval signs for. Wander caps a batch at 200 KB
   /// of item data, about 9,000 drives; any past this go drive by drive.
   static const maxDrivesPerBatch = 2000;
@@ -676,11 +682,17 @@ class DriveUnlocker {
           forSync: forSync,
           mayAskWallet: mayAskWallet,
           promptBudget: promptBudget,
+          // Only a check: the drive is not opened with it, so the session
+          // keeps no proof of this password.
+          rememberProof: false,
         );
-        return before.opened
-            ? DriveKeyAttempt.passwordChanged(
-                originalKey: before.key!, originalEntity: before.entity!)
-            : before;
+        if (!before.opened) return before;
+        // Known changed from here on, whether or not a key is ever kept: a
+        // later listing that shows no record must not let this password
+        // back in.
+        await _driveDao.markKeyVersions(driveId);
+        return DriveKeyAttempt.passwordChanged(
+            originalKey: before.key!, originalEntity: before.entity!);
     }
   }
 
@@ -699,24 +711,21 @@ class DriveUnlocker {
       if (entity != null) return entity;
     }
 
+    // One read of the history, every key tried on each entry, so "newest"
+    // is the history's own order (block, pending last, then time), not a
+    // time the writer chose.
     final driveId = driveTx.getTag(EntityTag.driveId)!;
-    DriveEntity? newest;
-    for (final key in ring.inTrialOrder(null)) {
-      final revisions = await _arweave.getDriveEntityRevisions(
-        driveId,
-        ownerAddress: owner,
-        driveKey: key.key,
-      );
-      if (revisions == null) {
-        throw StateError('the history of $driveId could not be read');
-      }
-      if (revisions.isNotEmpty &&
-          (newest == null ||
-              revisions.last.createdAt.isAfter(newest.createdAt))) {
-        newest = revisions.last;
-      }
+    final keys = ring.inTrialOrder(null);
+    final revisions = await _arweave.getDriveEntityRevisions(
+      driveId,
+      ownerAddress: owner,
+      driveKey: keys.first.key,
+      moreDriveKeys: [for (final k in keys.skip(1)) k.key],
+    );
+    if (revisions == null) {
+      throw StateError('the history of $driveId could not be read');
     }
-    return newest;
+    return revisions.isEmpty ? null : revisions.last;
   }
 
   Future<DriveMetadata?> _readEarliest(String driveId, String owner) async {
@@ -798,6 +807,7 @@ class DriveUnlocker {
     required bool forSync,
     required bool mayAskWallet,
     WalletPromptBudget? promptBudget,
+    bool rememberProof = true,
   }) async {
     final driveId = driveTx.getTag(EntityTag.driveId)!;
     final signatureType = DriveSignatureType.fromString(
@@ -864,7 +874,7 @@ class DriveUnlocker {
       }
 
       if (entity != null) {
-        _session.rememberProvenPasswordInfo(driveId, info);
+        if (rememberProof) _session.rememberProvenPasswordInfo(driveId, info);
         return DriveKeyAttempt.opened(
             key: key, entity: entity, passwordInfo: info);
       }
@@ -968,14 +978,54 @@ class DriveUnlocker {
     bool forgotten = false,
   }) async {
     final driveId = driveTx.getTag(EntityTag.driveId)!;
+    // An Unlock that lands while this pass waits on the network wins: its
+    // key is the one kept.
+    final generation = _session.unlockGeneration;
 
     // The ids of the drive's posted key records, when it has any. A key
     // this device holds is the drive's current key only while every one of
     // them is on the ring it holds: a record it has never seen is a
     // password change made elsewhere, and the password is asked for again.
     final postedKeyIds = await _postedKeyIds(wallet, driveId);
-    Future<bool> isCurrent(DriveKeyRing? ring) async =>
-        postedKeyIds.every((id) => ring?.byId(id) != null);
+    // A record the last unlock saw and didn't open (another password's, or
+    // junk) is known: the drive is already read-only for it, and it must not
+    // lock the drive on every pass.
+    final known = _session.recordsNeedingAnotherPassword(driveId);
+    // Set when a key this device holds is found no longer current.
+    var stale = false;
+    Future<bool> isCurrent(DriveKeyRing? ring) async {
+      final current = postedKeyIds.entries.every(
+          (r) => known.contains(r.key) || ring?.byId(r.value) != null);
+      if (!current) stale = true;
+      return current;
+    }
+
+    // What this pass found, unless an Unlock overtook it: then the pass
+    // starts again from the key that Unlock put in memory.
+    Future<DriveKeyAttempt> settle(DriveKeyAttempt attempt) async {
+      if (_session.unlockedSince(driveId, generation)) {
+        return resolveForDiscovery(
+          wallet: wallet,
+          driveTx: driveTx,
+          data: data,
+          password: password,
+          storedKey: storedKey,
+          storedRing: storedRing,
+          mayAskWallet: false,
+          promptBudget: promptBudget,
+          forgotten: forgotten,
+        );
+      }
+      if (attempt.opened) {
+        _session.setKeyStale(driveId, false);
+      } else if (stale) {
+        // Nothing may write with it, and the drive is listed as locked so
+        // the new password can be entered.
+        await _driveDao.dropDriveKeyFromMemory(driveId);
+        _session.setKeyStale(driveId, true);
+      }
+      return attempt;
+    }
 
     final inMemory = await _driveDao.getDriveKeyFromMemory(driveId);
 
@@ -986,7 +1036,7 @@ class DriveUnlocker {
           : null;
 
       if (entity != null) {
-        return DriveKeyAttempt.opened(key: inMemory, entity: entity);
+        return settle(DriveKeyAttempt.opened(key: inMemory, entity: entity));
       }
     }
 
@@ -994,7 +1044,7 @@ class DriveUnlocker {
     // forgotten: only the person opens it, so neither a stored key (there is
     // none) nor the sign-in password is tried.
     if (forgotten) {
-      return const DriveKeyAttempt.failed(DriveUnlockFailure.notTried);
+      return settle(const DriveKeyAttempt.failed(DriveUnlockFailure.notTried));
     }
 
     if (storedKey != null) {
@@ -1018,12 +1068,15 @@ class DriveUnlocker {
             : null;
 
         if (entity != null) {
+          if (_session.unlockedSince(driveId, generation)) {
+            return settle(DriveKeyAttempt.opened(key: stored, entity: entity));
+          }
           await _driveDao.putDriveKeyInMemory(
               driveID: driveId, driveKey: stored);
           if (ring != null && ring.hasVersions) {
             await _driveDao.putDriveKeyRing(driveId: driveId, ring: ring);
           }
-          return DriveKeyAttempt.opened(key: stored, entity: entity);
+          return settle(DriveKeyAttempt.opened(key: stored, entity: entity));
         }
       }
     }
@@ -1038,7 +1091,7 @@ class DriveUnlocker {
       promptBudget: promptBudget,
     );
 
-    if (attempt.opened) {
+    if (attempt.opened && !_session.unlockedSince(driveId, generation)) {
       await _driveDao.putDriveKeyInMemory(
           driveID: driveId, driveKey: attempt.key!);
       // In memory before the sync writes the row, which then stores the
@@ -1051,19 +1104,20 @@ class DriveUnlocker {
           driveId, attempt.unopenedRecordTxIds);
     }
 
-    return attempt;
+    return settle(attempt);
   }
 
   /// The key ids of [driveId]'s posted records. Empty when it has none, and
   /// when they couldn't be listed: a drive already open on this device is
   /// not locked because a gateway didn't answer.
-  Future<Set<String>> _postedKeyIds(Wallet wallet, String driveId) async {
+  Future<Map<String, String>> _postedKeyIds(
+      Wallet wallet, String driveId) async {
     final reader = _keyRecords;
     if (reader == null) return const {};
     try {
-      final records =
-          await reader.recordsOf(await wallet.getAddress(), driveId);
-      return {for (final record in records) record.sealed.keyId};
+      // From the listing: a record whose body couldn't be read still names
+      // a key this device may lack.
+      return await reader.keyIdsOf(await wallet.getAddress(), driveId);
     } on DriveKeyRecordsUnreadException catch (e) {
       logger.w('Could not list the key records of $driveId: $e');
       return const {};
