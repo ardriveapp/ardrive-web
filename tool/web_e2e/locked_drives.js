@@ -125,6 +125,21 @@ const OFFLINE = "Couldn't reach the network. Try again.";
   // Activates the node labelled [text] the way a screen reader does. Menus
   // and overlays take a mouse click on what is behind them while the tree is
   // on (#2347); activation reaches the node itself.
+  // As [activate], for the last node with exactly that label: a dialog's
+  // button when the page behind it has one of the same name.
+  const activateLast = async (text) => page.evaluate((wanted) => {
+    const all = [];
+    const walk = (root) => root.querySelectorAll('*').forEach((e) => {
+      if (e.tagName === 'FLT-SEMANTICS') all.push(e);
+      if (e.shadowRoot) walk(e.shadowRoot);
+    });
+    walk(document);
+    const label = (e) => (e.getAttribute('aria-label') || e.innerText || '').trim().replace(/\s+/g, ' ');
+    const hits = all.filter((e) => label(e) === wanted);
+    if (!hits.length) return false;
+    hits[hits.length - 1].click();
+    return true;
+  }, text);
   const activate = async (text) => page.evaluate((wanted) => {
     const all = [];
     const walk = (root) => root.querySelectorAll('*').forEach((e) => {
@@ -314,8 +329,8 @@ const OFFLINE = "Couldn't reach the network. Try again.";
     await check('(the older stores are planted)',
       before.names.includes('moor_databases') && before.resets.length > 0);
     await profileMenu();
-    await check('the profile menu offers "Forget all on this device"',
-      await until(() => has('Forget all on this device'), 10000));
+    await check('the profile menu offers "Account and security"',
+      await until(() => has('Account and security'), 10000));
     await shot('r4-profile-menu');
     await activate('Log out');
     await check('signed out', await until(() => has('Log in'), 30000));
@@ -341,20 +356,33 @@ const OFFLINE = "Couldn't reach the network. Try again.";
     await shot('r5-cleared');
 
     // Forget all on this device: every drive, the sign-in password's own
-    // included, is locked next session.
+    // included, is locked next session. It is on the Account and security
+    // page, under This device, since the profile panel was slimmed.
     await profileMenu();
-    await until(() => has('Forget all on this device'), 10000);
-    await activate('Forget all on this device');
-    await check('Forget all asks first, saying how many',
+    await until(() => has('Account and security'), 10000);
+    await activate('Account and security');
+    // Its count arrives after the page: "No drives remembered" first, with
+    // no Forget button yet.
+    await check('Account and security offers to forget the remembered drives',
+      await until(async () => (await labels()).some((n) => n.label === 'Forget'), 15000));
+    await activate('Forget');
+    await check('Forget asks first, saying how many',
       await until(() => has('on this device?'), 10000));
     await shot('r6-forget-all-confirm');
-    await activate('Forget');
+    // The dialog's Forget, not the page's behind it: the last in the tree.
+    await activateLast('Forget');
     await wait(2000);
     await reload();
     await run(['unlock']);
     await enableTree();
+    await until(() => has('Your drives'), 30000);
+    await activate('Your drives');
     await check('after Forget all, every private drive is locked',
-      await until(async () => await lockedCount() === drives.length, 90000));
+      // drives.json lists the drives this script unlocks; the wallet can hold
+      // more (other suites make drives on it). Every one locked: at least
+      // these, and no drive shown by its name.
+      await until(async () => await lockedCount() >= drives.length &&
+        !(await labels()).some((n) => n.label.startsWith('E2E ')), 90000));
     await shot('r6-forget-all');
   }
 
