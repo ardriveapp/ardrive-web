@@ -185,6 +185,23 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
           .getSingleOrNull() !=
       null;
 
+  /// The folders [driveId]'s stored files and folders name as their parent
+  /// that the drive doesn't have: what ghost folders stand in for.
+  Future<List<String>> missingParentFolderIds(DriveID driveId) async {
+    final rows = await customSelect(
+      'SELECT DISTINCT parentFolderId AS id FROM ('
+      ' SELECT parentFolderId FROM file_entries WHERE driveId = ?1'
+      ' UNION ALL'
+      ' SELECT parentFolderId FROM folder_entries'
+      ' WHERE driveId = ?1 AND parentFolderId IS NOT NULL'
+      ') WHERE parentFolderId NOT IN'
+      ' (SELECT id FROM folder_entries WHERE driveId = ?1)',
+      variables: [Variable.withString(driveId)],
+      readsFrom: {attachedDatabase.fileEntries, attachedDatabase.folderEntries},
+    ).get();
+    return [for (final r in rows) r.read<String>('id')];
+  }
+
   Future<void> setHeldForKeys(DriveID driveId, {required bool held}) => held
       ? into(attachedDatabase.drivesHeldForKeys).insert(
           DrivesHeldForKeysCompanion.insert(driveId: driveId),
