@@ -133,6 +133,7 @@ Uri generateFileShareLinkV2({
   required FileID fileId,
   required SharedFileLinkPayload payload,
   String? rawFileKey,
+  String? rawDataKey,
   SharedFileLinkKeyPlacement? keyPlacement,
   AppUrlStrategy strategy = kAppUrlStrategy,
 }) {
@@ -164,6 +165,7 @@ Uri generateFileShareLinkV2({
       fileId: fileId,
       payload: _sanitize(payload, keyTravels: key != null),
       rawFileKey: key,
+      rawDataKey: key == null ? null : rawDataKey,
       keyPlacement: placement,
       route: strategy.sharedFileRoute,
     ),
@@ -189,8 +191,11 @@ SharedFileLinkPayload _sanitize(
     sanitized = sanitized.copyWith(name: _truncateName(name));
   }
 
-  if (!keyTravels && payload.key.raw != null) {
-    sanitized = sanitized.copyWith(key: SharedFileLinkKey.absent);
+  if (!keyTravels && (payload.key.raw != null || payload.dataKey.raw != null)) {
+    sanitized = sanitized.copyWith(
+      key: SharedFileLinkKey.absent,
+      dataKey: SharedFileLinkKey.absent,
+    );
   }
 
   return sanitized;

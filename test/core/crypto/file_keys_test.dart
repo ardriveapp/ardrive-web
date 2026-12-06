@@ -130,6 +130,23 @@ void main() {
       expect(await keyOf(), await derived(original));
     });
 
+    test("a file link's key opens the details; the contents key may differ",
+        () async {
+      idsAre((driveKeyId: keyId1, dataDriveKeyId: originalDriveKeyId));
+
+      Future<List<int>?> details() async => (await fileKeys.detailsKeyFor(
+              driveId: 'drive', fileId: fileId, cipherKey: cipherKey))
+          ?.extractBytes();
+
+      expect(await details(), await derived(key1));
+      expect(await keyOf(), await derived(original));
+
+      idsAre(null);
+      expect(await details(), await derived(key1));
+      idsAre((driveKeyId: keyId2, dataDriveKeyId: null));
+      expect(await details(), isNull);
+    });
+
     test('a dataKey no key made gives no key, not the metadata key', () async {
       idsAre((driveKeyId: keyId1, dataDriveKeyId: FileEntity.dataKeyUnmatched));
 
