@@ -30,7 +30,8 @@ void checkDataKeyId(
   if (cipher != Cipher.aes256ctr) return;
   final id = driveKeyIdOf(key);
   if (id == null) return;
-  if ((dataKeyIdTag ?? originalDriveKeyId) != id) {
+  // Tags are compared lowercased, as every reader does.
+  if ((dataKeyIdTag?.toLowerCase() ?? originalDriveKeyId) != id) {
     throw DataKeyMismatchException(corruptedTransactionId: dataTxId);
   }
 }

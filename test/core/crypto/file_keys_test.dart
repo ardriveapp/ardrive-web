@@ -190,9 +190,11 @@ void main() {
       expect(driveKeyIdOf(SecretKey(List.filled(32, 9))), isNull);
     });
 
-    test('data whose tag names the key opens', () async {
+    test('data whose tag names the key opens, in any case', () async {
       final key = await keyNamed(null);
       checkDataKeyId(key, cipher: 'AES256-CTR', dataKeyIdTag: keyId1);
+      checkDataKeyId(key,
+          cipher: 'AES256-CTR', dataKeyIdTag: keyId1.toUpperCase());
     });
 
     test('untagged data is under the original key', () async {
