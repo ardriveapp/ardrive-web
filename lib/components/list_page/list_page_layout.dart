@@ -434,10 +434,10 @@ class _ListDetailsHostState extends State<ListDetailsHost> {
                       // the page's right margin when there is no panel.
                       child: Padding(
                         padding: const EdgeInsets.only(right: listPagePadding),
-                        child: widget.buildBody(
+                        child: _ownNode(widget.buildBody(
                           chosenId: panel == null ? null : id,
                           onChoose: _choose,
-                        ),
+                        )),
                       ),
                     ),
                     // The explorer's animation, the explorer's width.
@@ -445,7 +445,7 @@ class _ListDetailsHostState extends State<ListDetailsHost> {
                       duration: const Duration(milliseconds: 300),
                       curve: Curves.easeInOut,
                       child: pushes
-                          ? SizedBox(width: panelWidth, child: panel)
+                          ? SizedBox(width: panelWidth, child: _ownNode(panel))
                           : const SizedBox.shrink(),
                     ),
                   ],
@@ -471,7 +471,7 @@ class _ListDetailsHostState extends State<ListDetailsHost> {
                           ),
                         ],
                       ),
-                      child: panel,
+                      child: _ownNode(panel),
                     ),
                   ),
               ],
@@ -482,6 +482,17 @@ class _ListDetailsHostState extends State<ListDetailsHost> {
     );
   }
 }
+
+/// [child] as an accessibility node of its own, whose children stay its
+/// own. The list and its details panel each take one. Without it, opening
+/// the panel merged its title into the node the list's scroll view sits
+/// under, Flutter rebuilt the scroll view's inner node in the same frame and
+/// left the new one out of the update, and the web engine then threw on
+/// every frame ("Child #N is missing in the tree"): the browser's
+/// accessibility tree stopped changing, so a screen reader was left reading
+/// a page that was no longer there.
+Widget _ownNode(Widget child) =>
+    Semantics(container: true, explicitChildNodes: true, child: child);
 
 /// A list page's details panel, in the explorer panel's frame: the toolbar
 /// with the actions and close, the title card, then one card of details.
