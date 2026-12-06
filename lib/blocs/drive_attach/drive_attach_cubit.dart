@@ -4,6 +4,7 @@ import 'dart:convert';
 
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/entities/drive_entity.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/services/services.dart';
@@ -26,6 +27,11 @@ class DriveAttachCubit extends Cubit<DriveAttachState> {
   final DrivesCubit _drivesBloc;
   final ActivityCubit _activityCubit;
   final SecretKey? _profileKey;
+
+  /// Every key of the drive, when the link that opened this carried them
+  /// (after a password change). Kept only when the key attached with is its
+  /// newest.
+  final DriveKeyRing? _linkRing;
 
   final driveNameController = TextEditingController();
   final driveKeyController = TextEditingController();
@@ -54,6 +60,7 @@ class DriveAttachCubit extends Cubit<DriveAttachState> {
     DriveID? initialDriveId,
     String? initialDriveName,
     DriveKey? initialDriveKey,
+    DriveKeyRing? initialDriveKeyRing,
     SecretKey? profileKey,
     required ArweaveService arweave,
     required DriveDao driveDao,
@@ -66,6 +73,7 @@ class DriveAttachCubit extends Cubit<DriveAttachState> {
         _drivesBloc = drivesBloc,
         _activityCubit = activityCubit,
         _profileKey = profileKey,
+        _linkRing = initialDriveKeyRing,
         super(DriveAttachInitial()) {
     initializeForm(
       driveId: initialDriveId,
@@ -215,6 +223,18 @@ class DriveAttachCubit extends Cubit<DriveAttachState> {
         driveKey: _driveKey,
         profileKey: _profileKey,
       );
+
+      final ring = _linkRing;
+      final attachedKey = _driveKey;
+      if (ring != null &&
+          attachedKey != null &&
+          ring.holdsAsCurrent(await attachedKey.key.extractBytes())) {
+        await _driveDao.putDriveKeyRing(
+          driveId: driveId,
+          ring: ring,
+          profileKey: _profileKey,
+        );
+      }
 
       emit(DriveAttachSuccess());
 

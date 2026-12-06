@@ -871,6 +871,25 @@ void main() {
       expect(addressBar(delegate), isNot(contains('driveKey')));
     });
 
+    test("keeps a link's earlier drive keys with its key, and drops both",
+        () async {
+      const otherDriveId = 'f7acaf5f-8a7f-9b6a-df7a-ba6f5a8b9ca3';
+      const rawKey = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+      const keyId = '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10';
+      const earlier = 'original.BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU';
+      await delegate.setNewRoutePath(
+        await parser.parseRouteInformation(RouteInformation(
+            uri: Uri.parse('/drives/$driveId?driveKey=$rawKey'
+                '&driveKeyId=$keyId&driveKeys=$earlier'))),
+      );
+      expect(delegate.sharedDriveKeyRing?.current.id, keyId);
+      expect(addressBar(delegate), contains('driveKeys=$earlier'));
+
+      delegate.onDriveSelected(otherDriveId);
+      expect(delegate.sharedDriveKeyRing, isNull);
+      expect(addressBar(delegate), isNot(contains('driveKeys')));
+    });
+
     test('forgets the pending sync when the state is cleared', () {
       delegate.openDriveAsVisitor(driveId: driveId);
 

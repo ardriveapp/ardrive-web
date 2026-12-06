@@ -1,5 +1,7 @@
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/entities/constants.dart';
 import 'package:ardrive/utils/app_url_strategy.dart';
+import 'package:ardrive/utils/drive_link_keys.dart';
 import 'package:ardrive/utils/shared_file_link.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:arweave/utils.dart';
@@ -65,6 +67,7 @@ Future<Uri> generatePrivateDriveShareLink({
   required final SecretKey driveKey,
   final FolderID? folderId,
   final bool includeKey = false,
+  final DriveKeyRing? ring,
 }) async {
   final location =
       '${shareLinkOrigin()}${_driveLocation(driveId: driveId, folderId: folderId)}';
@@ -73,9 +76,17 @@ Future<Uri> generatePrivateDriveShareLink({
     return Uri.parse(location);
   }
 
-  final driveKeyBase64 = encodeBytesToBase64(await driveKey.extractBytes());
+  final driveKeyBytes = await driveKey.extractBytes();
+  final driveKeyBase64 = encodeBytesToBase64(driveKeyBytes);
 
-  return Uri.parse('$location?driveKey=$driveKeyBase64');
+  // After a password change the newest key stays `driveKey`, and the
+  // earlier ones travel beside it, so the link opens the whole drive.
+  final earlier = ring == null || !ring.holdsAsCurrent(driveKeyBytes)
+      ? const <String, String>{}
+      : driveLinkRingParameters(ring);
+  final extra = earlier.entries.map((e) => '&${e.key}=${e.value}').join();
+
+  return Uri.parse('$location?driveKey=$driveKeyBase64$extra');
 }
 
 Uri generatePublicFileShareLink({

@@ -1,5 +1,6 @@
 import 'package:ardrive/pages/pages.dart';
 import 'package:ardrive/utils/app_url_strategy.dart';
+import 'package:ardrive/utils/drive_link_keys.dart';
 import 'package:ardrive/utils/shared_file_link.dart';
 import 'package:ardrive_crypto/ardrive_crypto.dart' show Cipher;
 import 'package:flutter/widgets.dart';
@@ -405,6 +406,39 @@ void main() {
       expect(restored.sharedRawDriveKey, validDriveKey);
     });
 
+    test("a drive link's earlier keys round trip with it", () async {
+      // After a password change: the newest key's id, and each earlier key
+      // with its id.
+      const keyId = '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10';
+      const earlier = 'original.ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopQ';
+      final routePath = await parse(
+        '/drives/$driveId/folders/$folderId'
+        '?$driveKeyQueryParamName=$validDriveKey'
+        '&$driveKeyIdQueryParamName=$keyId&$driveKeysQueryParamName=$earlier',
+      );
+
+      expect(routePath.driveFolderId, folderId);
+      expect(routePath.sharedDriveKeyRing?.current.id, keyId);
+      expect(routePath.sharedDriveKeyRing?.keys, hasLength(2));
+
+      final location = parser.restoreRouteInformation(routePath).uri.toString();
+      expect(location, contains('$driveKeyIdQueryParamName=$keyId'));
+      expect(location, contains('$driveKeysQueryParamName=$earlier'));
+
+      final restored = await roundTrip(routePath);
+      expect(restored.sharedDriveKeyRing?.current.id, keyId);
+      expect(restored.sharedRawDriveKey, validDriveKey);
+    });
+
+    test('a drive link with no earlier keys has no ring', () async {
+      final routePath = await parse(
+        '/drives/$driveId?$driveKeyQueryParamName=$validDriveKey',
+      );
+
+      expect(routePath.sharedDriveKey, isNotNull);
+      expect(routePath.sharedDriveKeyRing, isNull);
+    });
+
     test('a folder link still round trips', () async {
       final routePath = await parse('/drives/$driveId/folders/$folderId');
 
@@ -736,8 +770,8 @@ void main() {
           expect(routePath.sharedFileLinkPayload?.dataTxId, dataTxId);
           expect(routePath.sharedFileLinkPayload?.name, 'Q3 Report.pdf');
           expect(routePath.sharedFileLinkPayload?.size, 4821133);
-          expect(routePath.sharedFileLinkPayload?.contentType,
-              'application/pdf');
+          expect(
+              routePath.sharedFileLinkPayload?.contentType, 'application/pdf');
           expect(routePath.sharedRawFileKey, validFileKey);
         });
 
@@ -863,11 +897,11 @@ void main() {
         pathParser.restoreRouteInformation(routePath).uri.toString();
 
     setUp(() {
-      pathParser =
-          AppRouteInformationParser(urlStrategy: AppUrlStrategy.path);
+      pathParser = AppRouteInformationParser(urlStrategy: AppUrlStrategy.path);
     });
 
-    test('a legacy link is written back as /share with the key in the '
+    test(
+        'a legacy link is written back as /share with the key in the '
         'fragment', () async {
       final routePath = await parse(
         '/file/$fileId/view?$fileKeyQueryParamName=$validFileKey',
@@ -912,7 +946,8 @@ void main() {
     });
 
     test('a raw transaction link restores with its hints', () async {
-      final routePath = await parse('/view/$dataTxId?n=talk.mp4&ct=video%2Fmp4');
+      final routePath =
+          await parse('/view/$dataTxId?n=talk.mp4&ct=video%2Fmp4');
 
       expect(
         restore(routePath),

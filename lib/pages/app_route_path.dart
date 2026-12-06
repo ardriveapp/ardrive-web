@@ -1,4 +1,5 @@
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/utils/shared_file_link.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
@@ -48,6 +49,10 @@ class AppRoutePath {
 
   final DriveKey? sharedDriveKey;
   final String? sharedRawDriveKey;
+
+  /// Every key of the drive, when its link carried the earlier ones beside
+  /// [sharedDriveKey] (`driveKeys`, after a password change).
+  final DriveKeyRing? sharedDriveKeyRing;
 
   final String? sharedFileId;
 
@@ -114,6 +119,7 @@ class AppRoutePath {
     this.driveFolderId,
     this.sharedDriveKey,
     this.sharedRawDriveKey,
+    this.sharedDriveKeyRing,
     this.sharedFileId,
     this.sharedFileKey,
     this.sharedRawFileKey,
@@ -156,12 +162,14 @@ class AppRoutePath {
     String? driveName,
     DriveKey? sharedDrivePk,
     String? sharedRawDriveKey,
+    DriveKeyRing? sharedDriveKeyRing,
   }) =>
       AppRoutePath(
         driveId: driveId,
         driveName: driveName,
         sharedDriveKey: sharedDrivePk,
         sharedRawDriveKey: sharedRawDriveKey,
+        sharedDriveKeyRing: sharedDriveKeyRing,
       );
 
   /// Creates a route that points to a folder in a particular drive.
@@ -175,6 +183,7 @@ class AppRoutePath {
     String? driveName,
     DriveKey? sharedDrivePk,
     String? sharedRawDriveKey,
+    DriveKeyRing? sharedDriveKeyRing,
   }) =>
       AppRoutePath(
         driveId: driveId,
@@ -182,6 +191,7 @@ class AppRoutePath {
         driveName: driveName,
         sharedDriveKey: sharedDrivePk,
         sharedRawDriveKey: sharedRawDriveKey,
+        sharedDriveKeyRing: sharedDriveKeyRing,
       );
 
   /// Creates a route that points to a particular shared file.

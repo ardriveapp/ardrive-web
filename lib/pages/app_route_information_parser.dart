@@ -1,7 +1,9 @@
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/publication/domain/publication_mode.dart';
 import 'package:ardrive/utils/app_url_strategy.dart';
 import 'package:ardrive/utils/legacy_share_link.dart';
+import 'package:ardrive/utils/drive_link_keys.dart';
 import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive/utils/raw_transaction_link.dart';
 import 'package:ardrive/utils/shared_file_link.dart';
@@ -132,6 +134,7 @@ class AppRouteInformationParser extends RouteInformationParser<AppRoutePath> {
 
           DriveKey? sharedDriveKey;
           String? sharedRawDriveKey;
+          DriveKeyRing? sharedDriveKeyRing;
 
           // Decoded once, before the route shape is decided, so that the key
           // reaches whichever route matches. This used to sit inside the drive
@@ -142,11 +145,13 @@ class AppRouteInformationParser extends RouteInformationParser<AppRoutePath> {
           // round.
           if (driveKeyBase64 != null && driveKeyBase64.isNotEmpty) {
             try {
-              sharedDriveKey = DriveKey(
-                SecretKey(utils.decodeBase64ToBytes(driveKeyBase64)),
-                true,
-              );
+              final bytes = utils.decodeBase64ToBytes(driveKeyBase64);
+              sharedDriveKey = DriveKey(SecretKey(bytes), true);
               sharedRawDriveKey = driveKeyBase64;
+              // After a password change the link also carries the earlier
+              // keys, so it opens the whole drive.
+              sharedDriveKeyRing =
+                  driveKeyRingFromLink(bytes, uri.queryParameters);
             } catch (e) {
               // A damaged key must not throw while the route is being parsed.
               // Drop it and carry on to the keyless route.
@@ -169,6 +174,7 @@ class AppRouteInformationParser extends RouteInformationParser<AppRoutePath> {
               driveName: name,
               sharedDrivePk: sharedDriveKey,
               sharedRawDriveKey: sharedRawDriveKey,
+              sharedDriveKeyRing: sharedDriveKeyRing,
             );
           } else if (uri.pathSegments.length == 4 &&
               uri.pathSegments[2] == 'folders') {
@@ -179,6 +185,7 @@ class AppRouteInformationParser extends RouteInformationParser<AppRoutePath> {
               driveName: name,
               sharedDrivePk: sharedDriveKey,
               sharedRawDriveKey: sharedRawDriveKey,
+              sharedDriveKeyRing: sharedDriveKeyRing,
             );
           }
         }
@@ -312,8 +319,12 @@ class AppRouteInformationParser extends RouteInformationParser<AppRoutePath> {
       final query = <String>[
         if (configuration.driveName != null)
           'name=${Uri.encodeQueryComponent(configuration.driveName!)}',
-        if (configuration.sharedRawDriveKey != null)
+        if (configuration.sharedRawDriveKey != null) ...[
           '$driveKeyQueryParamName=${configuration.sharedRawDriveKey}',
+          if (configuration.sharedDriveKeyRing case final ring?)
+            for (final p in driveLinkRingParameters(ring).entries)
+              '${p.key}=${p.value}',
+        ],
       ];
 
       return RouteInformation(

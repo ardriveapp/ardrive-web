@@ -153,6 +153,16 @@ class OpenDriveCubit extends Cubit<OpenDriveState> {
         profileKey: null,
       );
 
+      // A link made after a password change carries the earlier keys too,
+      // so the whole drive opens. Kept only beside the key it was made with.
+      final ring = target.driveKeyRing;
+      final key = _driveKey;
+      if (ring != null &&
+          key != null &&
+          ring.holdsAsCurrent(await key.key.extractBytes())) {
+        await _driveDao.putDriveKeyRing(driveId: target.driveId, ring: ring);
+      }
+
       if (isClosed) return;
 
       emit(OpenDriveOpened(
