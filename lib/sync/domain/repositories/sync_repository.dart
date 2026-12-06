@@ -3398,7 +3398,6 @@ class _SyncRepository implements SyncRepository {
       }
       final unopened = _unopenedKeyedTxIdsByDrive[drive.id];
       if (unopened != null) {
-        await _driveDao.setHeldTxIds(drive.id, unopened);
         logger.w('Drive ${drive.id} has ${unopened.length} entities written '
             'with a drive key this device does not hold; its sync position '
             'is not moved past them');
@@ -3413,6 +3412,10 @@ class _SyncRepository implements SyncRepository {
             lastBlockHeight: Value(max(lowest - 1, 0)),
           ));
         }
+        // After the position: a stop between the two then leaves a lower
+        // position and no hold, and the next sync finds them again. The
+        // other order could leave a hold above what it holds, for good.
+        await _driveDao.setHeldTxIds(drive.id, unopened);
       } else {
         // While it was held, no ghost folder was made for it: a folder it
         // seemed to lack might have been one of the entities that held it.
