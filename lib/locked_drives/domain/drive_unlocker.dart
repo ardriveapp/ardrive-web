@@ -604,11 +604,22 @@ class DriveUnlocker {
     final reader = _keyRecords;
     if (reader == null) return const [];
     final records = await reader.recordsOf(owner, driveId);
-    if (records.isEmpty &&
-        (_session.keyIsStale(driveId) ||
-            await _driveDao.hasKeyVersions(driveId))) {
-      throw const DriveKeyRecordsUnreadException(
-          'a changed drive with no records listed');
+    if (records.isEmpty) {
+      if (await _driveDao.hasKeyVersions(driveId)) {
+        throw const DriveKeyRecordsUnreadException(
+            'a changed drive with no records listed');
+      }
+      if (_session.keyIsStale(driveId)) {
+        // Stale on a key id the listing named. If the listing still has the
+        // drive's records and reading them showed every one to be junk (too
+        // big on chain), junk is no change: the drive was never changed. A
+        // listing with none is behind, and proves nothing.
+        if (!await reader.listsOnlyJunk(owner, driveId)) {
+          throw const DriveKeyRecordsUnreadException(
+              'a changed drive with no records listed');
+        }
+        _session.setKeyStale(driveId, false);
+      }
     }
     return records;
   }

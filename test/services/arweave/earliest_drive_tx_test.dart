@@ -48,7 +48,9 @@ class _Answers extends GraphQLRetry {
   }
 }
 
-Map<String, dynamic> _edge(String id, {int? height, required int unixTime}) => {
+Map<String, dynamic> _edge(String id,
+        {int? height, required int unixTime, bool dated = true}) =>
+    {
       'cursor': id,
       'node': {
         'id': id,
@@ -60,7 +62,7 @@ Map<String, dynamic> _edge(String id, {int? height, required int unixTime}) => {
           {'name': 'ArFS', 'value': '0.15'},
           {'name': 'Entity-Type', 'value': 'drive'},
           {'name': 'Drive-Id', 'value': 'drive'},
-          {'name': 'Unix-Time', 'value': '$unixTime'},
+          if (dated) {'name': 'Unix-Time', 'value': '$unixTime'},
         ],
       },
     };
@@ -144,6 +146,27 @@ void main() {
     ]);
 
     expect(service.getEarliestDriveTx('drive', 'owner'), throwsStateError);
+  });
+
+  test('an undated entry in a first block of several is an error, not a guess',
+      () async {
+    service.graphQLRetry = _Answers([
+      _edge('revision', height: 10, unixTime: 2000),
+      _edge('undated', height: 10, unixTime: 0, dated: false),
+      _edge('later', height: 11, unixTime: 500),
+    ]);
+
+    expect(service.getEarliestDriveTx('drive', 'owner'), throwsStateError);
+  });
+
+  test('an undated entry alone in the first block is the creation', () async {
+    service.graphQLRetry = _Answers([
+      _edge('creation', height: 10, unixTime: 0, dated: false),
+      _edge('later', height: 11, unixTime: 500, dated: false),
+    ]);
+
+    expect(
+        (await service.getEarliestDriveTx('drive', 'owner'))?.id, 'creation');
   });
 
   test('one still pending is never the first; none mined is null', () async {
