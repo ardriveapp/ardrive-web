@@ -43,6 +43,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher_platform_interface/link.dart';
 // ignore: depend_on_referenced_packages
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
+import '../test_utils/drive_key_stubs.dart';
 
 class _MockConfigService extends Mock implements ConfigService {}
 
@@ -775,9 +776,9 @@ void main() {
       final app = (await tester.runAsync(() => read()))!;
       when(() => profile.state)
           .thenReturn(ProfileLoggedIn(user: fakeUserJson, useTurbo: false));
-      when(() => driveDao.getDriveKey(any(), fakeUserJson.cipherKey))
-          .thenAnswer(
-              (_) async => DriveKey(SecretKey(List.filled(32, 1)), false));
+      stubDriveKeys(driveDao,
+          driveKey: DriveKey(SecretKey(List.filled(32, 1)), false),
+          profileKey: fakeUserJson.cipherKey);
       final copied = <String>[];
       tester.binding.defaultBinaryMessenger
           .setMockMethodCallHandler(SystemChannels.platform, (call) async {

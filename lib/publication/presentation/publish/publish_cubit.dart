@@ -5,7 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:ardrive/authentication/password/new_password.dart'
     show PasswordStrength, assessNewPassword;
-import 'package:ardrive/core/crypto/crypto.dart' show DriveKey;
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/core/arfs/repository/file_repository.dart';
 import 'package:ardrive/core/arfs/repository/folder_repository.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
@@ -740,12 +740,13 @@ class PublishCubit extends Cubit<PublishState> {
     var index = s.appIndex;
     var singlePage = s.appSinglePage;
     final sealedId = app.paths['sealed'];
-    if (sealedId != null && _driveKey != null) {
+    if (sealedId != null && _ring != null) {
       try {
+        await _ownerPublicationKey(settings, allowApp: true);
         final opened = await Sealing().openApp(
           config: settings,
           sealedBytes: await _deps.repository.readData(sealedId),
-          driveKey: _driveKey,
+          driveKey: _ownerDriveKey,
         );
         index = opened.block.index;
         singlePage = opened.block.fallback != null;
@@ -786,9 +787,31 @@ class PublishCubit extends Cubit<PublishState> {
   /// The version an update starts from, as read back.
   PublishedContent? _previousContent;
 
-  /// The drive key, read when the dialog opens: the owner slot is made from
-  /// it, and the files' keys come from it.
+  /// The drive's newest key, read when the dialog opens: a new owner slot
+  /// is made from it.
   List<int>? _driveKey;
+
+  /// Every key of the drive this device holds, read with [_driveKey].
+  DriveKeyRing? _ring;
+
+  /// The drive key that opens the previous version's owner slot, and so its
+  /// sealed block: an earlier one for a version published before the drive's
+  /// password changed (docs/ArweaveFS.md, "Drive key versions").
+  List<int>? _ownerDriveKey;
+
+  /// The previous version's publication key, from its owner slot opened with
+  /// any key on [_ring]. Sets [_ownerDriveKey].
+  Future<Uint8List?> _ownerPublicationKey(
+    Map<String, dynamic> settings, {
+    required bool allowApp,
+  }) async {
+    final ring = _ring;
+    if (ring == null) return null;
+    final found =
+        await ownerPublicationKeyOnRing(settings, ring, allowApp: allowApp);
+    if (found != null) _ownerDriveKey = found.driveKey;
+    return found?.key;
+  }
 
   /// The page's key: new for a first version, the owner slot's for an update.
   Uint8List? _publicationKey;
@@ -819,16 +842,18 @@ class PublishCubit extends Cubit<PublishState> {
     if (!opens) return (PublishBlock.needsRelease, '');
     final profile = _deps.profileCubit.state;
     if (profile is! ProfileLoggedIn) return (PublishBlock.locked, '');
-    final DriveKey? key;
+    final DriveKeyRing? ring;
     try {
-      key = await _deps.driveDao.getDriveKey(drive.id, profile.user.cipherKey);
+      ring = await _deps.driveDao
+          .getDriveKeyRing(drive.id, profileKey: profile.user.cipherKey);
     } catch (e) {
       // A stored key this profile can't unwrap: the same as no key.
       logger.w('[publication] the drive key could not be read: $e');
       return (PublishBlock.locked, '');
     }
-    if (key == null) return (PublishBlock.locked, '');
-    _driveKey = await key.key.extractBytes();
+    if (ring == null) return (PublishBlock.locked, '');
+    _ring = ring;
+    _driveKey = ring.current.bytes;
     return null;
   }
 
@@ -849,7 +874,7 @@ class PublishCubit extends Cubit<PublishState> {
     if (refused != null) return (PublishBlock.other, refused);
     final key = settings == null
         ? null
-        : await ownerPublicationKey(settings, _driveKey!, allowApp: allowApp);
+        : await _ownerPublicationKey(settings, allowApp: allowApp);
     if (key == null) {
       return (
         PublishBlock.other,
@@ -900,18 +925,18 @@ class PublishCubit extends Cubit<PublishState> {
     final sealedId = allowApp
         ? _previousApp?.paths['sealed']
         : _previousContent?.paths['sealed'];
-    if (sealedId == null || _driveKey == null) return (null, false);
+    if (sealedId == null || _ownerDriveKey == null) return (null, false);
     try {
       final bytes = await _deps.repository.readData(sealedId);
       final Map<String, dynamic> json;
       if (allowApp) {
         json = (await Sealing().openApp(
-                config: settings, sealedBytes: bytes, driveKey: _driveKey))
+                config: settings, sealedBytes: bytes, driveKey: _ownerDriveKey))
             .block
             .json;
       } else {
         json = (await Sealing().openPage(
-                config: settings, sealedBytes: bytes, driveKey: _driveKey))
+                config: settings, sealedBytes: bytes, driveKey: _ownerDriveKey))
             .block
             .json;
       }

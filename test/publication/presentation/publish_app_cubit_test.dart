@@ -6,6 +6,7 @@ import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog_cubit.dar
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/blocs/upload/upload_cubit.dart' show UploadMethod;
 import 'package:ardrive/core/crypto/crypto.dart' show DriveKey;
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/core/upload/cost_calculator.dart';
 import 'package:ardrive/drive_state/data/drive_state_discovery.dart';
@@ -705,6 +706,41 @@ void main() {
       expect(block['x-note'], 'kept');
       expect(block['v'], 1, reason: 'the keys it defines are this reader\'s');
       expect(first, isNotNull);
+      await c.close();
+    });
+
+    test(
+        'an app published before the drive\'s password changed is updated '
+        'with the earlier key that opens it', () async {
+      final (settings, first) =
+          await firstVersion(extraBlockKeys: {'x-note': 'kept'});
+      // The password changed since: the drive's newest key is another, and
+      // the one the app was made with is an earlier key on its ring.
+      final newer = DriveKeyVersion(
+          '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10', List.filled(32, 9));
+      await db.driveDao.keepDriveKeyForSession(
+          driveId: _driveId, driveKey: DriveKey(newer.key, true));
+      await db.driveDao.putDriveKeyRing(
+        driveId: _driveId,
+        ring: DriveKeyRing.stored(
+          current: newer,
+          earlier: [DriveKeyVersion(originalDriveKeyId, List.filled(32, 7))],
+        ),
+      );
+      final priced = capture();
+
+      final c = await loadedUpdate(settings);
+      expect(c.state.stage, PublishStage.look, reason: c.state.blockedReason);
+      // Read from its sealed list, which only that key opens: it has no
+      // fallback, so not the default single page.
+      expect(c.state.appSinglePage, isFalse);
+      await c.review();
+
+      expect(c.state.stage, PublishStage.review, reason: c.state.failure);
+      final second = priced.last.privateApp!;
+      expect(second.publicationKey, first.publicationKey);
+      // Its sealed list was read with the key that opened its owner slot.
+      expect(second.sealedBlock()['x-note'], 'kept');
       await c.close();
     });
 

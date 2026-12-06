@@ -22,6 +22,7 @@ import 'package:provider/provider.dart';
 
 import '../../test_utils/fake_user.dart';
 import '../../test_utils/mocks.dart';
+import '../../test_utils/drive_key_stubs.dart';
 
 class _MockPublicationRepository extends Mock
     implements PublicationRepository {}
@@ -59,8 +60,8 @@ void main() {
     config = MockConfigService();
     when(() => profile.state)
         .thenReturn(ProfileLoggedIn(user: fakeUserJson, useTurbo: true));
-    when(() => driveDao.getDriveKey(any(), any()))
-        .thenAnswer((_) async => DriveKey(SecretKey(Uint8List(32)), true));
+    stubDriveKeys(driveDao,
+        driveKey: DriveKey(SecretKey(Uint8List(32)), true), anyProfile: true);
     when(() => config.config).thenAnswer((_) => AppConfig(
           stripePublishableKey: '',
           allowedDataItemSizeForTurbo: 100,
@@ -275,8 +276,7 @@ void main() {
 
     testWidgets('a locked drive still has a password app\'s link to copy',
         (tester) async {
-      when(() => driveDao.getDriveKey(any(), any()))
-          .thenAnswer((_) async => null);
+      stubDriveKeys(driveDao, driveKey: null, anyProfile: true);
       final content = (await tester
           .runAsync(() => read(password: 'a long password right here')))!;
       when(() => repository.readAppContent('LATEST'))
@@ -290,8 +290,7 @@ void main() {
 
     testWidgets('a locked drive has no link to copy for a link app',
         (tester) async {
-      when(() => driveDao.getDriveKey(any(), any()))
-          .thenAnswer((_) async => null);
+      stubDriveKeys(driveDao, driveKey: null, anyProfile: true);
       final content = await read();
       when(() => repository.readAppContent('LATEST'))
           .thenAnswer((_) async => content);

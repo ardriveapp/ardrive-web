@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:ardrive/blocs/upload/upload_cubit.dart' show UploadMethod;
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/drive_state/data/drive_state_import.dart';
 import 'package:ardrive/drive_state/domain/drive_state_creation_service.dart';
@@ -481,6 +482,22 @@ void main() {
         as Map<String, dynamic>;
     expect(await ownerPublicationKey(settings, driveKey), plan.publicationKey);
     expect(await ownerPublicationKey(settings, Uint8List(32)), isNull);
+
+    // Once the drive's password has changed, its owner opens it with the
+    // earlier key on the ring, which also opens its sealed block.
+    final newer = DriveKeyVersion(
+        '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10', List.filled(32, 9));
+    final changed = DriveKeyRing.stored(
+      current: newer,
+      earlier: [DriveKeyVersion(originalDriveKeyId, driveKey)],
+    );
+    final found = await ownerPublicationKeyOnRing(settings, changed);
+    expect(found?.key, plan.publicationKey);
+    expect(found?.driveKey, driveKey);
+    expect(
+        await ownerPublicationKeyOnRing(
+            settings, DriveKeyRing.stored(current: newer, earlier: const [])),
+        isNull);
   });
 
   test('nothing public names anything in the drive, or counts its files',

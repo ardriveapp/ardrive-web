@@ -168,8 +168,9 @@ class _PublishedViewState extends State<PublishedView> {
     var hasPassword = false;
     var locked = true;
     try {
-      final driveKey = profile is ProfileLoggedIn
-          ? await driveDao.getDriveKey(widget.drive.id, profile.user.cipherKey)
+      final ring = profile is ProfileLoggedIn
+          ? await driveDao.getDriveKeyRing(widget.drive.id,
+              profileKey: profile.user.cipherKey)
           : null;
       final settings = _isApp
           ? (await _app)?.settings
@@ -179,13 +180,13 @@ class _PublishedViewState extends State<PublishedView> {
           settings != null &&
           slotsOf(settings, allowApp: true)
               .any((slot) => slot['type'] == 'password');
-      if (driveKey != null) {
+      if (ring != null) {
         locked = false;
         final publicationKey = settings == null
             ? null
-            : await ownerPublicationKey(
-                settings, await driveKey.key.extractBytes(),
-                allowApp: _isApp);
+            : (await ownerPublicationKeyOnRing(settings, ring,
+                    allowApp: _isApp))
+                ?.key;
         key = publicationKey == null ? null : b64u(publicationKey);
       }
     } catch (e) {
