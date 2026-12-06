@@ -805,6 +805,7 @@ class PublishCubit extends Cubit<PublishState> {
     Map<String, dynamic> settings, {
     required bool allowApp,
   }) async {
+    _ownerDriveKey = null;
     final ring = _ring;
     if (ring == null) return null;
     final found =
