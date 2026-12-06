@@ -705,8 +705,8 @@ class ArweaveService {
         );
 
         if (queryResult.data == null) {
-          logger.w('No data in pending transactions query result');
-          break;
+          throw PendingTransactionsUnreadException(
+              driveId, 'no data in the query result');
         }
 
         final edges = queryResult.data!.transactions.edges;
@@ -747,9 +747,15 @@ class ArweaveService {
 
         // Advance cursor for next page
         cursor = edges.last.cursor;
+      } on PendingTransactionsUnreadException {
+        rethrow;
       } catch (e) {
+        // Not the end of the list: a stream that ended here would read as
+        // every pending transaction having been seen. The sync treats the
+        // pending pass as best effort, but keeps a drive held for its key
+        // when this pass could not be completed.
         logger.e('Error fetching pending transactions for drive $driveId', e);
-        break;
+        throw PendingTransactionsUnreadException(driveId, '$e');
       }
     }
   }
@@ -3127,6 +3133,19 @@ class DriveEntityHistory {
     this.unopenedKeyedTxIds = const [],
     this.lowestUnopenedKeyedHeight,
   });
+}
+
+/// [ArweaveService.getPendingTransactionsForDrive] could not read the whole
+/// list: what it yielded before this is all it saw.
+class PendingTransactionsUnreadException implements Exception {
+  PendingTransactionsUnreadException(this.driveId, this.reason);
+
+  final String driveId;
+  final String reason;
+
+  @override
+  String toString() =>
+      'Pending transactions of drive $driveId could not be read: $reason';
 }
 
 /// The entities present in a particular block.

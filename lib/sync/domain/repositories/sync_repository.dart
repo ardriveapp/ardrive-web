@@ -3279,7 +3279,9 @@ class _SyncRepository implements SyncRepository {
         final localPending =
             await _driveDao.pendingTransactionsForDrive(driveId: driveId).get();
 
-        if (localPending.isEmpty) {
+        // A held drive is asked even with none of its own pending: what
+        // held it may be another device's upload, not yet mined.
+        if (localPending.isEmpty && !heldForKeys) {
           logger.d(
               'No locally pending transactions for drive ${drive.id}, skipping GQL query');
         } else {
