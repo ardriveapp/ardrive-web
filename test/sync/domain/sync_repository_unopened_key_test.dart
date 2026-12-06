@@ -409,6 +409,27 @@ void main() {
   });
 
   test(
+      'the position goes down before the hold is stored, so a stop between '
+      'them leaves nothing above what held it', () async {
+    when(() => arweave.getCurrentBlockHeight()).thenAnswer((_) async => 3000);
+    await insertDrive(lastBlockHeight: 100);
+    await db.customStatement('CREATE TRIGGER no_holds BEFORE INSERT ON '
+        "drives_held_for_keys BEGIN SELECT RAISE(ABORT, 'stopped'); END");
+    gatewayReturns(historyWithAnOrphan(),
+        unopened: ['tx-1800'],
+        lowestUnopened: 1800,
+        duringHistory: () => db.driveDao.writeToDrive(const DrivesCompanion(
+              id: Value(driveId),
+              lastBlockHeight: Value(2000),
+            )));
+
+    await syncToCompletion();
+
+    expect(await savedPosition(), 1799);
+    expect(await db.driveDao.heldTxIds(driveId), isEmpty);
+  });
+
+  test(
       'a held drive does not read snapshots, which could leave out what held '
       'it', () async {
     when(() => configService.config).thenReturn(AppConfig(
