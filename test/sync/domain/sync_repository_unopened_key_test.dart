@@ -1,3 +1,7 @@
+import 'package:ardrive/drive_state/data/drive_state_discovery.dart';
+import 'package:ardrive/drive_state/data/drive_state_import.dart';
+import 'package:ardrive/drive_state/data/drive_state_sync_source.dart';
+import 'package:ardrive/drive_state/domain/drive_state_outcome.dart';
 import 'package:ardrive/entities/entities.dart';
 import 'package:ardrive/models/database/database.dart';
 import 'package:ardrive/services/arweave/arweave_service.dart';
@@ -26,6 +30,21 @@ class _MockWallet extends Mock implements Wallet {}
 
 class _MockUserPreferencesRepository extends Mock
     implements UserPreferencesRepository {}
+
+/// Counts the looks for a drive state artifact, and finds none.
+class _CountingDiscovery implements DriveStateDiscovery {
+  int calls = 0;
+
+  @override
+  Future<DriveStateDiscoveryResult> findCandidates({
+    required String driveId,
+    required String ownerAddress,
+    int? minBlockHeight,
+  }) async {
+    calls++;
+    return const DriveStateDiscoveryResult.none();
+  }
+}
 
 /// After a private drive's password is changed, what is written carries a
 /// `Drive-Key-Id`. A device holding only the earlier key can't open it, and
@@ -304,6 +323,53 @@ void main() {
           strategy: any(named: 'strategy'),
         )).captured;
     expect(starts.last as int, lessThanOrEqualTo(800));
+  });
+
+  test(
+      'a held drive does not read a drive state artifact, which could start '
+      'it above what held it', () async {
+    final discovery = _CountingDiscovery();
+    when(() => configService.config).thenReturn(AppConfig(
+      allowedDataItemSizeForTurbo: 0,
+      stripePublishableKey: '',
+      enableSyncFromSnapshot: false,
+      enableSyncFromDriveState: true,
+      autoSync: true,
+    ));
+    syncRepository = SyncRepository(
+      arweave: arweave,
+      driveDao: db.driveDao,
+      configService: configService,
+      batchProcessor: BatchProcessor(),
+      snapshotValidationService: snapshotValidation,
+      userPreferencesRepository: userPreferences,
+      driveStateSyncSource: DriveStateSyncSource(
+        arweave: arweave,
+        discovery: discovery,
+        importer: DriveStateImporter(db.driveDao),
+        reporter: DriveStateOutcomeReporter(sink: (_, __) {}),
+      ),
+    );
+    when(() => arweave.getCurrentBlockHeight()).thenAnswer((_) async => 2000);
+    await insertDrive(lastBlockHeight: 1000);
+    gatewayReturns(historyWithAnOrphan(),
+        unopened: ['tx-800'], lowestUnopened: 800);
+
+    await syncToCompletion();
+    expect(discovery.calls, 1);
+
+    // The stub tells the history pass from the pending one by order.
+    gatewayReturns(historyWithAnOrphan(),
+        unopened: ['tx-800'], lowestUnopened: 800);
+    await syncToCompletion();
+    expect(discovery.calls, 1);
+    expect(await savedPosition(), 799);
+
+    // Once nothing holds it, artifacts are read again.
+    gatewayReturns(historyWithAnOrphan());
+    await syncToCompletion();
+    await syncToCompletion();
+    expect(discovery.calls, 2);
   });
 
   test('a held drive already below what held it is not moved', () async {
