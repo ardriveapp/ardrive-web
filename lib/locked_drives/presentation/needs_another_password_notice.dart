@@ -102,8 +102,8 @@ class _IgnoreTheseDialogState extends State<IgnoreTheseDialog> {
     try {
       await widget.driveDao.ignoreUnreadKeys(widget.driveId);
     } catch (e, stack) {
-      logger.e('Could not ignore the unread keys of ${widget.driveId}', e,
-          stack);
+      logger.e(
+          'Could not ignore the unread keys of ${widget.driveId}', e, stack);
       if (mounted) {
         setState(() {
           _working = false;

@@ -97,15 +97,6 @@ void main() {
         readOnlyDrives: readOnlyDrives,
       );
 
-  Future<DriveDetailLoadSuccess> loaded(DriveDetailCubit cubit) async {
-    for (var i = 0; i < 50; i++) {
-      final state = cubit.state;
-      if (state is DriveDetailLoadSuccess) return state;
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
-    fail('the drive did not load: ${cubit.state}');
-  }
-
   setUp(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
     SharedPreferences.setMockInitialValues({});
