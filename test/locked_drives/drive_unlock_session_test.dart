@@ -65,6 +65,25 @@ void main() {
       expect(session.currentLockedDrives, isEmpty);
     });
 
+    test(
+        'a drive the same pass found locked after its Unlock is listed, '
+        'though the pass began before it', () {
+      final session = DriveUnlockSession();
+      final passStartedAt = session.unlockGeneration;
+      session
+        ..markUnlocked('a')
+        ..markUnlocked('b')
+        // After both Unlocks, 'a' was found locked again (its password
+        // changed elsewhere); 'b' only before.
+        ..markSeenLocked('a');
+
+      session.setLockedDrives(
+          'me', [_locked('a', 'me', 2024), _locked('b', 'me', 2024)],
+          since: passStartedAt);
+
+      expect(session.currentLockedDrives.map((d) => d.driveId), ['a']);
+    });
+
     test('markUnlocked takes a drive off the list', () {
       final session = DriveUnlockSession()
         ..setLockedDrives('me', [_locked('a', 'me', 2024)])

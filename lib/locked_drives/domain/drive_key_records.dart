@@ -77,6 +77,10 @@ class DriveKeyRecordReader {
 
   final _bodies = <String, Uint8List>{};
 
+  /// Records whose body is over [maxRecordLength] on chain: junk, left out
+  /// of what [keyIdsOf] names as well as of [recordsOf].
+  final _junk = <String>{};
+
   // The account listing in use: null until [refresh], and again after a
   // sign-out ([clear]).
   String? _owner;
@@ -96,6 +100,7 @@ class DriveKeyRecordReader {
     _owner = null;
     _listing = null;
     _bodies.clear();
+    _junk.clear();
   }
 
   /// Every well-formed record of [driveId] that [owner] posted, newest
@@ -124,8 +129,9 @@ class DriveKeyRecordReader {
     driveId = driveId.toLowerCase();
     return {
       for (final tx in await _listed(owner, driveId))
-        if (_wellFormed(tx, owner, driveId) case (:final keyId, iv: _))
-          tx.id: keyId,
+        if (!_junk.contains(tx.id))
+          if (_wellFormed(tx, owner, driveId) case (:final keyId, iv: _))
+            tx.id: keyId,
     };
   }
 
@@ -176,6 +182,7 @@ class DriveKeyRecordReader {
     final transactions = <TransactionCommonMixin>[];
     final seen = <String>{};
     var cursor = '';
+    final asked = <String>{cursor};
     for (var page = 0; page < maxListed ~/ _pageSize; page++) {
       final read = await _page(owner, driveId: driveId, after: cursor);
       for (final tx in read.transactions) {
@@ -185,9 +192,10 @@ class DriveKeyRecordReader {
       if (read.transactions.isEmpty || next == null) {
         return (transactions: transactions, complete: true);
       }
-      // A page that says more follow but hands back the cursor it was asked
-      // for hasn't moved: asking again could end on a page that looks final.
-      if (next == cursor) {
+      // A page that says more follow but hands back a cursor already asked
+      // for has gone round: asking again could end on a page that looks
+      // final, with the rest never read.
+      if (!asked.add(next)) {
         throw const DriveKeyRecordsUnreadException(
             'the listing did not move on');
       }
@@ -267,7 +275,10 @@ class DriveKeyRecordReader {
           logger.w('Could not read the size of the drive key record '
               '${tx.id}: $e');
         }
-        if (declared != null && declared > maxRecordLength) return null;
+        if (declared != null && declared > maxRecordLength) {
+          _junk.add(tx.id);
+          return null;
+        }
         throw DriveKeyRecordsUnreadException(
             'record ${tx.id} came back larger than it was posted');
       }
@@ -286,7 +297,11 @@ sealed class DriveKeyRecordsOutcome {
 /// At least one record opened: [ring] holds every key the opened records
 /// give, and its current key is the one new writes use.
 class DriveKeyRecordsOpened extends DriveKeyRecordsOutcome {
-  const DriveKeyRecordsOpened(this.ring, {required this.unopened});
+  const DriveKeyRecordsOpened(
+    this.ring, {
+    required this.unopened,
+    this.failedTxIds = const [],
+  });
 
   final DriveKeyRing ring;
 
@@ -297,6 +312,11 @@ class DriveKeyRecordsOpened extends DriveKeyRecordsOutcome {
   final Map<String, String> unopened;
 
   List<String> get unopenedTxIds => unopened.keys.toList();
+
+  /// Every record that didn't open, [unopened] and those under a key id
+  /// another record did open. Either may have come back cut short, and read
+  /// whole it may contradict the others.
+  final List<String> failedTxIds;
 }
 
 /// No record opened.
@@ -333,6 +353,7 @@ Future<DriveKeyRecordsOutcome> openDriveKeyRecords({
 }) async {
   final opened = <DriveKeyVersion, OpenedDriveKeyRecord>{};
   final unopened = <String, String>{};
+  final failed = <String>[];
 
   final unopenedByKeyId = <String, List<String>>{};
   // One derivation per key id; every record is still opened.
@@ -355,6 +376,7 @@ Future<DriveKeyRecordsOutcome> openDriveKeyRecords({
       );
     } on DriveKeyRecordException {
       unopenedByKeyId.putIfAbsent(key.id, () => []).add(record.txId);
+      failed.add(record.txId);
       continue;
     }
     final earlier = opened[key];
@@ -382,6 +404,7 @@ Future<DriveKeyRecordsOutcome> openDriveKeyRecords({
     return DriveKeyRecordsOpened(
       DriveKeyRing.fromRecords(opened),
       unopened: unopened,
+      failedTxIds: failed,
     );
   } on DriveKeyRecordException catch (e) {
     return DriveKeyRecordsContradict(e.reason);
