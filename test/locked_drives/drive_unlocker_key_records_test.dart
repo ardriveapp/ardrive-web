@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -31,6 +32,27 @@ const _junkKeyId = '99999999-9999-4999-8999-999999999999';
 /// Opening a drive whose password was changed (docs/ArweaveFS.md, "Drive
 /// key versions"). Records decide which key is current, never the drive's
 /// own entry, and a failure to read them is never a wrong password.
+/// Holds an Unlock part way through storing its key, until [release].
+class _PausedDriveDao extends DriveDao {
+  _PausedDriveDao(super.db);
+
+  final paused = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<void> writeDriveEntity({
+    required String name,
+    required DriveEntity entity,
+    DriveKey? driveKey,
+    SecretKey? profileKey,
+  }) async {
+    if (!paused.isCompleted) paused.complete();
+    await release.future;
+    return super.writeDriveEntity(
+        name: name, entity: entity, driveKey: driveKey, profileKey: profileKey);
+  }
+}
+
 void main() {
   late SignatureCounter signer;
   late Wallet wallet;
@@ -430,6 +452,56 @@ void main() {
       ]);
     });
 
+    test(
+        'a discovery pass under way while Unlock stores its key leaves that '
+        'key alone', () async {
+      final first = await createdWith('old');
+      final original = await originalOf(first);
+      final key = await change('new', _keyId1, [original]);
+      final latest = await entryUnder(key.key, keyId: _keyId1);
+      onChain(first: first, latest: latest);
+      final dao = _PausedDriveDao(db);
+      final both = DriveUnlocker(
+        crypto: ArDriveCrypto(),
+        arweave: arweave,
+        driveDao: dao,
+        session: session,
+        argon2id: kdf,
+        keyRecords: reader,
+      );
+
+      // Discovery has read memory (nothing there) and is reading the stored
+      // key, the original one, no longer current, when the user unlocks
+      // with the new password. Unlock stops just before writing the row.
+      late Future<DriveUnlockResult> unlocking;
+      final found = await both.resolveForDiscovery(
+        wallet: wallet,
+        driveTx: latest.tx,
+        data: latest.data,
+        password: 'old',
+        storedKey: (_) async {
+          unlocking = both.unlock(
+              wallet: wallet,
+              profileKey: deviceKey,
+              driveId: _drive,
+              password: 'new',
+              tryOthers: false);
+          await dao.paused.future;
+          return first.key;
+        },
+        storedRing: (_) async =>
+            DriveKeyRing.stored(current: original, earlier: const []),
+      );
+      dao.release.complete();
+      await unlocking;
+
+      expect(found.opened, isTrue);
+      expect(
+          await (await dao.getDriveKeyFromMemory(_drive))!.key.extractBytes(),
+          key.bytes);
+      expect(session.keyIsStale(_drive), isFalse);
+    });
+
     test('keeps the whole ring with the key, on the row and beside it',
         () async {
       final drive = await changedOnce();
@@ -573,6 +645,25 @@ void main() {
       expect(result.opened, isFalse);
       expect(await db.driveDao.getDriveKeyFromMemory(_drive), isNull);
       expect(session.keyIsStale(_drive), isTrue);
+    });
+
+    test(
+        'a held key is not dropped when the drive could not be read: it is '
+        'skipped this pass, not locked', () async {
+      final first = await createdWith('old');
+      await change('new', _keyId1, [await originalOf(first)]);
+      onChain(first: first, latest: first);
+      await db.driveDao
+          .putDriveKeyInMemory(driveID: _drive, driveKey: first.key);
+      // The new record is listed, but its body can't be read: the password
+      // can't be tried.
+      unreadableBodies = {posted.first.id};
+
+      final result = await discover(first, signInPassword: 'old');
+
+      expect(result.failure, DriveUnlockFailure.unavailable);
+      expect(await db.driveDao.getDriveKeyFromMemory(_drive), isNotNull);
+      expect(session.keyIsStale(_drive), isFalse);
     });
 
     test('a record whose body cannot be read still makes a held key stale',

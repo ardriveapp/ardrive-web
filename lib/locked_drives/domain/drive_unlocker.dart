@@ -12,6 +12,8 @@ import 'package:ardrive/locked_drives/domain/drive_password_info.dart';
 import 'package:ardrive/locked_drives/domain/drive_password_order.dart';
 import 'package:ardrive/locked_drives/domain/drive_unlock_session.dart';
 import 'package:ardrive/locked_drives/domain/locked_drive.dart';
+import 'package:ardrive/locked_drives/domain/user_drive_discovery.dart'
+    show PrivateDriveVerdict;
 import 'package:ardrive/models/daos/drive_dao/drive_dao.dart';
 import 'package:ardrive/services/arconnect/arconnect_prompt.dart';
 import 'package:ardrive/services/arconnect/arconnect_wallet.dart';
@@ -994,8 +996,8 @@ class DriveUnlocker {
     // Set when a key this device holds is found no longer current.
     var stale = false;
     Future<bool> isCurrent(DriveKeyRing? ring) async {
-      final current = postedKeyIds.entries.every(
-          (r) => known.contains(r.key) || ring?.byId(r.value) != null);
+      final current = postedKeyIds.entries
+          .every((r) => known.contains(r.key) || ring?.byId(r.value) != null);
       if (!current) stale = true;
       return current;
     }
@@ -1018,7 +1020,10 @@ class DriveUnlocker {
       }
       if (attempt.opened) {
         _session.setKeyStale(driveId, false);
-      } else if (stale) {
+      } else if (stale &&
+          PrivateDriveVerdict.of(attempt) == PrivateDriveVerdict.locked) {
+        // Only for a drive listed as locked: one that couldn't be read is
+        // skipped this pass, and stays as it was.
         // Nothing may write with it, and the drive is listed as locked so
         // the new password can be entered.
         await _driveDao.dropDriveKeyFromMemory(driveId);
@@ -1473,6 +1478,9 @@ class DriveUnlocker {
   }) async {
     final entity = attempt.entity!;
     final driveId = entity.id!;
+    // Before the first write: a discovery pass already under way sees it
+    // and leaves this key alone.
+    _session.markUnlocking(driveId);
 
     await _driveDao.putDriveKeyInMemory(
         driveID: driveId, driveKey: attempt.key!);

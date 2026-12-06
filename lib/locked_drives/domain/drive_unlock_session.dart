@@ -113,6 +113,11 @@ class DriveUnlockSession {
   void setKeyStale(String driveId, bool stale) =>
       stale ? _staleKeys.add(driveId) : _staleKeys.remove(driveId);
 
+  /// An Unlock is about to store [driveId]'s key: from here a discovery
+  /// pass that started earlier must not write or drop one.
+  void markUnlocking(String driveId) =>
+      _unlockedAt[driveId] = ++_unlockGeneration;
+
   /// Takes [driveId] off the locked list, once a key has opened it.
   void markUnlocked(String driveId) {
     _unlockedAt[driveId] = ++_unlockGeneration;
