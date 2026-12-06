@@ -8725,5 +8725,6 @@
   "ignoreTheseFilesTitle": "忽略這些檔案？",
   "ignoreTheseFilesBody": "它們不會在此裝置上開啟，你可以再次編輯此檔案盤。只在這些檔案不是你加入的時候才這樣做。",
   "ignore": "忽略",
-  "ignoreTheseFailed": "出了點問題。請重試。"
+  "ignoreTheseFailed": "出了點問題。請重試。",
+  "driveLinkFromBeforePasswordChange": "此連結來自檔案盤密碼更改之前。請索取新連結。"
 }

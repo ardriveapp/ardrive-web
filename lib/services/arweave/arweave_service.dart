@@ -2014,6 +2014,36 @@ class ArweaveService {
     }
   }
 
+  /// Whether [driveKey], which does not open [driveId]'s newest metadata,
+  /// opens the drive as it was created: a key, usually from a link, from
+  /// before the drive's password changed (docs/ArweaveFS.md, "Drive key
+  /// versions"). Asked only once the newest metadata refused the key, so a
+  /// drive that never changed costs nothing more. False when it can't tell.
+  Future<bool> driveKeyPredatesChange(
+    String driveId,
+    SecretKey driveKey, {
+    String? driveOwner,
+  }) async {
+    try {
+      driveOwner ??= await getOwnerForDriveEntityWithId(driveId);
+      if (driveOwner == null) return false;
+      final first = await getEarliestDriveTx(driveId, driveOwner);
+      if (first == null) return false;
+      await DriveEntity.fromTransaction(
+        first,
+        _crypto,
+        await getEntityDataBytes(first.id),
+        driveKey,
+      );
+      return true;
+    } catch (e) {
+      // Never the key: only that it could not be told.
+      logger.i('Could not tell whether a key for drive $driveId is an old one: '
+          '${e.runtimeType}');
+      return false;
+    }
+  }
+
   /// How many pages [getEarliestDriveTx] reads before giving up: a hundred
   /// revisions of one drive in its first block is not a drive anyone made.
   static const earliestDriveTxMaxPages = 10;

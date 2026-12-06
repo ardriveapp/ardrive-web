@@ -8725,5 +8725,6 @@
   "ignoreTheseFilesTitle": "これらのファイルを無視しますか？",
   "ignoreTheseFilesBody": "このデバイスでは開かなくなり、ドライブを再び編集できるようになります。ご自身で追加していない場合にのみ実行してください。",
   "ignore": "無視",
-  "ignoreTheseFailed": "問題が発生しました。もう一度お試しください。"
+  "ignoreTheseFailed": "問題が発生しました。もう一度お試しください。",
+  "driveLinkFromBeforePasswordChange": "このリンクはドライブのパスワードが変更される前のものです。新しいリンクを依頼してください。"
 }

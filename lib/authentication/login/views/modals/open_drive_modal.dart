@@ -298,7 +298,9 @@ class _KeyStatus extends StatelessWidget {
 
     if (state.keyRejected) {
       return Text(
-        strings.openDriveKeyRejected,
+        state.keyIsFromBeforeChange
+            ? strings.driveLinkFromBeforePasswordChange
+            : strings.openDriveKeyRejected,
         key: const Key('openDriveKeyError'),
         style: typography.paragraphSmall(color: errorColor),
       );

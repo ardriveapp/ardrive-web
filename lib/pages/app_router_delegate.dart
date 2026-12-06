@@ -1924,11 +1924,14 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
 
     final linkKey = _sharedDriveKeyDriveId == drive.id ? sharedDriveKey : null;
 
+    // A link key from before the drive's password changed goes into the
+    // dialog, which says so.
+    DriveKey? oldLinkKey;
     if (linkKey != null) {
       if (!context.mounted) return;
 
-      if (await _keyOpensDrive(
-          context.read<ArweaveService>(), drive, linkKey)) {
+      final arweave = context.read<ArweaveService>();
+      if (await _keyOpensDrive(arweave, drive, linkKey)) {
         await driveDao.putDriveKeyInMemory(
           driveID: drive.id,
           driveKey: linkKey,
@@ -1940,6 +1943,10 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
         }
         return;
       }
+      if (await arweave.driveKeyPredatesChange(drive.id, linkKey.key,
+          driveOwner: drive.ownerAddress)) {
+        oldLinkKey = linkKey;
+      }
     }
 
     if (!context.mounted || _keyPromptedForDriveId == drive.id) {
@@ -1949,7 +1956,8 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
     _keyPromptedForDriveId = drive.id;
 
     try {
-      await attachDrive(context: context, driveId: drive.id);
+      await attachDrive(
+          context: context, driveId: drive.id, driveKey: oldLinkKey);
     } catch (e) {
       // Another dialog held the screen. The prompt never opened, so the next
       // state the explorer emits asks again.

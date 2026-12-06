@@ -26,6 +26,8 @@ void main() {
   const rightKey = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
   // 32 one-bytes, base64url: well formed, and not the drive's key.
   const wrongKey = 'AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE';
+  // Opens the drive only as it was before its password changed.
+  const oldKey = 'BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc';
 
   late MockArweaveService arweave;
   late MockDriveDao driveDao;
@@ -78,6 +80,12 @@ void main() {
           publicDriveId,
           driveOwner: owner,
         )).thenAnswer((_) async => publicDrive());
+
+    when(() => arweave.driveKeyPredatesChange(privateDriveId, any()))
+        .thenAnswer((invocation) async =>
+            (await (invocation.positionalArguments[1] as SecretKey)
+                    .extractBytes())
+                .every((b) => b == 7));
 
     // The private drive decrypts with the right key and with nothing else.
     when(() => arweave.getLatestDriveEntityWithId(
@@ -294,6 +302,28 @@ void main() {
         const OpenDrivePrivate(driveId: privateDriveId),
         const OpenDrivePrivate(driveId: privateDriveId, validating: true),
         const OpenDrivePrivate(driveId: privateDriveId, keyRejected: true),
+      ],
+      verify: (cubit) => expect(cubit.state.canOpen, isFalse),
+    );
+
+    blocTest<OpenDriveCubit, OpenDriveState>(
+      "says when a key is from before the drive's password changed",
+      build: build,
+      act: (cubit) async {
+        cubit.inputChanged(privateDriveId);
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        cubit.keyChanged(oldKey);
+      },
+      wait: const Duration(milliseconds: 10),
+      expect: () => [
+        const OpenDriveLookingUp(),
+        const OpenDrivePrivate(driveId: privateDriveId),
+        const OpenDrivePrivate(driveId: privateDriveId, validating: true),
+        const OpenDrivePrivate(
+          driveId: privateDriveId,
+          keyRejected: true,
+          keyIsFromBeforeChange: true,
+        ),
       ],
       verify: (cubit) => expect(cubit.state.canOpen, isFalse),
     );
