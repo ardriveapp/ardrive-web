@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:ardrive/core/arfs/entities/arfs_entities.dart';
 import 'package:ardrive/core/arfs/repository/arfs_repository.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_key_versions.dart' show driveKeyIdTag;
 import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/core/crypto/stored_encoding.dart';
 import 'package:ardrive/download/ardrive_downloader.dart';

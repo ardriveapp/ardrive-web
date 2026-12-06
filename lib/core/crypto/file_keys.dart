@@ -2,7 +2,44 @@ import 'dart:typed_data';
 
 import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/models/models.dart';
-import 'package:cryptography/cryptography.dart';
+import 'package:ardrive_crypto/ardrive_crypto.dart'
+    show Cipher, TransactionDecryptionException;
+import 'package:cryptography/cryptography.dart' hide Cipher;
+
+/// Which of its drive's keys [key] was made from, when [FileKeys] gave it
+/// from the drive's keys: [originalDriveKeyId] or a `Drive-Key-Id`. Null
+/// for a key from anywhere else: a private page's, or a share link's.
+String? driveKeyIdOf(SecretKey key) => _driveKeyIds[key];
+
+final _driveKeyIds = Expando<String>('driveKeyId');
+
+/// AES256-CTR data has no authentication tag: a wrong key opens it to
+/// garbage, not an error. So the data transaction's `Drive-Key-Id` must name
+/// the key about to open it (docs/ArweaveFS.md, "Drive key versions"); no
+/// tag names the original key. Throws [DataKeyMismatchException] when it
+/// names another.
+///
+/// AES256-GCM data checks itself. A key not from a drive's keys
+/// ([driveKeyIdOf] is null) has nothing to compare.
+void checkDataKeyId(
+  SecretKey key, {
+  required String? cipher,
+  required String? dataKeyIdTag,
+  String? dataTxId,
+}) {
+  if (cipher != Cipher.aes256ctr) return;
+  final id = driveKeyIdOf(key);
+  if (id == null) return;
+  if ((dataKeyIdTag ?? originalDriveKeyId) != id) {
+    throw DataKeyMismatchException(corruptedTransactionId: dataTxId);
+  }
+}
+
+/// AES256-CTR data whose `Drive-Key-Id` names another key than the one
+/// about to open it ([checkDataKeyId]).
+class DataKeyMismatchException extends TransactionDecryptionException {
+  DataKeyMismatchException({super.corruptedTransactionId});
+}
 
 /// The one way the app asks for the key that opens a private file's data
 /// (and its thumbnails): preview, download, zip, thumbnails, sharing and
@@ -114,7 +151,9 @@ class _DriveFileKeys implements FileKeyRing {
       driveKey = _ring.byId(ids.dataDriveKeyId ?? ids.driveKeyId);
     }
     if (driveKey == null) return null;
-    return _driveDao.getFileKey(fileId, driveKey.key);
+    final key = await _driveDao.getFileKey(fileId, driveKey.key);
+    _driveKeyIds[key] = driveKey.id;
+    return key;
   }
 }
 

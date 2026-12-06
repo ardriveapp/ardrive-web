@@ -30,7 +30,16 @@ const appKeyBatch = 200;
 /// The `Cipher` and `Cipher-IV` tags of a data transaction, as the gateway
 /// has them. Either is null when the transaction is indexed without it.
 class DataCipherTags {
-  const DataCipherTags({this.cipher, this.iv, this.storedSize});
+  const DataCipherTags({
+    this.cipher,
+    this.iv,
+    this.storedSize,
+    this.driveKeyId,
+  });
+
+  /// The `Drive-Key-Id` tag: which of the drive's keys the data is under,
+  /// when not the original (docs/ArweaveFS.md, "Drive key versions").
+  final String? driveKeyId;
 
   /// The length of the transaction's data as the gateway has it, when it
   /// says: for a file, its ciphertext (and tag), which the publisher checks
@@ -609,6 +618,17 @@ class PrivateAppPlan {
       }
       final key = await keys.keyFor(file.id);
       if (key == null) {
+        noKey.add(f.path);
+        continue;
+      }
+      // Large data under another key than the one found would serve
+      // garbage: AES256-CTR has nothing to tell.
+      try {
+        checkDataKeyId(key,
+            cipher: tags.cipher,
+            dataKeyIdTag: tags.driveKeyId,
+            dataTxId: file.dataTxId);
+      } on DataKeyMismatchException {
         noKey.add(f.path);
         continue;
       }

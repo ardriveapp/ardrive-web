@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:ardrive/core/crypto/drive_key_versions.dart' show driveKeyIdTag;
+import 'package:ardrive/core/crypto/file_keys.dart' show checkDataKeyId;
 import 'package:ardrive/entities/drive_signature.dart';
 import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive/entities/drive_signature_type.dart';
@@ -374,6 +376,13 @@ class ArDriveCrypto {
         corruptedTransactionId: transaction.id,
       );
     }
+
+    checkDataKeyId(
+      key,
+      cipher: cipher,
+      dataKeyIdTag: transaction.getTag(driveKeyIdTag),
+      dataTxId: transaction.id,
+    );
 
     final decryptedData =
         await decryptTransactionData(cipher, cipherIvTag, data, key);
