@@ -2982,6 +2982,11 @@ class _SyncRepository implements SyncRepository {
     // covered, the snapshot and GraphQL passes below need not. Off by default,
     // never on a deep sync, and every failure inside is a fallback - so this
     // can only ever move the start of the work below forward.
+    // Held for entities its key doesn't open (drives_held_for_keys): neither
+    // an artifact nor a snapshot may take the walk past them, since either
+    // can claim their blocks and leave them out.
+    final heldForKeys = await _driveDao.isHeldForKeys(driveId);
+
     final syncFromBlockHeight = await _readDriveStateArtifact(
       driveId: driveId,
       ownerAddress: ownerAddress,
@@ -2990,7 +2995,7 @@ class _SyncRepository implements SyncRepository {
       lastBlockHeight: lastBlockHeight,
       currentBlockHeight: currentBlockHeight,
       syncDeep: syncDeep,
-      heldForKeys: await _driveDao.isHeldForKeys(driveId),
+      heldForKeys: heldForKeys,
       token: token,
     );
 
@@ -3011,7 +3016,7 @@ class _SyncRepository implements SyncRepository {
 
     // Wrap snapshot processing in try/finally to ensure disposal
     try {
-      if (_configService.config.enableSyncFromSnapshot) {
+      if (_configService.config.enableSyncFromSnapshot && !heldForKeys) {
         // Use prefetched snapshots if available (batched query),
         // otherwise fall back to per-drive query
         final source = prefetchedSnapshots != null ? 'prefetched' : 'per-drive';
@@ -3353,6 +3358,14 @@ class _SyncRepository implements SyncRepository {
       // the saved position itself, without the look-back of the first, and
       // would never read them again. The position goes down to just below
       // the lowest of them; a drive never synced keeps no position.
+      //
+      // A drive held when this sync began stays held while any of its
+      // entities could not be read: one of them may be what held it, and a
+      // failed read is not the key opening it.
+      final skipped = _skippedEntityTxIdsByDrive[drive.id];
+      if (heldForKeys && skipped != null && skipped.isNotEmpty) {
+        _recordUnopenedKeyedEntities(drive.id, skipped.toList());
+      }
       final unopened = _unopenedKeyedTxIdsByDrive[drive.id];
       if (unopened != null) {
         await _driveDao.setHeldForKeys(drive.id, held: true);
@@ -3360,7 +3373,10 @@ class _SyncRepository implements SyncRepository {
             'with a drive key this device does not hold; its sync position '
             'is not moved past them');
         final lowest = _lowestUnopenedHeightByDrive[drive.id];
-        final saved = drive.lastBlockHeight;
+        // As stored now: an artifact read above may have moved it since
+        // `drive` was read.
+        final saved = (await _driveDao.driveById(driveId: drive.id).getSingle())
+            .lastBlockHeight;
         if (lowest != null && saved != null && lowest - 1 < saved) {
           await _driveDao.writeToDrive(DrivesCompanion(
             id: Value(drive.id),
@@ -3369,6 +3385,19 @@ class _SyncRepository implements SyncRepository {
         }
       } else {
         await _driveDao.setHeldForKeys(drive.id, held: false);
+        // While it was held, no ghost folder was made for it: a folder it
+        // seemed to lack might have been one of the entities that held it.
+        // Those files came before the walk's start, so this sync didn't meet
+        // them again: their missing folders are found in what is stored.
+        if (heldForKeys) {
+          for (final folderId
+              in await _driveDao.missingParentFolderIds(drive.id)) {
+            _ghostFolders.putIfAbsent(
+              folderId,
+              () => GhostFolder(folderId: folderId, driveId: drive.id),
+            );
+          }
+        }
         if (totalTransactionsReceived > 0) {
           await _driveDao.writeToDrive(DrivesCompanion(
             id: Value(drive.id),
