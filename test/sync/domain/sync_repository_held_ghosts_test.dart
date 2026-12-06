@@ -39,6 +39,7 @@ void main() {
   late MockArweaveService arweave;
   late _MockWallet wallet;
   late SyncRepository syncRepository;
+  late List<String> firstBatchUnopened;
 
   DriveEntityHistoryTransactionModel transaction(String driveId, int i) =>
       DriveEntityHistoryTransactionModel(
@@ -90,6 +91,7 @@ void main() {
 
   setUp(() async {
     db = getTestDb();
+    firstBatchUnopened = [];
     arweave = MockArweaveService();
     wallet = _MockWallet();
     final configService = MockConfigService();
@@ -147,13 +149,16 @@ void main() {
       // The held drive: its first batch commits a file in a folder it
       // seems to lack, and its second fails.
       if (heldBatches++ == 0) {
-        return DriveEntityHistory(60, [
-          BlockEntities(60)
-            ..entities = [
-              root(held),
-              file(held, 'orphan', parent: ghostParent),
+        return DriveEntityHistory(
+            60,
+            [
+              BlockEntities(60)
+                ..entities = [
+                  root(held),
+                  file(held, 'orphan', parent: ghostParent),
+                ],
             ],
-        ]);
+            unopenedKeyedTxIds: firstBatchUnopened);
       }
       throw Exception('gateway down');
     });
@@ -190,5 +195,16 @@ void main() {
     final folders = await db.select(db.folderEntries).get();
     expect([for (final f in folders) f.id], isNot(contains(ghostParent)));
     expect(await db.driveDao.heldTxIds(held), {'tx-held'});
+  });
+
+  test(
+      'what an early batch could not open holds the drive even when a later '
+      'batch fails', () async {
+    await db.driveDao.setHeldTxIds(held, const {});
+    firstBatchUnopened = ['tx-new-key'];
+
+    await syncRepository.syncAllDrives(wallet: wallet).drain<void>();
+
+    expect(await db.driveDao.heldTxIds(held), {'tx-new-key'});
   });
 }

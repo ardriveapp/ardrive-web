@@ -187,6 +187,17 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
       };
 
   /// Makes [txIds] the transactions holding [driveId]: none lifts the hold.
+  /// Adds to [driveId]'s held transactions, keeping those already held.
+  Future<void> addHeldTxIds(DriveID driveId, Set<String> txIds) =>
+      batch((b) => b.insertAll(
+            attachedDatabase.drivesHeldForKeys,
+            [
+              for (final txId in txIds)
+                DrivesHeldForKeysCompanion.insert(driveId: driveId, txId: txId),
+            ],
+            mode: InsertMode.insertOrIgnore,
+          ));
+
   Future<void> setHeldTxIds(DriveID driveId, Set<String> txIds) =>
       transaction(() async {
         await (delete(attachedDatabase.drivesHeldForKeys)
