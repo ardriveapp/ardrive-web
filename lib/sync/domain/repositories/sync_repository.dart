@@ -1075,6 +1075,7 @@ class _SyncRepository implements SyncRepository {
             prefetchedSnapshots: prefetchedSnapshots[drive.id],
             skipPendingTxFetch:
                 walletAddress != null && drive.ownerAddress != walletAddress,
+            walletAddress: walletAddress,
             onMetadataFetchProgress: reportMetadataFetchProgress,
           );
 
@@ -1589,6 +1590,7 @@ class _SyncRepository implements SyncRepository {
           cancellationToken: token,
           skipPendingTxFetch:
               walletAddress != null && drive.ownerAddress != walletAddress,
+          walletAddress: walletAddress,
           onMetadataFetchProgress: reportMetadataFetchProgress,
         );
 
@@ -2934,6 +2936,9 @@ class _SyncRepository implements SyncRepository {
     List<SnapshotEntityTransaction>? prefetchedSnapshots,
     bool skipPendingTxFetch = false,
 
+    /// Who is signed in: ghost folders are only made in their own drives.
+    String? walletAddress,
+
     /// The caller asked to rebuild this drive from the chain rather than
     /// resume from where it left off. Both deep entry points already express
     /// that by passing `lastBlockHeight: 0`, but a height alone cannot say
@@ -3263,6 +3268,7 @@ class _SyncRepository implements SyncRepository {
       // Skip for non-owned drives (can't have this user's pending uploads)
       // and when no locally-tracked pending transactions exist for this drive.
       int pendingTransactionCount = 0;
+      var pendingReadFailed = false;
 
       if (skipPendingTxFetch) {
         logger.d(
@@ -3313,6 +3319,7 @@ class _SyncRepository implements SyncRepository {
             }
           } catch (e) {
             // Log but don't rethrow - pending tx fetch is best-effort
+            pendingReadFailed = true;
             logger.w(
                 'Error fetching pending transactions for drive ${drive.id}: $e');
           }
@@ -3356,11 +3363,15 @@ class _SyncRepository implements SyncRepository {
       // the lowest of them; a drive never synced keeps no position.
       //
       // A drive held when this sync began stays held while any of its
-      // entities could not be read: one of them may be what held it, and a
-      // failed read is not the key opening it.
+      // entities could not be read, or its pending transactions could not
+      // be: one of them may be what held it, and a failed read is not the
+      // key opening it.
       final skipped = _skippedEntityTxIdsByDrive[drive.id];
-      if (heldForKeys && skipped != null && skipped.isNotEmpty) {
-        _recordUnopenedKeyedEntities(drive.id, skipped.toList());
+      if (heldForKeys &&
+          ((skipped != null && skipped.isNotEmpty) || pendingReadFailed)) {
+        _unopenedKeyedTxIdsByDrive
+            .putIfAbsent(drive.id, () => <String>{})
+            .addAll(skipped ?? const <String>{});
       }
       final unopened = _unopenedKeyedTxIdsByDrive[drive.id];
       if (unopened != null) {
@@ -3380,20 +3391,26 @@ class _SyncRepository implements SyncRepository {
           ));
         }
       } else {
-        await _driveDao.setHeldForKeys(drive.id, held: false);
         // While it was held, no ghost folder was made for it: a folder it
         // seemed to lack might have been one of the entities that held it.
         // Those files came before the walk's start, so this sync didn't meet
         // them again: their missing folders are found in what is stored.
+        // Written before the hold goes, so a stop between the two leaves the
+        // hold, and the next sync does this again.
         if (heldForKeys) {
-          for (final folderId
-              in await _driveDao.missingParentFolderIds(drive.id)) {
-            _ghostFolders.putIfAbsent(
-              folderId,
-              () => GhostFolder(folderId: folderId, driveId: drive.id),
-            );
-          }
+          final ghosts = {
+            for (final folderId
+                in await _driveDao.missingParentFolderIds(drive.id))
+              folderId: GhostFolder(folderId: folderId, driveId: drive.id),
+          };
+          await createGhosts(
+            driveDao: _driveDao,
+            ghostFolders: ghosts,
+            ownerAddress: walletAddress,
+          );
+          ghosts.keys.forEach(_ghostFolders.remove);
         }
+        await _driveDao.setHeldForKeys(drive.id, held: false);
         if (totalTransactionsReceived > 0) {
           await _driveDao.writeToDrive(DrivesCompanion(
             id: Value(drive.id),

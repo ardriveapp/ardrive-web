@@ -470,6 +470,51 @@ void main() {
     expect(await folderIds(), contains('missing-folder'));
   });
 
+  test(
+      'a stop before the folders are written leaves the hold, so the next '
+      'sync writes them', () async {
+    when(() => arweave.getCurrentBlockHeight()).thenAnswer((_) async => 2000);
+    await insertDrive(lastBlockHeight: 1000);
+    gatewayReturns(historyWithAnOrphan(),
+        unopened: ['tx-800'], lowestUnopened: 800);
+    await syncToCompletion();
+
+    // The ghost folder's write fails, as a stop or a crash there would.
+    await db.customStatement('CREATE TRIGGER no_ghosts BEFORE INSERT ON '
+        'folder_entries WHEN NEW.isGhost = 1 '
+        "BEGIN SELECT RAISE(ABORT, 'stopped'); END");
+    gatewayReturns([]);
+    await syncToCompletion();
+    expect(await db.driveDao.isHeldForKeys(driveId), isTrue);
+    expect(await folderIds(), isNot(contains('missing-folder')));
+
+    await db.customStatement('DROP TRIGGER no_ghosts');
+    gatewayReturns([]);
+    await syncToCompletion();
+    expect(await db.driveDao.isHeldForKeys(driveId), isFalse);
+    expect(await folderIds(), contains('missing-folder'));
+  });
+
+  test('a held drive whose pending transactions cannot be read stays held',
+      () async {
+    await insertDrive(lastBlockHeight: 40);
+    await uploadStillPending();
+    gatewayReturns(historyWithAnOrphan(), unopenedPending: ['tx-150']);
+    await syncToCompletion();
+    expect(await db.driveDao.isHeldForKeys(driveId), isTrue);
+
+    gatewayReturns(historyWithAnOrphan());
+    when(() => arweave.getPendingTransactionsForDrive(
+          any(),
+          ownerAddress: any(named: 'ownerAddress'),
+        )).thenAnswer((_) => Stream.error(Exception('gateway down')));
+    await syncToCompletion();
+
+    expect(await db.driveDao.isHeldForKeys(driveId), isTrue);
+    expect(await savedPosition(), 40);
+    expect(await folderIds(), isNot(contains('missing-folder')));
+  });
+
   test('a held drive already below what held it is not moved', () async {
     await insertDrive(lastBlockHeight: 40);
     gatewayReturns(historyWithAnOrphan(),
