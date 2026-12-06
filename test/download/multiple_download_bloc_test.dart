@@ -19,6 +19,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
 import '../test_utils/mocks.dart';
+import '../test_utils/drive_key_stubs.dart';
 
 void main() async {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -75,8 +76,9 @@ void main() async {
         .thenAnswer((_) async => mockDrivePublic);
     when(() => mockARFSRepositoryPrivate.getDriveById(any()))
         .thenAnswer((_) async => mockDrivePrivate);
-    when(() => mockDriveDao.getDriveKey(any(), any()))
-        .thenAnswer((_) async => DriveKey(SecretKey([]), true));
+    stubDriveKeys(mockDriveDao,
+        driveKey: DriveKey(SecretKey(List.filled(32, 0)), true),
+        anyProfile: true);
     when(() => mockDriveDao.getFileKey(any(), any()))
         .thenAnswer((_) async => SecretKey([]));
     when(() => mockDownloadService.download(any(), any()))

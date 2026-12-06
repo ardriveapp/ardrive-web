@@ -103,6 +103,7 @@ void main() {
           any(),
           any(),
           driveId: any(named: 'driveId'),
+          ring: any(named: 'ring'),
           ownerAddress: any(named: 'ownerAddress'),
           currentBlockHeight: any(named: 'currentBlockHeight'),
           onEntityFetched: any(named: 'onEntityFetched'),

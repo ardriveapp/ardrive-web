@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
 import '../test_utils/mocks.dart';
+import '../test_utils/drive_key_stubs.dart';
 
 /// A zip of a private drive's files holds the files, not what is stored: one
 /// file stored gzipped and one plain file go in as their own bytes.
@@ -61,8 +62,9 @@ void main() {
     when(() => arfsRepository.getDriveById(any())).thenAnswer(
       (_) async => createMockDrive(drivePrivacy: DrivePrivacy.private),
     );
-    when(() => driveDao.getDriveKey(any(), any()))
-        .thenAnswer((_) async => DriveKey(SecretKey([]), true));
+    stubDriveKeys(driveDao,
+        driveKey: DriveKey(SecretKey(List.filled(32, 0)), true),
+        anyProfile: true);
     when(() => driveDao.getFileKey(any(), any()))
         .thenAnswer((_) async => SecretKey([]));
     when(() => arweave.getTransactionDetails(any()))

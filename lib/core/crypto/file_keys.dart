@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:cryptography/cryptography.dart';
 
@@ -10,8 +10,10 @@ import 'package:cryptography/cryptography.dart';
 ///
 /// A key comes from one of two places:
 ///
-/// - the file's drive key, which this device holds for the signed-in profile
-///   or, for a visitor, in memory;
+/// - the file's drive keys, which this device holds for the signed-in
+///   profile or, for a visitor, in memory. Once a drive's password has
+///   changed it has several (docs/ArweaveFS.md, "Drive key versions"), and
+///   each file is opened with the one sync recorded for its data;
 /// - a private page (publication.json version 3), which carries its files'
 ///   keys and never the drive key ([usePageKeys]).
 ///
@@ -50,39 +52,67 @@ class FileKeys {
   }) async {
     final page = _pageKeys[driveId];
     if (page != null) return page;
-    final driveKey = cipherKey != null
-        ? await _driveDao.getDriveKey(driveId, cipherKey)
-        : await _driveDao.getDriveKeyFromMemory(driveId);
-    if (driveKey == null) return null;
-    return _DriveKeyRing(_driveDao, driveKey);
+    final ring = await _driveDao.getDriveKeyRing(
+      driveId,
+      profileKey: cipherKey,
+    );
+    if (ring == null) return null;
+    return _DriveFileKeys(_driveDao, driveId, ring);
   }
 
-  /// The key of one file, or null when this device can't open its drive.
+  /// The key of one file's data, or null when this device can't open it.
+  /// [dataTxId] picks a revision's data; without it, the file's data now.
   Future<SecretKey?> keyFor({
     required String driveId,
     required String fileId,
     required SecretKey? cipherKey,
+    String? dataTxId,
   }) async {
     final ring = await forDrive(driveId, cipherKey: cipherKey);
-    return ring?.keyFor(fileId);
+    return ring?.keyFor(fileId, dataTxId: dataTxId);
   }
 }
 
 /// The file keys of one drive.
 abstract class FileKeyRing {
-  /// The key of [fileId], or null when this ring has none for it.
-  Future<SecretKey?> keyFor(String fileId);
+  /// The key of [fileId]'s data, or null when this ring has none for it.
+  /// [dataTxId] picks a revision's data; without it, the file's data now.
+  /// Its thumbnails are under the same key.
+  Future<SecretKey?> keyFor(String fileId, {String? dataTxId});
 }
 
-class _DriveKeyRing implements FileKeyRing {
-  _DriveKeyRing(this._driveDao, this._driveKey);
+class _DriveFileKeys implements FileKeyRing {
+  _DriveFileKeys(this._driveDao, this._driveId, this._ring);
 
   final DriveDao _driveDao;
-  final DriveKey _driveKey;
+  final String _driveId;
+  final DriveKeyRing _ring;
 
   @override
-  Future<SecretKey?> keyFor(String fileId) =>
-      _driveDao.getFileKey(fileId, _driveKey.key);
+  Future<SecretKey?> keyFor(String fileId, {String? dataTxId}) async {
+    var ids = await _driveDao.fileKeyIds(
+      driveId: _driveId,
+      fileId: fileId,
+      dataTxId: dataTxId,
+    );
+    if (ids == null && dataTxId != null) {
+      ids = await _driveDao.fileKeyIds(driveId: _driveId, fileId: fileId);
+    }
+    final DriveKeyVersion? driveKey;
+    if (ids == null) {
+      // Not synced to this device: the key new writes use, as before key
+      // versions.
+      driveKey = _ring.current;
+    } else {
+      // Never the metadata's key for data that names another: that opens
+      // the wrong data, or garbage for a large file. A `dataKey` no key on
+      // the ring makes (`FileEntity.dataKeyUnmatched`) names none, so gets
+      // none.
+      driveKey = _ring.byId(ids.dataDriveKeyId ?? ids.driveKeyId);
+    }
+    if (driveKey == null) return null;
+    return _driveDao.getFileKey(fileId, driveKey.key);
+  }
 }
 
 class _PageKeyRing implements FileKeyRing {
@@ -91,7 +121,7 @@ class _PageKeyRing implements FileKeyRing {
   final Map<String, Uint8List> _files;
 
   @override
-  Future<SecretKey?> keyFor(String fileId) async {
+  Future<SecretKey?> keyFor(String fileId, {String? dataTxId}) async {
     final key = _files[fileId];
     return key == null ? null : SecretKey(key);
   }

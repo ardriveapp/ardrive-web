@@ -1,7 +1,7 @@
 import 'dart:async';
 
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
-import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
 import 'package:ardrive/services/arweave/arweave_service.dart';
@@ -98,21 +98,29 @@ class FsEntryActivityCubit extends Cubit<FsEntryActivityState> {
           await _driveDao.driveById(driveId: driveId).getSingleOrNull();
 
       if (drive != null) {
-        DriveKey? driveKey;
+        // Every key of the drive: once its password has changed, its earlier
+        // revisions are under earlier keys.
+        DriveKeyRing? ring;
         if (drive.isPrivate) {
           final profile = _profileCubit.state;
-          driveKey = profile is ProfileLoggedIn
-              ? await _driveDao.getDriveKey(driveId, profile.user.cipherKey)
-              : await _driveDao.getDriveKeyFromMemory(driveId);
+          ring = await _driveDao.getDriveKeyRing(
+            driveId,
+            profileKey:
+                profile is ProfileLoggedIn ? profile.user.cipherKey : null,
+          );
         }
 
         // A private drive without its key reads as nothing at all, so it is
         // not asked for.
-        if (!drive.isPrivate || driveKey != null) {
+        if (!drive.isPrivate || ring != null) {
           final entities = await _arweave.getDriveEntityRevisions(
             driveId,
             ownerAddress: drive.ownerAddress,
-            driveKey: driveKey?.key,
+            driveKey: ring?.current.key,
+            moreDriveKeys: [
+              for (final k in ring?.keys ?? const <DriveKeyVersion>[])
+                if (!identical(k, ring!.current)) k.key,
+            ],
             // Closing the panel or leaving the tab stops the reads.
             isCancelled: () => isClosed || _hasLocalDriveHistory,
           );

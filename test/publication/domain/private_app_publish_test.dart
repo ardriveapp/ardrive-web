@@ -168,7 +168,7 @@ class _App {
 
 class _Keys implements FileKeyRing {
   @override
-  Future<SecretKey?> keyFor(String fileId) async =>
+  Future<SecretKey?> keyFor(String fileId, {String? dataTxId}) async =>
       SecretKey(List.filled(32, fileId.hashCode & 255));
 }
 
@@ -192,7 +192,8 @@ class _FixedKey implements FileKeyRing {
   final List<int> key;
 
   @override
-  Future<SecretKey?> keyFor(String fileId) async => SecretKey(key);
+  Future<SecretKey?> keyFor(String fileId, {String? dataTxId}) async =>
+      SecretKey(key);
 }
 
 class _NoSnapshots implements DriveStateUploader {

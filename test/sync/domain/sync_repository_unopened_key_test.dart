@@ -131,6 +131,7 @@ void main() {
           any(),
           any(),
           driveId: any(named: 'driveId'),
+          ring: any(named: 'ring'),
           ownerAddress: any(named: 'ownerAddress'),
           currentBlockHeight: any(named: 'currentBlockHeight'),
           onEntityFetched: any(named: 'onEntityFetched'),
@@ -392,6 +393,40 @@ void main() {
     await syncToCompletion();
     await syncToCompletion();
     expect(discovery.calls, 2);
+  });
+
+  test(
+      'a drive with key versions does not read a drive state artifact, whose '
+      "rows don't say which key each was written with", () async {
+    final discovery = _CountingDiscovery();
+    when(() => configService.config).thenReturn(AppConfig(
+      allowedDataItemSizeForTurbo: 0,
+      stripePublishableKey: '',
+      enableSyncFromSnapshot: false,
+      enableSyncFromDriveState: true,
+      autoSync: true,
+    ));
+    syncRepository = SyncRepository(
+      arweave: arweave,
+      driveDao: db.driveDao,
+      configService: configService,
+      batchProcessor: BatchProcessor(),
+      snapshotValidationService: snapshotValidation,
+      userPreferencesRepository: userPreferences,
+      driveStateSyncSource: DriveStateSyncSource(
+        arweave: arweave,
+        discovery: discovery,
+        importer: DriveStateImporter(db.driveDao),
+        reporter: DriveStateOutcomeReporter(sink: (_, __) {}),
+      ),
+    );
+    when(() => arweave.getCurrentBlockHeight()).thenAnswer((_) async => 2000);
+    await insertDrive(lastBlockHeight: 1000);
+    gatewayReturns([folder(rootFolderId)]);
+
+    await db.driveDao.markKeyVersions(driveId);
+    await syncToCompletion();
+    expect(discovery.calls, 0);
   });
 
   test(

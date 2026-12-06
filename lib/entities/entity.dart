@@ -30,6 +30,12 @@ abstract class Entity with TransactionPropertiesMixin {
   @JsonKey(includeFromJson: false, includeToJson: false)
   DateTime createdAt = DateTime.now();
 
+  /// Which of its drive's keys opened this entity: a `Drive-Key-Id`, or null
+  /// for the drive's original key and for a public entity. Set by the
+  /// reader (docs/ArweaveFS.md, "Drive key versions").
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  String? driveKeyId;
+
   Entity(this._crypto);
 
   /// Returns a [Transaction] with the entity's data along with the appropriate tags.

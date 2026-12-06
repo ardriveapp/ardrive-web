@@ -34,6 +34,11 @@ part 'drive_order.dart';
 part 'folder_node.dart';
 part 'folder_with_contents.dart';
 
+/// Which of a drive's keys a file's metadata and data are under: a
+/// `Drive-Key-Id`, null for the original key. [dataDriveKeyId] null means
+/// the data is under the metadata's key.
+typedef FileKeyIds = ({String? driveKeyId, String? dataDriveKeyId});
+
 @DriftAccessor(include: {'../../queries/drive_queries.drift'})
 class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
   final _uuid = const Uuid();
@@ -1479,6 +1484,36 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     }
 
     return getDriveKey(driveId, profileKey);
+  }
+
+  /// Which of [driveId]'s keys [fileId] is under, as sync recorded it: the
+  /// key of its metadata and the key of its data (docs/ArweaveFS.md, "Drive
+  /// key versions"). Of the file as it is now or, with [dataTxId], of its
+  /// newest revision with that data. Null when this device has no such row.
+  Future<FileKeyIds?> fileKeyIds({
+    required String driveId,
+    required String fileId,
+    String? dataTxId,
+  }) async {
+    if (dataTxId == null) {
+      final row = await (select(fileEntries)
+            ..where((f) => f.driveId.equals(driveId) & f.id.equals(fileId)))
+          .getSingleOrNull();
+      return row == null
+          ? null
+          : (driveKeyId: row.driveKeyId, dataDriveKeyId: row.dataDriveKeyId);
+    }
+    final row = await (select(fileRevisions)
+          ..where((r) =>
+              r.driveId.equals(driveId) &
+              r.fileId.equals(fileId) &
+              r.dataTxId.equals(dataTxId))
+          ..orderBy([(r) => OrderingTerm.desc(r.dateCreated)])
+          ..limit(1))
+        .getSingleOrNull();
+    return row == null
+        ? null
+        : (driveKeyId: row.driveKeyId, dataDriveKeyId: row.dataDriveKeyId);
   }
 
   /// Returns the encryption key for the specified file.

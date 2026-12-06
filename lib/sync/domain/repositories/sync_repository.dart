@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/utils/local_key_value_store.dart';
 import 'package:ardrive/blocs/constants.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
@@ -2911,6 +2912,16 @@ class _SyncRepository implements SyncRepository {
       return lastBlockHeight;
     }
 
+    // An artifact's rows don't say which of a drive's keys each was written
+    // with, and a row with no key id reads as the original key's. Once a
+    // drive's password has changed that would be wrong for every row written
+    // since, so the drive syncs from its transactions, which carry the id.
+    if (await _driveDao.hasKeyVersions(driveId)) {
+      logger.i('${DriveStateOutcomeReporter.logPrefix} $driveId: has key '
+          'versions, so the artifact is not read');
+      return lastBlockHeight;
+    }
+
     try {
       final result = await _driveStateSource.read(
         driveId: driveId,
@@ -3000,6 +3011,7 @@ class _SyncRepository implements SyncRepository {
     logger.i('Syncing drive: ${drive.id}');
 
     DriveKey? driveKey;
+    DriveKeyRing? ring;
 
     if (drive.isPrivate) {
       // Only sync private drives when the user is logged in.
@@ -3020,6 +3032,14 @@ class _SyncRepository implements SyncRepository {
         if (driveKey == null) {
           throw StateError('Drive key not found');
         }
+      }
+      // Every key this device holds, so an item written under an earlier key
+      // (or a later one this device has) still opens. A ring that won't
+      // build syncs with the key above alone, as before key versions.
+      try {
+        ring = await _driveDao.getDriveKeyRing(drive.id, profileKey: cipherKey);
+      } catch (e) {
+        logger.w('Syncing ${drive.id} with its current key only: $e');
       }
     }
 
@@ -3246,6 +3266,7 @@ class _SyncRepository implements SyncRepository {
             transactions: List.from(transactionBuffer),
             drive: drive,
             driveKey: driveKey?.key,
+            ring: ring,
             currentBlockHeight: currentBlockHeight,
             lastBlockHeight: lastBlockHeight,
             transactionParseBatchSize: transactionParseBatchSize,
@@ -3287,6 +3308,7 @@ class _SyncRepository implements SyncRepository {
             transactions: transactionBuffer,
             drive: drive,
             driveKey: driveKey?.key,
+            ring: ring,
             currentBlockHeight: currentBlockHeight,
             lastBlockHeight: lastBlockHeight,
             transactionParseBatchSize: transactionParseBatchSize,
@@ -3361,6 +3383,7 @@ class _SyncRepository implements SyncRepository {
                   transactions: pendingTxBatch,
                   drive: drive,
                   driveKey: driveKey?.key,
+                  ring: ring,
                   currentBlockHeight: currentBlockHeight,
                   lastBlockHeight: lastBlockHeight,
                   transactionParseBatchSize: transactionParseBatchSize,
@@ -3548,6 +3571,7 @@ class _SyncRepository implements SyncRepository {
     required List<DriveEntityHistoryTransactionModel> transactions,
     required Drive drive,
     required SecretKey? driveKey,
+    required DriveKeyRing? ring,
     required int currentBlockHeight,
     required int lastBlockHeight,
     required int transactionParseBatchSize,
@@ -3580,6 +3604,7 @@ class _SyncRepository implements SyncRepository {
       transactions: transactions,
       drive: drive,
       driveKey: driveKey,
+      ring: ring,
       currentBlockHeight: currentBlockHeight,
       lastBlockHeight: lastBlockHeight,
       batchSize: transactionParseBatchSize,
@@ -3608,6 +3633,7 @@ class _SyncRepository implements SyncRepository {
     required List<DriveEntityHistoryTransactionModel> transactions,
     required Drive drive,
     required SecretKey? driveKey,
+    required DriveKeyRing? ring,
     required int lastBlockHeight,
     required int currentBlockHeight,
     required int batchSize,
@@ -3707,6 +3733,7 @@ class _SyncRepository implements SyncRepository {
             driveKey,
             lastBlockHeight,
             driveId: drive.id,
+            ring: ring,
             ownerAddress: ownerAddress,
             currentBlockHeight: currentBlockHeight,
             // The count of what is *done*, as each one finishes - not what has
