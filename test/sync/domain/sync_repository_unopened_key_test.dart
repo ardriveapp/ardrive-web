@@ -327,7 +327,7 @@ void main() {
 
   test(
       'a held drive does not read a drive state artifact, which could start '
-      'it above what held it', () async {
+      'it above what held it, even after a restart', () async {
     final discovery = _CountingDiscovery();
     when(() => configService.config).thenReturn(AppConfig(
       allowedDataItemSizeForTurbo: 0,
@@ -336,20 +336,22 @@ void main() {
       enableSyncFromDriveState: true,
       autoSync: true,
     ));
-    syncRepository = SyncRepository(
-      arweave: arweave,
-      driveDao: db.driveDao,
-      configService: configService,
-      batchProcessor: BatchProcessor(),
-      snapshotValidationService: snapshotValidation,
-      userPreferencesRepository: userPreferences,
-      driveStateSyncSource: DriveStateSyncSource(
-        arweave: arweave,
-        discovery: discovery,
-        importer: DriveStateImporter(db.driveDao),
-        reporter: DriveStateOutcomeReporter(sink: (_, __) {}),
-      ),
-    );
+    // A new repository is what an app restart starts with.
+    void startApp() => syncRepository = SyncRepository(
+          arweave: arweave,
+          driveDao: db.driveDao,
+          configService: configService,
+          batchProcessor: BatchProcessor(),
+          snapshotValidationService: snapshotValidation,
+          userPreferencesRepository: userPreferences,
+          driveStateSyncSource: DriveStateSyncSource(
+            arweave: arweave,
+            discovery: discovery,
+            importer: DriveStateImporter(db.driveDao),
+            reporter: DriveStateOutcomeReporter(sink: (_, __) {}),
+          ),
+        );
+    startApp();
     when(() => arweave.getCurrentBlockHeight()).thenAnswer((_) async => 2000);
     await insertDrive(lastBlockHeight: 1000);
     gatewayReturns(historyWithAnOrphan(),
@@ -359,6 +361,12 @@ void main() {
     expect(discovery.calls, 1);
 
     // The stub tells the history pass from the pending one by order.
+    gatewayReturns(historyWithAnOrphan(),
+        unopened: ['tx-800'], lowestUnopened: 800);
+    await syncToCompletion();
+    expect(discovery.calls, 1);
+
+    startApp();
     gatewayReturns(historyWithAnOrphan(),
         unopened: ['tx-800'], lowestUnopened: 800);
     await syncToCompletion();

@@ -176,6 +176,24 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
         mode: InsertMode.insertOrIgnore,
       );
 
+  /// Whether [driveId]'s last sync found entities its key doesn't open
+  /// (SyncRepository): no drive state artifact is read for it until a sync
+  /// finds none.
+  Future<bool> isHeldForKeys(DriveID driveId) async =>
+      await (select(attachedDatabase.drivesHeldForKeys)
+            ..where((d) => d.driveId.equals(driveId)))
+          .getSingleOrNull() !=
+      null;
+
+  Future<void> setHeldForKeys(DriveID driveId, {required bool held}) => held
+      ? into(attachedDatabase.drivesHeldForKeys).insert(
+          DrivesHeldForKeysCompanion.insert(driveId: driveId),
+          mode: InsertMode.insertOrIgnore,
+        )
+      : (delete(attachedDatabase.drivesHeldForKeys)
+            ..where((d) => d.driveId.equals(driveId)))
+          .go();
+
   /// Keeps the rest of [ring] beside the drive's current key, which the
   /// caller stores as it stores any drive key ([writeDriveEntity],
   /// [putDriveKeyInMemory] or [keepDriveKeyForSession]), before or after

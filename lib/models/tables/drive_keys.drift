@@ -22,3 +22,12 @@ CREATE TABLE drive_keys (
 CREATE TABLE drives_with_key_versions (
     driveId TEXT NOT NULL PRIMARY KEY
 );
+
+-- Drives whose last sync found entities their key doesn't open: their sync
+-- position is kept just below them, and no drive state artifact is read for
+-- them, since one could start the walk above them. Kept across restarts;
+-- removed by the drive's next sync that finds none. Sign-out deletes this
+-- with every table.
+CREATE TABLE drives_held_for_keys (
+    driveId TEXT NOT NULL PRIMARY KEY
+);

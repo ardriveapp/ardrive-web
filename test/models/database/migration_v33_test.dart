@@ -77,7 +77,7 @@ void main() {
           .data
           .values
           .single,
-      33,
+      upgraded.schemaVersion,
     );
   }
 

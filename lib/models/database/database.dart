@@ -54,7 +54,7 @@ class Database extends _$Database {
   }
 
   @override
-  int get schemaVersion => 33;
+  int get schemaVersion => 34;
   @override
   MigrationStrategy get migration => MigrationStrategy(
         // Both run in one transaction, which also stamps the new version, so
@@ -296,6 +296,17 @@ class Database extends _$Database {
               await _addColumn(m, fileEntries, fileEntries.dataDriveKeyId);
               await _addColumn(m, fileRevisions, fileRevisions.driveKeyId);
               await _addColumn(m, fileRevisions, fileRevisions.dataDriveKeyId);
+            }
+
+            if (from < 34) {
+              logger.d('Migrating schema from v33 to v34');
+
+              // Drives held for entities their key doesn't open, kept across
+              // restarts (SyncRepository). None are held to begin with.
+              await customStatement(
+                'CREATE TABLE IF NOT EXISTS drives_held_for_keys '
+                '(driveId TEXT NOT NULL PRIMARY KEY)',
+              );
             }
 
             await _stampSchemaVersion();
