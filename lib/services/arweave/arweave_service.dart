@@ -1963,8 +1963,10 @@ class ArweaveService {
     //
     // Only the earliest block can hold the creation, and a busy one can
     // run past a page: pages are read until one reaches a later block.
-    TransactionCommonMixin? earliest;
-    (int, int)? earliestAt;
+    // Every valid entry of the earliest block seen so far, with its
+    // Unix-Time (null when it has none usable).
+    int? earliestHeight;
+    var inEarliest = <(TransactionCommonMixin, int?)>[];
     String? after;
     for (var page = 0;; page++) {
       if (page == earliestDriveTxMaxPages) {
@@ -1988,19 +1990,20 @@ class ArweaveService {
         final tags = edge.node.tags.map((e) => Tag(e.name, e.value)).toList();
         final height = edge.node.block?.height;
         if (height == null) continue;
-        if (earliestAt != null && height > earliestAt.$1) reachedLater = true;
+        if (earliestHeight != null && height > earliestHeight) {
+          reachedLater = true;
+        }
         if (!doesTagsContainValidArFSVersion(tags)) continue;
         final unixTime = int.tryParse(edge.node.tags
                 .where((t) => t.name == EntityTag.unixTime)
                 .firstOrNull
                 ?.value ??
             '');
-        final at = (height, unixTime ?? 0);
-        if (earliestAt == null ||
-            at.$1 < earliestAt.$1 ||
-            (at.$1 == earliestAt.$1 && at.$2 < earliestAt.$2)) {
-          earliest = edge.node;
-          earliestAt = at;
+        if (earliestHeight == null || height < earliestHeight) {
+          earliestHeight = height;
+          inEarliest = [(edge.node, unixTime)];
+        } else if (height == earliestHeight) {
+          inEarliest.add((edge.node, unixTime));
         }
       }
       if (edges.isEmpty ||
@@ -2010,7 +2013,19 @@ class ArweaveService {
       }
       after = edges.last.cursor;
     }
-    return earliest;
+    if (inEarliest.isEmpty) return null;
+    if (inEarliest.length == 1) return inEarliest.single.$1;
+    // Several in the first block: only Unix-Time tells the creation, so one
+    // without it makes the choice a guess, and a guess here would call the
+    // right password wrong.
+    if (inEarliest.any((e) => e.$2 == null)) {
+      throw StateError('the first block of $driveId has an undated entry');
+    }
+    var earliest = inEarliest.first;
+    for (final entry in inEarliest.skip(1)) {
+      if (entry.$2! < earliest.$2!) earliest = entry;
+    }
+    return earliest.$1;
   }
 
   /// The newest valid metadata transaction of [driveId] by [driveOwner], or

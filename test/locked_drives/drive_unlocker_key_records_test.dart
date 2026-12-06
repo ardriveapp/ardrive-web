@@ -98,6 +98,8 @@ void main() {
   late Set<String> unreadableBodies;
   // Bodies a gateway hands back empty, with a success status.
   late Set<String> cutShortBodies;
+  // Data sizes as indexed, for bodies too big to be records.
+  late Map<String, int> declaredSizes;
 
   /// Runs while a listing is read: what lands meanwhile.
   Future<void> Function()? onListed;
@@ -120,6 +122,7 @@ void main() {
     listingFails = false;
     unreadableBodies = {};
     cutShortBodies = {};
+    declaredSizes = {};
     onListed = null;
     reader = DriveKeyRecordReader(
       page: (owner, {driveId, required after}) async {
@@ -132,6 +135,7 @@ void main() {
         if (cutShortBodies.contains(txId)) return Uint8List(0);
         return bodies[txId]!;
       },
+      declaredSize: (txId) async => declaredSizes[txId],
     );
     unlocker = DriveUnlocker(
       crypto: ArDriveCrypto(),
@@ -328,6 +332,22 @@ void main() {
     final result = await attempt(drive, 'old');
 
     expect(result.opened, isFalse);
+  });
+
+  test(
+      'a key marked stale only by a record later found to be junk: the '
+      'original password opens the drive', () async {
+    final drive = await createdWith('old');
+    postJunkRecord();
+    const tooBig = DriveKeyRecordReader.maxRecordLength + 1;
+    bodies[posted.first.id] = Uint8List(tooBig);
+    declaredSizes[posted.first.id] = tooBig;
+    session.setKeyStale(_drive, true);
+
+    final result = await attempt(drive, 'old');
+
+    expect(result.opened, isTrue);
+    expect(session.keyIsStale(_drive), isFalse);
   });
 
   test('the new password opens it with the new key and the whole ring',
