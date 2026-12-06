@@ -1,6 +1,11 @@
-query EarliestDriveEntityWithId($driveId: String!, $owner: String!) {
+query EarliestDriveEntityWithId(
+  $driveId: String!
+  $owner: String!
+  $after: String
+) {
   transactions(
     first: 10
+    after: $after
     sort: HEIGHT_ASC
     owners: [$owner]
     tags: [
@@ -13,6 +18,9 @@ query EarliestDriveEntityWithId($driveId: String!, $owner: String!) {
         ...TransactionCommon
       }
       cursor
+    }
+    pageInfo {
+      hasNextPage
     }
   }
 }

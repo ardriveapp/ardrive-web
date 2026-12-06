@@ -46,11 +46,17 @@ class _PausedDriveDao extends DriveDao {
   final memoryRelease = Completer<void>();
   bool rowWritten = false;
 
+  /// Completes when a second key is put in memory: with the first one
+  /// paused, that is another writer's first write.
+  final secondMemoryPut = Completer<void>();
+  var _memoryPuts = 0;
+
   @override
   Future<void> putDriveKeyInMemory({
     required String driveID,
     required DriveKey driveKey,
   }) async {
+    if (++_memoryPuts == 2) secondMemoryPut.complete();
     if (pauseMemory && !memoryPaused.isCompleted) {
       memoryPaused.complete();
       await memoryRelease.future;
@@ -311,6 +317,17 @@ void main() {
 
     expect(result.opened, isTrue);
     expect(result.ring, isNull);
+  });
+
+  test(
+      'a drive this session saw named under a key it lacks is not put back '
+      'on its original key by an empty listing', () async {
+    final drive = await createdWith('old');
+    session.setKeyStale(_drive, true);
+
+    final result = await attempt(drive, 'old');
+
+    expect(result.opened, isFalse);
   });
 
   test('the new password opens it with the new key and the whole ring',
@@ -588,16 +605,21 @@ void main() {
           driveId: _drive,
           password: 'new',
           tryOthers: false);
-      // Unlock has read and opened the records and waits for the lock.
+      // Unlock has read and opened the records and waits for the lock. Were
+      // it let through, its first write would follow at once: give it the
+      // chance.
       await waiting.future;
-      for (var i = 0; i < 20; i++) {
-        await Future<void>.delayed(Duration.zero);
-      }
+      await Future.any([
+        dao.secondMemoryPut.future,
+        Future<void>.delayed(const Duration(milliseconds: 300)),
+      ]);
+      final unlockWroteDuringDiscovery = dao.secondMemoryPut.isCompleted;
       final rowWrittenDuringDiscovery = dao.rowWritten;
       dao.memoryRelease.complete();
       final found = await discovering;
       final result = await unlocking;
 
+      expect(unlockWroteDuringDiscovery, isFalse);
       expect(rowWrittenDuringDiscovery, isFalse);
       expect(found.opened, isTrue);
       expect(result.openedDriveIds, [_drive]);
@@ -627,6 +649,34 @@ void main() {
           tryOthers: false);
 
       expect(result.openedDriveIds, [_drive]);
+    });
+
+    test(
+        'a record cut short beside an opened one under the same key id is '
+        'read again on the next Unlock, where it contradicts', () async {
+      final drive = await changedOnce();
+      final other = await changedKey('new', _keyId2);
+      await change('new', _keyId1, [await originalOf(drive.first), other]);
+      cutShortBodies = {posted.first.id};
+
+      final first = await unlocker.unlock(
+          wallet: wallet,
+          profileKey: deviceKey,
+          driveId: _drive,
+          password: 'new',
+          tryOthers: false);
+      expect(first.openedDriveIds, [_drive]);
+
+      cutShortBodies = {};
+      final again = await unlocker.unlock(
+          wallet: wallet,
+          profileKey: deviceKey,
+          driveId: _drive,
+          password: 'new',
+          tryOthers: false);
+
+      expect(again.openedDriveIds, isEmpty,
+          reason: 'read whole, the two records for one key id disagree');
     });
 
     test('keeps the whole ring with the key, on the row and beside it',

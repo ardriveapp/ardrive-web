@@ -1944,6 +1944,10 @@ class ArweaveService {
     }
   }
 
+  /// How many pages [getEarliestDriveTx] reads before giving up: a hundred
+  /// revisions of one drive in its first block is not a drive anyone made.
+  static const earliestDriveTxMaxPages = 10;
+
   /// The first metadata transaction of [driveId] by [driveOwner]: the drive
   /// as it was created, which is always under its original key. Null when
   /// none is mined yet. Throws when GraphQL can't answer.
@@ -1952,37 +1956,59 @@ class ArweaveService {
     String driveOwner, {
     int maxRetries = defaultMaxRetries,
   }) async {
-    final data = (await graphQLRetry.execute(
-      EarliestDriveEntityWithIdQuery(
-        variables: EarliestDriveEntityWithIdArguments(
-            driveId: driveId, owner: driveOwner),
-      ),
-      maxAttempts: maxRetries,
-    ))
-        .data;
-    if (data == null) throw StateError('GraphQL returned no data');
     // The first mined one by block, then by Unix-Time within a block, as
     // drive history orders them: the index orders by height only, so a
     // revision in the creation's block can come back before it. One still
     // pending has no block to order by.
+    //
+    // Only the earliest block can hold the creation, and a busy one can
+    // run past a page: pages are read until one reaches a later block.
     TransactionCommonMixin? earliest;
     (int, int)? earliestAt;
-    for (final edge in data.transactions.edges) {
-      final tags = edge.node.tags.map((e) => Tag(e.name, e.value)).toList();
-      final height = edge.node.block?.height;
-      if (height == null || !doesTagsContainValidArFSVersion(tags)) continue;
-      final unixTime = int.tryParse(edge.node.tags
-              .where((t) => t.name == EntityTag.unixTime)
-              .firstOrNull
-              ?.value ??
-          '');
-      final at = (height, unixTime ?? 0);
-      if (earliestAt == null ||
-          at.$1 < earliestAt.$1 ||
-          (at.$1 == earliestAt.$1 && at.$2 < earliestAt.$2)) {
-        earliest = edge.node;
-        earliestAt = at;
+    String? after;
+    for (var page = 0;; page++) {
+      if (page == earliestDriveTxMaxPages) {
+        throw StateError('the first block of $driveId never ended');
       }
+      final data = (await graphQLRetry.execute(
+        EarliestDriveEntityWithIdQuery(
+          variables: EarliestDriveEntityWithIdArguments(
+            driveId: driveId,
+            owner: driveOwner,
+            after: after,
+          ),
+        ),
+        maxAttempts: maxRetries,
+      ))
+          .data;
+      if (data == null) throw StateError('GraphQL returned no data');
+      final edges = data.transactions.edges;
+      var reachedLater = false;
+      for (final edge in edges) {
+        final tags = edge.node.tags.map((e) => Tag(e.name, e.value)).toList();
+        final height = edge.node.block?.height;
+        if (height == null) continue;
+        if (earliestAt != null && height > earliestAt.$1) reachedLater = true;
+        if (!doesTagsContainValidArFSVersion(tags)) continue;
+        final unixTime = int.tryParse(edge.node.tags
+                .where((t) => t.name == EntityTag.unixTime)
+                .firstOrNull
+                ?.value ??
+            '');
+        final at = (height, unixTime ?? 0);
+        if (earliestAt == null ||
+            at.$1 < earliestAt.$1 ||
+            (at.$1 == earliestAt.$1 && at.$2 < earliestAt.$2)) {
+          earliest = edge.node;
+          earliestAt = at;
+        }
+      }
+      if (edges.isEmpty ||
+          reachedLater ||
+          !data.transactions.pageInfo.hasNextPage) {
+        break;
+      }
+      after = edges.last.cursor;
     }
     return earliest;
   }

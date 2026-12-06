@@ -582,13 +582,17 @@ class DriveUnlocker {
 
   /// [driveId]'s `drive-key` records. A drive this device knows was changed
   /// must have some: a gateway that lists none is behind or hiding them, and
-  /// the drive must not go back to its original key.
+  /// the drive must not go back to its original key. Known as stored key
+  /// versions, or as a key this session saw named that it didn't hold
+  /// (stale), which discovery can learn before any version is stored.
   Future<List<PostedDriveKeyRecord>> _recordsOf(
       String owner, String driveId) async {
     final reader = _keyRecords;
     if (reader == null) return const [];
     final records = await reader.recordsOf(owner, driveId);
-    if (records.isEmpty && await _driveDao.hasKeyVersions(driveId)) {
+    if (records.isEmpty &&
+        (_session.keyIsStale(driveId) ||
+            await _driveDao.hasKeyVersions(driveId))) {
       throw const DriveKeyRecordsUnreadException(
           'a changed drive with no records listed');
     }
@@ -643,7 +647,7 @@ class DriveUnlocker {
     // every pass.
     if (!forSync) {
       _keyRecords?.forgetBodies(switch (outcome) {
-        DriveKeyRecordsOpened(:final unopenedTxIds) => unopenedTxIds,
+        DriveKeyRecordsOpened(:final failedTxIds) => failedTxIds,
         _ => [for (final r in records) r.txId],
       });
     }

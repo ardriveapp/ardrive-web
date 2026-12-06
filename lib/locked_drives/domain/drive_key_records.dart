@@ -297,7 +297,11 @@ sealed class DriveKeyRecordsOutcome {
 /// At least one record opened: [ring] holds every key the opened records
 /// give, and its current key is the one new writes use.
 class DriveKeyRecordsOpened extends DriveKeyRecordsOutcome {
-  const DriveKeyRecordsOpened(this.ring, {required this.unopenedTxIds});
+  const DriveKeyRecordsOpened(
+    this.ring, {
+    required this.unopenedTxIds,
+    this.failedTxIds = const [],
+  });
 
   final DriveKeyRing ring;
 
@@ -305,6 +309,11 @@ class DriveKeyRecordsOpened extends DriveKeyRecordsOutcome {
   /// (two devices changed it at once), or junk. The drive stays read-only
   /// while there are any, until the user resolves them.
   final List<String> unopenedTxIds;
+
+  /// Every record that didn't open, [unopenedTxIds] and those under a key id
+  /// another record did open. Either may have come back cut short, and read
+  /// whole it may contradict the others.
+  final List<String> failedTxIds;
 }
 
 /// No record opened.
@@ -341,6 +350,7 @@ Future<DriveKeyRecordsOutcome> openDriveKeyRecords({
 }) async {
   final opened = <DriveKeyVersion, OpenedDriveKeyRecord>{};
   final unopened = <String>[];
+  final failed = <String>[];
 
   final unopenedByKeyId = <String, List<String>>{};
   // One derivation per key id; every record is still opened.
@@ -363,6 +373,7 @@ Future<DriveKeyRecordsOutcome> openDriveKeyRecords({
       );
     } on DriveKeyRecordException {
       unopenedByKeyId.putIfAbsent(key.id, () => []).add(record.txId);
+      failed.add(record.txId);
       continue;
     }
     final earlier = opened[key];
@@ -386,6 +397,7 @@ Future<DriveKeyRecordsOutcome> openDriveKeyRecords({
     return DriveKeyRecordsOpened(
       DriveKeyRing.fromRecords(opened),
       unopenedTxIds: unopened,
+      failedTxIds: failed,
     );
   } on DriveKeyRecordException catch (e) {
     return DriveKeyRecordsContradict(e.reason);
