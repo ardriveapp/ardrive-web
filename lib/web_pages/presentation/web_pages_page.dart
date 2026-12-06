@@ -535,13 +535,14 @@ class _WebPageActions {
       final hasPassword = slotsOf(app.settings, allowApp: true)
           .any((slot) => slot['type'] == 'password');
       String? key;
-      final driveKey = profile is ProfileLoggedIn
-          ? await driveDao.getDriveKey(page.driveId, profile.user.cipherKey)
+      final ring = profile is ProfileLoggedIn
+          ? await driveDao.getDriveKeyRing(page.driveId,
+              profileKey: profile.user.cipherKey)
           : null;
-      if (driveKey != null) {
-        final bytes = await ownerPublicationKey(
-            app.settings, await driveKey.key.extractBytes(),
-            allowApp: true);
+      if (ring != null) {
+        final bytes = (await ownerPublicationKeyOnRing(app.settings, ring,
+                allowApp: true))
+            ?.key;
         key = bytes == null ? null : b64u(bytes);
         // The drive is open but its key doesn't open the app's owner slot:
         // a failed read, not a locked drive.
@@ -562,14 +563,13 @@ class _WebPageActions {
     final repository = context.read<PublicationRepository>();
     if (profile is! ProfileLoggedIn) return null;
     try {
-      final driveKey =
-          await driveDao.getDriveKey(page.driveId, profile.user.cipherKey);
-      if (driveKey == null) return null;
+      final ring = await driveDao.getDriveKeyRing(page.driveId,
+          profileKey: profile.user.cipherKey);
+      if (ring == null) return null;
       final content = await repository.readContent(publication.latest.txId);
       final settings = content.config.sealed?.settings;
       if (settings == null) return null;
-      final key = await ownerPublicationKey(
-          settings, await driveKey.key.extractBytes());
+      final key = (await ownerPublicationKeyOnRing(settings, ring))?.key;
       if (key == null) _keyReadFailed = 'page';
       return key == null ? null : b64u(key);
     } catch (e) {

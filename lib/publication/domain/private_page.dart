@@ -1,6 +1,7 @@
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/drive_state/domain/drive_state_creation_service.dart';
 import 'package:ardrive/drive_state/domain/drive_state_entity.dart';
 import 'package:ardrive/publication/domain/password_charset.dart';
@@ -114,6 +115,25 @@ Future<Uint8List?> ownerPublicationKey(
     if (e.code == SealErrorCode.noMatch) return null;
     rethrow;
   }
+}
+
+/// [ownerPublicationKey] with each of a drive's keys, newest first. A page
+/// published before the drive's password changed has its owner slot under
+/// an earlier key (docs/ArweaveFS.md, "Drive key versions"). Gives the
+/// publication key and the drive key that opened it, which also opens the
+/// page's sealed block; null when no key on [ring] does.
+Future<({Uint8List key, List<int> driveKey})?> ownerPublicationKeyOnRing(
+  Map<String, dynamic> settings,
+  DriveKeyRing ring, {
+  Sealing? sealing,
+  bool allowApp = false,
+}) async {
+  for (final driveKey in ring.inTrialOrder(ring.current.id)) {
+    final key = await ownerPublicationKey(settings, driveKey.bytes,
+        sealing: sealing, allowApp: allowApp);
+    if (key != null) return (key: key, driveKey: driveKey.bytes);
+  }
+  return null;
 }
 
 /// The slots of a page's next version. An update carries [previous] forward
