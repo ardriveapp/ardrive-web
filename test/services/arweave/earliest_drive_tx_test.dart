@@ -49,7 +49,10 @@ class _Answers extends GraphQLRetry {
 }
 
 Map<String, dynamic> _edge(String id,
-        {int? height, required int unixTime, bool dated = true}) =>
+        {int? height,
+        required int unixTime,
+        bool dated = true,
+        String? keyId}) =>
     {
       'cursor': id,
       'node': {
@@ -63,6 +66,7 @@ Map<String, dynamic> _edge(String id,
           {'name': 'Entity-Type', 'value': 'drive'},
           {'name': 'Drive-Id', 'value': 'drive'},
           if (dated) {'name': 'Unix-Time', 'value': '$unixTime'},
+          if (keyId != null) {'name': 'Drive-Key-Id', 'value': keyId},
         ],
       },
     };
@@ -157,6 +161,28 @@ void main() {
     ]);
 
     expect(service.getEarliestDriveTx('drive', 'owner'), throwsStateError);
+  });
+
+  test('the same second under different keys is an error, not a guess',
+      () async {
+    service.graphQLRetry = _Answers([
+      _edge('changed', height: 10, unixTime: 1000, keyId: 'k1'),
+      _edge('creation', height: 10, unixTime: 1000),
+      _edge('later', height: 11, unixTime: 500),
+    ]);
+
+    expect(service.getEarliestDriveTx('drive', 'owner'), throwsStateError);
+  });
+
+  test('the same entry posted twice in one second is still the creation',
+      () async {
+    service.graphQLRetry = _Answers([
+      _edge('retry', height: 10, unixTime: 1000),
+      _edge('creation', height: 10, unixTime: 1000),
+      _edge('revision', height: 10, unixTime: 1001, keyId: 'k1'),
+    ]);
+
+    expect((await service.getEarliestDriveTx('drive', 'owner'))?.id, 'retry');
   });
 
   test('an undated entry alone in the first block is the creation', () async {

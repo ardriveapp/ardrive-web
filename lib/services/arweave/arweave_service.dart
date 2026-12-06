@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/core/crypto/drive_key_versions.dart';
@@ -2021,11 +2022,22 @@ class ArweaveService {
     if (inEarliest.any((e) => e.$2 == null)) {
       throw StateError('the first block of $driveId has an undated entry');
     }
-    var earliest = inEarliest.first;
-    for (final entry in inEarliest.skip(1)) {
-      if (entry.$2! < earliest.$2!) earliest = entry;
+    final first = inEarliest.map((e) => e.$2!).reduce(math.min);
+    final atFirst = [
+      for (final e in inEarliest)
+        if (e.$2 == first) e.$1,
+    ];
+    // Entries posted in the same second have no order. The same entry posted
+    // twice (a retry) is still the creation; ones under different keys make
+    // the choice a guess.
+    String? keyIdOf(TransactionCommonMixin tx) =>
+        tx.tags.where((t) => t.name == driveKeyIdTag).firstOrNull?.value;
+    if (atFirst.map(keyIdOf).toSet().length > 1) {
+      throw StateError(
+          'the first block of $driveId has entries of the same second under '
+          'different keys');
     }
-    return earliest.$1;
+    return atFirst.first;
   }
 
   /// The newest valid metadata transaction of [driveId] by [driveOwner], or
