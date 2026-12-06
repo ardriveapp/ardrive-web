@@ -97,6 +97,9 @@ class _DriveFileKeys implements FileKeyRing {
     );
     if (ids == null && dataTxId != null) {
       ids = await _driveDao.fileKeyIds(driveId: _driveId, fileId: fileId);
+      // Data no revision here names, of a file this device has: the file's
+      // key may be another data's. With one key there is no other.
+      if (ids != null && _ring.hasVersions) return null;
     }
     final DriveKeyVersion? driveKey;
     if (ids == null) {

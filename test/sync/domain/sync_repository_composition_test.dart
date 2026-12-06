@@ -113,6 +113,18 @@ class _FailingDriveDao extends DriveDao {
   }
 }
 
+/// A drive whose keys don't load: a stored earlier key that won't unwrap.
+class _RingFailsDriveDao extends DriveDao {
+  _RingFailsDriveDao(super.db);
+
+  @override
+  Future<DriveKeyRing?> getDriveKeyRing(
+    DriveID driveId, {
+    SecretKey? profileKey,
+  }) =>
+      throw StateError('an earlier key did not unwrap');
+}
+
 class _AcceptingValidation implements SnapshotValidationService {
   final asked = <String>[];
 
@@ -648,6 +660,44 @@ void main() {
     expect(ringsGiven, everyElement(isA<DriveKeyRing>()));
     expect(await ringsGiven.first!.current.key.extractBytes(),
         await driveKey.extractBytes());
+  });
+
+  group('when the drive\'s keys don\'t load', () {
+    Future<List<SyncProgress>> syncWithRingFailing() async {
+      final dao = _RingFailsDriveDao(db);
+      await dao.putDriveKeyInMemory(
+        driveID: driveId,
+        driveKey: DriveKey(driveKey, false),
+      );
+      buildRepository(enableSyncFromDriveState: false, driveDao: dao);
+      return sync();
+    }
+
+    Future<int?> watermark() async =>
+        (await db.driveDao.driveById(driveId: driveId).getSingle())
+            .lastBlockHeight;
+
+    test('a drive whose password changed is not synced with one key', () async {
+      plantedInGql.add(const _PlantedTx(fileId: 'file-from-gql', height: 1900));
+      await db.driveDao.markKeyVersions(driveId);
+
+      final progress = await syncWithRingFailing();
+
+      expect(progress.last.failedDriveIds, contains(driveId));
+      expect(ringsGiven, isEmpty, reason: 'nothing was parsed');
+      expect(await watermark(), localWatermark);
+    });
+
+    test('a drive whose password never changed syncs with its one key',
+        () async {
+      plantedInGql.add(const _PlantedTx(fileId: 'file-from-gql', height: 1900));
+
+      final progress = await syncWithRingFailing();
+
+      expect(progress.last.failedDriveIds, isEmpty);
+      expect(ringsGiven, isNotEmpty);
+      expect(ringsGiven, everyElement(equals(null)));
+    });
   });
 
   group('an artifact and snapshots above it', () {

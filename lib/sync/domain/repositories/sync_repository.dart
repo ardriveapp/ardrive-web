@@ -3034,12 +3034,22 @@ class _SyncRepository implements SyncRepository {
         }
       }
       // Every key this device holds, so an item written under an earlier key
-      // (or a later one this device has) still opens. A ring that won't
-      // build syncs with the key above alone, as before key versions.
+      // (or a later one this device has) still opens.
+      Object? ringError;
       try {
         ring = await _driveDao.getDriveKeyRing(drive.id, profileKey: cipherKey);
       } catch (e) {
-        logger.w('Syncing ${drive.id} with its current key only: $e');
+        ringError = e;
+      }
+      if (ring == null) {
+        // The key above alone is every key of a drive whose password never
+        // changed. Of one that changed it is not: rows it opened would be
+        // recorded as under the original key, which they are not. That
+        // drive fails this sync instead, its watermark where it was.
+        if (await _driveDao.hasKeyVersions(drive.id)) {
+          throw StateError('The keys of ${drive.id} did not load: $ringError');
+        }
+        logger.w('Syncing ${drive.id} with its one key: $ringError');
       }
     }
 

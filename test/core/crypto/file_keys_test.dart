@@ -101,6 +101,13 @@ void main() {
         .called(1);
   });
 
+  test('with one key, data no revision here names still opens', () async {
+    ringIs(unchanged, profileKey: cipherKey);
+    idsAre(null, dataTxId: 'unknown-data');
+
+    expect(await keyOf(dataTxId: 'unknown-data'), await derived(original));
+  });
+
   group('a drive whose password has changed', () {
     setUp(() => ringIs(changed, profileKey: cipherKey));
 
@@ -146,8 +153,16 @@ void main() {
       expect(await keyOf(), await derived(key1));
     });
 
-    test('data with no revision row here falls back to the file', () async {
+    test('data no revision here names gives no key: it may be another\'s',
+        () async {
       idsAre((driveKeyId: keyId1, dataDriveKeyId: null));
+      idsAre(null, dataTxId: 'unknown-data');
+
+      expect(await keyOf(dataTxId: 'unknown-data'), isNull);
+    });
+
+    test('data of a file not synced here takes the current key', () async {
+      idsAre(null);
       idsAre(null, dataTxId: 'unknown-data');
 
       expect(await keyOf(dataTxId: 'unknown-data'), await derived(key1));

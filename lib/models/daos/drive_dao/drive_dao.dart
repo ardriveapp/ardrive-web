@@ -473,6 +473,14 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
         ));
 
     if (row == null || row.encryptedKey == null || profileKey == null) {
+      // As [getDriveKey]: a signed-in profile's private row with no key has
+      // its key in memory only when kept for this session.
+      if (row != null &&
+          profileKey != null &&
+          row.privacy == DrivePrivacyTag.private &&
+          !_sessionHeldDriveIds.contains(driveId)) {
+        return null;
+      }
       final inMemory = await getDriveKeyFromMemory(driveId);
       if (inMemory == null) return null;
       final bytes = await inMemory.key.extractBytes();
