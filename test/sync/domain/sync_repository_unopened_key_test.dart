@@ -515,6 +515,26 @@ void main() {
     expect(await folderIds(), isNot(contains('missing-folder')));
   });
 
+  test(
+      'a held drive reads its pending transactions even with none of this '
+      'device\'s own pending', () async {
+    await insertDrive(lastBlockHeight: 40);
+    await uploadStillPending();
+    gatewayReturns(historyWithAnOrphan(), unopenedPending: ['tx-150']);
+    await syncToCompletion();
+    expect(await db.driveDao.isHeldForKeys(driveId), isTrue);
+
+    // This device's upload is mined; what held the drive, another
+    // device's, is still pending.
+    await db.customStatement('DELETE FROM file_revisions');
+    await db.customStatement('DELETE FROM network_transactions');
+    gatewayReturns(historyWithAnOrphan(), unopenedPending: ['tx-150']);
+    await syncToCompletion();
+
+    expect(await db.driveDao.isHeldForKeys(driveId), isTrue);
+    expect(await savedPosition(), 40);
+  });
+
   test('a held drive already below what held it is not moved', () async {
     await insertDrive(lastBlockHeight: 40);
     gatewayReturns(historyWithAnOrphan(),
