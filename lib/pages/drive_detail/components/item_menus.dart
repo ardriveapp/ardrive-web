@@ -295,8 +295,10 @@ List<ArDriveDropdownItem> driveMenuItems(
     ],
     [
       // Read only here: a drive you own is never detached, and the profile
-      // is only asked about one you don't.
-      if (!isOwner && context.read<ProfileCubit>().state is ProfileLoggedIn)
+      // is only asked about one you don't. Owned, not [isOwner]: a drive of
+      // yours that is read-only on this device (ReadOnlyDrives) offers no
+      // writes but is still yours.
+      if (!isOwner && _signedInWithout(context, drive))
         _item(
           strings.detachDriveAction,
           ArDriveIcons.detach(size: defaultIconSize),
@@ -640,4 +642,11 @@ List<ArDriveDropdownItem> fileMenuItems(
         ),
     ],
   ]);
+}
+
+/// Whether someone is signed in, with a wallet that doesn't own [drive].
+bool _signedInWithout(BuildContext context, Drive drive) {
+  final profile = context.read<ProfileCubit>().state;
+  return profile is ProfileLoggedIn &&
+      profile.user.walletAddress != drive.ownerAddress;
 }

@@ -439,6 +439,7 @@ class AppState extends State<App> {
             userRepository: context.read<UserRepository>(),
             profileCubit: context.read<ProfileCubit>(),
             driveDao: context.read<DriveDao>(),
+            readOnlyDrives: readOnlyDrivesOf(context),
           ),
         ),
         BlocProvider(

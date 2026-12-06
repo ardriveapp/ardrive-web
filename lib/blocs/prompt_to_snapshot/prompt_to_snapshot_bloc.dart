@@ -1,3 +1,4 @@
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/blocs/prompt_to_snapshot/prompt_to_snapshot_event.dart';
 import 'package:ardrive/blocs/prompt_to_snapshot/prompt_to_snapshot_state.dart';
@@ -43,10 +44,14 @@ class PromptToSnapshotBloc
 
   Duration get durationBeforePrompting => _durationBeforePrompting;
 
+  /// A read-only drive is never prompted for: a snapshot is a write.
+  final ReadOnlyDrives? readOnlyDrives;
+
   PromptToSnapshotBloc({
     required this.userRepository,
     required this.profileCubit,
     required this.driveDao,
+    this.readOnlyDrives,
     KeyValueStore? store,
     Duration durationBeforePrompting = defaultDurationBeforePrompting,
     int numberOfTxsBeforeSnapshot = defaultNumberOfTxsBeforeSnapshot,
@@ -78,7 +83,7 @@ class PromptToSnapshotBloc
   ) async {
     logger.d(
       '[PROMPT TO SNAPSHOT] Counting ${event.txsSyncedWithGqlCount} TXs for drive ${event.driveId}',
-  );
+    );
 
     if (event.wasDeepSync) {
       logger.d('[PROMPT TO SNAPSHOT] The count came from a deep sync');
@@ -161,7 +166,8 @@ class PromptToSnapshotBloc
         : await driveDao.driveById(driveId: driveId).getSingleOrNull();
     final profileState = profileCubit.state;
     final hasWritePermissions = profileState is ProfileLoggedIn &&
-        selectedDrive?.ownerAddress == profileState.user.walletAddress;
+        selectedDrive?.ownerAddress == profileState.user.walletAddress &&
+        !(readOnlyDrives?.isReadOnly(selectedDrive!.id) ?? false);
 
     return hasWritePermissions;
   }

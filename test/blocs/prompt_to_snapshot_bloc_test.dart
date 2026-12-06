@@ -1,3 +1,4 @@
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/blocs/prompt_to_snapshot/prompt_to_snapshot_bloc.dart';
 import 'package:ardrive/blocs/prompt_to_snapshot/prompt_to_snapshot_event.dart';
@@ -130,6 +131,37 @@ void main() {
       expect: () => [
         PromptToSnapshotPrompting(driveId: driveId),
       ],
+    );
+
+    blocTest(
+      'will not prompt for a read-only drive, a snapshot being a write',
+      setUp: () async {
+        await driveDao.setUnopenedKeyRecords(driveId, {'record': 'key-2'});
+      },
+      tearDown: () async {
+        await driveDao.setUnopenedKeyRecords(driveId, {});
+      },
+      build: () {
+        final readOnlyDrives = ReadOnlyDrives(driveDao);
+        addTearDown(readOnlyDrives.dispose);
+        return PromptToSnapshotBloc(
+          store: store,
+          durationBeforePrompting: durationBeforePrompting,
+          numberOfTxsBeforeSnapshot: numberOfTxsBeforeSnapshot,
+          userRepository: userRepository,
+          profileCubit: profileCubit,
+          driveDao: driveDao,
+          readOnlyDrives: readOnlyDrives,
+        );
+      },
+      act: (PromptToSnapshotBloc bloc) async {
+        // ReadOnlyDrives has read the database.
+        await bloc.readOnlyDrives!.driveIds
+            .firstWhere((ids) => ids.contains(driveId));
+        bloc.add(SelectedDrive(driveId: driveId));
+        await Future<void>.delayed(const Duration(milliseconds: 1000));
+      },
+      expect: () => const <PromptToSnapshotState>[],
     );
 
     blocTest(

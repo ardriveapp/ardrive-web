@@ -59,11 +59,12 @@ void main() {
     String id = 'drive-a',
     String name = 'Photos',
     bool isHidden = false,
+    String ownerAddress = 'owner',
   }) =>
       Drive(
         id: id,
         rootFolderId: '$id-root',
-        ownerAddress: 'owner',
+        ownerAddress: ownerAddress,
         name: name,
         privacy: 'public',
         isHidden: isHidden,
@@ -126,6 +127,7 @@ void main() {
     required bool isOwner,
     bool isHidden = false,
     bool isSyncing = false,
+    String ownerAddress = 'owner',
     Size size = const Size(1200, 900),
   }) async {
     if (isSyncing) {
@@ -141,7 +143,7 @@ void main() {
           alignment: Alignment.topLeft,
           child: DriveActionsMenu(
             isSynced: true,
-            drive: drive(isHidden: isHidden),
+            drive: drive(isHidden: isHidden, ownerAddress: ownerAddress),
             isOwner: isOwner,
           ),
         ),
@@ -335,6 +337,20 @@ void main() {
       expect(find.text('Rename drive'), findsNothing);
       expect(find.text('Hide'), findsNothing);
       expect(find.text('Unhide'), findsNothing);
+    });
+
+    testWidgets(
+        'a drive of yours that is read-only here: no writes, and no detach '
+        'either, for it is still yours', (tester) async {
+      await openMenu(tester,
+          isOwner: false, ownerAddress: getTestUser().walletAddress);
+
+      expect(find.text('Sync this drive'), findsOneWidget);
+      expect(find.text('Share drive'), findsOneWidget);
+      expect(find.text('Rename drive'), findsNothing);
+      expect(find.text('Create snapshot'), findsNothing);
+      expect(find.text('Hide'), findsNothing);
+      expect(find.text('Detach drive'), findsNothing);
     });
 
     testWidgets('a hidden drive is offered the other half of the pair',

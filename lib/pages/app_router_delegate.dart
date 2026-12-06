@@ -849,12 +849,13 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
                                         driveDetailCubitState.currentDrive,
                                         (_) => null,
                                         0,
-                                        driveDetailCubitState
-                                                .currentDrive.ownerAddress ==
-                                            context
-                                                .read<ArDriveAuth>()
-                                                .currentUser
-                                                .walletAddress,
+                                        canWriteToDrive(
+                                          context,
+                                          driveId: driveDetailCubitState
+                                              .currentDrive.id,
+                                          ownerAddress: driveDetailCubitState
+                                              .currentDrive.ownerAddress,
+                                        ),
                                       ),
                                     );
                               }

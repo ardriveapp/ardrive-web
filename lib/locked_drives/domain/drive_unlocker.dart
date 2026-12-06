@@ -582,6 +582,18 @@ class DriveUnlocker {
     );
   }
 
+  /// The ring this session reads [driveId] with, if any: an Unlock with the
+  /// other password after two changes at once adds to it rather than
+  /// replacing it. Null when none is held or it can't be read.
+  Future<DriveKeyRing?> _heldRing(String driveId) async {
+    try {
+      return await _driveDao.getDriveKeyRing(driveId);
+    } catch (e) {
+      logger.w('Could not read the held keys of $driveId: $e');
+      return null;
+    }
+  }
+
   /// [driveId]'s `drive-key` records. A drive this device knows was changed
   /// must have some: a gateway that lists none is behind or hiding them, and
   /// the drive must not go back to its original key. Known as stored key
@@ -642,6 +654,7 @@ class DriveUnlocker {
       records: records,
       stretched: stretched,
       signature: signature,
+      held: await _heldRing(driveId),
     );
 
     // A record this password didn't open may have come back cut short: the

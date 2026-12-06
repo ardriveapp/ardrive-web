@@ -345,13 +345,22 @@ bool _sameEarlier(OpenedDriveKeyRecord a, OpenedDriveKeyRecord b) {
 /// [stretched] is the Argon2id of the password and [signature] the wallet's
 /// v2 signature for the drive, as for an `argon2id-v1` drive key. Every
 /// record is tried, whatever opened before it.
+///
+/// [held] is the ring this device already reads the drive with, when it
+/// does. A record the password doesn't open is tried with the held key of
+/// its id too: after two changes at once, the user enters the other
+/// password, and the ring is then both passwords' keys (docs/ArweaveFS.md,
+/// "Two changes at once"). The password must open a record itself: held
+/// keys alone never make it right.
 Future<DriveKeyRecordsOutcome> openDriveKeyRecords({
   required String driveId,
   required List<PostedDriveKeyRecord> records,
   required Uint8List stretched,
   required Uint8List signature,
+  DriveKeyRing? held,
 }) async {
   final opened = <DriveKeyVersion, OpenedDriveKeyRecord>{};
+  var passwordOpened = false;
   final unopened = <String, String>{};
   final failed = <String>[];
 
@@ -366,22 +375,38 @@ Future<DriveKeyRecordsOutcome> openDriveKeyRecords({
       driveId: driveId,
       keyId: record.sealed.keyId,
     );
-    final OpenedDriveKeyRecord contents;
-    try {
-      contents = await DriveKeyVersions.open(
-        driveId: driveId,
-        key: key,
-        iv: record.sealed.iv,
-        data: record.sealed.data,
-      );
-    } on DriveKeyRecordException {
+    Future<OpenedDriveKeyRecord?> openWith(DriveKeyVersion key) async {
+      try {
+        return await DriveKeyVersions.open(
+          driveId: driveId,
+          key: key,
+          iv: record.sealed.iv,
+          data: record.sealed.data,
+        );
+      } on DriveKeyRecordException {
+        return null;
+      }
+    }
+
+    var openedBy = key;
+    var contents = await openWith(key);
+    if (contents != null) {
+      passwordOpened = true;
+    } else {
+      final heldKey = held?.byId(record.sealed.keyId);
+      if (heldKey != null && !_sameBytes(heldKey.bytes, key.bytes)) {
+        openedBy = heldKey;
+        contents = await openWith(heldKey);
+      }
+    }
+    if (contents == null) {
       unopenedByKeyId.putIfAbsent(key.id, () => []).add(record.txId);
       failed.add(record.txId);
       continue;
     }
-    final earlier = opened[key];
+    final earlier = opened[openedBy];
     if (earlier == null) {
-      opened[key] = contents;
+      opened[openedBy] = contents;
     } else if (!_sameEarlier(earlier, contents)) {
       // The same change posted twice counts once; two different records
       // for one key id are a faulty writer's.
@@ -399,7 +424,9 @@ Future<DriveKeyRecordsOutcome> openDriveKeyRecords({
     }
   }
 
-  if (opened.isEmpty) return const DriveKeyRecordsNotOpened();
+  if (opened.isEmpty || !passwordOpened) {
+    return const DriveKeyRecordsNotOpened();
+  }
   try {
     return DriveKeyRecordsOpened(
       DriveKeyRing.fromRecords(opened),
@@ -409,4 +436,12 @@ Future<DriveKeyRecordsOutcome> openDriveKeyRecords({
   } on DriveKeyRecordException catch (e) {
     return DriveKeyRecordsContradict(e.reason);
   }
+}
+
+bool _sameBytes(List<int> a, List<int> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }

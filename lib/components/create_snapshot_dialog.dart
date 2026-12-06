@@ -1,3 +1,4 @@
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/utils/show_general_dialog.dart';
 import 'package:ardrive/components/charged_review_dialog.dart';
 import 'package:ardrive/authentication/ardrive_auth.dart';
@@ -56,6 +57,7 @@ Future<bool> createsDriveStateSnapshot(BuildContext context, Drive drive) {
     walletAddress:
         profile is ProfileLoggedIn ? profile.user.walletAddress : null,
     driveDao: driveDao,
+    readOnly: readOnlyDrivesOf(context)?.isReadOnly(drive.id) ?? false,
   );
 }
 
@@ -67,12 +69,16 @@ Future<bool> drivePublishesStateSnapshot({
   required bool publishingEnabled,
   required String? walletAddress,
   required DriveDao driveDao,
+
+  /// [ReadOnlyDrives]: the owner may not write to it for now.
+  bool readOnly = false,
 }) async {
   final isDriveOwner =
       walletAddress != null && drive.ownerAddress == walletAddress;
+  final mayWrite = isDriveOwner && !readOnly;
 
   // Nothing the database says can make an offer of these, so it isn't asked.
-  if (!publishingEnabled || !isDriveOwner) {
+  if (!publishingEnabled || !mayWrite) {
     return false;
   }
 
@@ -84,9 +90,9 @@ Future<bool> drivePublishesStateSnapshot({
   return driveStatePublishOffer(
         publishingEnabled: publishingEnabled,
         isDriveOwner: isDriveOwner,
-        // `DriveDetailCubit` grants write access to a logged-in wallet that
-        // owns the drive, and to nobody else.
-        hasWritePermissions: isDriveOwner,
+        // As `DriveDetailCubit` grants write access: to a logged-in wallet
+        // that owns the drive, while it isn't read-only.
+        hasWritePermissions: mayWrite,
         driveIsEmpty: !hasEntries,
       ) ==
       DriveStatePublishOffer.offered;
@@ -100,6 +106,11 @@ Future<void> promptToCreateSnapshot(
   /// can't wait on the lookup with that dialog's context.
   bool? createsDriveState,
 }) async {
+  // Offered nowhere for a read-only drive; refused here too, should a path
+  // to it be missed.
+  if (readOnlyDrivesOf(context)?.isReadOnly(drive.id) ?? false) {
+    return;
+  }
   createsDriveState ??= await createsDriveStateSnapshot(context, drive);
   if (!context.mounted) {
     return;
