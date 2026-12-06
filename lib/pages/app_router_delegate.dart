@@ -428,6 +428,7 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
           sharedFileKey: sharedFileKey,
           sharedRawFileKey: sharedRawFileKey,
           sharedFileKeyIsDamaged: sharedFileKeyIsDamaged,
+          sharedFileDataKey: sharedFileDataKey,
         );
     if (publication == null) {
       if (sharedRawFileKey != null) {

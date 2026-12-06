@@ -313,17 +313,34 @@ void main() {
           [await derived(original), null]);
     });
 
-    test('a revision this device lacks gives no keys', () async {
+    test("a revision this device lacks gets the file's newest keys", () async {
       ringIs(changed, profileKey: cipherKey);
       when(() => driveDao.revisionKeyIds(
           driveId: 'drive',
           fileId: fileId,
           metadataTxId: 'm-gone')).thenAnswer((_) async => null);
-      idsAre((driveKeyId: keyId1, dataDriveKeyId: null), dataTxId: 'd-gone');
+      idsAre((driveKeyId: keyId1, dataDriveKeyId: originalDriveKeyId));
 
       expect(
           await linkKeys(shown: (metadataTxId: 'm-gone', dataTxId: 'd-gone')),
-          isNull);
+          [await derived(key1), await derived(original)]);
+    });
+
+    test("a renamed page revision: its row's own two keys", () async {
+      ringIs(changed, profileKey: cipherKey);
+      when(() => driveDao.revisionKeyIds(
+              driveId: 'drive', fileId: fileId, metadataTxId: 'm-renamed'))
+          .thenAnswer((_) async =>
+              (driveKeyId: keyId1, dataDriveKeyId: originalDriveKeyId));
+
+      expect(
+          await linkKeys(
+              shown: (metadataTxId: 'm-renamed', dataTxId: 'd-original')),
+          [await derived(key1), await derived(original)]);
+      verifyNever(() => driveDao.fileKeyIds(
+          driveId: any(named: 'driveId'),
+          fileId: any(named: 'fileId'),
+          dataTxId: any(named: 'dataTxId')));
     });
   });
 
