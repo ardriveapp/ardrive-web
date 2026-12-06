@@ -258,6 +258,7 @@ Future<void> _initializeServices() async {
     keyRecords: DriveKeyRecordReader(
       page: arweave.driveKeyRecordPage,
       body: (txId) => arweave.getEntityDataBytes(txId),
+      declaredSize: arweave.declaredDataSize,
     ),
   );
   // A publication uploads nothing, and a live service would ask Turbo for

@@ -100,6 +100,8 @@ void main() {
   late int bodyReads;
   late bool listingFails;
   late Set<String> unreadableBodies;
+  // The data sizes the network indexed; null for no lookup at all.
+  late Map<String, int>? declaredSizes;
 
   DriveKeyRecordReader reader() => DriveKeyRecordReader(
         page: (owner, {driveId, required after}) async {
@@ -123,6 +125,8 @@ void main() {
           if (unreadableBodies.contains(txId)) throw Exception('offline');
           return bodies[txId]!;
         },
+        declaredSize:
+            declaredSizes == null ? null : (txId) async => declaredSizes![txId],
       );
 
   setUp(() {
@@ -134,6 +138,7 @@ void main() {
     bodyReads = 0;
     listingFails = false;
     unreadableBodies = {};
+    declaredSizes = null;
   });
 
   group('listing', () {
@@ -222,25 +227,35 @@ void main() {
       expect([for (final r in records) r.txId], [good.id]);
     });
 
-    test(
-        'a body over the limit is refused as a record but not dropped: it '
-        'opens under no password', () async {
-      final good = await record(1, keyId1, [original]);
-      final big =
-          tx(keyId2, body: Uint8List(DriveKeyRecordReader.maxRecordLength + 1));
-      posted = [big, good];
+    group('a body over the limit', () {
+      late TransactionCommonMixin good;
+      late TransactionCommonMixin big;
+      setUp(() async {
+        good = await record(1, keyId1, [original]);
+        big = tx(keyId2,
+            body: Uint8List(DriveKeyRecordReader.maxRecordLength + 1));
+        posted = [big, good];
+      });
 
-      final records = await reader().recordsOf(owner, driveId);
-      expect([for (final r in records) r.txId], [big.id, good.id]);
+      test('that big on chain is junk, left out', () async {
+        declaredSizes = {big.id: DriveKeyRecordReader.maxRecordLength + 1};
 
-      final outcome = await openDriveKeyRecords(
-        driveId: driveId,
-        records: records,
-        stretched: stretchedOf(1),
-        signature: signature,
-      ) as DriveKeyRecordsOpened;
-      // Counted as another password's: the drive stays read-only.
-      expect(outcome.unopenedTxIds, [big.id]);
+        final records = await reader().recordsOf(owner, driveId);
+
+        expect([for (final r in records) r.txId], [good.id]);
+      });
+
+      test('posted smaller is a read that failed, never junk', () async {
+        declaredSizes = {big.id: 300};
+
+        await expectLater(reader().recordsOf(owner, driveId),
+            throwsA(isA<DriveKeyRecordsUnreadException>()));
+      });
+
+      test('with no size to check it against is a read that failed', () async {
+        await expectLater(reader().recordsOf(owner, driveId),
+            throwsA(isA<DriveKeyRecordsUnreadException>()));
+      });
     });
 
     test('key ids come from the listing: an unreadable body still names one',

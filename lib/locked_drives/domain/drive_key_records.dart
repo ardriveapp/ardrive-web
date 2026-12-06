@@ -54,11 +54,17 @@ class DriveKeyRecordReader {
   DriveKeyRecordReader({
     required DriveKeyRecordPageReader page,
     required Future<Uint8List> Function(String txId) body,
+    Future<int?> Function(String txId)? declaredSize,
   })  : _page = page,
-        _body = body;
+        _body = body,
+        _declaredSize = declaredSize;
 
   final DriveKeyRecordPageReader _page;
   final Future<Uint8List> Function(String txId) _body;
+
+  /// The size of a transaction's data as indexed, to tell a record that is
+  /// too big on chain (junk) from a gateway that sent too much.
+  final Future<int?> Function(String txId)? _declaredSize;
 
   /// The most records one listing reads: ten pages.
   static const maxListed = 1000;
@@ -240,14 +246,19 @@ class DriveKeyRecordReader {
         throw DriveKeyRecordsUnreadException('record ${tx.id} not read');
       }
       if (data.length > maxRecordLength) {
-        // Refused as a record, but not dropped: a gateway can hand back
-        // more than was posted, and a record that vanished could leave an
-        // older password opening the drive. Kept with no body, it opens
-        // under no password and counts as a record this one didn't open.
-        logger.w('The drive key record ${tx.id} is over $maxRecordLength '
-            'bytes');
-        return PostedDriveKeyRecord(
-            tx.id, driveId, SealedDriveKeyRecord(keyId, iv, Uint8List(0)));
+        // Junk only if it is that big on chain. A gateway can hand back more
+        // than was posted, and a record that vanished could leave an older
+        // password opening the drive: then it is a read that failed.
+        int? declared;
+        try {
+          declared = await _declaredSize?.call(tx.id);
+        } catch (e) {
+          logger.w('Could not read the size of the drive key record '
+              '${tx.id}: $e');
+        }
+        if (declared != null && declared > maxRecordLength) return null;
+        throw DriveKeyRecordsUnreadException(
+            'record ${tx.id} came back larger than it was posted');
       }
       _bodies[tx.id] = data;
     }

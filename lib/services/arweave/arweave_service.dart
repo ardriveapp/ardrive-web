@@ -1569,6 +1569,20 @@ class ArweaveService {
     );
   }
 
+  /// The size of [txId]'s data as the network indexed it. Null when the
+  /// transaction isn't found; throws when the query fails.
+  Future<int?> declaredDataSize(String txId) async {
+    final data = (await graphQLRetry.execute(DataCiphersByIdsQuery(
+      variables: DataCiphersByIdsArguments(ids: [txId], first: 1),
+    )))
+        .data;
+    if (data == null) throw StateError('GraphQL returned no data');
+    for (final edge in data.transactions.edges) {
+      if (edge.node.id == txId) return int.tryParse(edge.node.data.size);
+    }
+    return null;
+  }
+
   /// The drive signature, read through the multi-gateway waterfall.
   ///
   /// This is the login path (`ArDriveAuth`), where one unreachable gateway

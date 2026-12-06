@@ -2339,6 +2339,9 @@ class _SyncRepository implements SyncRepository {
       return _userDrivesUpdateFuture!;
     }
 
+    // Discovery decides from the account's drive key records, and the app
+    // runs it before a sync starts: a fresh listing for it too.
+    _driveUnlocker.refreshKeyRecords();
     final future = _doUpdateUserDrives(
       wallet: wallet,
       password: password,

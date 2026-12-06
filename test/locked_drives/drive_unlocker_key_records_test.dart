@@ -416,6 +416,25 @@ void main() {
     expect(result.unopenedRecordTxIds, [posted.first.id]);
   });
 
+  test(
+      'the newest record coming back larger than posted: an older password '
+      'is not let in, the read failed', () async {
+    final first = await createdWith('old');
+    final original = await originalOf(first);
+    final k1 = await change('second', _keyId1, [original]);
+    await change('third', _keyId2, [original, k1]);
+    final latest = await entryUnder(k1.key, keyId: _keyId1);
+    onChain(first: first, latest: latest);
+    // A gateway hands back more than the newest record holds.
+    bodies[posted.first.id] =
+        Uint8List(DriveKeyRecordReader.maxRecordLength + 1);
+
+    expect((await attempt(latest, 'second')).failure,
+        DriveUnlockFailure.unavailable);
+    expect(
+        (await attempt(latest, 'old')).failure, DriveUnlockFailure.unavailable);
+  });
+
   test('two changes: the newest password opens everything', () async {
     final first = await createdWith('old');
     final original = await originalOf(first);
