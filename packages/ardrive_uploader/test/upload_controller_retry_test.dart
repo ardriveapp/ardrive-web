@@ -167,6 +167,16 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 300));
     expect(sends, 1, reason: 'nothing was sent');
 
+    // Turned read-only during the last wait, after the first check passed.
+    var asked = 0;
+    await expectLater(
+      controller.retryFailedTasks(MockWallet(), mayProceed: () => ++asked < 2),
+      throwsA(isA<RetryRefused>()),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(asked, 2);
+    expect(sends, 1, reason: 'nothing was sent');
+
     // The kept tasks go once it may.
     await controller.retryFailedTasks(MockWallet(), mayProceed: () => true);
     await Future<void>.delayed(const Duration(milliseconds: 300));
