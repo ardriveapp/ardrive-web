@@ -72,6 +72,23 @@ void main() {
         reason: 'no claim the dialog cannot back');
   });
 
+  testWidgets('an upload refused on a read-only drive says why',
+      (tester) async {
+    await pump(
+      tester,
+      UploadFailureWidget(
+          state: UploadFailure(error: UploadErrors.driveReadOnly)),
+    );
+
+    expect(
+      find.text('Some files need another password. Until then, this drive '
+          'is read-only.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('balance'), findsNothing,
+        reason: 'nothing was sent or paid for');
+  });
+
   testWidgets('canceling asks a real question, and keeping is the primary',
       (tester) async {
     final state = UploadInProgress(
