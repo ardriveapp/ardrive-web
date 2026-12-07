@@ -8,6 +8,7 @@ import 'package:ardrive/models/models.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../test_utils/utils.dart';
@@ -77,7 +78,13 @@ void main() {
     await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
 
     final row = await db.select(db.driveKeyChanges).getSingle();
-    expect(row.encryptedKey, isNot(contains(5)),
+    // Any one byte may match by chance; the key's 32 bytes in a row never.
+    final stored = row.encryptedKey;
+    final holdsPlain = [
+      for (var i = 0; i + newKey.length <= stored.length; i++)
+        listEquals(stored.sublist(i, i + newKey.length), newKey),
+    ].any((found) => found);
+    expect(holdsPlain, isFalse,
         reason: 'the key is wrapped, never stored as it is');
     expectSame(await db.driveDao.keyChange(driveId, profileKey: profileKey));
   });
