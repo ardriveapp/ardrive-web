@@ -3083,8 +3083,9 @@ class ArweaveService {
   final bool Function(String driveId)? _isDriveReadOnly;
 
   /// Throws [DriveReadOnlyException] when [entity] writes to a drive that is
-  /// read-only now, before anything is encrypted or signed.
-  void _refuseReadOnlyWrite(Entity entity) {
+  /// read-only now, before anything is encrypted or signed. Also for a write
+  /// that kept an item signed earlier and posts it later.
+  void refuseReadOnlyWrite(Entity entity) {
     final driveId = switch (entity) {
       DriveEntity(:final id) => id,
       FolderEntity(:final driveId) => driveId,
@@ -3093,7 +3094,12 @@ class ArweaveService {
       DriveStateEntity(:final driveId) => driveId,
       _ => null,
     };
-    if (driveId != null && (_isDriveReadOnly?.call(driveId) ?? false)) {
+    if (driveId != null) refuseReadOnlyDrive(driveId);
+  }
+
+  /// Throws [DriveReadOnlyException] when [driveId] is read-only now.
+  void refuseReadOnlyDrive(String driveId) {
+    if (_isDriveReadOnly?.call(driveId) ?? false) {
       throw DriveReadOnlyException(driveId);
     }
   }
@@ -3104,13 +3110,15 @@ class ArweaveService {
     SecretKey? key, {
     bool skipSignature = false,
   }) async {
-    _refuseReadOnlyWrite(entity);
+    refuseReadOnlyWrite(entity);
     final tx = await client.transactions.prepare(
       await entity.asTransaction(key: key),
       wallet,
     );
 
     if (!skipSignature) {
+      // Again: preparing awaited.
+      refuseReadOnlyWrite(entity);
       await tx.sign(ArweaveSigner(wallet));
     }
 
@@ -3127,11 +3135,13 @@ class ArweaveService {
     SecretKey? key,
     bool skipSignature = false,
   }) async {
-    _refuseReadOnlyWrite(entity);
+    refuseReadOnlyWrite(entity);
     final item = await entity.asDataItem(key);
     item.setOwner(await wallet.getOwner());
 
     if (!skipSignature) {
+      // Again: preparing awaited.
+      refuseReadOnlyWrite(entity);
       await item.sign(ArweaveSigner(wallet));
     }
 

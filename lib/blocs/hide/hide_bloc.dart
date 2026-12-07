@@ -363,6 +363,9 @@ class HideBloc extends Bloc<HideEvent, HideState> {
     try {
       final profile = _profileCubit.state as ProfileLoggedIn;
       final dataItems = state.dataItems;
+      // Signed when the review opened: the drive may have turned read-only
+      // while it was open.
+      _arweave.refuseReadOnlyWrite(state.hideEntitySettings.entity);
 
       emit(UploadingHideState(hideAction: state.hideAction));
 

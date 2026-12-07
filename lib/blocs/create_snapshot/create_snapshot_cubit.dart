@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show BytesBuilder;
 
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/blocs/constants.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
@@ -328,6 +329,8 @@ class CreateSnapshotCubit extends Cubit<CreateSnapshotState> {
         );
       }
     } catch (e) {
+      // Refused, not a wallet that needs the tab: never retried.
+      if (e is DriveReadOnlyException) rethrow;
       final isTabFocused = _tabVisibility.isTabFocused();
       if (isArConnectProfile && !isTabFocused) {
         logger.i(
@@ -357,6 +360,10 @@ class CreateSnapshotCubit extends Cubit<CreateSnapshotState> {
         'Signing snapshot transaction with ${isArConnectProfile ? 'ArConnect' : 'JSON wallet'}',
       );
 
+      // Before every attempt, a retry after a wait included.
+      if (_isReadOnly?.call(_driveId) ?? false) {
+        throw DriveReadOnlyException(_driveId);
+      }
       if (throwOnSignTxForTesting) {
         throw Exception('Throwing on purpose for testing');
       } else if (returnWithoutSigningForTesting) {
@@ -369,6 +376,8 @@ class CreateSnapshotCubit extends Cubit<CreateSnapshotState> {
         await _preparedTx!.sign(signer);
       }
     } catch (e) {
+      // Refused, not a wallet that needs the tab: never retried.
+      if (e is DriveReadOnlyException) rethrow;
       final isTabFocused = _tabVisibility.isTabFocused();
       if (isArConnectProfile && !isTabFocused) {
         logger.i(
