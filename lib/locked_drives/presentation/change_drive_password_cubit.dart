@@ -184,6 +184,11 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
   /// The drives a Try again whose cost is being reviewed runs on.
   Set<String>? _retryOnly;
 
+  /// Whether every drive still finishing has its change saved on disk, so
+  /// it finishes on a later sync without this tab: as of the last run.
+  bool get finishesOnItsOwn => _finishesOnItsOwn;
+  bool _finishesOnItsOwn = true;
+
   /// Whether only this dialog can finish a change: a browser wallet signs
   /// only when the person acts, never in a background sync.
   bool get finishesOnlyHere => _auth.currentUser.wallet is ArConnectWallet;
@@ -488,6 +493,14 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
       _session.rememberProvenDrivePassword(address, password);
     }
 
+    _finishesOnItsOwn = true;
+    for (final e in outcomes.entries) {
+      if (e.value == DrivePasswordOutcome.finishing &&
+          !await _driveDao.isKeyChangeOnDisk(e.key)) {
+        _finishesOnItsOwn = false;
+      }
+    }
+
     bool? signInChanged;
     if (_signsInWithIt) {
       final finishing = {
@@ -502,7 +515,11 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
           o == DrivePasswordOutcome.otherPassword ||
           o == DrivePasswordOutcome.finishing);
 
-      if (allChanged) {
+      // Saved on disk, what's finishing finishes without the password, on
+      // any later sync: the new one is the sign-in password from now on,
+      // as it is the moment a password changes anywhere else. Held only in
+      // memory, it ends with this tab, so the sign-in password waits.
+      if (allChanged || (onlyFinishing && _finishesOnItsOwn)) {
         _session.clearPendingSignInPassword(address);
         try {
           await _auth.replaceSignInPassword(password);
@@ -512,7 +529,7 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
           signInChanged = false;
         }
       } else if (onlyFinishing) {
-        // Changed once those finish, on a later sync.
+        // Changed once those finish, on a later sync in this tab.
         _session.setPendingSignInPassword(
           address,
           password: password,

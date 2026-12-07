@@ -1,3 +1,8 @@
+import 'package:ardrive/utils/logger.dart';
+import 'package:ardrive/services/arconnect/arconnect_wallet.dart';
+import 'package:ardrive/locked_drives/domain/pending_sign_in_password.dart';
+import 'package:ardrive/locked_drives/domain/drive_unlock_session.dart';
+import 'package:ardrive/locked_drives/domain/drive_password_change.dart';
 import 'package:ardrive/locked_drives/presentation/change_drive_password_dialog.dart';
 import 'package:ardrive/account/data/ethereum_wallet_detection.dart';
 import 'package:ardrive/app_shell.dart';
@@ -529,33 +534,94 @@ class NamesWalletRow extends StatelessWidget {
 
 /// "2 drives remembered · Forget", or "No drives remembered".
 /// Change drive password. While a change is still finishing on this device,
-/// the note says how to finish it: a browser wallet's finishes only when the
-/// person changes it again with the same new password.
-class _DrivePasswordRow extends StatelessWidget {
+/// the note says so. A browser wallet's change goes on only when the person
+/// acts, never in a background sync, so for one the row offers Finish.
+class _DrivePasswordRow extends StatefulWidget {
   const _DrivePasswordRow({required this.ownerAddress});
 
   final String ownerAddress;
 
   @override
+  State<_DrivePasswordRow> createState() => _DrivePasswordRowState();
+}
+
+class _DrivePasswordRowState extends State<_DrivePasswordRow> {
+  late final Stream<bool> _finishing = context
+      .read<DriveDao>()
+      .watchHasKeyChange(ownerAddress: widget.ownerAddress);
+  bool _busy = false;
+  bool _notYet = false;
+
+  Future<void> _finish() async {
+    setState(() {
+      _busy = true;
+      _notYet = false;
+    });
+    final auth = context.read<ArDriveAuth>();
+    final session = context.read<DriveUnlockSession>();
+    final dao = context.read<DriveDao>();
+    var finished = false;
+    try {
+      final user = auth.currentUser;
+      final results = await context
+          .read<DrivePasswordChange>()
+          .resume(wallet: user.wallet, profileKey: user.cipherKey);
+      await settlePendingSignInPassword(
+        session: session,
+        auth: auth,
+        ownerAddress: user.walletAddress,
+        results: results,
+        isSaved: dao.hasKeyChange,
+      );
+      // Nothing back: another tab owns the database, so nothing finished.
+      finished = results.isNotEmpty &&
+          results.values.every((r) => r == DriveKeyChangeResult.done);
+    } catch (e) {
+      logger.w('Could not finish a drive password change: ${e.runtimeType}');
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _notYet = !finished;
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final strings = appLocalizationsOf(context);
+    final browserWallet =
+        context.read<ArDriveAuth>().currentUser.wallet is ArConnectWallet;
     return StreamBuilder<bool>(
-      stream: context
-          .read<DriveDao>()
-          .watchHasKeyChange(ownerAddress: ownerAddress),
-      builder: (context, snapshot) => PageRow(
-        key: const Key('accountDrivePasswordRow'),
-        title: strings.drivePasswordLabel,
-        note: snapshot.data == true
-            ? strings.accountDrivePasswordFinishing
-            : strings.accountDrivePasswordNote,
-        trailing: PageRowButton(
-          key: const Key('accountDrivePasswordChange'),
-          minWidth: accountButtonMinWidth,
-          text: strings.accountChange,
-          onPressed: () => showChangeDrivePasswordDialog(context),
-        ),
-      ),
+      stream: _finishing,
+      builder: (context, snapshot) {
+        final finishing = snapshot.data == true;
+        final finishHere = finishing && browserWallet;
+        return PageRow(
+          key: const Key('accountDrivePasswordRow'),
+          title: strings.drivePasswordLabel,
+          note: !finishing
+              ? strings.accountDrivePasswordNote
+              : !finishHere
+                  ? strings.accountDrivePasswordFinishing
+                  : _notYet
+                      ? strings.accountDrivePasswordNotFinished
+                      : strings.accountDrivePasswordWaitingForWallet,
+          trailing: finishHere
+              ? PageRowButton(
+                  key: const Key('accountDrivePasswordFinish'),
+                  minWidth: accountButtonMinWidth,
+                  text: strings.accountFinish,
+                  isDisabled: _busy,
+                  onPressed: _finish,
+                )
+              : PageRowButton(
+                  key: const Key('accountDrivePasswordChange'),
+                  minWidth: accountButtonMinWidth,
+                  text: strings.accountChange,
+                  onPressed: () => showChangeDrivePasswordDialog(context),
+                ),
+        );
+      },
     );
   }
 }
@@ -842,10 +908,12 @@ class PageRowButton extends StatelessWidget {
     required this.text,
     required this.onPressed,
     this.minWidth = ArDriveButtonNew.minLabelWidth,
+    this.isDisabled = false,
   });
 
   final String text;
   final VoidCallback onPressed;
+  final bool isDisabled;
 
   /// At least this wide; wider when the label needs it.
   final double minWidth;
@@ -858,6 +926,7 @@ class PageRowButton extends StatelessWidget {
       variant: ButtonVariant.secondary,
       size: ArDriveButtonSize.compact,
       maxWidth: ArDriveButtonNew.fittedWidth(context, text, minWidth: minWidth),
+      isDisabled: isDisabled,
       onPressed: onPressed,
     );
   }

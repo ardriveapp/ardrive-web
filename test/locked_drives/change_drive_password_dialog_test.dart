@@ -93,6 +93,8 @@ void main() {
     when(() => dao.allDrives()).thenReturn(_Drives(drives));
     // Nothing left saved: a drive that failed didn't change.
     when(() => dao.hasKeyChange(any())).thenAnswer((_) async => false);
+    // Remember on: a change still finishing is saved on disk.
+    when(() => dao.isKeyChangeOnDisk(any())).thenAnswer((_) async => true);
     when(() => auth.currentUser).thenReturn(User(
       password: 'old-password',
       wallet: getTestWallet(),
@@ -340,8 +342,29 @@ void main() {
 
     expect(find.text('Almost done'), findsOneWidget);
     expect(find.text('Finishing'), findsOneWidget);
+    expect(find.text('These finish on their own in a few minutes.'),
+        findsOneWidget);
+    expect(find.text('Sign in with the new password from now on.'),
+        findsOneWidget);
     expect(find.text('Try again'), findsNothing);
     expect(find.text('OK'), findsOneWidget);
+  });
+
+  testWidgets(
+      'drives still finishing in memory only: keep ArDrive open, and the '
+      'sign-in password waits', (tester) async {
+    when(() => dao.isKeyChangeOnDisk(any())).thenAnswer((_) async => false);
+    results['b'] = DriveKeyChangeResult.waiting;
+    await open(tester);
+    await fill(tester);
+    await submit(tester);
+
+    expect(
+        find.text('These finish in a few minutes. Keep ArDrive open until '
+            'they do.'),
+        findsOneWidget);
+    expect(
+        find.text('Sign in with the new password from now on.'), findsNothing);
   });
 
   testWidgets(

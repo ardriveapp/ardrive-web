@@ -1,3 +1,6 @@
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
+import 'package:ardrive/core/crypto/drive_key_change_state.dart';
+import 'dart:typed_data';
 import 'dart:async';
 
 import 'package:ardrive/blocs/upload/models/upload_review_summary.dart';
@@ -274,8 +277,38 @@ void main() {
   });
 
   test(
-      'drives still finishing: the sign-in password changes once they do, '
-      'on a later sync', () async {
+      'drives still finishing, saved on disk: the new password signs in '
+      'from now on, and they finish on their own', () async {
+    results[_b] = DriveKeyChangeResult.waiting;
+    await db.driveDao.saveKeyChange(
+      DriveKeyChangeInProgress(
+        driveId: _b,
+        key: DriveKeyVersion(
+            '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10', List.filled(32, 5)),
+        record: SealedDriveKeyRecord(
+          '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10',
+          Uint8List.fromList(List.filled(12, 3)),
+          Uint8List.fromList(List.filled(1040, 4)),
+        ),
+        step: DriveKeyChangeStep.saved,
+        createdAt: DateTime.utc(2026, 12, 7),
+      ),
+      profileKey: SecretKey(List.filled(32, 1)),
+    );
+    final cubit = build();
+    await cubit.submit(
+        currentPassword: 'old-password', newPassword: 'new-password');
+
+    expect(cubit.state.results[_b], DrivePasswordOutcome.finishing);
+    expect(cubit.finishesOnItsOwn, isTrue);
+    expect(cubit.state.signInPasswordChanged, isTrue);
+    verify(() => auth.replaceSignInPassword('new-password')).called(1);
+    expect(session.pendingSignInPassword(_address), isNull);
+  });
+
+  test(
+      'drives still finishing, held in memory only: the sign-in password '
+      'changes once they do, on a later sync', () async {
     results[_b] = DriveKeyChangeResult.waiting;
     final cubit = build();
     await cubit.submit(

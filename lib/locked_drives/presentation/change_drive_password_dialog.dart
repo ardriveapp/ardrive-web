@@ -340,8 +340,15 @@ class _ChangeDrivePasswordDialogState extends State<ChangeDrivePasswordDialog> {
       if (state.allChanged && state.signInPasswordChanged == true)
         s.changeDrivePasswordSignInWithIt,
       if (state.allChanged && listed.isNotEmpty) s.changeDrivePasswordLeftAlone,
-      if (onlyFinishing && !finishHere) s.changeDrivePasswordFinishingBody,
+      if (onlyFinishing && !finishHere)
+        cubit.finishesOnItsOwn
+            ? s.changeDrivePasswordFinishingOnItsOwn
+            : s.changeDrivePasswordFinishingBody,
       if (finishHere) s.changeDrivePasswordFinishingHere,
+      if (!state.allChanged &&
+          onlyFinishing &&
+          state.signInPasswordChanged == true)
+        s.changeDrivePasswordSignInWithIt,
       if (!state.allChanged && !onlyFinishing && anyChanged)
         s.changeDrivePasswordOthersUseIt,
       if (!state.allChanged &&

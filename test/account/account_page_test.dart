@@ -1,3 +1,7 @@
+import 'package:arweave/arweave.dart';
+import 'package:ardrive/services/arconnect/arconnect_wallet.dart';
+import 'package:ardrive/locked_drives/domain/drive_unlock_session.dart';
+import 'package:ardrive/locked_drives/domain/drive_password_change.dart';
 import 'package:ardrive/account/presentation/account_page.dart';
 import 'package:ardrive/arns/data/arns_wallet_store.dart';
 import 'package:ardrive/arns/presentation/arns_wallet/arns_wallet_cubit.dart';
@@ -43,10 +47,11 @@ const _ethereum = '0x4f2a00000000000000000000000000000000091bc';
 User _user({
   ProfileType type = ProfileType.json,
   String? source,
+  Wallet? wallet,
 }) =>
     User(
       password: 'password',
-      wallet: getTestWallet(),
+      wallet: wallet ?? getTestWallet(),
       walletAddress: _arweave,
       walletBalance: BigInt.zero,
       cipherKey: SecretKey([1, 2, 3]),
@@ -55,9 +60,17 @@ User _user({
       sourceWalletAddress: source,
     );
 
+class _Change extends Mock implements DrivePasswordChange {}
+
+class _BrowserWallet extends Mock implements ArConnectWallet {
+  @override
+  Future<String> getAddress() async => _arweave;
+}
+
 /// Account and security, for each way of signing in.
 void main() {
   late MockArDriveAuth auth;
+  late _Change change;
   late MockDriveDao driveDao;
   late MockProfileCubit profileCubit;
   late AppRouterDelegate router;
@@ -66,12 +79,15 @@ void main() {
   late _MockWalletCubit walletCubit;
 
   setUpAll(() {
+    registerFallbackValue(getTestWallet());
+    registerFallbackValue(SecretKey([0]));
     registerFallbackValue(SecretKey([0]));
   });
 
   setUp(() {
     auth = MockArDriveAuth();
     driveDao = MockDriveDao();
+    change = _Change();
     profileCubit = MockProfileCubit();
     router = AppRouterDelegate();
     ioUtils = _MockIOUtils();
@@ -131,6 +147,9 @@ void main() {
           RepositoryProvider<ArDriveAuth>.value(value: auth),
           RepositoryProvider<DriveDao>.value(value: driveDao),
           RepositoryProvider<ConfigService>.value(value: config),
+          RepositoryProvider<DrivePasswordChange>.value(value: change),
+          RepositoryProvider<DriveUnlockSession>.value(
+              value: DriveUnlockSession()),
         ],
         child: MultiBlocProvider(
           providers: [
@@ -258,16 +277,52 @@ void main() {
           findsOneWidget);
     });
 
-    testWidgets('a change still finishing says how to finish it',
+    testWidgets('a change still finishing says so; it finishes on its own',
         (tester) async {
       await pumpPage(tester,
           user: _user(), driveKeyVersions: true, changeFinishing: true);
+      expect(find.text('A password change is finishing.'), findsOneWidget);
       expect(
-          find.text('A change is still finishing. Tap Change and enter the '
-              'same new password.'),
-          findsOneWidget);
-      expect(find.text('Change it if someone else might know it.'),
-          findsNothing);
+          find.text('Change it if someone else might know it.'), findsNothing);
+      expect(
+          find.byKey(const Key('accountDrivePasswordChange')), findsOneWidget);
+    });
+
+    group('a browser wallet\'s change still finishing', () {
+      Future<void> pumpWander(WidgetTester tester) => pumpPage(tester,
+          user: _user(type: ProfileType.arConnect, wallet: _BrowserWallet()),
+          driveKeyVersions: true,
+          changeFinishing: true);
+
+      void resumeGives(DriveKeyChangeResult result) => when(() => change.resume(
+            wallet: any(named: 'wallet'),
+            profileKey: any(named: 'profileKey'),
+          )).thenAnswer((_) async => {'drive': result});
+
+      testWidgets('waits for the wallet, and Finish asks it', (tester) async {
+        resumeGives(DriveKeyChangeResult.done);
+        await pumpWander(tester);
+        expect(find.text('A password change is waiting for your wallet.'),
+            findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('accountDrivePasswordFinish')));
+        await tester.pumpAndSettle();
+        verify(() => change.resume(
+              wallet: any(named: 'wallet'),
+              profileKey: any(named: 'profileKey'),
+            )).called(1);
+        expect(find.text("Couldn't finish yet. Try again in a minute."),
+            findsNothing);
+      });
+
+      testWidgets('not finished yet: says to try again', (tester) async {
+        resumeGives(DriveKeyChangeResult.waiting);
+        await pumpWander(tester);
+        await tester.tap(find.byKey(const Key('accountDrivePasswordFinish')));
+        await tester.pumpAndSettle();
+        expect(find.text("Couldn't finish yet. Try again in a minute."),
+            findsOneWidget);
+      });
     });
 
     testWidgets('a wallet account changes its drive password too',

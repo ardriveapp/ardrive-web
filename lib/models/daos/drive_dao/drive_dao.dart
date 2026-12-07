@@ -326,6 +326,15 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
         .distinct();
   }
 
+  /// Whether [driveId]'s change is saved on disk, so it finishes on a later
+  /// sync even after this tab closes; one held in memory ends with it.
+  Future<bool> isKeyChangeOnDisk(DriveID driveId) async =>
+      !_keyChangesInMemory.containsKey(driveId) &&
+      await (select(attachedDatabase.driveKeyChanges)
+                ..where((c) => c.driveId.equals(driveId)))
+              .getSingleOrNull() !=
+          null;
+
   /// Drops [driveId]'s change: done, given up, or its drive forgotten.
   Future<void> deleteKeyChange(DriveID driveId) async {
     _keyChangesInMemory.remove(driveId);
