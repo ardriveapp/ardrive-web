@@ -6,11 +6,14 @@ import 'dart:math' as math;
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:flutter/foundation.dart';
+import 'package:ardrive/drive_state/domain/drive_state_entity.dart';
 import 'package:ardrive/entities/drive_signature.dart';
 import 'package:ardrive/entities/drive_signature_type.dart';
 import 'package:ardrive/entities/entities.dart';
+import 'package:ardrive/entities/snapshot_entity.dart';
 import 'package:ardrive/locked_drives/domain/drive_unlocker.dart';
 import 'package:ardrive/locked_drives/domain/locked_drive.dart';
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/locked_drives/domain/user_drive_discovery.dart';
 import 'package:ardrive/models/daos/drive_dao/drive_dao.dart';
 import 'package:ardrive/permanence/permanence_cache.dart';
@@ -148,7 +151,9 @@ class ArweaveService {
     this._configService, {
     ArtemisClient? artemisClient,
     Client? httpClient,
-  }) : _httpClient = httpClient ?? Client() {
+    bool Function(String driveId)? isDriveReadOnly,
+  })  : _httpClient = httpClient ?? Client(),
+        _isDriveReadOnly = isDriveReadOnly {
     _graphqlUrl = _graphqlUrlFromGateway(
         _configService.config.arweaveGatewayUrl ?? defaultGraphqlGateway);
     _gql = artemisClient ?? fragmentFreeArtemisClient(_graphqlUrl);
@@ -3001,12 +3006,34 @@ class ArweaveService {
   ///
   /// Optionally provide a [SecretKey] to encrypt the entity data.
 
+  /// Whether a drive is read-only on this device (`ReadOnlyDrives`): the
+  /// last word on every write prepared here, however long the dialog that
+  /// asked for it was open.
+  final bool Function(String driveId)? _isDriveReadOnly;
+
+  /// Throws [DriveReadOnlyException] when [entity] writes to a drive that is
+  /// read-only now, before anything is encrypted or signed.
+  void _refuseReadOnlyWrite(Entity entity) {
+    final driveId = switch (entity) {
+      DriveEntity(:final id) => id,
+      FolderEntity(:final driveId) => driveId,
+      FileEntity(:final driveId) => driveId,
+      SnapshotEntity(:final driveId) => driveId,
+      DriveStateEntity(:final driveId) => driveId,
+      _ => null,
+    };
+    if (driveId != null && (_isDriveReadOnly?.call(driveId) ?? false)) {
+      throw DriveReadOnlyException(driveId);
+    }
+  }
+
   Future<Transaction> prepareEntityTx(
     Entity entity,
     Wallet wallet,
     SecretKey? key, {
     bool skipSignature = false,
   }) async {
+    _refuseReadOnlyWrite(entity);
     final tx = await client.transactions.prepare(
       await entity.asTransaction(key: key),
       wallet,
@@ -3029,6 +3056,7 @@ class ArweaveService {
     SecretKey? key,
     bool skipSignature = false,
   }) async {
+    _refuseReadOnlyWrite(entity);
     final item = await entity.asDataItem(key);
     item.setOwner(await wallet.getOwner());
 

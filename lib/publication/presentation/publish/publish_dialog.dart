@@ -1,3 +1,4 @@
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/core/arfs/repository/file_repository.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/arns/data/arns_change_executor.dart';
@@ -288,6 +289,7 @@ Future<void> showPublishDialog(
   final repository = context.read<PublicationRepository>();
   final turboUploadService = context.read<TurboUploadService>();
   final syncCubit = context.read<SyncCubit>();
+  final readOnlyDrives = readOnlyDrivesOf(context);
   // Every publication is on one gateway, whatever the data gateway setting.
   String gatewayUrl() => configService.config.publicationGatewayUrl;
   final publisher = PublicationPublisher(
@@ -304,6 +306,7 @@ Future<void> showPublishDialog(
         turboUploadService: turboUploadService,
         profileCubit: profileCubit,
         tabVisibility: TabVisibilitySingleton(),
+        isReadOnly: readOnlyDrives?.isReadOnly,
       ),
     ),
     repository: repository,

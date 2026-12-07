@@ -193,6 +193,30 @@ void main() {
     expect(state.currentFolderContents.every((i) => i.isOwner), isTrue);
   });
 
+  test(
+      'a selected item takes the write permission its row is given, both '
+      'ways', () async {
+    await insertDrive('photos');
+    final cubit = buildCubit('photos');
+    addTearDown(cubit.close);
+
+    var state = await settled(cubit, (s) => s.hasWritePermissions);
+    final item = state.currentFolderContents.first;
+    await cubit.selectDataItem(item);
+    expect(cubit.selectedItem?.isOwner, isTrue);
+
+    await driveDao.setUnopenedKeyRecords('photos', {'record': 'key-2'});
+    state = await settled(cubit, (s) => !s.hasWritePermissions);
+    expect(state.selectedItem?.id, item.id);
+    expect(state.selectedItem?.isOwner, isFalse,
+        reason: 'the details panel offers no write either');
+
+    await driveDao.ignoreUnreadKeys('photos');
+    state = await settled(cubit, (s) => s.hasWritePermissions);
+    expect(state.selectedItem?.id, item.id);
+    expect(state.selectedItem?.isOwner, isTrue);
+  });
+
   test('another drive being read-only changes nothing here', () async {
     await insertDrive('photos');
     await driveDao.setUnopenedKeyRecords('work', {'record': 'key-2'});
