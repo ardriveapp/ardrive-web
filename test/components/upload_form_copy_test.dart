@@ -89,6 +89,24 @@ void main() {
         reason: 'nothing was sent or paid for');
   });
 
+  testWidgets('a retry refused on a read-only drive says why', (tester) async {
+    await pump(
+      tester,
+      UploadFailureWidget(
+        state: UploadFailure(
+          error: UploadErrors.unknown,
+          retryRefusedReadOnly: true,
+        ),
+      ),
+    );
+
+    expect(
+      find.text('Some files need another password. Until then, this drive '
+          'is read-only.'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('canceling asks a real question, and keeping is the primary',
       (tester) async {
     final state = UploadInProgress(
