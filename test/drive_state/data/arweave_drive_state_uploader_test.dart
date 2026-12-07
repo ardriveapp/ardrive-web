@@ -6,6 +6,7 @@ import 'package:ardrive/drive_state/data/arweave_drive_state_uploader.dart';
 import 'package:ardrive/drive_state/domain/drive_state_creation_service.dart';
 import 'package:ardrive/drive_state/domain/drive_state_entity.dart';
 import 'package:ardrive/drive_state/domain/drive_state_uploader.dart';
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/entities/profile_types.dart';
 import 'package:ardrive/services/arconnect/arconnect_prompt.dart';
 import 'package:ardrive/turbo/services/upload_service.dart';
@@ -303,6 +304,23 @@ void main() {
             onTransactionPosted: any(named: 'onTransactionPosted')));
       });
     }
+
+    test(
+        'a refusal from preparing is reported as read-only, not waited on '
+        'as a background tab', () async {
+      when(() => profileCubit.isCurrentProfileArConnect())
+          .thenAnswer((_) async => true);
+      when(() => tabVisibility.isTabFocused()).thenReturn(false);
+      when(() => arweave.prepareEntityDataItem(any(), any(),
+              skipSignature: any(named: 'skipSignature')))
+          .thenThrow(const DriveReadOnlyException('drive-id'));
+
+      final result =
+          await uploader.publish(artifact(), method: UploadMethod.turbo);
+
+      expect(result.failure, DriveStateUploadFailure.driveReadOnly);
+      verifyNever(() => tabVisibility.onTabGetsFocusedFuture(any()));
+    });
 
     test('another drive being read-only changes nothing', () async {
       final result = await ArweaveDriveStateUploader(

@@ -267,15 +267,21 @@ class UploadFailure extends UploadState {
   /// Nothing was sent, and trying again in a moment will work.
   final bool lastTryStillFinishing;
 
+  /// A retry was refused because the drive turned read-only. Nothing was
+  /// sent; the failed files are kept, and Retry works once it is writable.
+  final bool retryRefusedReadOnly;
+
   UploadFailure({
     this.failedTasks,
     required this.error,
     this.controller,
     this.lastTryStillFinishing = false,
+    this.retryRefusedReadOnly = false,
   });
 
   @override
-  List<Object?> get props => [error, failedTasks, lastTryStillFinishing];
+  List<Object?> get props =>
+      [error, failedTasks, lastTryStillFinishing, retryRefusedReadOnly];
 }
 
 class UploadComplete extends UploadState {

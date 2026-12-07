@@ -2503,6 +2503,7 @@ class UploadFailureWidget extends StatelessWidget {
       return _UploadPaymentRequiredWidget(
         reviewed: reviewed,
         lastTryStillFinishing: state.lastTryStillFinishing,
+        retryRefusedReadOnly: state.retryRefusedReadOnly,
       );
     }
 
@@ -2538,7 +2539,9 @@ class UploadFailureWidget extends StatelessWidget {
       close: () => _close(context, isWalletPaid: isWalletPaid),
       width: state.failedTasks != null ? kLargeDialogWidth : kMediumDialogWidth,
       title: appLocalizationsOf(context).uploadProblemTitle,
-      description: appLocalizationsOf(context).yourUploadFailed,
+      description: state.retryRefusedReadOnly
+          ? appLocalizationsOf(context).someFilesNeedAnotherPassword
+          : appLocalizationsOf(context).yourUploadFailed,
       content: state.failedTasks != null
           ? _failedUploadList(context, state.failedTasks!, isWalletPaid)
           : null,
@@ -3279,6 +3282,7 @@ class _UploadPaymentRequiredWidget extends StatefulWidget {
   const _UploadPaymentRequiredWidget({
     required this.reviewed,
     this.lastTryStillFinishing = false,
+    this.retryRefusedReadOnly = false,
   });
 
   final UploadReady reviewed;
@@ -3286,6 +3290,9 @@ class _UploadPaymentRequiredWidget extends StatefulWidget {
   /// Upload was pressed while the refused try was still finishing, and
   /// nothing was sent.
   final bool lastTryStillFinishing;
+
+  /// Retry was refused: the drive turned read-only.
+  final bool retryRefusedReadOnly;
 
   @override
   State<_UploadPaymentRequiredWidget> createState() =>
@@ -3348,6 +3355,14 @@ class _UploadPaymentRequiredWidgetState
             child: ArDriveNotice(
               type: ArDriveNoticeType.info,
               message: l10n.uploadLastTryStillFinishing,
+            ),
+          ),
+        if (widget.retryRefusedReadOnly)
+          SizedBox(
+            width: double.infinity,
+            child: ArDriveNotice(
+              type: ArDriveNoticeType.warning,
+              message: l10n.someFilesNeedAnotherPassword,
             ),
           ),
       ],
