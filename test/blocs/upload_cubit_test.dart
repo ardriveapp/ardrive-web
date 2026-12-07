@@ -444,7 +444,8 @@ void main() {
       'while the try before is still finishing, sends nothing and comes back '
       'to the review saying so, with Upload still there',
       build: () {
-        when(() => controller.retryFailedTasks(any()))
+        when(() => controller.retryFailedTasks(any(),
+                mayProceed: any(named: 'mayProceed')))
             .thenThrow(PreviousAttemptStillRunning());
         return getUploadCubitInstanceWith([]);
       },
@@ -466,7 +467,8 @@ void main() {
         'on a drive that turned read-only, sends nothing and keeps the failed '
         'files, so Retry works once it is writable', () async {
       var readOnly = true;
-      when(() => controller.retryFailedTasks(any())).thenAnswer((_) async {});
+      when(() => controller.retryFailedTasks(any(),
+          mayProceed: any(named: 'mayProceed'))).thenAnswer((_) async {});
       final cubit = getUploadCubitInstanceWith([], isReadOnly: (_) => readOnly);
       addTearDown(cubit.close);
       cubit.emit(UploadFailure(
@@ -482,18 +484,50 @@ void main() {
             .having((s) => s.error, 'error', UploadErrors.turboPaymentRequired)
             .having((s) => s.controller, 'controller', controller),
       );
-      verifyNever(() => controller.retryFailedTasks(any()));
+      verifyNever(() => controller.retryFailedTasks(any(),
+          mayProceed: any(named: 'mayProceed')));
 
       readOnly = false;
       await cubit.retryUploads();
-      verify(() => controller.retryFailedTasks(any())).called(1);
+      verify(() => controller.retryFailedTasks(any(),
+          mayProceed: any(named: 'mayProceed'))).called(1);
+    });
+
+    test(
+        'a drive that turns read-only while the retry waits for the try '
+        'before: nothing sent, the failed files kept', () async {
+      var readOnly = false;
+      when(() => controller.retryFailedTasks(any(),
+          mayProceed: any(named: 'mayProceed'))).thenAnswer((inv) async {
+        // The wait for the try before to stop.
+        readOnly = true;
+        final mayProceed = inv.namedArguments[#mayProceed] as bool Function()?;
+        if (mayProceed != null && !mayProceed()) throw RetryRefused();
+      });
+      final cubit = getUploadCubitInstanceWith([], isReadOnly: (_) => readOnly);
+      addTearDown(cubit.close);
+      cubit.emit(UploadFailure(
+        error: UploadErrors.turboPaymentRequired,
+        controller: controller,
+      ));
+
+      await cubit.retryUploads();
+
+      expect(
+        cubit.state,
+        isA<UploadFailure>()
+            .having((s) => s.retryRefusedReadOnly, 'refused', isTrue)
+            .having((s) => s.controller, 'controller', controller),
+      );
     });
 
     blocTest<UploadCubit, UploadState>(
       'a second press while the retry starts is ignored',
       build: () {
-        when(() => controller.retryFailedTasks(any())).thenAnswer(
-            (_) => Future<void>.delayed(const Duration(milliseconds: 50)));
+        when(() => controller.retryFailedTasks(any(),
+                mayProceed: any(named: 'mayProceed')))
+            .thenAnswer(
+                (_) => Future<void>.delayed(const Duration(milliseconds: 50)));
         return getUploadCubitInstanceWith([]);
       },
       seed: () => UploadFailure(
@@ -501,7 +535,8 @@ void main() {
         controller: controller,
       ),
       act: (cubit) => Future.wait([cubit.retryUploads(), cubit.retryUploads()]),
-      verify: (_) => verify(() => controller.retryFailedTasks(any())).called(1),
+      verify: (_) => verify(() => controller.retryFailedTasks(any(),
+          mayProceed: any(named: 'mayProceed'))).called(1),
     );
   });
 
@@ -1579,7 +1614,8 @@ void main() {
             () async {
           final retry = Completer<void>();
           when(() => mockArDriveAuth.currentUser).thenReturn(getFakeUser());
-          when(() => controller.retryFailedTasks(any()))
+          when(() => controller.retryFailedTasks(any(),
+                  mayProceed: any(named: 'mayProceed')))
               .thenAnswer((_) => retry.future);
           final cubit = await startedUpload();
           onError!([]);
@@ -1596,7 +1632,8 @@ void main() {
         test('a retry refused while the try before finishes keeps it up',
             () async {
           when(() => mockArDriveAuth.currentUser).thenReturn(getFakeUser());
-          when(() => controller.retryFailedTasks(any()))
+          when(() => controller.retryFailedTasks(any(),
+                  mayProceed: any(named: 'mayProceed')))
               .thenThrow(PreviousAttemptStillRunning());
           final cubit = await startedUpload();
           onError!([]);
