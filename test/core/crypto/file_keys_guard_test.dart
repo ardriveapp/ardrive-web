@@ -22,16 +22,17 @@ const allowed = <String, ({int calls, String why})>{
   // Writes: every edit and new file asks DriveWriteKeys, which picks the
   // newest key and keeps the contents' key (design D5).
   'lib/core/crypto/drive_write_keys.dart': (
-    calls: 3,
-    why: 'the one way a write gets its key'
+    calls: 4,
+    why: "the one way a write gets its key, and a drive state export's "
+        'dataKey fields'
   ),
   'lib/entities/file_entity.dart': (
     calls: 1,
     why: 'file metadata, encrypted and decrypted with the drive'
   ),
-  'lib/services/arweave/arweave_service.dart': (
+  'lib/core/crypto/drive_key_versions.dart': (
     calls: 1,
-    why: "sync: which ring key a file's dataKey was made from"
+    why: 'which ring key a dataKey was made from (sync, drive state import)'
   ),
 };
 

@@ -6,9 +6,13 @@
 library;
 
 import 'package:ardrive/drive_state_sqlite/artifact_attach_lock.dart';
+import 'package:ardrive/drive_state_sqlite/artifact_key_ids.dart';
 import 'package:ardrive/drive_state_sqlite/drive_state_artifact_schema.dart';
 import 'package:ardrive/models/enums.dart' show TransactionStatus;
 import 'package:drift/drift.dart';
+
+export 'package:ardrive/drive_state_sqlite/artifact_key_ids.dart'
+    show ArtifactRowKeys;
 
 /// Why an artifact could not be produced.
 ///
@@ -27,6 +31,10 @@ enum ArtifactExportRefusal {
   /// Some of the drive's own changes are still waiting to be confirmed on
   /// chain. See `unconfirmedMetadataCountSql`.
   unconfirmedChanges,
+
+  /// A row names a drive key this device doesn't hold, or contents under a
+  /// key it couldn't match: readers would open it with the wrong key.
+  keysUnavailable,
 
   /// The caller stopped wanting it, such as a snapshot modal that was
   /// cancelled. Checked between tables, so the export holds the database no
@@ -191,6 +199,11 @@ Future<DriveStateArtifact> exportDriveState(
   /// A private page's scope; null exports the whole drive, history and
   /// hidden items included.
   ArtifactScope? scope,
+
+  /// The drive's keys, for a drive whose password changed: each row's key
+  /// id and `dataKey` go into its custom fields (artifact_key_ids.dart).
+  /// Not used for a scoped export, whose rows carry neither.
+  ArtifactRowKeys? rowKeys,
 }) async {
   final drive = await db.customSelect(
     'SELECT ownerAddress, privacy FROM drives WHERE id = ?',
@@ -286,6 +299,19 @@ Future<DriveStateArtifact> exportDriveState(
                   dataTxId: row.read<String>('dataTxId'),
                 ),
             ];
+          }
+
+          try {
+            await writeArtifactKeyIds(
+              db,
+              keys: rowKeys,
+              stripOnly: scope != null,
+            );
+          } on ArtifactKeysUnavailable catch (e) {
+            throw ArtifactExportRefused(
+              ArtifactExportRefusal.keysUnavailable,
+              e.detail,
+            );
           }
 
           final unconfirmed =

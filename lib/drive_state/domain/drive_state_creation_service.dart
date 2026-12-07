@@ -260,6 +260,13 @@ class DriveStateCreationService {
     /// for a private drive.
     sqlite.ArtifactScope? pageScope,
     SecretKey? catalogKey,
+
+    /// For a drive whose password changed (docs/ArweaveFS.md, "Drive key
+    /// versions"): the `Drive-Key-Id` of [driveKey], which must be the
+    /// drive's newest key, null for the original; and the drive's keys, for
+    /// each row's key id and `dataKey`. Unused for a page's catalog.
+    String? driveKeyId,
+    sqlite.ArtifactRowKeys? rowKeys,
   }) async {
     assert((pageScope == null) == (catalogKey == null));
     // First, before anything is read and long before anything is sealed. A
@@ -362,6 +369,7 @@ class DriveStateCreationService {
         blockEnd: drive.lastBlockHeight ?? 0,
         isCancelled: isCancelled,
         scope: pageScope,
+        rowKeys: rowKeys,
       );
     } on sqlite.ArtifactExportRefused catch (e) {
       return DriveStateCreationResult.refused(
@@ -372,6 +380,9 @@ class DriveStateCreationService {
             DriveStateCreationRefusal.unconfirmedChanges,
           sqlite.ArtifactExportRefusal.cancelled =>
             DriveStateCreationRefusal.cancelled,
+          // What a read-only drive is: rows under a key this device lacks.
+          sqlite.ArtifactExportRefusal.keysUnavailable =>
+            DriveStateCreationRefusal.driveReadOnly,
           sqlite.ArtifactExportRefusal.noSuchDrive ||
           sqlite.ArtifactExportRefusal.emptyDrive =>
             DriveStateCreationRefusal.sealFailed,
@@ -431,7 +442,10 @@ class DriveStateCreationService {
       dataStart: _dataStart(artifact),
       dataEnd: _dataEnd(artifact, blockEnd),
       entityCount: artifact.entityCount,
-    );
+    )
+      // The key it is sealed under, when not the drive's original. A
+      // catalog is under its own key.
+      ..driveKeyId = pageScope == null ? driveKeyId : null;
 
     _stage(driveId, 'ready to price', clock);
 

@@ -26,11 +26,6 @@ const allowed = <String, ({int calls, String why})>{
     calls: 1,
     why: 'import from a manifest is offered on public drives only'
   ),
-  'lib/drive_state/presentation/drive_state_creation_cubit/'
-      'drive_state_creation_cubit.dart': (
-    calls: 1,
-    why: 'drive state files: W6b moves them with their reader'
-  ),
 };
 
 final _call = RegExp(r'\.getDriveKey\s*\(');

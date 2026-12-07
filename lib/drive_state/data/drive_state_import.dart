@@ -6,7 +6,9 @@ import 'package:ardrive/drive_state/domain/drive_state_outcome.dart';
 import 'package:ardrive/drive_state/domain/drive_state_protection.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/drive_state_sqlite/artifact_sink.dart';
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/drive_state_sqlite/artifact_for_merge.dart';
+import 'package:ardrive/drive_state_sqlite/artifact_key_ids.dart';
 import 'package:ardrive/drive_state_sqlite/drive_state_artifact_import.dart';
 import 'package:ardrive_utils/ardrive_utils.dart'
     show DrivePrivacyTag, EntityTag;
@@ -575,9 +577,24 @@ class DriveStateImporter {
 
     // 3. Open it: decrypt (authenticated, for a private drive), then
     //    decompress under the bound. Who uploaded it was settled in step 1.
+    //    A drive whose password changed has artifacts under its newer keys:
+    //    each is opened with the key its `Drive-Key-Id` tag names
+    //    (docs/ArweaveFS.md, "Drive key versions"), never by trying keys.
+    var openWith = protection;
+    if (protection is DriveStateEncrypted) {
+      final keyed = protection.underKey(candidate.tag(EntityTag.driveKeyId));
+      if (keyed == null) {
+        return const DriveStateImportResult.rejected(
+          DriveStateOutcome.decryptFailed,
+          'the artifact is sealed under a drive key this device does not '
+          'hold',
+        );
+      }
+      openWith = keyed;
+    }
     final opened = await _codec.open(
       envelope: envelope,
-      protection: protection,
+      protection: openWith,
     );
 
     if (opened.isFailed) {
@@ -640,6 +657,27 @@ class DriveStateImporter {
             return DriveStateImportResult.rejected(
               DriveStateOutcome.integrityFailed,
               refusal.detail,
+            );
+          }
+          // Each row's key ids, out of its custom fields and into columns
+          // the copy reads. A row under a key this device lacks refuses the
+          // artifact: the drive syncs from its transactions, which hold
+          // what can't be opened yet.
+          try {
+            await readArtifactKeyIds(
+              _driveDao.attachedDatabase,
+              alias: alias,
+              ring: openWith is DriveStateEncrypted
+                  ? openWith.ring ??
+                      DriveKeyRing.original(
+                        await openWith.driveKey.extractBytes(),
+                      )
+                  : null,
+            );
+          } on ArtifactKeysUnavailable catch (e) {
+            return DriveStateImportResult.rejected(
+              DriveStateOutcome.decryptFailed,
+              e.detail,
             );
           }
           artifact = await readArtifactForMerge(
@@ -1305,6 +1343,7 @@ FolderEntriesCompanion _folderCompanion(ExportedFolderEntry folder) =>
       customJsonMetadata: Value(folder.customJsonMetadata),
       customGQLTags: Value(folder.customGQLTags),
       isHidden: Value(folder.isHidden),
+      driveKeyId: Value(folder.driveKeyId),
     );
 
 /// Whether the local `folder_entries` row for [folderId] is a stand-in that

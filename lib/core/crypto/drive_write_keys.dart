@@ -1,5 +1,7 @@
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/core/crypto/drive_key_versions.dart';
+import 'package:ardrive/drive_state_sqlite/artifact_key_ids.dart'
+    show ArtifactRowKeys;
 import 'package:ardrive/entities/entities.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:arweave/utils.dart' show encodeBytesToBase64;
@@ -49,7 +51,11 @@ class DriveWriteKeys {
 }
 
 /// A drive's newest key, ready to write with. See [DriveWriteKeys].
-class DriveWriteKey {
+///
+/// Also the keys a drive state artifact's rows may name
+/// ([ArtifactRowKeys]): the export writes each row's key id and `dataKey`
+/// from the ring.
+class DriveWriteKey implements ArtifactRowKeys {
   DriveWriteKey._(this._driveDao, this._crypto, this._driveId, this._ring);
 
   final DriveDao _driveDao;
@@ -65,6 +71,17 @@ class DriveWriteKey {
   /// a drive that never changed writes no tag.
   String? get keyId =>
       _ring.current.id == originalDriveKeyId ? null : _ring.current.id;
+
+  @override
+  bool holds(String keyId) => _ring.byId(keyId) != null;
+
+  @override
+  Future<String?> dataKey(String fileId, String keyId) async {
+    final version = _ring.byId(keyId);
+    if (version == null) return null;
+    final fileKey = await _crypto.deriveFileKey(version.key, fileId);
+    return encodeBytesToBase64(await fileKey.extractBytes());
+  }
 
   /// Marks a drive or folder [entity] as written under this key and returns
   /// the key to encrypt it with.

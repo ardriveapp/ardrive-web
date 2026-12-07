@@ -2843,6 +2843,7 @@ class _SyncRepository implements SyncRepository {
     required String ownerAddress,
     required String privacy,
     required SecretKey? driveKey,
+    required DriveKeyRing? ring,
     required int lastBlockHeight,
     required int currentBlockHeight,
     required bool syncDeep,
@@ -2868,6 +2869,9 @@ class _SyncRepository implements SyncRepository {
     final resolved = DriveStateProtection.forDrive(
       privacy: privacy,
       driveKey: driveKey,
+      // A drive whose password changed: its artifact is opened with the key
+      // its tag names, and its rows' key ids are checked against these.
+      ring: ring,
     );
 
     if (resolved.isRefused) {
@@ -2909,16 +2913,6 @@ class _SyncRepository implements SyncRepository {
       logger.i('${DriveStateOutcomeReporter.logPrefix} $driveId: has entities '
           'its key does not open, so the artifact is not read and the walk '
           'starts below them');
-      return lastBlockHeight;
-    }
-
-    // An artifact's rows don't say which of a drive's keys each was written
-    // with, and a row with no key id reads as the original key's. Once a
-    // drive's password has changed that would be wrong for every row written
-    // since, so the drive syncs from its transactions, which carry the id.
-    if (await _driveDao.hasKeyVersions(driveId)) {
-      logger.i('${DriveStateOutcomeReporter.logPrefix} $driveId: has key '
-          'versions, so the artifact is not read');
       return lastBlockHeight;
     }
 
@@ -3076,6 +3070,7 @@ class _SyncRepository implements SyncRepository {
       ownerAddress: ownerAddress,
       privacy: drive.privacy,
       driveKey: driveKey?.key,
+      ring: ring,
       lastBlockHeight: lastBlockHeight,
       currentBlockHeight: currentBlockHeight,
       syncDeep: syncDeep,

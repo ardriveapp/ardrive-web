@@ -622,6 +622,7 @@ Entity-Count:     "<number of entities in the payload>"
 Unix-Time:        "<seconds since unix epoch>"
 Cipher:           "AES256-GCM"                      (private drives only)
 Cipher-IV:        "<12 byte IV as base64url>"       (private drives only)
+Drive-Key-Id:     "<the key it is sealed under>"    (only when not the original key)
 ```
 
 `Cipher-IV` is base64url without padding, as on every ArFS entity this app
@@ -795,6 +796,51 @@ The claim is also clamped on read: `Block-End` above the current block height
 is honoured only up to that height. An artifact may legitimately claim more
 than a lagging gateway has seen, and that must cost a wasted download rather
 than fail the drive.
+
+#### Drive key versions
+
+A private drive whose password changed has more than one key
+([ArweaveFS.md](ArweaveFS.md), "Drive key versions"). The schema is frozen, so
+nothing here adds a column. Each key fact travels where the chain carries it:
+
+- **The artifact** is sealed under the drive's newest key and tagged
+  `Drive-Key-Id` when that key is not the original. A reader opens it with the
+  key the tag names, and an untagged artifact with the original key. Unlike
+  other entities, whose tag is only a hint, it never tries the rest of the
+  ring: an untagged artifact under a newer key was made by a client that
+  doesn't know key versions, so its rows carry no key ids and would all read
+  as the original key's.
+- **A row** of `folder_entries`, `file_entries`, `drive_revisions`,
+  `folder_revisions` or `file_revisions` written under a key other than the
+  original carries `{"name": "Drive-Key-Id", "value": "<key id>"}` in its
+  `customGQLTags`.
+- **A file row** whose metadata carried `dataKey` carries the same `dataKey`
+  in its `customJsonMetadata`.
+
+`dataKey` appears only where the file's own metadata carried one, so the
+artifact gives a reader nothing the chain wouldn't. Both names are reserved:
+neither is ever custom metadata.
+
+A producer writes these from what it recorded when it read each row, and
+drops any copy an older client stored in the custom fields. It refuses to
+publish when a row names a key it doesn't hold, or when a file's contents are
+under a key it couldn't match: a reader would open that row with the wrong
+key.
+
+A reader takes both back out of the custom fields. It matches a `dataKey`
+against its keys, as it would a `dataKey` read from the chain. It refuses the
+artifact, as `decrypt-failed`, when the artifact or any row names a key it
+doesn't hold. The drive then syncs from its transactions, which keep what it
+can't yet open.
+
+A private page's catalog (`docs/ArweaveFS.md`, "The catalog") carries
+neither. Its readers take each file's key from the page's own list, and no
+`dataKey` ever enters a catalog.
+
+A reader that predates key versions opens only artifacts with no
+`Drive-Key-Id` tag. An artifact of a drive whose password changed is tagged,
+so that reader fails to decrypt it and falls back to sync, which is where its
+own handling of that drive already stands.
 
 ### 3.4 Every artifact is a full copy
 

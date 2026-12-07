@@ -1144,6 +1144,11 @@ class ExportedFolderEntry extends Equatable {
   final String? customGQLTags;
   final bool isHidden;
 
+  /// Which of the drive's keys the folder's metadata is under, taken out of
+  /// an artifact's `customGQLTags` on import (artifact_key_ids.dart). Not
+  /// part of the JSON form, which never carries it.
+  final String? driveKeyId;
+
   const ExportedFolderEntry({
     required this.id,
     required this.driveId,
@@ -1156,6 +1161,7 @@ class ExportedFolderEntry extends Equatable {
     required this.customJsonMetadata,
     required this.customGQLTags,
     required this.isHidden,
+    this.driveKeyId,
   });
 
   factory ExportedFolderEntry._fromRow(TypedResult row, FolderEntries t) =>
@@ -1215,6 +1221,7 @@ class ExportedFolderEntry extends Equatable {
         customJsonMetadata,
         customGQLTags,
         isHidden,
+        driveKeyId,
       ];
 }
 

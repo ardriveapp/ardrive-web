@@ -1,3 +1,5 @@
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/drive_state/domain/drive_state_format_version.dart';
 import 'package:ardrive/core/crypto/crypto.dart' show DriveKey;
 import 'package:ardrive/drive_state/data/drive_state_discovery.dart';
@@ -156,6 +158,8 @@ void main() {
     int? entityCount,
     SecretKey? sealedWith,
     DriveStateProtection? protection,
+    sqlite.ArtifactRowKeys? rowKeys,
+    String? sealedUnderKeyId,
   }) async {
     await producerDb.driveDao.writeToDrive(DrivesCompanion(
       id: const Value(driveId),
@@ -170,6 +174,7 @@ void main() {
       producer: 'ArDrive-App/test',
       sink: await createArtifactSink('drive-state-sync'),
       blockEnd: blockEnd,
+      rowKeys: rowKeys,
     );
     expect(artifact.blockEnd, blockEnd);
 
@@ -199,6 +204,7 @@ void main() {
           if (sealed.envelope!.isEncrypted) EntityTag.cipher: Cipher.aes256,
           if (sealed.envelope!.isEncrypted)
             EntityTag.cipherIv: sealed.envelope!.cipherIvAsBase64!,
+          if (sealedUnderKeyId != null) EntityTag.driveKeyId: sealedUnderKeyId,
         },
       ),
       body: sealed.envelope!.body,
@@ -212,6 +218,8 @@ void main() {
     int? entityCount,
     SecretKey? sealedWith,
     DriveStateProtection? protection,
+    sqlite.ArtifactRowKeys? rowKeys,
+    String? sealedUnderKeyId,
   }) async {
     final artifact = await sealArtifact(
       blockEnd: blockEnd,
@@ -219,6 +227,8 @@ void main() {
       entityCount: entityCount,
       sealedWith: sealedWith,
       protection: protection,
+      rowKeys: rowKeys,
+      sealedUnderKeyId: sealedUnderKeyId,
     );
 
     discovery.answer = () => DriveStateDiscoveryResult(
@@ -430,6 +440,47 @@ void main() {
         containsAll(<String>[rootFolderId, nestedFolderId]),
       );
       expectExactlyOneOutcome(DriveStateOutcome.used);
+    });
+
+    test(
+        'a drive whose password changed reads the artifact its newest key '
+        'seals, each row under its own key', () async {
+      const newerId = '33333333-3333-4333-8333-333333333333';
+      final newer = DriveKeyVersion(newerId, List.filled(32, 9));
+      final ring = DriveKeyRing.stored(
+        current: newer,
+        earlier: [
+          DriveKeyVersion(originalDriveKeyId, await driveKey.extractBytes()),
+        ],
+      );
+      // Producer and reader both hold both keys; the folder was renamed
+      // under the newer one.
+      for (final dao in [producerDb.driveDao, db.driveDao]) {
+        await dao.putDriveKeyInMemory(
+          driveID: driveId,
+          driveKey: DriveKey(newer.key, false),
+        );
+        await dao.putDriveKeyRing(driveId: driveId, ring: ring);
+      }
+      await producerDb
+          .customStatement("UPDATE folder_entries SET driveKeyId = '$newerId' "
+              "WHERE id = '$nestedFolderId'");
+      final writeKey = await DriveWriteKeys(driveDao: producerDb.driveDao)
+          .forDrive(driveId, profileKey: null);
+      expect(writeKey?.keyId, newerId);
+
+      await publish(
+        sealedWith: writeKey!.key,
+        rowKeys: writeKey,
+        sealedUnderKeyId: writeKey.keyId,
+      );
+      await sync();
+
+      expectExactlyOneOutcome(DriveStateOutcome.used);
+      final folder = (await folderRows()).singleWhere(
+        (f) => f.id == nestedFolderId,
+      );
+      expect(folder.driveKeyId, newerId);
     });
 
     test('resumes GraphQL the look-back below what the artifact covered',
