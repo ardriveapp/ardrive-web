@@ -322,9 +322,15 @@ class DriveExplorerItemTileLeading extends StatelessWidget {
               onTap: PublicationMode.isOn
                   ? null
                   : () {
+                      // Nothing waits on it; a read-only drive, or a failed
+                      // upload, leaves the icon as it is.
                       context
                           .read<ThumbnailRepository>()
-                          .uploadThumbnail(fileId: item.id);
+                          .uploadThumbnail(fileId: item.id)
+                          .catchError((Object e) {
+                        logger.w('No thumbnail made: ${e.runtimeType}');
+                        return false;
+                      });
                     },
               child: getIconForContentType(
                 item.contentType,

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:ardrive/authentication/ardrive_auth.dart';
@@ -69,6 +70,48 @@ void main() {
     verifyZeroInteractions(uploader);
     verifyNever(() => arweave.prepareEntityDataItem(any(), any(),
         key: any(named: 'key'), skipSignature: any(named: 'skipSignature')));
+  });
+
+  test('a file on a read-only drive that lacks nothing: nothing to do',
+      () async {
+    final db = getTestDb();
+    addTearDown(db.close);
+    await addTestFilesToDb(
+      db,
+      driveId: 'drive',
+      rootFolderId: 'root',
+      nestedFolderId: 'nested',
+      emptyNestedFolderCount: 0,
+      emptyNestedFolderIdPrefix: 'empty',
+      rootFolderFileCount: 1,
+      nestedFolderFileCount: 0,
+    );
+    final file = await db.select(db.fileEntries).getSingle();
+    await (db.update(db.fileEntries)..where((f) => f.id.equals(file.id)))
+        .write(FileEntriesCompanion(
+      dataContentType: const Value('image/png'),
+      size: const Value(1000),
+      thumbnail: Value(jsonEncode(Thumbnail(variants: [
+        Variant(
+            name: 'thumbnail', txId: 'tx', size: 100, width: 64, height: 48),
+      ]).toJson())),
+    ));
+    final arweave = _Arweave();
+    when(() => arweave.refuseReadOnlyDrive('drive'))
+        .thenThrow(const DriveReadOnlyException('drive'));
+    final uploader = _Uploader();
+    final repo = ThumbnailRepository(
+      arweaveService: arweave,
+      arDriveDownloader: _Downloader(),
+      driveDao: db.driveDao,
+      fileKeys: FileKeys(driveDao: db.driveDao),
+      arDriveAuth: _Auth(),
+      arDriveUploader: uploader,
+      turboUploadService: _Turbo(),
+    );
+
+    expect(await repo.uploadThumbnail(fileId: file.id), isFalse);
+    verifyZeroInteractions(uploader);
   });
 
   test(
