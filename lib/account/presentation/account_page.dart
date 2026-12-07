@@ -376,6 +376,7 @@ class AccountSections extends StatelessWidget {
                   PageRow(
                     key: const Key('accountDrivePasswordRow'),
                     title: strings.drivePasswordLabel,
+                    note: strings.accountDrivePasswordNote,
                     trailing: PageRowButton(
                       key: const Key('accountDrivePasswordChange'),
                       minWidth: accountButtonMinWidth,

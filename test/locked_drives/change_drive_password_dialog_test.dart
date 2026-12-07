@@ -218,10 +218,27 @@ void main() {
             'already uploaded keep the old one, because Arweave is '
             'permanent.'),
         findsOneWidget);
+    expect(
+        find.text('This also changes your sign-in password.'), findsOneWidget);
     expect(changeEnabled(tester), isFalse);
 
     await fill(tester);
     expect(changeEnabled(tester), isTrue);
+  });
+
+  testWidgets('a wallet account is not told its sign-in password changes',
+      (tester) async {
+    when(() => auth.currentUser).thenReturn(User(
+      password: '',
+      wallet: getTestWallet(),
+      walletAddress: _address,
+      walletBalance: BigInt.zero,
+      cipherKey: SecretKey([1, 2, 3]),
+      profileType: ProfileType.arConnect,
+      errorFetchingIOTokens: false,
+    ));
+    await open(tester);
+    expect(find.text('This also changes your sign-in password.'), findsNothing);
   });
 
   testWidgets('every drive changed: the password, and signing in with it',
@@ -231,7 +248,8 @@ void main() {
     await submit(tester);
 
     expect(find.text('Password changed'), findsOneWidget);
-    expect(find.text('Sign in with it from now on.'), findsOneWidget);
+    expect(find.text('Sign in with the new password from now on.'),
+        findsOneWidget);
     expect(find.text('Try again'), findsNothing);
     expect(find.text('OK'), findsOneWidget);
   });
@@ -275,8 +293,8 @@ void main() {
     expect(find.text("Didn't change"), findsOneWidget);
     expect(find.text('Drive a'), findsNothing);
     expect(
-        find.text('Your sign-in password stays the same until every drive '
-            'has changed.'),
+        find.text('The others use the new password. Your sign-in password '
+            'stays the same until every drive has changed.'),
         findsOneWidget);
 
     results['b'] = DriveKeyChangeResult.done;

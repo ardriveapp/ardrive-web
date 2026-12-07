@@ -250,6 +250,8 @@ void main() {
       expect(find.byKey(const Key('accountDrivePasswordRow')), findsOneWidget);
       expect(find.text('Drive password'), findsOneWidget);
       expect(find.text('Change'), findsOneWidget);
+      expect(find.text('Change it if someone else might know it.'),
+          findsOneWidget);
     });
 
     testWidgets('a wallet account changes its drive password too',

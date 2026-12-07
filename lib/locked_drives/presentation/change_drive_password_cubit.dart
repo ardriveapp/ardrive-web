@@ -178,6 +178,10 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
   /// keyfile, recovery phrase or generated account.
   bool get _signsInWithIt => _auth.currentUser.password.isNotEmpty;
 
+  /// The new password also becomes the sign-in password: keyfile, phrase
+  /// and generated accounts, whose sign-in password is the drive password.
+  bool get changesSignInPassword => _signsInWithIt;
+
   Future<void> submit({
     required String currentPassword,
     required String newPassword,

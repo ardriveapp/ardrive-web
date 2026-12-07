@@ -215,6 +215,14 @@ class _ChangeDrivePasswordDialogState extends State<ChangeDrivePasswordDialog> {
               s.changeDrivePasswordNote,
               style: type.paragraphNormal(color: colors.textMid),
             ),
+            if (context.read<ChangeDrivePasswordCubit>().changesSignInPassword)
+              Padding(
+                padding: const EdgeInsets.only(top: ArDriveSpacing.sm),
+                child: Text(
+                  s.changeDrivePasswordAlsoSignIn,
+                  style: type.paragraphNormal(color: colors.textMid),
+                ),
+              ),
           ],
         ),
       ),
