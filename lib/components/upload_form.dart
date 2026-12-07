@@ -52,6 +52,7 @@ import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/components/hover_widget.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/theme/theme.dart';
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/filesize.dart';
 import 'package:ardrive/utils/logger.dart';
@@ -88,6 +89,20 @@ Future<void> promptToUpload(
   List<IOFile>? files,
   bool autoReplaceConflicts = false,
 }) async {
+  // Every upload comes through here, so the last check is here: a drive can
+  // turn read-only after a picker listed it, or after Upload was pressed.
+  if (readOnlyDrivesOf(context)?.isReadOnly(driveId) ?? false) {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger != null) {
+      showArDriveToast(
+        messenger,
+        text: appLocalizationsOf(context).someFilesNeedAnotherPassword,
+        type: ArDriveStatusType.warning,
+      );
+    }
+    return;
+  }
+
   final driveDetailCubit = context.read<DriveDetailCubit>();
   final manifestRepository = ManifestRepositoryImpl(
     context.read<DriveDao>(),
