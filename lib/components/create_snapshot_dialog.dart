@@ -112,7 +112,8 @@ Future<void> promptToCreateSnapshot(
     return;
   }
   createsDriveState ??= await createsDriveStateSnapshot(context, drive);
-  if (!context.mounted) {
+  if (!context.mounted ||
+      (readOnlyDrivesOf(context)?.isReadOnly(drive.id) ?? false)) {
     return;
   }
 
@@ -140,6 +141,7 @@ Future<void> promptToCreateSnapshot(
         ),
         configService: context.read<ConfigService>(),
         turboService: context.read<TurboUploadService>(),
+        isReadOnly: readOnlyDrivesOf(context)?.isReadOnly,
       ),
       child: CreateSnapshotDialog(
         drive: drive,
