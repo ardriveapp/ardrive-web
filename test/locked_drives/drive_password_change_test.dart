@@ -299,6 +299,24 @@ void main() {
     expect(poster.drives, hasLength(1));
   });
 
+  test(
+      'changing to the password the drive already has after two changes, '
+      'from an earlier one, is done with nothing sent', () async {
+    await driveWith('old');
+    await change('old', 'new');
+    now = now.add(const Duration(minutes: 1));
+    await change('new', 'third');
+    now = now.add(const Duration(minutes: 1));
+    final records = poster.records.length;
+
+    // The sign-in password stayed on 'new' while the drive went on.
+    expect(await change('new', 'third'), {_drive: DriveKeyChangeResult.done});
+    expect(poster.records, hasLength(records));
+    // And 'old', which it had before, is still refused.
+    expect(await change('new', 'old'),
+        {_drive: DriveKeyChangeResult.reusedPassword});
+  });
+
   test('the same password, or one the drive had before, is refused', () async {
     await driveWith('old');
     expect(await change('old', 'old'),

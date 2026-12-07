@@ -407,6 +407,20 @@ class DrivePasswordChange {
       case DriveUnlockFailure.wrongPassword:
         break;
       case null:
+        // Opened: by being the drive's password now (done already, as when
+        // a change finished in another tab), or, with keys held on this
+        // device, by opening one of its earlier records (a password it had).
+        final ring = reused.ring;
+        // A drive never changed has one key: the current password's, so the
+        // new one is the same password.
+        final isCurrent = ring != null &&
+            ring.keys.length > 1 &&
+            await _makesKey(
+                    driveId, ring.current, newPassword, wallet, owner) ==
+                true;
+        return isCurrent
+            ? DriveKeyChangeResult.done
+            : DriveKeyChangeResult.reusedPassword;
       case DriveUnlockFailure.passwordChanged:
         return DriveKeyChangeResult.reusedPassword;
       case DriveUnlockFailure.notTried:
@@ -636,10 +650,21 @@ class DrivePasswordChange {
     String password,
     Wallet wallet,
     String owner,
+  ) =>
+      _makesKey(change.driveId, change.key, password, wallet, owner);
+
+  /// Whether [password] makes [version], a key of [driveId] from a change;
+  /// null when that couldn't be worked out.
+  Future<bool?> _makesKey(
+    String driveId,
+    DriveKeyVersion version,
+    String password,
+    Wallet wallet,
+    String owner,
   ) async {
-    final signature = (await _unlocker.v2SignatureFor(
-            wallet: wallet, driveId: change.driveId))
-        .signature;
+    final signature =
+        (await _unlocker.v2SignatureFor(wallet: wallet, driveId: driveId))
+            .signature;
     if (signature == null) return null;
     final Uint8List stretched;
     try {
@@ -650,10 +675,10 @@ class DrivePasswordChange {
     final key = await DriveKeyVersions.key(
       stretched: stretched,
       walletSignature: signature,
-      driveId: change.driveId,
-      keyId: change.key.id,
+      driveId: driveId,
+      keyId: version.id,
     );
-    return _same(key.bytes, change.key.bytes);
+    return _same(key.bytes, version.bytes);
   }
 
   /// The new key becomes the drive's current key, on this device and on
