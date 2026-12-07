@@ -352,6 +352,17 @@ class DrivePasswordChange {
         break;
       case DriveUnlockFailure.wrongPassword:
       case DriveUnlockFailure.passwordChanged:
+        // Already changed to the new one, as by a sync finishing a change
+        // before Try again: nothing left to do.
+        final already = await _unlocker.tryPassword(
+          wallet: wallet,
+          driveTx: driveTx,
+          data: data,
+          password: newPassword,
+        );
+        return already.failure == null
+            ? DriveKeyChangeResult.done
+            : DriveKeyChangeResult.otherPassword;
       case DriveUnlockFailure.notTried:
         return DriveKeyChangeResult.otherPassword;
       case DriveUnlockFailure.unavailable:

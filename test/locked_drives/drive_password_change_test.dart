@@ -286,6 +286,19 @@ void main() {
     expect(await db.driveDao.hasKeyChange(_drive), isFalse);
   });
 
+  test(
+      'a drive already on the new password, as after a sync finished it, '
+      'is done with nothing sent', () async {
+    await driveWith('old');
+    await change('old', 'new');
+    now = now.add(const Duration(minutes: 1));
+
+    // Try again, still typing the old password as the current one.
+    expect(await change('old', 'new'), {_drive: DriveKeyChangeResult.done});
+    expect(poster.records, hasLength(1));
+    expect(poster.drives, hasLength(1));
+  });
+
   test('the same password, or one the drive had before, is refused', () async {
     await driveWith('old');
     expect(await change('old', 'old'),

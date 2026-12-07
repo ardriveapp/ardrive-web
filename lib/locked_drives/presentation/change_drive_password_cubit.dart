@@ -166,6 +166,9 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
   String? _current;
   String? _new;
 
+  /// The drives a Try again whose cost is being reviewed runs on.
+  Set<String>? _retryOnly;
+
   /// The size each of the change's items is priced at: a drive's new key
   /// record and its entry, about 1.5 KiB signed, rounded up.
   @visibleForTesting
@@ -186,41 +189,66 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
     ));
 
     final problem = await _check(currentPassword, newPassword);
+    if (isClosed) return;
     if (problem != null) return _sendBack(problem);
     _current = currentPassword;
     _new = newPassword;
 
     final user = _auth.currentUser;
     final address = user.walletAddress;
+    final rows = await _driveDao.allDrives().get();
+    if (isClosed) return;
+    // One entry per drive: a drive this session can't open is listed as
+    // locked even when it has a row.
+    final locked = _lockedIds(address);
     final drives = [
-      for (final drive in await _driveDao.allDrives().get())
-        if (drive.isPrivate && drive.ownerAddress == address)
+      for (final drive in rows)
+        if (drive.isPrivate &&
+            drive.ownerAddress == address &&
+            !locked.contains(drive.id))
           (id: drive.id, name: drive.name as String?),
-      for (final locked in _session.currentLockedDrives)
-        if (locked.ownerAddress == address)
-          (id: locked.driveId, name: null as String?),
+      for (final id in locked) (id: id, name: null as String?),
     ];
-    if (drives.isEmpty) {
+    final toWrite = drives.where((d) => !locked.contains(d.id)).length;
+    if (toWrite == 0) {
       // Nothing on Arweave to change: the password new drives get.
-      await _finish(const {});
+      emit(state.copyWith(drives: drives));
+      await _finish({
+        for (final id in locked) id: DriveKeyChangeResult.otherPassword,
+      });
       return;
     }
 
-    final MetadataWriteCost cost;
+    final cost = await _readCost(toWrite);
+    if (isClosed) return;
+    if (cost == null) {
+      return _sendBack(ChangeDrivePasswordProblem.costUnavailable);
+    }
+    emit(state.copyWith(cost: cost, drives: drives));
+    if (cost.summary.isFree) return _run();
+    emit(state.copyWith(step: ChangeDrivePasswordStep.reviewing));
+  }
+
+  /// The ids of [address]'s drives this session can't open.
+  Set<String> _lockedIds(String address) => {
+        for (final drive in _session.currentLockedDrives)
+          if (drive.ownerAddress == address) drive.driveId,
+      };
+
+  /// What writing [drives] drives costs: two small items each. Null when it
+  /// couldn't be read.
+  Future<MetadataWriteCost?> _readCost(int drives) async {
+    final user = _auth.currentUser;
     try {
-      cost = await _costReader.read(
-        itemSizes: List.filled(drives.length * 2, itemSizeEstimate),
+      return await _costReader.read(
+        itemSizes: List.filled(drives * 2, itemSizeEstimate),
         wallet: user.wallet,
         walletBalance: user.walletBalance,
       );
     } catch (e) {
       logger.w('Could not read what a password change costs: $e');
-      return _sendBack(ChangeDrivePasswordProblem.costUnavailable);
+      return null;
     }
-    if (isClosed) return;
-    emit(state.copyWith(cost: cost, drives: drives));
-    if (cost.summary.isFree) return _run();
-    emit(state.copyWith(step: ChangeDrivePasswordStep.reviewing));
   }
 
   /// A password was edited: a problem shown for the last try goes.
@@ -236,29 +264,38 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
   Future<void> confirm() async {
     if (state.step != ChangeDrivePasswordStep.reviewing) return;
     if (!(state.cost?.summary.isCovered ?? false)) return;
-    await _run();
+    final only = _retryOnly;
+    _retryOnly = null;
+    await _run(only: only);
   }
 
   /// Reads the cost again: after Add credits, or Try again.
   Future<void> refreshCost() async {
     if (state.step != ChangeDrivePasswordStep.reviewing) return;
-    final user = _auth.currentUser;
-    try {
-      final cost = await _costReader.read(
-        itemSizes: List.filled(state.drives.length * 2, itemSizeEstimate),
-        wallet: user.wallet,
-        walletBalance: user.walletBalance,
-      );
-      if (!isClosed) emit(state.copyWith(cost: cost));
-    } catch (e) {
-      logger.w('Could not read what a password change costs: $e');
-    }
+    final cost = await _readCost(_toWrite(_retryOnly));
+    if (cost != null && !isClosed) emit(state.copyWith(cost: cost));
   }
 
-  /// Back from the review to the passwords.
+  /// How many of the drives, or of [only], are written: not locked ones.
+  int _toWrite(Set<String>? only) {
+    final locked = _lockedIds(_auth.currentUser.walletAddress);
+    return state.drives
+        .where((d) =>
+            !locked.contains(d.id) && (only == null || only.contains(d.id)))
+        .length;
+  }
+
+  /// Back from the review: to the passwords, or to the results it was
+  /// trying again from.
   void back() {
     if (state.step != ChangeDrivePasswordStep.reviewing) return;
-    emit(state.copyWith(step: ChangeDrivePasswordStep.editing));
+    final retrying = _retryOnly != null;
+    _retryOnly = null;
+    emit(state.copyWith(
+      step: retrying
+          ? ChangeDrivePasswordStep.finished
+          : ChangeDrivePasswordStep.editing,
+    ));
   }
 
   /// Runs the change again on the drives that didn't finish.
@@ -266,14 +303,24 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
     if (state.step != ChangeDrivePasswordStep.finished || !state.canRetry) {
       return;
     }
-    await _run(
-      only: {
-        for (final entry in state.results.entries)
-          if (entry.value == DrivePasswordOutcome.notChanged ||
-              entry.value == DrivePasswordOutcome.finishing)
-            entry.key,
-      },
-    );
+    final only = {
+      for (final entry in state.results.entries)
+        if (entry.value == DrivePasswordOutcome.notChanged ||
+            entry.value == DrivePasswordOutcome.finishing)
+          entry.key,
+    };
+    // The cost is read again: the free allowance may be spent by now.
+    emit(state.copyWith(step: ChangeDrivePasswordStep.changing));
+    final cost = await _readCost(_toWrite(only));
+    if (isClosed) return;
+    if (cost == null) {
+      emit(state.copyWith(step: ChangeDrivePasswordStep.finished));
+      return;
+    }
+    emit(state.copyWith(cost: cost));
+    if (cost.summary.isFree) return _run(only: only);
+    _retryOnly = only;
+    emit(state.copyWith(step: ChangeDrivePasswordStep.reviewing));
   }
 
   Future<ChangeDrivePasswordProblem?> _check(
@@ -314,9 +361,7 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
       for (final drive in state.drives)
         if (only == null || only.contains(drive.id)) drive.id,
     ];
-    final locked = {
-      for (final drive in _session.currentLockedDrives) drive.driveId,
-    };
+    final locked = _lockedIds(user.walletAddress);
 
     Map<String, DriveKeyChangeResult> results;
     try {
@@ -342,17 +387,24 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
     }
     if (isClosed) return;
 
-    // The current password opened none of them: it is the wrong one, and
-    // nothing changed.
+    // A wallet account's current password, not known here, opened none of
+    // the drives it was tried on: it is the wrong one, and nothing changed.
+    // A sign-in password was checked already, so its drives just use
+    // other passwords.
+    final tried = ids.where((id) => !locked.contains(id));
     if (only == null &&
-        results.isNotEmpty &&
-        results.values.every((r) => r == DriveKeyChangeResult.otherPassword)) {
+        !_signsInWithIt &&
+        tried.isNotEmpty &&
+        tried
+            .every((id) => results[id] == DriveKeyChangeResult.otherPassword)) {
       return _sendBack(ChangeDrivePasswordProblem.wrongCurrentPassword);
     }
     await _finish(results);
   }
 
   Future<void> _finish(Map<String, DriveKeyChangeResult> results) async {
+    // Closed during the check (Cancel): nothing is changed.
+    if (isClosed) return;
     final user = _auth.currentUser;
     final address = user.walletAddress;
     final password = _new!;
@@ -368,8 +420,15 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
       ...state.results,
       for (final e in results.entries) e.key: outcomeOf(e.value),
     };
-    final anyChanged = outcomes.values.contains(DrivePasswordOutcome.changed);
-    if (anyChanged || outcomes.isEmpty) {
+    // Changed, or posted and finishing: new private drives are made with
+    // the new one either way, so none is made with a password on its way
+    // out.
+    final anyChanged = outcomes.values.any((o) =>
+        o == DrivePasswordOutcome.changed ||
+        o == DrivePasswordOutcome.finishing);
+    final onlyOther =
+        outcomes.values.every((o) => o == DrivePasswordOutcome.otherPassword);
+    if (anyChanged || onlyOther) {
       // New private drives are made with it, and discovery tries it.
       _session.setNewDrivePassword(address, password);
       _session.rememberProvenDrivePassword(address, password);

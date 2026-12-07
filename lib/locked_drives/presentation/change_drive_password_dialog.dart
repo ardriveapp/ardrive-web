@@ -107,7 +107,11 @@ class _ChangeDrivePasswordDialogState extends State<ChangeDrivePasswordDialog> {
               offstage: !onForm,
               child: ExcludeSemantics(
                 excluding: !onForm,
-                child: _form(context, state),
+                // Nor can it hold the keyboard while hidden.
+                child: ExcludeFocus(
+                  excluding: !onForm,
+                  child: _form(context, state),
+                ),
               ),
             ),
             if (!onForm)
@@ -218,6 +222,8 @@ class _ChangeDrivePasswordDialogState extends State<ChangeDrivePasswordDialog> {
         ModalAction.dismiss(
           action: () => Navigator.of(context).pop(),
           title: s.cancelEmphasized,
+          // Not while the passwords are checked: it may already be changing.
+          isEnable: !busy,
         ),
         ModalAction(
           action: _submit,
@@ -258,10 +264,7 @@ class _ChangeDrivePasswordDialogState extends State<ChangeDrivePasswordDialog> {
         width: kMediumDialogWidth,
         child: Row(
           children: [
-            const SizedBox.square(
-              dimension: 20,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
+            const ArDriveSpinner(),
             const SizedBox(width: ArDriveSpacing.md),
             Expanded(
               child: Text(

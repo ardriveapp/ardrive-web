@@ -678,6 +678,7 @@ class AppState extends State<App> {
                 auth: auth,
                 ownerAddress: await wallet.getAddress(),
                 results: results,
+                isSaved: (id) => db.driveDao.hasKeyChange(id),
               );
             },
           ),
