@@ -529,6 +529,7 @@ class DriveUnlocker {
     bool forSync = false,
     bool mayAskWallet = true,
     WalletPromptBudget? promptBudget,
+    DriveKeyRing? storedRing,
   }) async {
     // No password, as for someone who signed in with a browser wallet and
     // hasn't given one this session: nothing to try, and the wallet is not
@@ -579,6 +580,7 @@ class DriveUnlocker {
       forSync: forSync,
       mayAskWallet: mayAskWallet,
       promptBudget: promptBudget,
+      storedRing: storedRing,
     );
   }
 
@@ -637,6 +639,7 @@ class DriveUnlocker {
     required bool forSync,
     required bool mayAskWallet,
     WalletPromptBudget? promptBudget,
+    DriveKeyRing? storedRing,
   }) async {
     final driveId = driveTx.getTag(EntityTag.driveId)!;
 
@@ -665,7 +668,9 @@ class DriveUnlocker {
       records: records,
       stretched: stretched,
       signature: signature,
-      held: await _heldRing(driveId),
+      // After a restart the keys this device keeps are not in memory yet:
+      // the ones a discovery pass read from storage count as held too.
+      held: await _heldRing(driveId) ?? storedRing,
     );
 
     // A record this password didn't open may have come back cut short: the
@@ -1137,6 +1142,10 @@ class DriveUnlocker {
       return settle(const DriveKeyAttempt.failed(DriveUnlockFailure.notTried));
     }
 
+    // The keys this device keeps, when read below: the password tried after
+    // them may open a record they don't, and must not drop them.
+    DriveKeyRing? ringFromStorage;
+
     if (storedKey != null) {
       DriveKey? stored;
 
@@ -1153,6 +1162,7 @@ class DriveUnlocker {
         } catch (e) {
           logger.w('Could not read the stored keys of $driveId: $e');
         }
+        ringFromStorage = ring;
         final entity = await isCurrent(ring, heldOpen: false)
             ? await _openHeld(driveTx, data, stored, ring)
             : null;
@@ -1180,6 +1190,7 @@ class DriveUnlocker {
       forSync: true,
       mayAskWallet: mayAskWallet,
       promptBudget: promptBudget,
+      storedRing: ringFromStorage,
     );
 
     return settle(

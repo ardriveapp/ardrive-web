@@ -204,16 +204,23 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
 
   /// Adds to [driveId]'s held transactions (id to key ID), keeping those
   /// already held.
+  ///
+  /// One under an ignored key ID is not added: a sync that read its holds
+  /// before Ignore these would otherwise write them back as it ends.
   Future<void> addHeldTxs(DriveID driveId, Map<String, String> txs) =>
-      batch((b) => b.insertAll(
-            attachedDatabase.drivesHeldForKeys,
-            [
-              for (final tx in txs.entries)
-                DrivesHeldForKeysCompanion.insert(
-                    driveId: driveId, txId: tx.key, keyId: tx.value),
-            ],
-            mode: InsertMode.insertOrIgnore,
-          ));
+      transaction(() async {
+        final ignored = await ignoredKeyIds(driveId);
+        await batch((b) => b.insertAll(
+              attachedDatabase.drivesHeldForKeys,
+              [
+                for (final tx in txs.entries)
+                  if (!ignored.contains(tx.value))
+                    DrivesHeldForKeysCompanion.insert(
+                        driveId: driveId, txId: tx.key, keyId: tx.value),
+              ],
+              mode: InsertMode.insertOrIgnore,
+            ));
+      });
 
   /// Makes [txs] the transactions holding [driveId]: none lifts the hold.
   Future<void> setHeldTxs(DriveID driveId, Map<String, String> txs) =>
