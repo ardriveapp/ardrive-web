@@ -539,6 +539,7 @@ void main() {
           );
           // Only what confirming does counts.
           clearInteractions(arweave);
+          clearInteractions(turboService);
           await cubit.confirmSnapshotCreation();
         }
 
@@ -561,6 +562,61 @@ void main() {
           ],
           verify: (_) => nothingWasPrepared(),
         );
+
+        void nothingWasPosted() {
+          verifyNever(() => turboService.postDataItem(
+              dataItem: any(named: 'dataItem'), wallet: any(named: 'wallet')));
+          verifyNever(() => arweave.uploadTx(any(),
+              maxConcurrentUploadCount:
+                  any(named: 'maxConcurrentUploadCount')));
+          verifyNever(() => arweave.postTx(any()));
+        }
+
+        test(
+            'on a drive that turns read-only during the wallet check, fails '
+            'and prepares nothing', () async {
+          var readOnly = false;
+          when(() => profileCubit.logoutIfWalletMismatch()).thenAnswer((_) {
+            readOnly = true;
+            return Future.value(false);
+          });
+          final cubit = build(isReadOnly: (_) => readOnly);
+          addTearDown(cubit.close);
+
+          await confirm(cubit);
+
+          expect(cubit.state, isA<SnapshotUploadFailure>());
+          nothingWasPrepared();
+        });
+
+        for (final turbo in [true, false]) {
+          test(
+              'on a drive that turns read-only while signing, fails and posts '
+              'nothing (${turbo ? 'Turbo' : 'AR'})', () async {
+            when(() => appConfig.useTurboUpload).thenAnswer((_) => turbo);
+            var readOnly = false;
+            when(() => arweave.prepareEntityTx(any(), any(), any(),
+                    skipSignature: any(named: 'skipSignature')))
+                .thenAnswer((invocation) {
+              readOnly = true;
+              return fakePrepareTransaction(invocation);
+            });
+            when(() => arweave.prepareEntityDataItem(any(), any(),
+                    skipSignature: any(named: 'skipSignature')))
+                .thenAnswer((invocation) {
+              readOnly = true;
+              return fakePrepareDataItem(invocation);
+            });
+            final cubit = build(isReadOnly: (_) => readOnly);
+            addTearDown(cubit.close);
+
+            await confirm(cubit);
+
+            expect(readOnly, isTrue, reason: 'signing ran');
+            expect(cubit.state, isA<SnapshotUploadFailure>());
+            nothingWasPosted();
+          });
+        }
 
         blocTest<CreateSnapshotCubit, CreateSnapshotState>(
           'on another wallet, fails and prepares nothing',

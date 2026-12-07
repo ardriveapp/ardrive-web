@@ -602,6 +602,34 @@ void main() {
     );
 
     blocTest<DriveStateCreationCubit, DriveStateCreationState>(
+      'an upload the uploader refused as read-only is shown as that refusal',
+      build: () => cubitWith(),
+      setUp: () {
+        when(() => costEstimator.estimate(
+              sizeInBytes: any(named: 'sizeInBytes'),
+              wallet: any(named: 'wallet'),
+              walletBalance: any(named: 'walletBalance'),
+            )).thenAnswer((_) async => _cost(sufficientTurboBalance: false));
+        when(() => uploader.publish(any(), method: any(named: 'method')))
+            .thenAnswer(
+          (_) async => const DriveStateUploadResult.failed(
+            'read-only',
+            failure: DriveStateUploadFailure.driveReadOnly,
+          ),
+        );
+      },
+      act: (cubit) async {
+        await cubit.prepare();
+        await cubit.publish();
+      },
+      skip: 3,
+      expect: () => [
+        isA<DriveStateCreationRefused>().having((s) => s.refusal, 'refusal',
+            DriveStateCreationRefusal.driveReadOnly),
+      ],
+    );
+
+    blocTest<DriveStateCreationCubit, DriveStateCreationState>(
       'a drive that turned read-only while the offer was open publishes '
       'nothing',
       build: () {
