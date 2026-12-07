@@ -665,8 +665,10 @@ class AppState extends State<App> {
             ),
             userPreferencesRepository: _.read<UserPreferencesRepository>(),
             driveUnlocker: driveUnlocker,
+            // A sync never makes a browser wallet ask: such a change
+            // goes on when the person acts.
             resumeKeyChanges: (wallet, cipherKey) => drivePasswordChange.resume(
-                wallet: wallet, profileKey: cipherKey),
+                wallet: wallet, profileKey: cipherKey, mayAskWallet: false),
           ),
         ),
         RepositoryProvider(

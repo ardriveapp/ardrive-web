@@ -105,14 +105,16 @@ void main() {
     return tx;
   }
 
-  DrivePasswordChange build() => DrivePasswordChange(
+  DrivePasswordChange build({bool Function(String)? isReadOnly}) =>
+      DrivePasswordChange(
         driveDao: db.driveDao,
         unlocker: unlocker,
         records: reader,
         arweave: arweave,
         poster: poster,
         argon2id: kdf,
-        isReadOnly: (_) => readOnly,
+        isReadOnly: isReadOnly ?? (_) => readOnly,
+        ownsDatabase: () => true,
         readBackWaits: const [Duration.zero, Duration.zero],
         sleep: (_) async {},
         now: () => now,
@@ -411,15 +413,145 @@ void main() {
     expect(poster.drives, hasLength(1));
   });
 
-  test('a change already saved is continued, not started over', () async {
+  test(
+      'a change already saved is continued for the same new password; '
+      'another new password waits for it to finish', () async {
     await driveWith('old');
     indexed = false;
     await change('old', 'new');
-
     indexed = true;
-    expect(await change('old', 'another'), {_drive: DriveKeyChangeResult.done});
+
+    expect(await change('old', 'another'),
+        {_drive: DriveKeyChangeResult.inProgress});
+    expect(poster.records, hasLength(1));
+    expect(await db.driveDao.hasKeyChange(_drive), isTrue);
+
+    expect(await change('old', 'new'), {_drive: DriveKeyChangeResult.done});
     expect(poster.records, hasLength(1));
     expect(await anotherDevice('new'), isA<DriveKeyRecordsOpened>());
+  });
+
+  test(
+      'a saved change is given up, unposted, once the password was changed '
+      'elsewhere', () async {
+    final drive = await driveWith('old');
+    poster
+      ..failNextRecord = true
+      ..arrives = false;
+    await change('old', 'new');
+
+    // Another device changes it meanwhile, not knowing this change.
+    final elsewhere = await DriveKeyVersions.key(
+      stretched: await kdf.stretch('elsewhere', owner),
+      walletSignature: await ArDriveCrypto()
+          .walletSignatureForDrive(wallet, _drive, DriveSignatureType.v2),
+      driveId: _drive,
+      keyId: '33333333-3333-4333-8333-333333333333',
+    );
+    final sealed = await DriveKeyVersions.seal(
+      driveId: _drive,
+      key: elsewhere,
+      earlier: [
+        DriveKeyVersion(originalDriveKeyId, await drive.key.key.extractBytes()),
+      ],
+    );
+    listed.insert(
+        0, recordTx('elsewhere-record', elsewhere.id, sealed.iv, sealed.data));
+
+    expect(await changer.resume(wallet: wallet, profileKey: deviceKey),
+        {_drive: DriveKeyChangeResult.superseded});
+    expect(poster.records, isEmpty);
+    expect(poster.drives, isEmpty);
+    expect(await db.driveDao.hasKeyChange(_drive), isFalse);
+  });
+
+  test('the entry written carries a rename made elsewhere', () async {
+    final drive = await driveWith('old');
+    // Renamed on another device; this device hasn't synced it.
+    final box = await ArDriveCrypto().encrypt(
+      Uint8List.fromList(utf8.encode(json.encode({
+        'name': 'Renamed elsewhere',
+        'rootFolderId': '11111111-1111-4111-8111-111111111111',
+      }))),
+      drive.key.key,
+    );
+    final renamed = FakeDriveTx(
+      id: 'renamed-entry',
+      ownerAddress: owner,
+      tags: {
+        for (final t in drive.tx.tags) t.name: t.value,
+        EntityTag.cipherIv: utils.encodeBytesToBase64(box.nonce),
+      },
+    );
+    var latest = drive.tx;
+    when(() => arweave.getLatestDriveTx(_drive, owner,
+        maxRetries: any(named: 'maxRetries'))).thenAnswer((_) async => latest);
+    when(() => arweave.getEntityDataBytes(renamed.id,
+            configuredGatewayOnly: any(named: 'configuredGatewayOnly')))
+        .thenAnswer(
+            (_) async => Uint8List.fromList(box.concatenation(nonce: false)));
+    latest = renamed;
+
+    expect(await change('old', 'new'), {_drive: DriveKeyChangeResult.done});
+    expect(poster.drives.single.entity.name, 'Renamed elsewhere');
+    expect((await db.driveDao.driveById(driveId: _drive).getSingle()).name,
+        'Renamed elsewhere');
+  });
+
+  test('only the tab that owns the database changes a password', () async {
+    await driveWith('old');
+    changer = DrivePasswordChange(
+      driveDao: db.driveDao,
+      unlocker: unlocker,
+      records: reader,
+      arweave: arweave,
+      poster: poster,
+      argon2id: kdf,
+      ownsDatabase: () => false,
+    );
+
+    expect(await change('old', 'new'), {_drive: DriveKeyChangeResult.otherTab});
+    expect(poster.records, isEmpty);
+  });
+
+  test(
+      'a sync nobody started never asks a browser wallet to sign; the '
+      'change goes on when the person acts', () async {
+    await driveWith('old');
+    poster
+      ..failNextRecord = true
+      ..arrives = false;
+    await change('old', 'new');
+    final wander = FakeWander(wallet).wallet;
+
+    expect(
+        await changer.resume(
+            wallet: wander, profileKey: deviceKey, mayAskWallet: false),
+        {_drive: DriveKeyChangeResult.waiting});
+    expect(poster.records, isEmpty);
+
+    expect(await changer.resume(wallet: wander, profileKey: deviceKey),
+        {_drive: DriveKeyChangeResult.done});
+  });
+
+  test('one drive that fails does not hide the others', () async {
+    await driveWith('old');
+    // A failure nothing else catches.
+    changer = build(
+        isReadOnly: (id) =>
+            id == 'other-drive' ? throw StateError('boom') : false);
+
+    final results = await changer.change(
+      wallet: wallet,
+      profileKey: deviceKey,
+      currentPassword: 'old',
+      newPassword: 'new',
+      driveIds: ['other-drive', _drive],
+    );
+    expect(results, {
+      'other-drive': DriveKeyChangeResult.unavailable,
+      _drive: DriveKeyChangeResult.done,
+    });
   });
 
   test('with nothing saved, resuming does nothing', () async {
