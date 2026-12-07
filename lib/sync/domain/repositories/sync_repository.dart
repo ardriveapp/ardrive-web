@@ -397,6 +397,13 @@ abstract class SyncRepository {
     /// session.
     DriveUnlocker? driveUnlocker,
 
+    /// Continues this device's drive password changes in progress
+    /// (DrivePasswordChange.resume). Run before drives are discovered and
+    /// before each sync, so a record that arrived is acted on before a sync
+    /// finds it.
+    Future<void> Function(Wallet wallet, SecretKey? cipherKey)?
+        resumeKeyChanges,
+
     /// Replaces [_txStatusUpdateTimeout] so a test need not wait thirty seconds.
     @visibleForTesting Duration? statusUpdateTimeout,
 
@@ -413,6 +420,7 @@ abstract class SyncRepository {
       snapshotValidationService: snapshotValidationService,
       userPreferencesRepository: userPreferencesRepository,
       driveStateSyncSource: driveStateSyncSource,
+      resumeKeyChanges: resumeKeyChanges,
       driveUnlocker: driveUnlocker ??
           DriveUnlocker(
             crypto: ArDriveCrypto(),
@@ -693,7 +701,10 @@ class _SyncRepository implements SyncRepository {
     required DriveUnlocker driveUnlocker,
     required Duration statusUpdateTimeout,
     required Duration statusBatchTimeout,
-  })  : _statusUpdateTimeout = statusUpdateTimeout,
+    Future<void> Function(Wallet wallet, SecretKey? cipherKey)?
+        resumeKeyChanges,
+  })  : _resumeKeyChanges = resumeKeyChanges,
+        _statusUpdateTimeout = statusUpdateTimeout,
         _statusBatchTimeout = statusBatchTimeout,
         _driveStateSyncSource = driveStateSyncSource,
         _driveUnlocker = driveUnlocker,
@@ -703,6 +714,21 @@ class _SyncRepository implements SyncRepository {
         _snapshotValidationService = snapshotValidationService,
         _batchProcessor = batchProcessor,
         _userPreferencesRepository = userPreferencesRepository;
+
+  final Future<void> Function(Wallet wallet, SecretKey? cipherKey)?
+      _resumeKeyChanges;
+
+  /// See [SyncRepository]'s `resumeKeyChanges`. Never stops a sync.
+  Future<void> _resumeKeyChangesFor(
+      Wallet? wallet, SecretKey? cipherKey) async {
+    final resume = _resumeKeyChanges;
+    if (resume == null || wallet == null) return;
+    try {
+      await resume(wallet, cipherKey);
+    } catch (e, stackTrace) {
+      logger.e('Could not continue a drive password change', e, stackTrace);
+    }
+  }
 
   @override
   Stream<SyncProgress> syncAllDrives({
@@ -733,6 +759,7 @@ class _SyncRepository implements SyncRepository {
     // before any drive is looked at and before any early return: one kept
     // from an earlier sync, or from Unlock, could miss a newer record.
     _driveUnlocker.refreshKeyRecords();
+    await _resumeKeyChangesFor(wallet, cipherKey);
 
     // Names a snapshot damaged before snapshots were read as UTF-8 - see
     // [DriveDao.repairMisdecodedNames]. Once per device, before anything
@@ -2371,6 +2398,7 @@ class _SyncRepository implements SyncRepository {
     void Function(int read, int found)? onDriveRead,
     void Function(int unlocked, int total)? onDriveUnlocked,
   }) async {
+    await _resumeKeyChangesFor(wallet, cipherKey);
     // This syncs in the latest info on drives owned by the user and will be overwritten
     // below when the full sync process is ran.
     //

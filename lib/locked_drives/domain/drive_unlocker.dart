@@ -1054,6 +1054,10 @@ class DriveUnlocker {
     // lock the drive on every pass.
     final known = (await _driveDao.unopenedKeyRecords(driveId)).keys.toSet();
     final ignored = await _driveDao.ignoredKeyIds(driveId);
+    // This device's own password change, on its way: its record is not a
+    // change made elsewhere, and the drive keeps its key until the change
+    // reads it back (DrivePasswordChange).
+    final ownChange = await _driveDao.keyChangeKeyId(driveId);
     // Set when a key this device holds is found no longer current, with
     // the records that showed it.
     var stale = false;
@@ -1079,6 +1083,7 @@ class DriveUnlocker {
         for (final r in postedKeyIds.entries)
           if (!known.contains(r.key) &&
               !ignored.contains(r.value) &&
+              r.value != ownChange &&
               ring?.byId(r.value) == null)
             r.key,
       ];

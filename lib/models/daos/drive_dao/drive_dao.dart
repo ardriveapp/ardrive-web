@@ -292,6 +292,16 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
           .where((c) => c.driveId == driveId)
           .firstOrNull;
 
+  /// The new key's id of the change saved for [driveId], read or not: its
+  /// record is this device's own, on its way, never a password changed
+  /// elsewhere.
+  Future<String?> keyChangeKeyId(DriveID driveId) async =>
+      _keyChangesInMemory[driveId]?.key.id ??
+      (await (select(attachedDatabase.driveKeyChanges)
+                ..where((c) => c.driveId.equals(driveId)))
+              .getSingleOrNull())
+          ?.keyId;
+
   /// Whether a change is saved for [driveId], read or not.
   Future<bool> hasKeyChange(DriveID driveId) async =>
       _keyChangesInMemory.containsKey(driveId) ||

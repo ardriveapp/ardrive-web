@@ -314,6 +314,33 @@ void main() {
     expect(await currentKeyOnDevice(), poster.records.single.key.bytes);
   });
 
+  test(
+      'a sync while the record is on its way keeps the drive open on its '
+      'old key: the record is this device\'s own', () async {
+    final drive = await driveWith('old');
+    indexed = false;
+    await change('old', 'new');
+    // Indexed now, but not read back yet: a sync finds it first.
+    indexed = true;
+    reader.refresh();
+
+    final attempt = await unlocker.resolveForDiscovery(
+      wallet: wallet,
+      driveTx: drive.tx,
+      data: drive.data,
+      password: 'old',
+      storedKey: (id) => db.driveDao.getStoredDriveKey(id, deviceKey),
+      storedRing: (id) =>
+          db.driveDao.getDriveKeyRing(id, profileKey: deviceKey),
+      mayAskWallet: false,
+    );
+
+    expect(attempt.opened, isTrue);
+    expect(await attempt.key!.key.extractBytes(),
+        await drive.key.key.extractBytes());
+    expect(await db.driveDao.getDriveKeyFromMemory(_drive), isNotNull);
+  });
+
   test('a record still missing an hour on is posted again, the same bytes',
       () async {
     await driveWith('old');

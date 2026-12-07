@@ -10,6 +10,7 @@ import 'package:ardrive/core/upload/metadata_write_cost.dart';
 import 'package:ardrive/components/drive_fingerprint.dart';
 import 'package:ardrive/locked_drives/domain/drive_unlock_session.dart';
 import 'package:ardrive/locked_drives/domain/drive_key_records.dart';
+import 'package:ardrive/locked_drives/domain/drive_password_change.dart';
 import 'package:ardrive/locked_drives/domain/drive_unlocker.dart';
 import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/authentication/password/new_password.dart';
@@ -112,6 +113,8 @@ late Database db;
 /// unlock dialog. See `lib/locked_drives/`.
 late DriveUnlocker driveUnlocker;
 late ReadOnlyDrives readOnlyDrives;
+late DriveKeyRecordReader driveKeyRecords;
+late DrivePasswordChange drivePasswordChange;
 late final LocalKeyValueStore localKeyValueStore;
 late final ProfilePresenceHint _profilePresenceHint;
 
@@ -254,16 +257,19 @@ Future<void> _initializeServices() async {
     isDriveReadOnly: readOnlyDrives.isReadOnly,
   );
 
+  // One listing of the account's drive key records, shared by unlocking
+  // and by password changes.
+  driveKeyRecords = DriveKeyRecordReader(
+    page: arweave.driveKeyRecordPage,
+    body: (txId) => arweave.getEntityDataBytes(txId),
+    declaredSize: arweave.declaredDataSize,
+  );
   driveUnlocker = DriveUnlocker(
     crypto: ArDriveCrypto(),
     arweave: arweave,
     driveDao: db.driveDao,
     session: DriveUnlockSession(),
-    keyRecords: DriveKeyRecordReader(
-      page: arweave.driveKeyRecordPage,
-      body: (txId) => arweave.getEntityDataBytes(txId),
-      declaredSize: arweave.declaredDataSize,
-    ),
+    keyRecords: driveKeyRecords,
   );
   // A publication uploads nothing, and a live service would ask Turbo for
   // its limits as soon as it is built.
@@ -274,6 +280,15 @@ Future<void> _initializeServices() async {
           httpClient: ArDriveHTTP(),
         )
       : DontUseUploadService();
+
+  drivePasswordChange = DrivePasswordChange(
+    driveDao: db.driveDao,
+    unlocker: driveUnlocker,
+    records: driveKeyRecords,
+    arweave: arweave,
+    poster: ArweaveDriveKeyChangePoster(arweave: arweave, turbo: _turboUpload),
+    isReadOnly: readOnlyDrives.isReadOnly,
+  );
 
   _turboPayment = PaymentService(
     turboPaymentUri: Uri.parse(config.defaultTurboPaymentUrl!),
@@ -534,6 +549,8 @@ class AppState extends State<App> {
           value: driveUnlocker.session,
         ),
         RepositoryProvider<ReadOnlyDrives>.value(value: readOnlyDrives),
+        RepositoryProvider<DrivePasswordChange>.value(
+            value: drivePasswordChange),
         // repository provider for UploadFileChecker
         RepositoryProvider<UploadFileSizeChecker>(
           create: (_) => UploadFileSizeChecker(
@@ -648,6 +665,8 @@ class AppState extends State<App> {
             ),
             userPreferencesRepository: _.read<UserPreferencesRepository>(),
             driveUnlocker: driveUnlocker,
+            resumeKeyChanges: (wallet, cipherKey) => drivePasswordChange.resume(
+                wallet: wallet, profileKey: cipherKey),
           ),
         ),
         RepositoryProvider(
