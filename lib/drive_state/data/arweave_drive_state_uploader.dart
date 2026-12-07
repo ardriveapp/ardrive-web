@@ -1,3 +1,4 @@
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/blocs/upload/upload_cubit.dart' show UploadMethod;
 import 'package:ardrive/drive_state/domain/drive_state_creation_service.dart';
@@ -241,6 +242,11 @@ class ArweaveDriveStateUploader implements DriveStateUploader {
         );
       }
 
+      if (e is DriveReadOnlyException) {
+        // Refused before anything was signed or posted.
+        return _refusedAsReadOnly;
+      }
+
       if (isTurboPaymentError(e)) {
         return const DriveStateUploadResult.failed(
           'Turbo declined the payment for this snapshot. Add credits or '
@@ -386,7 +392,10 @@ class ArweaveDriveStateUploader implements DriveStateUploader {
   ) async {
     final isTabFocused = _tabVisibility.isTabFocused();
 
-    if (!isArConnectProfile || isTabFocused) {
+    // A read-only refusal is not a wallet waiting for the tab: never retried.
+    if (error is DriveReadOnlyException ||
+        !isArConnectProfile ||
+        isTabFocused) {
       logger.e(
         '[drive-state] $step the artifact transaction failed - '
         'isArConnectProfile: $isArConnectProfile, isTabFocused: $isTabFocused',

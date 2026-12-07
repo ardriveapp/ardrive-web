@@ -1,3 +1,4 @@
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/blocs/hide/hide_bloc.dart';
 import 'package:ardrive/blocs/hide/hide_event.dart';
@@ -216,6 +217,26 @@ void main() {
         )).called(1);
     verifyNoWalletPost();
     expect(await fileHidden(), isTrue);
+  });
+
+  test(
+      'a drive that turned read-only while the review was open: Confirm '
+      'posts nothing and fails', () async {
+    costs(_summary(isCovered: true));
+    await confirming();
+    when(() => arweave.refuseReadOnlyWrite(any()))
+        .thenThrow(const DriveReadOnlyException(driveId));
+
+    bloc.add(const ConfirmUploadEvent());
+    await bloc.stream.firstWhere((s) => s is FailureHideState);
+
+    verifyNever(() => turbo.postDataItem(
+          dataItem: any(named: 'dataItem'),
+          wallet: any(named: 'wallet'),
+          headers: any(named: 'headers'),
+        ));
+    verifyNoWalletPost();
+    expect(await fileHidden(), isFalse);
   });
 
   test('the review prices the item it writes', () async {
