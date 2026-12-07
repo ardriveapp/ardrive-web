@@ -4969,7 +4969,7 @@
   "@publishedToWeb": {
     "description": "Menu item and tooltip for a drive or folder that is already published as a web page; also the title of its management view."
   },
-  "publishUpdateTitle": "वेब पेज अपडेट करें",
+  "publishUpdateTitle": "बदलाव पब्लिश करें",
   "@publishUpdateTitle": {
     "description": "Title of the publish dialog when it updates an existing web page."
   },
@@ -6590,10 +6590,6 @@
         "type": "String"
       }
     }
-  },
-  "webPagesUpdatePage": "पेज अपडेट करें",
-  "@webPagesUpdatePage": {
-    "description": "Web pages menu: publish a new version of the page."
   },
   "webPagesOpenFolder": "फ़ोल्डर खोलें",
   "@webPagesOpenFolder": {
@@ -8681,9 +8677,8 @@
   "publishAppBlockCtrIndex": "ये पेज ऐप खोलते हैं, इसलिए ये इस प्रकार की बड़ी फ़ाइलें नहीं हो सकते। इन्हें छोटी फ़ाइलों के रूप में दोबारा अपलोड करें, फिर पब्लिश करें:",
   "publishAppBlockNewerPending": "{count, plural, =1{1 फ़ाइल के नए संस्करण की Arweave पर अभी पुष्टि नहीं हुई है। पुष्टि होने पर आप पब्लिश कर सकते हैं, आमतौर पर एक घंटे के अंदर।} other{{count} फ़ाइलों के नए संस्करण की Arweave पर अभी पुष्टि नहीं हुई है। पुष्टि होने पर आप पब्लिश कर सकते हैं, आमतौर पर एक घंटे के अंदर।}}",
   "publishAppEarlierUsed": "पिछला संस्करण उपयोग किया गया: {paths}",
-  "publishUpdateAppTitle": "ऐप अपडेट करें",
+  "publishUpdateAppTitle": "बदलाव पब्लिश करें",
   "publishOpenApp": "ऐप खोलें",
-  "webPagesUpdateApp": "ऐप अपडेट करें",
   "publishStepFilesApp": "ऐप की फ़ाइलों पर साइन किया जा रहा है",
   "publishStepWarmUpApp": "ऐप तैयार किया जा रहा है",
   "publishAppKeyNotRead": "इस ऐप की कुंजी पढ़ी नहीं जा सकी।",

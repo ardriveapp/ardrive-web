@@ -528,7 +528,7 @@ void main() {
     await choose(tester, 'Field notes');
     for (final tooltip in [
       'Open page',
-      'Update page',
+      'Publish changes',
       'Add name',
       'Open folder',
     ]) {
@@ -536,8 +536,8 @@ void main() {
     }
     // In the row menu's order, after the panel's own copy of the link.
     double left(String tooltip) => tester.getTopLeft(toolbarAction(tooltip)).dx;
-    expect(left('Open page'), lessThan(left('Update page')));
-    expect(left('Update page'), lessThan(left('Add name')));
+    expect(left('Open page'), lessThan(left('Publish changes')));
+    expect(left('Publish changes'), lessThan(left('Add name')));
     expect(left('Add name'), lessThan(left('Open folder')));
     expect(
       find.descendant(
@@ -557,7 +557,7 @@ void main() {
 
     expect(toolbarAction('Open page'), findsOneWidget);
     expect(toolbarAction('Open folder'), findsOneWidget);
-    expect(find.byTooltip('Update page'), findsNothing);
+    expect(find.byTooltip('Publish changes'), findsNothing);
     expect(find.byTooltip('Add name'), findsNothing, reason: 'names are off');
   });
 
@@ -649,8 +649,7 @@ void main() {
 
         await choose(tester, title);
         // An app says app, a page says page.
-        await tester
-            .tap(toolbarAction(id == 'the-app' ? 'Update app' : 'Update page'));
+        await tester.tap(toolbarAction('Publish changes'));
         await tester.pump();
 
         expect(handed, [id]);
@@ -812,13 +811,13 @@ void main() {
     });
   });
 
-  testWidgets('Update page reads the drive to publish it again',
+  testWidgets('Publish changes reads the drive to publish it again',
       (tester) async {
     pagesAre([newer]);
     await pump(tester);
     await choose(tester, 'Field notes');
 
-    await tester.tap(toolbarAction('Update page'));
+    await tester.tap(toolbarAction('Publish changes'));
     await tester.pump();
 
     verify(() => driveDao.driveById(driveId: 'd')).called(1);

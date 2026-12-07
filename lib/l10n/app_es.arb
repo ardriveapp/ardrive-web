@@ -4969,7 +4969,7 @@
   "@publishedToWeb": {
     "description": "Menu item and tooltip for a drive or folder that is already published as a web page; also the title of its management view."
   },
-  "publishUpdateTitle": "Actualizar página web",
+  "publishUpdateTitle": "Publicar cambios",
   "@publishUpdateTitle": {
     "description": "Title of the publish dialog when it updates an existing web page."
   },
@@ -6590,10 +6590,6 @@
         "type": "String"
       }
     }
-  },
-  "webPagesUpdatePage": "Actualizar página",
-  "@webPagesUpdatePage": {
-    "description": "Web pages menu: publish a new version of the page."
   },
   "webPagesOpenFolder": "Abrir carpeta",
   "@webPagesOpenFolder": {
@@ -8681,9 +8677,8 @@
   "publishAppBlockCtrIndex": "Estas páginas abren la app, así que no pueden ser archivos grandes de este tipo. Vuelve a subirlas como archivos más pequeños y luego publica:",
   "publishAppBlockNewerPending": "{count, plural, =1{1 archivo tiene una versión más reciente que aún no está confirmada en Arweave. Podrás publicar cuando lo esté, normalmente en menos de una hora.} other{{count} archivos tienen una versión más reciente que aún no está confirmada en Arweave. Podrás publicar cuando lo esté, normalmente en menos de una hora.}}",
   "publishAppEarlierUsed": "Versión anterior usada: {paths}",
-  "publishUpdateAppTitle": "Actualizar aplicación",
+  "publishUpdateAppTitle": "Publicar cambios",
   "publishOpenApp": "Abrir aplicación",
-  "webPagesUpdateApp": "Actualizar aplicación",
   "publishStepFilesApp": "Firmando los archivos de la aplicación",
   "publishStepWarmUpApp": "Preparando la aplicación",
   "publishAppKeyNotRead": "No se pudo leer la clave de esta aplicación.",
