@@ -914,6 +914,34 @@ void main() {
       expect(ring.current.id, _keyId2);
     });
 
+    test(
+        'after a restart, the sign-in password opens the other record and '
+        'the key kept on this device still opens its own', () async {
+      final first = await createdWith('old');
+      final original = await originalOf(first);
+      final a = await change('a', _keyId1, [original]);
+      await change('b', _keyId2, [original]);
+      final latest = await entryUnder(a.key, keyId: _keyId1);
+      onChain(first: first, latest: latest);
+      // What this device kept from an Unlock with "a": nothing in memory
+      // after the restart, the key and ring on disk.
+      final keptRing = DriveKeyRing.stored(current: a, earlier: [original]);
+
+      final result = await unlocker.resolveForDiscovery(
+        wallet: wallet,
+        driveTx: latest.tx,
+        data: latest.data,
+        password: 'b',
+        storedKey: (_) async => DriveKey(a.key, true),
+        storedRing: (_) async => keptRing,
+      );
+
+      expect(result.opened, isTrue);
+      expect(result.unopenedRecords, isEmpty);
+      expect({for (final k in result.ring!.keys) k.id},
+          {originalDriveKeyId, _keyId1, _keyId2});
+    });
+
     test('a wrong password opens nothing, though held keys open records',
         () async {
       await changedTwice();

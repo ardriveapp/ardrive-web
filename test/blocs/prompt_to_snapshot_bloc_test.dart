@@ -165,6 +165,36 @@ void main() {
     );
 
     blocTest(
+      'will not prompt for a drive that turned read-only while it waited',
+      tearDown: () async {
+        await driveDao.setUnopenedKeyRecords(driveId, {});
+      },
+      build: () {
+        final readOnlyDrives = ReadOnlyDrives(driveDao);
+        addTearDown(readOnlyDrives.dispose);
+        return PromptToSnapshotBloc(
+          store: store,
+          durationBeforePrompting: durationBeforePrompting,
+          numberOfTxsBeforeSnapshot: numberOfTxsBeforeSnapshot,
+          userRepository: userRepository,
+          profileCubit: profileCubit,
+          driveDao: driveDao,
+          readOnlyDrives: readOnlyDrives,
+        );
+      },
+      act: (PromptToSnapshotBloc bloc) async {
+        bloc.add(SelectedDrive(driveId: driveId));
+        // Writable when selected; read-only before the wait is over.
+        await Future<void>.delayed(const Duration(milliseconds: 1));
+        await driveDao.setUnopenedKeyRecords(driveId, {'record': 'key-2'});
+        await bloc.readOnlyDrives!.driveIds
+            .firstWhere((ids) => ids.contains(driveId));
+        await Future<void>.delayed(const Duration(milliseconds: 1000));
+      },
+      expect: () => const <PromptToSnapshotState>[],
+    );
+
+    blocTest(
       'will not prompt to snapshot if drive is deselected',
       build: () => promptToSnapshotBloc,
       act: (PromptToSnapshotBloc bloc) async {

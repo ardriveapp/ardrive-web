@@ -89,6 +89,10 @@ enum DriveStateCreationRefusal {
   /// cannot safely confirm for itself.
   unconfirmedChanges,
 
+  /// The drive turned read-only (some of it needs another password) while
+  /// its snapshot was being offered: nothing is published for it.
+  driveReadOnly,
+
   /// The caller cancelled while the drive was being exported. Nobody is
   /// shown it: the modal that asked has already closed.
   cancelled,

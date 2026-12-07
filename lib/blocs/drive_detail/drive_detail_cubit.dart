@@ -1293,7 +1293,7 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
 
           _awaitingRootRevisionFor = null;
 
-          final currentFolderContents = parseEntitiesToDatatableItem(
+          var currentFolderContents = parseEntitiesToDatatableItem(
             folder: folderContents,
             isOwner: isDriveOwner(_auth, drive.ownerAddress) && !readOnly,
           );
@@ -1339,6 +1339,19 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
             return;
           }
 
+          // Whether the drive is read-only as of now, not as of this tick's
+          // start: a later tick may have seen it become read-only and drawn
+          // while this one awaited, and finishing last must not draw the
+          // drive writable again.
+          final readOnlyNow = _readOnlyDrives?.isReadOnly(driveId) ?? readOnly;
+          if (readOnlyNow != readOnly) {
+            currentFolderContents = parseEntitiesToDatatableItem(
+              folder: folderContents,
+              isOwner: isDriveOwner(_auth, drive.ownerAddress) && !readOnlyNow,
+            );
+            _lastReadOnly = readOnlyNow;
+          }
+
           if (state != null) {
             emit(
               state.copyWith(
@@ -1346,7 +1359,7 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
                 currentDrive: drive,
                 hasWritePermissions: profile is ProfileLoggedIn &&
                     drive.ownerAddress == profile.user.walletAddress &&
-                    !readOnly,
+                    !readOnlyNow,
                 folderInView: folderContents,
                 contentOrderBy: contentOrderBy,
                 contentOrderingMode: contentOrderingMode,
@@ -1406,6 +1419,18 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
               return;
             }
 
+            // Again as of now: the reads above awaited too.
+            final readOnlyAtFirstDraw =
+                _readOnlyDrives?.isReadOnly(driveId) ?? readOnlyNow;
+            if (readOnlyAtFirstDraw != readOnlyNow) {
+              currentFolderContents = parseEntitiesToDatatableItem(
+                folder: folderContents,
+                isOwner: isDriveOwner(_auth, drive.ownerAddress) &&
+                    !readOnlyAtFirstDraw,
+              );
+              _lastReadOnly = readOnlyAtFirstDraw;
+            }
+
             emit(
               DriveDetailLoadSuccess(
                 pathSegments: pathSegments,
@@ -1413,7 +1438,7 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
                 currentDrive: drive,
                 hasWritePermissions: profile is ProfileLoggedIn &&
                     drive.ownerAddress == profile.user.walletAddress &&
-                    !readOnly,
+                    !readOnlyAtFirstDraw,
                 folderInView: folderContents,
                 contentOrderBy: contentOrderBy,
                 contentOrderingMode: contentOrderingMode,

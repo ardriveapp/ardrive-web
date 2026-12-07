@@ -7,8 +7,8 @@ import 'package:test/test.dart';
 
 /// Schema 35 gives each held transaction the key ID it waits for, and adds
 /// `drive_key_records_unopened` and `drive_key_ids_ignored`. Held rows from
-/// 34 (dev and staging only) are dropped: the next sync holds them again
-/// from its lowered position.
+/// 34 (dev and staging only) are kept with no key ID yet, so no artifact or
+/// snapshot is taken past them before a walk reads them again.
 void main() {
   late Directory dir;
 
@@ -36,14 +36,15 @@ void main() {
     return file;
   }
 
-  test('a version 34 database keeps its drive and position; its held rows go',
-      () async {
+  test(
+      'a version 34 database keeps its drive, its position and its held '
+      'rows, which wait for a key ID', () async {
     final upgraded = Database(NativeDatabase(await version34()));
     addTearDown(upgraded.close);
 
     final drive = await upgraded.select(upgraded.drives).getSingle();
     expect(drive.lastBlockHeight, 77);
-    expect(await upgraded.driveDao.heldTxIds('drive'), isEmpty);
+    expect(await upgraded.driveDao.heldTxs('drive'), {'tx-held': ''});
 
     await upgraded.driveDao.setHeldTxs('drive', {'a': 'key-1'});
     expect(await upgraded.driveDao.heldTxs('drive'), {'a': 'key-1'});

@@ -313,15 +313,24 @@ class Database extends _$Database {
             if (from < 35) {
               logger.d('Migrating schema from v34 to v35');
 
-              // Held rows gain the key ID they wait for. Those from 34 never
-              // left dev and staging: dropped, they are held again by the
-              // next sync, whose position was already lowered below them.
-              await customStatement('DROP TABLE IF EXISTS drives_held_for_keys');
+              // Held rows gain the key ID they wait for. Those from 34 (dev
+              // and staging only) are kept, with no key ID yet: while any
+              // is held, sync takes no artifact or snapshot past it, and the
+              // next walk that reads it records the ID it names.
+              await customStatement(
+                'ALTER TABLE drives_held_for_keys '
+                'RENAME TO drives_held_for_keys_v34',
+              );
               await customStatement(
                 'CREATE TABLE drives_held_for_keys '
                 '(driveId TEXT NOT NULL, txId TEXT NOT NULL, '
                 'keyId TEXT NOT NULL, PRIMARY KEY (driveId, txId))',
               );
+              await customStatement(
+                'INSERT INTO drives_held_for_keys (driveId, txId, keyId) '
+                "SELECT driveId, txId, '' FROM drives_held_for_keys_v34",
+              );
+              await customStatement('DROP TABLE drives_held_for_keys_v34');
               await customStatement(
                 'CREATE TABLE IF NOT EXISTS drive_key_records_unopened '
                 '(driveId TEXT NOT NULL, txId TEXT NOT NULL, '

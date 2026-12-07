@@ -142,10 +142,12 @@ void main() {
     DriveStateSyncSkipSource? skipSource,
     void Function()? onPublished,
     DriveStateSyncDrive? syncDrive,
+    bool Function()? isReadOnly,
   }) =>
       DriveStateCreationCubit(
         driveId: driveId,
         syncDrive: syncDrive,
+        isReadOnly: isReadOnly,
         service: DriveStateCreationService(
           driveDao: driveDao,
           skipSource: skipSource ?? _FixedSkipSource(skipStatus),
@@ -594,6 +596,43 @@ void main() {
       },
       skip: 2,
       expect: () => <DriveStateCreationState>[],
+      verify: (_) => verifyNever(
+        () => uploader.publish(any(), method: any(named: 'method')),
+      ),
+    );
+
+    blocTest<DriveStateCreationCubit, DriveStateCreationState>(
+      'a drive that turned read-only while the offer was open publishes '
+      'nothing',
+      build: () {
+        var readOnly = false;
+        final cubit = cubitWith(isReadOnly: () => readOnly);
+        cubit.stream
+            .firstWhere((s) => s is DriveStateCreationReady)
+            .then((_) => readOnly = true);
+        return cubit;
+      },
+      setUp: () {
+        when(() => costEstimator.estimate(
+              sizeInBytes: any(named: 'sizeInBytes'),
+              wallet: any(named: 'wallet'),
+              walletBalance: any(named: 'walletBalance'),
+            )).thenAnswer((_) async => _cost(sufficientTurboBalance: false));
+        when(() => uploader.publish(any(), method: any(named: 'method')))
+            .thenAnswer(
+          (_) async => const DriveStateUploadResult.published('tx-id'),
+        );
+      },
+      act: (cubit) async {
+        await cubit.prepare();
+        await Future<void>.delayed(Duration.zero);
+        await cubit.publish();
+      },
+      skip: 2,
+      expect: () => [
+        isA<DriveStateCreationRefused>().having((s) => s.refusal, 'refusal',
+            DriveStateCreationRefusal.driveReadOnly),
+      ],
       verify: (_) => verifyNever(
         () => uploader.publish(any(), method: any(named: 'method')),
       ),
