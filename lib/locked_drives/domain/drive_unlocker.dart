@@ -787,6 +787,20 @@ class DriveUnlocker {
   }
 
   /// The wallet's signature for [driveId], from the session or the wallet.
+  /// The wallet's v2 signature for [driveId], which a drive's newer keys
+  /// are made from: the session's, or asked for now.
+  Future<({Uint8List? signature, DriveUnlockFailure? failure})> v2SignatureFor({
+    required Wallet wallet,
+    required String driveId,
+  }) async =>
+      _signatureFor(
+        wallet: wallet,
+        owner: await wallet.getAddress(),
+        driveId: driveId,
+        type: DriveSignatureType.v2,
+        mayAskWallet: true,
+      );
+
   Future<({Uint8List? signature, DriveUnlockFailure? failure})> _signatureFor({
     required Wallet wallet,
     required String owner,

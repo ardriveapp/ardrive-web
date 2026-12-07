@@ -87,8 +87,9 @@ CREATE TABLE drive_key_changes (
     recordIv BLOB NOT NULL,
     recordData BLOB NOT NULL,
 
-    -- The transaction the record was last posted in, once it was.
+    -- The transaction the record was last posted in, once it was, and when.
     recordTxId TEXT,
+    postedAt DATETIME,
 
     -- saved, posted, confirmed (read back and opened).
     step TEXT NOT NULL,

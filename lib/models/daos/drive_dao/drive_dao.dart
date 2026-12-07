@@ -214,23 +214,25 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
         recordIv: change.record.iv,
         recordData: change.record.data,
         recordTxId: Value(change.recordTxId),
+        postedAt: Value(change.postedAt),
         step: change.step.name,
         createdAt: change.createdAt,
       ),
     );
   }
 
-  /// Moves [driveId]'s change on to [step], posted in [recordTxId] when
-  /// given. Nothing when no change is saved for it.
+  /// Moves [driveId]'s change on to [step], posted in [recordTxId] at
+  /// [postedAt] when given. Nothing when no change is saved for it.
   Future<void> setKeyChangeStep(
     DriveID driveId,
     DriveKeyChangeStep step, {
     String? recordTxId,
+    DateTime? postedAt,
   }) async {
     final inMemory = _keyChangesInMemory[driveId];
     if (inMemory != null) {
-      _keyChangesInMemory[driveId] =
-          inMemory.copyWith(step: step, recordTxId: recordTxId);
+      _keyChangesInMemory[driveId] = inMemory.copyWith(
+          step: step, recordTxId: recordTxId, postedAt: postedAt);
       return;
     }
     await (update(attachedDatabase.driveKeyChanges)
@@ -238,6 +240,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
         .write(DriveKeyChangesCompanion(
       step: Value(step.name),
       recordTxId: recordTxId != null ? Value(recordTxId) : const Value.absent(),
+      postedAt: postedAt != null ? Value(postedAt) : const Value.absent(),
     ));
   }
 
@@ -273,6 +276,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
         record: SealedDriveKeyRecord(row.keyId, row.recordIv, row.recordData),
         step: step ?? DriveKeyChangeStep.saved,
         recordTxId: row.recordTxId,
+        postedAt: row.postedAt,
         createdAt: row.createdAt,
       ));
     }

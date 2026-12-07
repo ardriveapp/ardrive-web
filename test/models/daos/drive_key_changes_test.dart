@@ -86,11 +86,12 @@ void main() {
       () async {
     await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
     await db.driveDao.setKeyChangeStep(driveId, DriveKeyChangeStep.posted,
-        recordTxId: 'tx-1');
+        recordTxId: 'tx-1', postedAt: DateTime.utc(2026, 12, 7, 9));
     await db.driveDao.setKeyChangeStep(driveId, DriveKeyChangeStep.confirmed);
 
-    expectSame(await db.driveDao.keyChange(driveId, profileKey: profileKey),
-        step: DriveKeyChangeStep.confirmed, txId: 'tx-1');
+    final read = await db.driveDao.keyChange(driveId, profileKey: profileKey);
+    expectSame(read, step: DriveKeyChangeStep.confirmed, txId: 'tx-1');
+    expect(read!.postedAt!.toUtc(), DateTime.utc(2026, 12, 7, 9));
   });
 
   test('another device key reads nothing, and leaves the row', () async {

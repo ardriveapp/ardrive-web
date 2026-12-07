@@ -23,6 +23,7 @@ class DriveKeyChangeInProgress {
     required this.step,
     required this.createdAt,
     this.recordTxId,
+    this.postedAt,
   });
 
   final String driveId;
@@ -38,11 +39,15 @@ class DriveKeyChangeInProgress {
   /// The transaction the record was last posted in, once it was.
   final String? recordTxId;
 
+  /// When [recordTxId] was posted.
+  final DateTime? postedAt;
+
   final DateTime createdAt;
 
   DriveKeyChangeInProgress copyWith({
     DriveKeyChangeStep? step,
     String? recordTxId,
+    DateTime? postedAt,
   }) =>
       DriveKeyChangeInProgress(
         driveId: driveId,
@@ -50,6 +55,7 @@ class DriveKeyChangeInProgress {
         record: record,
         step: step ?? this.step,
         recordTxId: recordTxId ?? this.recordTxId,
+        postedAt: postedAt ?? this.postedAt,
         createdAt: createdAt,
       );
 }

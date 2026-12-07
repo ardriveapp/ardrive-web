@@ -353,7 +353,7 @@ class Database extends _$Database {
                 'driveId TEXT NOT NULL PRIMARY KEY, keyId TEXT NOT NULL, '
                 'encryptedKey BLOB NOT NULL, keyEncryptionIv BLOB NOT NULL, '
                 'recordIv BLOB NOT NULL, recordData BLOB NOT NULL, '
-                'recordTxId TEXT, step TEXT NOT NULL, '
+                'recordTxId TEXT, postedAt INTEGER, step TEXT NOT NULL, '
                 'createdAt INTEGER NOT NULL)',
               );
             }
