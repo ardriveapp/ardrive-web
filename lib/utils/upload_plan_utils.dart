@@ -1,8 +1,8 @@
 import 'package:ardrive/blocs/upload/limits.dart';
-import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/blocs/upload/models/models.dart';
 import 'package:ardrive/blocs/upload/upload_handles/handles.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/entities/entities.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/services/services.dart';
@@ -117,6 +117,7 @@ class UploadPlanUtils {
           wallet: wallet,
           targetDriveId: targetDrive.id,
           driveKey: driveKey,
+          driveKeyId: writeKey?.keyId,
         ),
       );
     });

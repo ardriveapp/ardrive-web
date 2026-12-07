@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:ardrive/authentication/ardrive_auth.dart';
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/download/ardrive_downloader.dart';
 import 'package:ardrive/drive_explorer/thumbnail/missing_thumbnails.dart';
@@ -19,6 +20,7 @@ import 'package:ardrive_io/ardrive_io.dart';
 import 'package:ardrive_uploader/ardrive_uploader.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:cryptography/cryptography.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:drift/drift.dart' as drift;
 
 // TODO(@thiagocarvalhodev): implement unit tests
@@ -30,6 +32,12 @@ class ThumbnailRepository {
   final ArDriveAuth _arDriveAuth;
   final ArDriveUploader _arDriveUploader;
   final TurboUploadService _turboUploadService;
+  final Future<List<ThumbnailGenerationResult>> Function(Uint8List)
+      _generateThumbnails;
+
+  static Future<List<ThumbnailGenerationResult>> _defaultGenerate(
+          Uint8List data) =>
+      generateThumbnails(data);
 
   ThumbnailRepository({
     required ArweaveService arweaveService,
@@ -40,7 +48,12 @@ class ThumbnailRepository {
     required ArDriveUploader arDriveUploader,
     required TurboUploadService turboUploadService,
     TransactionTagBatcher? tagBatcher,
-  })  : _arDriveUploader = arDriveUploader,
+    // Makes the images; a test that has no image codec gives its own.
+    @visibleForTesting
+    Future<List<ThumbnailGenerationResult>> Function(Uint8List)?
+        generateThumbnails,
+  })  : _generateThumbnails = generateThumbnails ?? _defaultGenerate,
+        _arDriveUploader = arDriveUploader,
         _driveDao = driveDao,
         _fileKeys = fileKeys,
         _arDriveDownloader = arDriveDownloader,
@@ -246,7 +259,7 @@ class ThumbnailRepository {
     logger.d('Generating thumbnails');
 
     final generated = [
-      for (final result in await generateThumbnails(bytes))
+      for (final result in await _generateThumbnails(bytes))
         // A file that has thumbnails keeps them; only a large one is added.
         if (wantsAll || result.name == ThumbnailSize.large.name) result,
     ];
@@ -308,11 +321,30 @@ class ThumbnailRepository {
       );
 
       final fileEntity = fileEntry.asEntity();
+      // The thumbnails are under the contents' key, where readers look for
+      // them; the details, like every edit, under the drive's newest key.
+      SecretKey? metadataKey;
+      if (drive.isPrivate) {
+        final writeKey = await DriveWriteKeys(driveDao: _driveDao).forDrive(
+          drive.id,
+          profileKey: _arDriveAuth.currentUser.cipherKey,
+        );
+        if (writeKey == null) {
+          throw StateError('No key to write ${fileEntry.id} with');
+        }
+        metadataKey = await writeKey.forFileEdit(
+          fileEntity,
+          ids: (
+            driveKeyId: fileEntry.driveKeyId,
+            dataDriveKeyId: fileEntry.dataDriveKeyId,
+          ),
+        );
+      }
 
       final fileDataItem = await _arweaveService.prepareEntityDataItem(
         fileEntity,
         _arDriveAuth.currentUser.wallet,
-        key: fileKey,
+        key: metadataKey,
       );
 
       await _turboUploadService.postDataItem(
@@ -321,7 +353,7 @@ class ThumbnailRepository {
       );
       fileEntity.txId = fileDataItem.id;
 
-      await _driveDao.writeToFile(fileEntry);
+      await _driveDao.writeToFile(stampFileEntry(fileEntry, fileEntity));
 
       await _driveDao.insertFileRevision(fileEntity.toRevisionCompanion(
           performedAction: RevisionAction.createThumbnail));
