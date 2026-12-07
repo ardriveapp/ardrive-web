@@ -63,3 +63,34 @@ CREATE TABLE drive_key_ids_ignored (
 
     PRIMARY KEY (driveId, keyId)
 );
+
+-- A password change in progress on this device (docs/ArweaveFS.md, "Drive
+-- key versions"; DrivePasswordChange). Saved before anything is sent, so a
+-- closed tab or a lost connection can't lose it, and continued from [step]
+-- on the next visit. One per drive. Deleted once the drive's entry is
+-- written under the new key, when the change is given up, with the drive's
+-- stored key (Forget on this device), and at sign-out.
+--
+-- The new key is wrapped by the device key, as drive keys are. A drive kept
+-- for this session only saves no change here: it stays in memory, and a
+-- closed tab loses it, which strands nothing, since nothing is written
+-- under the new key until its record is read back.
+CREATE TABLE drive_key_changes (
+    driveId TEXT NOT NULL PRIMARY KEY,
+    keyId TEXT NOT NULL,
+
+    encryptedKey BLOB NOT NULL,
+    keyEncryptionIv BLOB NOT NULL,
+
+    -- The sealed record: posted again byte for byte if it goes missing
+    -- (the spec: never the same Drive-Key-Id with other contents).
+    recordIv BLOB NOT NULL,
+    recordData BLOB NOT NULL,
+
+    -- The transaction the record was last posted in, once it was.
+    recordTxId TEXT,
+
+    -- saved, posted, confirmed (read back and opened).
+    step TEXT NOT NULL,
+    createdAt DATETIME NOT NULL
+) AS StoredDriveKeyChange;

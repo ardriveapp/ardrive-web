@@ -1,5 +1,5 @@
 {
-  "configVersion": 7,
+  "configVersion": 8,
   "defaultArweaveGatewayUrl": "https://turbo-gateway.com",
   "defaultArweaveGatewayForDataRequest": {
     "label": "Turbo Gateway",
@@ -15,6 +15,7 @@
   "publicationViewer": "ardrive",
   "publicationGatewayUrl": "https://ardrive.net",
   "argon2idDriveKeys": true,
+  "driveKeyVersions": true,
   "enableDriveStatePublishing": false,
   "enableArNS": true,
   "arnsPlaceholderTxId": "hAs_l8a7vXqD2LTZ8MtM09-HpwYo21ynvZwoJtbYaTk",

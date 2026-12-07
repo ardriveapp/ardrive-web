@@ -1,0 +1,149 @@
+import 'dart:typed_data';
+
+import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_key_change_state.dart';
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
+import 'package:ardrive/entities/entities.dart';
+import 'package:ardrive/models/models.dart';
+import 'package:ardrive_utils/ardrive_utils.dart';
+import 'package:cryptography/cryptography.dart';
+import 'package:drift/drift.dart' hide isNull, isNotNull;
+import 'package:flutter_test/flutter_test.dart';
+
+import '../../test_utils/utils.dart';
+
+/// A password change in progress is saved before anything is sent, so a
+/// closed tab can't lose it, and follows the drive's keys: on disk only
+/// where its keys are, gone with the drive, into memory on Forget.
+void main() {
+  const driveId = 'a2b7ba0a-3b2a-4c1b-8a2f-6d1a0b3c4d5e';
+  const keyId = '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10';
+
+  late Database db;
+  final profileKey = SecretKey(List.filled(32, 1));
+  final otherProfileKey = SecretKey(List.filled(32, 9));
+  final newKey = List<int>.filled(32, 5);
+
+  DriveKeyChangeInProgress change({
+    DriveKeyChangeStep step = DriveKeyChangeStep.saved,
+    String? txId,
+  }) =>
+      DriveKeyChangeInProgress(
+        driveId: driveId,
+        key: DriveKeyVersion(keyId, newKey),
+        record: SealedDriveKeyRecord(
+          keyId,
+          Uint8List.fromList(List.filled(12, 3)),
+          Uint8List.fromList(List.filled(1040, 4)),
+        ),
+        step: step,
+        recordTxId: txId,
+        createdAt: DateTime.utc(2026, 12, 7),
+      );
+
+  Future<void> privateDrive() => db.driveDao.writeDriveEntity(
+        name: 'drive',
+        entity: DriveEntity(
+          id: driveId,
+          name: 'drive',
+          rootFolderId: 'root',
+          privacy: DrivePrivacyTag.private,
+          authMode: DriveAuthModeTag.password,
+        )..ownerAddress = 'owner',
+        driveKey: DriveKey(SecretKey(List.filled(32, 2)), true),
+        profileKey: profileKey,
+      );
+
+  void expectSame(DriveKeyChangeInProgress? read,
+      {DriveKeyChangeStep step = DriveKeyChangeStep.saved, String? txId}) {
+    expect(read, isNotNull);
+    expect(read!.key.id, keyId);
+    expect(read.key.bytes, newKey);
+    expect(read.record.keyId, keyId);
+    expect(read.record.iv, List.filled(12, 3));
+    expect(read.record.data, List.filled(1040, 4));
+    expect(read.step, step);
+    expect(read.recordTxId, txId);
+    expect(read.createdAt.toUtc(), DateTime.utc(2026, 12, 7));
+  }
+
+  setUp(() async {
+    db = getTestDb();
+    await privateDrive();
+  });
+  tearDown(() => db.close());
+
+  test('is saved on disk with its new key wrapped, and read back', () async {
+    await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
+
+    final row = await db.select(db.driveKeyChanges).getSingle();
+    expect(row.encryptedKey, isNot(contains(5)),
+        reason: 'the key is wrapped, never stored as it is');
+    expectSame(await db.driveDao.keyChange(driveId, profileKey: profileKey));
+  });
+
+  test('moves on step by step, keeping the transaction it was posted in',
+      () async {
+    await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
+    await db.driveDao.setKeyChangeStep(driveId, DriveKeyChangeStep.posted,
+        recordTxId: 'tx-1');
+    await db.driveDao.setKeyChangeStep(driveId, DriveKeyChangeStep.confirmed);
+
+    expectSame(await db.driveDao.keyChange(driveId, profileKey: profileKey),
+        step: DriveKeyChangeStep.confirmed, txId: 'tx-1');
+  });
+
+  test('another device key reads nothing, and leaves the row', () async {
+    await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
+
+    expect(await db.driveDao.keyChanges(profileKey: otherProfileKey), isEmpty);
+    expect(await db.driveDao.hasKeyChange(driveId), isTrue);
+  });
+
+  test('with no profile key, is kept in memory only', () async {
+    await db.driveDao.saveKeyChange(change());
+
+    expect(await db.select(db.driveKeyChanges).get(), isEmpty);
+    expectSame(await db.driveDao.keyChange(driveId));
+    expect(await db.driveDao.hasKeyChange(driveId), isTrue);
+  });
+
+  test('on a drive kept for this session only, is kept in memory only',
+      () async {
+    await db.driveDao.forgetDriveKey(driveId, profileKey);
+    await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
+
+    expect(await db.select(db.driveKeyChanges).get(), isEmpty);
+    expectSame(await db.driveDao.keyChange(driveId, profileKey: profileKey));
+  });
+
+  test('Forget on this device moves it to memory', () async {
+    await db.driveDao.saveKeyChange(
+        change(step: DriveKeyChangeStep.posted, txId: 'tx-1'),
+        profileKey: profileKey);
+
+    await db.driveDao.forgetDriveKey(driveId, profileKey);
+
+    expect(await db.select(db.driveKeyChanges).get(), isEmpty);
+    expectSame(await db.driveDao.keyChange(driveId, profileKey: profileKey),
+        step: DriveKeyChangeStep.posted, txId: 'tx-1');
+  });
+
+  test('goes with the drive, and with the session', () async {
+    await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
+    await db.driveDao.detachDrive(driveId);
+    expect(await db.driveDao.hasKeyChange(driveId), isFalse);
+
+    await db.driveDao.saveKeyChange(change());
+    await db.driveDao.clearSessionMemory();
+    expect(await db.driveDao.hasKeyChange(driveId), isFalse);
+  });
+
+  test('done: deleted', () async {
+    await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
+    await db.driveDao.deleteKeyChange(driveId);
+
+    expect(await db.driveDao.keyChanges(profileKey: profileKey), isEmpty);
+    expect(await db.driveDao.hasKeyChange(driveId), isFalse);
+  });
+}

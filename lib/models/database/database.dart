@@ -54,7 +54,7 @@ class Database extends _$Database {
   }
 
   @override
-  int get schemaVersion => 35;
+  int get schemaVersion => 36;
   @override
   MigrationStrategy get migration => MigrationStrategy(
         // Both run in one transaction, which also stamps the new version, so
@@ -340,6 +340,21 @@ class Database extends _$Database {
                 'CREATE TABLE IF NOT EXISTS drive_key_ids_ignored '
                 '(driveId TEXT NOT NULL, keyId TEXT NOT NULL, '
                 'PRIMARY KEY (driveId, keyId))',
+              );
+            }
+
+            if (from < 36) {
+              logger.d('Migrating schema from v35 to v36');
+
+              // Password changes in progress (Change drive password). None
+              // to begin with.
+              await customStatement(
+                'CREATE TABLE IF NOT EXISTS drive_key_changes ('
+                'driveId TEXT NOT NULL PRIMARY KEY, keyId TEXT NOT NULL, '
+                'encryptedKey BLOB NOT NULL, keyEncryptionIv BLOB NOT NULL, '
+                'recordIv BLOB NOT NULL, recordData BLOB NOT NULL, '
+                'recordTxId TEXT, step TEXT NOT NULL, '
+                'createdAt INTEGER NOT NULL)',
               );
             }
 
