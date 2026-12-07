@@ -479,6 +479,18 @@ void main() {
     expect(await savedPosition(), 100);
   });
 
+  test(
+      'a hold kept from schema 34, with no key ID, takes the one the next '
+      'walk reads', () async {
+    await insertDrive(lastBlockHeight: 40);
+    await db.driveDao.setHeldTxs(driveId, {'tx-newer': ''});
+
+    gatewayReturns(historyWithAnOrphan(), unopened: ['tx-newer']);
+    await syncToCompletion();
+
+    expect(await db.driveDao.heldTxs(driveId), {'tx-newer': _keyId});
+  });
+
   test('a held drive stays held while any of its entities could not be read',
       () async {
     await insertDrive(lastBlockHeight: 40);

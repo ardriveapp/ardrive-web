@@ -3425,9 +3425,13 @@ class _SyncRepository implements SyncRepository {
           if (!opened.contains(held.key)) held.key: held.value,
       };
       if (carried.isNotEmpty) {
-        _unopenedKeyedTxIdsByDrive
-            .putIfAbsent(drive.id, () => <String, String>{})
-            .addAll(carried);
+        final unopenedNow = _unopenedKeyedTxIdsByDrive.putIfAbsent(
+            drive.id, () => <String, String>{});
+        // The key ID this sync read wins over the one stored: a hold kept
+        // from schema 34 has none yet.
+        for (final held in carried.entries) {
+          unopenedNow.putIfAbsent(held.key, () => held.value);
+        }
       }
       final unopened = _unopenedKeyedTxIdsByDrive[drive.id];
       if (unopened != null) {
