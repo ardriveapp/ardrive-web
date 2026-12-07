@@ -623,32 +623,64 @@ void main() {
 
         for (final turbo in [true, false]) {
           test(
-              'on a drive that turns read-only while signing, fails and posts '
-              'nothing (${turbo ? 'Turbo' : 'AR'})', () async {
+              'on a drive that turns read-only while signing, posts nothing '
+              '(${turbo ? 'Turbo' : 'AR'})', () async {
             when(() => appConfig.useTurboUpload).thenAnswer((_) => turbo);
             var readOnly = false;
+            // Writable until the signature itself: only the check after
+            // signing can stop it.
+            final item = _SignRecordingDataItem(onSign: () => readOnly = true);
+            final tx = _SignRecordingTransaction(onSign: () => readOnly = true);
             when(() => arweave.prepareEntityTx(any(), any(), any(),
                     skipSignature: any(named: 'skipSignature')))
-                .thenAnswer((invocation) {
-              readOnly = true;
-              return fakePrepareTransaction(invocation);
-            });
+                .thenAnswer((_) async => tx);
             when(() => arweave.prepareEntityDataItem(any(), any(),
                     skipSignature: any(named: 'skipSignature')))
-                .thenAnswer((invocation) {
-              readOnly = true;
-              return fakePrepareDataItem(invocation);
-            });
+                .thenAnswer((_) async => item);
             final cubit = build(isReadOnly: (_) => readOnly);
             addTearDown(cubit.close);
 
             await confirm(cubit);
 
-            expect(readOnly, isTrue, reason: 'signing ran');
+            expect(turbo ? item.signed : tx.signed, isTrue,
+                reason: 'signing ran');
             expect(cubit.state, isA<SnapshotUploadFailure>());
             nothingWasPosted();
           });
         }
+
+        test(
+            'on a drive that turns read-only while waiting for the tab, does '
+            'not sign when it comes back', () async {
+          var readOnly = false;
+          final item = _SignRecordingDataItem(failFirst: true);
+          when(() => arweave.prepareEntityDataItem(any(), any(),
+                  skipSignature: any(named: 'skipSignature')))
+              .thenAnswer((_) async => item);
+          when(() => profileCubit.isCurrentProfileArConnect())
+              .thenAnswer((_) async => true);
+          when(() => tabVisibility.isTabFocused()).thenReturn(false);
+          when(() => tabVisibility.onTabGetsFocusedFuture(any()))
+              .thenAnswer((inv) async {
+            // Read-only by the time the tab is back.
+            readOnly = true;
+            await (inv.positionalArguments[0] as Future<void> Function())();
+          });
+          addTearDown(() {
+            when(() => profileCubit.isCurrentProfileArConnect())
+                .thenAnswer((_) async => false);
+            when(() => tabVisibility.isTabFocused()).thenReturn(true);
+          });
+          final cubit = build(isReadOnly: (_) => readOnly);
+          addTearDown(cubit.close);
+
+          await confirm(cubit);
+
+          expect(item.attempts, 1, reason: 'no second attempt');
+          expect(item.signed, isFalse);
+          expect(cubit.state, isA<SnapshotUploadFailure>());
+          nothingWasPosted();
+        });
 
         blocTest<CreateSnapshotCubit, CreateSnapshotState>(
           'on another wallet, fails and prepares nothing',
@@ -1076,13 +1108,42 @@ void main() {
   );
 }
 
-/// A data item that only records whether it was signed.
+/// A data item that records its signing: [failFirst] refuses the first
+/// attempt, as a wallet in a background tab does.
 class _SignRecordingDataItem extends Fake implements DataItem {
+  _SignRecordingDataItem({this.onSign, this.failFirst = false});
+
+  final void Function()? onSign;
+  final bool failFirst;
   bool signed = false;
+  int attempts = 0;
+
+  @override
+  String get id => 'item-id';
 
   @override
   Future<Uint8List> sign(Signer signer) async {
+    attempts++;
+    if (failFirst && attempts == 1) throw Exception('tab not focused');
+    onSign?.call();
     signed = true;
     return Uint8List(0);
+  }
+}
+
+/// A transaction that records whether it was signed.
+class _SignRecordingTransaction extends Fake implements Transaction {
+  _SignRecordingTransaction({this.onSign});
+
+  final void Function()? onSign;
+  bool signed = false;
+
+  @override
+  String get id => 'tx-id';
+
+  @override
+  Future<void> sign(Signer signer) async {
+    onSign?.call();
+    signed = true;
   }
 }
