@@ -330,6 +330,9 @@ enum UploadErrors {
   turboTimeout,
   turboPaymentRequired,
   cancelFailed,
+
+  /// The drive turned read-only before anything was sent.
+  driveReadOnly,
   unknown,
 }
 

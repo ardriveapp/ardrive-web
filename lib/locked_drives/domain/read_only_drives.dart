@@ -41,6 +41,17 @@ class ReadOnlyDrives {
   }
 }
 
+/// A write to a drive that is read-only on this device ([ReadOnlyDrives])
+/// was refused before anything was signed.
+class DriveReadOnlyException implements Exception {
+  const DriveReadOnlyException(this.driveId);
+
+  final String driveId;
+
+  @override
+  String toString() => 'DriveReadOnlyException: $driveId is read-only';
+}
+
 /// The app's [ReadOnlyDrives], or null where none is provided, as in a
 /// widget test that doesn't need one.
 ReadOnlyDrives? readOnlyDrivesOf(BuildContext context) {

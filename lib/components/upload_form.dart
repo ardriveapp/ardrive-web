@@ -133,7 +133,9 @@ Future<void> promptToUpload(
     folderRepository: context.read<FolderRepository>(),
   );
 
+  final readOnlyDrives = readOnlyDrivesOf(context);
   final cubit = UploadCubit(
+    isReadOnly: readOnlyDrives?.isReadOnly,
     activityTracker: context.read<ActivityTracker>(),
     arDriveUploadManager: context.read<ArDriveUploadPreparationManager>(),
     uploadFileSizeChecker: context.read<UploadFileSizeChecker>(),
@@ -2457,6 +2459,19 @@ class UploadFailureWidget extends StatelessWidget {
       return ArDriveStandardModalNew(
         title: appLocalizationsOf(context).uploadFailed,
         description: appLocalizationsOf(context).yourUploadFailedTurboTimeout,
+        actions: [
+          ModalAction(
+            action: () => Navigator.of(context).pop(false),
+            title: appLocalizationsOf(context).ok,
+          ),
+        ],
+      );
+    }
+
+    if (state.error == UploadErrors.driveReadOnly) {
+      return ArDriveStandardModalNew(
+        title: appLocalizationsOf(context).uploadFailed,
+        description: appLocalizationsOf(context).someFilesNeedAnotherPassword,
         actions: [
           ModalAction(
             action: () => Navigator.of(context).pop(false),

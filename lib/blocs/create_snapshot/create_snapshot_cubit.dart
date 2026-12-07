@@ -684,14 +684,18 @@ class CreateSnapshotCubit extends Cubit<CreateSnapshotState> {
   /// Whether [confirmSnapshotCreation] is running.
   bool _confirming = false;
 
+  /// Refuses the snapshot when the drive is read-only now.
+  bool _refusedAsReadOnly() {
+    if (!(_isReadOnly?.call(_driveId) ?? false)) return false;
+    logger.w('Not creating a snapshot: the drive is read-only');
+    emit(SnapshotUploadFailure());
+    return true;
+  }
+
   Future<void> _confirmSnapshotCreation() async {
     // The drive may have turned read-only while the confirmation was open,
     // which a retry reaches too: nothing is signed for it.
-    if (_isReadOnly?.call(_driveId) ?? false) {
-      logger.w('Not creating a snapshot: the drive is read-only');
-      emit(SnapshotUploadFailure());
-      return;
-    }
+    if (_refusedAsReadOnly()) return;
 
     try {
       if (await _profileCubit.logoutIfWalletMismatch()) {
@@ -705,6 +709,9 @@ class CreateSnapshotCubit extends Cubit<CreateSnapshotState> {
       logger.w('Could not check the wallet before a snapshot: $e');
       return;
     }
+    // Again after that wait, and again after signing: nothing is posted
+    // for a drive that turned read-only meanwhile.
+    if (_refusedAsReadOnly()) return;
 
     // Set once an AR upload starts sending: from then on a failure may have
     // posted, and paid for, the transaction.
@@ -715,6 +722,7 @@ class CreateSnapshotCubit extends Cubit<CreateSnapshotState> {
       await _prepareAndSignTx(
         _snapshotEntity!,
       );
+      if (_refusedAsReadOnly()) return;
 
       emit(UploadingSnapshot());
 

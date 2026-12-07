@@ -417,6 +417,11 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
           artifact: ready.artifact,
           txId: result.txId!,
         ));
+      } else if (result.failure == DriveStateUploadFailure.driveReadOnly) {
+        emit(DriveStateCreationRefused(
+          refusal: DriveStateCreationRefusal.driveReadOnly,
+          reason: result.reason!,
+        ));
       } else {
         emit(DriveStateCreationFailure(
           result.reason!,
@@ -433,6 +438,9 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
                     DriveStateCreationFailureKind.walletUnavailable,
                   DriveStateUploadFailure.paymentDeclined =>
                     DriveStateCreationFailureKind.paymentDeclined,
+                  // Handled above.
+                  DriveStateUploadFailure.driveReadOnly =>
+                    DriveStateCreationFailureKind.publishFailed,
                   DriveStateUploadFailure.other =>
                     DriveStateCreationFailureKind.publishFailed,
                 },
