@@ -202,4 +202,46 @@ void main() {
     final state = await settled(cubit, (s) => s.hasWritePermissions);
     expect(state.hasWritePermissions, isTrue);
   });
+
+  test(
+      'a redraw that started before the drive turned read-only does not draw '
+      'it writable when it finishes last', () async {
+    await insertDrive('photos');
+    final cubit = buildCubit('photos');
+    addTearDown(cubit.close);
+    await settled(cubit, (s) => s.hasWritePermissions);
+
+    // The next redraw stalls at its breadcrumb; the one after doesn't.
+    final stalled = Completer<void>();
+    var calls = 0;
+    when(() => breadcrumbBuilder.buildForFolder(
+          folderId: any(named: 'folderId'),
+          rootFolderId: any(named: 'rootFolderId'),
+          driveId: any(named: 'driveId'),
+        )).thenAnswer((_) async {
+      if (calls++ == 0) await stalled.future;
+      return [];
+    });
+
+    await db.into(db.folderEntries).insert(FolderEntriesCompanion.insert(
+          id: 'new-folder',
+          driveId: 'photos',
+          parentFolderId: const Value('root-photos'),
+          name: 'new',
+          path: '',
+        ));
+    for (var i = 0; i < 50 && calls == 0; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(calls, 1, reason: 'the first redraw is waiting');
+
+    await driveDao.setUnopenedKeyRecords('photos', {'record': 'key-2'});
+    await settled(cubit, (s) => !s.hasWritePermissions);
+
+    stalled.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    final state = cubit.state as DriveDetailLoadSuccess;
+    expect(state.hasWritePermissions, isFalse);
+    expect(state.currentFolderContents.any((i) => i.isOwner), isFalse);
+  });
 }
