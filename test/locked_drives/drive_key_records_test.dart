@@ -385,8 +385,60 @@ void main() {
       expect(outcome.ring.current.id, keyId2);
       expect({for (final k in outcome.ring.keys) k.id},
           {originalDriveKeyId, keyId1, keyId2});
-      // The first change's record is another password's.
-      expect(outcome.unopenedTxIds, [posted[1].id]);
+      // The first change's record is sealed with a key the newest lists:
+      // the ring opens it, so nothing is left for another password.
+      expect(outcome.unopenedTxIds, isEmpty);
+    });
+
+    test(
+        'three changes, each with its own password: the newest password '
+        'opens every record through the keys each one lists', () async {
+      final k1 = await keyOf(1, keyId1);
+      final k2 = await keyOf(2, keyId2);
+      posted = [
+        await record(3, keyId3, [original, k1, k2]),
+        await record(2, keyId2, [original, k1]),
+        await record(1, keyId1, [original]),
+      ];
+
+      final outcome = await open(3) as DriveKeyRecordsOpened;
+
+      expect(outcome.ring.current.id, keyId3);
+      expect(outcome.unopenedTxIds, isEmpty);
+    });
+
+    test(
+        'a key learned from a record opened through a learned key opens the '
+        'next one back', () async {
+      final k1 = await keyOf(1, keyId1);
+      final k2 = await keyOf(2, keyId2);
+      posted = [
+        // Written knowing only the second change's key.
+        await record(3, keyId3, [original, k2]),
+        await record(2, keyId2, [original, k1]),
+        await record(1, keyId1, [original]),
+      ];
+
+      final outcome = await open(3) as DriveKeyRecordsOpened;
+
+      expect(outcome.ring.current.id, keyId3);
+      expect(outcome.unopenedTxIds, isEmpty);
+    });
+
+    test(
+        'a record whose key no opened record lists stays unopened: another '
+        'device changed it with another password', () async {
+      final k1 = await keyOf(1, keyId1);
+      posted = [
+        // The other device's change from the first one, with password 3.
+        await record(3, keyId3, [original, k1]),
+        await record(2, keyId2, [original, k1]),
+        await record(1, keyId1, [original]),
+      ];
+
+      final outcome = await open(2) as DriveKeyRecordsOpened;
+
+      expect(outcome.unopenedTxIds, [posted[0].id]);
     });
 
     test('the same password on both changes opens both', () async {
