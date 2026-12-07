@@ -373,17 +373,7 @@ class AccountSections extends StatelessWidget {
                 // its wallet, so it can't change on its own.
                 if (_driveKeyVersionsOn(context) &&
                     kind != AccountSignInKind.ethereum)
-                  PageRow(
-                    key: const Key('accountDrivePasswordRow'),
-                    title: strings.drivePasswordLabel,
-                    note: strings.accountDrivePasswordNote,
-                    trailing: PageRowButton(
-                      key: const Key('accountDrivePasswordChange'),
-                      minWidth: accountButtonMinWidth,
-                      text: strings.accountChange,
-                      onPressed: () => showChangeDrivePasswordDialog(context),
-                    ),
-                  ),
+                  _DrivePasswordRow(ownerAddress: user.walletAddress),
               ],
             ),
             PageSection(
@@ -538,6 +528,38 @@ class NamesWalletRow extends StatelessWidget {
 }
 
 /// "2 drives remembered · Forget", or "No drives remembered".
+/// Change drive password. While a change is still finishing on this device,
+/// the note says how to finish it: a browser wallet's finishes only when the
+/// person changes it again with the same new password.
+class _DrivePasswordRow extends StatelessWidget {
+  const _DrivePasswordRow({required this.ownerAddress});
+
+  final String ownerAddress;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = appLocalizationsOf(context);
+    return StreamBuilder<bool>(
+      stream: context
+          .read<DriveDao>()
+          .watchHasKeyChange(ownerAddress: ownerAddress),
+      builder: (context, snapshot) => PageRow(
+        key: const Key('accountDrivePasswordRow'),
+        title: strings.drivePasswordLabel,
+        note: snapshot.data == true
+            ? strings.accountDrivePasswordFinishing
+            : strings.accountDrivePasswordNote,
+        trailing: PageRowButton(
+          key: const Key('accountDrivePasswordChange'),
+          minWidth: accountButtonMinWidth,
+          text: strings.accountChange,
+          onPressed: () => showChangeDrivePasswordDialog(context),
+        ),
+      ),
+    );
+  }
+}
+
 class _RememberedDrivesRow extends StatelessWidget {
   const _RememberedDrivesRow({required this.tabs});
 

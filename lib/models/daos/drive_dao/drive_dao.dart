@@ -310,6 +310,22 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
               .getSingleOrNull() !=
           null;
 
+  /// Whether any of [ownerAddress]'s drives has a password change saved on
+  /// this device, as it changes: Account and security says one is still
+  /// finishing. A change held only in memory (Remember off) counts too, as
+  /// of each update of the table.
+  Stream<bool> watchHasKeyChange({required String ownerAddress}) {
+    final changes = attachedDatabase.driveKeyChanges;
+    final query = select(changes).join([
+      innerJoin(drives, drives.id.equalsExp(changes.driveId)),
+    ])
+      ..where(drives.ownerAddress.equals(ownerAddress));
+    return query
+        .watch()
+        .map((rows) => rows.isNotEmpty || _keyChangesInMemory.isNotEmpty)
+        .distinct();
+  }
+
   /// Drops [driveId]'s change: done, given up, or its drive forgotten.
   Future<void> deleteKeyChange(DriveID driveId) async {
     _keyChangesInMemory.remove(driveId);

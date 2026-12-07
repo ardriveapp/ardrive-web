@@ -391,6 +391,25 @@ void main() {
     expect(poster.records[1].record.data, poster.records[0].record.data);
   });
 
+  test(
+      'a change saved to one password holds back a change to another, '
+      'never the same one', () async {
+    await driveWith('old');
+    poster
+      ..failNextRecord = true
+      ..arrives = false;
+    await change('old', 'new');
+
+    Future<bool?> allows(String next) => changer.savedChangesAllow(
+          wallet: wallet,
+          profileKey: deviceKey,
+          newPassword: next,
+          driveIds: [_drive],
+        );
+    expect(await allows('other'), isFalse);
+    expect(await allows('new'), isTrue);
+  });
+
   test('a post that failed is saved and tried again', () async {
     final drive = await driveWith('old');
     poster

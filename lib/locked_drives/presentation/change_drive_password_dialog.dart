@@ -64,6 +64,7 @@ class _ChangeDrivePasswordDialogState extends State<ChangeDrivePasswordDialog> {
   bool _currentObscured = true;
   bool _valid = false;
   bool _confirming = false;
+  bool _saved = false;
 
   @override
   void dispose() {
@@ -71,7 +72,7 @@ class _ChangeDrivePasswordDialogState extends State<ChangeDrivePasswordDialog> {
     super.dispose();
   }
 
-  bool get _canSubmit => _valid && _current.text.isNotEmpty;
+  bool get _canSubmit => _valid && _saved && _current.text.isNotEmpty;
 
   Future<void> _submit() async {
     final cubit = context.read<ChangeDrivePasswordCubit>();
@@ -93,8 +94,11 @@ class _ChangeDrivePasswordDialogState extends State<ChangeDrivePasswordDialog> {
           before.step != now.step &&
           now.step == ChangeDrivePasswordStep.finished,
       listener: (context, state) {
-        // Offered to the password manager only once it is the password.
-        if (state.allChanged) PasswordAutofillGroup.save();
+        // Offered to the password manager once it is the password, or will
+        // be when the drives still finishing do.
+        final finishing =
+            state.results.values.contains(DrivePasswordOutcome.finishing);
+        if (state.allChanged || finishing) PasswordAutofillGroup.save();
       },
       builder: (context, state) {
         final onForm = state.step == ChangeDrivePasswordStep.editing ||
@@ -141,6 +145,8 @@ class _ChangeDrivePasswordDialogState extends State<ChangeDrivePasswordDialog> {
         s.changeDrivePasswordSignInAgain,
       ChangeDrivePasswordProblem.costUnavailable =>
         s.changeDrivePasswordCostUnavailable,
+      ChangeDrivePasswordProblem.earlierChange =>
+        s.changeDrivePasswordEarlierChange,
       _ => null,
     };
     String address;
@@ -223,6 +229,16 @@ class _ChangeDrivePasswordDialogState extends State<ChangeDrivePasswordDialog> {
                   style: type.paragraphNormal(color: colors.textMid),
                 ),
               ),
+            const SizedBox(height: ArDriveSpacing.lg),
+            // Nothing recovers a forgotten new password: every file needs it.
+            ArDriveCheckBox(
+              key: const Key('changeDrivePasswordSaved'),
+              checked: _saved,
+              isDisabled: busy,
+              title: keepLastWordsTogether(s.drivePasswordSavedConfirm),
+              semanticLabel: s.drivePasswordSavedConfirm,
+              onChange: (value) => setState(() => _saved = value),
+            ),
           ],
         ),
       ),
@@ -315,11 +331,19 @@ class _ChangeDrivePasswordDialogState extends State<ChangeDrivePasswordDialog> {
           (drive: drive, outcome: outcome),
     ];
 
+    final anyChanged =
+        state.results.values.contains(DrivePasswordOutcome.changed);
+    // A browser wallet signs only when asked here: what's finishing finishes
+    // with Try again, not on its own.
+    final finishHere = onlyFinishing && cubit.finishesOnlyHere;
     final lines = <String>[
       if (state.allChanged && state.signInPasswordChanged == true)
         s.changeDrivePasswordSignInWithIt,
       if (state.allChanged && listed.isNotEmpty) s.changeDrivePasswordLeftAlone,
-      if (onlyFinishing) s.changeDrivePasswordFinishingBody,
+      if (onlyFinishing && !finishHere) s.changeDrivePasswordFinishingBody,
+      if (finishHere) s.changeDrivePasswordFinishingHere,
+      if (!state.allChanged && !onlyFinishing && anyChanged)
+        s.changeDrivePasswordOthersUseIt,
       if (!state.allChanged &&
           !onlyFinishing &&
           state.signInPasswordChanged == false)
@@ -359,6 +383,10 @@ class _ChangeDrivePasswordDialogState extends State<ChangeDrivePasswordDialog> {
                             s.changeDrivePasswordUsedBefore,
                           DrivePasswordOutcome.notChanged =>
                             s.changeDrivePasswordNotChanged,
+                          DrivePasswordOutcome.needsUnlock =>
+                            s.changeDrivePasswordNeedsUnlock,
+                          DrivePasswordOutcome.changedElsewhere =>
+                            s.changeDrivePasswordChangedElsewhere,
                         },
                       ),
                   ],
@@ -368,7 +396,7 @@ class _ChangeDrivePasswordDialogState extends State<ChangeDrivePasswordDialog> {
         ),
       ),
       actions: [
-        if (state.canRetry && !onlyFinishing) ...[
+        if (state.canRetry && (!onlyFinishing || finishHere)) ...[
           ModalAction.dismiss(
             action: () => Navigator.of(context).pop(),
             title: s.close,

@@ -82,6 +82,7 @@ void main() {
     WidgetTester tester, {
     required User user,
     int remembered = 2,
+    bool changeFinishing = false,
     bool namesOn = true,
     bool driveKeyVersions = false,
     ArNSWalletState? wallet,
@@ -103,6 +104,9 @@ void main() {
     when(() => driveDao.watchRememberedDriveKeyCount(
           ownerAddress: any(named: 'ownerAddress'),
         )).thenAnswer((_) => Stream.value(remembered));
+    when(() => driveDao.watchHasKeyChange(
+          ownerAddress: any(named: 'ownerAddress'),
+        )).thenAnswer((_) => Stream.value(changeFinishing));
 
     final config = MockConfigService();
     when(() => config.config).thenReturn(AppConfig(
@@ -252,6 +256,18 @@ void main() {
       expect(find.text('Change'), findsOneWidget);
       expect(find.text('Change it if someone else might know it.'),
           findsOneWidget);
+    });
+
+    testWidgets('a change still finishing says how to finish it',
+        (tester) async {
+      await pumpPage(tester,
+          user: _user(), driveKeyVersions: true, changeFinishing: true);
+      expect(
+          find.text('A change is still finishing. Tap Change and enter the '
+              'same new password.'),
+          findsOneWidget);
+      expect(find.text('Change it if someone else might know it.'),
+          findsNothing);
     });
 
     testWidgets('a wallet account changes its drive password too',

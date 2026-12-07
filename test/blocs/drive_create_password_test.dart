@@ -244,6 +244,20 @@ void main() {
   });
 
   test(
+      'after a password change still finishing, a new drive gets the new '
+      'password, not the sign-in one', () async {
+    session.setSignInPasswordProven(address, true);
+    session.setNewDrivePassword(address, 'new drive password');
+    session.setPendingSignInPassword(address,
+        password: 'new drive password', driveIds: {'finishing'});
+    final create = cubit();
+
+    await create.submit('Drive');
+    expect(passwordUsed(), 'new drive password');
+    await create.close();
+  });
+
+  test(
       'a session that never checked, a public drive, and a cubit with no '
       'unlocker change nothing', () async {
     expect(cubit().needsDrivePassword, isFalse);

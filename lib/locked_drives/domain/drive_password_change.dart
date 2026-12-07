@@ -263,6 +263,26 @@ class DrivePasswordChange {
     };
   }
 
+  /// Whether a change of [driveIds] to [newPassword] may start: false when
+  /// one of them has a change to another password saved, which must finish
+  /// first, or every drive would not end on one password. Null when a saved
+  /// change couldn't be checked.
+  Future<bool?> savedChangesAllow({
+    required Wallet wallet,
+    required SecretKey? profileKey,
+    required String newPassword,
+    required List<String> driveIds,
+  }) async {
+    final owner = await wallet.getAddress();
+    for (final driveId in driveIds) {
+      final saved = await _driveDao.keyChange(driveId, profileKey: profileKey);
+      if (saved == null) continue;
+      final same = await _makesKeyOf(saved, newPassword, wallet, owner);
+      if (same != true) return same;
+    }
+    return true;
+  }
+
   /// Continues every change saved on this device: at sign-in and before
   /// each sync, so a record that arrived is acted on before the sync finds
   /// it. Without [mayAskWallet] (a sync nobody started), a browser wallet is

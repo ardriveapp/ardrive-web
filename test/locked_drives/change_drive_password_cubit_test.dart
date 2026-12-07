@@ -137,6 +137,12 @@ void main() {
     when(() => auth.replaceSignInPassword(any()))
         .thenAnswer((_) async => _user(password: 'new-password'));
     costs(_summary());
+    when(() => change.savedChangesAllow(
+          wallet: any(named: 'wallet'),
+          profileKey: any(named: 'profileKey'),
+          newPassword: any(named: 'newPassword'),
+          driveIds: any(named: 'driveIds'),
+        )).thenAnswer((_) async => true);
     when(() => change.change(
           wallet: any(named: 'wallet'),
           profileKey: any(named: 'profileKey'),
@@ -519,6 +525,40 @@ void main() {
     verifyNoChange();
     verifyNever(() => auth.replaceSignInPassword(any()));
     expect(session.newDrivePassword(_address), isNull);
+  });
+
+  test(
+      'an earlier change to another password still saved: sent back, '
+      'nothing changed', () async {
+    when(() => change.savedChangesAllow(
+          wallet: any(named: 'wallet'),
+          profileKey: any(named: 'profileKey'),
+          newPassword: any(named: 'newPassword'),
+          driveIds: any(named: 'driveIds'),
+        )).thenAnswer((_) async => false);
+    final cubit = build();
+    await cubit.submit(
+        currentPassword: 'old-password', newPassword: 'new-password');
+
+    expect(cubit.state.step, ChangeDrivePasswordStep.editing);
+    expect(cubit.state.problem, ChangeDrivePasswordProblem.earlierChange);
+    verifyNoChange();
+    verifyNever(() => auth.replaceSignInPassword(any()));
+  });
+
+  test(
+      'a read-only drive or one changed elsewhere says what happened, and '
+      'Try again is not offered for it', () async {
+    results[_a] = DriveKeyChangeResult.readOnly;
+    results[_b] = DriveKeyChangeResult.superseded;
+    final cubit = build();
+    await cubit.submit(
+        currentPassword: 'old-password', newPassword: 'new-password');
+
+    expect(cubit.state.results[_a], DrivePasswordOutcome.needsUnlock);
+    expect(cubit.state.results[_b], DrivePasswordOutcome.changedElsewhere);
+    expect(cubit.state.canRetry, isFalse);
+    verifyNever(() => auth.replaceSignInPassword(any()));
   });
 
   test('no private drive: only the sign-in password changes', () async {

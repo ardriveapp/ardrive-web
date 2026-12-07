@@ -4,6 +4,7 @@ import 'package:ardrive/device_unlock/data/device_tabs.dart';
 import 'package:ardrive/locked_drives/domain/drive_password_change.dart';
 import 'package:ardrive/locked_drives/domain/drive_unlock_session.dart';
 import 'package:ardrive/models/models.dart';
+import 'package:ardrive/services/arconnect/arconnect_wallet.dart';
 import 'package:ardrive/utils/logger.dart';
 import 'package:equatable/equatable.dart';
 import 'package:flutter/foundation.dart';
@@ -43,6 +44,10 @@ enum ChangeDrivePasswordProblem {
 
   /// The cost couldn't be read.
   costUnavailable,
+
+  /// A change to another new password, saved earlier, hasn't finished:
+  /// starting another would leave the drives on two passwords.
+  earlierChange,
 }
 
 /// What a drive's change came to, as the dialog words it.
@@ -59,6 +64,14 @@ enum DrivePasswordOutcome {
   /// The new password is one this drive had before.
   usedBefore,
 
+  /// Read-only here ("Some files need another password"): it must be
+  /// unlocked before its password can change. Try again can't help.
+  needsUnlock,
+
+  /// Its password was changed on another device meanwhile. Try again
+  /// can't help.
+  changedElsewhere,
+
   /// Anything else: nothing changed, and Try again may.
   notChanged,
 }
@@ -68,6 +81,8 @@ DrivePasswordOutcome outcomeOf(DriveKeyChangeResult result) => switch (result) {
       DriveKeyChangeResult.waiting => DrivePasswordOutcome.finishing,
       DriveKeyChangeResult.otherPassword => DrivePasswordOutcome.otherPassword,
       DriveKeyChangeResult.reusedPassword => DrivePasswordOutcome.usedBefore,
+      DriveKeyChangeResult.readOnly => DrivePasswordOutcome.needsUnlock,
+      DriveKeyChangeResult.superseded => DrivePasswordOutcome.changedElsewhere,
       _ => DrivePasswordOutcome.notChanged,
     };
 
@@ -169,6 +184,10 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
   /// The drives a Try again whose cost is being reviewed runs on.
   Set<String>? _retryOnly;
 
+  /// Whether only this dialog can finish a change: a browser wallet signs
+  /// only when the person acts, never in a background sync.
+  bool get finishesOnlyHere => _auth.currentUser.wallet is ArConnectWallet;
+
   /// How many drives the review is for: all of them, or those tried again.
   int get reviewedDriveCount => _retryOnly?.length ?? state.drives.length;
 
@@ -224,6 +243,21 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
         for (final id in locked) id: DriveKeyChangeResult.otherPassword,
       });
       return;
+    }
+
+    // An earlier change to another password finishes first.
+    final allowed = await _change.savedChangesAllow(
+      wallet: user.wallet,
+      profileKey: user.cipherKey,
+      newPassword: newPassword,
+      driveIds: [
+        for (final d in drives)
+          if (!locked.contains(d.id)) d.id
+      ],
+    );
+    if (isClosed) return;
+    if (allowed == false) {
+      return _sendBack(ChangeDrivePasswordProblem.earlierChange);
     }
 
     final cost = await _readCost(toWrite);
@@ -391,6 +425,19 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
     } catch (e, stackTrace) {
       logger.e('Changing the drive password failed', e, stackTrace);
       results = {for (final id in ids) id: DriveKeyChangeResult.unavailable};
+    }
+    if (isClosed) return;
+
+    // A change still saved is on its way: it goes on before each sync, so
+    // it is finishing, never "didn't change".
+    for (final e in results.entries.toList()) {
+      if (e.value == DriveKeyChangeResult.notPosted ||
+          e.value == DriveKeyChangeResult.unavailable ||
+          e.value == DriveKeyChangeResult.inProgress) {
+        if (await _driveDao.hasKeyChange(e.key)) {
+          results[e.key] = DriveKeyChangeResult.waiting;
+        }
+      }
     }
     if (isClosed) return;
 

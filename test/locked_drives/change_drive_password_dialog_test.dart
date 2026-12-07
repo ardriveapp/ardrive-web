@@ -11,6 +11,7 @@ import 'package:ardrive/locked_drives/domain/drive_unlock_session.dart';
 import 'package:ardrive/locked_drives/presentation/change_drive_password_cubit.dart';
 import 'package:ardrive/locked_drives/presentation/change_drive_password_dialog.dart';
 import 'package:ardrive/models/models.dart';
+import 'package:ardrive/services/arconnect/arconnect_wallet.dart';
 import 'package:ardrive/user/user.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
@@ -33,6 +34,8 @@ class _CostReader extends Mock implements MetadataWriteCostReader {}
 class _Tabs extends Mock implements DeviceTabs {}
 
 class _Dao extends Mock implements DriveDao {}
+
+class _BrowserWallet extends Mock implements ArConnectWallet {}
 
 class _Drives extends Fake implements Selectable<Drive> {
   _Drives(this.drives);
@@ -88,6 +91,8 @@ void main() {
     final drives = await db.driveDao.allDrives().get();
     dao = _Dao();
     when(() => dao.allDrives()).thenReturn(_Drives(drives));
+    // Nothing left saved: a drive that failed didn't change.
+    when(() => dao.hasKeyChange(any())).thenAnswer((_) async => false);
     when(() => auth.currentUser).thenReturn(User(
       password: 'old-password',
       wallet: getTestWallet(),
@@ -117,6 +122,12 @@ void main() {
           usdCost: null,
           arCost: BigInt.zero,
         )));
+    when(() => change.savedChangesAllow(
+          wallet: any(named: 'wallet'),
+          profileKey: any(named: 'profileKey'),
+          newPassword: any(named: 'newPassword'),
+          driveIds: any(named: 'driveIds'),
+        )).thenAnswer((_) async => true);
     when(() => change.change(
           wallet: any(named: 'wallet'),
           profileKey: any(named: 'profileKey'),
@@ -186,6 +197,8 @@ void main() {
     await tester.enterText(field('newPassword'), _strong);
     await tester.enterText(field('confirmNewPassword'), _strong);
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('changeDrivePasswordSaved')));
+    await tester.pumpAndSettle();
   }
 
   Future<void> submit(WidgetTester tester) async {
@@ -214,9 +227,8 @@ void main() {
     expect(find.text('Confirm password'), findsOneWidget);
     expect(find.text('Suggest a strong password'), findsOneWidget);
     expect(
-        find.text('Files you add from now on use the new password. Files '
-            'already uploaded keep the old one, because Arweave is '
-            'permanent.'),
+        find.text('The new password opens all your files. The old one stops '
+            'working in ArDrive.'),
         findsOneWidget);
     expect(
         find.text('This also changes your sign-in password.'), findsOneWidget);
@@ -239,6 +251,20 @@ void main() {
     ));
     await open(tester);
     expect(find.text('This also changes your sign-in password.'), findsNothing);
+  });
+
+  testWidgets('Change password waits for "I\'ve saved this password"',
+      (tester) async {
+    await open(tester);
+    await tester.enterText(field('changeDrivePasswordCurrent'), 'old-password');
+    await tester.enterText(field('newPassword'), _strong);
+    await tester.enterText(field('confirmNewPassword'), _strong);
+    await tester.pumpAndSettle();
+    expect(changeEnabled(tester), isFalse);
+
+    await tester.tap(find.byKey(const Key('changeDrivePasswordSaved')));
+    await tester.pumpAndSettle();
+    expect(changeEnabled(tester), isTrue);
   });
 
   testWidgets('every drive changed: the password, and signing in with it',
@@ -293,8 +319,8 @@ void main() {
     expect(find.text("Didn't change"), findsOneWidget);
     expect(find.text('Drive a'), findsNothing);
     expect(
-        find.text('The others use the new password. Your sign-in password '
-            'stays the same until every drive has changed.'),
+        find.text('Your sign-in password stays the same until every drive '
+            'has changed.'),
         findsOneWidget);
 
     results['b'] = DriveKeyChangeResult.done;
@@ -316,6 +342,63 @@ void main() {
     expect(find.text('Finishing'), findsOneWidget);
     expect(find.text('Try again'), findsNothing);
     expect(find.text('OK'), findsOneWidget);
+  });
+
+  testWidgets(
+      'a post that failed after the change was saved is finishing, never '
+      '"didn\'t change"', (tester) async {
+    results['b'] = DriveKeyChangeResult.notPosted;
+    when(() => dao.hasKeyChange('b')).thenAnswer((_) async => true);
+    await open(tester);
+    await fill(tester);
+    await submit(tester);
+
+    expect(find.text('Almost done'), findsOneWidget);
+    expect(find.text('Finishing'), findsOneWidget);
+    expect(find.text("Didn't change"), findsNothing);
+  });
+
+  testWidgets('no drive changed: nothing says the others did', (tester) async {
+    results['a'] = DriveKeyChangeResult.notPosted;
+    results['b'] = DriveKeyChangeResult.notPosted;
+    await open(tester);
+    await fill(tester);
+    await submit(tester);
+
+    expect(find.text("Some drives didn't change"), findsOneWidget);
+    expect(find.text('The others use the new password.'), findsNothing);
+  });
+
+  testWidgets('some drives changed: the others are said to use it',
+      (tester) async {
+    results['b'] = DriveKeyChangeResult.notPosted;
+    await open(tester);
+    await fill(tester);
+    await submit(tester);
+
+    expect(find.text('The others use the new password.'), findsOneWidget);
+  });
+
+  testWidgets(
+      'a browser wallet finishes here: Try again is offered for drives '
+      'still finishing', (tester) async {
+    when(() => auth.currentUser).thenReturn(User(
+      password: '',
+      wallet: _BrowserWallet(),
+      walletAddress: _address,
+      walletBalance: BigInt.zero,
+      cipherKey: SecretKey([1, 2, 3]),
+      profileType: ProfileType.arConnect,
+      errorFetchingIOTokens: false,
+    ));
+    results['b'] = DriveKeyChangeResult.waiting;
+    await open(tester);
+    await fill(tester);
+    await submit(tester);
+
+    expect(find.text('Almost done'), findsOneWidget);
+    expect(find.text('Try again in a minute to finish them.'), findsOneWidget);
+    expect(find.text('Try again'), findsOneWidget);
   });
 
   testWidgets('a drive with another password is listed as left alone',
