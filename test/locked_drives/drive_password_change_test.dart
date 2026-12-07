@@ -40,9 +40,16 @@ class _FakePoster implements DriveKeyChangePoster {
   bool failNextDrive = false;
   var _count = 0;
 
+  /// The payment headers each post was given.
+  final headers = <Map<String, String>>[];
+
   @override
   Future<String> postRecord(
-      DriveKeyChangeInProgress change, Wallet wallet) async {
+    DriveKeyChangeInProgress change,
+    Wallet wallet, {
+    Map<String, String> headers = const {},
+  }) async {
+    this.headers.add(headers);
     final txId = 'posted-record-${_count++}';
     final fail = failNextRecord;
     failNextRecord = false;
@@ -56,7 +63,12 @@ class _FakePoster implements DriveKeyChangePoster {
 
   @override
   Future<String> postDrive(
-      DriveEntity entity, SecretKey key, Wallet wallet) async {
+    DriveEntity entity,
+    SecretKey key,
+    Wallet wallet, {
+    Map<String, String> headers = const {},
+  }) async {
+    this.headers.add(headers);
     if (failNextDrive) {
       failNextDrive = false;
       throw Exception('offline');
@@ -588,5 +600,22 @@ void main() {
     expect(tags, containsPair('Cipher-IV', 'AAAAAAAAAAAAAAAA'));
     expect(tags, containsPair('Content-Type', 'application/octet-stream'));
     expect(tags, containsPair('Unix-Time', '1796601600'));
+  });
+
+  test('the reviewed payment headers go with both posts', () async {
+    await driveWith('old');
+    final results = await changer.change(
+      wallet: wallet,
+      profileKey: deviceKey,
+      currentPassword: 'old',
+      newPassword: 'new',
+      driveIds: [_drive],
+      headers: const {'x-paid-by': 'sharer'},
+    );
+    expect(results, {_drive: DriveKeyChangeResult.done});
+    expect(poster.headers, [
+      {'x-paid-by': 'sharer'},
+      {'x-paid-by': 'sharer'},
+    ]);
   });
 }

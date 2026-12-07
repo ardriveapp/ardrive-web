@@ -31,6 +31,7 @@ class NewPasswordFields extends StatefulWidget {
     this.breachCheck,
     this.autofocus = true,
     this.showPasswordLabel = true,
+    this.passwordLabel,
   });
 
   final String username;
@@ -55,6 +56,11 @@ class NewPasswordFields extends StatefulWidget {
   /// above already says it (Create drive's "Drive password"); the field is
   /// still labelled "Password" for a screen reader.
   final bool showPasswordLabel;
+
+  /// The Password field's label, visible and for a screen reader: "New
+  /// password" where a current password is asked for too. "Password" when
+  /// null.
+  final String? passwordLabel;
 
   @override
   State<NewPasswordFields> createState() => NewPasswordFieldsState();
@@ -198,7 +204,7 @@ class NewPasswordFieldsState extends State<NewPasswordFields> {
         children: [
           if (widget.showPasswordLabel) ...[
             Text(
-              s.password,
+              widget.passwordLabel ?? s.password,
               style: type.paragraphNormal(
                 color: colors.textLow,
                 fontWeight: ArFontWeight.semiBold,
@@ -207,7 +213,7 @@ class NewPasswordFieldsState extends State<NewPasswordFields> {
             const SizedBox(height: ArDriveSpacing.xs),
           ],
           _labelledForScreenReaders(
-            s.password,
+            widget.passwordLabel ?? s.password,
             ArDriveTextFieldNew(
               key: const Key('newPassword'),
               controller: _password,

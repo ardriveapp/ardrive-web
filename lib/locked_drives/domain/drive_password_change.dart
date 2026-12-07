@@ -68,11 +68,20 @@ enum DriveKeyChangeResult {
 abstract class DriveKeyChangePoster {
   /// Posts [change]'s record, its sealed bytes as they are. Returns the
   /// transaction id.
-  Future<String> postRecord(DriveKeyChangeInProgress change, Wallet wallet);
+  Future<String> postRecord(
+    DriveKeyChangeInProgress change,
+    Wallet wallet, {
+    Map<String, String> headers = const {},
+  });
 
   /// Posts the drive's own [entity], encrypted with [key]. Returns the
   /// transaction id.
-  Future<String> postDrive(DriveEntity entity, SecretKey key, Wallet wallet);
+  Future<String> postDrive(
+    DriveEntity entity,
+    SecretKey key,
+    Wallet wallet, {
+    Map<String, String> headers = const {},
+  });
 }
 
 /// The tags of a `drive-key` record (docs/ArweaveFS.md, "Drive key
@@ -110,8 +119,9 @@ class ArweaveDriveKeyChangePoster implements DriveKeyChangePoster {
   @override
   Future<String> postRecord(
     DriveKeyChangeInProgress change,
-    Wallet wallet,
-  ) async {
+    Wallet wallet, {
+    Map<String, String> headers = const {},
+  }) async {
     // Read-only is checked before a change starts; checked again here,
     // right before signing.
     _arweave.refuseReadOnlyDrive(change.driveId);
@@ -121,7 +131,8 @@ class ArweaveDriveKeyChangePoster implements DriveKeyChangePoster {
       addDriveKeyRecordTags(item, change, appVersion: version);
       item.setOwner(await wallet.getOwner());
       await item.sign(ArweaveSigner(wallet));
-      await _turbo.postDataItem(dataItem: item, wallet: wallet);
+      await _turbo.postDataItem(
+          dataItem: item, wallet: wallet, headers: headers);
       return item.id;
     }
     final unsigned = Transaction.withBlobData(data: change.record.data);
@@ -136,12 +147,14 @@ class ArweaveDriveKeyChangePoster implements DriveKeyChangePoster {
   Future<String> postDrive(
     DriveEntity entity,
     SecretKey key,
-    Wallet wallet,
-  ) async {
+    Wallet wallet, {
+    Map<String, String> headers = const {},
+  }) async {
     if (_turbo.useTurboUpload) {
       final item =
           await _arweave.prepareEntityDataItem(entity, wallet, key: key);
-      await _turbo.postDataItem(dataItem: item, wallet: wallet);
+      await _turbo.postDataItem(
+          dataItem: item, wallet: wallet, headers: headers);
       return item.id;
     }
     final tx = await _arweave.prepareEntityTx(entity, wallet, key);
@@ -225,6 +238,7 @@ class DrivePasswordChange {
     required String currentPassword,
     required String newPassword,
     required List<String> driveIds,
+    Map<String, String> headers = const {},
   }) async {
     if (!_ownsDatabase()) {
       return {for (final id in driveIds) id: DriveKeyChangeResult.otherTab};
@@ -243,6 +257,7 @@ class DrivePasswordChange {
             profileKey: profileKey,
             currentPassword: currentPassword,
             newPassword: newPassword,
+            headers: headers,
           ),
         ),
     };
@@ -298,11 +313,13 @@ class DrivePasswordChange {
     required SecretKey? profileKey,
     required String currentPassword,
     required String newPassword,
+    required Map<String, String> headers,
   }) async {
     final saved = await _driveDao.keyChange(driveId, profileKey: profileKey);
     if (saved != null) {
       return switch (await _makesKeyOf(saved, newPassword, wallet, owner)) {
-        true => await _continue(saved, wallet, owner, profileKey),
+        true =>
+          await _continue(saved, wallet, owner, profileKey, headers: headers),
         false => DriveKeyChangeResult.inProgress,
         null => DriveKeyChangeResult.unavailable,
       };
@@ -412,7 +429,7 @@ class DrivePasswordChange {
     );
     // Before anything is sent.
     await _driveDao.saveKeyChange(change, profileKey: profileKey);
-    return _continue(change, wallet, owner, profileKey);
+    return _continue(change, wallet, owner, profileKey, headers: headers);
   }
 
   Future<DriveKeyChangeResult> _continue(
@@ -421,6 +438,7 @@ class DrivePasswordChange {
     String owner,
     SecretKey? profileKey, {
     bool mayAskWallet = true,
+    Map<String, String> headers = const {},
   }) async {
     var change = saved;
     final driveId = change.driveId;
@@ -464,7 +482,7 @@ class DrivePasswordChange {
 
         final String txId;
         try {
-          txId = await _poster.postRecord(change, wallet);
+          txId = await _poster.postRecord(change, wallet, headers: headers);
         } on DriveReadOnlyException {
           return DriveKeyChangeResult.readOnly;
         } catch (e) {
@@ -512,6 +530,7 @@ class DrivePasswordChange {
         wallet: wallet,
         owner: owner,
         profileKey: profileKey,
+        headers: headers,
       );
     } catch (e) {
       // The record is on Arweave: the next visit writes the entry.
@@ -618,6 +637,7 @@ class DrivePasswordChange {
     required Wallet wallet,
     required String owner,
     required SecretKey? profileKey,
+    required Map<String, String> headers,
   }) async {
     final latest = await _arweave.getLatestDriveTx(driveId, owner);
     if (latest == null) throw StateError('the drive was not found');
@@ -649,7 +669,8 @@ class DrivePasswordChange {
       ..customGqlTags = newest.customGqlTags
       ..driveKeyId = ring.current.id
       ..createdAt = _now();
-    entity.txId = await _poster.postDrive(entity, key.key, wallet);
+    entity.txId =
+        await _poster.postDrive(entity, key.key, wallet, headers: headers);
     entity.ownerAddress = owner;
 
     await _driveDao.writeDriveEntity(

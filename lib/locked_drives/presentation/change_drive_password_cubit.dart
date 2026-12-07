@@ -1,0 +1,421 @@
+import 'package:ardrive/authentication/ardrive_auth.dart';
+import 'package:ardrive/core/upload/metadata_write_cost.dart';
+import 'package:ardrive/device_unlock/data/device_tabs.dart';
+import 'package:ardrive/locked_drives/domain/drive_password_change.dart';
+import 'package:ardrive/locked_drives/domain/drive_unlock_session.dart';
+import 'package:ardrive/models/models.dart';
+import 'package:ardrive/utils/logger.dart';
+import 'package:equatable/equatable.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+
+enum ChangeDrivePasswordStep {
+  /// The passwords are being typed.
+  editing,
+
+  /// Checking them, and reading the cost.
+  checking,
+
+  /// Not free: the cost is shown before anything is written.
+  reviewing,
+
+  /// Changing the drives.
+  changing,
+
+  /// Done, for every drive or some: [ChangeDrivePasswordState.results].
+  finished,
+}
+
+/// Why the passwords were sent back, with nothing changed.
+enum ChangeDrivePasswordProblem {
+  /// The current password isn't the one the drives have.
+  wrongCurrentPassword,
+
+  /// The new password is the current one.
+  samePassword,
+
+  /// Another tab owns this device's database: only it changes a password.
+  otherTab,
+
+  /// The sign-in password was already replaced this session, so it can't be
+  /// again until the next sign-in.
+  signInAgain,
+
+  /// The cost couldn't be read.
+  costUnavailable,
+}
+
+/// What a drive's change came to, as the dialog words it.
+enum DrivePasswordOutcome {
+  changed,
+
+  /// The record is posted and the drive finishes on its own: a direct
+  /// upload takes minutes.
+  finishing,
+
+  /// The drive has another password and was left as it is.
+  otherPassword,
+
+  /// The new password is one this drive had before.
+  usedBefore,
+
+  /// Anything else: nothing changed, and Try again may.
+  notChanged,
+}
+
+DrivePasswordOutcome outcomeOf(DriveKeyChangeResult result) => switch (result) {
+      DriveKeyChangeResult.done => DrivePasswordOutcome.changed,
+      DriveKeyChangeResult.waiting => DrivePasswordOutcome.finishing,
+      DriveKeyChangeResult.otherPassword => DrivePasswordOutcome.otherPassword,
+      DriveKeyChangeResult.reusedPassword => DrivePasswordOutcome.usedBefore,
+      _ => DrivePasswordOutcome.notChanged,
+    };
+
+class ChangeDrivePasswordState extends Equatable {
+  const ChangeDrivePasswordState({
+    this.step = ChangeDrivePasswordStep.editing,
+    this.problem,
+    this.cost,
+    this.drives = const [],
+    this.results = const {},
+    this.signInPasswordChanged,
+  });
+
+  final ChangeDrivePasswordStep step;
+  final ChangeDrivePasswordProblem? problem;
+
+  /// What the change costs, once read.
+  final MetadataWriteCost? cost;
+
+  /// The drives the change is for: id and name, null for a locked one.
+  final List<({String id, String? name})> drives;
+
+  /// Each drive's outcome, once [ChangeDrivePasswordStep.finished].
+  final Map<String, DrivePasswordOutcome> results;
+
+  /// For an account that signs in with its password: whether that changed
+  /// too. Null for a wallet account.
+  final bool? signInPasswordChanged;
+
+  /// Whether every drive the password opened changed.
+  bool get allChanged => results.values.every((o) =>
+      o == DrivePasswordOutcome.changed ||
+      o == DrivePasswordOutcome.otherPassword);
+
+  /// Whether Try again has anything to do.
+  bool get canRetry => results.values.any((o) =>
+      o == DrivePasswordOutcome.notChanged ||
+      o == DrivePasswordOutcome.finishing);
+
+  ChangeDrivePasswordState copyWith({
+    ChangeDrivePasswordStep? step,
+    ChangeDrivePasswordProblem? Function()? problem,
+    MetadataWriteCost? cost,
+    List<({String id, String? name})>? drives,
+    Map<String, DrivePasswordOutcome>? results,
+    bool? Function()? signInPasswordChanged,
+  }) =>
+      ChangeDrivePasswordState(
+        step: step ?? this.step,
+        problem: problem != null ? problem() : this.problem,
+        cost: cost ?? this.cost,
+        drives: drives ?? this.drives,
+        results: results ?? this.results,
+        signInPasswordChanged: signInPasswordChanged != null
+            ? signInPasswordChanged()
+            : this.signInPasswordChanged,
+      );
+
+  @override
+  List<Object?> get props =>
+      [step, problem, cost, drives, results, signInPasswordChanged];
+}
+
+/// Change drive password: checks the passwords, reads the cost, runs
+/// [DrivePasswordChange] on every private drive of the account, tells the
+/// other tabs, and for an account that signs in with its password, changes
+/// that last, once every drive has.
+///
+/// The passwords are held only while the dialog is open, for Try again.
+class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
+  ChangeDrivePasswordCubit({
+    required DrivePasswordChange change,
+    required DriveDao driveDao,
+    required DriveUnlockSession session,
+    required ArDriveAuth auth,
+    required MetadataWriteCostReader costReader,
+    required DeviceTabs tabs,
+    required bool Function() ownsDatabase,
+  })  : _change = change,
+        _driveDao = driveDao,
+        _session = session,
+        _auth = auth,
+        _costReader = costReader,
+        _tabs = tabs,
+        _ownsDatabase = ownsDatabase,
+        super(const ChangeDrivePasswordState());
+
+  final DrivePasswordChange _change;
+  final DriveDao _driveDao;
+  final DriveUnlockSession _session;
+  final ArDriveAuth _auth;
+  final MetadataWriteCostReader _costReader;
+  final DeviceTabs _tabs;
+  final bool Function() _ownsDatabase;
+
+  String? _current;
+  String? _new;
+
+  /// The size each of the change's items is priced at: a drive's new key
+  /// record and its entry, about 1.5 KiB signed, rounded up.
+  @visibleForTesting
+  static const itemSizeEstimate = 2048;
+
+  /// Whether the account signs in with the password the drives have: a
+  /// keyfile, recovery phrase or generated account.
+  bool get _signsInWithIt => _auth.currentUser.password.isNotEmpty;
+
+  Future<void> submit({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    if (state.step != ChangeDrivePasswordStep.editing) return;
+    emit(state.copyWith(
+      step: ChangeDrivePasswordStep.checking,
+      problem: () => null,
+    ));
+
+    final problem = await _check(currentPassword, newPassword);
+    if (problem != null) return _sendBack(problem);
+    _current = currentPassword;
+    _new = newPassword;
+
+    final user = _auth.currentUser;
+    final address = user.walletAddress;
+    final drives = [
+      for (final drive in await _driveDao.allDrives().get())
+        if (drive.isPrivate && drive.ownerAddress == address)
+          (id: drive.id, name: drive.name as String?),
+      for (final locked in _session.currentLockedDrives)
+        if (locked.ownerAddress == address)
+          (id: locked.driveId, name: null as String?),
+    ];
+    if (drives.isEmpty) {
+      // Nothing on Arweave to change: the password new drives get.
+      await _finish(const {});
+      return;
+    }
+
+    final MetadataWriteCost cost;
+    try {
+      cost = await _costReader.read(
+        itemSizes: List.filled(drives.length * 2, itemSizeEstimate),
+        wallet: user.wallet,
+        walletBalance: user.walletBalance,
+      );
+    } catch (e) {
+      logger.w('Could not read what a password change costs: $e');
+      return _sendBack(ChangeDrivePasswordProblem.costUnavailable);
+    }
+    if (isClosed) return;
+    emit(state.copyWith(cost: cost, drives: drives));
+    if (cost.summary.isFree) return _run();
+    emit(state.copyWith(step: ChangeDrivePasswordStep.reviewing));
+  }
+
+  /// A password was edited: a problem shown for the last try goes.
+  void edited() {
+    if (state.problem == null ||
+        state.step != ChangeDrivePasswordStep.editing) {
+      return;
+    }
+    emit(state.copyWith(problem: () => null));
+  }
+
+  /// The review's Change password.
+  Future<void> confirm() async {
+    if (state.step != ChangeDrivePasswordStep.reviewing) return;
+    if (!(state.cost?.summary.isCovered ?? false)) return;
+    await _run();
+  }
+
+  /// Reads the cost again: after Add credits, or Try again.
+  Future<void> refreshCost() async {
+    if (state.step != ChangeDrivePasswordStep.reviewing) return;
+    final user = _auth.currentUser;
+    try {
+      final cost = await _costReader.read(
+        itemSizes: List.filled(state.drives.length * 2, itemSizeEstimate),
+        wallet: user.wallet,
+        walletBalance: user.walletBalance,
+      );
+      if (!isClosed) emit(state.copyWith(cost: cost));
+    } catch (e) {
+      logger.w('Could not read what a password change costs: $e');
+    }
+  }
+
+  /// Back from the review to the passwords.
+  void back() {
+    if (state.step != ChangeDrivePasswordStep.reviewing) return;
+    emit(state.copyWith(step: ChangeDrivePasswordStep.editing));
+  }
+
+  /// Runs the change again on the drives that didn't finish.
+  Future<void> retry() async {
+    if (state.step != ChangeDrivePasswordStep.finished || !state.canRetry) {
+      return;
+    }
+    await _run(
+      only: {
+        for (final entry in state.results.entries)
+          if (entry.value == DrivePasswordOutcome.notChanged ||
+              entry.value == DrivePasswordOutcome.finishing)
+            entry.key,
+      },
+    );
+  }
+
+  Future<ChangeDrivePasswordProblem?> _check(
+    String current,
+    String next,
+  ) async {
+    if (!_ownsDatabase()) return ChangeDrivePasswordProblem.otherTab;
+    if (current == next) return ChangeDrivePasswordProblem.samePassword;
+    final user = _auth.currentUser;
+    if (_signsInWithIt) {
+      if (current != user.password) {
+        return ChangeDrivePasswordProblem.wrongCurrentPassword;
+      }
+      if (!await _auth.canReplaceSignInPassword()) {
+        return ChangeDrivePasswordProblem.signInAgain;
+      }
+    } else {
+      final known = _session.newDrivePassword(user.walletAddress);
+      if (known != null && current != known) {
+        return ChangeDrivePasswordProblem.wrongCurrentPassword;
+      }
+    }
+    return null;
+  }
+
+  void _sendBack(ChangeDrivePasswordProblem problem) {
+    if (isClosed) return;
+    emit(state.copyWith(
+      step: ChangeDrivePasswordStep.editing,
+      problem: () => problem,
+    ));
+  }
+
+  Future<void> _run({Set<String>? only}) async {
+    emit(state.copyWith(step: ChangeDrivePasswordStep.changing));
+    final user = _auth.currentUser;
+    final ids = [
+      for (final drive in state.drives)
+        if (only == null || only.contains(drive.id)) drive.id,
+    ];
+    final locked = {
+      for (final drive in _session.currentLockedDrives) drive.driveId,
+    };
+
+    Map<String, DriveKeyChangeResult> results;
+    try {
+      results = {
+        // A drive this session can't open has another password.
+        for (final id in ids)
+          if (locked.contains(id)) id: DriveKeyChangeResult.otherPassword,
+        ...await _change.change(
+          wallet: user.wallet,
+          profileKey: user.cipherKey,
+          currentPassword: _current!,
+          newPassword: _new!,
+          driveIds: [
+            for (final id in ids)
+              if (!locked.contains(id)) id
+          ],
+          headers: state.cost?.headers ?? const {},
+        ),
+      };
+    } catch (e, stackTrace) {
+      logger.e('Changing the drive password failed', e, stackTrace);
+      results = {for (final id in ids) id: DriveKeyChangeResult.unavailable};
+    }
+    if (isClosed) return;
+
+    // The current password opened none of them: it is the wrong one, and
+    // nothing changed.
+    if (only == null &&
+        results.isNotEmpty &&
+        results.values.every((r) => r == DriveKeyChangeResult.otherPassword)) {
+      return _sendBack(ChangeDrivePasswordProblem.wrongCurrentPassword);
+    }
+    await _finish(results);
+  }
+
+  Future<void> _finish(Map<String, DriveKeyChangeResult> results) async {
+    final user = _auth.currentUser;
+    final address = user.walletAddress;
+    final password = _new!;
+
+    final changed = [
+      for (final e in results.entries)
+        if (e.value == DriveKeyChangeResult.done) e.key
+    ];
+    // The other tabs lock these until the new password is entered there.
+    if (changed.isNotEmpty) _tabs.announceForgotten(changed);
+
+    final outcomes = {
+      ...state.results,
+      for (final e in results.entries) e.key: outcomeOf(e.value),
+    };
+    final anyChanged = outcomes.values.contains(DrivePasswordOutcome.changed);
+    if (anyChanged || outcomes.isEmpty) {
+      // New private drives are made with it, and discovery tries it.
+      _session.setNewDrivePassword(address, password);
+      _session.rememberProvenDrivePassword(address, password);
+    }
+
+    bool? signInChanged;
+    if (_signsInWithIt) {
+      final finishing = {
+        for (final e in outcomes.entries)
+          if (e.value == DrivePasswordOutcome.finishing) e.key
+      };
+      final allChanged = outcomes.values.every((o) =>
+          o == DrivePasswordOutcome.changed ||
+          o == DrivePasswordOutcome.otherPassword);
+      final onlyFinishing = outcomes.values.every((o) =>
+          o == DrivePasswordOutcome.changed ||
+          o == DrivePasswordOutcome.otherPassword ||
+          o == DrivePasswordOutcome.finishing);
+
+      if (allChanged) {
+        _session.clearPendingSignInPassword(address);
+        try {
+          await _auth.replaceSignInPassword(password);
+          signInChanged = true;
+        } catch (e) {
+          logger.w('Could not change the sign-in password: ${e.runtimeType}');
+          signInChanged = false;
+        }
+      } else if (onlyFinishing) {
+        // Changed once those finish, on a later sync.
+        _session.setPendingSignInPassword(
+          address,
+          password: password,
+          driveIds: finishing,
+        );
+        signInChanged = false;
+      } else {
+        _session.clearPendingSignInPassword(address);
+        signInChanged = false;
+      }
+    }
+    if (isClosed) return;
+    emit(state.copyWith(
+      step: ChangeDrivePasswordStep.finished,
+      results: outcomes,
+      signInPasswordChanged: () => signInChanged,
+    ));
+  }
+}

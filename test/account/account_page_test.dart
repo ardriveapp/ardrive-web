@@ -83,6 +83,7 @@ void main() {
     required User user,
     int remembered = 2,
     bool namesOn = true,
+    bool driveKeyVersions = false,
     ArNSWalletState? wallet,
     String? solanaProvider,
     bool metaMask = false,
@@ -108,6 +109,7 @@ void main() {
       allowedDataItemSizeForTurbo: 0,
       stripePublishableKey: '',
       enableArNS: namesOn,
+      driveKeyVersions: driveKeyVersions,
     ));
 
     walletCubit = _MockWalletCubit();
@@ -242,6 +244,36 @@ void main() {
     });
   });
 
+  group('drive password', () {
+    testWidgets('Change, with drive key versions on', (tester) async {
+      await pumpPage(tester, user: _user(), driveKeyVersions: true);
+      expect(find.byKey(const Key('accountDrivePasswordRow')), findsOneWidget);
+      expect(find.text('Drive password'), findsOneWidget);
+      expect(find.text('Change'), findsOneWidget);
+    });
+
+    testWidgets('a wallet account changes its drive password too',
+        (tester) async {
+      await pumpPage(tester,
+          user: _user(type: ProfileType.arConnect), driveKeyVersions: true);
+      expect(find.byKey(const Key('accountDrivePasswordRow')), findsOneWidget);
+    });
+
+    testWidgets('nothing while drive key versions are off', (tester) async {
+      await pumpPage(tester, user: _user());
+      expect(find.byKey(const Key('accountDrivePasswordRow')), findsNothing);
+    });
+
+    testWidgets('not for MetaMask, whose password may be its wallet',
+        (tester) async {
+      await pumpPage(tester,
+          user: _user(source: _ethereum),
+          metaMask: true,
+          driveKeyVersions: true);
+      expect(find.byKey(const Key('accountDrivePasswordRow')), findsNothing);
+    });
+  });
+
   testWidgets('another Ethereum wallet is not called MetaMask', (tester) async {
     await pumpPage(tester, user: _user(source: _ethereum));
 
@@ -360,7 +392,8 @@ void main() {
       final link = tester.getRect(find.byKey(const Key('accountNamesLink')));
       expect(copy.size, const Size.square(AddressCopyButton.targetSize));
       // The glyph's drawn right edge: half the icon, less its 2 px inset.
-      expect(copy.center.dx + AddressCopyButton.defaultIconSize / 2 - 2, link.right);
+      expect(copy.center.dx + AddressCopyButton.defaultIconSize / 2 - 2,
+          link.right);
 
       await tester.tapAt(copy.centerRight - const Offset(1, 0));
       await tester.pump();

@@ -1,3 +1,4 @@
+import 'package:ardrive/locked_drives/presentation/change_drive_password_dialog.dart';
 import 'package:ardrive/account/data/ethereum_wallet_detection.dart';
 import 'package:ardrive/app_shell.dart';
 import 'package:ardrive/arns/data/arns_wallet_store.dart';
@@ -368,6 +369,20 @@ class AccountSections extends StatelessWidget {
                         : strings.accountWalletSignsYouIn(walletName),
                     trailing: PageStatusLabel(strings.accountConnected),
                   ),
+                // Not for MetaMask: an older account's password is part of
+                // its wallet, so it can't change on its own.
+                if (_driveKeyVersionsOn(context) &&
+                    kind != AccountSignInKind.ethereum)
+                  PageRow(
+                    key: const Key('accountDrivePasswordRow'),
+                    title: strings.drivePasswordLabel,
+                    trailing: PageRowButton(
+                      key: const Key('accountDrivePasswordChange'),
+                      minWidth: accountButtonMinWidth,
+                      text: strings.accountChange,
+                      onPressed: () => showChangeDrivePasswordDialog(context),
+                    ),
+                  ),
               ],
             ),
             PageSection(
@@ -448,6 +463,15 @@ class AccountSections extends StatelessWidget {
     return (on: true, linked: state.linked);
   } on ProviderNotFoundException {
     return (on: false, linked: null);
+  }
+}
+
+/// Whether drive key versions are on, so a drive password can change.
+bool _driveKeyVersionsOn(BuildContext context) {
+  try {
+    return context.read<ConfigService>().config.driveKeyVersions;
+  } on ProviderNotFoundException {
+    return false;
   }
 }
 
@@ -760,7 +784,9 @@ class _AddressRow extends StatelessWidget {
       // icon, plus the 2 px the glyph keeps inside its own box, instead of
       // the icon sitting 12 px inside it.
       trailingBleed: action == null
-          ? (AddressCopyButton.targetSize - AddressCopyButton.defaultIconSize) / 2 + 2
+          ? (AddressCopyButton.targetSize - AddressCopyButton.defaultIconSize) /
+                  2 +
+              2
           : 0,
       subtitle: ArDriveIdText(
         shortenId(address),
