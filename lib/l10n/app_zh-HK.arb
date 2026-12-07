@@ -5296,7 +5296,7 @@
       }
     }
   },
-  "publishUpdate": "更新",
+  "publishUpdate": "發佈變更",
   "@publishUpdate": {
     "description": "Button: publishes the drive or folder again, starting from its look."
   },
@@ -5304,7 +5304,7 @@
   "@publishEarlierVersions": {
     "description": "Heading of the list of earlier versions of a web page."
   },
-  "publishUpdateNote": "每次更新都會獲得新連結。早期連結仍可使用。",
+  "publishUpdateNote": "發佈變更後會獲得新連結。早期連結仍可使用。",
   "@publishUpdateNote": {
     "description": "Note in the management view."
   },
@@ -5425,7 +5425,7 @@
   "@publishFileKeyInLink": {
     "description": "Under the link of a published private file page."
   },
-  "publishFileOutOfDate": "此頁面顯示的是檔案的早期版本。更新後才會顯示目前版本。",
+  "publishFileOutOfDate": "此頁面顯示的是檔案的早期版本。發佈變更後才會顯示目前版本。",
   "@publishFileOutOfDate": {
     "description": "In the published view of a file page made from an older version of the file."
   },

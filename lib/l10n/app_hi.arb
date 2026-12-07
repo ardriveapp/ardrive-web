@@ -5296,7 +5296,7 @@
       }
     }
   },
-  "publishUpdate": "अपडेट करें",
+  "publishUpdate": "बदलाव पब्लिश करें",
   "@publishUpdate": {
     "description": "Button: publishes the drive or folder again, starting from its look."
   },
@@ -5304,7 +5304,7 @@
   "@publishEarlierVersions": {
     "description": "Heading of the list of earlier versions of a web page."
   },
-  "publishUpdateNote": "हर अपडेट को नया लिंक मिलता है। पुराने लिंक चलते रहते हैं।",
+  "publishUpdateNote": "बदलाव पब्लिश करने पर नया लिंक मिलता है। पुराने लिंक चलते रहते हैं।",
   "@publishUpdateNote": {
     "description": "Note in the management view."
   },
@@ -5425,7 +5425,7 @@
   "@publishFileKeyInLink": {
     "description": "Under the link of a published private file page."
   },
-  "publishFileOutOfDate": "यह पेज फ़ाइल का पुराना वर्शन दिखाता है। मौजूदा वर्शन दिखाने के लिए इसे अपडेट करें।",
+  "publishFileOutOfDate": "यह पेज फ़ाइल का पुराना वर्शन दिखाता है। मौजूदा वर्शन दिखाने के लिए बदलाव पब्लिश करें।",
   "@publishFileOutOfDate": {
     "description": "In the published view of a file page made from an older version of the file."
   },

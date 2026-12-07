@@ -184,8 +184,16 @@ void main() {
       // A link app's link holds its key, behind the reveal.
       expect(find.textContaining('This link holds the app’s key.'),
           findsOneWidget);
-      expect(find.text('Update'), findsOneWidget);
-      expect(find.text('Open app'), findsOneWidget);
+      // Two actions: Publish changes in outline, so it never reads as a way
+      // to leave, then Open app as the primary. The close button closes.
+      ButtonVariant variantOf(String label) => tester
+          .widget<ArDriveButtonNew>(
+              find.widgetWithText(ArDriveButtonNew, label))
+          .variant;
+      expect(variantOf('Publish changes'), ButtonVariant.outline);
+      expect(variantOf('Open app'), ButtonVariant.primary);
+      expect(find.text('Done'), findsNothing);
+      expect(find.bySemanticsLabel('Close'), findsOneWidget);
     });
 
     testWidgets('says when its first page did not open', (tester) async {

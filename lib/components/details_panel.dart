@@ -1780,11 +1780,7 @@ class DetailsPanelToolbar extends StatelessWidget {
             !(item is FolderDataTableItem && item.isGhostFolder) &&
             offersPublishToWeb(context, drive))
           _buildActionIcon(
-            tooltip: publishToWebLabel(
-              context,
-              drive,
-              item is FolderDataTableItem ? item.id : null,
-            ),
+            tooltip: appLocalizationsOf(context).publishToWeb,
             icon: publishToWebIcon(size: defaultIconSize),
             onTap: () => openPublishToWeb(
               context,

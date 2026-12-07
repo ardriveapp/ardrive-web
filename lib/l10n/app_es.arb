@@ -5296,7 +5296,7 @@
       }
     }
   },
-  "publishUpdate": "Actualizar",
+  "publishUpdate": "Publicar cambios",
   "@publishUpdate": {
     "description": "Button: publishes the drive or folder again, starting from its look."
   },
@@ -5304,7 +5304,7 @@
   "@publishEarlierVersions": {
     "description": "Heading of the list of earlier versions of a web page."
   },
-  "publishUpdateNote": "Una actualización recibe un enlace nuevo. Los enlaces anteriores siguen funcionando.",
+  "publishUpdateNote": "Al publicar cambios se crea un enlace nuevo. Los enlaces anteriores siguen funcionando.",
   "@publishUpdateNote": {
     "description": "Note in the management view."
   },
@@ -5425,7 +5425,7 @@
   "@publishFileKeyInLink": {
     "description": "Under the link of a published private file page."
   },
-  "publishFileOutOfDate": "Esta página muestra una versión anterior del archivo. Actualízala para mostrar la actual.",
+  "publishFileOutOfDate": "Esta página muestra una versión anterior del archivo. Publica los cambios para mostrar la actual.",
   "@publishFileOutOfDate": {
     "description": "In the published view of a file page made from an older version of the file."
   },
