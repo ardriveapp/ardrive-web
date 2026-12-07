@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/blocs/prompt_to_snapshot/prompt_to_snapshot_bloc.dart';
@@ -14,6 +16,7 @@ import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:arweave/arweave.dart';
 import 'package:bloc_test/bloc_test.dart';
 import 'package:cryptography/cryptography.dart';
+import 'package:drift/drift.dart' show Selectable;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -132,6 +135,42 @@ void main() {
         PromptToSnapshotPrompting(driveId: driveId),
       ],
     );
+
+    test(
+        'will not prompt for a drive the person moved off while its last '
+        'check ran', () async {
+      final row = await driveDao.driveById(driveId: driveId).getSingle();
+      final secondRead = Completer<Drive?>();
+      var reads = 0;
+      final heldDao = MockDriveDao();
+      when(() => heldDao.driveById(driveId: any(named: 'driveId'))).thenAnswer(
+          (_) => _HeldRead(
+              () => ++reads == 1 ? Future.value(row) : secondRead.future));
+      final bloc = PromptToSnapshotBloc(
+        store: store,
+        durationBeforePrompting: durationBeforePrompting,
+        numberOfTxsBeforeSnapshot: numberOfTxsBeforeSnapshot,
+        userRepository: userRepository,
+        profileCubit: profileCubit,
+        driveDao: heldDao,
+      );
+      addTearDown(bloc.close);
+      final states = <PromptToSnapshotState>[];
+      final sub = bloc.stream.listen(states.add);
+      addTearDown(sub.cancel);
+
+      bloc.add(SelectedDrive(driveId: driveId));
+      // The wait is over and the drive is being checked again.
+      while (reads < 2) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      bloc.add(const SelectedDrive(driveId: null));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      secondRead.complete(row);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      expect(states.whereType<PromptToSnapshotPrompting>(), isEmpty);
+    });
 
     blocTest(
       'will not prompt for a read-only drive, a snapshot being a write',
@@ -319,4 +358,13 @@ void main() {
       expect: () => [],
     );
   });
+}
+
+/// A read whose result the test hands over when it chooses.
+class _HeldRead extends Fake implements Selectable<Drive> {
+  _HeldRead(this._read);
+  final Future<Drive?> Function() _read;
+
+  @override
+  Future<Drive?> getSingleOrNull() => _read();
 }

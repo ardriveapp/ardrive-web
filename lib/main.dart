@@ -241,6 +241,7 @@ Future<void> _initializeServices() async {
         Uri.parse(config.arweaveGatewayForDataRequest.url));
   }
 
+  readOnlyDrives = ReadOnlyDrives(db.driveDao);
   arweave = ArweaveService(
     Arweave(
       api: ArweaveApi(
@@ -250,6 +251,7 @@ Future<void> _initializeServices() async {
     ArDriveCrypto(),
     db.driveDao,
     configService,
+    isDriveReadOnly: readOnlyDrives.isReadOnly,
   );
 
   driveUnlocker = DriveUnlocker(
@@ -263,7 +265,6 @@ Future<void> _initializeServices() async {
       declaredSize: arweave.declaredDataSize,
     ),
   );
-  readOnlyDrives = ReadOnlyDrives(db.driveDao);
   // A publication uploads nothing, and a live service would ask Turbo for
   // its limits as soon as it is built.
   _turboUpload = config.useTurboUpload && !PublicationMode.isOn

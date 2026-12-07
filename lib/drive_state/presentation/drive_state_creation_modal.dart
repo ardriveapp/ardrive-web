@@ -137,6 +137,7 @@ DriveStateUploader _uploaderFor(
         turboUploadService: context.read<TurboUploadService>(),
         profileCubit: profileCubit,
         tabVisibility: TabVisibilitySingleton(),
+        isReadOnly: readOnlyDrivesOf(context)?.isReadOnly,
       ),
     );
 
