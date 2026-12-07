@@ -182,7 +182,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
 
   /// What wraps the new key of a change in progress: bound to the drive and
   /// the key's id, and apart from the bindings of keys on a ring.
-  static String _keyChangeBinding(DriveID driveId, String keyId) =>
+  static String keyChangeBinding(DriveID driveId, String keyId) =>
       '$driveId/change/$keyId';
 
   /// Saves [change] before anything of it is sent: on disk, its new key
@@ -202,8 +202,8 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
       _keyChangesInMemory[driveId] = change;
       return;
     }
-    final box = await wrapDriveKey(change.key.bytes, profileKey,
-        _keyChangeBinding(driveId, change.key.id));
+    final box = await wrapDriveKey(
+        change.key.bytes, profileKey, keyChangeBinding(driveId, change.key.id));
     _keyChangesInMemory.remove(driveId);
     await into(attachedDatabase.driveKeyChanges).insertOnConflictUpdate(
       DriveKeyChangesCompanion.insert(
@@ -260,7 +260,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
           encryptedKey: row.encryptedKey,
           iv: row.keyEncryptionIv,
           wrapKey: profileKey,
-          driveId: _keyChangeBinding(row.driveId, row.keyId),
+          driveId: keyChangeBinding(row.driveId, row.keyId),
         );
       } catch (_) {
         continue;

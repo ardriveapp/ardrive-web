@@ -376,6 +376,38 @@ class ProfileDao extends DatabaseAccessor<Database> with _$ProfileDaoMixin {
   /// (`drive_keys`). A ring is only useful whole: if one of a drive's keys
   /// can't be opened, all of that drive's stored keys go and it starts
   /// locked. Returns how many drives that happened to.
+  /// Password changes saved to finish ([DriveDao.saveKeyChange]) are sealed
+  /// with the profile key too: left behind, a change would never finish. One
+  /// the old key doesn't open was unreadable already, and is left as it is.
+  Future<void> _rewrapKeyChanges({
+    required SecretKey from,
+    required SecretKey to,
+  }) async {
+    final db = attachedDatabase;
+    for (final row in await select(db.driveKeyChanges).get()) {
+      final binding = DriveDao.keyChangeBinding(row.driveId, row.keyId);
+      final List<int> key;
+      try {
+        key = await unwrapDriveKey(
+          encryptedKey: row.encryptedKey,
+          iv: row.keyEncryptionIv,
+          wrapKey: from,
+          driveId: binding,
+        );
+      } on SecretBoxAuthenticationError {
+        logger.w('A saved password change the profile key does not open');
+        continue;
+      }
+      final box = await wrapDriveKey(key, to, binding);
+      await (update(db.driveKeyChanges)
+            ..where((c) => c.driveId.equals(row.driveId)))
+          .write(DriveKeyChangesCompanion(
+        encryptedKey: Value(box.concatenation(nonce: false)),
+        keyEncryptionIv: Value(Uint8List.fromList(box.nonce)),
+      ));
+    }
+  }
+
   Future<int> _rewrapEarlierDriveKeys({
     required SecretKey from,
     required SecretKey to,
@@ -490,6 +522,7 @@ class ProfileDao extends DatabaseAccessor<Database> with _$ProfileDaoMixin {
       ));
     }
     dropped += await _rewrapEarlierDriveKeys(from: from, to: to);
+    await _rewrapKeyChanges(from: from, to: to);
     if (dropped > 0) {
       logger.w('Dropped $dropped stored drive keys the profile key could '
           'not open; those drives start locked');

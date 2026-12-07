@@ -1,3 +1,5 @@
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
+import 'package:ardrive/core/crypto/drive_key_change_state.dart';
 import 'dart:convert';
 
 import 'package:ardrive/core/crypto/crypto.dart';
@@ -459,6 +461,36 @@ void main() {
       final torn = await db.driveDao.driveById(driveId: 'torn').getSingle();
       expect(torn.encryptedKey, isNull);
       expect(await db.driveDao.forgottenDriveIds(), {'torn'});
+    });
+
+    test(
+        'a password change saved to finish is rewrapped too, so it still '
+        'finishes under the new password', () async {
+      const keyId = '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10';
+      final oldWrap = await db.profileDao
+          .addProfile('user', _password, wallet, ProfileType.json);
+      await addWrapped('a', driveKeyA, oldWrap);
+      await db.driveDao.saveKeyChange(
+        DriveKeyChangeInProgress(
+          driveId: 'a',
+          key: DriveKeyVersion(keyId, driveKeyB),
+          record: SealedDriveKeyRecord(
+            keyId,
+            Uint8List.fromList(List.filled(12, 3)),
+            Uint8List.fromList(List.filled(1040, 4)),
+          ),
+          step: DriveKeyChangeStep.saved,
+          createdAt: DateTime.utc(2026, 12, 7),
+        ),
+        profileKey: oldWrap,
+      );
+
+      final newWrap = await db.profileDao.replacePassword(
+          currentPassword: _password, newPassword: newPassword);
+
+      final change = await db.driveDao.keyChange('a', profileKey: newWrap);
+      expect(change?.key.bytes, driveKeyB);
+      expect(await db.driveDao.keyChanges(profileKey: oldWrap), isEmpty);
     });
 
     test(
