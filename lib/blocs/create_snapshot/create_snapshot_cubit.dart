@@ -56,6 +56,9 @@ class CreateSnapshotCubit extends Cubit<CreateSnapshotState> {
   bool returnWithoutSigningForTesting;
 
   late DriveID _driveId;
+
+  /// Whether a drive is read-only now (ReadOnlyDrives).
+  final bool Function(DriveID driveId)? _isReadOnly;
   late String _ownerAddress;
   late Range _range;
   late int _currentHeight;
@@ -106,7 +109,9 @@ class CreateSnapshotCubit extends Cubit<CreateSnapshotState> {
     this.throwOnDataComputingForTesting = false,
     this.throwOnSignTxForTesting = false,
     this.returnWithoutSigningForTesting = false,
-  })  : _arweave = arweave,
+    bool Function(DriveID driveId)? isReadOnly,
+  })  : _isReadOnly = isReadOnly,
+        _arweave = arweave,
         _paymentService = paymentService,
         _profileCubit = profileCubit,
         _driveDao = driveDao,
@@ -680,6 +685,14 @@ class CreateSnapshotCubit extends Cubit<CreateSnapshotState> {
   bool _confirming = false;
 
   Future<void> _confirmSnapshotCreation() async {
+    // The drive may have turned read-only while the confirmation was open,
+    // which a retry reaches too: nothing is signed for it.
+    if (_isReadOnly?.call(_driveId) ?? false) {
+      logger.w('Not creating a snapshot: the drive is read-only');
+      emit(SnapshotUploadFailure());
+      return;
+    }
+
     try {
       if (await _profileCubit.logoutIfWalletMismatch()) {
         logger.w('Failed to confirm the upload: Wallet mismatch');

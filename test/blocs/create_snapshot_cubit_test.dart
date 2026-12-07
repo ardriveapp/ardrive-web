@@ -514,7 +514,9 @@ void main() {
       );
 
       group('the wallet check before confirming', () {
-        CreateSnapshotCubit build({bool throwOnSign = false}) =>
+        CreateSnapshotCubit build(
+                {bool throwOnSign = false,
+                bool Function(String driveId)? isReadOnly}) =>
             CreateSnapshotCubit(
               arweave: arweave,
               profileCubit: profileCubit,
@@ -527,6 +529,7 @@ void main() {
               turboBalanceRetriever: turboBalanceRetriever,
               turboService: turboService,
               throwOnSignTxForTesting: throwOnSign,
+              isReadOnly: isReadOnly,
             );
 
         Future<void> confirm(CreateSnapshotCubit cubit) async {
@@ -545,6 +548,19 @@ void main() {
           verifyNever(() => arweave.prepareEntityDataItem(any(), any(),
               skipSignature: any(named: 'skipSignature')));
         }
+
+        blocTest<CreateSnapshotCubit, CreateSnapshotState>(
+          'on a drive that turned read-only while confirming, fails and '
+          'prepares nothing',
+          build: () => build(isReadOnly: (id) => id == 'driveId'),
+          act: confirm,
+          expect: () => [
+            isA<ComputingSnapshotData>(),
+            isA<ConfirmingSnapshotCreation>(),
+            isA<SnapshotUploadFailure>(),
+          ],
+          verify: (_) => nothingWasPrepared(),
+        );
 
         blocTest<CreateSnapshotCubit, CreateSnapshotState>(
           'on another wallet, fails and prepares nothing',

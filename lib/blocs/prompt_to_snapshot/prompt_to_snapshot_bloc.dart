@@ -138,6 +138,8 @@ class PromptToSnapshotBloc
     final shouldAskAgain = await _shouldAskToSnapshotAgain();
 
     await _debouncer.run(() async {
+      // Again after the wait: the drive may have turned read-only.
+      final stillWritable = await _hasWritePermission(event.driveId);
       final stateIsIdle = state is PromptToSnapshotIdle;
       final wouldDriveBenefitFromSnapshot = event.driveId != null &&
           CountOfTxsSyncedWithGql.wouldDriveBenefitFromSnapshot(
@@ -148,7 +150,7 @@ class PromptToSnapshotBloc
       if (!_isSyncRunning &&
           shouldAskAgain &&
           wouldDriveBenefitFromSnapshot &&
-          hasWritePermissions &&
+          stillWritable &&
           !isClosed &&
           stateIsIdle) {
         logger.d(
