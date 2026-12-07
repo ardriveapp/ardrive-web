@@ -280,6 +280,9 @@ class ThumbnailRepository {
         originalFileId: fileEntry.id,
       );
 
+      // Again before each image: the download and the resize take a while,
+      // and the metadata naming the images would be refused.
+      _arweaveService.refuseReadOnlyDrive(fileEntry.driveId);
       logger.d('Uploading thumbnail ${data.name}');
       try {
         uploaded.add(await _uploadOneThumbnail(
