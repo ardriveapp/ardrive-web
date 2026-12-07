@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
@@ -116,9 +117,10 @@ class GhostFixerCubit extends Cubit<GhostFixerState> {
             .folderById(folderId: ghostFolder.parentFolderId!)
             .getSingle();
 
-        final driveKey = targetDrive.isPrivate
-            ? await _driveDao.getDriveKey(
-                targetFolder.driveId, profile.user.cipherKey)
+        final writeKey = targetDrive.isPrivate
+            ? await DriveWriteKeys(driveDao: _driveDao).forDrive(
+                targetFolder.driveId,
+                profileKey: profile.user.cipherKey)
             : null;
 
         final folder = FolderEntry(
@@ -135,11 +137,12 @@ class GhostFixerCubit extends Cubit<GhostFixerState> {
         );
 
         final folderEntity = folder.asEntity();
+        final folderKey = writeKey?.forDriveOrFolder(folderEntity);
         if (_turboUploadService.useTurboUpload) {
           final folderDataItem = await _arweave.prepareEntityDataItem(
             folderEntity,
             profile.user.wallet,
-            key: driveKey?.key,
+            key: folderKey,
           );
 
           await _turboUploadService.postDataItem(
@@ -151,14 +154,14 @@ class GhostFixerCubit extends Cubit<GhostFixerState> {
           final folderTx = await _arweave.prepareEntityTx(
             folderEntity,
             profile.user.wallet,
-            driveKey?.key,
+            folderKey,
           );
 
           await _arweave.postTx(folderTx);
           folderEntity.txId = folderTx.id;
         }
 
-        await _driveDao.writeToFolder(folder);
+        await _driveDao.writeToFolder(stampFolderEntry(folder, folderEntity));
 
         await _driveDao.insertFolderRevision(folderEntity.toRevisionCompanion(
             performedAction: RevisionAction.create));

@@ -1,4 +1,5 @@
 import 'package:ardrive/blocs/hide/hide_event.dart';
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/blocs/hide/hide_state.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/blocs/upload/upload_cubit.dart';
@@ -14,7 +15,6 @@ import 'package:ardrive/turbo/services/upload_service.dart';
 import 'package:ardrive/utils/logger.dart';
 import 'package:arweave/arweave.dart';
 import 'package:bloc_concurrency/bloc_concurrency.dart';
-import 'package:cryptography/cryptography.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -238,27 +238,22 @@ class HideBloc extends Bloc<HideEvent, HideState> {
 
     final profile = _profileCubit.state as ProfileLoggedIn;
 
-    final driveKey = await _driveDao.getDriveKey(
-        currentEntry.driveId, profile.user.cipherKey);
-    DriveKey? entityKey;
-
-    if (driveKey != null) {
-      entityKey = driveKey;
-    }
-
-    final dataItem = await _arweave.prepareEntityDataItem(
-      newFolderEntry.asEntity(),
-      profile.user.wallet,
-      key: entityKey?.key,
-    );
+    final writeKey = await DriveWriteKeys(driveDao: _driveDao, crypto: _crypto)
+        .forDrive(currentEntry.driveId, profileKey: profile.user.cipherKey);
 
     final newEntryEntity = newFolderEntry.asEntity();
+
+    final dataItem = await _arweave.prepareEntityDataItem(
+      newEntryEntity,
+      profile.user.wallet,
+      key: writeKey?.forDriveOrFolder(newEntryEntity),
+    );
 
     newEntryEntity.txId = dataItem.id;
 
     return HideEntitySettings<FolderEntry>(
       isHidden: isHidden,
-      entry: newFolderEntry,
+      entry: stampFolderEntry(newFolderEntry, newEntryEntity),
       entity: newEntryEntity,
       dataItem: dataItem,
     );
@@ -277,30 +272,29 @@ class HideBloc extends Bloc<HideEvent, HideState> {
 
     final profile = _profileCubit.state as ProfileLoggedIn;
 
-    final driveKey = await _driveDao.getDriveKey(
-        currentEntry.driveId, profile.user.cipherKey);
-    SecretKey? entityKey;
+    final writeKey = await DriveWriteKeys(driveDao: _driveDao, crypto: _crypto)
+        .forDrive(currentEntry.driveId, profileKey: profile.user.cipherKey);
 
-    if (driveKey != null) {
-      entityKey = await _crypto.deriveFileKey(
-        driveKey.key,
-        currentEntry.id,
-      );
-    }
+    final newEntryEntity = newFileEntry.asEntity();
+    final entityKey = await writeKey?.forFileEdit(
+      newEntryEntity,
+      ids: (
+        driveKeyId: currentEntry.driveKeyId,
+        dataDriveKeyId: currentEntry.dataDriveKeyId,
+      ),
+    );
 
     final dataItem = await _arweave.prepareEntityDataItem(
-      newFileEntry.asEntity(),
+      newEntryEntity,
       profile.user.wallet,
       key: entityKey,
     );
-
-    final newEntryEntity = newFileEntry.asEntity();
 
     newEntryEntity.txId = dataItem.id;
 
     return HideEntitySettings<FileEntry>(
       isHidden: isHidden,
-      entry: newFileEntry,
+      entry: stampFileEntry(newFileEntry, newEntryEntity),
       entity: newEntryEntity,
       dataItem: dataItem,
     );
@@ -322,15 +316,9 @@ class HideBloc extends Bloc<HideEvent, HideState> {
 
     newEntryEntity.ownerAddress = profile.user.walletAddress;
 
-    final driveKey =
-        await _driveDao.getDriveKey(currentEntry.id, profile.user.cipherKey);
-    final SecretKey? entityKey;
-
-    if (driveKey != null) {
-      entityKey = driveKey.key;
-    } else {
-      entityKey = null;
-    }
+    final writeKey = await DriveWriteKeys(driveDao: _driveDao, crypto: _crypto)
+        .forDrive(currentEntry.id, profileKey: profile.user.cipherKey);
+    final entityKey = writeKey?.forDriveOrFolder(newEntryEntity);
 
     final dataItem = await _arweave.prepareEntityDataItem(
       newEntryEntity,

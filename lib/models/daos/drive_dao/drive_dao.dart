@@ -1773,6 +1773,8 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     FolderID? parentFolderId,
     FolderID? folderId,
     required String folderName,
+    // The key it is written under: see [DriveWriteKey.keyId].
+    String? driveKeyId,
   }) async {
     final id = folderId ?? _uuid.v4();
     final folderEntriesCompanion = FolderEntriesCompanion.insert(
@@ -1781,6 +1783,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
       parentFolderId: Value(parentFolderId),
       name: folderName,
       isHidden: const Value(false),
+      driveKeyId: Value(driveKeyId),
       // TODO: path is not used in the app, so it's not necessary to set it
       path: '',
     );

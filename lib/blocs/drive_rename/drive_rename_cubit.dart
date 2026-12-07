@@ -1,4 +1,5 @@
 import 'package:ardrive/blocs/blocs.dart';
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
@@ -55,8 +56,8 @@ class DriveRenameCubit extends Cubit<DriveRenameState> {
     try {
       final profile = _profileCubit.state as ProfileLoggedIn;
 
-      final driveKey =
-          await _driveDao.getDriveKey(driveId, profile.user.cipherKey);
+      final writeKey = await DriveWriteKeys(driveDao: _driveDao)
+          .forDrive(driveId, profileKey: profile.user.cipherKey);
 
       if (await _profileCubit.logoutIfWalletMismatch()) {
         emit(DriveRenameWalletMismatch());
@@ -81,12 +82,13 @@ class DriveRenameCubit extends Cubit<DriveRenameState> {
         var drive = await _driveDao.driveById(driveId: driveId).getSingle();
         drive = drive.copyWith(name: newName, lastUpdated: DateTime.now());
         final driveEntity = drive.asEntity();
+        final driveKey = writeKey?.forDriveOrFolder(driveEntity);
 
         if (_turboUploadService.useTurboUpload) {
           final driveDataItem = await _arweave.prepareEntityDataItem(
             driveEntity,
             profile.user.wallet,
-            key: driveKey?.key,
+            key: driveKey,
           );
           await _turboUploadService.postDataItem(
             dataItem: driveDataItem,
@@ -97,7 +99,7 @@ class DriveRenameCubit extends Cubit<DriveRenameState> {
           final driveTx = await _arweave.prepareEntityTx(
             driveEntity,
             profile.user.wallet,
-            driveKey?.key,
+            driveKey,
           );
           await _arweave.postTx(driveTx);
           driveEntity.txId = driveTx.id;
