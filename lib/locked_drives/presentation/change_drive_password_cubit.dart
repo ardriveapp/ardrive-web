@@ -169,6 +169,9 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
   /// The drives a Try again whose cost is being reviewed runs on.
   Set<String>? _retryOnly;
 
+  /// How many drives the review is for: all of them, or those tried again.
+  int get reviewedDriveCount => _retryOnly?.length ?? state.drives.length;
+
   /// The size each of the change's items is priced at: a drive's new key
   /// record and its entry, about 1.5 KiB signed, rounded up.
   @visibleForTesting

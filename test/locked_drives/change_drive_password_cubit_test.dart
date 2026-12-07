@@ -491,6 +491,7 @@ void main() {
     results[_b] = DriveKeyChangeResult.done;
     await cubit.retry();
     expect(cubit.state.step, ChangeDrivePasswordStep.reviewing);
+    expect(cubit.reviewedDriveCount, 1);
 
     cubit.back();
     expect(cubit.state.step, ChangeDrivePasswordStep.finished);

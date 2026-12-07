@@ -248,7 +248,8 @@ class _ChangeDrivePasswordDialogState extends State<ChangeDrivePasswordDialog> {
     final cubit = context.read<ChangeDrivePasswordCubit>();
     return UploadReviewDialog(
       title: s.changeDrivePasswordTitle,
-      destination: s.changeDrivePasswordDrives(state.drives.length),
+      destination: s.changeDrivePasswordDrives(
+          context.read<ChangeDrivePasswordCubit>().reviewedDriveCount),
       destinationIsPrivate: true,
       files: const [],
       summary: state.cost!.summary,
