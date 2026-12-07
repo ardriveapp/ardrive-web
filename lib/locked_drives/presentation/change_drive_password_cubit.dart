@@ -439,7 +439,9 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
       if (e.value == DriveKeyChangeResult.notPosted ||
           e.value == DriveKeyChangeResult.unavailable ||
           e.value == DriveKeyChangeResult.inProgress) {
-        if (await _driveDao.hasKeyChange(e.key)) {
+        // Only one this profile key opens: one it doesn't would never go on.
+        if (await _driveDao.keyChange(e.key, profileKey: user.cipherKey) !=
+            null) {
           results[e.key] = DriveKeyChangeResult.waiting;
         }
       }
@@ -496,7 +498,8 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
     _finishesOnItsOwn = true;
     for (final e in outcomes.entries) {
       if (e.value == DrivePasswordOutcome.finishing &&
-          !await _driveDao.isKeyChangeOnDisk(e.key)) {
+          !await _driveDao.isKeyChangeOnDisk(e.key,
+              profileKey: user.cipherKey)) {
         _finishesOnItsOwn = false;
       }
     }

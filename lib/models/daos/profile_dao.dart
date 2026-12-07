@@ -372,10 +372,6 @@ class ProfileDao extends DatabaseAccessor<Database> with _$ProfileDaoMixin {
     return deviceKey;
   }
 
-  /// The same for the earlier keys of drives whose password was changed
-  /// (`drive_keys`). A ring is only useful whole: if one of a drive's keys
-  /// can't be opened, all of that drive's stored keys go and it starts
-  /// locked. Returns how many drives that happened to.
   /// Password changes saved to finish ([DriveDao.saveKeyChange]) are sealed
   /// with the profile key too: left behind, a change would never finish. One
   /// the old key doesn't open was unreadable already, and is left as it is.
@@ -408,6 +404,10 @@ class ProfileDao extends DatabaseAccessor<Database> with _$ProfileDaoMixin {
     }
   }
 
+  /// The same for the earlier keys of drives whose password was changed
+  /// (`drive_keys`). A ring is only useful whole: if one of a drive's keys
+  /// can't be opened, all of that drive's stored keys go and it starts
+  /// locked. Returns how many drives that happened to.
   Future<int> _rewrapEarlierDriveKeys({
     required SecretKey from,
     required SecretKey to,

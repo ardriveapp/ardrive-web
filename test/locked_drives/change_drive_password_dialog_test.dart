@@ -1,7 +1,11 @@
+import 'dart:typed_data';
+
 import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/authentication/password/breached_password.dart';
 import 'package:ardrive/blocs/upload/models/upload_review_summary.dart';
 import 'package:ardrive/blocs/upload/upload_cubit.dart' show UploadMethod;
+import 'package:ardrive/core/crypto/drive_key_change_state.dart';
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/core/activity_tracker.dart';
 import 'package:ardrive/core/upload/metadata_write_cost.dart';
 import 'package:ardrive/device_unlock/data/device_tabs.dart';
@@ -35,6 +39,17 @@ class _Tabs extends Mock implements DeviceTabs {}
 
 class _Dao extends Mock implements DriveDao {}
 
+DriveKeyChangeInProgress _savedChange(String driveId) =>
+    DriveKeyChangeInProgress(
+      driveId: driveId,
+      key: DriveKeyVersion(
+          '11111111-1111-4111-8111-111111111111', List.filled(32, 1)),
+      record: SealedDriveKeyRecord(
+          '11111111-1111-4111-8111-111111111111', Uint8List(12), Uint8List(48)),
+      step: DriveKeyChangeStep.saved,
+      createdAt: DateTime.utc(2026, 12, 7),
+    );
+
 class _BrowserWallet extends Mock implements ArConnectWallet {}
 
 class _Drives extends Fake implements Selectable<Drive> {
@@ -67,6 +82,7 @@ void main() {
   setUpAll(() {
     registerFallbackValue(getTestWallet());
     registerFallbackValue(BigInt.zero);
+    registerFallbackValue(SecretKey([0]));
   });
 
   setUp(() async {
@@ -93,8 +109,12 @@ void main() {
     when(() => dao.allDrives()).thenReturn(_Drives(drives));
     // Nothing left saved: a drive that failed didn't change.
     when(() => dao.hasKeyChange(any())).thenAnswer((_) async => false);
+    when(() => dao.keyChange(any(), profileKey: any(named: 'profileKey')))
+        .thenAnswer((_) async => null);
     // Remember on: a change still finishing is saved on disk.
-    when(() => dao.isKeyChangeOnDisk(any())).thenAnswer((_) async => true);
+    when(() =>
+            dao.isKeyChangeOnDisk(any(), profileKey: any(named: 'profileKey')))
+        .thenAnswer((_) async => true);
     when(() => auth.currentUser).thenReturn(User(
       password: 'old-password',
       wallet: getTestWallet(),
@@ -353,7 +373,9 @@ void main() {
   testWidgets(
       'drives still finishing in memory only: keep ArDrive open, and the '
       'sign-in password waits', (tester) async {
-    when(() => dao.isKeyChangeOnDisk(any())).thenAnswer((_) async => false);
+    when(() =>
+            dao.isKeyChangeOnDisk(any(), profileKey: any(named: 'profileKey')))
+        .thenAnswer((_) async => false);
     results['b'] = DriveKeyChangeResult.waiting;
     await open(tester);
     await fill(tester);
@@ -372,6 +394,8 @@ void main() {
       '"didn\'t change"', (tester) async {
     results['b'] = DriveKeyChangeResult.notPosted;
     when(() => dao.hasKeyChange('b')).thenAnswer((_) async => true);
+    when(() => dao.keyChange('b', profileKey: any(named: 'profileKey')))
+        .thenAnswer((_) async => _savedChange('b'));
     await open(tester);
     await fill(tester);
     await submit(tester);
@@ -379,6 +403,21 @@ void main() {
     expect(find.text('Almost done'), findsOneWidget);
     expect(find.text('Finishing'), findsOneWidget);
     expect(find.text("Didn't change"), findsNothing);
+  });
+
+  testWidgets(
+      'a saved change this profile key does not open never goes on: it '
+      'didn\'t change, and the sign-in password stays', (tester) async {
+    results['b'] = DriveKeyChangeResult.notPosted;
+    when(() => dao.hasKeyChange('b')).thenAnswer((_) async => true);
+    await open(tester);
+    await fill(tester);
+    await submit(tester);
+
+    expect(find.text('Finishing'), findsNothing);
+    expect(find.text("Didn't change"), findsOneWidget);
+    expect(
+        find.text('Sign in with the new password from now on.'), findsNothing);
   });
 
   testWidgets('no drive changed: nothing says the others did', (tester) async {

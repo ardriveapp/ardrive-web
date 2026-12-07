@@ -53,7 +53,7 @@ User _user({String password = 'old-password'}) => User(
       wallet: getTestWallet(),
       walletAddress: _address,
       walletBalance: BigInt.zero,
-      cipherKey: SecretKey([1, 2, 3]),
+      cipherKey: SecretKey(List.filled(32, 1)),
       profileType: ProfileType.json,
       errorFetchingIOTokens: false,
     );
@@ -304,6 +304,37 @@ void main() {
     expect(cubit.state.signInPasswordChanged, isTrue);
     verify(() => auth.replaceSignInPassword('new-password')).called(1);
     expect(session.pendingSignInPassword(_address), isNull);
+  });
+
+  test(
+      'drives still finishing, saved where this profile key does not open '
+      'them: they end with the tab, and the sign-in password waits', () async {
+    results[_b] = DriveKeyChangeResult.waiting;
+    await db.driveDao.saveKeyChange(
+      DriveKeyChangeInProgress(
+        driveId: _b,
+        key: DriveKeyVersion(
+            '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10', List.filled(32, 5)),
+        record: SealedDriveKeyRecord(
+          '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10',
+          Uint8List.fromList(List.filled(12, 3)),
+          Uint8List.fromList(List.filled(1040, 4)),
+        ),
+        step: DriveKeyChangeStep.saved,
+        createdAt: DateTime.utc(2026, 12, 7),
+      ),
+      profileKey: SecretKey(List.filled(32, 2)),
+    );
+    final cubit = build();
+    await cubit.submit(
+        currentPassword: 'old-password', newPassword: 'new-password');
+
+    expect(cubit.state.results[_b], DrivePasswordOutcome.finishing);
+    expect(cubit.finishesOnItsOwn, isFalse);
+    expect(cubit.state.signInPasswordChanged, isNot(isTrue));
+    verifyNever(() => auth.replaceSignInPassword(any()));
+    // Kept for when they do.
+    expect(session.pendingSignInPassword(_address)?.password, 'new-password');
   });
 
   test(

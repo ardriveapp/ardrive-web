@@ -99,7 +99,13 @@ void main() {
 
     expect(await db.driveDao.keyChanges(profileKey: otherProfileKey), isEmpty);
     expect(await db.driveDao.hasKeyChange(driveId), isTrue);
-    expect(await db.driveDao.isKeyChangeOnDisk(driveId), isTrue);
+    // Saved, but never going on with this key.
+    expect(
+        await db.driveDao
+            .isKeyChangeOnDisk(driveId, profileKey: otherProfileKey),
+        isFalse);
+    expect(await db.driveDao.isKeyChangeOnDisk(driveId, profileKey: profileKey),
+        isTrue);
   });
 
   test('with no profile key, is kept in memory only', () async {
@@ -108,7 +114,8 @@ void main() {
     expect(await db.select(db.driveKeyChanges).get(), isEmpty);
     expectSame(await db.driveDao.keyChange(driveId));
     expect(await db.driveDao.hasKeyChange(driveId), isTrue);
-    expect(await db.driveDao.isKeyChangeOnDisk(driveId), isFalse);
+    expect(await db.driveDao.isKeyChangeOnDisk(driveId, profileKey: profileKey),
+        isFalse);
   });
 
   test('on a drive kept for this session only, is kept in memory only',
