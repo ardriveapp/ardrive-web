@@ -72,6 +72,10 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
   /// Syncs this drive, for a refusal a sync can clear. Null offers no sync.
   final DriveStateSyncDrive? syncDrive;
 
+  /// Whether [driveId] is read-only now (ReadOnlyDrives): checked again as
+  /// publishing starts.
+  final bool Function()? isReadOnly;
+
   DriveStateCreationCubit({
     required this.driveId,
     required DriveStateCreationService service,
@@ -82,6 +86,7 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
     this.turboBalanceRefreshDelay = const Duration(seconds: 2),
     this.onPublished,
     this.syncDrive,
+    this.isReadOnly,
 
     /// Overridable so the deadline can be tested without waiting for it. The
     /// production value is [costEstimateTimeout]; nothing but a test passes
@@ -342,6 +347,17 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
       return;
     }
 
+    // The drive may have turned read-only while the offer was open; the
+    // offer's own checks were made when it opened.
+    if (isReadOnly?.call() ?? false) {
+      emit(DriveStateCreationRefused(
+        refusal: DriveStateCreationRefusal.driveReadOnly,
+        reason: 'Some of this drive needs another password, so it is '
+            'read-only. Nothing was uploaded and nothing was spent.',
+      ));
+      return;
+    }
+
     emit(DriveStateCreationPublishing(ready.artifact));
 
     try {
@@ -395,6 +411,11 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
           artifact: ready.artifact,
           txId: result.txId!,
         ));
+      } else if (result.failure == DriveStateUploadFailure.driveReadOnly) {
+        emit(DriveStateCreationRefused(
+          refusal: DriveStateCreationRefusal.driveReadOnly,
+          reason: result.reason!,
+        ));
       } else {
         emit(DriveStateCreationFailure(
           result.reason!,
@@ -411,6 +432,9 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
                     DriveStateCreationFailureKind.walletUnavailable,
                   DriveStateUploadFailure.paymentDeclined =>
                     DriveStateCreationFailureKind.paymentDeclined,
+                  // Handled above.
+                  DriveStateUploadFailure.driveReadOnly =>
+                    DriveStateCreationFailureKind.publishFailed,
                   DriveStateUploadFailure.other =>
                     DriveStateCreationFailureKind.publishFailed,
                 },

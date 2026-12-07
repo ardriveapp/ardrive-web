@@ -52,6 +52,7 @@ import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/components/hover_widget.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/theme/theme.dart';
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/filesize.dart';
 import 'package:ardrive/utils/logger.dart';
@@ -88,6 +89,20 @@ Future<void> promptToUpload(
   List<IOFile>? files,
   bool autoReplaceConflicts = false,
 }) async {
+  // Every upload comes through here, so the last check is here: a drive can
+  // turn read-only after a picker listed it, or after Upload was pressed.
+  if (readOnlyDrivesOf(context)?.isReadOnly(driveId) ?? false) {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger != null) {
+      showArDriveToast(
+        messenger,
+        text: appLocalizationsOf(context).someFilesNeedAnotherPassword,
+        type: ArDriveStatusType.warning,
+      );
+    }
+    return;
+  }
+
   final driveDetailCubit = context.read<DriveDetailCubit>();
   final manifestRepository = ManifestRepositoryImpl(
     context.read<DriveDao>(),
@@ -118,7 +133,9 @@ Future<void> promptToUpload(
     folderRepository: context.read<FolderRepository>(),
   );
 
+  final readOnlyDrives = readOnlyDrivesOf(context);
   final cubit = UploadCubit(
+    isReadOnly: readOnlyDrives?.isReadOnly,
     activityTracker: context.read<ActivityTracker>(),
     arDriveUploadManager: context.read<ArDriveUploadPreparationManager>(),
     uploadFileSizeChecker: context.read<UploadFileSizeChecker>(),
@@ -2451,6 +2468,19 @@ class UploadFailureWidget extends StatelessWidget {
       );
     }
 
+    if (state.error == UploadErrors.driveReadOnly) {
+      return ArDriveStandardModalNew(
+        title: appLocalizationsOf(context).uploadFailed,
+        description: appLocalizationsOf(context).someFilesNeedAnotherPassword,
+        actions: [
+          ModalAction(
+            action: () => Navigator.of(context).pop(false),
+            title: appLocalizationsOf(context).ok,
+          ),
+        ],
+      );
+    }
+
     if (state.error == UploadErrors.cancelFailed) {
       return ArDriveStandardModalNew(
         title: appLocalizationsOf(context).uploadCancelFailedTitle,
@@ -2473,6 +2503,7 @@ class UploadFailureWidget extends StatelessWidget {
       return _UploadPaymentRequiredWidget(
         reviewed: reviewed,
         lastTryStillFinishing: state.lastTryStillFinishing,
+        retryRefusedReadOnly: state.retryRefusedReadOnly,
       );
     }
 
@@ -2508,7 +2539,9 @@ class UploadFailureWidget extends StatelessWidget {
       close: () => _close(context, isWalletPaid: isWalletPaid),
       width: state.failedTasks != null ? kLargeDialogWidth : kMediumDialogWidth,
       title: appLocalizationsOf(context).uploadProblemTitle,
-      description: appLocalizationsOf(context).yourUploadFailed,
+      description: state.retryRefusedReadOnly
+          ? appLocalizationsOf(context).someFilesNeedAnotherPassword
+          : appLocalizationsOf(context).yourUploadFailed,
       content: state.failedTasks != null
           ? _failedUploadList(context, state.failedTasks!, isWalletPaid)
           : null,
@@ -3249,6 +3282,7 @@ class _UploadPaymentRequiredWidget extends StatefulWidget {
   const _UploadPaymentRequiredWidget({
     required this.reviewed,
     this.lastTryStillFinishing = false,
+    this.retryRefusedReadOnly = false,
   });
 
   final UploadReady reviewed;
@@ -3256,6 +3290,9 @@ class _UploadPaymentRequiredWidget extends StatefulWidget {
   /// Upload was pressed while the refused try was still finishing, and
   /// nothing was sent.
   final bool lastTryStillFinishing;
+
+  /// Retry was refused: the drive turned read-only.
+  final bool retryRefusedReadOnly;
 
   @override
   State<_UploadPaymentRequiredWidget> createState() =>
@@ -3318,6 +3355,14 @@ class _UploadPaymentRequiredWidgetState
             child: ArDriveNotice(
               type: ArDriveNoticeType.info,
               message: l10n.uploadLastTryStillFinishing,
+            ),
+          ),
+        if (widget.retryRefusedReadOnly)
+          SizedBox(
+            width: double.infinity,
+            child: ArDriveNotice(
+              type: ArDriveNoticeType.warning,
+              message: l10n.someFilesNeedAnotherPassword,
             ),
           ),
       ],

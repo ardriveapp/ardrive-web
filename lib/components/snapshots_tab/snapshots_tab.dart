@@ -1,3 +1,4 @@
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/blocs/fs_entry_snapshots/fs_entry_snapshots_cubit.dart';
 import 'package:ardrive/blocs/fs_entry_snapshots/models/snapshot_display_item.dart';
 import 'package:ardrive/components/create_snapshot_dialog.dart';
@@ -7,8 +8,6 @@ import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:ardrive/authentication/ardrive_auth.dart';
-import 'package:ardrive/utils/user_utils.dart';
 
 /// Tab that displays all snapshots for a drive.
 class SnapshotsTab extends StatelessWidget {
@@ -112,8 +111,8 @@ class SnapshotsTab extends StatelessWidget {
 
   /// Whether the reader can create a snapshot of this drive: its owner, with
   /// a wallet to sign it. False for everyone else, including a visitor.
-  bool _canCreateSnapshot(BuildContext context) =>
-      isDriveOwner(context.read<ArDriveAuth>(), drive.ownerAddress);
+  bool _canCreateSnapshot(BuildContext context) => canWriteToDrive(context,
+      driveId: drive.id, ownerAddress: drive.ownerAddress);
 
   Widget _buildRecommendationBanner(BuildContext context) {
     // The banner is a call to create one, so it has nothing to say to a

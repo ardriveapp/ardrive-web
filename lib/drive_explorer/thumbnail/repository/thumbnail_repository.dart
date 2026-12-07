@@ -197,6 +197,8 @@ class ThumbnailRepository {
     // make them, which is what Create thumbnail on one file has always done.
     final wantsAll = existing.isEmpty;
     if (missing == MissingThumbnails.none && !wantsAll) return false;
+    // Before the images are uploaded: their metadata write would be refused.
+    _arweaveService.refuseReadOnlyDrive(fileEntry.driveId);
 
     SecretKey? fileKey;
     String? cipher;
@@ -278,6 +280,9 @@ class ThumbnailRepository {
         originalFileId: fileEntry.id,
       );
 
+      // Again before each image: the download and the resize take a while,
+      // and the metadata naming the images would be refused.
+      _arweaveService.refuseReadOnlyDrive(fileEntry.driveId);
       logger.d('Uploading thumbnail ${data.name}');
       try {
         uploaded.add(await _uploadOneThumbnail(

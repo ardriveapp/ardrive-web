@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:ardrive/blocs/create_snapshot/create_snapshot_cubit.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
@@ -514,7 +515,9 @@ void main() {
       );
 
       group('the wallet check before confirming', () {
-        CreateSnapshotCubit build({bool throwOnSign = false}) =>
+        CreateSnapshotCubit build(
+                {bool throwOnSign = false,
+                bool Function(String driveId)? isReadOnly}) =>
             CreateSnapshotCubit(
               arweave: arweave,
               profileCubit: profileCubit,
@@ -527,6 +530,7 @@ void main() {
               turboBalanceRetriever: turboBalanceRetriever,
               turboService: turboService,
               throwOnSignTxForTesting: throwOnSign,
+              isReadOnly: isReadOnly,
             );
 
         Future<void> confirm(CreateSnapshotCubit cubit) async {
@@ -536,6 +540,7 @@ void main() {
           );
           // Only what confirming does counts.
           clearInteractions(arweave);
+          clearInteractions(turboService);
           await cubit.confirmSnapshotCreation();
         }
 
@@ -545,6 +550,137 @@ void main() {
           verifyNever(() => arweave.prepareEntityDataItem(any(), any(),
               skipSignature: any(named: 'skipSignature')));
         }
+
+        blocTest<CreateSnapshotCubit, CreateSnapshotState>(
+          'on a drive that turned read-only while confirming, fails and '
+          'prepares nothing',
+          build: () => build(isReadOnly: (id) => id == 'driveId'),
+          act: confirm,
+          expect: () => [
+            isA<ComputingSnapshotData>(),
+            isA<ConfirmingSnapshotCreation>(),
+            isA<SnapshotUploadFailure>(),
+          ],
+          verify: (_) => nothingWasPrepared(),
+        );
+
+        void nothingWasPosted() {
+          verifyNever(() => turboService.postDataItem(
+              dataItem: any(named: 'dataItem'), wallet: any(named: 'wallet')));
+          verifyNever(() => arweave.uploadTx(any(),
+              maxConcurrentUploadCount:
+                  any(named: 'maxConcurrentUploadCount')));
+          verifyNever(() => arweave.postTx(any()));
+        }
+
+        test(
+            'on a drive that turns read-only during the wallet check, fails '
+            'and prepares nothing', () async {
+          var readOnly = false;
+          when(() => profileCubit.logoutIfWalletMismatch()).thenAnswer((_) {
+            readOnly = true;
+            return Future.value(false);
+          });
+          final cubit = build(isReadOnly: (_) => readOnly);
+          addTearDown(cubit.close);
+
+          await confirm(cubit);
+
+          expect(cubit.state, isA<SnapshotUploadFailure>());
+          nothingWasPrepared();
+        });
+
+        test(
+            'on a drive that turns read-only while preparing, signs nothing '
+            'and does not wait for the tab', () async {
+          var readOnly = false;
+          final item = _SignRecordingDataItem();
+          when(() => arweave.prepareEntityDataItem(any(), any(),
+                  skipSignature: any(named: 'skipSignature')))
+              .thenAnswer((_) async {
+            readOnly = true;
+            return item;
+          });
+          // An ArConnect profile in a background tab: a refusal must not be
+          // mistaken for a signature waiting on the tab.
+          when(() => profileCubit.isCurrentProfileArConnect())
+              .thenAnswer((_) async => true);
+          when(() => tabVisibility.isTabFocused()).thenReturn(false);
+          addTearDown(() {
+            when(() => profileCubit.isCurrentProfileArConnect())
+                .thenAnswer((_) async => false);
+            when(() => tabVisibility.isTabFocused()).thenReturn(true);
+          });
+          final cubit = build(isReadOnly: (_) => readOnly);
+          addTearDown(cubit.close);
+
+          await confirm(cubit);
+
+          expect(cubit.state, isA<SnapshotUploadFailure>());
+          expect(item.signed, isFalse);
+          verifyNever(() => tabVisibility.onTabGetsFocusedFuture(any()));
+        });
+
+        for (final turbo in [true, false]) {
+          test(
+              'on a drive that turns read-only while signing, posts nothing '
+              '(${turbo ? 'Turbo' : 'AR'})', () async {
+            when(() => appConfig.useTurboUpload).thenAnswer((_) => turbo);
+            var readOnly = false;
+            // Writable until the signature itself: only the check after
+            // signing can stop it.
+            final item = _SignRecordingDataItem(onSign: () => readOnly = true);
+            final tx = _SignRecordingTransaction(onSign: () => readOnly = true);
+            when(() => arweave.prepareEntityTx(any(), any(), any(),
+                    skipSignature: any(named: 'skipSignature')))
+                .thenAnswer((_) async => tx);
+            when(() => arweave.prepareEntityDataItem(any(), any(),
+                    skipSignature: any(named: 'skipSignature')))
+                .thenAnswer((_) async => item);
+            final cubit = build(isReadOnly: (_) => readOnly);
+            addTearDown(cubit.close);
+
+            await confirm(cubit);
+
+            expect(turbo ? item.signed : tx.signed, isTrue,
+                reason: 'signing ran');
+            expect(cubit.state, isA<SnapshotUploadFailure>());
+            nothingWasPosted();
+          });
+        }
+
+        test(
+            'on a drive that turns read-only while waiting for the tab, does '
+            'not sign when it comes back', () async {
+          var readOnly = false;
+          final item = _SignRecordingDataItem(failFirst: true);
+          when(() => arweave.prepareEntityDataItem(any(), any(),
+                  skipSignature: any(named: 'skipSignature')))
+              .thenAnswer((_) async => item);
+          when(() => profileCubit.isCurrentProfileArConnect())
+              .thenAnswer((_) async => true);
+          when(() => tabVisibility.isTabFocused()).thenReturn(false);
+          when(() => tabVisibility.onTabGetsFocusedFuture(any()))
+              .thenAnswer((inv) async {
+            // Read-only by the time the tab is back.
+            readOnly = true;
+            await (inv.positionalArguments[0] as Future<void> Function())();
+          });
+          addTearDown(() {
+            when(() => profileCubit.isCurrentProfileArConnect())
+                .thenAnswer((_) async => false);
+            when(() => tabVisibility.isTabFocused()).thenReturn(true);
+          });
+          final cubit = build(isReadOnly: (_) => readOnly);
+          addTearDown(cubit.close);
+
+          await confirm(cubit);
+
+          expect(item.attempts, 1, reason: 'no second attempt');
+          expect(item.signed, isFalse);
+          expect(cubit.state, isA<SnapshotUploadFailure>());
+          nothingWasPosted();
+        });
 
         blocTest<CreateSnapshotCubit, CreateSnapshotState>(
           'on another wallet, fails and prepares nothing',
@@ -970,4 +1106,44 @@ void main() {
       });
     },
   );
+}
+
+/// A data item that records its signing: [failFirst] refuses the first
+/// attempt, as a wallet in a background tab does.
+class _SignRecordingDataItem extends Fake implements DataItem {
+  _SignRecordingDataItem({this.onSign, this.failFirst = false});
+
+  final void Function()? onSign;
+  final bool failFirst;
+  bool signed = false;
+  int attempts = 0;
+
+  @override
+  String get id => 'item-id';
+
+  @override
+  Future<Uint8List> sign(Signer signer) async {
+    attempts++;
+    if (failFirst && attempts == 1) throw Exception('tab not focused');
+    onSign?.call();
+    signed = true;
+    return Uint8List(0);
+  }
+}
+
+/// A transaction that records whether it was signed.
+class _SignRecordingTransaction extends Fake implements Transaction {
+  _SignRecordingTransaction({this.onSign});
+
+  final void Function()? onSign;
+  bool signed = false;
+
+  @override
+  String get id => 'tx-id';
+
+  @override
+  Future<void> sign(Signer signer) async {
+    onSign?.call();
+    signed = true;
+  }
 }

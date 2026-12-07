@@ -29,6 +29,8 @@ class _MockWallet extends Mock implements Wallet {}
 /// A drive held for its key whose sync fails part way never decided whether
 /// its hold lifts, so the ghost folders its committed files call for are not
 /// made, even when another drive in the same sync finishes.
+const _keyId = '11111111-1111-4111-8111-111111111111';
+
 void main() {
   const owner = 'owner-address';
   const held = 'drive-held';
@@ -149,16 +151,15 @@ void main() {
       // The held drive: its first batch commits a file in a folder it
       // seems to lack, and its second fails.
       if (heldBatches++ == 0) {
-        return DriveEntityHistory(
-            60,
-            [
-              BlockEntities(60)
-                ..entities = [
-                  root(held),
-                  file(held, 'orphan', parent: ghostParent),
-                ],
+        return DriveEntityHistory(60, [
+          BlockEntities(60)
+            ..entities = [
+              root(held),
+              file(held, 'orphan', parent: ghostParent),
             ],
-            unopenedKeyedTxIds: firstBatchUnopened);
+        ], unopenedKeyed: {
+          for (final t in firstBatchUnopened) t: _keyId
+        });
       }
       throw Exception('gateway down');
     });
@@ -173,7 +174,7 @@ void main() {
 
     await insertDrive(held);
     await insertDrive(fine);
-    await db.driveDao.setHeldTxIds(held, {'tx-held'});
+    await db.driveDao.setHeldTxs(held, {'tx-held': _keyId});
 
     syncRepository = SyncRepository(
       arweave: arweave,
@@ -200,7 +201,7 @@ void main() {
   test(
       'what an early batch could not open holds the drive even when a later '
       'batch fails', () async {
-    await db.driveDao.setHeldTxIds(held, const {});
+    await db.driveDao.setHeldTxs(held, const {});
     firstBatchUnopened = ['tx-new-key'];
 
     await syncRepository.syncAllDrives(wallet: wallet).drain<void>();

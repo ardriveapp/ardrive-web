@@ -11,6 +11,7 @@ import 'package:ardrive/components/drive_fingerprint.dart';
 import 'package:ardrive/locked_drives/domain/drive_unlock_session.dart';
 import 'package:ardrive/locked_drives/domain/drive_key_records.dart';
 import 'package:ardrive/locked_drives/domain/drive_unlocker.dart';
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/authentication/password/new_password.dart';
 import 'package:ardrive/arns/data/arns_names_repository.dart';
 import 'package:ardrive/arns/data/arns_pending_action_store.dart';
@@ -110,6 +111,7 @@ late Database db;
 /// what opens them. One of each, shared by sign-in, drive discovery and the
 /// unlock dialog. See `lib/locked_drives/`.
 late DriveUnlocker driveUnlocker;
+late ReadOnlyDrives readOnlyDrives;
 late final LocalKeyValueStore localKeyValueStore;
 late final ProfilePresenceHint _profilePresenceHint;
 
@@ -239,6 +241,7 @@ Future<void> _initializeServices() async {
         Uri.parse(config.arweaveGatewayForDataRequest.url));
   }
 
+  readOnlyDrives = ReadOnlyDrives(db.driveDao);
   arweave = ArweaveService(
     Arweave(
       api: ArweaveApi(
@@ -248,6 +251,7 @@ Future<void> _initializeServices() async {
     ArDriveCrypto(),
     db.driveDao,
     configService,
+    isDriveReadOnly: readOnlyDrives.isReadOnly,
   );
 
   driveUnlocker = DriveUnlocker(
@@ -436,6 +440,7 @@ class AppState extends State<App> {
             userRepository: context.read<UserRepository>(),
             profileCubit: context.read<ProfileCubit>(),
             driveDao: context.read<DriveDao>(),
+            readOnlyDrives: readOnlyDrivesOf(context),
           ),
         ),
         BlocProvider(
@@ -528,6 +533,7 @@ class AppState extends State<App> {
         RepositoryProvider<DriveUnlockSession>.value(
           value: driveUnlocker.session,
         ),
+        RepositoryProvider<ReadOnlyDrives>.value(value: readOnlyDrives),
         // repository provider for UploadFileChecker
         RepositoryProvider<UploadFileSizeChecker>(
           create: (_) => UploadFileSizeChecker(

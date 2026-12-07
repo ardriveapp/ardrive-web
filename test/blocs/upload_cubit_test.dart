@@ -304,8 +304,10 @@ void main() {
   UploadCubit getUploadCubitInstanceWith(
     List<UploadFile> files, {
     ActivityTracker? activityTracker,
+    bool Function(String driveId)? isReadOnly,
   }) {
     final cubit = UploadCubit(
+      isReadOnly: isReadOnly,
       activityTracker: activityTracker ?? MockActivityTracker(),
       arDriveUploadManager: mockArDriveUploadPreparationManager,
       uploadFileSizeChecker: mockUploadFileSizeChecker,
@@ -442,7 +444,8 @@ void main() {
       'while the try before is still finishing, sends nothing and comes back '
       'to the review saying so, with Upload still there',
       build: () {
-        when(() => controller.retryFailedTasks(any()))
+        when(() => controller.retryFailedTasks(any(),
+                mayProceed: any(named: 'mayProceed')))
             .thenThrow(PreviousAttemptStillRunning());
         return getUploadCubitInstanceWith([]);
       },
@@ -460,11 +463,71 @@ void main() {
       ],
     );
 
+    test(
+        'on a drive that turned read-only, sends nothing and keeps the failed '
+        'files, so Retry works once it is writable', () async {
+      var readOnly = true;
+      when(() => controller.retryFailedTasks(any(),
+          mayProceed: any(named: 'mayProceed'))).thenAnswer((_) async {});
+      final cubit = getUploadCubitInstanceWith([], isReadOnly: (_) => readOnly);
+      addTearDown(cubit.close);
+      cubit.emit(UploadFailure(
+        error: UploadErrors.turboPaymentRequired,
+        controller: controller,
+      ));
+
+      await cubit.retryUploads();
+      expect(
+        cubit.state,
+        isA<UploadFailure>()
+            .having((s) => s.retryRefusedReadOnly, 'refused', isTrue)
+            .having((s) => s.error, 'error', UploadErrors.turboPaymentRequired)
+            .having((s) => s.controller, 'controller', controller),
+      );
+      verifyNever(() => controller.retryFailedTasks(any(),
+          mayProceed: any(named: 'mayProceed')));
+
+      readOnly = false;
+      await cubit.retryUploads();
+      verify(() => controller.retryFailedTasks(any(),
+          mayProceed: any(named: 'mayProceed'))).called(1);
+    });
+
+    test(
+        'a drive that turns read-only while the retry waits for the try '
+        'before: nothing sent, the failed files kept', () async {
+      var readOnly = false;
+      when(() => controller.retryFailedTasks(any(),
+          mayProceed: any(named: 'mayProceed'))).thenAnswer((inv) async {
+        // The wait for the try before to stop.
+        readOnly = true;
+        final mayProceed = inv.namedArguments[#mayProceed] as bool Function()?;
+        if (mayProceed != null && !mayProceed()) throw RetryRefused();
+      });
+      final cubit = getUploadCubitInstanceWith([], isReadOnly: (_) => readOnly);
+      addTearDown(cubit.close);
+      cubit.emit(UploadFailure(
+        error: UploadErrors.turboPaymentRequired,
+        controller: controller,
+      ));
+
+      await cubit.retryUploads();
+
+      expect(
+        cubit.state,
+        isA<UploadFailure>()
+            .having((s) => s.retryRefusedReadOnly, 'refused', isTrue)
+            .having((s) => s.controller, 'controller', controller),
+      );
+    });
+
     blocTest<UploadCubit, UploadState>(
       'a second press while the retry starts is ignored',
       build: () {
-        when(() => controller.retryFailedTasks(any())).thenAnswer(
-            (_) => Future<void>.delayed(const Duration(milliseconds: 50)));
+        when(() => controller.retryFailedTasks(any(),
+                mayProceed: any(named: 'mayProceed')))
+            .thenAnswer(
+                (_) => Future<void>.delayed(const Duration(milliseconds: 50)));
         return getUploadCubitInstanceWith([]);
       },
       seed: () => UploadFailure(
@@ -472,7 +535,8 @@ void main() {
         controller: controller,
       ),
       act: (cubit) => Future.wait([cubit.retryUploads(), cubit.retryUploads()]),
-      verify: (_) => verify(() => controller.retryFailedTasks(any())).called(1),
+      verify: (_) => verify(() => controller.retryFailedTasks(any(),
+          mayProceed: any(named: 'mayProceed'))).called(1),
     );
   });
 
@@ -1366,6 +1430,112 @@ void main() {
               )).thenAnswer((_) async => controller);
         });
 
+        Future<void> pressUpload(UploadCubit cubit) async {
+          await cubit.startUploadPreparation();
+          cubit.setUploadMethod(
+            UploadMethod.turbo,
+            UploadPaymentMethodInfo(
+              uploadMethod: UploadMethod.turbo,
+              costEstimateTurbo: costEstimate,
+              costEstimateAr: costEstimate,
+              hasNoTurboBalance: false,
+              isTurboUploadPossible: true,
+              arBalance: '0',
+              sufficientArBalance: true,
+              turboCredits: '0',
+              sufficentCreditsBalance: true,
+              freeStatus: FreeUploadStatus.free,
+              totalSize: 1,
+            ),
+            true,
+          );
+          await cubit.startUpload(uploadPlanForAr: await plan());
+        }
+
+        void nothingWasSent() =>
+            verifyNever(() => mockUploadRepository.uploadFiles(
+                  files: any(named: 'files'),
+                  targetDrive: any(named: 'targetDrive'),
+                  conflictingFiles: any(named: 'conflictingFiles'),
+                  licenseStateConfigured: any(named: 'licenseStateConfigured'),
+                  targetFolder: any(named: 'targetFolder'),
+                  uploadMethod: any(named: 'uploadMethod'),
+                  uploadThumbnail: any(named: 'uploadThumbnail'),
+                  paidBy: any(named: 'paidBy'),
+                  compressTextAndCode: any(named: 'compressTextAndCode'),
+                ));
+
+        test('refused, sending nothing, on a drive read-only at Upload',
+            () async {
+          clearInteractions(mockUploadRepository);
+          clearInteractions(mockProfileCubit);
+          final cubit = getUploadCubitInstanceWith(tNoConflictingFiles,
+              activityTracker: tracker, isReadOnly: (_) => true);
+          addTearDown(cubit.close);
+
+          await pressUpload(cubit);
+
+          expect(cubit.state, UploadFailure(error: UploadErrors.driveReadOnly));
+          expect(tracker.isUploading, isFalse);
+          verifyNever(() => mockProfileCubit!.checkIfWalletMismatch());
+          nothingWasSent();
+        });
+
+        test(
+            'refused on a drive that turns read-only during the wallet check, '
+            'and Upload works again once it is writable', () async {
+          clearInteractions(mockUploadRepository);
+          var readOnly = false;
+          when(() => mockProfileCubit!.checkIfWalletMismatch())
+              .thenAnswer((_) async {
+            readOnly = true;
+            return false;
+          });
+          final cubit = getUploadCubitInstanceWith(tNoConflictingFiles,
+              activityTracker: tracker, isReadOnly: (_) => readOnly);
+          addTearDown(cubit.close);
+          final states = <UploadState>[];
+          final sub = cubit.stream.listen(states.add);
+          addTearDown(sub.cancel);
+
+          await pressUpload(cubit);
+          await Future<void>.delayed(Duration.zero);
+          expect(cubit.state, UploadFailure(error: UploadErrors.driveReadOnly));
+          expect(states.whereType<UploadSigningInProgress>(), isEmpty,
+              reason: 'nothing is offered for signing');
+          nothingWasSent();
+
+          // The files are ignored, or their password entered.
+          readOnly = false;
+          when(() => mockProfileCubit!.checkIfWalletMismatch())
+              .thenAnswer((_) async => false);
+          await cubit.startUpload(uploadPlanForAr: await plan());
+          expect(tracker.isUploading, isTrue, reason: 'upload started');
+        });
+
+        test('refused on a drive that turns read-only just before sending',
+            () async {
+          clearInteractions(mockUploadRepository);
+          var readOnly = false;
+          when(() => mockProfileCubit!.isCurrentProfileArConnect())
+              .thenAnswer((_) async {
+            readOnly = true;
+            return false;
+          });
+          addTearDown(() =>
+              when(() => mockProfileCubit!.isCurrentProfileArConnect())
+                  .thenAnswer((_) async => false));
+          final cubit = getUploadCubitInstanceWith(tNoConflictingFiles,
+              activityTracker: tracker, isReadOnly: (_) => readOnly);
+          addTearDown(cubit.close);
+
+          await pressUpload(cubit);
+
+          expect(cubit.state, UploadFailure(error: UploadErrors.driveReadOnly));
+          expect(tracker.isUploading, isFalse);
+          nothingWasSent();
+        });
+
         Future<UploadCubit> startedUpload() async {
           final cubit = getUploadCubitInstanceWith(tNoConflictingFiles,
               activityTracker: tracker);
@@ -1444,7 +1614,8 @@ void main() {
             () async {
           final retry = Completer<void>();
           when(() => mockArDriveAuth.currentUser).thenReturn(getFakeUser());
-          when(() => controller.retryFailedTasks(any()))
+          when(() => controller.retryFailedTasks(any(),
+                  mayProceed: any(named: 'mayProceed')))
               .thenAnswer((_) => retry.future);
           final cubit = await startedUpload();
           onError!([]);
@@ -1461,7 +1632,8 @@ void main() {
         test('a retry refused while the try before finishes keeps it up',
             () async {
           when(() => mockArDriveAuth.currentUser).thenReturn(getFakeUser());
-          when(() => controller.retryFailedTasks(any()))
+          when(() => controller.retryFailedTasks(any(),
+                  mayProceed: any(named: 'mayProceed')))
               .thenThrow(PreviousAttemptStillRunning());
           final cubit = await startedUpload();
           onError!([]);

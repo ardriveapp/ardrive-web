@@ -25,6 +25,7 @@ import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/format_date.dart';
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive/utils/size_constants.dart';
 import 'package:ardrive/utils/truncate_string.dart';
@@ -318,13 +319,21 @@ class DriveExplorerItemTileLeading extends StatelessWidget {
             alignment: Alignment.center,
             child: GestureDetector(
               // Making a thumbnail uploads one, which a publication visitor,
-              // signed out, cannot do.
-              onTap: PublicationMode.isOn
+              // signed out, cannot do, nor anyone on a read-only drive.
+              onTap: PublicationMode.isOn ||
+                      (readOnlyDrivesOf(context)?.isReadOnly(item.driveId) ??
+                          false)
                   ? null
                   : () {
+                      // Nothing waits on it; a read-only drive, or a failed
+                      // upload, leaves the icon as it is.
                       context
                           .read<ThumbnailRepository>()
-                          .uploadThumbnail(fileId: item.id);
+                          .uploadThumbnail(fileId: item.id)
+                          .catchError((Object e) {
+                        logger.w('No thumbnail made: ${e.runtimeType}');
+                        return false;
+                      });
                     },
               child: getIconForContentType(
                 item.contentType,

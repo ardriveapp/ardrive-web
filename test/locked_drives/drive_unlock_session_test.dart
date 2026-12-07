@@ -65,15 +65,6 @@ void main() {
       expect(session.currentLockedDrives, isEmpty);
     });
 
-    test('clear forgets the records a password did not open', () {
-      final session = DriveUnlockSession()
-        ..setRecordsNeedingAnotherPassword('a', ['tx-1']);
-
-      session.clear();
-
-      expect(session.recordsNeedingAnotherPassword('a'), isEmpty);
-    });
-
     test(
         'a drive the same pass found locked after its Unlock is listed, '
         'though the pass began before it', () {

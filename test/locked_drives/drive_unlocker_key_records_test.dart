@@ -751,7 +751,7 @@ void main() {
               .key
               .extractBytes(),
           drive.key.bytes);
-      expect(session.needsAnotherPassword(_drive), isFalse);
+      expect(await db.driveDao.unopenedKeyRecords(_drive), isEmpty);
     });
 
     test('with "Remember on this device" off nothing of the ring is on disk',
@@ -805,8 +805,152 @@ void main() {
           password: 'new',
           tryOthers: false);
 
-      expect(session.needsAnotherPassword(_drive), isTrue);
-      expect(session.recordsNeedingAnotherPassword(_drive), {posted.first.id});
+      expect((await db.driveDao.unopenedKeyRecords(_drive)).keys,
+          [posted.first.id]);
+    });
+
+    test(
+        'after a restart, a record the last Unlock did not open does not '
+        'lock the drive again', () async {
+      final drive = await changedOnce();
+      postJunkRecord();
+      await unlocker.unlock(
+          wallet: wallet,
+          profileKey: deviceKey,
+          driveId: _drive,
+          password: 'new',
+          tryOthers: false);
+      final key = (await db.driveDao.getDriveKeyFromMemory(_drive))!;
+      final ring = (await db.driveDao.getDriveKeyRing(_drive))!;
+
+      // A restart: an empty session, a listing read afresh, nothing in
+      // memory; the remembered key and ring are on disk.
+      await db.driveDao.dropDriveKeyFromMemory(_drive);
+      reader.clear();
+      final restarted = DriveUnlocker(
+        crypto: ArDriveCrypto(),
+        arweave: arweave,
+        driveDao: db.driveDao,
+        session: DriveUnlockSession(),
+        argon2id: kdf,
+        keyRecords: reader,
+      );
+      final result = await restarted.resolveForDiscovery(
+        wallet: wallet,
+        driveTx: drive.latest.tx,
+        data: drive.latest.data,
+        password: 'nope',
+        storedKey: (_) async => key,
+        storedRing: (_) async => ring,
+      );
+
+      expect(result.opened, isTrue);
+      expect((await db.driveDao.unopenedKeyRecords(_drive)).keys,
+          [posted.first.id]);
+    });
+
+    test(
+        'Ignore these: the drive is no longer read-only, and stays so '
+        'after the password is entered again', () async {
+      await changedOnce();
+      postJunkRecord();
+      Future<Set<String>> readOnly() =>
+          db.driveDao.watchDriveIdsNeedingAnotherPassword().first;
+      Future<void> unlockNew() => unlocker.unlock(
+          wallet: wallet,
+          profileKey: deviceKey,
+          driveId: _drive,
+          password: 'new',
+          tryOthers: false);
+
+      await unlockNew();
+      expect(await readOnly(), {_drive});
+
+      await db.driveDao.ignoreUnreadKeys(_drive);
+      expect(await readOnly(), isEmpty);
+
+      await unlockNew();
+      expect(await readOnly(), isEmpty);
+      expect(await db.driveDao.unopenedKeyRecords(_drive), isEmpty);
+    });
+  });
+
+  group('two changes at once, to two passwords', () {
+    /// Made with "old"; two devices then changed it at once, one to "a" and
+    /// one to "b". The latest entry is under a's key.
+    Future<void> changedTwice() async {
+      final first = await createdWith('old');
+      final original = await originalOf(first);
+      final a = await change('a', _keyId1, [original]);
+      await change('b', _keyId2, [original]);
+      final latest = await entryUnder(a.key, keyId: _keyId1);
+      onChain(first: first, latest: latest);
+    }
+
+    Future<DriveUnlockResult> unlockWith(String password) => unlocker.unlock(
+        wallet: wallet,
+        profileKey: deviceKey,
+        driveId: _drive,
+        password: password,
+        tryOthers: false);
+    Future<Set<String>> readOnly() =>
+        db.driveDao.watchDriveIdsNeedingAnotherPassword().first;
+
+    test(
+        'one password leaves the drive read-only; Unlock with the other '
+        'adds its key, and the drive is writable again', () async {
+      await changedTwice();
+
+      expect((await unlockWith('a')).openedDriveIds, [_drive]);
+      expect(await readOnly(), {_drive});
+
+      expect((await unlockWith('b')).openedDriveIds, [_drive]);
+      expect(await readOnly(), isEmpty);
+      expect(await db.driveDao.unopenedKeyRecords(_drive), isEmpty);
+      final ring = (await db.driveDao.getDriveKeyRing(_drive))!;
+      expect({for (final k in ring.keys) k.id},
+          {originalDriveKeyId, _keyId1, _keyId2});
+      // Both records list the same keys: the greater id is current.
+      expect(ring.current.id, _keyId2);
+    });
+
+    test(
+        'after a restart, the sign-in password opens the other record and '
+        'the key kept on this device still opens its own', () async {
+      final first = await createdWith('old');
+      final original = await originalOf(first);
+      final a = await change('a', _keyId1, [original]);
+      await change('b', _keyId2, [original]);
+      final latest = await entryUnder(a.key, keyId: _keyId1);
+      onChain(first: first, latest: latest);
+      // What this device kept from an Unlock with "a": nothing in memory
+      // after the restart, the key and ring on disk.
+      final keptRing = DriveKeyRing.stored(current: a, earlier: [original]);
+
+      final result = await unlocker.resolveForDiscovery(
+        wallet: wallet,
+        driveTx: latest.tx,
+        data: latest.data,
+        password: 'b',
+        storedKey: (_) async => DriveKey(a.key, true),
+        storedRing: (_) async => keptRing,
+      );
+
+      expect(result.opened, isTrue);
+      expect(result.unopenedRecords, isEmpty);
+      expect({for (final k in result.ring!.keys) k.id},
+          {originalDriveKeyId, _keyId1, _keyId2});
+    });
+
+    test('a wrong password opens nothing, though held keys open records',
+        () async {
+      await changedTwice();
+      await unlockWith('a');
+
+      final wrong = await unlockWith('neither');
+
+      expect(wrong.openedDriveIds, isEmpty);
+      expect(await readOnly(), {_drive});
     });
   });
 

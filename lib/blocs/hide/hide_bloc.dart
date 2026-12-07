@@ -363,6 +363,9 @@ class HideBloc extends Bloc<HideEvent, HideState> {
     try {
       final profile = _profileCubit.state as ProfileLoggedIn;
       final dataItems = state.dataItems;
+      // Signed when the review opened: the drive may have turned read-only
+      // while it was open.
+      _arweave.refuseReadOnlyWrite(state.hideEntitySettings.entity);
 
       emit(UploadingHideState(hideAction: state.hideAction));
 
@@ -381,6 +384,8 @@ class HideBloc extends Bloc<HideEvent, HideState> {
           await DataBundle.fromDataItems(items: dataItems),
           profile.user.wallet,
         );
+        // The wallet may have taken a while to sign.
+        _arweave.refuseReadOnlyWrite(state.hideEntitySettings.entity);
         await _arweave.postTx(hideTx);
       }
 

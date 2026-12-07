@@ -150,14 +150,16 @@ class _UnsyncedDriveHeader extends StatelessWidget {
 }
 
 /// Mobile view for unsynced drive with folder navigation header and content.
-class _UnsyncedDriveMobileView extends StatelessWidget {
+@visibleForTesting
+class UnsyncedDriveMobileView extends StatelessWidget {
   final Drive drive;
   final bool isOwner;
 
   /// See [DriveDetailUnsyncedCard.syncFoundNothing].
   final bool syncFoundNothing;
 
-  const _UnsyncedDriveMobileView({
+  const UnsyncedDriveMobileView({
+    super.key,
     required this.drive,
     required this.isOwner,
     this.syncFoundNothing = false,
@@ -197,6 +199,13 @@ class _UnsyncedDriveMobileView extends StatelessWidget {
                 ),
               ),
             ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: ArDriveSpacing.md),
+          child: NeedsAnotherPasswordNotice(
+            driveId: drive.id,
+            driveName: drive.name,
           ),
         ),
         // Content area

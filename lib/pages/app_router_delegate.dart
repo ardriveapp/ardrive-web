@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/app_shell.dart';
 import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/locked_drives/domain/drive_unlock_session.dart';
@@ -848,12 +849,13 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
                                         driveDetailCubitState.currentDrive,
                                         (_) => null,
                                         0,
-                                        driveDetailCubitState
-                                                .currentDrive.ownerAddress ==
-                                            context
-                                                .read<ArDriveAuth>()
-                                                .currentUser
-                                                .walletAddress,
+                                        canWriteToDrive(
+                                          context,
+                                          driveId: driveDetailCubitState
+                                              .currentDrive.id,
+                                          ownerAddress: driveDetailCubitState
+                                              .currentDrive.ownerAddress,
+                                        ),
                                       ),
                                     );
                               }
@@ -1139,6 +1141,7 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
         context.read<FolderRepository>(),
       ),
       syncCubit: context.read<SyncCubit>(),
+      readOnlyDrives: readOnlyDrivesOf(context),
       publicationScopeRootFolderId: publication?.scopeRootFolderId,
       publicationDefaultView: publication?.defaultView,
     );

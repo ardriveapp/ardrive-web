@@ -70,12 +70,14 @@ void main() {
     Drive drive, {
     bool publishingEnabled = true,
     String? walletAddress = owner,
+    bool readOnly = false,
   }) =>
       drivePublishesStateSnapshot(
         drive: drive,
         publishingEnabled: publishingEnabled,
         walletAddress: walletAddress,
         driveDao: db.driveDao,
+        readOnly: readOnly,
       );
 
   test('is offered for an owned drive with a file in it', () async {
@@ -83,6 +85,13 @@ void main() {
     await addFile('a', 'a-root');
 
     expect(await offered(drive), isTrue);
+  });
+
+  test('is not offered while the drive is read-only', () async {
+    final drive = await addDrive('a');
+    await addFile('a', 'a-root');
+
+    expect(await offered(drive, readOnly: true), isFalse);
   });
 
   test('is offered for an owned drive with only a folder in it', () async {

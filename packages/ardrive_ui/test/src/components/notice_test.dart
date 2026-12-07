@@ -36,6 +36,96 @@ void main() {
         reason: 'a button inside a notice is the compact size');
   });
 
+  testWidgets('a second action comes first, both compact, each its own',
+      (tester) async {
+    final pressed = <String>[];
+    await tester.pumpWidget(wrap(ArDriveNotice(
+      type: ArDriveNoticeType.warning,
+      message: 'Some files need another password',
+      actionLabel: 'Unlock',
+      onAction: () => pressed.add('main'),
+      secondaryActionLabel: 'Ignore these',
+      onSecondaryAction: () => pressed.add('second'),
+    )));
+
+    final buttons = tester
+        .widgetList<ArDriveButtonNew>(find.byType(ArDriveButtonNew))
+        .toList();
+    expect([for (final b in buttons) b.text], ['Ignore these', 'Unlock']);
+    expect([for (final b in buttons) b.size],
+        everyElement(ArDriveButtonSize.compact));
+    // The main one tinted, the other outlined: never a red primary here.
+    expect([for (final b in buttons) b.variant],
+        [ButtonVariant.outline, ButtonVariant.secondary]);
+    expect(tester.getTopLeft(find.text('Ignore these')).dx,
+        lessThan(tester.getTopLeft(find.text('Unlock')).dx));
+
+    await tester.tap(find.text('Ignore these'));
+    await tester.tap(find.text('Unlock'));
+    expect(pressed, ['second', 'main']);
+  });
+
+  testWidgets('on a phone the two actions wrap under the text, unclipped',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(wrap(SizedBox(
+      width: 390,
+      child: ArDriveNotice(
+        type: ArDriveNoticeType.warning,
+        layout: ArDriveNoticeLayout.banner,
+        message: 'Some files need another password',
+        actionLabel: 'Unlock',
+        onAction: () {},
+        secondaryActionLabel: 'Ignore these',
+        onSecondaryAction: () {},
+      ),
+    )));
+
+    expect(tester.takeException(), isNull);
+    expect(
+        tester.getTopLeft(find.text('Unlock')).dy,
+        greaterThan(tester
+            .getTopLeft(find.text('Some files need another password'))
+            .dy));
+    expect(
+        tester.getBottomRight(find.text('Unlock')).dx, lessThanOrEqualTo(390));
+    // At the end, as a dialog's action row: the main one's right edge on
+    // the text's right margin.
+    final unlock =
+        tester.getRect(find.widgetWithText(ArDriveButtonNew, 'Unlock'));
+    final ignore =
+        tester.getRect(find.widgetWithText(ArDriveButtonNew, 'Ignore these'));
+    final notice = tester.getRect(find.byType(ArDriveNotice));
+    expect(notice.right - unlock.right, ArDriveSpacing.md,
+        reason: 'the side padding of the banner, nothing more');
+    // The test font is wider than the app's, so here the pair may stack;
+    // each row still ends at the margin.
+    expect(notice.right - ignore.right, ArDriveSpacing.md);
+  });
+
+  testWidgets('one action dropped under the text sits at the end too',
+      (tester) async {
+    await tester.pumpWidget(wrap(SizedBox(
+      width: 300,
+      child: ArDriveNotice(
+        type: ArDriveNoticeType.info,
+        message: 'These images have no thumbnails yet, so the gallery is slow.',
+        actionLabel: 'Fix',
+        onAction: () {},
+      ),
+    )));
+
+    final action = tester.getRect(find.byType(ArDriveButtonNew));
+    final notice = tester.getRect(find.byType(ArDriveNotice));
+    expect(action.top,
+        greaterThan(tester.getRect(find.textContaining('These images')).top));
+    // The padding and the 1 px edge.
+    expect(notice.right - action.right, ArDriveSpacing.sm + 1,
+        reason: 'the padding of an inline notice, nothing more');
+  });
+
   testWidgets('each type takes its own status colours', (tester) async {
     final tokens = ArDriveColorTokens.darkMode();
     final expected = {

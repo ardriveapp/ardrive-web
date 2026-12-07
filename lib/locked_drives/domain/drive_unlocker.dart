@@ -63,7 +63,7 @@ class DriveKeyAttempt {
     required DriveEntity this.entity,
     this.passwordInfo,
     this.ring,
-    this.unopenedRecordTxIds = const [],
+    this.unopenedRecords = const {},
   })  : failure = null,
         originalKey = null,
         originalEntity = null;
@@ -73,7 +73,7 @@ class DriveKeyAttempt {
         entity = null,
         passwordInfo = null,
         ring = null,
-        unopenedRecordTxIds = const [],
+        unopenedRecords = const {},
         originalKey = null,
         originalEntity = null;
 
@@ -87,15 +87,17 @@ class DriveKeyAttempt {
         entity = null,
         passwordInfo = null,
         ring = null,
-        unopenedRecordTxIds = const [];
+        unopenedRecords = const {};
 
   /// Every key of the drive, when its password was ever changed: [key] is
   /// its current one. Null for a drive with no `drive-key` record.
   final DriveKeyRing? ring;
 
   /// Records of the drive this password didn't open. The drive is read-only
-  /// while there are any.
-  final List<String> unopenedRecordTxIds;
+  /// while there are any. Transaction id to the key ID it names.
+  final Map<String, String> unopenedRecords;
+
+  List<String> get unopenedRecordTxIds => unopenedRecords.keys.toList();
 
   /// With [DriveUnlockFailure.passwordChanged]: the drive's original key and
   /// the drive as it was created, which that key opens.
@@ -527,6 +529,7 @@ class DriveUnlocker {
     bool forSync = false,
     bool mayAskWallet = true,
     WalletPromptBudget? promptBudget,
+    DriveKeyRing? storedRing,
   }) async {
     // No password, as for someone who signed in with a browser wallet and
     // hasn't given one this session: nothing to try, and the wallet is not
@@ -577,7 +580,20 @@ class DriveUnlocker {
       forSync: forSync,
       mayAskWallet: mayAskWallet,
       promptBudget: promptBudget,
+      storedRing: storedRing,
     );
+  }
+
+  /// The ring this session reads [driveId] with, if any: an Unlock with the
+  /// other password after two changes at once adds to it rather than
+  /// replacing it. Null when none is held or it can't be read.
+  Future<DriveKeyRing?> _heldRing(String driveId) async {
+    try {
+      return await _driveDao.getDriveKeyRing(driveId);
+    } catch (e) {
+      logger.w('Could not read the held keys of $driveId: $e');
+      return null;
+    }
   }
 
   /// [driveId]'s `drive-key` records. A drive this device knows was changed
@@ -623,6 +639,7 @@ class DriveUnlocker {
     required bool forSync,
     required bool mayAskWallet,
     WalletPromptBudget? promptBudget,
+    DriveKeyRing? storedRing,
   }) async {
     final driveId = driveTx.getTag(EntityTag.driveId)!;
 
@@ -651,6 +668,9 @@ class DriveUnlocker {
       records: records,
       stretched: stretched,
       signature: signature,
+      // After a restart the keys this device keeps are not in memory yet:
+      // the ones a discovery pass read from storage count as held too.
+      held: await _heldRing(driveId) ?? storedRing,
     );
 
     // A record this password didn't open may have come back cut short: the
@@ -668,7 +688,7 @@ class DriveUnlocker {
         logger.w('The key records of $driveId contradict each other: $reason');
         return const DriveKeyAttempt.failed(DriveUnlockFailure.unavailable);
 
-      case DriveKeyRecordsOpened(:final ring, :final unopenedTxIds):
+      case DriveKeyRecordsOpened(:final ring, :final unopened):
         final DriveEntity? entity;
         try {
           entity = await _openWithRing(driveTx, data, ring, owner);
@@ -684,7 +704,7 @@ class DriveUnlocker {
           entity: entity,
           passwordInfo: utf8.encode(password),
           ring: ring,
-          unopenedRecordTxIds: unopenedTxIds,
+          unopenedRecords: unopened,
         );
 
       case DriveKeyRecordsNotOpened():
@@ -1018,7 +1038,8 @@ class DriveUnlocker {
     // A record the last unlock saw and didn't open (another password's, or
     // junk) is known: the drive is already read-only for it, and it must not
     // lock the drive on every pass.
-    final known = _session.recordsNeedingAnotherPassword(driveId);
+    final known = (await _driveDao.unopenedKeyRecords(driveId)).keys.toSet();
+    final ignored = await _driveDao.ignoredKeyIds(driveId);
     // Set when a key this device holds is found no longer current, with
     // the records that showed it.
     var stale = false;
@@ -1042,7 +1063,10 @@ class DriveUnlocker {
       }
       final unknown = [
         for (final r in postedKeyIds.entries)
-          if (!known.contains(r.key) && ring?.byId(r.value) == null) r.key,
+          if (!known.contains(r.key) &&
+              !ignored.contains(r.value) &&
+              ring?.byId(r.value) == null)
+            r.key,
       ];
       if (unknown.isNotEmpty) {
         stale = true;
@@ -1118,6 +1142,10 @@ class DriveUnlocker {
       return settle(const DriveKeyAttempt.failed(DriveUnlockFailure.notTried));
     }
 
+    // The keys this device keeps, when read below: the password tried after
+    // them may open a record they don't, and must not drop them.
+    DriveKeyRing? ringFromStorage;
+
     if (storedKey != null) {
       DriveKey? stored;
 
@@ -1134,6 +1162,7 @@ class DriveUnlocker {
         } catch (e) {
           logger.w('Could not read the stored keys of $driveId: $e');
         }
+        ringFromStorage = ring;
         final entity = await isCurrent(ring, heldOpen: false)
             ? await _openHeld(driveTx, data, stored, ring)
             : null;
@@ -1161,6 +1190,7 @@ class DriveUnlocker {
       forSync: true,
       mayAskWallet: mayAskWallet,
       promptBudget: promptBudget,
+      storedRing: ringFromStorage,
     );
 
     return settle(
@@ -1176,8 +1206,8 @@ class DriveUnlocker {
               if (ring != null) {
                 await _driveDao.putDriveKeyRing(driveId: driveId, ring: ring);
               }
-              _session.setRecordsNeedingAnotherPassword(
-                  driveId, attempt.unopenedRecordTxIds);
+              await _driveDao.setUnopenedKeyRecords(
+                  driveId, attempt.unopenedRecords);
             },
     );
   }
@@ -1600,8 +1630,7 @@ class DriveUnlocker {
     if (ring != null) {
       await _driveDao.putDriveKeyRing(driveId: driveId, ring: ring);
     }
-    _session.setRecordsNeedingAnotherPassword(
-        driveId, attempt.unopenedRecordTxIds);
+    await _driveDao.setUnopenedKeyRecords(driveId, attempt.unopenedRecords);
 
     await _driveDao.writeDriveEntity(
       name: entity.name!,

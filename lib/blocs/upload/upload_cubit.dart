@@ -58,7 +58,9 @@ class UploadCubit extends Cubit<UploadState> {
     required CreateManifestCubit createManifestCubit,
     bool uploadFolders = false,
     bool autoReplaceConflicts = false,
+    bool Function(String driveId)? isReadOnly,
   })  : _isUploadFolders = uploadFolders,
+        _isReadOnly = isReadOnly,
         _parentFolderId = parentFolderId,
         _driveId = driveId,
         _profileCubit = profileCubit,
@@ -102,6 +104,20 @@ class UploadCubit extends Cubit<UploadState> {
   final String _driveId;
   final String _parentFolderId;
   final bool _autoReplaceConflicts;
+
+  /// Whether a drive is read-only now (`ReadOnlyDrives.isReadOnly`): it can
+  /// turn so while the review is open, or while Upload waits on the wallet.
+  final bool Function(String driveId)? _isReadOnly;
+
+  /// Refuses a new upload when the drive is read-only now. Nothing has been
+  /// sent; uploads already sending are left to finish.
+  bool _refusedAsReadOnly() {
+    if (!(_isReadOnly?.call(_driveId) ?? false)) return false;
+    logger.w('Not uploading: the drive is read-only');
+    _uploadIsInProgress = false;
+    emit(UploadFailure(error: UploadErrors.driveReadOnly));
+    return true;
+  }
 
   /// Utils for test
   @visibleForTesting
@@ -1019,6 +1035,7 @@ class UploadCubit extends Cubit<UploadState> {
     if (_uploadIsInProgress) {
       return;
     }
+    if (_refusedAsReadOnly()) return;
 
     // Taken before anything is awaited, so a second press while the first is
     // still reading the manifest finds it taken. Every way out below that
@@ -1084,6 +1101,8 @@ class UploadCubit extends Cubit<UploadState> {
       emit(UploadWalletMismatch());
       return;
     }
+    // Again after that wait.
+    if (_refusedAsReadOnly()) return;
 
     emit(
       UploadSigningInProgress(
@@ -1113,6 +1132,8 @@ class UploadCubit extends Cubit<UploadState> {
     } else {
       _containsLargeTurboUpload = false;
     }
+    // And last before anything is signed or sent.
+    if (_refusedAsReadOnly()) return;
 
     if (_isUploadFolders) {
       await _uploadFolders(
@@ -1139,12 +1160,37 @@ class UploadCubit extends Cubit<UploadState> {
     if (_retrying || current is! UploadFailure) return;
     final controller = current.controller;
     if (controller == null) return;
+    // Nothing new is sent to a drive that turned read-only, paid transfers
+    // included: the failed files and their controller are kept, so Retry
+    // works again once the drive is writable.
+    if (_isReadOnly?.call(_driveId) ?? false) {
+      logger.w('Not retrying the upload: the drive is read-only');
+      emit(UploadFailure(
+        error: current.error,
+        failedTasks: current.failedTasks,
+        controller: controller,
+        retryRefusedReadOnly: true,
+      ));
+      return;
+    }
     _retrying = true;
     // The failure lowered the flag; the retry writes files again.
     _holdUploadingFlag();
     emit(UploadPreparationInProgress());
     try {
-      await controller.retryFailedTasks(_auth.currentUser.wallet);
+      await controller.retryFailedTasks(
+        _auth.currentUser.wallet,
+        // Again once the attempt before has stopped: that wait can be long.
+        mayProceed: () => !(_isReadOnly?.call(_driveId) ?? false),
+      );
+    } on RetryRefused {
+      logger.w('Not retrying the upload: the drive turned read-only');
+      emit(UploadFailure(
+        error: current.error,
+        failedTasks: current.failedTasks,
+        controller: controller,
+        retryRefusedReadOnly: true,
+      ));
     } on PreviousAttemptStillRunning {
       // Nothing was sent. Back to where the person pressed Upload, with Upload
       // still there and a word on why nothing happened.

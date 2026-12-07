@@ -1,3 +1,4 @@
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/locked_drives/presentation/unlock_drive_dialog.dart';
 import 'package:ardrive/pages/no_drives/first_drive_page.dart';
 import 'package:ardrive/drives_list/domain/drive_list_sort.dart';
@@ -24,10 +25,8 @@ import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/components/details_panel.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
-import 'package:ardrive/utils/user_utils.dart';
 import 'package:flutter/services.dart';
 
 // The list pages' shared measures (lib/components/list_page/).
@@ -155,6 +154,7 @@ class _DrivesListChrome extends StatelessWidget {
   Widget? _menuFor(
     DrivesState drivesState,
     DriveListItem drive, {
+    required Set<String> readOnlyDriveIds,
     void Function(String driveId)? onShowDetails,
   }) {
     if (drivesState is! DrivesLoadSuccess) {
@@ -165,7 +165,8 @@ class _DrivesListChrome extends StatelessWidget {
       if (owned.id == drive.id) {
         return DriveActionsMenu(
           drive: owned,
-          isOwner: true,
+          // A read-only drive offers its owner what anyone else gets.
+          isOwner: !readOnlyDriveIds.contains(owned.id),
           isSynced: _isSynced(drive),
           onShowDetails: onShowDetails,
         );
@@ -197,6 +198,7 @@ class _DrivesListChrome extends StatelessWidget {
         // action has to redraw with the answer - "Hide" becoming "Unhide"
         // being the one a user would notice immediately.
         final drivesState = context.watch<DrivesCubit>().state;
+        final readOnlyDrives = readOnlyDrivesOf(context);
 
         Widget bodyWith({
           String? chosenDriveId,
@@ -218,8 +220,9 @@ class _DrivesListChrome extends StatelessWidget {
               onToggleSelected: cubit.toggleSelected,
               onToggleSelectAll: cubit.toggleSelectAll,
               onClearSelection: cubit.clearSelection,
-              buildMenu: (drive) =>
-                  _menuFor(drivesState, drive, onShowDetails: onChoose),
+              buildMenu: (drive) => _menuFor(drivesState, drive,
+                  readOnlyDriveIds: readOnlyDrives?.current ?? const {},
+                  onShowDetails: onChoose),
               syncMenu: const DrivesSyncMenu(),
               // A new account gets My files made before it would see this.
               buildEmpty: (_) => FirstDrivePage(
@@ -232,22 +235,26 @@ class _DrivesListChrome extends StatelessWidget {
         // explorer; on a phone a tap opens the drive itself.
         // Rebuilt when a new account's first drive starts or stops being
         // set up: the list shows that instead of the half-made drive.
-        return ValueListenableBuilder<bool>(
-          valueListenable: FirstDrivePage.settingUp,
-          builder: (context, _, __) => ListPageChrome(
-            desktopChild: ListDetailsHost(
-              buildBody: ({chosenId, onChoose}) =>
-                  bodyWith(chosenDriveId: chosenId, onChoose: onChoose),
-              panelFor: (context, id, close) =>
-                  _drivePanel(context, state, drivesState, id, close),
-              pushesList: (width, panelWidth, textScale) =>
-                  driveDetailsPushList(
-                width: width,
-                panelWidth: panelWidth,
-                textScale: textScale,
+        // And when a drive turns read-only or back, so its menu does too.
+        return StreamBuilder<Set<String>>(
+          stream: readOnlyDrives?.driveIds,
+          builder: (context, _) => ValueListenableBuilder<bool>(
+            valueListenable: FirstDrivePage.settingUp,
+            builder: (context, _, __) => ListPageChrome(
+              desktopChild: ListDetailsHost(
+                buildBody: ({chosenId, onChoose}) =>
+                    bodyWith(chosenDriveId: chosenId, onChoose: onChoose),
+                panelFor: (context, id, close) =>
+                    _drivePanel(context, state, drivesState, id, close),
+                pushesList: (width, panelWidth, textScale) =>
+                    driveDetailsPushList(
+                  width: width,
+                  panelWidth: panelWidth,
+                  textScale: textScale,
+                ),
               ),
+              child: bodyWith(),
             ),
-            child: bodyWith(),
           ),
         );
       },
@@ -279,7 +286,8 @@ Widget? _drivePanel(
           drive,
           (_) {},
           0,
-          isDriveOwner(context.read<ArDriveAuth>(), drive.ownerAddress),
+          canWriteToDrive(context,
+              driveId: drive.id, ownerAddress: drive.ownerAddress),
         ),
         currentDrive: drive,
         // The row's own answer, so the panel's menu offers what the row's

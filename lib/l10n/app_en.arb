@@ -7057,5 +7057,17 @@
   "qrFileLink": "File link",
   "@qrFileLink": {"description": "Label of the direct link to a public file, in its QR code view"},
   "qrTooLarge": "Too large to show here. Download it to scan.",
-  "@qrTooLarge": {"description": "Shown instead of a QR code too large for the dialog, which can still be downloaded"}
+  "@qrTooLarge": {"description": "Shown instead of a QR code too large for the dialog, which can still be downloaded"},
+  "someFilesNeedAnotherPassword": "Some files need another password. Until then, this drive is read-only.",
+  "@someFilesNeedAnotherPassword": {"description": "Banner on a drive with files no password entered on this device opens. The drive is read-only while it shows."},
+  "ignoreThese": "Ignore these",
+  "@ignoreThese": {"description": "Banner action: stop treating the files that need another password as part of the drive on this device."},
+  "ignoreTheseFilesTitle": "Ignore these files?",
+  "@ignoreTheseFilesTitle": {"description": "Title of the dialog confirming Ignore these."},
+  "ignoreTheseFilesBody": "They won't open on this device, and you can edit the drive again. Only do this if you didn't add them.",
+  "@ignoreTheseFilesBody": {"description": "Body of the dialog confirming Ignore these. Files someone else posted with a stolen keyfile are the case it is for."},
+  "ignore": "Ignore",
+  "@ignore": {"description": "Confirm button of the Ignore these files dialog."},
+  "ignoreTheseFailed": "Something went wrong. Try again.",
+  "@ignoreTheseFailed": {"description": "Shown in the Ignore these files dialog when saving the choice on this device failed."}
 }

@@ -189,42 +189,130 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
       );
 
   /// The transactions of [driveId] its key didn't open, that no sync has
-  /// read and opened since (SyncRepository). The drive is held while there
-  /// are any.
-  Future<Set<String>> heldTxIds(DriveID driveId) async => {
+  /// read and opened since (SyncRepository), with the key ID each names.
+  /// The drive is held while there are any.
+  Future<Map<String, String>> heldTxs(DriveID driveId) async => {
         for (final row in await (select(attachedDatabase.drivesHeldForKeys)
               ..where((d) => d.driveId.equals(driveId)))
             .get())
-          row.txId,
+          row.txId: row.keyId,
       };
 
-  /// Makes [txIds] the transactions holding [driveId]: none lifts the hold.
-  /// Adds to [driveId]'s held transactions, keeping those already held.
-  Future<void> addHeldTxIds(DriveID driveId, Set<String> txIds) =>
-      batch((b) => b.insertAll(
-            attachedDatabase.drivesHeldForKeys,
-            [
-              for (final txId in txIds)
-                DrivesHeldForKeysCompanion.insert(driveId: driveId, txId: txId),
-            ],
-            mode: InsertMode.insertOrIgnore,
-          ));
+  /// The ids of [heldTxs].
+  Future<Set<String>> heldTxIds(DriveID driveId) async =>
+      (await heldTxs(driveId)).keys.toSet();
 
-  Future<void> setHeldTxIds(DriveID driveId, Set<String> txIds) =>
+  /// Adds to [driveId]'s held transactions (id to key ID), keeping those
+  /// already held.
+  ///
+  /// One under an ignored key ID is not added: a sync that read its holds
+  /// before Ignore these would otherwise write them back as it ends.
+  Future<void> addHeldTxs(DriveID driveId, Map<String, String> txs) =>
       transaction(() async {
-        await (delete(attachedDatabase.drivesHeldForKeys)
-              ..where((d) => d.driveId.equals(driveId)))
-            .go();
+        final ignored = await ignoredKeyIds(driveId);
         await batch((b) => b.insertAll(
               attachedDatabase.drivesHeldForKeys,
               [
-                for (final txId in txIds)
-                  DrivesHeldForKeysCompanion.insert(
-                      driveId: driveId, txId: txId),
+                for (final tx in txs.entries)
+                  if (!ignored.contains(tx.value))
+                    DrivesHeldForKeysCompanion.insert(
+                        driveId: driveId, txId: tx.key, keyId: tx.value),
               ],
               mode: InsertMode.insertOrIgnore,
             ));
       });
+
+  /// Makes [txs] the transactions holding [driveId]: none lifts the hold.
+  Future<void> setHeldTxs(DriveID driveId, Map<String, String> txs) =>
+      transaction(() async {
+        await (delete(attachedDatabase.drivesHeldForKeys)
+              ..where((d) => d.driveId.equals(driveId)))
+            .go();
+        await addHeldTxs(driveId, txs);
+      });
+
+  /// The drive-key records of [driveId] the password last entered for it
+  /// didn't open, id to key ID, leaving out ignored key IDs.
+  Future<Map<String, String>> unopenedKeyRecords(DriveID driveId) async {
+    final ignored = await ignoredKeyIds(driveId);
+    return {
+      for (final row in await (select(attachedDatabase.driveKeyRecordsUnopened)
+            ..where((d) => d.driveId.equals(driveId)))
+          .get())
+        if (!ignored.contains(row.keyId)) row.txId: row.keyId,
+    };
+  }
+
+  /// Makes [records] (id to key ID) the records of [driveId] that the
+  /// password just entered didn't open.
+  Future<void> setUnopenedKeyRecords(
+          DriveID driveId, Map<String, String> records) =>
+      transaction(() async {
+        await (delete(attachedDatabase.driveKeyRecordsUnopened)
+              ..where((d) => d.driveId.equals(driveId)))
+            .go();
+        await batch((b) => b.insertAll(
+              attachedDatabase.driveKeyRecordsUnopened,
+              [
+                for (final r in records.entries)
+                  DriveKeyRecordsUnopenedCompanion.insert(
+                      driveId: driveId, txId: r.key, keyId: r.value),
+              ],
+              mode: InsertMode.insertOrIgnore,
+            ));
+      });
+
+  /// The key IDs the person chose to ignore on [driveId] (Ignore these).
+  Future<Set<String>> ignoredKeyIds(DriveID driveId) async => {
+        for (final row in await (select(attachedDatabase.driveKeyIdsIgnored)
+              ..where((d) => d.driveId.equals(driveId)))
+            .get())
+          row.keyId,
+      };
+
+  /// Ignore these: every key ID [driveId] has unopened records or held
+  /// items for is ignored from now on, and those records and items are
+  /// dropped, so they neither make the drive read-only nor hold its sync.
+  Future<void> ignoreUnreadKeys(DriveID driveId) => transaction(() async {
+        final records = await (select(attachedDatabase.driveKeyRecordsUnopened)
+              ..where((d) => d.driveId.equals(driveId)))
+            .get();
+        final keyIds = {
+          for (final r in records) r.keyId,
+          ...(await heldTxs(driveId)).values,
+        };
+        await batch((b) => b.insertAll(
+              attachedDatabase.driveKeyIdsIgnored,
+              [
+                for (final keyId in keyIds)
+                  DriveKeyIdsIgnoredCompanion.insert(
+                      driveId: driveId, keyId: keyId),
+              ],
+              mode: InsertMode.insertOrIgnore,
+            ));
+        await (delete(attachedDatabase.driveKeyRecordsUnopened)
+              ..where((d) => d.driveId.equals(driveId)))
+            .go();
+        await (delete(attachedDatabase.drivesHeldForKeys)
+              ..where((d) => d.driveId.equals(driveId)))
+            .go();
+      });
+
+  /// The drives with records the password entered didn't open, their key
+  /// IDs not ignored: read-only on this device until another password opens
+  /// them or they are ignored.
+  Stream<Set<String>> watchDriveIdsNeedingAnotherPassword() => customSelect(
+        'SELECT DISTINCT u.driveId AS driveId '
+        'FROM drive_key_records_unopened u '
+        'WHERE NOT EXISTS (SELECT 1 FROM drive_key_ids_ignored i '
+        'WHERE i.driveId = u.driveId AND i.keyId = u.keyId)',
+        readsFrom: {
+          attachedDatabase.driveKeyRecordsUnopened,
+          attachedDatabase.driveKeyIdsIgnored,
+        },
+      )
+          .watch()
+          .map((rows) => {for (final r in rows) r.read<String>('driveId')});
 
   /// The folders [driveId]'s stored files and folders name as their parent
   /// that the drive doesn't have: what ghost folders stand in for.

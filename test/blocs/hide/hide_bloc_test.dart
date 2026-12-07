@@ -1,3 +1,4 @@
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/blocs/hide/hide_bloc.dart';
 import 'package:ardrive/blocs/hide/hide_event.dart';
@@ -218,6 +219,26 @@ void main() {
     expect(await fileHidden(), isTrue);
   });
 
+  test(
+      'a drive that turned read-only while the review was open: Confirm '
+      'posts nothing and fails', () async {
+    costs(_summary(isCovered: true));
+    await confirming();
+    when(() => arweave.refuseReadOnlyWrite(any()))
+        .thenThrow(const DriveReadOnlyException(driveId));
+
+    bloc.add(const ConfirmUploadEvent());
+    await bloc.stream.firstWhere((s) => s is FailureHideState);
+
+    verifyNever(() => turbo.postDataItem(
+          dataItem: any(named: 'dataItem'),
+          wallet: any(named: 'wallet'),
+          headers: any(named: 'headers'),
+        ));
+    verifyNoWalletPost();
+    expect(await fileHidden(), isFalse);
+  });
+
   test('the review prices the item it writes', () async {
     costs(_summary(isFree: true, isCovered: true));
 
@@ -363,5 +384,39 @@ void main() {
           wallet: any(named: 'wallet'),
           headers: any(named: 'headers'),
         ));
+  });
+
+  test(
+      'Turbo uploads off: a drive that turned read-only while the wallet '
+      'signed posts nothing and fails', () async {
+    when(() => turbo.useTurboUpload).thenReturn(false);
+    when(() => costReader.usesTurbo).thenReturn(false);
+    costs(UploadReviewSummary(
+      method: UploadMethod.ar,
+      isFree: false,
+      priceUnavailable: false,
+      isCovered: true,
+      overFreeAllowance: false,
+      offersPaymentChoice: false,
+      usesLegacySelector: true,
+      creditsCost: BigInt.zero,
+      creditsBalance: BigInt.zero,
+      usdCost: null,
+      arCost: BigInt.from(1000),
+    ));
+    await confirming();
+    final tx = await getTestTransaction('test/fixtures/signed_v2_tx.json');
+    when(() => arweave.prepareDataBundleTx(any(), any())).thenAnswer((_) async {
+      // Turned read-only while the wallet asked.
+      when(() => arweave.refuseReadOnlyWrite(any()))
+          .thenThrow(const DriveReadOnlyException(driveId));
+      return tx;
+    });
+
+    bloc.add(const ConfirmUploadEvent());
+    await bloc.stream.firstWhere((s) => s is FailureHideState);
+
+    verifyNever(() => arweave.postTx(any()));
+    expect(await fileHidden(), isFalse);
   });
 }

@@ -89,16 +89,29 @@ UploadStart decideUploadStart({
   required DrivesState drivesState,
   bool showingFolderlessPage = false,
   String? openFolderId,
+
+  /// Drives this device may read but not write (ReadOnlyDrives): never a
+  /// destination. From inside one, the upload goes to another drive.
+  Set<String> readOnlyDriveIds = const {},
 }) {
   if (showingFolderlessPage) {
     return _chooseFolder(
       drivesState: drivesState,
       openDriveId: openDriveId,
       openFolderId: openFolderId,
+      readOnlyDriveIds: readOnlyDriveIds,
     );
   }
 
-  if (!showingDrivesList) {
+  final openReadOnly = switch (detailState) {
+    DriveDetailLoadSuccess(:final currentDrive) =>
+      readOnlyDriveIds.contains(currentDrive.id),
+    DriveDetailLoadUnsynced(:final drive) =>
+      readOnlyDriveIds.contains(drive.id),
+    _ => openDriveId != null && readOnlyDriveIds.contains(openDriveId),
+  };
+
+  if (!showingDrivesList && !openReadOnly) {
     if (detailState is DriveDetailLoadSuccess) {
       return UploadHere(
         driveId: detailState.currentDrive.id,
@@ -125,6 +138,7 @@ UploadStart decideUploadStart({
   final destinations = uploadDestinations(
     ownedDrives: drivesState.userDrives,
     lastSelectedDriveId: drivesState.selectedDriveId,
+    readOnlyDriveIds: readOnlyDriveIds,
   );
 
   if (destinations.isEmpty) {
@@ -142,6 +156,7 @@ UploadStart _chooseFolder({
   required DrivesState drivesState,
   required String? openDriveId,
   required String? openFolderId,
+  Set<String> readOnlyDriveIds = const {},
 }) {
   if (drivesState is! DrivesLoadSuccess) {
     return const UploadNotYet();
@@ -150,6 +165,7 @@ UploadStart _chooseFolder({
   final destinations = uploadDestinations(
     ownedDrives: drivesState.userDrives,
     lastSelectedDriveId: openDriveId ?? drivesState.selectedDriveId,
+    readOnlyDriveIds: readOnlyDriveIds,
   );
 
   if (destinations.isEmpty) {

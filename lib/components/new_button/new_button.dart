@@ -1,3 +1,4 @@
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/authentication/login/views/modals/open_drive_modal.dart';
 import 'package:ardrive/blocs/blocs.dart';
@@ -27,7 +28,6 @@ import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/dependency_injection.dart';
 import 'package:ardrive/utils/show_general_dialog.dart';
 import 'package:ardrive/utils/size_constants.dart';
-import 'package:ardrive/utils/user_utils.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -386,6 +386,7 @@ class NewButton extends StatelessWidget {
       openDriveId: router.driveId,
       openFolderId: router.driveFolderId,
       drivesState: context.read<DrivesCubit>().state,
+      readOnlyDriveIds: readOnlyDrivesOf(context)?.current ?? const {},
     );
   }
 
@@ -425,9 +426,10 @@ class NewButton extends StatelessWidget {
       // syncing it first would only lead to the same answer. A drive whose
       // sync found nothing on chain has no folder to upload into yet; its
       // card already says so and offers to look again.
-      isDisabled = !isDriveOwner(
-            context.read<ArDriveAuth>(),
-            driveDetailState.drive.ownerAddress,
+      isDisabled = !canWriteToDrive(
+            context,
+            driveId: driveDetailState.drive.id,
+            ownerAddress: driveDetailState.drive.ownerAddress,
           ) ||
           !canUpload ||
           driveDetailState.syncFoundNothing;
@@ -507,9 +509,10 @@ class NewButton extends StatelessWidget {
       pinIsDisabled = !driveDetailState.hasWritePermissions;
       whenRead = (action) => action();
     } else if (driveDetailState is DriveDetailLoadUnsynced) {
-      final readOnly = !isDriveOwner(
-            context.read<ArDriveAuth>(),
-            driveDetailState.drive.ownerAddress,
+      final readOnly = !canWriteToDrive(
+            context,
+            driveId: driveDetailState.drive.id,
+            ownerAddress: driveDetailState.drive.ownerAddress,
           ) ||
           driveDetailState.syncFoundNothing;
 

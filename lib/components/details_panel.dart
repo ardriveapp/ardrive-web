@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/drive_explorer/thumbnail/repository/thumbnail_repository.dart';
 import 'package:ardrive/gallery/image_loader/gallery_image_loader.dart';
 import 'package:ardrive/gallery/preview/preview_placeholder.dart';
@@ -1820,7 +1821,8 @@ class DetailsPanelToolbar extends StatelessWidget {
               bloc.launchPreview(item.dataTxId);
             },
           ),
-        if (isDriveOwner(context.read<ArDriveAuth>(), drive.ownerAddress))
+        if (canWriteToDrive(context,
+            driveId: drive.id, ownerAddress: drive.ownerAddress))
           _buildActionIcon(
             tooltip: appLocalizationsOf(context).rename,
             icon: ArDriveIcons.edit(size: defaultIconSize),

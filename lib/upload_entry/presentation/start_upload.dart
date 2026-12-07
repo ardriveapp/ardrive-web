@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/blocs/drive_detail/drive_detail_cubit.dart';
 import 'package:ardrive/blocs/drives/drives_cubit.dart';
 import 'package:ardrive/components/drive_create_form.dart';
@@ -62,6 +63,7 @@ Future<void> startUpload(
     openDriveId: router.driveId,
     openFolderId: router.driveFolderId,
     drivesState: drivesCubit.state,
+    readOnlyDriveIds: readOnlyDrivesOf(context)?.current ?? const {},
   );
 
   switch (step) {

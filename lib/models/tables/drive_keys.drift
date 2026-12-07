@@ -32,6 +32,34 @@ CREATE TABLE drives_with_key_versions (
 CREATE TABLE drives_held_for_keys (
     driveId TEXT NOT NULL,
     txId TEXT NOT NULL,
+    -- The Drive-Key-Id the transaction names: a sync that ends with this
+    -- key on the drive's ring and the transaction unread drops the row (no
+    -- gateway serves it any more), and Ignore these drops it.
+    keyId TEXT NOT NULL,
 
     PRIMARY KEY (driveId, txId)
+);
+
+-- The drive-key records of a drive that the password last entered for it
+-- didn't open (another password's, or junk): while any is here, and its key
+-- ID isn't ignored, the drive is read-only on this device, and discovery
+-- counts the record as known instead of asking for the password again.
+-- Replaced on each Unlock. Kept across restarts; sign-out deletes this with
+-- every table.
+CREATE TABLE drive_key_records_unopened (
+    driveId TEXT NOT NULL,
+    txId TEXT NOT NULL,
+    keyId TEXT NOT NULL,
+
+    PRIMARY KEY (driveId, txId)
+);
+
+-- Key IDs the person chose to ignore on a drive (Ignore these): their
+-- records and items no longer make the drive read-only or hold its sync.
+-- Kept across restarts; sign-out deletes this with every table.
+CREATE TABLE drive_key_ids_ignored (
+    driveId TEXT NOT NULL,
+    keyId TEXT NOT NULL,
+
+    PRIMARY KEY (driveId, keyId)
 );

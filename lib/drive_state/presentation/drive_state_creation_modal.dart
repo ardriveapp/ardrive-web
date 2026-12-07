@@ -9,6 +9,7 @@ import 'package:ardrive/drive_state/domain/drive_state_publish_cost.dart';
 import 'package:ardrive/drive_state/domain/drive_state_sync_skip_status.dart';
 import 'package:ardrive/drive_state/domain/drive_state_uploader.dart';
 import 'package:ardrive/drive_state/presentation/drive_state_creation_cubit/drive_state_creation_cubit.dart';
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/services/arweave/arweave_service.dart';
 import 'package:ardrive/services/config/config_service.dart';
@@ -49,6 +50,7 @@ Future<void> promptToCreateDriveState(
   final paymentService = context.read<PaymentService>();
   final profileCubit = context.read<ProfileCubit>();
   final promptToSnapshotBloc = context.read<PromptToSnapshotBloc>();
+  final readOnlyDrives = readOnlyDrivesOf(context);
 
   return showArDriveDialog(
     context,
@@ -75,6 +77,7 @@ Future<void> promptToCreateDriveState(
         ),
         profileCubit: profileCubit,
         driveDao: driveDao,
+        isReadOnly: () => readOnlyDrives?.isReadOnly(drive.id) ?? false,
         // As the publish dialog does: a running sync may cover the drive
         // already, so wait for it, and sync only if the drive still can't be
         // confirmed complete. Skipped items need the deep sync asked for.
@@ -134,6 +137,7 @@ DriveStateUploader _uploaderFor(
         turboUploadService: context.read<TurboUploadService>(),
         profileCubit: profileCubit,
         tabVisibility: TabVisibilitySingleton(),
+        isReadOnly: readOnlyDrivesOf(context)?.isReadOnly,
       ),
     );
 
@@ -489,6 +493,8 @@ String _refusalText(AppLocalizations l10n, DriveStateCreationRefusal refusal) =>
       DriveStateCreationRefusal.payloadTooLarge => l10n.snapshotRefusedTooLarge,
       DriveStateCreationRefusal.unconfirmedChanges =>
         l10n.snapshotRefusedUnconfirmed,
+      DriveStateCreationRefusal.driveReadOnly =>
+        l10n.someFilesNeedAnotherPassword,
       DriveStateCreationRefusal.sealFailed ||
       DriveStateCreationRefusal.cancelled =>
         l10n.snapshotRefusedSealFailed,

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show BytesBuilder;
 
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/blocs/constants.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
@@ -56,6 +57,9 @@ class CreateSnapshotCubit extends Cubit<CreateSnapshotState> {
   bool returnWithoutSigningForTesting;
 
   late DriveID _driveId;
+
+  /// Whether a drive is read-only now (ReadOnlyDrives).
+  final bool Function(DriveID driveId)? _isReadOnly;
   late String _ownerAddress;
   late Range _range;
   late int _currentHeight;
@@ -106,7 +110,9 @@ class CreateSnapshotCubit extends Cubit<CreateSnapshotState> {
     this.throwOnDataComputingForTesting = false,
     this.throwOnSignTxForTesting = false,
     this.returnWithoutSigningForTesting = false,
-  })  : _arweave = arweave,
+    bool Function(DriveID driveId)? isReadOnly,
+  })  : _isReadOnly = isReadOnly,
+        _arweave = arweave,
         _paymentService = paymentService,
         _profileCubit = profileCubit,
         _driveDao = driveDao,
@@ -323,6 +329,8 @@ class CreateSnapshotCubit extends Cubit<CreateSnapshotState> {
         );
       }
     } catch (e) {
+      // Refused, not a wallet that needs the tab: never retried.
+      if (e is DriveReadOnlyException) rethrow;
       final isTabFocused = _tabVisibility.isTabFocused();
       if (isArConnectProfile && !isTabFocused) {
         logger.i(
@@ -352,6 +360,10 @@ class CreateSnapshotCubit extends Cubit<CreateSnapshotState> {
         'Signing snapshot transaction with ${isArConnectProfile ? 'ArConnect' : 'JSON wallet'}',
       );
 
+      // Before every attempt, a retry after a wait included.
+      if (_isReadOnly?.call(_driveId) ?? false) {
+        throw DriveReadOnlyException(_driveId);
+      }
       if (throwOnSignTxForTesting) {
         throw Exception('Throwing on purpose for testing');
       } else if (returnWithoutSigningForTesting) {
@@ -364,6 +376,8 @@ class CreateSnapshotCubit extends Cubit<CreateSnapshotState> {
         await _preparedTx!.sign(signer);
       }
     } catch (e) {
+      // Refused, not a wallet that needs the tab: never retried.
+      if (e is DriveReadOnlyException) rethrow;
       final isTabFocused = _tabVisibility.isTabFocused();
       if (isArConnectProfile && !isTabFocused) {
         logger.i(
@@ -679,7 +693,19 @@ class CreateSnapshotCubit extends Cubit<CreateSnapshotState> {
   /// Whether [confirmSnapshotCreation] is running.
   bool _confirming = false;
 
+  /// Refuses the snapshot when the drive is read-only now.
+  bool _refusedAsReadOnly() {
+    if (!(_isReadOnly?.call(_driveId) ?? false)) return false;
+    logger.w('Not creating a snapshot: the drive is read-only');
+    emit(SnapshotUploadFailure());
+    return true;
+  }
+
   Future<void> _confirmSnapshotCreation() async {
+    // The drive may have turned read-only while the confirmation was open,
+    // which a retry reaches too: nothing is signed for it.
+    if (_refusedAsReadOnly()) return;
+
     try {
       if (await _profileCubit.logoutIfWalletMismatch()) {
         logger.w('Failed to confirm the upload: Wallet mismatch');
@@ -692,6 +718,9 @@ class CreateSnapshotCubit extends Cubit<CreateSnapshotState> {
       logger.w('Could not check the wallet before a snapshot: $e');
       return;
     }
+    // Again after that wait, and again after signing: nothing is posted
+    // for a drive that turned read-only meanwhile.
+    if (_refusedAsReadOnly()) return;
 
     // Set once an AR upload starts sending: from then on a failure may have
     // posted, and paid for, the transaction.
@@ -702,6 +731,7 @@ class CreateSnapshotCubit extends Cubit<CreateSnapshotState> {
       await _prepareAndSignTx(
         _snapshotEntity!,
       );
+      if (_refusedAsReadOnly()) return;
 
       emit(UploadingSnapshot());
 

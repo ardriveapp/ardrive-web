@@ -37,7 +37,11 @@ abstract class UploadController {
   /// Throws [PreviousAttemptStillRunning], and sends nothing, if it has not
   /// stopped within the controller's stop timeout: a task of it may still be
   /// posting, and sending again over it could pay twice.
-  Future<void> retryFailedTasks(Wallet wallet);
+  ///
+  /// [mayProceed] is asked once that attempt has stopped, and again after
+  /// the last wait before anything is sent. When it says no, [RetryRefused] is thrown, nothing is sent and the
+  /// failed tasks are kept for a later retry.
+  Future<void> retryFailedTasks(Wallet wallet, {bool Function()? mayProceed});
 
   /// [stopTimeout] is how long a retry waits for the attempt before it to
   /// stop. See [retryFailedTasks].
@@ -342,18 +346,21 @@ class _UploadController implements UploadController {
   /// It is just an experimentation. It is not used yet, but it will be used in the future.
   /// When this implementation is stable, we must add this method on its interface class: `UploadController`.
   @override
-  Future<void> retryFailedTasks(Wallet wallet) async {
+  Future<void> retryFailedTasks(
+    Wallet wallet, {
+    bool Function()? mayProceed,
+  }) async {
     // A second press while the first is starting would send everything twice.
     if (_retrying) return;
     _retrying = true;
     try {
-      await _retry(wallet);
+      await _retry(wallet, mayProceed);
     } finally {
       _retrying = false;
     }
   }
 
-  Future<void> _retry(Wallet wallet) async {
+  Future<void> _retry(Wallet wallet, bool Function()? mayProceed) async {
     // The attempt before must stop first. After Turbo refuses payment, a task
     // may still be bundling or signing; it is still canceled here, so it stops
     // instead of sending, and no more of that attempt's queue is handed out.
@@ -369,6 +376,9 @@ class _UploadController implements UploadController {
       throw PreviousAttemptStillRunning();
     }
 
+    // Asked after the wait, which can be long: nothing has changed yet.
+    if (mayProceed != null && !mayProceed()) throw RetryRefused();
+
     // From here the old attempt, if it is somehow still running, can neither
     // send nor report.
     _attempt++;
@@ -381,6 +391,9 @@ class _UploadController implements UploadController {
     // otherwise report done once the retried tasks are in place, and the
     // retry would be reported finished before it had sent anything.
     await _progressSubscription?.cancel();
+    // And after the last wait before anything is requeued. The tasks are
+    // still the failed ones, and a later retry starts from here.
+    if (mayProceed != null && !mayProceed()) throw RetryRefused();
     _progressStream.close();
     _progressStream = StreamController.broadcast();
 
@@ -973,8 +986,18 @@ class _AttemptScopedController implements UploadController {
       _controller.onFailedTask(callback);
 
   @override
-  Future<void> retryFailedTasks(Wallet wallet) =>
-      _controller.retryFailedTasks(wallet);
+  Future<void> retryFailedTasks(
+    Wallet wallet, {
+    bool Function()? mayProceed,
+  }) =>
+      _controller.retryFailedTasks(wallet, mayProceed: mayProceed);
+}
+
+/// A retry's `mayProceed` said no once the attempt before it had stopped.
+/// Nothing was sent, and the failed tasks are kept.
+class RetryRefused implements Exception {
+  @override
+  String toString() => 'The retry was refused before anything was sent';
 }
 
 /// A retry was asked for while the attempt before it was still running.

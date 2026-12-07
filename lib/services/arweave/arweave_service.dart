@@ -6,11 +6,14 @@ import 'dart:math' as math;
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:flutter/foundation.dart';
+import 'package:ardrive/drive_state/domain/drive_state_entity.dart';
 import 'package:ardrive/entities/drive_signature.dart';
 import 'package:ardrive/entities/drive_signature_type.dart';
 import 'package:ardrive/entities/entities.dart';
+import 'package:ardrive/entities/snapshot_entity.dart';
 import 'package:ardrive/locked_drives/domain/drive_unlocker.dart';
 import 'package:ardrive/locked_drives/domain/locked_drive.dart';
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/locked_drives/domain/user_drive_discovery.dart';
 import 'package:ardrive/models/daos/drive_dao/drive_dao.dart';
 import 'package:ardrive/permanence/permanence_cache.dart';
@@ -148,7 +151,9 @@ class ArweaveService {
     this._configService, {
     ArtemisClient? artemisClient,
     Client? httpClient,
-  }) : _httpClient = httpClient ?? Client() {
+    bool Function(String driveId)? isDriveReadOnly,
+  })  : _httpClient = httpClient ?? Client(),
+        _isDriveReadOnly = isDriveReadOnly {
     _graphqlUrl = _graphqlUrlFromGateway(
         _configService.config.arweaveGatewayUrl ?? defaultGraphqlGateway);
     _gql = artemisClient ?? fragmentFreeArtemisClient(_graphqlUrl);
@@ -974,7 +979,7 @@ class ArweaveService {
     );
 
     final blockHistory = <BlockEntities>[];
-    final unopenedKeyedTxIds = <String>[];
+    final unopenedKeyed = <String, String>{};
     int? lowestUnopenedKeyedHeight;
 
     for (var i = 0; i < entityTxs.length; i++) {
@@ -1056,7 +1061,7 @@ class ArweaveService {
             tags[driveKeyIdTag] != null &&
             entityDatas[i].isNotEmpty &&
             transaction.owner.address == ownerAddress) {
-          unopenedKeyedTxIds.add(transaction.id);
+          unopenedKeyed[transaction.id] = tags[driveKeyIdTag]!.toLowerCase();
           final height = transaction.block?.height;
           if (height != null &&
               (lowestUnopenedKeyedHeight == null ||
@@ -1093,7 +1098,7 @@ class ArweaveService {
       blockHistory.isNotEmpty ? blockHistory.last.blockHeight : lastBlockHeight,
       blockHistory,
       skippedTxIds: skippedTxIds,
-      unopenedKeyedTxIds: unopenedKeyedTxIds,
+      unopenedKeyed: unopenedKeyed,
       lowestUnopenedKeyedHeight: lowestUnopenedKeyedHeight,
     );
   }
@@ -2933,18 +2938,48 @@ class ArweaveService {
   ///
   /// Optionally provide a [SecretKey] to encrypt the entity data.
 
+  /// Whether a drive is read-only on this device (`ReadOnlyDrives`): the
+  /// last word on every write prepared here, however long the dialog that
+  /// asked for it was open.
+  final bool Function(String driveId)? _isDriveReadOnly;
+
+  /// Throws [DriveReadOnlyException] when [entity] writes to a drive that is
+  /// read-only now, before anything is encrypted or signed. Also for a write
+  /// that kept an item signed earlier and posts it later.
+  void refuseReadOnlyWrite(Entity entity) {
+    final driveId = switch (entity) {
+      DriveEntity(:final id) => id,
+      FolderEntity(:final driveId) => driveId,
+      FileEntity(:final driveId) => driveId,
+      SnapshotEntity(:final driveId) => driveId,
+      DriveStateEntity(:final driveId) => driveId,
+      _ => null,
+    };
+    if (driveId != null) refuseReadOnlyDrive(driveId);
+  }
+
+  /// Throws [DriveReadOnlyException] when [driveId] is read-only now.
+  void refuseReadOnlyDrive(String driveId) {
+    if (_isDriveReadOnly?.call(driveId) ?? false) {
+      throw DriveReadOnlyException(driveId);
+    }
+  }
+
   Future<Transaction> prepareEntityTx(
     Entity entity,
     Wallet wallet,
     SecretKey? key, {
     bool skipSignature = false,
   }) async {
+    refuseReadOnlyWrite(entity);
     final tx = await client.transactions.prepare(
       await entity.asTransaction(key: key),
       wallet,
     );
 
     if (!skipSignature) {
+      // Again: preparing awaited.
+      refuseReadOnlyWrite(entity);
       await tx.sign(ArweaveSigner(wallet));
     }
 
@@ -2961,10 +2996,13 @@ class ArweaveService {
     SecretKey? key,
     bool skipSignature = false,
   }) async {
+    refuseReadOnlyWrite(entity);
     final item = await entity.asDataItem(key);
     item.setOwner(await wallet.getOwner());
 
     if (!skipSignature) {
+      // Again: preparing awaited.
+      refuseReadOnlyWrite(entity);
       await item.sign(ArweaveSigner(wallet));
     }
 
@@ -3291,7 +3329,10 @@ class DriveEntityHistory {
   /// the drive's password was changed, and this device lacks that key. They
   /// are left out of [blockHistory], and the sync must not move the drive's
   /// position past them, or they would never be read once the key arrives.
-  final List<String> unopenedKeyedTxIds;
+  /// Transaction id to the (lowercased) key ID it names.
+  final Map<String, String> unopenedKeyed;
+
+  List<String> get unopenedKeyedTxIds => unopenedKeyed.keys.toList();
 
   /// The lowest block of [unopenedKeyedTxIds], or null when none is mined.
   /// The next sync must read from there.
@@ -3301,7 +3342,7 @@ class DriveEntityHistory {
     this.lastBlockHeight,
     this.blockHistory, {
     this.skippedTxIds = const [],
-    this.unopenedKeyedTxIds = const [],
+    this.unopenedKeyed = const {},
     this.lowestUnopenedKeyedHeight,
   });
 }
