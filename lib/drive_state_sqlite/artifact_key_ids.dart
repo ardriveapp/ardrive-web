@@ -132,12 +132,14 @@ Map<String, bool> get artifactKeyedTables =>
   return (metadata: metadata, dataKey: dataKey as String?);
 }
 
-/// The SQL that picks the rows worth reading: those with a key id, or that
-/// carry either field already.
-String _mentionsKeys(String prefix) =>
+/// The SQL that picks the rows worth reading: those that carry either field
+/// already. `dataKey` is a file's field only: a folder's or a drive's custom
+/// metadata may hold one of its own, and keeps it, as sync keeps it.
+String _mentionsKeys(String prefix, {required bool hasData}) =>
     "(instr(coalesce(${prefix}customGQLTags, ''), "
-    "'${EntityTag.driveKeyId}') > 0 OR "
-    "instr(coalesce(${prefix}customJsonMetadata, ''), '$_dataKeyField') > 0)";
+    "'${EntityTag.driveKeyId}') > 0"
+    '${hasData ? " OR instr(coalesce(${prefix}customJsonMetadata, ''), "
+        "'$_dataKeyField') > 0" : ''})';
 
 /// Writes each artifact row's key ids into its custom fields, while the
 /// artifact is attached as `artifact` and the export's transaction is open.
@@ -168,12 +170,14 @@ Future<void> writeArtifactKeyIds(
           'm.driveKeyId AS keyId, $dataColumn AS dataKeyId '
           'FROM artifact.${t.table} a JOIN main.${t.table} m ON $join '
           'WHERE m.driveKeyId IS NOT NULL OR $dataColumn IS NOT NULL '
-          'OR ${_mentionsKeys('a.')}',
+          'OR ${_mentionsKeys('a.', hasData: t.hasData)}',
         )
         .get();
 
     for (final row in rows) {
-      final keyId = stripOnly ? null : row.readNullable<String>('keyId');
+      final stored = stripOnly ? null : row.readNullable<String>('keyId');
+      // The original key is named by no tag.
+      final keyId = stored == originalDriveKeyId ? null : stored;
       final dataKeyId =
           stripOnly ? null : row.readNullable<String>('dataKeyId');
       final storedTags = row.readNullable<String>('tags');
@@ -190,13 +194,21 @@ Future<void> writeArtifactKeyIds(
         );
       }
 
-      final tags = _takeKeyTag(storedTags).tags;
+      final List<Object?>? tags;
+      final Map<String, Object?>? metadata;
+      try {
+        tags = _takeKeyTag(storedTags).tags;
+        // A folder's or drive's metadata is left as it is.
+        metadata = t.hasData ? _takeDataKey(storedMetadata).metadata : null;
+      } on FormatException catch (e) {
+        throw ArtifactKeysUnavailable(
+          '${t.table} has custom fields this device cannot read: $e',
+        );
+      }
       final newTags = [
         ...?tags,
         if (keyId != null) {'name': EntityTag.driveKeyId, 'value': keyId},
       ];
-
-      final metadata = _takeDataKey(storedMetadata).metadata;
       final newMetadata = <String, Object?>{...?metadata};
       if (dataKeyId != null) {
         final dataKey = dataKeyId == _unmatched
@@ -211,14 +223,21 @@ Future<void> writeArtifactKeyIds(
         newMetadata[_dataKeyField] = dataKey;
       }
 
+      final String? metadataOut;
+      if (!t.hasData) {
+        metadataOut = storedMetadata;
+      } else if (newMetadata.isEmpty && storedMetadata == null) {
+        metadataOut = null;
+      } else {
+        metadataOut = jsonEncode(newMetadata);
+      }
+
       await db.customStatement(
         'UPDATE artifact.${t.table} '
         'SET customGQLTags = ?, customJsonMetadata = ? WHERE rowid = ?',
         [
           newTags.isEmpty && storedTags == null ? null : jsonEncode(newTags),
-          newMetadata.isEmpty && storedMetadata == null
-              ? null
-              : jsonEncode(newMetadata),
+          metadataOut,
           row.read<int>('rid'),
         ],
       );
@@ -232,11 +251,12 @@ Future<void> writeArtifactKeyIds(
 /// is copied. The artifact is a throwaway copy; the columns exist only for
 /// the copy statements to read.
 ///
-/// A `dataKey` is matched against [ring]'s keys, as sync matches one; no
-/// match records `unmatched`. Throws [ArtifactKeysUnavailable] when a row
-/// names a key [ring] doesn't hold (or any key, with no ring), so the drive
-/// syncs from its transactions instead, which hold what this device can't
-/// open. Throws [FormatException] for custom fields that aren't what the
+/// A file's `dataKey` is matched against [ring]'s keys, as sync matches one;
+/// no match records `unmatched`. Throws [ArtifactKeysUnavailable] when a row
+/// names a key [ring] doesn't hold, so the drive syncs from its transactions
+/// instead, which hold what this device can't open. With no [ring] (a public
+/// drive) both names are dropped and record nothing, as sync drops them; a
+/// tag naming the original key records none either. Throws [FormatException] for custom fields that aren't what the
 /// format says.
 Future<void> readArtifactKeyIds(
   GeneratedDatabase db, {
@@ -259,7 +279,8 @@ Future<void> readArtifactKeyIds(
         .customSelect(
           'SELECT rowid AS rid, ${t.entityId} AS entityId, '
           'customGQLTags AS tags, customJsonMetadata AS metadata '
-          'FROM $alias.${t.table} WHERE ${_mentionsKeys('')}',
+          'FROM $alias.${t.table} '
+          'WHERE ${_mentionsKeys('', hasData: t.hasData)}',
         )
         .get();
 
@@ -267,18 +288,21 @@ Future<void> readArtifactKeyIds(
       final storedTags = row.readNullable<String>('tags');
       final storedMetadata = row.readNullable<String>('metadata');
       final tagged = _takeKeyTag(storedTags);
-      final keyId = tagged.keyId;
-      if (keyId != null && (ring == null || ring.byId(keyId) == null)) {
+      // A public drive has no keys: the reserved names are dropped, as sync
+      // drops them, and name nothing.
+      final named = ring == null ? null : tagged.keyId;
+      final keyId = named == originalDriveKeyId ? null : named;
+      if (keyId != null && ring!.byId(keyId) == null) {
         throw ArtifactKeysUnavailable(
           '${t.table} names a drive key this device does not hold',
         );
       }
 
-      // Only a file's metadata carries one: anywhere else it is custom
-      // metadata nobody may keep, as sync drops it.
-      final taken = _takeDataKey(storedMetadata);
+      final taken = t.hasData
+          ? _takeDataKey(storedMetadata)
+          : (metadata: null, dataKey: null);
       String? dataKeyId;
-      if (t.hasData && taken.dataKey != null) {
+      if (ring != null && taken.dataKey != null) {
         dataKeyId = await ringKeyIdOfDataKey(
               taken.dataKey!,
               fileId: row.read<String>('entityId'),
@@ -296,7 +320,12 @@ Future<void> readArtifactKeyIds(
         '${t.hasData ? ', dataDriveKeyId = ?' : ''} WHERE rowid = ?',
         [
           tags == null || tags.isEmpty ? null : jsonEncode(tags),
-          metadata == null || metadata.isEmpty ? null : jsonEncode(metadata),
+          if (!t.hasData)
+            storedMetadata
+          else if (metadata == null || metadata.isEmpty)
+            null
+          else
+            jsonEncode(metadata),
           keyId,
           if (t.hasData) dataKeyId,
           row.read<int>('rid'),

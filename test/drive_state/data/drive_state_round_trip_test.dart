@@ -1606,6 +1606,107 @@ void main() {
       expect(file.dataDriveKeyId, 'unmatched');
     });
 
+    test("a folder's own dataKey stays in its custom metadata, unread",
+        () async {
+      const own = '{"dataKey":"not-a-file-key","colour":"red"}';
+      await producerDb.customStatement(
+          "UPDATE folder_entries SET customJsonMetadata = '$own' "
+          "WHERE id = '$nestedFolderId'");
+
+      final result = await publishAndRead();
+      expect(result.outcome, DriveStateOutcome.used, reason: result.detail);
+      final folder = await (consumerDb.select(consumerDb.folderEntries)
+            ..where((f) => f.id.equals(nestedFolderId)))
+          .getSingle();
+      expect(folder.customJsonMetadata, own);
+      expect(folder.driveKeyId, newerId);
+    });
+
+    test('a row stored as under the original key carries no tag', () async {
+      await producerDb.customStatement(
+          "UPDATE folder_entries SET driveKeyId = '$originalDriveKeyId' "
+          "WHERE id = '$nestedFolderId'");
+      final artifact = await sqlite.exportDriveState(
+        producerDb,
+        driveId: driveId,
+        producer: 'ArDrive-App/test',
+        sink: await createArtifactSink('original'),
+        blockEnd: 900,
+        rowKeys: _RingKeys(producerRing),
+      );
+      final dir = Directory.systemTemp.createTempSync('original');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/a.sqlite')
+        ..writeAsBytesSync(artifact.bytes);
+      await producerDb
+          .customStatement('ATTACH DATABASE ? AS orig', [file.path]);
+      addTearDown(() => producerDb.customStatement('DETACH DATABASE orig'));
+
+      final row = await producerDb.customSelect(
+        'SELECT customGQLTags FROM orig.folder_entries WHERE id = ?',
+        variables: [const Variable<String>(nestedFolderId)],
+      ).getSingle();
+      expect(row.readNullable<String>('customGQLTags'), isNull);
+    });
+
+    test('stored custom tags this device cannot read refuse the export',
+        () async {
+      await producerDb.customStatement(
+          "UPDATE folder_entries SET customGQLTags = '{\"Drive-Key-Id\":1}' "
+          "WHERE id = '$nestedFolderId'");
+      await expectLater(
+        publishArtifact(
+          protection: sealedUnderNewer,
+          rowKeys: _RingKeys(producerRing),
+        ),
+        throwsA(isA<sqlite.ArtifactExportRefused>().having((e) => e.reason,
+            'reason', sqlite.ArtifactExportRefusal.keysUnavailable)),
+      );
+    });
+
+    test("a private page's catalog carries neither the tag nor dataKey",
+        () async {
+      // A stale copy too, which the catalog drops like any other.
+      await producerDb
+          .customStatement('UPDATE file_entries SET customJsonMetadata = '
+              "'{\"dataKey\":\"stale\"}' WHERE id = '$licensedFileId'");
+      final artifact = await sqlite.exportDriveState(
+        producerDb,
+        driveId: driveId,
+        producer: 'ArDrive-App/test',
+        sink: await createArtifactSink('page'),
+        blockEnd: 900,
+        scope: const sqlite.ArtifactScope(rootFolderId),
+      );
+      final dir = Directory.systemTemp.createTempSync('page');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/a.sqlite')
+        ..writeAsBytesSync(artifact.bytes);
+      await producerDb
+          .customStatement('ATTACH DATABASE ? AS page', [file.path]);
+      addTearDown(() => producerDb.customStatement('DETACH DATABASE page'));
+
+      for (final table in [
+        'folder_entries',
+        'file_entries',
+        'folder_revisions',
+        'file_revisions',
+        'drive_revisions',
+      ]) {
+        final rows = await producerDb
+            .customSelect('SELECT customGQLTags AS t, customJsonMetadata AS m '
+                'FROM page.$table')
+            .get();
+        expect(rows, isNotEmpty, reason: table);
+        for (final row in rows) {
+          final both = '${row.readNullable<String>('t')}'
+              '${row.readNullable<String>('m')}';
+          expect(both, isNot(contains('Drive-Key-Id')), reason: table);
+          expect(both, isNot(contains('dataKey')), reason: table);
+        }
+      }
+    });
+
     test('an artifact with no tag opens with the original key', () async {
       final artifact = await publishArtifact(rowKeys: _RingKeys(producerRing));
       final result = await importer.import(

@@ -818,14 +818,20 @@ nothing here adds a column. Each key fact travels where the chain carries it:
   in its `customJsonMetadata`.
 
 `dataKey` appears only where the file's own metadata carried one, so the
-artifact gives a reader nothing the chain wouldn't. Both names are reserved:
-neither is ever custom metadata.
+artifact gives a reader nothing the chain wouldn't. `Drive-Key-Id` is
+reserved on every row; `dataKey` only on a file's, as on the chain. A
+folder's or drive's custom metadata may hold a `dataKey` of its own, which
+travels untouched. The original key is never named: a row under it carries
+no tag, and a reader treats a tag naming `original` as none.
 
 A producer writes these from what it recorded when it read each row, and
 drops any copy an older client stored in the custom fields. It refuses to
 publish when a row names a key it doesn't hold, or when a file's contents are
 under a key it couldn't match: a reader would open that row with the wrong
 key.
+
+A public drive has no keys. Its rows carry neither, and a reader drops any
+copy it finds, as sync does, without reading it.
 
 A reader takes both back out of the custom fields. It matches a `dataKey`
 against its keys, as it would a `dataKey` read from the chain. It refuses the
