@@ -38,8 +38,8 @@ abstract class UploadController {
   /// stopped within the controller's stop timeout: a task of it may still be
   /// posting, and sending again over it could pay twice.
   ///
-  /// [mayProceed] is asked once that attempt has stopped, before anything is
-  /// sent. When it says no, [RetryRefused] is thrown, nothing is sent and the
+  /// [mayProceed] is asked once that attempt has stopped, and again after
+  /// the last wait before anything is sent. When it says no, [RetryRefused] is thrown, nothing is sent and the
   /// failed tasks are kept for a later retry.
   Future<void> retryFailedTasks(Wallet wallet, {bool Function()? mayProceed});
 
@@ -391,6 +391,9 @@ class _UploadController implements UploadController {
     // otherwise report done once the retried tasks are in place, and the
     // retry would be reported finished before it had sent anything.
     await _progressSubscription?.cancel();
+    // And after the last wait before anything is requeued. The tasks are
+    // still the failed ones, and a later retry starts from here.
+    if (mayProceed != null && !mayProceed()) throw RetryRefused();
     _progressStream.close();
     _progressStream = StreamController.broadcast();
 
