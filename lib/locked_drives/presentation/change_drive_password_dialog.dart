@@ -264,7 +264,7 @@ class _ChangeDrivePasswordDialogState extends State<ChangeDrivePasswordDialog> {
         width: kMediumDialogWidth,
         child: Row(
           children: [
-            const ArDriveSpinner(),
+            ArDriveSpinner(semanticsLabel: s.changeDrivePasswordChanging),
             const SizedBox(width: ArDriveSpacing.md),
             Expanded(
               child: Text(
