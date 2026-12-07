@@ -129,6 +129,9 @@ enum DriveStateUploadFailure {
   /// Turbo declined the payment.
   paymentDeclined,
 
+  /// The drive turned read-only before anything was posted.
+  driveReadOnly,
+
   /// Anything else, where nothing may have been posted.
   other,
 }

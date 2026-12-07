@@ -304,8 +304,10 @@ void main() {
   UploadCubit getUploadCubitInstanceWith(
     List<UploadFile> files, {
     ActivityTracker? activityTracker,
+    bool Function(String driveId)? isReadOnly,
   }) {
     final cubit = UploadCubit(
+      isReadOnly: isReadOnly,
       activityTracker: activityTracker ?? MockActivityTracker(),
       arDriveUploadManager: mockArDriveUploadPreparationManager,
       uploadFileSizeChecker: mockUploadFileSizeChecker,
@@ -1364,6 +1366,112 @@ void main() {
                 paidBy: any(named: 'paidBy'),
                 compressTextAndCode: any(named: 'compressTextAndCode'),
               )).thenAnswer((_) async => controller);
+        });
+
+        Future<void> pressUpload(UploadCubit cubit) async {
+          await cubit.startUploadPreparation();
+          cubit.setUploadMethod(
+            UploadMethod.turbo,
+            UploadPaymentMethodInfo(
+              uploadMethod: UploadMethod.turbo,
+              costEstimateTurbo: costEstimate,
+              costEstimateAr: costEstimate,
+              hasNoTurboBalance: false,
+              isTurboUploadPossible: true,
+              arBalance: '0',
+              sufficientArBalance: true,
+              turboCredits: '0',
+              sufficentCreditsBalance: true,
+              freeStatus: FreeUploadStatus.free,
+              totalSize: 1,
+            ),
+            true,
+          );
+          await cubit.startUpload(uploadPlanForAr: await plan());
+        }
+
+        void nothingWasSent() =>
+            verifyNever(() => mockUploadRepository.uploadFiles(
+                  files: any(named: 'files'),
+                  targetDrive: any(named: 'targetDrive'),
+                  conflictingFiles: any(named: 'conflictingFiles'),
+                  licenseStateConfigured: any(named: 'licenseStateConfigured'),
+                  targetFolder: any(named: 'targetFolder'),
+                  uploadMethod: any(named: 'uploadMethod'),
+                  uploadThumbnail: any(named: 'uploadThumbnail'),
+                  paidBy: any(named: 'paidBy'),
+                  compressTextAndCode: any(named: 'compressTextAndCode'),
+                ));
+
+        test('refused, sending nothing, on a drive read-only at Upload',
+            () async {
+          clearInteractions(mockUploadRepository);
+          clearInteractions(mockProfileCubit);
+          final cubit = getUploadCubitInstanceWith(tNoConflictingFiles,
+              activityTracker: tracker, isReadOnly: (_) => true);
+          addTearDown(cubit.close);
+
+          await pressUpload(cubit);
+
+          expect(cubit.state, UploadFailure(error: UploadErrors.driveReadOnly));
+          expect(tracker.isUploading, isFalse);
+          verifyNever(() => mockProfileCubit!.checkIfWalletMismatch());
+          nothingWasSent();
+        });
+
+        test(
+            'refused on a drive that turns read-only during the wallet check, '
+            'and Upload works again once it is writable', () async {
+          clearInteractions(mockUploadRepository);
+          var readOnly = false;
+          when(() => mockProfileCubit!.checkIfWalletMismatch())
+              .thenAnswer((_) async {
+            readOnly = true;
+            return false;
+          });
+          final cubit = getUploadCubitInstanceWith(tNoConflictingFiles,
+              activityTracker: tracker, isReadOnly: (_) => readOnly);
+          addTearDown(cubit.close);
+          final states = <UploadState>[];
+          final sub = cubit.stream.listen(states.add);
+          addTearDown(sub.cancel);
+
+          await pressUpload(cubit);
+          await Future<void>.delayed(Duration.zero);
+          expect(cubit.state, UploadFailure(error: UploadErrors.driveReadOnly));
+          expect(states.whereType<UploadSigningInProgress>(), isEmpty,
+              reason: 'nothing is offered for signing');
+          nothingWasSent();
+
+          // The files are ignored, or their password entered.
+          readOnly = false;
+          when(() => mockProfileCubit!.checkIfWalletMismatch())
+              .thenAnswer((_) async => false);
+          await cubit.startUpload(uploadPlanForAr: await plan());
+          expect(tracker.isUploading, isTrue, reason: 'upload started');
+        });
+
+        test('refused on a drive that turns read-only just before sending',
+            () async {
+          clearInteractions(mockUploadRepository);
+          var readOnly = false;
+          when(() => mockProfileCubit!.isCurrentProfileArConnect())
+              .thenAnswer((_) async {
+            readOnly = true;
+            return false;
+          });
+          addTearDown(() =>
+              when(() => mockProfileCubit!.isCurrentProfileArConnect())
+                  .thenAnswer((_) async => false));
+          final cubit = getUploadCubitInstanceWith(tNoConflictingFiles,
+              activityTracker: tracker, isReadOnly: (_) => readOnly);
+          addTearDown(cubit.close);
+
+          await pressUpload(cubit);
+
+          expect(cubit.state, UploadFailure(error: UploadErrors.driveReadOnly));
+          expect(tracker.isUploading, isFalse);
+          nothingWasSent();
         });
 
         Future<UploadCubit> startedUpload() async {

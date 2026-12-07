@@ -5,6 +5,7 @@ import 'package:ardrive/blocs/upload/upload_cubit.dart' show UploadMethod;
 import 'package:ardrive/drive_state/data/arweave_drive_state_uploader.dart';
 import 'package:ardrive/drive_state/domain/drive_state_creation_service.dart';
 import 'package:ardrive/drive_state/domain/drive_state_entity.dart';
+import 'package:ardrive/drive_state/domain/drive_state_uploader.dart';
 import 'package:ardrive/entities/profile_types.dart';
 import 'package:ardrive/services/arconnect/arconnect_prompt.dart';
 import 'package:ardrive/turbo/services/upload_service.dart';
@@ -245,6 +246,74 @@ void main() {
             dataItem: any(named: 'dataItem'),
             wallet: any(named: 'wallet'),
           ));
+    });
+
+    ArweaveDriveStateUploader uploaderWith(bool Function() readOnly) =>
+        ArweaveDriveStateUploader(
+          arweave: arweave,
+          turboUploadService: turboUploadService,
+          profileCubit: profileCubit,
+          tabVisibility: tabVisibility,
+          isReadOnly: (driveId) => driveId == 'drive-id' && readOnly(),
+        );
+
+    test(
+        'a drive that turns read-only during the wallet check publishes '
+        'nothing and prepares nothing', () async {
+      var readOnly = false;
+      when(() => profileCubit.logoutIfWalletMismatch()).thenAnswer((_) async {
+        readOnly = true;
+        return false;
+      });
+
+      final result = await uploaderWith(() => readOnly)
+          .publish(artifact(), method: UploadMethod.turbo);
+
+      expect(result.isFailed, isTrue);
+      expect(result.failure, DriveStateUploadFailure.driveReadOnly);
+      verifyNever(() => arweave.prepareEntityDataItem(any(), any(),
+          skipSignature: any(named: 'skipSignature')));
+    });
+
+    for (final method in [UploadMethod.turbo, UploadMethod.ar]) {
+      test(
+          'a drive that turns read-only while signing publishes nothing '
+          '(${method.name})', () async {
+        var readOnly = false;
+        when(() => dataItem.sign(any())).thenAnswer((_) async {
+          readOnly = true;
+          return Uint8List(0);
+        });
+        when(() => transaction.sign(any())).thenAnswer((_) async {
+          readOnly = true;
+        });
+
+        final result = await uploaderWith(() => readOnly)
+            .publish(artifact(), method: method);
+
+        expect(readOnly, isTrue, reason: 'signing ran');
+        expect(result.isFailed, isTrue);
+        expect(result.failure, DriveStateUploadFailure.driveReadOnly);
+        verifyNever(() => turboUploadService.postDataItem(
+              dataItem: any(named: 'dataItem'),
+              wallet: any(named: 'wallet'),
+            ));
+        verifyNever(() => arweave.uploadTx(any(),
+            maxConcurrentUploadCount: any(named: 'maxConcurrentUploadCount'),
+            onTransactionPosted: any(named: 'onTransactionPosted')));
+      });
+    }
+
+    test('another drive being read-only changes nothing', () async {
+      final result = await ArweaveDriveStateUploader(
+        arweave: arweave,
+        turboUploadService: turboUploadService,
+        profileCubit: profileCubit,
+        tabVisibility: tabVisibility,
+        isReadOnly: (driveId) => driveId == 'another-drive',
+      ).publish(artifact(), method: UploadMethod.turbo);
+
+      expect(result.isPublished, isTrue);
     });
 
     test('a wallet switched mid-flow publishes nothing', () async {

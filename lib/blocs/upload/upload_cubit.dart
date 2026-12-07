@@ -58,7 +58,9 @@ class UploadCubit extends Cubit<UploadState> {
     required CreateManifestCubit createManifestCubit,
     bool uploadFolders = false,
     bool autoReplaceConflicts = false,
+    bool Function(String driveId)? isReadOnly,
   })  : _isUploadFolders = uploadFolders,
+        _isReadOnly = isReadOnly,
         _parentFolderId = parentFolderId,
         _driveId = driveId,
         _profileCubit = profileCubit,
@@ -102,6 +104,20 @@ class UploadCubit extends Cubit<UploadState> {
   final String _driveId;
   final String _parentFolderId;
   final bool _autoReplaceConflicts;
+
+  /// Whether a drive is read-only now (`ReadOnlyDrives.isReadOnly`): it can
+  /// turn so while the review is open, or while Upload waits on the wallet.
+  final bool Function(String driveId)? _isReadOnly;
+
+  /// Refuses a new upload when the drive is read-only now. Nothing has been
+  /// sent; uploads already sending are left to finish.
+  bool _refusedAsReadOnly() {
+    if (!(_isReadOnly?.call(_driveId) ?? false)) return false;
+    logger.w('Not uploading: the drive is read-only');
+    _uploadIsInProgress = false;
+    emit(UploadFailure(error: UploadErrors.driveReadOnly));
+    return true;
+  }
 
   /// Utils for test
   @visibleForTesting
@@ -1019,6 +1035,7 @@ class UploadCubit extends Cubit<UploadState> {
     if (_uploadIsInProgress) {
       return;
     }
+    if (_refusedAsReadOnly()) return;
 
     // Taken before anything is awaited, so a second press while the first is
     // still reading the manifest finds it taken. Every way out below that
@@ -1084,6 +1101,8 @@ class UploadCubit extends Cubit<UploadState> {
       emit(UploadWalletMismatch());
       return;
     }
+    // Again after that wait.
+    if (_refusedAsReadOnly()) return;
 
     emit(
       UploadSigningInProgress(
@@ -1113,6 +1132,8 @@ class UploadCubit extends Cubit<UploadState> {
     } else {
       _containsLargeTurboUpload = false;
     }
+    // And last before anything is signed or sent.
+    if (_refusedAsReadOnly()) return;
 
     if (_isUploadFolders) {
       await _uploadFolders(

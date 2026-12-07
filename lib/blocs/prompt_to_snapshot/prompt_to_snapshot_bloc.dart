@@ -96,10 +96,15 @@ class PromptToSnapshotBloc
     );
   }
 
+  /// Counts selections, so a prompt still deciding about one the person has
+  /// since moved off is dropped.
+  int _selection = 0;
+
   Future<void> _onDriveSelected(
     SelectedDrive event,
     Emitter<PromptToSnapshotState> emit,
   ) async {
+    final selection = ++_selection;
     if (_isSyncRunning) {
       _debouncer.cancel();
       return;
@@ -140,6 +145,7 @@ class PromptToSnapshotBloc
     await _debouncer.run(() async {
       // Again after the wait: the drive may have turned read-only.
       final stillWritable = await _hasWritePermission(event.driveId);
+      if (selection != _selection) return;
       final stateIsIdle = state is PromptToSnapshotIdle;
       final wouldDriveBenefitFromSnapshot = event.driveId != null &&
           CountOfTxsSyncedWithGql.wouldDriveBenefitFromSnapshot(

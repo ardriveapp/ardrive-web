@@ -88,15 +88,36 @@ class ArweaveDriveStateUploader implements DriveStateUploader {
   final ProfileCubit _profileCubit;
   final TabVisibilitySingleton _tabVisibility;
 
+  /// Whether a drive is read-only now (`ReadOnlyDrives.isReadOnly`). Asked
+  /// again after the wallet check and after signing, the waits a drive can
+  /// turn read-only in; nothing is posted for one that did.
+  final bool Function(String driveId)? _isReadOnly;
+
   ArweaveDriveStateUploader({
     required ArweaveService arweave,
     required TurboUploadService turboUploadService,
     required ProfileCubit profileCubit,
     required TabVisibilitySingleton tabVisibility,
-  })  : _arweave = arweave,
+    bool Function(String driveId)? isReadOnly,
+  })  : _isReadOnly = isReadOnly,
+        _arweave = arweave,
         _turboUploadService = turboUploadService,
         _profileCubit = profileCubit,
         _tabVisibility = tabVisibility;
+
+  bool _readOnly(PreparedDriveStateArtifact artifact) {
+    final readOnly = _isReadOnly?.call(artifact.driveId) ?? false;
+    if (readOnly) {
+      logger.w('[drive-state] refusing to publish: the drive is read-only');
+    }
+    return readOnly;
+  }
+
+  static const _refusedAsReadOnly = DriveStateUploadResult.failed(
+    'Some of this drive needs another password, so it is read-only. '
+    'Nothing was uploaded and nothing was spent.',
+    failure: DriveStateUploadFailure.driveReadOnly,
+  );
 
   @override
   Future<DriveStateUploadResult> publish(
@@ -133,6 +154,8 @@ class ArweaveDriveStateUploader implements DriveStateUploader {
       );
     }
 
+    if (_readOnly(artifact)) return _refusedAsReadOnly;
+
     final wallet = profile.user.wallet;
     final isArConnectProfile = await _profileCubit.isCurrentProfileArConnect();
     final useTurbo = method == UploadMethod.turbo;
@@ -152,6 +175,7 @@ class ArweaveDriveStateUploader implements DriveStateUploader {
           isArConnectProfile,
         );
         await _signDataItem(dataItem, wallet, isArConnectProfile);
+        if (_readOnly(artifact)) return _refusedAsReadOnly;
 
         logger.i('[drive-state] posting artifact ${dataItem.id} to Turbo');
         await _turboUploadService.postDataItem(
@@ -167,6 +191,7 @@ class ArweaveDriveStateUploader implements DriveStateUploader {
 
       final tx = await _prepareTx(artifact, wallet, isArConnectProfile);
       await _signTx(tx, wallet, isArConnectProfile);
+      if (_readOnly(artifact)) return _refusedAsReadOnly;
 
       logger.i('[drive-state] posting artifact ${tx.id} to Arweave');
       // Chunked, one request at a time, exactly as a snapshot is posted: an

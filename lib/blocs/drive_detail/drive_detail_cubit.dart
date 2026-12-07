@@ -1351,6 +1351,7 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
             );
             _lastReadOnly = readOnlyNow;
           }
+          _rebindSelectedItem(currentFolderContents);
 
           if (state != null) {
             emit(
@@ -1430,6 +1431,7 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
               );
               _lastReadOnly = readOnlyAtFirstDraw;
             }
+            _rebindSelectedItem(currentFolderContents);
 
             emit(
               DriveDetailLoadSuccess(
@@ -1728,6 +1730,17 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
   ArDriveDataTableItem? _selectedItem;
 
   ArDriveDataTableItem? get selectedItem => _selectedItem;
+
+  /// [_selectedItem] as [contents] draws it: the same item, with the write
+  /// permission its row was just given. Kept as it was when the folder
+  /// doesn't hold it (the drive itself, or an item moved away).
+  void _rebindSelectedItem(List<ArDriveDataTableItem> contents) {
+    final selected = _selectedItem;
+    if (selected == null) return;
+    _selectedItem =
+        contents.where((item) => item.id == selected.id).firstOrNull ??
+            selected;
+  }
 
   /// Whether the details panel is open, which is not the same as there being
   /// a selected item: a click selects a row and leaves a closed panel closed.
