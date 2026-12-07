@@ -1178,7 +1178,19 @@ class UploadCubit extends Cubit<UploadState> {
     _holdUploadingFlag();
     emit(UploadPreparationInProgress());
     try {
-      await controller.retryFailedTasks(_auth.currentUser.wallet);
+      await controller.retryFailedTasks(
+        _auth.currentUser.wallet,
+        // Again once the attempt before has stopped: that wait can be long.
+        mayProceed: () => !(_isReadOnly?.call(_driveId) ?? false),
+      );
+    } on RetryRefused {
+      logger.w('Not retrying the upload: the drive turned read-only');
+      emit(UploadFailure(
+        error: current.error,
+        failedTasks: current.failedTasks,
+        controller: controller,
+        retryRefusedReadOnly: true,
+      ));
     } on PreviousAttemptStillRunning {
       // Nothing was sent. Back to where the person pressed Upload, with Upload
       // still there and a word on why nothing happened.
