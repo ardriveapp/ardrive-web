@@ -67,12 +67,12 @@ void main() {
           task: t.copyWith(status: UploadStatus.inProgress));
       await Future<void>.delayed(const Duration(milliseconds: 20));
       return UploadResult(
-          success: false,
-          error: MetadataTransactionUploadException(
-            message: 'refused',
-            error: UnderFundException(message: '402'),
-          ),
-        );
+        success: false,
+        error: MetadataTransactionUploadException(
+          message: 'refused',
+          error: UnderFundException(message: '402'),
+        ),
+      );
     });
     controller.sendTasks(MockWallet());
     await Future<void>.delayed(const Duration(milliseconds: 300));
@@ -107,5 +107,69 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 300));
 
     expect(done, hasLength(1));
+  });
+
+  test(
+      'a retry its check refuses once the attempt before has stopped sends '
+      'nothing and keeps the failed tasks', () async {
+    final dispatcher = MockUploadDispatcher();
+    final controller = UploadController(
+      StreamController<UploadProgress>(),
+      dispatcher,
+      numOfWorkers: 1,
+      maxTasksPerWorker: 1,
+    );
+    final metadata = MockARFSFileUploadMetadata();
+    when(() => metadata.size).thenReturn(10);
+    final task = FileUploadTask(
+      file: MockIOFile(),
+      metadata: metadata,
+      content: [metadata],
+      type: UploadType.turbo,
+      uploadThumbnail: false,
+    );
+    final errors = <List<UploadTask>>[];
+    controller.onError(errors.add);
+    controller.onDone((_) {});
+    controller.onProgressChange((_) {});
+    controller.addTask(task);
+
+    var sends = 0;
+    when(() => dispatcher.send(
+          task: any(named: 'task'),
+          wallet: any(named: 'wallet'),
+          controller: any(named: 'controller'),
+          verifyCancel: any(named: 'verifyCancel'),
+        )).thenAnswer((inv) async {
+      sends++;
+      final t = inv.namedArguments[#task] as UploadTask;
+      controller.updateProgress(
+          task: t.copyWith(status: UploadStatus.preparationDone));
+      controller.updateProgress(
+          task: t.copyWith(status: UploadStatus.inProgress));
+      return UploadResult(
+        success: false,
+        error: MetadataTransactionUploadException(
+          message: 'refused',
+          error: UnderFundException(message: '402'),
+        ),
+      );
+    });
+    controller.sendTasks(MockWallet());
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(errors, isNotEmpty);
+    expect(sends, 1);
+
+    await expectLater(
+      controller.retryFailedTasks(MockWallet(), mayProceed: () => false),
+      throwsA(isA<RetryRefused>()),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(sends, 1, reason: 'nothing was sent');
+
+    // The kept tasks go once it may.
+    await controller.retryFailedTasks(MockWallet(), mayProceed: () => true);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(sends, 2);
   });
 }
