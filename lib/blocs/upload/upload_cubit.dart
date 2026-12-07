@@ -1160,6 +1160,19 @@ class UploadCubit extends Cubit<UploadState> {
     if (_retrying || current is! UploadFailure) return;
     final controller = current.controller;
     if (controller == null) return;
+    // Nothing new is sent to a drive that turned read-only, paid transfers
+    // included: the failed files and their controller are kept, so Retry
+    // works again once the drive is writable.
+    if (_isReadOnly?.call(_driveId) ?? false) {
+      logger.w('Not retrying the upload: the drive is read-only');
+      emit(UploadFailure(
+        error: current.error,
+        failedTasks: current.failedTasks,
+        controller: controller,
+        retryRefusedReadOnly: true,
+      ));
+      return;
+    }
     _retrying = true;
     // The failure lowered the flag; the retry writes files again.
     _holdUploadingFlag();

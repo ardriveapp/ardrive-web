@@ -23,10 +23,11 @@ void main() {
     buildSignature: '',
   );
   late ArweaveService service;
+  late MockConfigService configService;
   final wallet = getTestWallet();
 
   setUp(() {
-    final configService = MockConfigService();
+    configService = MockConfigService();
     when(() => configService.config).thenReturn(AppConfig(
       allowedDataItemSizeForTurbo: 0,
       stripePublishableKey: '',
@@ -60,6 +61,27 @@ void main() {
       );
     });
   }
+
+  test('a drive that turns read-only while the item is prepared is not signed',
+      () async {
+    var checks = 0;
+    final turning = ArweaveService(
+      Arweave(api: ArweaveApi(gatewayUrl: Uri.parse('https://example.test'))),
+      MockArDriveCrypto(),
+      MockDriveDao(),
+      configService,
+      // Writable when preparing starts, read-only by the time it would sign.
+      isDriveReadOnly: (_) => ++checks > 1,
+    );
+    await expectLater(
+      turning.prepareEntityDataItem(
+        FolderEntity(id: 'folder', driveId: 'drive', name: 'Photos'),
+        wallet,
+      ),
+      throwsA(isA<DriveReadOnlyException>()),
+    );
+    expect(checks, 2);
+  });
 
   test('a write to another drive is prepared as before', () async {
     final item = await service.prepareEntityDataItem(

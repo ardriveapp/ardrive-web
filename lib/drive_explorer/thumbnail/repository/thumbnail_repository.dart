@@ -199,6 +199,8 @@ class ThumbnailRepository {
     var fileEntry = await (_driveDao.select(_driveDao.fileEntries)
           ..where((tbl) => tbl.id.equals(fileId)))
         .getSingle();
+    // Before the images are uploaded: their metadata write would be refused.
+    _arweaveService.refuseReadOnlyDrive(fileEntry.driveId);
 
     final existing = _variantsOf(fileEntry.thumbnail);
     final missing = missingThumbnailsOf(
