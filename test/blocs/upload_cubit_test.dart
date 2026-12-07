@@ -462,6 +462,33 @@ void main() {
       ],
     );
 
+    test(
+        'on a drive that turned read-only, sends nothing and keeps the failed '
+        'files, so Retry works once it is writable', () async {
+      var readOnly = true;
+      when(() => controller.retryFailedTasks(any())).thenAnswer((_) async {});
+      final cubit = getUploadCubitInstanceWith([], isReadOnly: (_) => readOnly);
+      addTearDown(cubit.close);
+      cubit.emit(UploadFailure(
+        error: UploadErrors.turboPaymentRequired,
+        controller: controller,
+      ));
+
+      await cubit.retryUploads();
+      expect(
+        cubit.state,
+        isA<UploadFailure>()
+            .having((s) => s.retryRefusedReadOnly, 'refused', isTrue)
+            .having((s) => s.error, 'error', UploadErrors.turboPaymentRequired)
+            .having((s) => s.controller, 'controller', controller),
+      );
+      verifyNever(() => controller.retryFailedTasks(any()));
+
+      readOnly = false;
+      await cubit.retryUploads();
+      verify(() => controller.retryFailedTasks(any())).called(1);
+    });
+
     blocTest<UploadCubit, UploadState>(
       'a second press while the retry starts is ignored',
       build: () {

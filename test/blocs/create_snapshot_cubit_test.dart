@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:ardrive/blocs/create_snapshot/create_snapshot_cubit.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
@@ -589,6 +590,37 @@ void main() {
           nothingWasPrepared();
         });
 
+        test(
+            'on a drive that turns read-only while preparing, signs nothing '
+            'and does not wait for the tab', () async {
+          var readOnly = false;
+          final item = _SignRecordingDataItem();
+          when(() => arweave.prepareEntityDataItem(any(), any(),
+                  skipSignature: any(named: 'skipSignature')))
+              .thenAnswer((_) async {
+            readOnly = true;
+            return item;
+          });
+          // An ArConnect profile in a background tab: a refusal must not be
+          // mistaken for a signature waiting on the tab.
+          when(() => profileCubit.isCurrentProfileArConnect())
+              .thenAnswer((_) async => true);
+          when(() => tabVisibility.isTabFocused()).thenReturn(false);
+          addTearDown(() {
+            when(() => profileCubit.isCurrentProfileArConnect())
+                .thenAnswer((_) async => false);
+            when(() => tabVisibility.isTabFocused()).thenReturn(true);
+          });
+          final cubit = build(isReadOnly: (_) => readOnly);
+          addTearDown(cubit.close);
+
+          await confirm(cubit);
+
+          expect(cubit.state, isA<SnapshotUploadFailure>());
+          expect(item.signed, isFalse);
+          verifyNever(() => tabVisibility.onTabGetsFocusedFuture(any()));
+        });
+
         for (final turbo in [true, false]) {
           test(
               'on a drive that turns read-only while signing, fails and posts '
@@ -1042,4 +1074,15 @@ void main() {
       });
     },
   );
+}
+
+/// A data item that only records whether it was signed.
+class _SignRecordingDataItem extends Fake implements DataItem {
+  bool signed = false;
+
+  @override
+  Future<Uint8List> sign(Signer signer) async {
+    signed = true;
+    return Uint8List(0);
+  }
 }
