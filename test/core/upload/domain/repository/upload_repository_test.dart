@@ -1,3 +1,4 @@
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'dart:async';
 
 import 'package:ardrive/authentication/ardrive_auth.dart';
@@ -19,6 +20,7 @@ import 'package:mocktail/mocktail.dart';
 
 import '../../../../test_utils/utils.dart';
 import '../../../../utils/io_utils_test.dart';
+import '../../../../test_utils/drive_key_stubs.dart';
 
 class MockArDriveUploader extends Mock implements ArDriveUploader {}
 
@@ -58,7 +60,7 @@ void main() {
 
       registerFallbackValue(getTestWallet());
       registerFallbackValue(UploadType.d2n);
-      registerFallbackValue(SecretKey([1, 2, 3, 4, 5]));
+      registerFallbackValue(SecretKey(List.filled(32, 7)));
     });
 
     group('uploadFiles', () {
@@ -140,12 +142,13 @@ void main() {
         when(() => mockDrive.privacy).thenReturn('private');
         when(() => mockDrive.id).thenReturn('drive-id');
         when(() => mockFolderEntry.id).thenReturn('folder-id');
-        when(() => mockDriveDao.getDriveKey(any(), any())).thenAnswer(
-            (_) async => DriveKey(SecretKey([1, 2, 3, 4, 5]), true));
+        stubDriveKeys(mockDriveDao,
+            driveKey: DriveKey(SecretKey(List.filled(32, 7)), true),
+            anyProfile: true);
         when(() => mockArDriveUploader.uploadFiles(
               files: [(metadataArgs, file)],
               wallet: any(named: 'wallet'),
-              driveKey: SecretKey([1, 2, 3, 4, 5]),
+              driveKey: SecretKey(List.filled(32, 7)),
               uploadThumbnail: false,
               type: UploadType.d2n,
             )).thenAnswer((_) async => mockUploadController);
@@ -169,10 +172,64 @@ void main() {
         verify(() => mockArDriveUploader.uploadFiles(
               files: [(metadataArgs, file)],
               wallet: any(named: 'wallet'),
-              driveKey: SecretKey([1, 2, 3, 4, 5]),
+              driveKey: SecretKey(List.filled(32, 7)),
               uploadThumbnail: false,
               type: UploadType.d2n,
             )).called(1);
+      });
+
+      test(
+          'on a drive whose password changed, uploads use the newest key and '
+          'name it', () async {
+        const keyId1 = '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10';
+        final file = await IOFile.fromData(Uint8List(0),
+            name: 'dummy_file.txt', lastModifiedDate: DateTime.now());
+        final mockDrive = MockDrive();
+        final mockFolderEntry = MockFolderEntry();
+        final mockUploadController = MockUploadController();
+
+        when(() => mockArDriveAuth.currentUser).thenReturn(getTestUser());
+        when(() => mockDrive.privacy).thenReturn('private');
+        when(() => mockDrive.id).thenReturn('drive-id');
+        when(() => mockFolderEntry.id).thenReturn('folder-id');
+        when(() => mockDriveDao.getDriveKeyRing(any(),
+                profileKey: any(named: 'profileKey')))
+            .thenAnswer((_) async => DriveKeyRing.stored(
+                  current: DriveKeyVersion(keyId1, List.filled(32, 9)),
+                  earlier: [
+                    DriveKeyVersion(originalDriveKeyId, List.filled(32, 7)),
+                  ],
+                ));
+        when(() => mockArDriveUploader.uploadFiles(
+              files: any(named: 'files'),
+              wallet: any(named: 'wallet'),
+              driveKey: any(named: 'driveKey'),
+              uploadThumbnail: false,
+              type: UploadType.d2n,
+            )).thenAnswer((_) async => mockUploadController);
+        when(() => mockUploadController.onCompleteTask(any()))
+            .thenAnswer((_) async => {});
+
+        await uploadRepository.uploadFiles(
+          files: [UploadFile(ioFile: file, parentFolderId: 'folder-id')],
+          targetDrive: mockDrive,
+          conflictingFiles: {},
+          targetFolder: mockFolderEntry,
+          uploadMethod: UploadMethod.ar,
+          uploadThumbnail: false,
+        );
+
+        final captured = verify(() => mockArDriveUploader.uploadFiles(
+              files: captureAny(named: 'files'),
+              wallet: any(named: 'wallet'),
+              driveKey: captureAny(named: 'driveKey'),
+              uploadThumbnail: false,
+              type: UploadType.d2n,
+            )).captured;
+        final files = captured[0] as List<(ARFSUploadMetadataArgs, IOFile)>;
+        expect(files.single.$1.driveKeyId, keyId1);
+        expect(await (captured[1] as SecretKey).extractBytes(),
+            List.filled(32, 9));
       });
 
       test('should upload public files successfully with names and no license',
@@ -254,13 +311,14 @@ void main() {
         when(() => mockDrive.privacy).thenReturn('private');
         when(() => mockDrive.id).thenReturn('drive-id');
         when(() => mockFolderEntry.id).thenReturn('folder-id');
-        when(() => mockDriveDao.getDriveKey(any(), any())).thenAnswer(
-            (_) async => DriveKey(SecretKey([1, 2, 3, 4, 5]), true));
+        stubDriveKeys(mockDriveDao,
+            driveKey: DriveKey(SecretKey(List.filled(32, 7)), true),
+            anyProfile: true);
         when(() => mockArDriveUploader.uploadFiles(
               files: [(metadataArgs, file)],
               wallet: any(named: 'wallet'),
               uploadThumbnail: false,
-              driveKey: SecretKey([1, 2, 3, 4, 5]),
+              driveKey: SecretKey(List.filled(32, 7)),
               type: UploadType.d2n,
             )).thenAnswer((_) async => mockUploadController);
         when(() => mockUploadController.onCompleteTask(any()))
@@ -283,7 +341,7 @@ void main() {
         verify(() => mockArDriveUploader.uploadFiles(
               files: [(metadataArgs, file)],
               wallet: any(named: 'wallet'),
-              driveKey: SecretKey([1, 2, 3, 4, 5]),
+              driveKey: SecretKey(List.filled(32, 7)),
               uploadThumbnail: false,
               type: UploadType.d2n,
             )).called(1);
@@ -403,14 +461,15 @@ void main() {
         when(() => mockDrive.privacy).thenReturn('private');
         when(() => mockDrive.id).thenReturn('drive-id');
         when(() => mockFolderEntry.id).thenReturn('folder-id');
-        when(() => mockDriveDao.getDriveKey(any(), any())).thenAnswer(
-            (_) async => DriveKey(SecretKey([1, 2, 3, 4, 5]), true));
+        stubDriveKeys(mockDriveDao,
+            driveKey: DriveKey(SecretKey(List.filled(32, 7)), true),
+            anyProfile: true);
         when(() => mockArDriveUploader.uploadFiles(
               files: [(metadataArgs, file)],
               wallet: any(named: 'wallet'),
               uploadThumbnail: false,
               type: UploadType.d2n,
-              driveKey: SecretKey([1, 2, 3, 4, 5]),
+              driveKey: SecretKey(List.filled(32, 7)),
             )).thenAnswer((_) async => mockUploadController);
         when(() => mockUploadController.onCompleteTask(any()))
             .thenAnswer((_) async => {});
@@ -433,7 +492,7 @@ void main() {
         verify(() => mockArDriveUploader.uploadFiles(
               files: [(metadataArgs, file)],
               wallet: any(named: 'wallet'),
-              driveKey: SecretKey([1, 2, 3, 4, 5]),
+              driveKey: SecretKey(List.filled(32, 7)),
               uploadThumbnail: false,
               type: UploadType.d2n,
             )).called(1);

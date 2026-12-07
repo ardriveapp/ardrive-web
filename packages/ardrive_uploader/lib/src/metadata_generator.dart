@@ -85,6 +85,7 @@ class ARFSUploadMetadataGenerator
               .map((e) => Tag(e.key, e.value))
               .toList(),
           assignedName: arguments.assignedName,
+          driveKeyId: arguments.driveKeyId,
         ),
       );
 
@@ -119,6 +120,7 @@ class ARFSUploadMetadataGenerator
           entity: EntityType.folder,
           contentType: contentType,
           isPrivate: arguments.isPrivate,
+          driveKeyId: arguments.driveKeyId,
         ),
       );
 
@@ -185,6 +187,11 @@ class ARFSUploadMetadataArgs extends Equatable {
   final String? fallbackTxId;
   final List<String>? paidBy;
 
+  /// The id of the drive key a private entity is encrypted with, written as
+  /// its `Drive-Key-Id` tag (docs/ArweaveFS.md, "Drive key versions"). Null
+  /// for the drive's original key, which carries no tag.
+  final String? driveKeyId;
+
   /// The file is part of a deployment (a folder upload with a root
   /// `index.html`) and may be gzipped. Ignored for private drives.
   final bool compressDeployment;
@@ -199,6 +206,7 @@ class ARFSUploadMetadataArgs extends Equatable {
     String? assignedName,
     String? fallbackTxId,
     List<String>? paidBy,
+    String? driveKeyId,
   }) {
     return ARFSUploadMetadataArgs(
       driveId: driveId,
@@ -209,6 +217,7 @@ class ARFSUploadMetadataArgs extends Equatable {
       assignedName: assignedName,
       fallbackTxId: fallbackTxId,
       paidBy: paidBy,
+      driveKeyId: driveKeyId,
     );
   }
 
@@ -220,6 +229,7 @@ class ARFSUploadMetadataArgs extends Equatable {
     String? parentFolderId,
     String? entityId,
     List<String>? paidBy,
+    String? driveKeyId,
   }) {
     return ARFSUploadMetadataArgs(
       driveId: driveId,
@@ -228,6 +238,7 @@ class ARFSUploadMetadataArgs extends Equatable {
       parentFolderId: parentFolderId,
       type: type,
       paidBy: paidBy,
+      driveKeyId: driveKeyId,
     );
   }
 
@@ -254,6 +265,7 @@ class ARFSUploadMetadataArgs extends Equatable {
     this.fallbackTxId,
     this.paidBy,
     this.compressDeployment = false,
+    this.driveKeyId,
   });
 
   @override
@@ -267,6 +279,7 @@ class ARFSUploadMetadataArgs extends Equatable {
         licenseAdditionalTags,
         assignedName,
         compressDeployment,
+        driveKeyId,
       ];
 }
 
@@ -290,6 +303,8 @@ class ARFSTagsGenerator implements TagsGenerator<ARFSTagsArgs> {
     final dataItemTags = [
       ...appTags(_appInfoServices),
       Tag(EntityTag.contentType, arguments.contentType),
+      // The contents are encrypted with the same key as the metadata.
+      ..._driveKeyIdTags(arguments),
       if (arguments.licenseDefinitionTxId != null) ...[
         Tag(LicenseTag.licenseDefinitionTxId, arguments.licenseDefinitionTxId!),
         if (arguments.licenseAdditionalTags != null)
@@ -304,6 +319,14 @@ class ARFSTagsGenerator implements TagsGenerator<ARFSTagsArgs> {
       'entity': entityMedataTags,
     };
   }
+
+  /// `Drive-Key-Id` for a private entity under a key other than the
+  /// drive's original; nothing otherwise, so an unchanged drive's uploads are
+  /// as before.
+  List<Tag> _driveKeyIdTags(ARFSTagsArgs arguments) =>
+      (arguments.isPrivate ?? false) && arguments.driveKeyId != null
+          ? [Tag(EntityTag.driveKeyId, arguments.driveKeyId!)]
+          : const [];
 
   List<Tag> _entityTags(
     ARFSTagsArgs arguments,
@@ -329,6 +352,7 @@ class ARFSTagsGenerator implements TagsGenerator<ARFSTagsArgs> {
     tags.add(Tag(EntityTag.contentType, contentType));
 
     tags.add(Tag(EntityTag.arFs, appInfo.arfsVersion));
+    tags.addAll(_driveKeyIdTags(arguments));
 
     switch (arguments.entity) {
       case EntityType.file:
@@ -441,6 +465,7 @@ class ARFSTagsArgs extends Equatable {
   final String? licenseDefinitionTxId;
   final List<Tag>? licenseAdditionalTags;
   final String? assignedName;
+  final String? driveKeyId;
 
   ARFSTagsArgs({
     this.driveId,
@@ -452,6 +477,7 @@ class ARFSTagsArgs extends Equatable {
     this.licenseDefinitionTxId,
     this.licenseAdditionalTags,
     this.assignedName,
+    this.driveKeyId,
   });
 
   @override
@@ -465,5 +491,6 @@ class ARFSTagsArgs extends Equatable {
         licenseDefinitionTxId,
         licenseAdditionalTags,
         assignedName,
+        driveKeyId,
       ];
 }

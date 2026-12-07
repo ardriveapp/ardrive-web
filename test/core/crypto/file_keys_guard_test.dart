@@ -29,7 +29,6 @@ const allowed = <String, ({int calls, String why})>{
     calls: 1,
     why: 'file metadata, encrypted and decrypted with the drive'
   ),
-  'lib/utils/upload_plan_utils.dart': (calls: 1, why: 'upload'),
   'lib/services/arweave/arweave_service.dart': (
     calls: 1,
     why: "sync: which ring key a file's dataKey was made from"

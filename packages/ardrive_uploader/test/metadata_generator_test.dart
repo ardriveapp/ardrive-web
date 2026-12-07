@@ -361,6 +361,63 @@ void main() {
     );
   });
 
+  group('Drive-Key-Id (docs/ArweaveFS.md, "Drive key versions")', () {
+    const keyId = '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10';
+
+    List<String?> keyIdTags(List<Tag> tags) => [
+          for (final tag in tags)
+            if (tag.name == EntityTag.driveKeyId) tag.value
+        ];
+
+    Future<ARFSUploadMetadata> generate(
+      IOEntity entity, {
+      required bool isPrivate,
+      String? driveKeyId,
+    }) =>
+        ARFSUploadMetadataGenerator(tagsGenerator: tagsGenerator)
+            .generateMetadata(
+          entity,
+          arguments: ARFSUploadMetadataArgs(
+            isPrivate: isPrivate,
+            type: UploadType.turbo,
+            driveId: 'driveId',
+            parentFolderId: 'parentFolderId',
+            driveKeyId: driveKeyId,
+          ),
+        );
+
+    test('a private file under a newer key names it on its metadata and data',
+        () async {
+      final metadata =
+          await generate(DumbIOFile(), isPrivate: true, driveKeyId: keyId)
+              as ARFSFileUploadMetadata;
+
+      expect(keyIdTags(metadata.getEntityMetadataTags()), [keyId]);
+      expect(keyIdTags(metadata.getDataTags()), [keyId]);
+    });
+
+    test('a private folder under a newer key names it', () async {
+      final metadata = await generate(
+        _Folder(),
+        isPrivate: true,
+        driveKeyId: keyId,
+      );
+
+      expect(keyIdTags(metadata.getEntityMetadataTags()), [keyId]);
+    });
+
+    test('the original key, or a public drive, writes no tag', () async {
+      for (final (isPrivate, driveKeyId) in [(true, null), (false, keyId)]) {
+        final metadata = await generate(DumbIOFile(),
+            isPrivate: isPrivate,
+            driveKeyId: driveKeyId) as ARFSFileUploadMetadata;
+
+        expect(keyIdTags(metadata.getEntityMetadataTags()), isEmpty);
+        expect(keyIdTags(metadata.getDataTags()), isEmpty);
+      }
+    });
+  });
+
   group('ARFSTagsGenerator', () {
     test('Throws if driveId is null when creating a file', () {
       // Define standard ARFSTagsArgs
@@ -779,4 +836,27 @@ class _NotYetLoadedAppInfo extends Fake implements AppInfoServices {
     await loadAppInfo();
     return appInfo;
   }
+}
+
+class _Folder extends IOFolder {
+  @override
+  final String name = 'folder';
+
+  @override
+  final String path = '';
+
+  @override
+  final DateTime lastModifiedDate = DateTime(2026);
+
+  @override
+  Future<List<IOEntity>> listContent() => throw UnimplementedError();
+
+  @override
+  Future<List<IOFile>> listFiles() => throw UnimplementedError();
+
+  @override
+  Future<List<IOFolder>> listSubfolders() => throw UnimplementedError();
+
+  @override
+  List<Object?> get props => [name];
 }

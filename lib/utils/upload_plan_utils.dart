@@ -1,4 +1,5 @@
 import 'package:ardrive/blocs/upload/limits.dart';
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/blocs/upload/models/models.dart';
 import 'package:ardrive/blocs/upload/upload_handles/handles.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
@@ -48,8 +49,11 @@ class UploadPlanUtils {
     final fileV2UploadHandles = <String, FileV2UploadHandle>{};
     final folderDataItemUploadHandles = <String, FolderDataItemUploadHandle>{};
     final private = targetDrive.isPrivate;
-    final driveKey =
-        private ? await driveDao.getDriveKey(targetDrive.id, cipherKey) : null;
+    final writeKey = private
+        ? await DriveWriteKeys(driveDao: driveDao, crypto: crypto)
+            .forDrive(targetDrive.id, profileKey: cipherKey)
+        : null;
+    final driveKey = writeKey?.key;
     for (var file in files) {
       final fileName = file.ioFile.name;
 
@@ -74,9 +78,7 @@ class UploadPlanUtils {
         fileEntity.id = _uuid.v4();
       }
 
-      final fileKey = private
-          ? await crypto.deriveFileKey(driveKey!.key, fileEntity.id!)
-          : null;
+      final fileKey = await writeKey?.forNewFile(fileEntity);
 
       final revisionAction = conflictingFiles.containsKey(file.getIdentifier())
           ? RevisionAction.uploadNewVersion
@@ -88,7 +90,7 @@ class UploadPlanUtils {
         fileDataItemUploadHandles[fileEntity.id!] = FileDataItemUploadHandle(
           entity: fileEntity,
           file: file,
-          driveKey: driveKey?.key,
+          driveKey: driveKey,
           fileKey: fileKey,
           arweave: arweave,
           wallet: wallet,
@@ -99,7 +101,7 @@ class UploadPlanUtils {
         fileV2UploadHandles[fileEntity.id!] = FileV2UploadHandle(
           entity: fileEntity,
           file: file,
-          driveKey: driveKey?.key,
+          driveKey: driveKey,
           fileKey: fileKey,
           revisionAction: revisionAction,
           crypto: crypto,
@@ -114,7 +116,7 @@ class UploadPlanUtils {
           arweave: arweave,
           wallet: wallet,
           targetDriveId: targetDrive.id,
-          driveKey: driveKey?.key,
+          driveKey: driveKey,
         ),
       );
     });

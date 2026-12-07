@@ -1904,6 +1904,11 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
           : const Value(null),
       assignedNames: Value(_encodeAssignedNames(entity.assignedNames)),
       fallbackTxId: Value(entity.fallbackTxId),
+      // The keys this revision was written under (see DriveWriteKeys): a new
+      // version's contents are under the newest key, whatever the last one's
+      // were.
+      driveKeyId: Value(entity.driveKeyId),
+      dataDriveKeyId: Value(entity.dataDriveKeyId),
       customJsonMetadata: (entity.customJsonMetadata?.isNotEmpty ?? false)
           ? Value(entity.customJsonMetadataAsString)
           : replaceCustomMetadata

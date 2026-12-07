@@ -18,6 +18,10 @@ class EntityTag {
   static const fileId = 'File-Id';
   static const snapshotId = 'Snapshot-Id';
   static const driveStateId = 'Drive-State-Id';
+
+  /// The drive key a private entity is encrypted with, when it is not the
+  /// drive's original (docs/ArweaveFS.md, "Drive key versions").
+  static const driveKeyId = 'Drive-Key-Id';
   static const publicationId = 'Publication-Id';
   static const publicationScope = 'Publication-Scope';
 
