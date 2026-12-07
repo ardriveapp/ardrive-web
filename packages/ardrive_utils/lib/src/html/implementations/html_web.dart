@@ -7,14 +7,27 @@ bool isTabFocused() {
   return isDocumentFocused();
 }
 
+/// Runs [onFocus] the next time the tab gets focus, and completes as it
+/// does: with its error when it throws, so a caller never waits forever. A
+/// focus while it runs doesn't start it again.
 Future<void> onTabGetsFocusedFuture(Future Function() onFocus) async {
   final completer = Completer<void>();
+  var running = false;
   final subscription = onTabGetsFocused(() async {
-    await onFocus();
-    completer.complete();
+    if (running || completer.isCompleted) return;
+    running = true;
+    try {
+      await onFocus();
+      completer.complete();
+    } catch (e, stackTrace) {
+      completer.completeError(e, stackTrace);
+    }
   });
-  await completer.future; // wait for the completer to be resolved
-  await subscription.cancel();
+  try {
+    await completer.future;
+  } finally {
+    await subscription.cancel();
+  }
 }
 
 StreamSubscription<Event> onTabGetsFocused(Function onFocus) {
