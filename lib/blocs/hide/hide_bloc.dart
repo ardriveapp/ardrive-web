@@ -384,6 +384,8 @@ class HideBloc extends Bloc<HideEvent, HideState> {
           await DataBundle.fromDataItems(items: dataItems),
           profile.user.wallet,
         );
+        // The wallet may have taken a while to sign.
+        _arweave.refuseReadOnlyWrite(state.hideEntitySettings.entity);
         await _arweave.postTx(hideTx);
       }
 
