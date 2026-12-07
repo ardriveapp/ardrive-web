@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:ardrive/blocs/drive_detail/drive_detail_cubit.dart';
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/components/dropdown_item.dart';
 import 'package:ardrive/pages/drive_detail/drive_detail_page.dart';
@@ -15,7 +16,7 @@ import 'package:flutter_portal/flutter_portal.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
-import '../../../test_utils/mocks.dart';
+import '../../../test_utils/utils.dart';
 
 class _MockDriveDetailCubit extends MockCubit<DriveDetailState>
     implements DriveDetailCubit {}
@@ -464,6 +465,79 @@ void main() {
       await tester.pump();
 
       verify(() => driveDetailCubit.syncCurrentDrive()).called(1);
+    });
+  });
+
+  group('on a phone', () {
+    late Database db;
+    late ReadOnlyDrives readOnlyDrives;
+
+    setUp(() {
+      db = getTestDb();
+      readOnlyDrives = ReadOnlyDrives(db.driveDao);
+    });
+
+    tearDown(() async {
+      await readOnlyDrives.dispose();
+      await db.close();
+    });
+
+    testWidgets(
+        'a drive held for another password says so before its first sync',
+        (tester) async {
+      when(() => syncCubit.state).thenReturn(SyncIdle());
+      when(() => syncCubit.syncingDriveId).thenReturn(null);
+      await tester.runAsync(() async {
+        await db.driveDao.setUnopenedKeyRecords(
+            'drive-a', {'record-tx': '22222222-2222-4222-8222-222222222222'});
+        while (!readOnlyDrives.isReadOnly('drive-a')) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+      });
+
+      await tester.pumpWidget(
+        ArDriveTheme(
+          themeData: lightTheme(),
+          child: MultiRepositoryProvider(
+            providers: [
+              RepositoryProvider<DriveDao>.value(value: db.driveDao),
+              RepositoryProvider<ReadOnlyDrives>.value(value: readOnlyDrives),
+            ],
+            child: MaterialApp(
+              localizationsDelegates: const [
+                AppLocalizations.delegate,
+                GlobalMaterialLocalizations.delegate,
+                GlobalWidgetsLocalizations.delegate,
+                GlobalCupertinoLocalizations.delegate,
+              ],
+              supportedLocales: const [Locale('en', '')],
+              home: Portal(
+                child: Scaffold(
+                  body: MultiBlocProvider(
+                    providers: [
+                      BlocProvider<SyncCubit>.value(value: syncCubit),
+                      BlocProvider<DriveDetailCubit>.value(
+                        value: driveDetailCubit,
+                      ),
+                    ],
+                    child: UnsyncedDriveMobileView(
+                      drive: drive(),
+                      isOwner: true,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+
+      expect(
+          find.text('Some files need another password. Until then, this '
+              'drive is read-only.'),
+          findsOneWidget);
     });
   });
 }

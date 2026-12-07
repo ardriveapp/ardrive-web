@@ -486,7 +486,7 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
                                   ? null
                                   : const AppSideBar(),
                               appBar: const MobileAppBar(),
-                              body: _UnsyncedDriveMobileView(
+                              body: UnsyncedDriveMobileView(
                                 drive: driveDetailState.drive,
                                 isOwner: isOwner,
                                 syncFoundNothing:
@@ -515,6 +515,15 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
                                             ),
                                             const SizedBox(
                                               height: explorerHeadingGap,
+                                            ),
+                                            // A drive held for another
+                                            // password says so before its
+                                            // first sync is done too.
+                                            NeedsAnotherPasswordNotice(
+                                              driveId:
+                                                  driveDetailState.drive.id,
+                                              driveName:
+                                                  driveDetailState.drive.name,
                                             ),
                                             Expanded(
                                               child: DriveDetailUnsyncedCard(
