@@ -6511,10 +6511,10 @@
       }
     }
   },
-  "arnsNamesCheckFailed": "無法讀取你的名稱，因此不會有名稱移到新版本。",
-  "arnsFlowNameNotChanged": "{names} 未有更改。請再試一次，或稍後在「名稱」中更改。",
+  "arnsNamesCheckFailed": "無法讀取你的名稱，因此不會移動任何名稱。",
+  "arnsFlowNameNotChanged": "無法更改 {names}。請再試一次，或稍後在「名稱」中更改。",
   "@arnsFlowNameNotChanged": {"description": "A flow's name change failed after the item was saved; the notice offers Try again.", "placeholders": {"names": {"type": "String"}}},
-  "arnsNamesCheckPartial": "無法檢查你的名稱，因此這裏未列出的名稱會留在較早的版本。",
+  "arnsNamesCheckPartial": "無法讀取你的名稱，因此這裏未列出的名稱會留在舊版本。",
   "arnsStaysOnOldVersion": "{name} 將保持在舊版本",
   "@arnsStaysOnOldVersion": {
     "description": "The name is left on the old version.",

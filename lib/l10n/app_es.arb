@@ -6511,10 +6511,10 @@
       }
     }
   },
-  "arnsNamesCheckFailed": "No se pudieron leer tus nombres, así que ninguno pasará a la nueva versión.",
-  "arnsFlowNameNotChanged": "{names} no se cambió. Inténtalo de nuevo o cámbialo más tarde en Nombres.",
+  "arnsNamesCheckFailed": "No se pudieron leer tus nombres, así que ninguno se moverá.",
+  "arnsFlowNameNotChanged": "No se pudo cambiar {names}. Inténtalo de nuevo o hazlo más tarde en Nombres.",
   "@arnsFlowNameNotChanged": {"description": "A flow's name change failed after the item was saved; the notice offers Try again.", "placeholders": {"names": {"type": "String"}}},
-  "arnsNamesCheckPartial": "No se pudieron comprobar tus nombres, así que un nombre que no aparezca aquí se queda en la versión anterior.",
+  "arnsNamesCheckPartial": "No se pudieron leer tus nombres, así que un nombre que no aparezca aquí se queda en la versión anterior.",
   "arnsStaysOnOldVersion": "{name} se queda en la versión anterior",
   "@arnsStaysOnOldVersion": {
     "description": "The name is left on the old version.",

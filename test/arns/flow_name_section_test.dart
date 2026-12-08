@@ -124,8 +124,7 @@ void main() {
         await pump(tester, ArNSDialogStage.choose, namesCheckFailed: true);
 
     expect(
-      find.text("Your names couldn't be read, so none will move to the new "
-          'version.'),
+      find.text("Your names couldn't be read, so none will move."),
       findsOneWidget,
     );
     await tester.tap(find.text('Try again'));

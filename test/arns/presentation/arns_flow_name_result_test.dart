@@ -75,8 +75,9 @@ void main() {
     );
 
     expect(
-      find.text("arkive_acme.ar.io wasn't changed. Try again, or change it "
-          'later in Names.'),
+      find.text(
+          "Couldn't change arkive_acme.ar.io. Try again, or do it later in "
+          'Names.'),
       findsOneWidget,
     );
     await tester.tap(find.text('Try again'));
@@ -104,6 +105,6 @@ void main() {
       const ArNSFlowOutcome(failed: ['arkive_acme']),
     );
     expect(find.text('Try again'), findsNothing);
-    expect(find.textContaining('change it later in Names'), findsOneWidget);
+    expect(find.textContaining('do it later in Names'), findsOneWidget);
   });
 }
