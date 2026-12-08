@@ -25,6 +25,7 @@ import 'package:ardrive/turbo/services/upload_service.dart';
 import 'package:ardrive/turbo/topup/views/topup_modal.dart';
 import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
+import 'package:flutter_gen/gen_l10n/app_localizations.dart';
 import 'package:ardrive/pages/app_router_delegate.dart';
 import 'package:ardrive/utils/open_url.dart';
 import 'package:ardrive/utils/show_general_dialog.dart';
@@ -1505,6 +1506,31 @@ class ArNSFlowNameSection extends StatefulWidget {
   State<ArNSFlowNameSection> createState() => _ArNSFlowNameSectionState();
 }
 
+/// The folded name row's summary. One name is said by name; several are
+/// counted, so the row never cuts every part short.
+List<String> _namesSummary(
+  AppLocalizations strings,
+  List<ArNSNameRecord> moving,
+  List<ArNSNameRecord> staying,
+  String? added,
+) {
+  final count = moving.length + staying.length + (added == null ? 0 : 1);
+  if (count == 1 && moving.length == 1) {
+    return [arnsHostFor(moving.single.literalName), strings.arnsMoveHere(1)];
+  }
+  if (count == 1 && staying.length == 1) {
+    return [
+      arnsHostFor(staying.single.literalName),
+      strings.arnsStayOnOldVersion(1),
+    ];
+  }
+  return [
+    if (moving.isNotEmpty) strings.arnsNamesMoveHere(moving.length),
+    if (staying.isNotEmpty) strings.arnsNamesStay(staying.length),
+    if (added != null) strings.arnsNamesAdded(1),
+  ];
+}
+
 class _ArNSFlowNameSectionState extends State<ArNSFlowNameSection> {
   late bool _open = widget.initiallyOpen;
   bool _choosingWallet = false;
@@ -1564,6 +1590,12 @@ class _ArNSFlowNameSectionState extends State<ArNSFlowNameSection> {
       for (final record in following)
         if (!moving.any((r) => r.literalName == record.literalName)) record,
     ];
+    final choice = state.choice;
+    final added = choice != null &&
+            choice.undername.isNotEmpty &&
+            !following.any((r) => r.literalName == choice.literalName)
+        ? arnsHostFor(choice.literalName)
+        : null;
 
     final headerAt = children.length;
 
@@ -1657,17 +1689,7 @@ class _ArNSFlowNameSectionState extends State<ArNSFlowNameSection> {
             ? strings.arnsFlowNamesRow(following.length)
             : strings.arnsFlowNameRow,
         summary: hasNames
-            ? [
-                for (final record in moving) arnsHostFor(record.literalName),
-                if (moving.isNotEmpty) strings.arnsMoveHere(moving.length),
-                for (final record in staying) arnsHostFor(record.literalName),
-                if (staying.isNotEmpty)
-                  strings.arnsStayOnOldVersion(staying.length),
-                if (state.choice?.undername.isNotEmpty == true &&
-                    !following
-                        .any((r) => r.literalName == state.choice!.literalName))
-                  strings.arnsPlusName(arnsHostFor(state.choice!.literalName)),
-              ]
+            ? _namesSummary(strings, moving, staying, added)
             : [
                 state.choice?.undername.isNotEmpty == true
                     ? arnsHostFor(state.choice!.literalName)

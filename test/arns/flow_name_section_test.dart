@@ -187,8 +187,8 @@ void main() {
     expect(find.text('Add another name'), findsOneWidget);
   });
 
-  // One name can move and one is in its grace period: the row says which
-  // is which, not "move here" for both.
+  // One name can move and one is in its grace period: the row counts
+  // each, not "move here" for both.
   testWidgets('names that move and names that stay are said apart',
       (tester) async {
     const blog = ArNSNameRecord(
@@ -215,18 +215,15 @@ void main() {
     );
 
     expect(
-      _inOrder(tester, [
-        'arkive_acme.ar.io',
-        'moves here',
-        'blog_lapsed.ar.io',
-        'stays on the old version',
-      ]),
+      _inOrder(tester, ['1 moves here', '1 stays on the old version']),
       isTrue,
     );
     expect(find.text('move here'), findsNothing);
+    expect(find.text('arkive_acme.ar.io'), findsNothing,
+        reason: 'several names are counted, not cut short');
   });
 
-  // Another name picked as well is said as added, not run on from "stays".
+  // Another name picked as well is counted as added.
   testWidgets('another name picked is said as added', (tester) async {
     await pump(
       tester,
@@ -236,11 +233,7 @@ void main() {
       choice: const ArNSRecordChoice(name: 'acme', undername: 'docs'),
     );
     expect(
-      _inOrder(tester, [
-        'arkive_acme.ar.io',
-        'stays on the old version',
-        'docs_acme.ar.io added',
-      ]),
+      _inOrder(tester, ['1 stays on the old version', '1 added']),
       isTrue,
     );
   });
