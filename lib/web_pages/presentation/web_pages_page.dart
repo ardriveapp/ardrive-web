@@ -829,8 +829,8 @@ class WebPageDetailsPanel extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.end,
               mainAxisSize: MainAxisSize.min,
               children: [
-                DetailsPanelValueText(strings.arnsShowsEarlierVersion(
-                    1, arnsHostFor(behind.literalName))),
+                DetailsPanelValueText(arnsHostFor(behind.literalName)),
+                ArNSCaption(strings.arnsOnEarlierVersion),
                 ArDriveLink(
                   textAlign: TextAlign.right,
                   text: strings.arnsMoveToNewest,

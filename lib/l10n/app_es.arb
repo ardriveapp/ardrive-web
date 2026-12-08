@@ -6374,6 +6374,7 @@
   },
   "arnsPointsToOlderPublication": "Apunta a una versión anterior de una publicación",
   "arnsMoveToNewest": "Mover a la versión más reciente",
+  "arnsOnEarlierVersion": "En una versión anterior",
   "arnsUseThisName": "Usar este nombre",
   "@arnsUseThisName": {
     "description": "Prompt for an unused name."

@@ -259,9 +259,9 @@ Move to newest version opens Change on the record with the newest version
 already picked and priced: one click to Save. The newest version comes from
 the record's target, read when the names are, and whether a name is on it
 is decided by the data it points at, never by a target's "latest" mark, which
-a publish since the read makes untrue. A record whose target names another
-newest version than the list does (the list lags the chain) is not offered:
-a move never goes back.
+a publish since the read makes untrue. A move never goes back: a record has
+a target only when its data is a version this device knows, so a name on a
+version not synced yet has none and is never offered a move.
 
 These show whether or not another name is already on the newest version.
 

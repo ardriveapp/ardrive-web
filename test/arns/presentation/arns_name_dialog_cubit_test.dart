@@ -892,6 +892,49 @@ void main() {
     expect(cubit.state.item, older);
   });
 
+  test('a name on an earlier version of the item moves without "elsewhere"',
+      () async {
+    ArNSNameRecord on(String fileId) => ArNSNameRecord(
+          name: 'acme',
+          undername: '@',
+          transactionId: _otherTx,
+          ttlSeconds: 300,
+          target: ArNSFileItem(
+            fileId: fileId,
+            driveId: 'drive-1',
+            name: 'Site',
+            parentFolderId: 'root',
+            isManifest: true,
+            isHidden: false,
+            isLatestVersion: false,
+            newestTxId: _itemTx,
+          ),
+        );
+    Future<ArNSNameDialogCubit> moving(String fileId) async {
+      chain = [
+        _name(records: [on(fileId)])
+      ];
+      return open(
+        mode: ArNSNameDialogMode.pointRecord,
+        item: null,
+        choice: const ArNSRecordChoice(name: 'acme', undername: '@'),
+        searchItems: (_) async => const [_item],
+        pickTxId: _itemTx,
+      );
+    }
+
+    final same = await moving(_item.fileId);
+    expect(same.state.item, _item);
+    expect(same.state.repoints, isFalse);
+    await same.commit();
+    expect(same.state.stage, isNot(ArNSDialogStage.confirmRepoint));
+    expect((executedChange() as ArNSSetRecord).transactionId, _itemTx);
+
+    // Another file's name still asks first.
+    final other = await moving('another-file');
+    expect(other.state.repoints, isTrue);
+  });
+
   test('Move to newest version never picks under a query the user typed',
       () async {
     final first = Completer<List<ArNSNameableItem>>();

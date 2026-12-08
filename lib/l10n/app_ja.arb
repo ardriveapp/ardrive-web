@@ -6374,6 +6374,7 @@
   },
   "arnsPointsToOlderPublication": "公開ページの以前のバージョンを指しています",
   "arnsMoveToNewest": "最新バージョンに移動",
+  "arnsOnEarlierVersion": "以前のバージョン",
   "arnsUseThisName": "この名前を使う",
   "@arnsUseThisName": {
     "description": "Prompt for an unused name."
