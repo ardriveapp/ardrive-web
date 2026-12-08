@@ -3841,16 +3841,19 @@ class _SyncRepository implements SyncRepository {
               cancellationToken?.checkCancellation();
               final latestDriveRevision = await _addNewDriveEntityRevisions(
                 newEntities: newEntities.whereType<DriveEntity>(),
+                recovered: openedHeld,
               );
               final latestFolderRevisions = await _addNewFolderEntityRevisions(
                 driveId: drive.id,
                 newEntities: newEntities.whereType<FolderEntity>(),
                 latestRevisionsCache: latestFolderRevisionsCache,
+                recovered: openedHeld,
               );
               final latestFileRevisions = await _addNewFileEntityRevisions(
                 driveId: drive.id,
                 newEntities: newEntities.whereType<FileEntity>(),
                 latestRevisionsCache: latestFileRevisionsCache,
+                recovered: openedHeld,
               );
 
               for (final entity in latestFileRevisions) {
@@ -3935,6 +3938,7 @@ class _SyncRepository implements SyncRepository {
   /// and returns the latest revision.
   Future<DriveRevisionsCompanion?> _addNewDriveEntityRevisions({
     required Iterable<DriveEntity> newEntities,
+    Set<String> recovered = const {},
   }) async {
     DriveRevisionsCompanion? latestRevision;
 
@@ -3944,6 +3948,18 @@ class _SyncRepository implements SyncRepository {
           .latestDriveRevisionByDriveId(driveId: entity.id!)
           .getSingleOrNull()
           .then((r) => r?.toCompanion(true));
+
+      if (recovered.contains(entity.txId) &&
+          _isEarlier(entity.createdAt, latestRevision?.dateCreated.value)) {
+        final previous = await _driveDao.driveRevisionBefore(
+            driveId: entity.id!, before: entity.createdAt);
+        final action = entity.getPerformedRevisionAction(previous);
+        if (action != null &&
+            entity.createdAt.isBefore(latestRevision!.dateCreated.value)) {
+          newRevisions.add(entity.toRevisionCompanion(performedAction: action));
+        }
+        continue;
+      }
 
       final revisionPerformedAction =
           entity.getPerformedRevisionAction(latestRevision);
@@ -3978,6 +3994,7 @@ class _SyncRepository implements SyncRepository {
     required String driveId,
     required Iterable<FileEntity> newEntities,
     required Map<String, FileRevisionsCompanion> latestRevisionsCache,
+    Set<String> recovered = const {},
   }) async {
     // The latest file revisions, keyed by their entity ids.
     final latestRevisions = <String, FileRevisionsCompanion>{};
@@ -3991,6 +4008,21 @@ class _SyncRepository implements SyncRepository {
         if (cached != null) {
           latestRevisions[entity.id!] = cached;
         }
+      }
+
+      if (recovered.contains(entity.txId) &&
+          _isEarlier(entity.createdAt,
+              latestRevisions[entity.id]?.dateCreated.value)) {
+        entity.parentFolderId = entity.parentFolderId ?? rootPath;
+        final previous = await _driveDao.fileRevisionBefore(
+            driveId: driveId, fileId: entity.id!, before: entity.createdAt);
+        final action = entity.getPerformedRevisionAction(previous);
+        if (action != null &&
+            entity.createdAt
+                .isBefore(latestRevisions[entity.id]!.dateCreated.value)) {
+          newRevisions.add(entity.toRevisionCompanion(performedAction: action));
+        }
+        continue;
       }
 
       final revisionPerformedAction =
@@ -4046,6 +4078,7 @@ class _SyncRepository implements SyncRepository {
     required String driveId,
     required Iterable<FolderEntity> newEntities,
     required Map<String, FolderRevisionsCompanion> latestRevisionsCache,
+    Set<String> recovered = const {},
   }) async {
     _folderIds.addAll(newEntities.map((e) => e.id!));
     // The latest folder revisions, keyed by their entity ids.
@@ -4059,6 +4092,20 @@ class _SyncRepository implements SyncRepository {
         if (cached != null) {
           latestRevisions[entity.id!] = cached;
         }
+      }
+
+      if (recovered.contains(entity.txId) &&
+          _isEarlier(entity.createdAt,
+              latestRevisions[entity.id]?.dateCreated.value)) {
+        final previous = await _driveDao.folderRevisionBefore(
+            driveId: driveId, folderId: entity.id!, before: entity.createdAt);
+        final action = entity.getPerformedRevisionAction(previous);
+        if (action != null &&
+            entity.createdAt
+                .isBefore(latestRevisions[entity.id]!.dateCreated.value)) {
+          newRevisions.add(entity.toRevisionCompanion(performedAction: action));
+        }
+        continue;
       }
 
       final revisionPerformedAction =
@@ -4227,6 +4274,13 @@ Future<Map<String, FileEntriesCompanion>>
 
   return updatedFilesById;
 }
+
+/// Whether a revision made at [createdAt] is older than the stored one made
+/// at [latest]: a held transaction opened late can be. It is history then,
+/// and the newer one stays current. One made in the same second is not
+/// stored at all, since its row's key is the newer one's and would replace it.
+bool _isEarlier(DateTime createdAt, DateTime? latest) =>
+    latest != null && !createdAt.isAfter(latest);
 
 /// Computes the refreshed folder entries from the provided revisions and returns them as a map keyed by their ids.
 Future<Map<String, FolderEntriesCompanion>>

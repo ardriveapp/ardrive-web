@@ -887,7 +887,7 @@ class ArweaveService {
   /// the ring key whose file key it is, or [FileEntity.dataKeyUnmatched]
   /// when none is. No `dataKey`, nothing to do: the data is under the key of
   /// the metadata.
-  Future<void> _matchDataKey(FileEntity file, DriveKeyRing? ring) async {
+  Future<void> _matchDataKey(FileEntity file, DriveKeyRing ring) async {
     final dataKey = file.dataKey;
     if (dataKey == null) return;
     file.dataDriveKeyId = await ringKeyIdOfDataKey(
@@ -1080,7 +1080,10 @@ class ArweaveService {
           }
         }
         if (entity is FileEntity && driveKey != null) {
-          await _matchDataKey(entity, ring);
+          // No ring (none loaded, or the drive has none): the original key,
+          // which is what opened it, is the one key to match.
+          await _matchDataKey(entity,
+              ring ?? DriveKeyRing.original(await driveKey.extractBytes()));
         }
 
         if (entity is FileEntity) {
