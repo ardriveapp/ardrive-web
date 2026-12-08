@@ -892,6 +892,30 @@ void main() {
     expect(cubit.state.item, older);
   });
 
+  test('Move to newest version never picks under a query the user typed',
+      () async {
+    final first = Completer<List<ArNSNameableItem>>();
+    final cubit = await open(
+      mode: ArNSNameDialogMode.pointRecord,
+      item: null,
+      choice: const ArNSRecordChoice(name: 'acme', undername: '@'),
+      // The first list is still on its way when the user types.
+      searchItems: (query) async {
+        if (query.isEmpty) return first.future;
+        return const [_item];
+      },
+      pickTxId: _itemTx,
+    );
+    await cubit.searchItems('my');
+    await pumpEventQueue();
+    expect(cubit.state.items, const [_item]);
+    expect(cubit.state.item, isNull);
+
+    first.complete(const [_item]);
+    await pumpEventQueue();
+    expect(cubit.state.item, isNull, reason: 'that list is out of date');
+  });
+
   test('Move to newest version picks nothing when the newest is not listed',
       () async {
     final cubit = await open(

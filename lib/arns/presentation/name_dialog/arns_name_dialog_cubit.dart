@@ -259,7 +259,8 @@ class ArNSNameDialogCubit extends Cubit<ArNSNameDialogState> {
       if (isClosed || state.itemQuery != query) return;
       emit(state.copyWith(items: items));
       final pick = _pickTxId;
-      if (pick != null && state.item == null) {
+      // From the unfiltered list only: never under a query the user typed.
+      if (pick != null && query.isEmpty && state.item == null) {
         _pickTxId = null;
         for (final item in items) {
           if (item.dataTxId == pick) {

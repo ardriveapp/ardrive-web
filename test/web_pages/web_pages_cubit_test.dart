@@ -617,7 +617,29 @@ void main() {
       expect(link(deployment, names).behind, site);
     });
 
-    test('a name on this version is the link, one on an earlier left be', () {
+    test('a name whose newest is not the listed one is not offered', () {
+      const ahead = ArNSNameRecord(
+        name: 'maya',
+        undername: 'blog',
+        transactionId: 'newer-than-listed',
+        ttlSeconds: 300,
+        target: ArNSPublicationItem(
+          publicationId: 'pub',
+          driveId: 'd',
+          scope: PublicationDriveScope(),
+          isLatestVersion: true,
+          newestTxId: 'newer-than-listed',
+        ),
+      );
+      expect(
+          link(publication, [
+            name(const [ahead])
+          ]).behind,
+          isNull,
+          reason: 'never a move back');
+    });
+
+    test('a name on this version is the link; one on an earlier is behind', () {
       const now = ArNSNameRecord(
         name: 'maya',
         undername: 'news',
@@ -640,7 +662,7 @@ void main() {
         name(const [before, now])
       ];
       expect(link(publication, names).arnsRecord, now);
-      expect(link(publication, names).behind, isNull);
+      expect(link(publication, names).behind, before);
     });
   });
 }

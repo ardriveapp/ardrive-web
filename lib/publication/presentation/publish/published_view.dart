@@ -80,7 +80,8 @@ class PublishedView extends StatefulWidget {
   /// Next keeps the look and anything changed is changed first.
   final VoidCallback onUpdate;
 
-  /// Makes the name step that moves names here; the app's own by default.
+  /// Makes the name step that moves names here, already loading; the app's
+  /// own by default.
   final ArNSFlowNameCubit? Function(BuildContext context)? createNames;
 
   @override
@@ -177,8 +178,8 @@ class _PublishedViewState extends State<PublishedView> {
         : createArNSFlowNameCubit(context, writesHint: false);
     if (names != null) {
       final latest = widget.publication.latest.txId;
+      // The app's own is already loading; follow() only narrows it.
       names.follow((r) => r.transactionId != latest && _onThisPage(r));
-      names.load();
     }
     if (_isPrivatePage) {
       _checkPage();
@@ -537,10 +538,33 @@ class _Links extends StatelessWidget {
         final latest = publication.latest;
         final onPage = arnsRecordsFollowing(namesState.names, onThisPage);
         if (onPage.isEmpty) return permanent;
-        final record = onPage.firstWhere(
-          (r) => r.transactionId == latest.txId,
-          orElse: () => onPage.first,
+        final moveHere = ArNSMoveHere(
+          // Keeps its result when the moved name becomes the link.
+          key: const ValueKey('move-here'),
+          cubit: names,
+          txId: latest.txId,
+          publication: ArNSPublicationItem(
+            publicationId: latest.publicationId,
+            driveId: latest.driveId,
+            scope: latest.scope,
+            isLatestVersion: true,
+          ),
         );
+        final record =
+            onPage.where((r) => r.transactionId == latest.txId).firstOrNull;
+        // A name only on an earlier version would share the old page: the
+        // permanent link stays the link, the name is in the notice.
+        if (record == null) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              permanent,
+              const SizedBox(height: ArDriveSpacing.sm),
+              moveHere,
+            ],
+          );
+        }
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
@@ -555,16 +579,7 @@ class _Links extends StatelessWidget {
               note: keyNote,
             ),
             const SizedBox(height: ArDriveSpacing.sm),
-            ArNSMoveHere(
-              cubit: names,
-              txId: latest.txId,
-              publication: ArNSPublicationItem(
-                publicationId: latest.publicationId,
-                driveId: latest.driveId,
-                scope: latest.scope,
-                isLatestVersion: true,
-              ),
-            ),
+            moveHere,
             ArDriveDisclosure(
               icon: Icons.link,
               title: strings.publishPermanentLink,

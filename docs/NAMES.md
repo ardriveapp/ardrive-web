@@ -239,7 +239,9 @@ cost as any change of a record:
 - **Published to web:** with a name on the newest version, the name is the
   link to share (with a private page's key, as before) and the ardrive.net
   link is folded under it as "Permanent link". A name behind is said in a
-  notice, "acme.ar.io shows an earlier version.", with Move it here. The
+  notice, "acme.ar.io shows an earlier version.", with Move it here. With
+  no name on the newest version, the permanent link stays the link: a name
+  behind would share the old page. The
   move asks once, in place, with its cost: never a dialog on the dialog.
   Then it says the name now shows this version, or which name couldn't
   move, with Try again.
@@ -248,7 +250,8 @@ cost as any change of a record:
   version.
 - **Web pages:** a warning mark after the page's title, Move to newest
   version in the row menu, and a Name row in the details panel. The Link
-  column shows the page's own link, since the name doesn't show it.
+  column never shows a name behind: it shows a name on the newest version,
+  else the page's own link.
 - **A file or deployment in a drive:** Move to newest version in its menu
   and in the details panel's Name section.
 
@@ -256,7 +259,11 @@ Move to newest version opens Change on the record with the newest version
 already picked and priced: one click to Save. The newest version comes from
 the record's target, read when the names are, and whether a name is on it
 is decided by the data it points at, never by a target's "latest" mark, which
-a publish since the read makes untrue.
+a publish since the read makes untrue. A record whose target names another
+newest version than the list does (the list lags the chain) is not offered:
+a move never goes back.
+
+These show whether or not another name is already on the newest version.
 
 ### Removing
 
