@@ -597,7 +597,14 @@ void main() {
     expect(
       find.descendant(
         of: find.byType(WebPageDetailsPanel),
-        matching: find.text('notes_acme.ar.io shows an earlier version.'),
+        matching: find.text('notes_acme.ar.io'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(WebPageDetailsPanel),
+        matching: find.text('On an earlier version'),
       ),
       findsOneWidget,
     );

@@ -270,9 +270,6 @@ ArNSNameRecord? webPageRecordBehind(
   for (final name in names) {
     for (final record in name.records) {
       if (record.transactionId == page.dataTxId) continue;
-      // Not when the list lags the name: never a move back.
-      final newest = record.target?.newestTxId;
-      if (newest != null && newest != page.dataTxId) continue;
       final onThisPage = switch (record.target) {
         ArNSPublicationItem(:final publicationId) =>
           !page.isDeployment && publicationId == page.id,

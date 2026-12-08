@@ -270,7 +270,9 @@ class ArNSNameDialogState extends Equatable {
     return record != null &&
         item != null &&
         record.transactionId != item.dataTxId &&
-        record.transactionId != placeholderTxId;
+        record.transactionId != placeholderTxId &&
+        // An earlier version of the same item is not "elsewhere".
+        !arnsIsVersionOf(record.target, item);
   }
 
   UndernameProblem? get newUndernameProblem {

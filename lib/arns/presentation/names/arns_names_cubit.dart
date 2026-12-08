@@ -60,10 +60,7 @@ class ArNSNamesState extends Equatable {
           for (final r in name.records)
             if (r.transactionId != dataTxId &&
                 r.target is ArNSFileItem &&
-                (r.target as ArNSFileItem).fileId == fileId &&
-                // Not when the database lags the name: never a move back.
-                (r.target!.newestTxId == null ||
-                    r.target!.newestTxId == dataTxId))
+                (r.target as ArNSFileItem).fileId == fileId)
               r,
       ];
 

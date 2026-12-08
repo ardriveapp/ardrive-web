@@ -617,26 +617,26 @@ void main() {
       expect(link(deployment, names).behind, site);
     });
 
-    test('a name whose newest is not the listed one is not offered', () {
-      const ahead = ArNSNameRecord(
+    test('a name read before a publish is behind all the same', () {
+      const before = ArNSNameRecord(
         name: 'maya',
         undername: 'blog',
-        transactionId: 'newer-than-listed',
+        transactionId: 'older-pub-tx',
         ttlSeconds: 300,
         target: ArNSPublicationItem(
           publicationId: 'pub',
           driveId: 'd',
           scope: PublicationDriveScope(),
           isLatestVersion: true,
-          newestTxId: 'newer-than-listed',
+          // The newest then, before the page's own was published.
+          newestTxId: 'older-pub-tx',
         ),
       );
       expect(
           link(publication, [
-            name(const [ahead])
+            name(const [before])
           ]).behind,
-          isNull,
-          reason: 'never a move back');
+          before);
     });
 
     test('a name on this version is the link; one on an earlier is behind', () {

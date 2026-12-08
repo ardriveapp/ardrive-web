@@ -178,11 +178,13 @@ void main() {
         ['Move to newest version', 'Change name', 'Remove name']);
   });
 
-  testWidgets('never a move back when the drive lags the name', (tester) async {
-    // The name is on a version this device has not synced yet.
+  // A version published since the names were read: the target's newest is
+  // out of date, the name is behind all the same.
+  testWidgets('a name read before the newest version is still behind',
+      (tester) async {
     final items = await itemsFor(tester,
-        names: acme([fileRecord('blog', 'not-synced', newest: 'not-synced')]));
+        names: acme([fileRecord('blog', 'older-tx', newest: 'older-tx')]));
 
-    expect(items.map(label), ['Add name']);
+    expect(items.map(label), ['Move to newest version', 'Add name']);
   });
 }
