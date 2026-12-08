@@ -725,7 +725,7 @@ class WebPageMenu extends StatelessWidget {
             actions.update,
           ),
         if (actions.canName && link.behind != null)
-          item(strings.arnsMoveToNewest, icon(Icons.update),
+          item(strings.arnsMoveToNewest, icon(Icons.upgrade),
               actions.moveNameHere),
         if (actions.canName)
           item(actions.nameLabel, icon(arnsNameIcon), actions.name),
