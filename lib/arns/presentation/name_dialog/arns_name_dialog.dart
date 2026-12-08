@@ -1533,7 +1533,6 @@ List<String> _namesSummary(
 
 class _ArNSFlowNameSectionState extends State<ArNSFlowNameSection> {
   late bool _open = widget.initiallyOpen;
-  bool _choosingWallet = false;
 
   @override
   Widget build(BuildContext context) {
@@ -1716,47 +1715,11 @@ class _ArNSFlowNameSectionState extends State<ArNSFlowNameSection> {
 
     // The price is said in the flow's cost ([ArNSFlowNameCost]); what is
     // left here is what the step needs to go ahead.
-    if (cubit.hasWork) {
-      if (wallet.status != ArNSWalletStatus.connected) {
-        children.addAll([
-          const SizedBox(height: ArDriveSpacing.sm),
-          if (wallet.status == ArNSWalletStatus.wrongAccount)
-            ArNSSwitchAccountText(address: wallet.linked!.address)
-          else
-            ArNSCaption(wallet.linked == null
-                ? strings.arnsLinkWalletExplainer
-                : strings.arnsReconnectExplainer),
-          const SizedBox(height: ArDriveSpacing.xs),
-          if (_choosingWallet || wallet.noWalletInstalled)
-            ArNSWalletChooser(
-              onLinked: () => setState(() => _choosingWallet = false),
-            )
-          else
-            Align(
-              alignment: Alignment.centerLeft,
-              child: ArDriveButtonNew(
-                text: wallet.linked == null
-                    ? strings.arnsLinkSolanaWallet
-                    : strings.arnsReconnectSolanaWallet,
-                typography: typography,
-                size: ArDriveButtonSize.compact,
-                variant: ButtonVariant.secondary,
-                onPressed: () async {
-                  final walletName = wallet.linked?.walletName;
-                  if (walletName == null) {
-                    setState(() => _choosingWallet = true);
-                    return;
-                  }
-                  try {
-                    await context.read<ArNSWalletCubit>().reconnect();
-                  } catch (_) {
-                    // Rejected: the button stays.
-                  }
-                },
-              ),
-            ),
-        ]);
-      }
+    if (cubit.hasWork && wallet.status != ArNSWalletStatus.connected) {
+      children.addAll([
+        const SizedBox(height: ArDriveSpacing.sm),
+        ArNSWalletNeeded(wallet: wallet),
+      ]);
     }
 
     return Column(
@@ -1897,6 +1860,233 @@ class _ArNSFlowNameResultState extends State<ArNSFlowNameResult> {
               onAction: widget.retry == null ? null : _retry,
             ),
         ],
+      ],
+    );
+  }
+}
+
+/// What a name change needs before it can go ahead, when the Solana wallet
+/// isn't connected: link it, reconnect it, or switch to its account.
+class ArNSWalletNeeded extends StatefulWidget {
+  const ArNSWalletNeeded({super.key, required this.wallet});
+
+  final ArNSWalletState wallet;
+
+  @override
+  State<ArNSWalletNeeded> createState() => _ArNSWalletNeededState();
+}
+
+class _ArNSWalletNeededState extends State<ArNSWalletNeeded> {
+  bool _choosingWallet = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = appLocalizationsOf(context);
+    final typography = ArDriveTypographyNew.of(context);
+    final wallet = widget.wallet;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (wallet.status == ArNSWalletStatus.wrongAccount)
+          ArNSSwitchAccountText(address: wallet.linked!.address)
+        else
+          ArNSCaption(wallet.linked == null
+              ? strings.arnsLinkWalletExplainer
+              : strings.arnsReconnectExplainer),
+        const SizedBox(height: ArDriveSpacing.xs),
+        if (_choosingWallet || wallet.noWalletInstalled)
+          ArNSWalletChooser(
+            onLinked: () => setState(() => _choosingWallet = false),
+          )
+        else
+          Align(
+            alignment: Alignment.centerLeft,
+            child: ArDriveButtonNew(
+              text: wallet.linked == null
+                  ? strings.arnsLinkSolanaWallet
+                  : strings.arnsReconnectSolanaWallet,
+              typography: typography,
+              size: ArDriveButtonSize.compact,
+              variant: ButtonVariant.secondary,
+              onPressed: () async {
+                final walletName = wallet.linked?.walletName;
+                if (walletName == null) {
+                  setState(() => _choosingWallet = true);
+                  return;
+                }
+                try {
+                  await context.read<ArNSWalletCubit>().reconnect();
+                } catch (_) {
+                  // Rejected: the button stays.
+                }
+              },
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// Names on an earlier version of a page, said where the page is shown,
+/// with a one-click move to [txId], its newest version (docs/NAMES.md,
+/// "Behind"). [cubit] follows only those names. The move asks once, with
+/// its cost, in place: never a dialog on a dialog.
+class ArNSMoveHere extends StatefulWidget {
+  const ArNSMoveHere({
+    super.key,
+    required this.cubit,
+    required this.txId,
+    this.publication,
+    this.onMoved,
+  });
+
+  final ArNSFlowNameCubit cubit;
+  final String txId;
+  final ArNSPublicationItem? publication;
+
+  /// After a move, with the names that now show [txId].
+  final ValueChanged<ArNSFlowOutcome>? onMoved;
+
+  @override
+  State<ArNSMoveHere> createState() => _ArNSMoveHereState();
+}
+
+class _ArNSMoveHereState extends State<ArNSMoveHere> {
+  bool _confirming = false;
+  bool _moving = false;
+  ArNSFlowOutcome? _outcome;
+
+  Future<void> _move(Set<String>? only) async {
+    setState(() => _moving = true);
+    ArNSFlowOutcome outcome;
+    try {
+      outcome = only == null
+          ? await widget.cubit
+              .applyTo(widget.txId, publication: widget.publication)
+          : await widget.cubit.retry(widget.txId, _outcome!);
+    } catch (e) {
+      logger.w('[arns] moving names to the newest version failed: $e');
+      outcome = ArNSFlowOutcome(
+        live: _outcome?.live ?? const [],
+        failed: widget.cubit.plannedNames,
+      );
+    }
+    if (!mounted) return;
+    setState(() {
+      _moving = false;
+      _confirming = false;
+      _outcome = outcome;
+    });
+    if (outcome.live.isNotEmpty) widget.onMoved?.call(outcome);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return BlocProvider<ArNSNameDialogCubit>.value(
+      value: widget.cubit,
+      child: BlocBuilder<ArNSNameDialogCubit, ArNSNameDialogState>(
+        builder: (context, state) {
+          final strings = appLocalizationsOf(context);
+          final outcome = _outcome;
+          if (outcome != null) return _result(context, outcome);
+          final behind = widget.cubit.state.moving;
+          if (behind.isEmpty) return const SizedBox.shrink();
+          final first = arnsHostFor(behind.first.literalName);
+          if (!_confirming) {
+            return ArDriveNotice(
+              type: ArDriveNoticeType.warning,
+              message: strings.arnsShowsEarlierVersion(behind.length, first),
+              actionLabel: strings.arnsMoveItHere(behind.length),
+              onAction: () => setState(() => _confirming = true),
+            );
+          }
+          return _confirm(context, state, behind.length, first);
+        },
+      ),
+    );
+  }
+
+  Widget _confirm(
+    BuildContext context,
+    ArNSNameDialogState state,
+    int count,
+    String first,
+  ) {
+    final strings = appLocalizationsOf(context);
+    final typography = ArDriveTypographyNew.of(context);
+    final wallet = context.watch<ArNSWalletCubit>().state;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ArNSBodyText(strings.arnsMoveHereQuestion(count, first)),
+        const SizedBox(height: ArDriveSpacing.xs),
+        _CostLine(state: state, inFlow: true),
+        if (wallet.status != ArNSWalletStatus.connected) ...[
+          const SizedBox(height: ArDriveSpacing.sm),
+          ArNSWalletNeeded(wallet: wallet),
+        ],
+        const SizedBox(height: ArDriveSpacing.sm),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            ArDriveButtonNew(
+              text: strings.cancel,
+              typography: typography,
+              size: ArDriveButtonSize.compact,
+              variant: ButtonVariant.outline,
+              maxWidth: ArDriveButtonNew.fittedWidth(context, strings.cancel,
+                  minWidth: 72),
+              isDisabled: _moving,
+              onPressed: () => setState(() => _confirming = false),
+            ),
+            const SizedBox(width: ArDriveSpacing.xs),
+            ArDriveButtonNew(
+              text: strings.move,
+              typography: typography,
+              size: ArDriveButtonSize.compact,
+              variant: ButtonVariant.secondary,
+              maxWidth: ArDriveButtonNew.fittedWidth(context, strings.move,
+                  minWidth: 72),
+              isDisabled: _moving || !widget.cubit.ready,
+              customContent: _moving ? const ArDriveSpinner() : null,
+              onPressed: () => _move(null),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _result(BuildContext context, ArNSFlowOutcome outcome) {
+    final strings = appLocalizationsOf(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (outcome.live.isNotEmpty)
+          ArDriveNotice(
+            type: ArDriveNoticeType.success,
+            message: [
+              strings.arnsNowShowsThisVersion(
+                  outcome.live.length, arnsHostFor(outcome.live.first)),
+              strings.arnsLiveWithin(
+                  arnsTtlLabel(context, outcome.liveWithinSeconds)),
+            ].join(' '),
+          ),
+        if (outcome.live.isNotEmpty && outcome.failed.isNotEmpty)
+          const SizedBox(height: ArDriveSpacing.xs),
+        if (outcome.failed.isNotEmpty)
+          ArDriveNotice(
+            type: ArDriveNoticeType.warning,
+            leading: _moving ? const ArDriveSpinner() : null,
+            message: strings.arnsFlowNameNotChanged(
+              outcome.failed.map(arnsHostFor).join(', '),
+            ),
+            actionLabel: strings.tryAgain,
+            onAction: _moving ? null : () => _move(outcome.failed.toSet()),
+          ),
       ],
     );
   }

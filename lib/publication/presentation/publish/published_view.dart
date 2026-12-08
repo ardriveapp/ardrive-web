@@ -1,3 +1,8 @@
+import 'package:ardrive/arns/domain/arns_names.dart';
+import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog.dart';
+import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog_cubit.dart';
+import 'package:ardrive/arns/presentation/names/arns_names_cubit.dart';
+import 'package:ardrive/arns/domain/arns_nameable_item.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/components/qr_code/qr_code_dialog.dart';
 import 'package:ardrive/publication/domain/file_page.dart';
@@ -13,6 +18,7 @@ import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/format_date.dart';
 import 'package:ardrive/utils/open_url.dart';
 import 'package:ardrive/utils/show_general_dialog.dart';
+import 'package:ardrive/web_pages/domain/web_page.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -60,6 +66,7 @@ class PublishedView extends StatefulWidget {
     this.file,
     required this.publication,
     required this.onUpdate,
+    @visibleForTesting this.createNames,
   });
 
   final Drive drive;
@@ -72,6 +79,9 @@ class PublishedView extends StatefulWidget {
   /// Opens the publish dialog as an update, on the look: one way in, where
   /// Next keeps the look and anything changed is changed first.
   final VoidCallback onUpdate;
+
+  /// Makes the name step that moves names here; the app's own by default.
+  final ArNSFlowNameCubit? Function(BuildContext context)? createNames;
 
   @override
   State<PublishedView> createState() => _PublishedViewState();
@@ -149,9 +159,27 @@ class _PublishedViewState extends State<PublishedView> {
     _checkPage();
   }
 
+  /// The names on this page's earlier versions, which Move it here points
+  /// at its newest one. Null when names are off.
+  ArNSFlowNameCubit? _names;
+
+  /// Whether a name points at a version of this page.
+  late final ArNSFollows _onThisPage = arnsFollowsPublication(
+    publicationId: widget.publication.id,
+    versionTxIds: [for (final v in widget.publication.versions) v.txId],
+  );
+
   @override
   void initState() {
     super.initState();
+    final names = _names = widget.createNames != null
+        ? widget.createNames!(context)
+        : createArNSFlowNameCubit(context, writesHint: false);
+    if (names != null) {
+      final latest = widget.publication.latest.txId;
+      names.follow((r) => r.transactionId != latest && _onThisPage(r));
+      names.load();
+    }
     if (_isPrivatePage) {
       _checkPage();
       return;
@@ -221,6 +249,12 @@ class _PublishedViewState extends State<PublishedView> {
           published != null &&
           published.metadataTxId != revision.metadataTxId;
     });
+  }
+
+  @override
+  void dispose() {
+    _names?.close();
+    super.dispose();
   }
 
   String _link(String txId, {bool withKey = true}) => withFileKey(
@@ -348,9 +382,14 @@ class _PublishedViewState extends State<PublishedView> {
               ],
             )
           else
-            PublishedLink(
+            _Links(
+              names: _names,
+              onThisPage: _onThisPage,
+              publication: widget.publication,
               // A password app's link to share has no key in it.
-              link: _link(latest.txId, withKey: !_hasPassword),
+              linkFor: (url) =>
+                  withFileKey(url, _hasPassword ? null : _fileKey),
+              permanentLink: _link(latest.txId, withKey: !_hasPassword),
               qrTitle: _isApp
                   ? strings.publicationPrivateApp
                   : _isPrivatePage
@@ -362,17 +401,15 @@ class _PublishedViewState extends State<PublishedView> {
                   !_isApp && !_isPrivatePage && widget.file != null,
               needsPassword: _hasPassword,
               isSecret: _fileKey != null && !_hasPassword,
-              note: [
-                if (_isApp)
-                  _hasPassword
+              keyNote: _isApp
+                  ? (_hasPassword
                       ? strings.publishAppPasswordLinkNote
-                      : strings.publishAppKeyInLink
-                else if (_fileKey != null)
-                  _isPrivatePage
-                      ? strings.publishPageKeyInLink
-                      : strings.publishFileKeyInLink,
-                strings.publishUpdateNote,
-              ].join(' '),
+                      : strings.publishAppKeyInLink)
+                  : _fileKey != null
+                      ? (_isPrivatePage
+                          ? strings.publishPageKeyInLink
+                          : strings.publishFileKeyInLink)
+                      : null,
             ),
           if (earlier.isNotEmpty) ...[
             const SizedBox(height: ArDriveSpacing.md),
@@ -445,5 +482,98 @@ class _PublishedViewState extends State<PublishedView> {
           ),
       ],
     ));
+  }
+}
+
+/// The page's links. With a name on it, the name is the link to share and
+/// the permanent ardrive.net link is folded under it; a name on an earlier
+/// version says so, with Move it here (docs/NAMES.md, "Behind").
+class _Links extends StatelessWidget {
+  const _Links({
+    required this.names,
+    required this.onThisPage,
+    required this.publication,
+    required this.linkFor,
+    required this.permanentLink,
+    required this.qrTitle,
+    required this.qrTitleIsFileName,
+    required this.needsPassword,
+    required this.isSecret,
+    required this.keyNote,
+  });
+
+  final ArNSFlowNameCubit? names;
+  final ArNSFollows onThisPage;
+  final Publication publication;
+
+  /// A link as shared: with the page's key in it, when it has one.
+  final String Function(String url) linkFor;
+  final String permanentLink;
+  final String qrTitle;
+  final bool qrTitleIsFileName;
+  final bool needsPassword;
+  final bool isSecret;
+
+  /// What the link carries, for a private page or app.
+  final String? keyNote;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = appLocalizationsOf(context);
+    final permanent = PublishedLink(
+      link: permanentLink,
+      qrTitle: qrTitle,
+      qrTitleIsFileName: qrTitleIsFileName,
+      needsPassword: needsPassword,
+      isSecret: isSecret,
+      note:
+          [if (keyNote != null) keyNote!, strings.publishUpdateNote].join(' '),
+    );
+    final names = this.names;
+    if (names == null) return permanent;
+    return BlocBuilder<ArNSNamesCubit, ArNSNamesState>(
+      bloc: context.read<ArNSNamesCubit>(),
+      builder: (context, namesState) {
+        final latest = publication.latest;
+        final onPage = arnsRecordsFollowing(namesState.names, onThisPage);
+        if (onPage.isEmpty) return permanent;
+        final record = onPage.firstWhere(
+          (r) => r.transactionId == latest.txId,
+          orElse: () => onPage.first,
+        );
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            PublishedLink(
+              label: strings.arnsName,
+              link: linkFor(arnsUrlFor(record.literalName)),
+              qrTitle: qrTitle,
+              qrTitleIsFileName: qrTitleIsFileName,
+              needsPassword: needsPassword,
+              isSecret: isSecret,
+              note: keyNote,
+            ),
+            const SizedBox(height: ArDriveSpacing.sm),
+            ArNSMoveHere(
+              cubit: names,
+              txId: latest.txId,
+              publication: ArNSPublicationItem(
+                publicationId: latest.publicationId,
+                driveId: latest.driveId,
+                scope: latest.scope,
+                isLatestVersion: true,
+              ),
+            ),
+            ArDriveDisclosure(
+              icon: Icons.link,
+              title: strings.publishPermanentLink,
+              summary: [WebPageLink(url: permanentLink).label],
+              child: permanent,
+            ),
+          ],
+        );
+      },
+    );
   }
 }
