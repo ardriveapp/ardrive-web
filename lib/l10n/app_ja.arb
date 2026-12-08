@@ -6498,32 +6498,25 @@
   "@arnsCostNoteMove": {
     "description": "What the cost covers when a name moves."
   },
-  "arnsLeaveOnOldVersion": "名前を以前のバージョンのままにする",
-  "@arnsLeaveOnOldVersion": {
-    "description": "Checkbox in a new-version flow."
-  },
-  "arnsMovesToNewVersion": "{name}は新しいバージョンに移ります",
-  "@arnsMovesToNewVersion": {
-    "description": "A name follows a new version.",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "arnsNamesCheckFailed": "名前を読み込めなかったため、移る名前はありません。",
+  "arnsFlowNamesRow": "{count, plural, other{名前}}",
+  "@arnsFlowNamesRow": {"description": "Title of the name row in a flow when the item already has names.", "placeholders": {"count": {"type": "int"}}},
+  "arnsMoveHere": "{count, plural, other{ここに移動}}",
+  "@arnsMoveHere": {"description": "Name row summary: the names move to the new version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsStayOnOldVersion": "{count, plural, other{以前のバージョンのまま}}",
+  "@arnsStayOnOldVersion": {"description": "Name row summary: the names are left on the old version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsPlusName": "{name} も",
+  "@arnsPlusName": {"description": "Name row summary: one more name chosen for the new version.", "placeholders": {"name": {"type": "String"}}},
+  "arnsAddAnotherName": "別の名前を追加",
+  "arnsPlusForNames": "{count, plural, other{名前の分として、さらに {cost}}}",
+  "@arnsPlusForNames": {"description": "Under a flow's cost: what the name changes add.", "placeholders": {"count": {"type": "int"}, "cost": {"type": "String"}}},
+  "arnsLeaveOnOldVersion": "{count, plural, other{名前を以前のバージョンのままにする}}",
+  "@arnsLeaveOnOldVersion": {"description": "Checkbox in a new-version flow.", "placeholders": {"count": {"type": "int"}}},
+  "arnsFollowingMovesHere": "ここに移動",
+  "arnsFollowingStays": "以前のバージョンのまま",
+    "arnsNamesCheckFailed": "名前を読み込めなかったため、移る名前はありません。",
   "arnsFlowNameNotChanged": "{names}を変更できませんでした。もう一度お試しいただくか、後で「名前」から変更してください。",
   "@arnsFlowNameNotChanged": {"description": "A flow's name change failed after the item was saved; the notice offers Try again.", "placeholders": {"names": {"type": "String"}}},
   "arnsNamesCheckPartial": "名前を読み込めなかったため、ここに表示されていない名前は以前のバージョンのままです。",
-  "arnsStaysOnOldVersion": "{name}は以前のバージョンのままです",
-  "@arnsStaysOnOldVersion": {
-    "description": "The name is left on the old version.",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
   "arnsNoNameThisTime": "名前を追加しない",
   "@arnsNoNameThisTime": {
     "description": "Clears the optional name in a flow."

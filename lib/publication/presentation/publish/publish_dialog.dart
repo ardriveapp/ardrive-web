@@ -625,6 +625,9 @@ class PublishDialog extends StatelessWidget {
                     _Review(
                         state: state, scopeName: cubit.scopeName, names: names),
                 ],
+                costExtras: [
+                  if (names != null) ArNSFlowNameCost(cubit: names),
+                ],
                 extras: [
                   if (names != null) ArNSFlowNameSection(cubit: names),
                 ],

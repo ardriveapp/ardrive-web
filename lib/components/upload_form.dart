@@ -2052,6 +2052,9 @@ class _UploadReadyWidget extends StatelessWidget {
                   ? paymentBloc.shareSourceWalletCredits
                   : null,
             ),
+      costExtras: [
+        if (names != null) ArNSFlowNameCost(cubit: names!),
+      ],
       rows: [
         if (names != null) ArNSFlowNameSection(cubit: names!),
         // Everything else is optional, and most uploads leave it as it is:

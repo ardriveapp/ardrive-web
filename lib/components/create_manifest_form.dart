@@ -703,6 +703,9 @@ class _CreateManifestFormState extends State<CreateManifestForm> {
                         ? paymentBloc.shareSourceWalletCredits
                         : null,
                   ),
+            costExtras: [
+              if (names != null) ArNSFlowNameCost(cubit: names),
+            ],
             extras: [
               if (names != null)
                 _lockedWhileSubmitting(ArNSFlowNameSection(cubit: names)),

@@ -2,7 +2,9 @@ import 'package:ardrive/arns/domain/arns_names.dart';
 import 'package:ardrive/arns/presentation/arns_wallet/arns_wallet_cubit.dart';
 import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog.dart';
 import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog_cubit.dart';
+import 'package:ardrive/arns/presentation/widgets/arns_widgets.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
+import 'package:ario_sdk/ario_sdk.dart';
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -26,6 +28,7 @@ void main() {
     bool checkingNames = false,
     bool namesCheckFailed = false,
     List<ArNSNameRecord> following = const [],
+    List<ArNSManagedName> managed = const [],
   }) async {
     final names = _MockNameCubit();
     whenListen(
@@ -37,6 +40,7 @@ void main() {
         checkingNames: checkingNames,
         namesCheckFailed: namesCheckFailed,
         following: following,
+        names: managed,
       ),
     );
     when(() => names.recheckNames()).thenAnswer((_) async {});
@@ -149,5 +153,79 @@ void main() {
 
     expect(find.textContaining('a name not listed here stays'), findsOneWidget);
     expect(find.textContaining('none will move'), findsNothing);
+  });
+
+  const arkive = ArNSNameRecord(
+    name: 'acme',
+    undername: 'arkive',
+    transactionId: 'tx',
+    ttlSeconds: 300,
+  );
+
+  // A republish of a page with a name: one row about that name, not a loose
+  // line and a "Give it a name" row as if it had none.
+  testWidgets('an item with a name: one row saying what happens to it',
+      (tester) async {
+    final names =
+        await pump(tester, ArNSDialogStage.choose, following: const [arkive]);
+    when(() => names.setLeaveOnOld(any())).thenReturn(null);
+
+    expect(find.text('Name'), findsOneWidget);
+    expect(find.text('Give it a name like yours.ar.io'), findsNothing);
+    expect(find.textContaining('arkive_acme.ar.io'), findsOneWidget);
+    expect(find.textContaining('moves here'), findsOneWidget);
+    expect(tester.getSize(find.byType(ArNSFlowNameSection)).height,
+        ArDriveDisclosure.rowHeight);
+
+    await tester.tap(find.text('Name'));
+    await tester.pumpAndSettle();
+    expect(find.text('Leave the name on the old version'), findsOneWidget);
+    expect(find.text('Add another name'), findsOneWidget);
+  });
+
+  // The name it already has is said in the row, not offered again as
+  // another name to add.
+  testWidgets('opened: the name first, and not offered again', (tester) async {
+    await pump(
+      tester,
+      ArNSDialogStage.choose,
+      following: const [arkive],
+      managed: [
+        ArNSManagedName(
+          name: 'acme',
+          processId: 'ant-acme',
+          role: ArNSRole.owner,
+          type: ArNSNameType.permabuy,
+          endTimestamp: null,
+          undernameLimit: 10,
+          records: const [
+            ArNSNameRecord(
+              name: 'acme',
+              undername: '@',
+              transactionId: 'else',
+              ttlSeconds: 300,
+            ),
+            arkive,
+          ],
+        ),
+      ],
+    );
+    await tester.tap(find.text('Name'));
+    await tester.pumpAndSettle();
+
+    final listed = find.text('arkive_acme.ar.io');
+    expect(listed, findsNWidgets(2), reason: 'named first, and in the list');
+    expect(
+      tester.getTopLeft(listed.first).dy <
+          tester.getTopLeft(find.text('Leave the name on the old version')).dy,
+      isTrue,
+    );
+    expect(find.text('Moves here'), findsOneWidget);
+    final row = tester.widget<ArNSChoiceRow>(find.ancestor(
+        of: find.text('Moves here'), matching: find.byType(ArNSChoiceRow)));
+    expect(row.enabled, isFalse);
+    final other = tester.widget<ArNSChoiceRow>(find.ancestor(
+        of: find.text('acme.ar.io'), matching: find.byType(ArNSChoiceRow)));
+    expect(other.enabled, isTrue);
   });
 }

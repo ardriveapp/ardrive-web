@@ -6498,32 +6498,25 @@
   "@arnsCostNoteMove": {
     "description": "What the cost covers when a name moves."
   },
-  "arnsLeaveOnOldVersion": "नाम को पुराने वर्शन पर रहने दें",
-  "@arnsLeaveOnOldVersion": {
-    "description": "Checkbox in a new-version flow."
-  },
-  "arnsMovesToNewVersion": "{name} नए वर्शन पर चला जाएगा",
-  "@arnsMovesToNewVersion": {
-    "description": "A name follows a new version.",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "arnsNamesCheckFailed": "आपके नाम पढ़े नहीं जा सके, इसलिए कोई नहीं हटेगा।",
+  "arnsFlowNamesRow": "{count, plural, =1{नाम} other{नाम}}",
+  "@arnsFlowNamesRow": {"description": "Title of the name row in a flow when the item already has names.", "placeholders": {"count": {"type": "int"}}},
+  "arnsMoveHere": "{count, plural, =1{यहाँ आएगा} other{यहाँ आएँगे}}",
+  "@arnsMoveHere": {"description": "Name row summary: the names move to the new version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsStayOnOldVersion": "{count, plural, =1{पुराने वर्शन पर रहेगा} other{पुराने वर्शन पर रहेंगे}}",
+  "@arnsStayOnOldVersion": {"description": "Name row summary: the names are left on the old version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsPlusName": "और {name}",
+  "@arnsPlusName": {"description": "Name row summary: one more name chosen for the new version.", "placeholders": {"name": {"type": "String"}}},
+  "arnsAddAnotherName": "एक और नाम जोड़ें",
+  "arnsPlusForNames": "{count, plural, =1{नाम के लिए {cost} और} other{नामों के लिए {cost} और}}",
+  "@arnsPlusForNames": {"description": "Under a flow's cost: what the name changes add.", "placeholders": {"count": {"type": "int"}, "cost": {"type": "String"}}},
+  "arnsLeaveOnOldVersion": "{count, plural, =1{नाम को पुराने वर्शन पर रहने दें} other{नामों को पुराने वर्शन पर रहने दें}}",
+  "@arnsLeaveOnOldVersion": {"description": "Checkbox in a new-version flow.", "placeholders": {"count": {"type": "int"}}},
+  "arnsFollowingMovesHere": "यहाँ आएगा",
+  "arnsFollowingStays": "पुराने वर्शन पर रहेगा",
+    "arnsNamesCheckFailed": "आपके नाम पढ़े नहीं जा सके, इसलिए कोई नहीं हटेगा।",
   "arnsFlowNameNotChanged": "{names} नहीं बदला जा सका। फिर से कोशिश करें, या बाद में नाम में करें।",
   "@arnsFlowNameNotChanged": {"description": "A flow's name change failed after the item was saved; the notice offers Try again.", "placeholders": {"names": {"type": "String"}}},
   "arnsNamesCheckPartial": "आपके नाम पढ़े नहीं जा सके, इसलिए जो नाम यहाँ नहीं दिखा है वह पुराने वर्शन पर ही रहेगा।",
-  "arnsStaysOnOldVersion": "{name} पुराने वर्शन पर ही रहेगा",
-  "@arnsStaysOnOldVersion": {
-    "description": "The name is left on the old version.",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
   "arnsNoNameThisTime": "नाम न जोड़ें",
   "@arnsNoNameThisTime": {
     "description": "Clears the optional name in a flow."

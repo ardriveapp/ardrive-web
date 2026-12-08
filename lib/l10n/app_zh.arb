@@ -6498,32 +6498,25 @@
   "@arnsCostNoteMove": {
     "description": "What the cost covers when a name moves."
   },
-  "arnsLeaveOnOldVersion": "让名称保持在旧版本",
-  "@arnsLeaveOnOldVersion": {
-    "description": "Checkbox in a new-version flow."
-  },
-  "arnsMovesToNewVersion": "{name} 将指向新版本",
-  "@arnsMovesToNewVersion": {
-    "description": "A name follows a new version.",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "arnsNamesCheckFailed": "无法读取你的名称，因此不会移动任何名称。",
+  "arnsFlowNamesRow": "{count, plural, other{名称}}",
+  "@arnsFlowNamesRow": {"description": "Title of the name row in a flow when the item already has names.", "placeholders": {"count": {"type": "int"}}},
+  "arnsMoveHere": "{count, plural, other{移到这里}}",
+  "@arnsMoveHere": {"description": "Name row summary: the names move to the new version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsStayOnOldVersion": "{count, plural, other{留在旧版本}}",
+  "@arnsStayOnOldVersion": {"description": "Name row summary: the names are left on the old version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsPlusName": "另加 {name}",
+  "@arnsPlusName": {"description": "Name row summary: one more name chosen for the new version.", "placeholders": {"name": {"type": "String"}}},
+  "arnsAddAnotherName": "添加另一个名称",
+  "arnsPlusForNames": "{count, plural, other{名称另需 {cost}}}",
+  "@arnsPlusForNames": {"description": "Under a flow's cost: what the name changes add.", "placeholders": {"count": {"type": "int"}, "cost": {"type": "String"}}},
+  "arnsLeaveOnOldVersion": "{count, plural, other{让名称保持在旧版本}}",
+  "@arnsLeaveOnOldVersion": {"description": "Checkbox in a new-version flow.", "placeholders": {"count": {"type": "int"}}},
+  "arnsFollowingMovesHere": "移到这里",
+  "arnsFollowingStays": "留在旧版本",
+    "arnsNamesCheckFailed": "无法读取你的名称，因此不会移动任何名称。",
   "arnsFlowNameNotChanged": "无法更改 {names}。请重试，或稍后在“名称”中更改。",
   "@arnsFlowNameNotChanged": {"description": "A flow's name change failed after the item was saved; the notice offers Try again.", "placeholders": {"names": {"type": "String"}}},
   "arnsNamesCheckPartial": "无法读取你的名称，因此这里未列出的名称会留在旧版本。",
-  "arnsStaysOnOldVersion": "{name} 将保持在旧版本",
-  "@arnsStaysOnOldVersion": {
-    "description": "The name is left on the old version.",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
   "arnsNoNameThisTime": "不添加名称",
   "@arnsNoNameThisTime": {
     "description": "Clears the optional name in a flow."
