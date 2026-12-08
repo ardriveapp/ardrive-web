@@ -6372,6 +6372,8 @@
   "@arnsPointsToPublication": {
     "description": "The name points at a publication."
   },
+  "arnsPointsToOlderPublication": "एक पब्लिकेशन के पुराने वर्ज़न पर पॉइंट करता है",
+  "arnsMoveToNewest": "नए वर्ज़न पर ले जाएँ",
   "arnsUseThisName": "यह नाम इस्तेमाल करें",
   "@arnsUseThisName": {
     "description": "Prompt for an unused name."

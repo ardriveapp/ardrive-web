@@ -195,12 +195,16 @@ List<WebPage> composeWebPages({
 
 /// Where people find a web page.
 class WebPageLink extends Equatable {
-  const WebPageLink({required this.url, this.arnsRecord});
+  const WebPageLink({required this.url, this.arnsRecord, this.behind});
 
   final String url;
 
   /// The name it is found by, when one of the user's names points at it.
   final ArNSNameRecord? arnsRecord;
+
+  /// A name of the user's on an earlier version of the page, when none is
+  /// on this one: it can move here (docs/NAMES.md, "Behind").
+  final ArNSNameRecord? behind;
 
   /// The link as it is read: `maya.ar.io`, or the gateway's host and the
   /// ends of the transaction ID (`ardrive.net/pubStu...xQ0c`). A whole ID
@@ -217,7 +221,7 @@ class WebPageLink extends Equatable {
   }
 
   @override
-  List<Object?> get props => [url, arnsRecord];
+  List<Object?> get props => [url, arnsRecord, behind];
 }
 
 /// [page]'s link: a name of the user's that points at it, else the link the
@@ -240,23 +244,37 @@ WebPageLink webPageLinkFor(
     url: page.isDeployment
         ? '$dataGatewayUrl/${page.dataTxId}'
         : '$publicationGatewayUrl/${page.dataTxId}/',
+    behind: webPageRecordBehind(page, names),
   );
 }
 
 /// The first of [names]' records that points at [page]'s current version.
+/// By its data alone: a record's target says whether it was the newest
+/// when it was read, which a publish since then has made untrue.
 ArNSNameRecord? webPageRecord(WebPage page, List<ArNSManagedName> names) {
   for (final name in names) {
     for (final record in name.records) {
-      final target = record.target;
-      final pointsHere = record.transactionId == page.dataTxId ||
-          switch (target) {
-            ArNSPublicationItem(:final publicationId, :final isLatestVersion) =>
-              !page.isDeployment && publicationId == page.id && isLatestVersion,
-            ArNSFileItem(:final fileId, :final isLatestVersion) =>
-              page.isDeployment && fileId == page.id && isLatestVersion,
-            null => false,
-          };
-      if (pointsHere) return record;
+      if (record.transactionId == page.dataTxId) return record;
+    }
+  }
+  return null;
+}
+
+/// The first of [names]' records on an earlier version of [page].
+ArNSNameRecord? webPageRecordBehind(
+  WebPage page,
+  List<ArNSManagedName> names,
+) {
+  for (final name in names) {
+    for (final record in name.records) {
+      if (record.transactionId == page.dataTxId) continue;
+      final onThisPage = switch (record.target) {
+        ArNSPublicationItem(:final publicationId) =>
+          !page.isDeployment && publicationId == page.id,
+        ArNSFileItem(:final fileId) => page.isDeployment && fileId == page.id,
+        null => false,
+      };
+      if (onThisPage) return record;
     }
   }
   return null;

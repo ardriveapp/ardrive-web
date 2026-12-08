@@ -6372,6 +6372,8 @@
   "@arnsPointsToPublication": {
     "description": "The name points at a publication."
   },
+  "arnsPointsToOlderPublication": "Apunta a una versión anterior de una publicación",
+  "arnsMoveToNewest": "Mover a la versión más reciente",
   "arnsUseThisName": "Usar este nombre",
   "@arnsUseThisName": {
     "description": "Prompt for an unused name."

@@ -85,8 +85,22 @@ List<ArDriveDropdownItem> arnsItemMenuItems(
         ),
       );
 
+  final behind = context
+      .read<ArNSNamesCubit>()
+      .state
+      .recordsBehind(fileId: nameable.fileId, dataTxId: nameable.dataTxId);
+  final move = [
+    if (behind.isNotEmpty)
+      entry(
+        strings.arnsMoveToNewest,
+        Icons.update,
+        () => moveArNSNameToNewest(context, behind.first, nameable.dataTxId),
+      ),
+  ];
+
   if (records.isEmpty) {
     return [
+      ...move,
       entry(
         strings.arnsAddName,
         arnsNameIcon,
@@ -421,7 +435,23 @@ class _NameChipView extends StatelessWidget {
   }
 }
 
+/// A name on an earlier version moved to [dataTxId], the newest: Change,
+/// opened on it with the cost (docs/NAMES.md, "Behind").
+Future<void> moveArNSNameToNewest(
+  BuildContext context,
+  ArNSNameRecord record,
+  String dataTxId,
+) =>
+    showArNSNameDialog(
+      context,
+      mode: ArNSNameDialogMode.pointRecord,
+      choice: ArNSRecordChoice(name: record.name, undername: record.undername),
+      pickTxId: dataTxId,
+    );
+
 /// The details panel's Name section: the name, Copy link, Change, Remove.
+/// Where none is on this version but one is on an earlier, that one, with
+/// Move to newest version.
 class ArNSNameSection extends StatelessWidget {
   const ArNSNameSection({super.key, required this.item});
 
@@ -435,6 +465,9 @@ class ArNSNameSection extends StatelessWidget {
     return BlocBuilder<ArNSNamesCubit, ArNSNamesState>(
       builder: (context, state) {
         final records = state.recordsFor(item.dataTxId);
+        final behind = records.isEmpty
+            ? state.recordsBehind(fileId: item.fileId, dataTxId: item.dataTxId)
+            : const <ArNSNameRecord>[];
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
@@ -444,7 +477,32 @@ class ArNSNameSection extends StatelessWidget {
               style: typography.paragraphNormal(fontWeight: ArFontWeight.bold),
             ),
             const SizedBox(height: ArDriveSpacing.xs),
-            if (records.isEmpty)
+            if (behind.isNotEmpty) ...[
+              ArNSCaption(strings.arnsShowsEarlierVersion(
+                  1, arnsHostFor(behind.first.literalName))),
+              const SizedBox(height: ArDriveSpacing.xxs),
+              Wrap(
+                spacing: ArDriveSpacing.md,
+                runSpacing: ArDriveSpacing.xxs,
+                children: [
+                  ArDriveLink(
+                    text: strings.arnsMoveToNewest,
+                    isAction: true,
+                    onTap: () => moveArNSNameToNewest(
+                        context, behind.first, item.dataTxId),
+                  ),
+                  ArDriveLink(
+                    text: strings.arnsAddName,
+                    isAction: true,
+                    onTap: () => showArNSNameDialog(
+                      context,
+                      mode: ArNSNameDialogMode.nameItem,
+                      item: item,
+                    ),
+                  ),
+                ],
+              ),
+            ] else if (records.isEmpty)
               Row(
                 children: [
                   Expanded(child: ArNSCaption(strings.arnsNoNameYet)),

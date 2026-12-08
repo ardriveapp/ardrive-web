@@ -44,6 +44,7 @@ Future<void> showArNSNameDialog(
   required ArNSNameDialogMode mode,
   ArNSNameableItem? item,
   ArNSRecordChoice? choice,
+  String? pickTxId,
 }) {
   final config = context.read<ConfigService>().config;
   final driveDao = context.read<DriveDao>();
@@ -95,6 +96,7 @@ Future<void> showArNSNameDialog(
           paymentService: paymentService,
         ),
         placeholderTxId: config.arnsPlaceholderTxId,
+        pickTxId: pickTxId,
         searchItems: (query) async => [
           ...await searchNameablePublications(
             driveDao,

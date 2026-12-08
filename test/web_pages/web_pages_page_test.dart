@@ -1,4 +1,6 @@
+import 'package:ardrive/arns/domain/arns_names.dart';
 import 'package:ardrive/arns/presentation/names/arns_names_cubit.dart';
+import 'package:ardrive/arns/presentation/widgets/arns_widgets.dart';
 import 'package:ardrive/blocs/drives/drives_cubit.dart';
 import 'package:ardrive/components/details_panel.dart';
 import 'package:ardrive/components/qr_code/qr_code_view.dart';
@@ -12,7 +14,7 @@ import 'package:ardrive/pages/drive_detail/components/hover_widget.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/publication/data/publication_repository.dart';
 import 'package:ardrive/publication/domain/publication_config.dart'
-    show PublicationFolderScope;
+    show PublicationDriveScope, PublicationFolderScope;
 import 'package:ardrive/publication/domain/private_page.dart' show pageSlots;
 import 'package:ardrive/publication/domain/sealed/seal_codec.dart' show b64u;
 import 'package:ardrive/publication/presentation/publish_to_web.dart'
@@ -24,6 +26,7 @@ import 'package:ardrive/web_pages/domain/web_page.dart';
 import 'package:ardrive/web_pages/presentation/web_pages_cubit.dart';
 import 'package:ardrive/web_pages/presentation/web_pages_page.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
+import 'package:ario_sdk/ario_sdk.dart';
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -546,6 +549,64 @@ void main() {
       ),
       findsNothing,
       reason: 'no buttons left under the details',
+    );
+  });
+
+  // docs/NAMES.md, "Behind": a name on an earlier version is marked, and
+  // moved from the menu or the panel; the link is the page's own.
+  testWidgets('a name on an earlier version is marked, with a way to move it',
+      (tester) async {
+    arns = true;
+    whenListen(names, const Stream<ArNSNamesState>.empty(),
+        initialState: const ArNSNamesState(
+          status: ArNSNamesStatus.loaded,
+          names: [
+            ArNSManagedName(
+              name: 'acme',
+              processId: 'ant',
+              role: ArNSRole.owner,
+              type: ArNSNameType.permabuy,
+              endTimestamp: null,
+              undernameLimit: 10,
+              records: [
+                ArNSNameRecord(
+                  name: 'acme',
+                  undername: 'notes',
+                  transactionId: 'earlier-tx',
+                  ttlSeconds: 300,
+                  target: ArNSPublicationItem(
+                    publicationId: 'Field notes',
+                    driveId: 'd',
+                    scope: PublicationDriveScope(),
+                    // Read before the newest was published.
+                    isLatestVersion: true,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ));
+    pagesAre([older, newer]);
+    await pump(tester);
+
+    expect(find.byType(ArNSBehindMark), findsOneWidget);
+    expect(find.text('notes_acme.ar.io'), findsNothing,
+        reason: 'the name does not show this page');
+
+    await choose(tester, 'Field notes');
+    expect(
+      find.descendant(
+        of: find.byType(WebPageDetailsPanel),
+        matching: find.text('notes_acme.ar.io shows an earlier version.'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(WebPageDetailsPanel),
+        matching: find.text('Move to newest version'),
+      ),
+      findsOneWidget,
     );
   });
 
