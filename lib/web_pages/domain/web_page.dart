@@ -202,8 +202,8 @@ class WebPageLink extends Equatable {
   /// The name it is found by, when one of the user's names points at it.
   final ArNSNameRecord? arnsRecord;
 
-  /// A name of the user's on an earlier version of the page, when none is
-  /// on this one: it can move here (docs/NAMES.md, "Behind").
+  /// A name of the user's on an earlier version of the page: it can move
+  /// here (docs/NAMES.md, "Behind").
   final ArNSNameRecord? behind;
 
   /// The link as it is read: `maya.ar.io`, or the gateway's host and the
@@ -234,17 +234,19 @@ WebPageLink webPageLinkFor(
   required String dataGatewayUrl,
 }) {
   final record = webPageRecord(page, names);
+  final behind = webPageRecordBehind(page, names);
   if (record != null) {
     return WebPageLink(
       url: arnsUrlFor(record.literalName),
       arnsRecord: record,
+      behind: behind,
     );
   }
   return WebPageLink(
     url: page.isDeployment
         ? '$dataGatewayUrl/${page.dataTxId}'
         : '$publicationGatewayUrl/${page.dataTxId}/',
-    behind: webPageRecordBehind(page, names),
+    behind: behind,
   );
 }
 
@@ -268,6 +270,9 @@ ArNSNameRecord? webPageRecordBehind(
   for (final name in names) {
     for (final record in name.records) {
       if (record.transactionId == page.dataTxId) continue;
+      // Not when the list lags the name: never a move back.
+      final newest = record.target?.newestTxId;
+      if (newest != null && newest != page.dataTxId) continue;
       final onThisPage = switch (record.target) {
         ArNSPublicationItem(:final publicationId) =>
           !page.isDeployment && publicationId == page.id,

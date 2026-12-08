@@ -76,7 +76,7 @@ void main() {
           isLatestVersion: latest,
         ),
       );
-  List<ArNSManagedName> namesWith(ArNSNameRecord r) => [
+  List<ArNSManagedName> namesWith(List<ArNSNameRecord> records) => [
         ArNSManagedName(
           name: 'acme',
           processId: 'ant-acme',
@@ -84,7 +84,7 @@ void main() {
           type: ArNSNameType.permabuy,
           endTimestamp: null,
           undernameLimit: 10,
-          records: [r],
+          records: records,
         ),
       ];
 
@@ -129,11 +129,12 @@ void main() {
   });
 
   Future<void> pump(WidgetTester tester, ArNSNameRecord onRecord,
-      {List<ArNSNameRecord> moving = const []}) async {
+      {List<ArNSNameRecord> moving = const [],
+      List<ArNSNameRecord> also = const []}) async {
     whenListen(names, const Stream<ArNSNamesState>.empty(),
         initialState: ArNSNamesState(
           status: ArNSNamesStatus.loaded,
-          names: namesWith(onRecord),
+          names: namesWith([onRecord, ...also]),
         ));
     whenListen(flow, const Stream<ArNSNameDialogState>.empty(),
         initialState: ArNSNameDialogState(
@@ -219,7 +220,10 @@ void main() {
             const ArNSFlowOutcome(live: ['blog_acme'], liveWithinSeconds: 300));
     await pump(tester, behind, moving: [behind]);
 
-    expect(find.text('https://blog_acme.ar.io'), findsOneWidget);
+    // The name shows the old page: it is not the link to share.
+    expect(find.text('https://blog_acme.ar.io'), findsNothing);
+    expect(find.textContaining('/LATEST/'), findsOneWidget);
+    expect(find.text('Permanent link'), findsNothing);
     expect(
         find.text('blog_acme.ar.io shows an earlier version.'), findsOneWidget);
     verifyNever(
@@ -241,6 +245,28 @@ void main() {
     expect(published.isLatestVersion, isTrue);
     expect(find.textContaining('blog_acme.ar.io now shows this version.'),
         findsOneWidget);
+  });
+
+  testWidgets('a name on this version is the link, with one behind said too',
+      (tester) async {
+    final behind = ArNSNameRecord(
+      name: 'acme',
+      undername: 'old',
+      transactionId: 'EARLIER',
+      ttlSeconds: 300,
+      target: ArNSPublicationItem(
+        publicationId: publicationId,
+        driveId: drive.id,
+        scope: const PublicationDriveScope(),
+        isLatestVersion: false,
+      ),
+    );
+    await pump(tester, record('LATEST'), also: [behind], moving: [behind]);
+
+    expect(find.text('https://blog_acme.ar.io'), findsOneWidget);
+    expect(find.text('Permanent link'), findsOneWidget);
+    expect(
+        find.text('old_acme.ar.io shows an earlier version.'), findsOneWidget);
   });
 
   testWidgets('Cancel goes back to the notice and changes nothing',

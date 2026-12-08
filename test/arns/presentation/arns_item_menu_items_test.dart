@@ -139,4 +139,50 @@ void main() {
 
     expect(items.map(label), ['Move to newest version', 'Add name']);
   });
+
+  ArNSNameRecord fileRecord(String undername, String txId, {String? newest}) =>
+      ArNSNameRecord(
+        name: 'acme',
+        undername: undername,
+        transactionId: txId,
+        ttlSeconds: 300,
+        target: ArNSFileItem(
+          fileId: 'file',
+          driveId: 'drive',
+          name: 'a.txt',
+          parentFolderId: 'root',
+          isManifest: false,
+          isHidden: false,
+          isLatestVersion: txId == 'tx',
+          newestTxId: newest ?? 'tx',
+        ),
+      );
+  List<ArNSManagedName> acme(List<ArNSNameRecord> records) => [
+        ArNSManagedName(
+          name: 'acme',
+          processId: 'ant',
+          role: ArNSRole.owner,
+          type: ArNSNameType.permabuy,
+          endTimestamp: null,
+          undernameLimit: 10,
+          records: records,
+        ),
+      ];
+
+  testWidgets('a name on this version and one behind: both said',
+      (tester) async {
+    final items = await itemsFor(tester,
+        names: acme([fileRecord('www', 'tx'), fileRecord('blog', 'older-tx')]));
+
+    expect(items.map(label),
+        ['Move to newest version', 'Change name', 'Remove name']);
+  });
+
+  testWidgets('never a move back when the drive lags the name', (tester) async {
+    // The name is on a version this device has not synced yet.
+    final items = await itemsFor(tester,
+        names: acme([fileRecord('blog', 'not-synced', newest: 'not-synced')]));
+
+    expect(items.map(label), ['Add name']);
+  });
 }
