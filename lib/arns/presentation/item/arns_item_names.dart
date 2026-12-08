@@ -93,7 +93,7 @@ List<ArDriveDropdownItem> arnsItemMenuItems(
     if (behind.isNotEmpty)
       entry(
         strings.arnsMoveToNewest,
-        Icons.update,
+        Icons.upgrade,
         () => moveArNSNameToNewest(context, behind.first, nameable.dataTxId),
       ),
   ];

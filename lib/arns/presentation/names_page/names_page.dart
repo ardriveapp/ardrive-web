@@ -1278,7 +1278,7 @@ class ArNSRecordMenu extends StatelessWidget {
       if (behind)
         item(
           strings.arnsMoveToNewest,
-          Icons.update,
+          Icons.upgrade,
           () => showArNSNameDialog(
             context,
             mode: ArNSNameDialogMode.pointRecord,
