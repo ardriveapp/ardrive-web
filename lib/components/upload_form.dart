@@ -1,4 +1,5 @@
 import 'package:ardrive/components/reactive_select_field.dart';
+import 'package:ardrive/arns/domain/arns_names.dart';
 import 'package:ardrive/arns/presentation/arns_wallet/arns_wallet_cubit.dart';
 import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog.dart';
 import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog_cubit.dart';
@@ -240,17 +241,11 @@ class _UploadFormState extends State<UploadForm> {
     if (!state.uploadIsPublic || state.numberOfFiles != 1) return null;
     _namesStarted = true;
     final names = _names = createArNSFlowNameCubit(context);
-    // A new version of a named file: its names move with it.
+    // A new version of a named file: the names on any of its versions move
+    // with it, read again first.
     final existing = state.params.conflictingFiles.values.firstOrNull;
     if (names != null && existing != null) {
-      context
-          .read<DriveDao>()
-          .fileById(fileId: existing)
-          .getSingleOrNull()
-          .then((file) {
-        if (!mounted || file == null) return;
-        names.setFollowing(arnsNamesOnVersion(context, file.dataTxId));
-      });
+      names.follow(arnsFollowsFile(fileId: existing));
     }
     return names;
   }
@@ -265,12 +260,14 @@ class _UploadFormState extends State<UploadForm> {
       names.close();
       return;
     }
-    final outcome = names.applyTo(state.dataTxIds.single);
+    final dataTxId = state.dataTxIds.single;
+    final outcome = names.applyTo(dataTxId);
+    ArNSFlowOutcome? latest;
     showArDriveDialog(
       navigatorContext,
       barrierDismissible: false,
       content: FutureBuilder<ArNSFlowOutcome>(
-        future: outcome.whenComplete(names.close),
+        future: outcome,
         builder: (context, result) {
           final strings = appLocalizationsOf(context);
           if (!result.hasData) {
@@ -279,21 +276,34 @@ class _UploadFormState extends State<UploadForm> {
               content: const ArDriveLinearProgress(),
             );
           }
-          return ArDriveStandardModalNew(
-            title: result.data!.failed.isEmpty
-                ? strings.arnsNameSaved
-                : strings.arnsChangeNotMade,
-            content: ArNSFlowNameResult(outcome: result.data!),
-            actions: [
-              ModalAction(
-                title: strings.doneEmphasized,
-                action: () => Navigator.of(context).pop(),
+          // Try again can change the title: held here, not in the result.
+          return StatefulBuilder(builder: (context, setState) {
+            final shown = latest ?? result.data!;
+            return ArDriveStandardModalNew(
+              title: shown.failed.isEmpty
+                  ? strings.arnsNameSaved
+                  : strings.arnsChangeNotMade,
+              content: ArNSFlowNameResult(
+                outcome: result.data!,
+                retry: (previous) => names.retry(dataTxId, previous),
+                onChanged: (next) => setState(() => latest = next),
               ),
-            ],
-          );
+              actions: [
+                ModalAction(
+                  title: strings.doneEmphasized,
+                  action: () => Navigator.of(context).pop(),
+                ),
+              ],
+            );
+          });
         },
       ),
-    );
+    ).whenComplete(() async {
+      // Open until the dialog is gone: Try again needs it. A dialog closed
+      // while the change runs waits for the change.
+      await outcome.catchError((_) => const ArNSFlowOutcome());
+      await names.close();
+    });
   }
 
   /// Says the files are saved, with a way to share them, once the dialog has

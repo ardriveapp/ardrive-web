@@ -6498,15 +6498,6 @@
   "@arnsCostNoteMove": {
     "description": "What the cost covers when a name moves."
   },
-  "arnsFlowNameNotSet": "La carga terminó, pero {names} no se cambió. Revisa tus nombres e inténtalo de nuevo desde su menú.",
-  "@arnsFlowNameNotSet": {
-    "description": "A flow's name change failed after the upload succeeded.",
-    "placeholders": {
-      "names": {
-        "type": "String"
-      }
-    }
-  },
   "arnsLeaveOnOldVersion": "Dejar el nombre en la versión anterior",
   "@arnsLeaveOnOldVersion": {
     "description": "Checkbox in a new-version flow."
@@ -6520,6 +6511,9 @@
       }
     }
   },
+  "arnsNamesCheckFailed": "No se pudieron leer tus nombres, así que ninguno pasará a la nueva versión.",
+  "arnsFlowNameNotChanged": "{names} no se cambió. Inténtalo de nuevo o cámbialo más tarde en Nombres.",
+  "@arnsFlowNameNotChanged": {"description": "A flow's name change failed after the item was saved; the notice offers Try again.", "placeholders": {"names": {"type": "String"}}},
   "arnsStaysOnOldVersion": "{name} se queda en la versión anterior",
   "@arnsStaysOnOldVersion": {
     "description": "The name is left on the old version.",

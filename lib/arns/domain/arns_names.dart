@@ -141,6 +141,55 @@ ArNSPointsToKind arnsPointsToKind(
   };
 }
 
+/// Whether a name's record is on a version of the item a flow is
+/// replacing: such names move to the new version with it (docs/NAMES.md,
+/// "New versions").
+typedef ArNSFollows = bool Function(ArNSNameRecord record);
+
+/// Names on any version of the publication [publicationId], the latest or
+/// an earlier one: a name left behind by an earlier publish moves too.
+/// [versionTxIds] catches the versions ArDrive hasn't matched to the
+/// publication yet.
+ArNSFollows arnsFollowsPublication({
+  required String publicationId,
+  Iterable<String> versionTxIds = const [],
+}) {
+  final txIds = versionTxIds.toSet();
+  return (record) =>
+      txIds.contains(record.transactionId) ||
+      switch (record.target) {
+        ArNSPublicationItem(publicationId: final id) => id == publicationId,
+        _ => false,
+      };
+}
+
+/// Names on any version of the file [fileId], a deployment's manifest
+/// included. [dataTxIds] catches versions ArDrive hasn't matched to the
+/// file yet.
+ArNSFollows arnsFollowsFile({
+  required String fileId,
+  Iterable<String> dataTxIds = const [],
+}) {
+  final txIds = dataTxIds.toSet();
+  return (record) =>
+      txIds.contains(record.transactionId) ||
+      switch (record.target) {
+        ArNSFileItem(fileId: final id) => id == fileId,
+        _ => false,
+      };
+}
+
+/// The records of [names] that [follows] picks.
+List<ArNSNameRecord> arnsRecordsFollowing(
+  List<ArNSManagedName> names,
+  ArNSFollows follows,
+) =>
+    [
+      for (final name in names)
+        for (final record in name.records)
+          if (follows(record)) record,
+    ];
+
 /// A name the ArNS wallet owns or manages, with its records.
 class ArNSManagedName extends Equatable {
   const ArNSManagedName({

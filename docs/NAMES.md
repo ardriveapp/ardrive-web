@@ -215,7 +215,16 @@ Updating a deployment, uploading a new version of a named file (same file
 ID, one file to a public drive) and republishing a named publication each
 say "acme.ar.io moves to the new version" in the confirm step, with the
 cost and a box to leave it. If the upload succeeds and the name change
-fails, the flow says so; the upload stands.
+fails, the flow says so, with Try again for just that name; the upload
+stands.
+
+Which names move: every name on **any** version of the item, not only the
+version being replaced, so a name an earlier update left behind catches up.
+A publication matches by its publication ID, a deployment or file by its
+file ID. Before the confirm step the flow reads the names from ArNS again
+("Reading your names"), since the copy read earlier can miss one. If that
+read fails or takes longer than 20 seconds, the step says no names will
+move, offers Try again, and the update can still go ahead.
 
 ### Removing
 

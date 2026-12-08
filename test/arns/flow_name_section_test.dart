@@ -19,7 +19,12 @@ class _MockNameCubit extends MockCubit<ArNSNameDialogState>
 /// The name step inside a flow such as an upload: one row like the options
 /// under it, not a boxed card.
 void main() {
-  Future<void> pump(WidgetTester tester, ArNSDialogStage stage) async {
+  Future<_MockNameCubit> pump(
+    WidgetTester tester,
+    ArNSDialogStage stage, {
+    bool checkingNames = false,
+    bool namesCheckFailed = false,
+  }) async {
     final names = _MockNameCubit();
     whenListen(
       names,
@@ -27,8 +32,11 @@ void main() {
       initialState: ArNSNameDialogState(
         mode: ArNSNameDialogMode.nameItem,
         stage: stage,
+        checkingNames: checkingNames,
+        namesCheckFailed: namesCheckFailed,
       ),
     );
+    when(() => names.recheckNames()).thenAnswer((_) async {});
     when(() => names.ready).thenReturn(true);
     when(() => names.hasWork).thenReturn(false);
     when(() => names.repointing).thenReturn(null);
@@ -60,6 +68,7 @@ void main() {
       ),
     );
     await tester.pump();
+    return names;
   }
 
   testWidgets('is one row, the same as the options row, in no box',
@@ -94,5 +103,29 @@ void main() {
     expect(tester.getCenter(link).dx, greaterThan(row.center.dx));
     expect(find.byIcon(Icons.expand_more), findsNothing);
     expect(find.text('No names yet'), findsNothing);
+  });
+
+  // A republish reads the names again before it moves any: the step says so
+  // while it waits.
+  testWidgets('says it is reading the names while an update checks them',
+      (tester) async {
+    await pump(tester, ArNSDialogStage.choose, checkingNames: true);
+
+    expect(find.text('Reading your names'), findsOneWidget);
+    expect(find.byType(ArDriveNotice), findsNothing);
+  });
+
+  testWidgets('a failed check says no names move, and Try again reads again',
+      (tester) async {
+    final names =
+        await pump(tester, ArNSDialogStage.choose, namesCheckFailed: true);
+
+    expect(
+      find.text("Your names couldn't be read, so none will move to the new "
+          'version.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Try again'));
+    verify(() => names.recheckNames()).called(1);
   });
 }

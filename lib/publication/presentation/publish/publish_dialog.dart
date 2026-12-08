@@ -397,13 +397,9 @@ Future<void> showPublishDialog(
         previous: previous,
         asApp: asApp,
         dependencies: dependencies,
-        // The name step; a republish carries the names on the version it
-        // replaces (docs/NAMES.md, Q12, Q29).
-        names: createArNSFlowNameCubit(
-          context,
-          following: arnsNamesOnVersion(context, previous?.latest.txId),
-          writesHint: false,
-        ),
+        // The name step; a republish carries the names on any version it
+        // replaces, read again first (docs/NAMES.md, Q12, Q29).
+        names: _nameStep(context, previous),
         onSettledAfterClose: (link) {
           if (messenger != null && messenger.mounted) {
             showPublishSettledNotice(messenger, strings, link,
@@ -414,6 +410,20 @@ Future<void> showPublishDialog(
       child: const PublishDialog(),
     ),
   );
+}
+
+/// The publish flow's name step. A republish moves the names on any of
+/// [previous]'s versions, not only its latest: one left behind before moves
+/// too.
+ArNSFlowNameCubit? _nameStep(BuildContext context, Publication? previous) {
+  final names = createArNSFlowNameCubit(context, writesHint: false);
+  if (names != null && previous != null) {
+    names.follow(arnsFollowsPublication(
+      publicationId: previous.id,
+      versionTxIds: [for (final v in previous.versions) v.txId],
+    ));
+  }
+  return names;
 }
 
 /// Tells the owner how a publish ended after its dialog was closed, in the
@@ -735,7 +745,10 @@ class PublishDialog extends StatelessWidget {
                   ],
                   if (state.names != null && !state.names!.isEmpty) ...[
                     const SizedBox(height: 16),
-                    ArNSFlowNameResult(outcome: state.names!),
+                    ArNSFlowNameResult(
+                      outcome: state.names!,
+                      retry: context.read<PublishCubit>().retryNames,
+                    ),
                   ],
                 ],
               ),

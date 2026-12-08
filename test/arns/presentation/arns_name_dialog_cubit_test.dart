@@ -1062,6 +1062,194 @@ void main() {
           ));
     });
 
+    group('following a republished item', () {
+      const oldTx = 'OldVersionTxOldVersionTxOldVersionTxOldVer1';
+      const olderTx = 'OlderVersionTxOlderVersionTxOlderVersionTx1';
+      ArNSNameRecord record(String undername, String tx) => ArNSNameRecord(
+            name: 'acme',
+            undername: undername,
+            transactionId: tx,
+            ttlSeconds: 300,
+          );
+      final follows = arnsFollowsPublication(
+        publicationId: 'pub-1',
+        versionTxIds: const [oldTx, olderTx],
+      );
+
+      test(
+          'a name only the fresh read shows still moves, and the step waits '
+          'for that read', () async {
+        // The saved copy predates the name; ArNS has it.
+        when(() => repository.cached(any()))
+            .thenAnswer((_) async => [_name(records: const [])]);
+        final read = Completer<List<ArNSManagedName>>();
+        when(() => repository.refresh(any())).thenAnswer((_) => read.future);
+
+        final cubit = flow()..load();
+        cubit.follow(follows);
+        await pumpEventQueue();
+
+        expect(cubit.state.checkingNames, isTrue);
+        expect(cubit.ready, isFalse, reason: 'what moves is not known yet');
+        expect(cubit.state.following, isEmpty);
+
+        read.complete([
+          _name(records: [record('arkive', oldTx)])
+        ]);
+        await pumpEventQueue();
+
+        expect(cubit.state.checkingNames, isFalse);
+        expect(cubit.state.namesCheckFailed, isFalse);
+        expect(cubit.state.following.map((r) => r.undername), ['arkive']);
+        expect(cubit.plannedNames, ['arkive_acme']);
+      });
+
+      test('names on any earlier version move, others stay', () async {
+        chain = [
+          _name(records: [
+            record('arkive', olderTx),
+            const ArNSNameRecord(
+              name: 'acme',
+              undername: 'pub',
+              transactionId: 'PubTxPubTxPubTxPubTxPubTxPubTxPubTxPubTx123',
+              ttlSeconds: 300,
+              target: ArNSPublicationItem(
+                publicationId: 'pub-1',
+                driveId: 'd',
+                scope: PublicationDriveScope(),
+                isLatestVersion: false,
+              ),
+            ),
+            record('other', _otherTx),
+          ])
+        ];
+        final cubit = flow()..load();
+        cubit.follow(follows);
+        await pumpEventQueue();
+
+        expect(
+            cubit.state.following.map((r) => r.undername), ['arkive', 'pub']);
+      });
+
+      test(
+          'a read that fails says so, publishing still goes ahead, and Try '
+          'again reads again', () async {
+        when(() => repository.cached(any()))
+            .thenAnswer((_) async => [_name(records: const [])]);
+        when(() => repository.refresh(any()))
+            .thenAnswer((_) async => throw Exception('rpc'));
+
+        final cubit = flow()..load();
+        cubit.follow(follows);
+        await pumpEventQueue();
+
+        expect(cubit.state.checkingNames, isFalse);
+        expect(cubit.state.namesCheckFailed, isTrue);
+        expect(cubit.ready, isTrue, reason: 'publishing is not held');
+
+        when(() => repository.refresh(any())).thenAnswer((_) async => [
+              _name(records: [record('arkive', oldTx)])
+            ]);
+        await cubit.recheckNames();
+        await pumpEventQueue();
+
+        expect(cubit.state.namesCheckFailed, isFalse);
+        expect(cubit.state.following.map((r) => r.undername), ['arkive']);
+      });
+
+      test(
+          'a read that hangs stops holding the flow, and clears once it '
+          'lands', () async {
+        when(() => repository.cached(any()))
+            .thenAnswer((_) async => [_name(records: const [])]);
+        final read = Completer<List<ArNSManagedName>>();
+        when(() => repository.refresh(any())).thenAnswer((_) => read.future);
+        names = ArNSNamesCubit(repository: repository, walletCubit: wallet);
+        final cubit = ArNSFlowNameCubit(
+          namesCubit: names,
+          walletCubit: wallet,
+          actionClient: client,
+          executor: executor,
+          arioSDK: sdk,
+          metadataWriter: metadata,
+          paymentSource: payments,
+          clock: () => now,
+          checkTimeout: const Duration(milliseconds: 10),
+        );
+        final loading = cubit.load();
+        cubit.follow(follows);
+        await loading;
+
+        expect(cubit.state.checkingNames, isFalse);
+        expect(cubit.state.namesCheckFailed, isTrue);
+        expect(cubit.ready, isTrue);
+
+        read.complete([
+          _name(records: [record('arkive', oldTx)])
+        ]);
+        await pumpEventQueue();
+
+        expect(cubit.state.namesCheckFailed, isFalse);
+        expect(cubit.state.following.map((r) => r.undername), ['arkive']);
+      });
+
+      test('Try again changes only the names that failed', () async {
+        chain = [
+          _name(records: [record('arkive', oldTx), record('shop', oldTx)])
+        ];
+        final cubit = flow()..load();
+        cubit.follow(follows);
+        await pumpEventQueue();
+        expect(cubit.state.following.length, 2);
+
+        final changed = <String>[];
+        when(() => executor.execute(
+              name: any(named: 'name'),
+              change: any(named: 'change'),
+              owner: any(named: 'owner'),
+              payer: any(named: 'payer'),
+              paidBy: any(named: 'paidBy'),
+              onStep: any(named: 'onStep'),
+              onNonce: any(named: 'onNonce'),
+            )).thenAnswer((i) async {
+          final change = i.namedArguments[#change] as ArNSSetRecord;
+          changed.add(change.undername);
+        });
+
+        final outcome = await cubit.retry(
+          _itemTx,
+          const ArNSFlowOutcome(live: ['arkive_acme'], failed: ['shop_acme']),
+        );
+
+        expect(changed, ['shop']);
+        expect(outcome.live, ['arkive_acme', 'shop_acme']);
+        expect(outcome.failed, isEmpty);
+      });
+
+      test('a failed name no longer planned stays failed on Try again',
+          () async {
+        final cubit = flow()..load();
+        await pumpEventQueue();
+        final outcome = await cubit.retry(
+          _itemTx,
+          const ArNSFlowOutcome(failed: ['gone_acme']),
+        );
+        expect(outcome.failed, ['gone_acme']);
+        expect(outcome.live, isEmpty);
+      });
+
+      test('a new publication follows nothing and never waits', () async {
+        final read = Completer<List<ArNSManagedName>>();
+        when(() => repository.refresh(any())).thenAnswer((_) => read.future);
+        final cubit = flow()..load();
+        await pumpEventQueue();
+
+        expect(cubit.state.checkingNames, isFalse);
+        expect(cubit.ready, isTrue);
+        read.complete(chain);
+      });
+    });
+
     test('has no work and is ready with nothing chosen', () async {
       final cubit = flow()..load();
       await pumpEventQueue();

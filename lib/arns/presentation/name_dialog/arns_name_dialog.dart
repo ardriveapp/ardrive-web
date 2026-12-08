@@ -23,6 +23,7 @@ import 'package:ardrive/services/config/config_service.dart';
 import 'package:ardrive/turbo/services/payment_service.dart';
 import 'package:ardrive/turbo/services/upload_service.dart';
 import 'package:ardrive/turbo/topup/views/topup_modal.dart';
+import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/pages/app_router_delegate.dart';
 import 'package:ardrive/utils/open_url.dart';
@@ -1404,7 +1405,6 @@ ArNSChangeExecutor arnsChangeExecutor(BuildContext context, ArioSDK arioSDK) {
 /// names cubit provided. Returns the flow's name cubit, or null.
 ArNSFlowNameCubit? createArNSFlowNameCubit(
   BuildContext context, {
-  List<ArNSNameRecord> following = const [],
   bool writesHint = true,
 }) {
   if (!arnsFlowNamesOn(context)) return null;
@@ -1430,7 +1430,6 @@ ArNSFlowNameCubit? createArNSFlowNameCubit(
       auth: auth,
       paymentService: paymentService,
     ),
-    following: following,
     writesHint: writesHint,
     placeholderTxId: context.read<ConfigService>().config.arnsPlaceholderTxId,
     resolveItem: (dataTxId) async {
@@ -1463,12 +1462,6 @@ bool arnsFlowNamesOn(BuildContext context) {
   } on ProviderNotFoundException {
     return false;
   }
-}
-
-/// The names on the item a new version replaces, from the owner's names.
-List<ArNSNameRecord> arnsNamesOnVersion(BuildContext context, String? txId) {
-  if (txId == null || !arnsFlowNamesOn(context)) return const [];
-  return context.read<ArNSNamesCubit>().state.recordsFor(txId);
 }
 
 /// The name step inside a flow: the names moving to the new version, with a
@@ -1517,6 +1510,25 @@ class _ArNSFlowNameSectionState extends State<ArNSFlowNameSection> {
     final typography = ArDriveTypographyNew.of(context);
     final cubit = widget.cubit;
     final children = <Widget>[];
+
+    // An update reads the names again before anything moves: a name left
+    // out of an earlier read would otherwise stay behind unsaid.
+    if (state.checkingNames) {
+      children.addAll([
+        ArNSWaitingLine(text: strings.arnsReadingNames),
+        const SizedBox(height: ArDriveSpacing.sm),
+      ]);
+    } else if (state.namesCheckFailed) {
+      children.addAll([
+        ArDriveNotice(
+          type: ArDriveNoticeType.warning,
+          message: strings.arnsNamesCheckFailed,
+          actionLabel: strings.tryAgain,
+          onAction: cubit.recheckNames,
+        ),
+        const SizedBox(height: ArDriveSpacing.sm),
+      ]);
+    }
 
     if (state.following.isNotEmpty) {
       for (final record in state.following) {
@@ -1686,13 +1698,58 @@ class _ArNSFlowNameSectionState extends State<ArNSFlowNameSection> {
 }
 
 /// A flow's names afterwards, on its success screen.
-class ArNSFlowNameResult extends StatelessWidget {
-  const ArNSFlowNameResult({super.key, required this.outcome});
+class ArNSFlowNameResult extends StatefulWidget {
+  const ArNSFlowNameResult({
+    super.key,
+    required this.outcome,
+    this.retry,
+    this.onChanged,
+  });
 
   final ArNSFlowOutcome outcome;
 
+  /// Tries the names that failed again and gives the whole outcome after.
+  /// Null when it can't be offered: the failure then points to Names.
+  final Future<ArNSFlowOutcome> Function(ArNSFlowOutcome outcome)? retry;
+
+  /// The outcome after a retry, for a host whose title reflects it.
+  final ValueChanged<ArNSFlowOutcome>? onChanged;
+
+  @override
+  State<ArNSFlowNameResult> createState() => _ArNSFlowNameResultState();
+}
+
+class _ArNSFlowNameResultState extends State<ArNSFlowNameResult> {
+  late ArNSFlowOutcome _outcome = widget.outcome;
+  bool _retrying = false;
+
+  @override
+  void didUpdateWidget(ArNSFlowNameResult old) {
+    super.didUpdateWidget(old);
+    if (old.outcome != widget.outcome) _outcome = widget.outcome;
+  }
+
+  Future<void> _retry() async {
+    final retry = widget.retry;
+    if (retry == null || _retrying) return;
+    setState(() => _retrying = true);
+    var next = _outcome;
+    try {
+      next = await retry(_outcome);
+    } catch (e) {
+      logger.w('Trying the names again failed: $e');
+    }
+    if (!mounted) return;
+    setState(() {
+      _outcome = next;
+      _retrying = false;
+    });
+    widget.onChanged?.call(next);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final outcome = _outcome;
     if (outcome.isEmpty) return const SizedBox.shrink();
     final strings = appLocalizationsOf(context);
     final colors = ArDriveTheme.of(context).themeData.colorTokens;
@@ -1729,12 +1786,17 @@ class ArNSFlowNameResult extends StatelessWidget {
           )),
         if (outcome.failed.isNotEmpty) ...[
           const SizedBox(height: ArDriveSpacing.xs),
-          ArDriveNotice(
-            type: ArDriveNoticeType.warning,
-            message: strings.arnsFlowNameNotSet(
-              outcome.failed.map(arnsHostFor).join(', '),
+          if (_retrying)
+            ArNSWaitingLine(text: strings.arnsSettingTheName)
+          else
+            ArDriveNotice(
+              type: ArDriveNoticeType.warning,
+              message: strings.arnsFlowNameNotChanged(
+                outcome.failed.map(arnsHostFor).join(', '),
+              ),
+              actionLabel: widget.retry == null ? null : strings.tryAgain,
+              onAction: widget.retry == null ? null : _retry,
             ),
-          ),
         ],
       ],
     );

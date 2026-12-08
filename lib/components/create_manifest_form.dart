@@ -37,7 +37,6 @@ import 'package:ardrive/turbo/services/payment_service.dart';
 import 'package:ardrive/turbo/services/upload_service.dart';
 import 'package:ardrive/turbo/turbo.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
-import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive/utils/open_url.dart';
 import 'package:ardrive/utils/upload_plan_utils.dart';
 import 'package:ardrive/utils/validate_folder_name.dart';
@@ -123,7 +122,6 @@ class CreateManifestForm extends StatefulWidget {
     super.key,
     @visibleForTesting this.names,
     @visibleForTesting this.paymentBloc,
-    @visibleForTesting this.lookupFollowing,
   });
 
   /// A name step to use instead of the one built from the app's providers.
@@ -131,11 +129,6 @@ class CreateManifestForm extends StatefulWidget {
 
   /// A cost reader to use instead of the one built from the app's providers.
   final UploadPaymentMethodBloc? paymentBloc;
-
-  /// The names on the deployment a new version replaces, instead of the ones
-  /// read from the app's providers.
-  final Future<List<ArNSNameRecord>> Function(FileID existingFileId)?
-      lookupFollowing;
 
   @override
   State<CreateManifestForm> createState() => _CreateManifestFormState();
@@ -156,10 +149,6 @@ class _CreateManifestFormState extends State<CreateManifestForm> {
 
   bool _followingStarted = false;
 
-  /// False while the names on the deployment being replaced are read: until
-  /// they are, what Create would move is not known, so it is not offered.
-  bool _followingReady = true;
-
   /// Builds the name step once, with the names on the deployment it
   /// updates, which move to the new version.
   ArNSFlowNameCubit? _nameStep(CreateManifestUploadReview state) {
@@ -171,32 +160,15 @@ class _CreateManifestFormState extends State<CreateManifestForm> {
     return _names;
   }
 
+  /// A new version of a deployment moves the names on any of its versions.
+  /// The name step reads the names again first, and Create waits for it.
   void _startFollowing(CreateManifestUploadReview state) {
     if (_followingStarted) return;
     _followingStarted = true;
     final names = _names;
     final existing = state.existingManifestFileId;
     if (names == null || existing == null) return;
-    _followingReady = false;
-    final driveDao =
-        widget.lookupFollowing == null ? context.read<DriveDao>() : null;
-    final lookup = widget.lookupFollowing ??
-        (fileId) async {
-          final file =
-              await driveDao!.fileById(fileId: fileId).getSingleOrNull();
-          // ignore: use_build_context_synchronously
-          return file == null || !mounted
-              ? <ArNSNameRecord>[]
-              : arnsNamesOnVersion(context, file.dataTxId);
-        };
-    lookup(existing).then((following) {
-      if (mounted) names.setFollowing(following);
-    }).catchError((Object e) {
-      // Nothing moves then, and the review says so by showing no names.
-      logger.w('Could not read the names on the deployment: $e');
-    }).whenComplete(() {
-      if (mounted) setState(() => _followingReady = true);
-    });
+    names.follow(arnsFollowsFile(fileId: existing));
   }
 
   @override
@@ -467,7 +439,12 @@ class _CreateManifestFormState extends State<CreateManifestForm> {
             ),
           ] else if (names != null && !names.isEmpty) ...[
             const SizedBox(height: ArDriveSpacing.md),
-            ArNSFlowNameResult(outcome: names),
+            ArNSFlowNameResult(
+              outcome: names,
+              retry: _names == null || state.dataTxId == null
+                  ? null
+                  : (outcome) => _names!.retry(state.dataTxId!, outcome),
+            ),
           ],
         ],
       ),
@@ -693,7 +670,7 @@ class _CreateManifestFormState extends State<CreateManifestForm> {
             ],
             summary: summary,
             primaryLabel: l10n.createManifestEmphasized,
-            primaryEnabled: (names?.ready ?? true) && _followingReady,
+            primaryEnabled: names?.ready ?? true,
             primaryBusy: _submitting,
             // The way the review showed is the way it is paid.
             onUpload: (method) =>

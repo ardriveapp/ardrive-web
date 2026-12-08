@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog.dart';
 import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog_cubit.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
@@ -6,7 +8,12 @@ import 'package:flutter_gen/gen_l10n/app_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  Future<void> pumpResult(WidgetTester tester, ArNSFlowOutcome outcome) =>
+  Future<void> pumpResult(
+    WidgetTester tester,
+    ArNSFlowOutcome outcome, {
+    Future<ArNSFlowOutcome> Function(ArNSFlowOutcome)? retry,
+    ValueChanged<ArNSFlowOutcome>? onChanged,
+  }) =>
       tester.pumpWidget(
         ArDriveApp(
           builder: (context) => MaterialApp(
@@ -16,7 +23,11 @@ void main() {
               body: Center(
                 child: SizedBox(
                   width: 300,
-                  child: ArNSFlowNameResult(outcome: outcome),
+                  child: ArNSFlowNameResult(
+                    outcome: outcome,
+                    retry: retry,
+                    onChanged: onChanged,
+                  ),
                 ),
               ),
             ),
@@ -50,5 +61,49 @@ void main() {
     );
 
     expect(find.text('Live within about 1 hour.'), findsOneWidget);
+  });
+
+  testWidgets('a name that failed can be tried again from the done step',
+      (tester) async {
+    final again = Completer<ArNSFlowOutcome>();
+    ArNSFlowOutcome? reported;
+    await pumpResult(
+      tester,
+      const ArNSFlowOutcome(live: ['blog_acme'], failed: ['arkive_acme']),
+      retry: (_) => again.future,
+      onChanged: (o) => reported = o,
+    );
+
+    expect(
+      find.text("arkive_acme.ar.io wasn't changed. Try again, or change it "
+          'later in Names.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Try again'));
+    await tester.pump();
+    expect(find.text('Try again'), findsNothing, reason: 'it is running');
+
+    again.complete(const ArNSFlowOutcome(live: ['blog_acme', 'arkive_acme']));
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byType(ArDriveNotice), findsNothing);
+    expect(
+      tester
+          .widgetList<ArDriveLink>(find.byType(ArDriveLink))
+          .map((l) => l.text),
+      ['blog_acme.ar.io', 'arkive_acme.ar.io'],
+    );
+    expect(reported?.failed, isEmpty);
+  });
+
+  testWidgets('without a retry the failure still says where to change it',
+      (tester) async {
+    await pumpResult(
+      tester,
+      const ArNSFlowOutcome(failed: ['arkive_acme']),
+    );
+    expect(find.text('Try again'), findsNothing);
+    expect(find.textContaining('change it later in Names'), findsOneWidget);
   });
 }

@@ -6498,15 +6498,6 @@
   "@arnsCostNoteMove": {
     "description": "What the cost covers when a name moves."
   },
-  "arnsFlowNameNotSet": "上传已完成，但 {names} 未更改。请检查你的名称，然后从其菜单重试。",
-  "@arnsFlowNameNotSet": {
-    "description": "A flow's name change failed after the upload succeeded.",
-    "placeholders": {
-      "names": {
-        "type": "String"
-      }
-    }
-  },
   "arnsLeaveOnOldVersion": "让名称保持在旧版本",
   "@arnsLeaveOnOldVersion": {
     "description": "Checkbox in a new-version flow."
@@ -6520,6 +6511,9 @@
       }
     }
   },
+  "arnsNamesCheckFailed": "无法读取你的名称，因此不会有名称移到新版本。",
+  "arnsFlowNameNotChanged": "{names} 未更改。请重试，或稍后在“名称”中更改。",
+  "@arnsFlowNameNotChanged": {"description": "A flow's name change failed after the item was saved; the notice offers Try again.", "placeholders": {"names": {"type": "String"}}},
   "arnsStaysOnOldVersion": "{name} 将保持在旧版本",
   "@arnsStaysOnOldVersion": {
     "description": "The name is left on the old version.",
