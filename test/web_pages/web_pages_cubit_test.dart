@@ -553,7 +553,7 @@ void main() {
           ArNSNameRecord(
             name: 'maya',
             undername: 'blog',
-            transactionId: 'older-version',
+            transactionId: 'pub-tx',
             ttlSeconds: 300,
             target: ArNSPublicationItem(
               publicationId: 'pub',
@@ -574,6 +574,73 @@ void main() {
       expect(link(publication, names).label, 'blog_maya.ar.io');
       expect(link(publication, names).url, 'https://blog_maya.ar.io');
       expect(link(deployment, names).label, 'maya.ar.io');
+      expect(link(publication, names).behind, isNull);
+    });
+
+    // A publish since the names were read leaves a target saying it is the
+    // newest when it no longer is: the data decides.
+    test('a name on an earlier version is behind, not the link', () {
+      const blog = ArNSNameRecord(
+        name: 'maya',
+        undername: 'blog',
+        transactionId: 'older-pub-tx',
+        ttlSeconds: 300,
+        target: ArNSPublicationItem(
+          publicationId: 'pub',
+          driveId: 'd',
+          scope: PublicationDriveScope(),
+          isLatestVersion: true,
+        ),
+      );
+      const site = ArNSNameRecord(
+        name: 'maya',
+        undername: '@',
+        transactionId: 'older-app-data',
+        ttlSeconds: 300,
+        target: ArNSFileItem(
+          fileId: 'app',
+          driveId: 'd',
+          name: 'App',
+          parentFolderId: 'd-root',
+          isManifest: true,
+          isHidden: false,
+          isLatestVersion: false,
+        ),
+      );
+      final names = [
+        name(const [blog, site])
+      ];
+
+      expect(link(publication, names).url, 'https://ardrive.net/pub-tx/');
+      expect(link(publication, names).behind, blog);
+      expect(link(deployment, names).url, 'https://arweave.net/app-data');
+      expect(link(deployment, names).behind, site);
+    });
+
+    test('a name on this version is the link, one on an earlier left be', () {
+      const now = ArNSNameRecord(
+        name: 'maya',
+        undername: 'news',
+        transactionId: 'pub-tx',
+        ttlSeconds: 300,
+      );
+      const before = ArNSNameRecord(
+        name: 'maya',
+        undername: 'blog',
+        transactionId: 'older-pub-tx',
+        ttlSeconds: 300,
+        target: ArNSPublicationItem(
+          publicationId: 'pub',
+          driveId: 'd',
+          scope: PublicationDriveScope(),
+          isLatestVersion: false,
+        ),
+      );
+      final names = [
+        name(const [before, now])
+      ];
+      expect(link(publication, names).arnsRecord, now);
+      expect(link(publication, names).behind, isNull);
     });
   });
 }

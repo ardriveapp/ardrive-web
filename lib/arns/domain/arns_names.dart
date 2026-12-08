@@ -14,13 +14,21 @@ enum ArNSRole { owner, controller }
 
 /// The ArDrive item a record points to, when it is one.
 sealed class ArNSTarget extends Equatable {
-  const ArNSTarget({required this.driveId, required this.isLatestVersion});
+  const ArNSTarget({
+    required this.driveId,
+    required this.isLatestVersion,
+    this.newestTxId,
+  });
 
   final String driveId;
 
   /// False when the name points at an older version, as it does after a new
   /// version is uploaded from an app that doesn't move names.
   final bool isLatestVersion;
+
+  /// The newest version's data, where a name on an older version can move
+  /// to; null when it isn't known.
+  final String? newestTxId;
 }
 
 /// A file, which covers deployments: a manifest is a file.
@@ -33,6 +41,7 @@ class ArNSFileItem extends ArNSTarget {
     required this.isManifest,
     required this.isHidden,
     required super.isLatestVersion,
+    super.newestTxId,
   });
 
   final String fileId;
@@ -50,6 +59,7 @@ class ArNSFileItem extends ArNSTarget {
         isManifest,
         isHidden,
         isLatestVersion,
+        newestTxId,
       ];
 }
 
@@ -59,6 +69,7 @@ class ArNSPublicationItem extends ArNSTarget {
     required super.driveId,
     required this.scope,
     required super.isLatestVersion,
+    super.newestTxId,
   });
 
   final String publicationId;
@@ -67,7 +78,8 @@ class ArNSPublicationItem extends ArNSTarget {
   final PublicationScope scope;
 
   @override
-  List<Object?> get props => [publicationId, driveId, scope, isLatestVersion];
+  List<Object?> get props =>
+      [publicationId, driveId, scope, isLatestVersion, newestTxId];
 }
 
 /// One record of a name: the name itself (`@`) or an undername.
@@ -116,7 +128,8 @@ enum ArNSPointsToKind {
   /// The latest version of a file or deployment.
   file,
 
-  /// An older version of a file or deployment.
+  /// An older version of a file, deployment or publication: it can move to
+  /// the newest (docs/NAMES.md, "Behind").
   olderVersion,
 
   publication,
@@ -136,7 +149,9 @@ ArNSPointsToKind arnsPointsToKind(
   return switch (record.target) {
     ArNSFileItem(:final isLatestVersion) =>
       isLatestVersion ? ArNSPointsToKind.file : ArNSPointsToKind.olderVersion,
-    ArNSPublicationItem() => ArNSPointsToKind.publication,
+    ArNSPublicationItem(:final isLatestVersion) => isLatestVersion
+        ? ArNSPointsToKind.publication
+        : ArNSPointsToKind.olderVersion,
     null => ArNSPointsToKind.elsewhere,
   };
 }

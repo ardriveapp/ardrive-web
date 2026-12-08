@@ -182,6 +182,8 @@ void main() {
     ArNSRecordChoice? choice,
     String? placeholder = _placeholder,
     Future<bool> Function()? walletMismatch,
+    ArNSNameableItemSearch? searchItems,
+    String? pickTxId,
   }) async {
     names = ArNSNamesCubit(repository: repository, walletCubit: wallet);
     final cubit = ArNSNameDialogCubit(
@@ -197,6 +199,8 @@ void main() {
       metadataWriter: metadata,
       paymentSource: payments,
       placeholderTxId: placeholder,
+      searchItems: searchItems,
+      pickTxId: pickTxId,
       clock: () => now,
     );
     await cubit.load();
@@ -859,6 +863,46 @@ void main() {
     await cubit.confirmRepoint();
 
     expect((executedChange() as ArNSSetRecord).transactionId, _itemTx);
+  });
+
+  test('Move to newest version opens Change on the newest, priced', () async {
+    const older = ArNSNameableItem(
+      fileId: 'other',
+      driveId: 'd1',
+      name: 'Other',
+      dataTxId: _otherTx,
+      isManifest: true,
+    );
+    final cubit = await open(
+      mode: ArNSNameDialogMode.pointRecord,
+      item: null,
+      choice: const ArNSRecordChoice(name: 'acme', undername: '@'),
+      searchItems: (_) async => const [older, _item],
+      pickTxId: _itemTx,
+    );
+
+    expect(cubit.state.item, _item);
+    expect(cubit.state.cost, isNotNull);
+    expect(cubit.state.canCommit, isTrue);
+
+    // Picked once: a search after it leaves the user's choice alone.
+    cubit.pickItem(older);
+    await cubit.searchItems('');
+    await pumpEventQueue();
+    expect(cubit.state.item, older);
+  });
+
+  test('Move to newest version picks nothing when the newest is not listed',
+      () async {
+    final cubit = await open(
+      mode: ArNSNameDialogMode.pointRecord,
+      item: null,
+      choice: const ArNSRecordChoice(name: 'acme', undername: '@'),
+      searchItems: (_) async => const [_item],
+      pickTxId: 'NOT-LISTED',
+    );
+    expect(cubit.state.item, isNull);
+    expect(cubit.state.canCommit, isFalse);
   });
 
   group('Change name moves the name', () {

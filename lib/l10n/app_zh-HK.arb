@@ -6372,6 +6372,8 @@
   "@arnsPointsToPublication": {
     "description": "The name points at a publication."
   },
+  "arnsPointsToOlderPublication": "指向一個發佈頁面的舊版本",
+  "arnsMoveToNewest": "移至最新版本",
   "arnsUseThisName": "使用此名稱",
   "@arnsUseThisName": {
     "description": "Prompt for an unused name."

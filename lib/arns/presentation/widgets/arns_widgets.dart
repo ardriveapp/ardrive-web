@@ -424,7 +424,9 @@ String arnsPointsToLabel(
   return switch (arnsPointsToKind(record, placeholder: placeholder)) {
     ArNSPointsToKind.nothingPublished => strings.arnsNothingPublished,
     ArNSPointsToKind.file => strings.arnsPointsToItem(name),
-    ArNSPointsToKind.olderVersion => strings.arnsPointsToOlderVersion(name),
+    ArNSPointsToKind.olderVersion => record.target is ArNSPublicationItem
+        ? strings.arnsPointsToOlderPublication
+        : strings.arnsPointsToOlderVersion(name),
     ArNSPointsToKind.publication => strings.arnsPointsToPublication,
     ArNSPointsToKind.elsewhere =>
       strings.arnsPointsToItem(shortenId(record.transactionId)),
@@ -512,6 +514,31 @@ class _ArNSCopyButtonState extends State<ArNSCopyButton> {
           : ArDriveIcons.copy(size: 16, color: colors.iconMid),
       tooltip: copied ? strings.copied : strings.copyTooltip,
       onPressed: _copy,
+    );
+  }
+}
+
+/// After a page's title, where one of the user's names shows an earlier
+/// version of it (docs/NAMES.md, "Behind"); the row's menu moves it.
+class ArNSBehindMark extends StatelessWidget {
+  const ArNSBehindMark({super.key, required this.record, this.size = 16});
+
+  final ArNSNameRecord record;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final label = appLocalizationsOf(context)
+        .arnsShowsEarlierVersion(1, arnsHostFor(record.literalName));
+    final colors = ArDriveTheme.of(context).themeData.colorTokens;
+    return Semantics(
+      label: label,
+      image: true,
+      excludeSemantics: true,
+      child: ArDriveTooltip(
+        message: label,
+        child: ArDriveIcons.triangle(size: size, color: colors.statusWarningFg),
+      ),
     );
   }
 }

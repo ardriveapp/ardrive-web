@@ -208,6 +208,11 @@ void main() {
           .having((t) => t.publicationId, 'publicationId', 'publication-1'),
     );
     expect(byUndername['old']!.target, isNull);
+    // Where a name behind can move to: the file's newest data.
+    expect(
+        byUndername['@']!.target!.newestTxId, byUndername['@']!.transactionId);
+    expect(byUndername['blog']!.target!.newestTxId,
+        allOf(isNotNull, isNot(byUndername['blog']!.transactionId)));
     // Only what the database did not know is asked of publications.
     expect(publications.asked.single, {'pub-latest', 'somewhere-else'});
   });

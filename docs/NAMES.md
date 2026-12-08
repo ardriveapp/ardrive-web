@@ -229,6 +229,35 @@ The names that move are fixed once the read settles: a read landing later
 changes nothing until Try again shows it. Try again on the done step counts
 a name already on the new version as done, so it is never paid for twice.
 
+### Behind
+
+A name on an earlier version of a page, app, deployment or file, because it
+was left there or the new version came from another app, is **behind**.
+Every place that shows the item says so and offers to move it, at the same
+cost as any change of a record:
+
+- **Published to web:** with a name on the newest version, the name is the
+  link to share (with a private page's key, as before) and the ardrive.net
+  link is folded under it as "Permanent link". A name behind is said in a
+  notice, "acme.ar.io shows an earlier version.", with Move it here. The
+  move asks once, in place, with its cost: never a dialog on the dialog.
+  Then it says the name now shows this version, or which name couldn't
+  move, with Try again.
+- **Names page:** the record reads "Points to an older version of" the item
+  ("of a publication" for a page), and its menu starts with Move to newest
+  version.
+- **Web pages:** a warning mark after the page's title, Move to newest
+  version in the row menu, and a Name row in the details panel. The Link
+  column shows the page's own link, since the name doesn't show it.
+- **A file or deployment in a drive:** Move to newest version in its menu
+  and in the details panel's Name section.
+
+Move to newest version opens Change on the record with the newest version
+already picked and priced: one click to Save. The newest version comes from
+the record's target, read when the names are, and whether a name is on it
+is decided by the data it points at, never by a target's "latest" mark, which
+a publish since the read makes untrue.
+
 ### Removing
 
 - **Remove an undername:** its record is deleted (Q13).

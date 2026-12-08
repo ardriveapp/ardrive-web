@@ -429,6 +429,7 @@ class WebPageRow extends StatelessWidget {
       marks: [
         if (page.isPrivate)
           PrivateDriveLock(label: strings.publicationPrivateMark),
+        if (link.behind case final behind?) ArNSBehindMark(record: behind),
       ],
     );
     final updated = formatDate(page.updatedAt);
@@ -671,6 +672,19 @@ class _WebPageActions {
               ),
       );
 
+  /// A name on an earlier version, moved to this one in Change, which
+  /// opens on it with the cost.
+  void moveNameHere() {
+    final behind = link.behind;
+    if (behind == null) return;
+    showArNSNameDialog(
+      context,
+      mode: ArNSNameDialogMode.pointRecord,
+      choice: ArNSRecordChoice(name: behind.name, undername: behind.undername),
+      pickTxId: page.dataTxId,
+    );
+  }
+
   void openFolder() => openWebPageFolder(context, page);
 }
 
@@ -710,6 +724,9 @@ class WebPageMenu extends StatelessWidget {
             publishToWebIcon(size: ListRowMenu.iconSize),
             actions.update,
           ),
+        if (actions.canName && link.behind != null)
+          item(strings.arnsMoveToNewest, icon(Icons.update),
+              actions.moveNameHere),
         if (actions.canName)
           item(actions.nameLabel, icon(arnsNameIcon), actions.name),
         item(strings.webPagesOpenFolder, icon(Icons.folder_open_outlined),
@@ -805,6 +822,23 @@ class WebPageDetailsPanel extends StatelessWidget {
             ],
           ),
         ),
+        if (link.behind case final behind? when actions.canName)
+          DetailsPanelItem(
+            itemTitle: strings.arnsName,
+            leading: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DetailsPanelValueText(strings.arnsShowsEarlierVersion(
+                    1, arnsHostFor(behind.literalName))),
+                ArDriveLink(
+                  textAlign: TextAlign.right,
+                  text: strings.arnsMoveToNewest,
+                  onTap: actions.moveNameHere,
+                ),
+              ],
+            ),
+          ),
         DetailsPanelItem(
           itemTitle: strings.webPagesFrom,
           leading: ArDriveLink(
