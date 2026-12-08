@@ -1205,6 +1205,7 @@ class PublishedLink extends StatelessWidget {
   const PublishedLink({
     super.key,
     required this.link,
+    this.label,
     this.note,
     this.isSecret = false,
     this.qrTitle,
@@ -1214,6 +1215,9 @@ class PublishedLink extends StatelessWidget {
   });
 
   final String link;
+
+  /// The field's label: "Link" unless set.
+  final String? label;
   final String? note;
 
   /// The name a QR code of the link is titled with. Null offers no code.
@@ -1242,7 +1246,7 @@ class PublishedLink extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         CopyableShareArtifact(
-          label: strings.shareFileLinkLabel,
+          label: label ?? strings.shareFileLinkLabel,
           text: link,
           copyLabel: strings.copyLink,
           revealLabel: strings.shareFileRevealKey,
