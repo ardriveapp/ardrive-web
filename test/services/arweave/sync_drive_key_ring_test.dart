@@ -227,6 +227,28 @@ void main() {
           FileEntity.dataKeyUnmatched);
     });
 
+    // No ring loaded: the key given is the drive's one key, so a dataKey
+    // it makes is matched, and one it doesn't stays unmatched.
+    test('without a ring, a dataKey of the key given is matched to it',
+        () async {
+      final dataKey = base64Url
+          .encode(await (await fileKeyOf(key1)).extractBytes())
+          .replaceAll('=', '');
+      await fileUnder('own', key1, dataKey: dataKey);
+      await fileUnder('stray', key1,
+          dataKey: base64Url.encode(List.filled(32, 7)).replaceAll('=', ''));
+
+      final history = await parse([
+        tx('own', type: EntityTypeTag.file),
+        tx('stray', type: EntityTypeTag.file),
+      ]);
+
+      final files = byTxId(history);
+      expect((files['own'] as FileEntity).dataDriveKeyId, originalDriveKeyId);
+      expect((files['stray'] as FileEntity).dataDriveKeyId,
+          FileEntity.dataKeyUnmatched);
+    });
+
     test('no dataKey: the data is under the key of the metadata', () async {
       await fileUnder('plain', key1);
 
