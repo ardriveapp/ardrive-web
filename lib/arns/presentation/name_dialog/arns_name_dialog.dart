@@ -1522,7 +1522,10 @@ class _ArNSFlowNameSectionState extends State<ArNSFlowNameSection> {
       children.addAll([
         ArDriveNotice(
           type: ArDriveNoticeType.warning,
-          message: strings.arnsNamesCheckFailed,
+          // Names read earlier still move; say only what is unknown.
+          message: state.following.isEmpty
+              ? strings.arnsNamesCheckFailed
+              : strings.arnsNamesCheckPartial,
           actionLabel: strings.tryAgain,
           onAction: cubit.recheckNames,
         ),

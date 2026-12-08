@@ -153,8 +153,12 @@ class ArNSFlowNameCubit extends ArNSNameDialogCubit {
   /// versions").
   void follow(ArNSFollows follows) {
     _follows = follows;
-    _followFrom(_namesCubit.state.names);
-    if (!_namesChecked) emit(state.copyWith(checkingNames: true));
+    if (_namesChecked) {
+      _settleCheck();
+    } else {
+      _followFrom(_namesCubit.state.names);
+      emit(state.copyWith(checkingNames: true));
+    }
   }
 
   /// Tries again the names [previous] couldn't change, and adds what it
@@ -163,9 +167,23 @@ class ArNSFlowNameCubit extends ArNSNameDialogCubit {
     String dataTxId,
     ArNSFlowOutcome previous,
   ) async {
-    final again = await applyTo(dataTxId, only: previous.failed.toSet());
+    // A change reported failed may have landed after all: one already on
+    // [dataTxId] is done, and isn't paid for again.
+    final landed = {
+      for (final name in _namesCubit.state.names)
+        for (final r in name.records)
+          if (r.transactionId == dataTxId) r.literalName,
+    };
+    final already = [
+      for (final n in previous.failed)
+        if (landed.contains(n)) n,
+    ];
+    final rest = previous.failed.where((n) => !landed.contains(n)).toSet();
+    final again = rest.isEmpty
+        ? const ArNSFlowOutcome()
+        : await applyTo(dataTxId, only: rest);
     return ArNSFlowOutcome(
-      live: [...previous.live, ...again.live],
+      live: [...previous.live, ...already, ...again.live],
       failed: again.failed,
       liveWithinSeconds: previous.live.isEmpty
           ? again.liveWithinSeconds
@@ -181,6 +199,11 @@ class ArNSFlowNameCubit extends ArNSNameDialogCubit {
     await _waitForRead(_namesCubit.refresh());
     _settleCheck();
   }
+
+  /// The names that move are taken while the check runs and fixed when it
+  /// settles: what the step shows, and prices, is what moves. A read that
+  /// lands later changes nothing until Try again shows it.
+  bool get _followingLive => _follows != null && state.checkingNames;
 
   ArNSFollows? _follows;
 
@@ -245,11 +268,7 @@ class ArNSFlowNameCubit extends ArNSNameDialogCubit {
   @override
   void _onNames(ArNSNamesState names) {
     super._onNames(names);
-    _followFrom(names.names);
-    // A read that outlasted the wait and then finished clears the notice.
-    if (state.namesCheckFailed && !names.refreshing && !names.refreshFailed) {
-      emit(state.copyWith(namesCheckFailed: false));
-    }
+    if (_followingLive) _followFrom(names.names);
     // The flow prices what moves even before a name is picked.
     if (state.cost == null && !state.pricing && hasWork) {
       unawaited(_reprice());

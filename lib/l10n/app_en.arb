@@ -5423,6 +5423,8 @@
   "@arnsNamesCheckFailed": {"description": "In an update's name step: the names could not be read again, so names on the earlier version stay there."},
   "arnsFlowNameNotChanged": "{names} wasn't changed. Try again, or change it later in Names.",
   "@arnsFlowNameNotChanged": {"description": "A flow's name change failed after the item was saved; the notice offers Try again.", "placeholders": {"names": {"type": "String"}}},
+  "arnsNamesCheckPartial": "Your names couldn't be checked, so a name not listed here stays on the earlier version.",
+  "@arnsNamesCheckPartial": {"description": "In an update's name step: the names could not be read again; the names listed (from an earlier read) still move, others stay."},
   "arnsStaysOnOldVersion": "{name} stays on the old version",
   "@arnsStaysOnOldVersion": {"description": "The name is left on the old version.", "placeholders": {"name": {"type": "String"}}},
   "arnsNoNameThisTime": "Don't add a name",

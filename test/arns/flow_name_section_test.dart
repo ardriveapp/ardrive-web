@@ -1,3 +1,4 @@
+import 'package:ardrive/arns/domain/arns_names.dart';
 import 'package:ardrive/arns/presentation/arns_wallet/arns_wallet_cubit.dart';
 import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog.dart';
 import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog_cubit.dart';
@@ -24,6 +25,7 @@ void main() {
     ArNSDialogStage stage, {
     bool checkingNames = false,
     bool namesCheckFailed = false,
+    List<ArNSNameRecord> following = const [],
   }) async {
     final names = _MockNameCubit();
     whenListen(
@@ -34,6 +36,7 @@ void main() {
         stage: stage,
         checkingNames: checkingNames,
         namesCheckFailed: namesCheckFailed,
+        following: following,
       ),
     );
     when(() => names.recheckNames()).thenAnswer((_) async {});
@@ -127,5 +130,25 @@ void main() {
     );
     await tester.tap(find.text('Try again'));
     verify(() => names.recheckNames()).called(1);
+  });
+
+  testWidgets('a failed check with names read before says only what is unknown',
+      (tester) async {
+    await pump(
+      tester,
+      ArNSDialogStage.choose,
+      namesCheckFailed: true,
+      following: const [
+        ArNSNameRecord(
+          name: 'acme',
+          undername: 'arkive',
+          transactionId: 'tx',
+          ttlSeconds: 300,
+        ),
+      ],
+    );
+
+    expect(find.textContaining('a name not listed here stays'), findsOneWidget);
+    expect(find.textContaining('none will move'), findsNothing);
   });
 }

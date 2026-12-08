@@ -1158,8 +1158,8 @@ void main() {
       });
 
       test(
-          'a read that hangs stops holding the flow, and clears once it '
-          'lands', () async {
+          'a read that hangs stops holding the flow; landing later '
+          'changes nothing until Try again', () async {
         when(() => repository.cached(any()))
             .thenAnswer((_) async => [_name(records: const [])]);
         final read = Completer<List<ArNSManagedName>>();
@@ -1189,8 +1189,88 @@ void main() {
         ]);
         await pumpEventQueue();
 
+        // Nothing moves that the step didn't show and price.
+        expect(cubit.state.namesCheckFailed, isTrue);
+        expect(cubit.state.following, isEmpty);
+        expect(cubit.hasWork, isFalse);
+
+        when(() => repository.refresh(any())).thenAnswer((_) async => [
+              _name(records: [record('arkive', oldTx)])
+            ]);
+        await cubit.recheckNames();
+        await pumpEventQueue();
         expect(cubit.state.namesCheckFailed, isFalse);
         expect(cubit.state.following.map((r) => r.undername), ['arkive']);
+      });
+
+      test('names moved by the flow are not planned again afterwards',
+          () async {
+        chain = [
+          _name(records: [record('arkive', oldTx)])
+        ];
+        final cubit = flow()..load();
+        cubit.follow(follows);
+        await pumpEventQueue();
+        expect(cubit.state.following.single.transactionId, oldTx);
+
+        chain = [
+          _name(records: [record('arkive', _itemTx)])
+        ];
+        await names.refresh();
+        await pumpEventQueue();
+        expect(cubit.state.following.single.transactionId, oldTx,
+            reason: 'fixed once the check settled');
+      });
+
+      test('a read that fails keeps the names read before, and says so',
+          () async {
+        when(() => repository.cached(any())).thenAnswer((_) async => [
+              _name(records: [record('arkive', oldTx)])
+            ]);
+        when(() => repository.refresh(any()))
+            .thenAnswer((_) async => throw Exception('rpc'));
+        final cubit = flow()..load();
+        cubit.follow(follows);
+        await pumpEventQueue();
+
+        expect(cubit.state.namesCheckFailed, isTrue);
+        expect(cubit.state.following.map((r) => r.undername), ['arkive']);
+      });
+
+      test('follow after the read settled settles at once', () async {
+        chain = [
+          _name(records: [record('arkive', oldTx)])
+        ];
+        final cubit = flow();
+        await cubit.load();
+        cubit.follow(follows);
+        expect(cubit.state.checkingNames, isFalse);
+        expect(cubit.state.following.map((r) => r.undername), ['arkive']);
+      });
+
+      test('Try again does not pay again for a name that landed', () async {
+        chain = [
+          _name(records: [record('arkive', _itemTx)])
+        ];
+        final cubit = flow()..load();
+        cubit.follow(follows);
+        await pumpEventQueue();
+
+        final outcome = await cubit.retry(
+          _itemTx,
+          const ArNSFlowOutcome(failed: ['arkive_acme']),
+        );
+        expect(outcome.live, ['arkive_acme']);
+        expect(outcome.failed, isEmpty);
+        verifyNever(() => executor.execute(
+              name: any(named: 'name'),
+              change: any(named: 'change'),
+              owner: any(named: 'owner'),
+              payer: any(named: 'payer'),
+              paidBy: any(named: 'paidBy'),
+              onStep: any(named: 'onStep'),
+              onNonce: any(named: 'onNonce'),
+            ));
       });
 
       test('Try again changes only the names that failed', () async {
