@@ -4969,7 +4969,7 @@
   "@publishedToWeb": {
     "description": "Menu item and tooltip for a drive or folder that is already published as a web page; also the title of its management view."
   },
-  "publishUpdateTitle": "Actualizar página web",
+  "publishUpdateTitle": "Publicar cambios",
   "@publishUpdateTitle": {
     "description": "Title of the publish dialog when it updates an existing web page."
   },
@@ -5296,7 +5296,7 @@
       }
     }
   },
-  "publishUpdate": "Actualizar",
+  "publishUpdate": "Publicar cambios",
   "@publishUpdate": {
     "description": "Button: publishes the drive or folder again, starting from its look."
   },
@@ -5304,7 +5304,7 @@
   "@publishEarlierVersions": {
     "description": "Heading of the list of earlier versions of a web page."
   },
-  "publishUpdateNote": "Una actualización recibe un enlace nuevo. Los enlaces anteriores siguen funcionando.",
+  "publishUpdateNote": "Al publicar cambios se crea un enlace nuevo. Los enlaces anteriores siguen funcionando.",
   "@publishUpdateNote": {
     "description": "Note in the management view."
   },
@@ -5425,7 +5425,7 @@
   "@publishFileKeyInLink": {
     "description": "Under the link of a published private file page."
   },
-  "publishFileOutOfDate": "Esta página muestra una versión anterior del archivo. Actualízala para mostrar la actual.",
+  "publishFileOutOfDate": "Esta página muestra una versión anterior del archivo. Publica los cambios para mostrar la actual.",
   "@publishFileOutOfDate": {
     "description": "In the published view of a file page made from an older version of the file."
   },
@@ -6590,10 +6590,6 @@
         "type": "String"
       }
     }
-  },
-  "webPagesUpdatePage": "Actualizar página",
-  "@webPagesUpdatePage": {
-    "description": "Web pages menu: publish a new version of the page."
   },
   "webPagesOpenFolder": "Abrir carpeta",
   "@webPagesOpenFolder": {
@@ -8681,9 +8677,8 @@
   "publishAppBlockCtrIndex": "Estas páginas abren la app, así que no pueden ser archivos grandes de este tipo. Vuelve a subirlas como archivos más pequeños y luego publica:",
   "publishAppBlockNewerPending": "{count, plural, =1{1 archivo tiene una versión más reciente que aún no está confirmada en Arweave. Podrás publicar cuando lo esté, normalmente en menos de una hora.} other{{count} archivos tienen una versión más reciente que aún no está confirmada en Arweave. Podrás publicar cuando lo esté, normalmente en menos de una hora.}}",
   "publishAppEarlierUsed": "Versión anterior usada: {paths}",
-  "publishUpdateAppTitle": "Actualizar aplicación",
+  "publishUpdateAppTitle": "Publicar cambios",
   "publishOpenApp": "Abrir aplicación",
-  "webPagesUpdateApp": "Actualizar aplicación",
   "publishStepFilesApp": "Firmando los archivos de la aplicación",
   "publishStepWarmUpApp": "Preparando la aplicación",
   "publishAppKeyNotRead": "No se pudo leer la clave de esta aplicación.",

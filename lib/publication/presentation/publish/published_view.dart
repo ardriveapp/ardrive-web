@@ -424,15 +424,20 @@ class _PublishedViewState extends State<PublishedView> {
           ],
         ],
       ),
+      // The close button is the one way out: a Done beside Publish changes
+      // read as a second way to leave, and hid it.
       hasCloseButton: true,
+      closeLabel: strings.close,
       actions: [
-        // An out-of-date notice carries Update itself.
+        // An out-of-date notice carries Publish changes itself.
         if (!_outOfDate)
-          ModalAction.dismiss(title: strings.publishUpdate, action: update),
-        ModalAction.close(
-          title: strings.doneEmphasized,
-          action: () => Navigator.of(context).pop(),
-        ),
+          ModalAction(
+            title: strings.publishUpdate,
+            action: update,
+            // Outline beside Open page, so it never reads as Cancel; alone,
+            // it is the dialog's action.
+            variant: _canOpen ? ButtonVariant.outline : null,
+          ),
         if (_canOpen)
           ModalAction(
             title: _isApp ? strings.publishOpenApp : strings.publishOpenPage,

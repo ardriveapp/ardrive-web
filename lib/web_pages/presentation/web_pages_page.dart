@@ -706,9 +706,7 @@ class WebPageMenu extends StatelessWidget {
             actions.showQrCode),
         if (actions.canUpdate)
           item(
-            actions.isApp
-                ? strings.webPagesUpdateApp
-                : strings.webPagesUpdatePage,
+            strings.publishUpdate,
             publishToWebIcon(size: ListRowMenu.iconSize),
             actions.update,
           ),
@@ -757,9 +755,7 @@ class WebPageDetailsPanel extends StatelessWidget {
         ),
         if (actions.canUpdate)
           DetailsPanelToolbarAction(
-            tooltip: actions.isApp
-                ? strings.webPagesUpdateApp
-                : strings.webPagesUpdatePage,
+            tooltip: strings.publishUpdate,
             icon: publishToWebIcon(size: defaultIconSize),
             onTap: actions.update,
           ),
