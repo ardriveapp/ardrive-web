@@ -223,8 +223,11 @@ version being replaced, so a name an earlier update left behind catches up.
 A publication matches by its publication ID, a deployment or file by its
 file ID. Before the confirm step the flow reads the names from ArNS again
 ("Reading your names"), since the copy read earlier can miss one. If that
-read fails or takes longer than 20 seconds, the step says no names will
-move, offers Try again, and the update can still go ahead.
+read fails or takes longer than 20 seconds, the step says so (only names
+it lists will move), offers Try again, and the update can still go ahead.
+The names that move are fixed once the read settles: a read landing later
+changes nothing until Try again shows it. Try again on the done step counts
+a name already on the new version as done, so it is never paid for twice.
 
 ### Removing
 
