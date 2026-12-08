@@ -1559,6 +1559,11 @@ class _ArNSFlowNameSectionState extends State<ArNSFlowNameSection> {
     // summary what happens to them, and offers another name inside.
     final following = state.following;
     final hasNames = following.isNotEmpty;
+    final moving = state.moving;
+    final staying = [
+      for (final record in following)
+        if (!moving.any((r) => r.literalName == record.literalName)) record,
+    ];
 
     final headerAt = children.length;
 
@@ -1653,10 +1658,11 @@ class _ArNSFlowNameSectionState extends State<ArNSFlowNameSection> {
             : strings.arnsFlowNameRow,
         summary: hasNames
             ? [
-                for (final record in following) arnsHostFor(record.literalName),
-                state.moving.isEmpty
-                    ? strings.arnsStayOnOldVersion(following.length)
-                    : strings.arnsMoveHere(following.length),
+                for (final record in moving) arnsHostFor(record.literalName),
+                if (moving.isNotEmpty) strings.arnsMoveHere(moving.length),
+                for (final record in staying) arnsHostFor(record.literalName),
+                if (staying.isNotEmpty)
+                  strings.arnsStayOnOldVersion(staying.length),
                 if (state.choice?.undername.isNotEmpty == true &&
                     !following
                         .any((r) => r.literalName == state.choice!.literalName))

@@ -29,6 +29,8 @@ void main() {
     bool namesCheckFailed = false,
     List<ArNSNameRecord> following = const [],
     List<ArNSManagedName> managed = const [],
+    bool leaveOnOld = false,
+    ArNSRecordChoice? choice,
   }) async {
     final names = _MockNameCubit();
     whenListen(
@@ -41,6 +43,8 @@ void main() {
         namesCheckFailed: namesCheckFailed,
         following: following,
         names: managed,
+        leaveOnOld: leaveOnOld,
+        choice: choice,
       ),
     );
     when(() => names.recheckNames()).thenAnswer((_) async {});
@@ -183,6 +187,64 @@ void main() {
     expect(find.text('Add another name'), findsOneWidget);
   });
 
+  // One name can move and one is in its grace period: the row says which
+  // is which, not "move here" for both.
+  testWidgets('names that move and names that stay are said apart',
+      (tester) async {
+    const blog = ArNSNameRecord(
+      name: 'lapsed',
+      undername: 'blog',
+      transactionId: 'tx',
+      ttlSeconds: 300,
+    );
+    await pump(
+      tester,
+      ArNSDialogStage.choose,
+      following: const [arkive, blog],
+      managed: [
+        ArNSManagedName(
+          name: 'lapsed',
+          processId: 'ant-lapsed',
+          role: ArNSRole.owner,
+          type: ArNSNameType.lease,
+          endTimestamp: DateTime.now().subtract(const Duration(days: 1)),
+          undernameLimit: 10,
+          records: const [blog],
+        ),
+      ],
+    );
+
+    expect(
+      _inOrder(tester, [
+        'arkive_acme.ar.io',
+        'moves here',
+        'blog_lapsed.ar.io',
+        'stays on the old version',
+      ]),
+      isTrue,
+    );
+    expect(find.text('move here'), findsNothing);
+  });
+
+  // Another name picked as well is said as added, not run on from "stays".
+  testWidgets('another name picked is said as added', (tester) async {
+    await pump(
+      tester,
+      ArNSDialogStage.choose,
+      following: const [arkive],
+      leaveOnOld: true,
+      choice: const ArNSRecordChoice(name: 'acme', undername: 'docs'),
+    );
+    expect(
+      _inOrder(tester, [
+        'arkive_acme.ar.io',
+        'stays on the old version',
+        'docs_acme.ar.io added',
+      ]),
+      isTrue,
+    );
+  });
+
   // The name it already has is said in the row, not offered again as
   // another name to add.
   testWidgets('opened: the name first, and not offered again', (tester) async {
@@ -190,7 +252,7 @@ void main() {
       tester,
       ArNSDialogStage.choose,
       following: const [arkive],
-      managed: [
+      managed: const [
         ArNSManagedName(
           name: 'acme',
           processId: 'ant-acme',
@@ -198,7 +260,7 @@ void main() {
           type: ArNSNameType.permabuy,
           endTimestamp: null,
           undernameLimit: 10,
-          records: const [
+          records: [
             ArNSNameRecord(
               name: 'acme',
               undername: '@',
@@ -228,4 +290,13 @@ void main() {
         of: find.text('acme.ar.io'), matching: find.byType(ArNSChoiceRow)));
     expect(other.enabled, isTrue);
   });
+}
+
+/// Whether each text shows once, left to right in this order.
+bool _inOrder(WidgetTester tester, List<String> texts) {
+  final xs = [for (final t in texts) tester.getTopLeft(find.text(t)).dx];
+  for (var i = 1; i < xs.length; i++) {
+    if (xs[i] <= xs[i - 1]) return false;
+  }
+  return true;
 }

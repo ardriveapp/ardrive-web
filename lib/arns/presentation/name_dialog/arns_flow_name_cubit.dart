@@ -61,7 +61,7 @@ class ArNSFlowNameCubit extends ArNSNameDialogCubit {
   final Future<ArNSNameableItem?> Function(String dataTxId)? _resolveItem;
 
   /// Whether the flow will change any name.
-  bool get hasWork => state.moving.isNotEmpty || _chosen != null;
+  bool get hasWork => state.moving.isNotEmpty || _chosenToAdd != null;
 
   /// The literal names that will point at the new item, for
   /// `publication.json` and the confirm step.
@@ -120,15 +120,16 @@ class ArNSFlowNameCubit extends ArNSNameDialogCubit {
     return choice;
   }
 
-  /// The chosen name, unless it is already one of the names moving to the
-  /// new version: that one is changed once, as it moves.
+  /// The chosen name, unless it is already one of the old version's names:
+  /// that one moves with the others, or stays when they stay, and is never
+  /// set a second time.
   ArNSRecordChoice? get _chosenToAdd {
     final choice = _chosen;
     if (choice == null) return null;
-    final moving = state.moving.any(
+    final following = state.following.any(
       (r) => r.name == choice.name && r.undername == choice.undername,
     );
-    return moving ? null : choice;
+    return following ? null : choice;
   }
 
   /// No new name after all.

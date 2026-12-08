@@ -1473,6 +1473,29 @@ void main() {
       expect(cubit.ready, isFalse);
     });
 
+    // Picking the old version's name and then leaving it there: the row
+    // says it stays, so nothing is charged or changed for it.
+    test('a name left on the old version is not set again as chosen', () async {
+      final cubit = flow(following: [blog])..load();
+      await pumpEventQueue();
+      cubit.choose('acme', 'blog');
+      cubit.setLeaveOnOld(true);
+      await pumpEventQueue();
+
+      expect(cubit.hasWork, isFalse);
+      expect(cubit.plannedNames, isEmpty);
+      expect(await cubit.applyTo(_itemTx), const ArNSFlowOutcome());
+      verifyNever(() => executor.execute(
+            name: any(named: 'name'),
+            change: any(named: 'change'),
+            owner: any(named: 'owner'),
+            payer: any(named: 'payer'),
+            paidBy: any(named: 'paidBy'),
+            onStep: any(named: 'onStep'),
+            onNonce: any(named: 'onNonce'),
+          ));
+    });
+
     test('a new undername or a moving name needs no repoint confirm', () async {
       final cubit = flow(following: [blog])..load();
       await pumpEventQueue();
