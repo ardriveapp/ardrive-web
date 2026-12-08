@@ -719,4 +719,55 @@ void main() {
     expect(syncRepository.drivesNeedingAnotherKey, isEmpty);
     expect(await folderIds(), contains('missing-folder'));
   });
+
+  // An older revision held for a key, then a newer one stored meanwhile
+  // (an older client, or two password changes at once): once the key
+  // arrives the older one joins the history, and the newer stays current.
+  test('a held revision older than the stored one is history, not current',
+      () async {
+    await insertDrive(lastBlockHeight: 40);
+    final newerFolder = folder('folder-x', parentFolderId: rootFolderId)
+      ..name = 'renamed'
+      ..txId = 'folder-newer'
+      ..createdAt = DateTime(2026, 9, 1);
+    final newerFile = file('file-x')
+      ..name = 'renamed.txt'
+      ..txId = 'file-newer'
+      ..createdAt = DateTime(2026, 9, 1);
+    gatewayReturns([folder(rootFolderId), newerFolder, newerFile],
+        unopened: ['folder-older', 'file-older']);
+    await syncToCompletion();
+    expect(await db.driveDao.heldTxIds(driveId),
+        containsAll(['folder-older', 'file-older']));
+
+    final olderFolder = folder('folder-x', parentFolderId: rootFolderId)
+      ..name = 'first'
+      ..txId = 'folder-older';
+    final olderFile = file('file-x')
+      ..name = 'first.txt'
+      ..txId = 'file-older';
+    gatewayReturns([olderFolder, olderFile]);
+    await syncToCompletion();
+
+    final folderEntry = await (db.select(db.folderEntries)
+          ..where((f) => f.id.equals('folder-x')))
+        .getSingle();
+    expect(folderEntry.name, 'renamed');
+    final fileEntry = await (db.select(db.fileEntries)
+          ..where((f) => f.id.equals('file-x')))
+        .getSingle();
+    expect(fileEntry.name, 'renamed.txt');
+
+    final folderRevisions = await (db.select(db.folderRevisions)
+          ..where((r) => r.folderId.equals('folder-x')))
+        .get();
+    expect(folderRevisions.map((r) => r.metadataTxId),
+        unorderedEquals(['folder-newer', 'folder-older']));
+    final fileRevisions = await (db.select(db.fileRevisions)
+          ..where((r) => r.fileId.equals('file-x')))
+        .get();
+    expect(fileRevisions.map((r) => r.metadataTxId),
+        unorderedEquals(['file-newer', 'file-older']));
+    expect(await db.driveDao.heldTxIds(driveId), isEmpty);
+  });
 }
