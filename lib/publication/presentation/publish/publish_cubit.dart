@@ -1141,14 +1141,34 @@ class PublishCubit extends Cubit<PublishState> {
         for (final file in catalog.files)
           if (!_derivedFileKeys.containsKey(file.id)) file.id
       ];
+      final dataTxIdOf = {
+        for (final file in catalog.files) file.id: file.dataTxId,
+      };
       for (var i = 0; i < missing.length; i += _fileKeyBatch) {
         final batch =
             missing.sublist(i, math.min(i + _fileKeyBatch, missing.length));
-        final derived = await Future.wait(batch.map((id) async {
+        final keys = await Future.wait(batch.map((id) async {
           final key = await ring.keyFor(id);
           if (key == null) throw const _DriveLocked();
-          return b64u(await key.extractBytes());
+          return key;
         }));
+        // A page must not hand out a key that opens large data to garbage.
+        try {
+          await _deps.fileKeys.checkHandedOut({
+            for (var j = 0; j < batch.length; j++)
+              dataTxIdOf[batch[j]]!: keys[j],
+          });
+        } on DataKeyMismatchException {
+          emit(state.copyWith(
+            stage: PublishStage.blocked,
+            blocked: PublishBlock.other,
+            blockedReason: "A large file here can't be opened with the keys "
+                'this device has. Sync the drive and try again.',
+          ));
+          return null;
+        }
+        final derived = await Future.wait(
+            keys.map((key) async => b64u(await key.extractBytes())));
         if (isClosed) return null;
         for (var j = 0; j < batch.length; j++) {
           _derivedFileKeys[batch[j]] = derived[j];
