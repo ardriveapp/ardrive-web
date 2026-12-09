@@ -100,6 +100,7 @@ class UploadReviewDialog extends StatefulWidget {
     this.sourceWalletNotice,
     this.canShareInApp = false,
     this.extras = const [],
+    this.costExtras = const [],
     this.rows = const [],
     this.leading = const [],
     this.onBack,
@@ -153,6 +154,10 @@ class UploadReviewDialog extends StatefulWidget {
 
   /// The rest, below the cost, such as a notice.
   final List<Widget> extras;
+
+  /// More to pay for, said in the cost itself, such as the name step's
+  /// "Plus 0.12 credits for the name": one cost, in one place.
+  final List<Widget> costExtras;
 
   /// Optional parts folded to one row each, such as the name to give it and
   /// the options, stacked under the rest as one group.
@@ -374,6 +379,8 @@ class _UploadReviewDialogState extends State<UploadReviewDialog> {
                 // The choice under it already says how it is paid.
                 showNote: !_showsPaymentChoice(summary),
               ),
+            // Each brings its own space: one with nothing to add takes none.
+            ...widget.costExtras,
             ..._notices(context, summary),
             if (_showsPaymentChoice(summary)) ...[
               const SizedBox(height: ArDriveSpacing.md),

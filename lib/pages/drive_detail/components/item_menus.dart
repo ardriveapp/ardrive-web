@@ -170,7 +170,6 @@ List<ArDriveDropdownItem> driveMenuItems(
         ArDriveDropdownItem(
           onClick: () => openPublishToWeb(context, drive: drive),
           content: PublishToWebMenuItem(
-            drive: drive,
             iconSize: defaultIconSize,
             height: height,
           ),
@@ -384,8 +383,6 @@ List<ArDriveDropdownItem> folderMenuItems(
           onClick: () =>
               openPublishToWeb(context, drive: drive, folderId: folder.id),
           content: PublishToWebMenuItem(
-            drive: drive,
-            folderId: folder.id,
             iconSize: defaultIconSize,
             height: height,
           ),
@@ -558,10 +555,8 @@ List<ArDriveDropdownItem> fileMenuItems(
               pinnedDataOwnerAddress: file.pinnedDataOwnerAddress))
         ArDriveDropdownItem(
           onClick: () =>
-              openPublishToWeb(context, drive: drive, fileId: file.id),
+              openPublishToWeb(context, drive: drive!, fileId: file.id),
           content: PublishToWebMenuItem(
-            drive: drive!,
-            fileId: file.id,
             iconSize: defaultIconSize,
             height: height,
           ),

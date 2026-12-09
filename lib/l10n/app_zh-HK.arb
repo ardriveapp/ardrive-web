@@ -4969,7 +4969,7 @@
   "@publishedToWeb": {
     "description": "Menu item and tooltip for a drive or folder that is already published as a web page; also the title of its management view."
   },
-  "publishUpdateTitle": "更新網頁",
+  "publishUpdateTitle": "發佈變更",
   "@publishUpdateTitle": {
     "description": "Title of the publish dialog when it updates an existing web page."
   },
@@ -5296,7 +5296,7 @@
       }
     }
   },
-  "publishUpdate": "更新",
+  "publishUpdate": "發佈變更",
   "@publishUpdate": {
     "description": "Button: publishes the drive or folder again, starting from its look."
   },
@@ -5304,7 +5304,7 @@
   "@publishEarlierVersions": {
     "description": "Heading of the list of earlier versions of a web page."
   },
-  "publishUpdateNote": "每次更新都會獲得新連結。早期連結仍可使用。",
+  "publishUpdateNote": "發佈變更後會獲得新連結。早期連結仍可使用。",
   "@publishUpdateNote": {
     "description": "Note in the management view."
   },
@@ -5425,7 +5425,7 @@
   "@publishFileKeyInLink": {
     "description": "Under the link of a published private file page."
   },
-  "publishFileOutOfDate": "此頁面顯示的是檔案的早期版本。更新後才會顯示目前版本。",
+  "publishFileOutOfDate": "此頁面顯示的是檔案的早期版本。發佈變更後才會顯示目前版本。",
   "@publishFileOutOfDate": {
     "description": "In the published view of a file page made from an older version of the file."
   },
@@ -6372,6 +6372,9 @@
   "@arnsPointsToPublication": {
     "description": "The name points at a publication."
   },
+  "arnsPointsToOlderPublication": "指向一個發佈頁面的舊版本",
+  "arnsMoveToNewest": "移至最新版本",
+  "arnsOnEarlierVersion": "在舊版本上",
   "arnsUseThisName": "使用此名稱",
   "@arnsUseThisName": {
     "description": "Prompt for an unused name."
@@ -6498,37 +6501,39 @@
   "@arnsCostNoteMove": {
     "description": "What the cost covers when a name moves."
   },
-  "arnsFlowNameNotSet": "上載已完成，但 {names} 未更改。請檢查你的名稱，然後從其選單重試。",
-  "@arnsFlowNameNotSet": {
-    "description": "A flow's name change failed after the upload succeeded.",
-    "placeholders": {
-      "names": {
-        "type": "String"
-      }
-    }
-  },
-  "arnsLeaveOnOldVersion": "讓名稱保持在舊版本",
-  "@arnsLeaveOnOldVersion": {
-    "description": "Checkbox in a new-version flow."
-  },
-  "arnsMovesToNewVersion": "{name} 將指向新版本",
-  "@arnsMovesToNewVersion": {
-    "description": "A name follows a new version.",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "arnsStaysOnOldVersion": "{name} 將保持在舊版本",
-  "@arnsStaysOnOldVersion": {
-    "description": "The name is left on the old version.",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
+  "arnsFlowNamesRow": "{count, plural, other{名稱}}",
+  "@arnsFlowNamesRow": {"description": "Title of the name row in a flow when the item already has names.", "placeholders": {"count": {"type": "int"}}},
+  "arnsMoveHere": "{count, plural, other{移到這裏}}",
+  "@arnsMoveHere": {"description": "Name row summary: the names move to the new version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsStayOnOldVersion": "{count, plural, other{留在舊版本}}",
+  "@arnsStayOnOldVersion": {"description": "Name row summary: the names are left on the old version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsNamesMoveHere": "{count, plural, other{{count} 個移到這裏}}",
+  "@arnsNamesMoveHere": {"description": "Name row summary with several names: how many move to the new version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsNamesStay": "{count, plural, other{{count} 個留在舊版本}}",
+  "@arnsNamesStay": {"description": "Name row summary with several names: how many are left on the old version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsNamesAdded": "{count, plural, other{加入 {count} 個}}",
+  "@arnsNamesAdded": {"description": "Name row summary with several names: how many more names will point at the new version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsShowsEarlierVersion": "{count, plural, =1{{name} 顯示的是較早的版本。} other{{count} 個名稱顯示的是較早的版本。}}",
+  "@arnsShowsEarlierVersion": {"description": "Published to web: names that point at an earlier version of the page. name is the first, as a host like blog_acme.ar.io.", "placeholders": {"count": {"type": "int"}, "name": {"type": "String"}}},
+  "arnsMoveItHere": "{count, plural, other{移到這裏}}",
+  "@arnsMoveItHere": {"description": "Action: point those names at the page's newest version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsMoveHereQuestion": "{count, plural, =1{將 {name} 移到此版本?} other{將 {count} 個名稱移到此版本?}}",
+  "@arnsMoveHereQuestion": {"description": "Confirm before moving names to the newest version, above its cost.", "placeholders": {"count": {"type": "int"}, "name": {"type": "String"}}},
+  "arnsNowShowsThisVersion": "{count, plural, =1{{name} 現在顯示此版本。} other{{count} 個名稱現在顯示此版本。}}",
+  "@arnsNowShowsThisVersion": {"description": "After moving names to the newest version.", "placeholders": {"count": {"type": "int"}, "name": {"type": "String"}}},
+  "publishPermanentLink": "永久連結",
+  "@publishPermanentLink": {"description": "Published to web: the page's ardrive.net link, folded under its name."},
+  "arnsAddAnotherName": "加入另一個名稱",
+  "arnsPlusForNames": "{count, plural, other{名稱另需 {cost}}}",
+  "@arnsPlusForNames": {"description": "Under a flow's cost: what the name changes add.", "placeholders": {"count": {"type": "int"}, "cost": {"type": "String"}}},
+  "arnsLeaveOnOldVersion": "{count, plural, other{讓名稱保持在舊版本}}",
+  "@arnsLeaveOnOldVersion": {"description": "Checkbox in a new-version flow.", "placeholders": {"count": {"type": "int"}}},
+  "arnsFollowingMovesHere": "移到這裏",
+  "arnsFollowingStays": "留在舊版本",
+  "arnsNamesCheckFailed": "無法讀取你的名稱，因此不會移動任何名稱。",
+  "arnsFlowNameNotChanged": "無法更改 {names}。請再試一次，或稍後在「名稱」中更改。",
+  "@arnsFlowNameNotChanged": {"description": "A flow's name change failed after the item was saved; the notice offers Try again.", "placeholders": {"names": {"type": "String"}}},
+  "arnsNamesCheckPartial": "無法讀取你的名稱，因此這裏未列出的名稱會留在舊版本。",
   "arnsNoNameThisTime": "不新增名稱",
   "@arnsNoNameThisTime": {
     "description": "Clears the optional name in a flow."
@@ -6590,10 +6595,6 @@
         "type": "String"
       }
     }
-  },
-  "webPagesUpdatePage": "更新頁面",
-  "@webPagesUpdatePage": {
-    "description": "Web pages menu: publish a new version of the page."
   },
   "webPagesOpenFolder": "開啟資料夾",
   "@webPagesOpenFolder": {
@@ -8681,9 +8682,8 @@
   "publishAppBlockCtrIndex": "這些頁面用於開啟應用程式，因此不能是此類型的大檔案。請將其作為較小的檔案重新上傳，然後發佈：",
   "publishAppBlockNewerPending": "{count, plural, =1{1 個檔案的新版本尚未在 Arweave 上確認。確認後即可發佈，通常在一小時內。} other{{count} 個檔案的新版本尚未在 Arweave 上確認。確認後即可發佈，通常在一小時內。}}",
   "publishAppEarlierUsed": "使用的是早期版本：{paths}",
-  "publishUpdateAppTitle": "更新應用程式",
+  "publishUpdateAppTitle": "發佈變更",
   "publishOpenApp": "開啟應用程式",
-  "webPagesUpdateApp": "更新應用程式",
   "publishStepFilesApp": "正在為應用程式檔案簽署",
   "publishStepWarmUpApp": "正在準備應用程式",
   "publishAppKeyNotRead": "無法讀取此應用程式的金鑰。",

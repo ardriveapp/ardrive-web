@@ -4969,7 +4969,7 @@
   "@publishedToWeb": {
     "description": "Menu item and tooltip for a drive or folder that is already published as a web page; also the title of its management view."
   },
-  "publishUpdateTitle": "वेब पेज अपडेट करें",
+  "publishUpdateTitle": "बदलाव पब्लिश करें",
   "@publishUpdateTitle": {
     "description": "Title of the publish dialog when it updates an existing web page."
   },
@@ -5296,7 +5296,7 @@
       }
     }
   },
-  "publishUpdate": "अपडेट करें",
+  "publishUpdate": "बदलाव पब्लिश करें",
   "@publishUpdate": {
     "description": "Button: publishes the drive or folder again, starting from its look."
   },
@@ -5304,7 +5304,7 @@
   "@publishEarlierVersions": {
     "description": "Heading of the list of earlier versions of a web page."
   },
-  "publishUpdateNote": "हर अपडेट को नया लिंक मिलता है। पुराने लिंक चलते रहते हैं।",
+  "publishUpdateNote": "बदलाव पब्लिश करने पर नया लिंक मिलता है। पुराने लिंक चलते रहते हैं।",
   "@publishUpdateNote": {
     "description": "Note in the management view."
   },
@@ -5425,7 +5425,7 @@
   "@publishFileKeyInLink": {
     "description": "Under the link of a published private file page."
   },
-  "publishFileOutOfDate": "यह पेज फ़ाइल का पुराना वर्शन दिखाता है। मौजूदा वर्शन दिखाने के लिए इसे अपडेट करें।",
+  "publishFileOutOfDate": "यह पेज फ़ाइल का पुराना वर्शन दिखाता है। मौजूदा वर्शन दिखाने के लिए बदलाव पब्लिश करें।",
   "@publishFileOutOfDate": {
     "description": "In the published view of a file page made from an older version of the file."
   },
@@ -6372,6 +6372,9 @@
   "@arnsPointsToPublication": {
     "description": "The name points at a publication."
   },
+  "arnsPointsToOlderPublication": "एक पब्लिकेशन के पुराने वर्ज़न पर पॉइंट करता है",
+  "arnsMoveToNewest": "नए वर्ज़न पर ले जाएँ",
+  "arnsOnEarlierVersion": "पुराने वर्ज़न पर",
   "arnsUseThisName": "यह नाम इस्तेमाल करें",
   "@arnsUseThisName": {
     "description": "Prompt for an unused name."
@@ -6498,37 +6501,39 @@
   "@arnsCostNoteMove": {
     "description": "What the cost covers when a name moves."
   },
-  "arnsFlowNameNotSet": "अपलोड हो गया, लेकिन {names} नहीं बदला। अपने नाम जांचें, फिर उसके मेनू से दोबारा कोशिश करें।",
-  "@arnsFlowNameNotSet": {
-    "description": "A flow's name change failed after the upload succeeded.",
-    "placeholders": {
-      "names": {
-        "type": "String"
-      }
-    }
-  },
-  "arnsLeaveOnOldVersion": "नाम को पुराने वर्शन पर रहने दें",
-  "@arnsLeaveOnOldVersion": {
-    "description": "Checkbox in a new-version flow."
-  },
-  "arnsMovesToNewVersion": "{name} नए वर्शन पर चला जाएगा",
-  "@arnsMovesToNewVersion": {
-    "description": "A name follows a new version.",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "arnsStaysOnOldVersion": "{name} पुराने वर्शन पर ही रहेगा",
-  "@arnsStaysOnOldVersion": {
-    "description": "The name is left on the old version.",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
+  "arnsFlowNamesRow": "{count, plural, =1{नाम} other{नाम}}",
+  "@arnsFlowNamesRow": {"description": "Title of the name row in a flow when the item already has names.", "placeholders": {"count": {"type": "int"}}},
+  "arnsMoveHere": "{count, plural, =1{यहाँ आएगा} other{यहाँ आएँगे}}",
+  "@arnsMoveHere": {"description": "Name row summary: the names move to the new version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsStayOnOldVersion": "{count, plural, =1{पुराने वर्शन पर रहेगा} other{पुराने वर्शन पर रहेंगे}}",
+  "@arnsStayOnOldVersion": {"description": "Name row summary: the names are left on the old version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsNamesMoveHere": "{count, plural, =1{1 यहाँ आएगा} other{{count} यहाँ आएँगे}}",
+  "@arnsNamesMoveHere": {"description": "Name row summary with several names: how many move to the new version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsNamesStay": "{count, plural, =1{1 पुराने वर्शन पर रहेगा} other{{count} पुराने वर्शन पर रहेंगे}}",
+  "@arnsNamesStay": {"description": "Name row summary with several names: how many are left on the old version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsNamesAdded": "{count, plural, =1{1 जुड़ेगा} other{{count} जुड़ेंगे}}",
+  "@arnsNamesAdded": {"description": "Name row summary with several names: how many more names will point at the new version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsShowsEarlierVersion": "{count, plural, =1{{name} पुराना वर्शन दिखाता है।} other{{count} नाम पुराना वर्शन दिखाते हैं।}}",
+  "@arnsShowsEarlierVersion": {"description": "Published to web: names that point at an earlier version of the page. name is the first, as a host like blog_acme.ar.io.", "placeholders": {"count": {"type": "int"}, "name": {"type": "String"}}},
+  "arnsMoveItHere": "{count, plural, =1{इसे यहाँ लाएँ} other{इन्हें यहाँ लाएँ}}",
+  "@arnsMoveItHere": {"description": "Action: point those names at the page's newest version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsMoveHereQuestion": "{count, plural, =1{{name} को इस वर्शन पर लाएँ?} other{{count} नामों को इस वर्शन पर लाएँ?}}",
+  "@arnsMoveHereQuestion": {"description": "Confirm before moving names to the newest version, above its cost.", "placeholders": {"count": {"type": "int"}, "name": {"type": "String"}}},
+  "arnsNowShowsThisVersion": "{count, plural, =1{{name} अब यह वर्शन दिखाता है।} other{{count} नाम अब यह वर्शन दिखाते हैं।}}",
+  "@arnsNowShowsThisVersion": {"description": "After moving names to the newest version.", "placeholders": {"count": {"type": "int"}, "name": {"type": "String"}}},
+  "publishPermanentLink": "स्थायी लिंक",
+  "@publishPermanentLink": {"description": "Published to web: the page's ardrive.net link, folded under its name."},
+  "arnsAddAnotherName": "एक और नाम जोड़ें",
+  "arnsPlusForNames": "{count, plural, =1{नाम के लिए {cost} और} other{नामों के लिए {cost} और}}",
+  "@arnsPlusForNames": {"description": "Under a flow's cost: what the name changes add.", "placeholders": {"count": {"type": "int"}, "cost": {"type": "String"}}},
+  "arnsLeaveOnOldVersion": "{count, plural, =1{नाम को पुराने वर्शन पर रहने दें} other{नामों को पुराने वर्शन पर रहने दें}}",
+  "@arnsLeaveOnOldVersion": {"description": "Checkbox in a new-version flow.", "placeholders": {"count": {"type": "int"}}},
+  "arnsFollowingMovesHere": "यहाँ आएगा",
+  "arnsFollowingStays": "पुराने वर्शन पर रहेगा",
+  "arnsNamesCheckFailed": "आपके नाम पढ़े नहीं जा सके, इसलिए कोई नहीं हटेगा।",
+  "arnsFlowNameNotChanged": "{names} नहीं बदला जा सका। फिर से कोशिश करें, या बाद में नाम में करें।",
+  "@arnsFlowNameNotChanged": {"description": "A flow's name change failed after the item was saved; the notice offers Try again.", "placeholders": {"names": {"type": "String"}}},
+  "arnsNamesCheckPartial": "आपके नाम पढ़े नहीं जा सके, इसलिए जो नाम यहाँ नहीं दिखा है वह पुराने वर्शन पर ही रहेगा।",
   "arnsNoNameThisTime": "नाम न जोड़ें",
   "@arnsNoNameThisTime": {
     "description": "Clears the optional name in a flow."
@@ -6590,10 +6595,6 @@
         "type": "String"
       }
     }
-  },
-  "webPagesUpdatePage": "पेज अपडेट करें",
-  "@webPagesUpdatePage": {
-    "description": "Web pages menu: publish a new version of the page."
   },
   "webPagesOpenFolder": "फ़ोल्डर खोलें",
   "@webPagesOpenFolder": {
@@ -8681,9 +8682,8 @@
   "publishAppBlockCtrIndex": "ये पेज ऐप खोलते हैं, इसलिए ये इस प्रकार की बड़ी फ़ाइलें नहीं हो सकते। इन्हें छोटी फ़ाइलों के रूप में दोबारा अपलोड करें, फिर पब्लिश करें:",
   "publishAppBlockNewerPending": "{count, plural, =1{1 फ़ाइल के नए संस्करण की Arweave पर अभी पुष्टि नहीं हुई है। पुष्टि होने पर आप पब्लिश कर सकते हैं, आमतौर पर एक घंटे के अंदर।} other{{count} फ़ाइलों के नए संस्करण की Arweave पर अभी पुष्टि नहीं हुई है। पुष्टि होने पर आप पब्लिश कर सकते हैं, आमतौर पर एक घंटे के अंदर।}}",
   "publishAppEarlierUsed": "पिछला संस्करण उपयोग किया गया: {paths}",
-  "publishUpdateAppTitle": "ऐप अपडेट करें",
+  "publishUpdateAppTitle": "बदलाव पब्लिश करें",
   "publishOpenApp": "ऐप खोलें",
-  "webPagesUpdateApp": "ऐप अपडेट करें",
   "publishStepFilesApp": "ऐप की फ़ाइलों पर साइन किया जा रहा है",
   "publishStepWarmUpApp": "ऐप तैयार किया जा रहा है",
   "publishAppKeyNotRead": "इस ऐप की कुंजी पढ़ी नहीं जा सकी।",

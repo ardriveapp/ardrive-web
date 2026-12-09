@@ -112,6 +112,8 @@ class ArNSNameDialogState extends Equatable {
     this.previousRemovalFailed = false,
     this.following = const [],
     this.leaveOnOld = false,
+    this.checkingNames = false,
+    this.namesCheckFailed = false,
     this.liveWithinSeconds,
     this.repointConfirmed,
   });
@@ -171,6 +173,14 @@ class ArNSNameDialogState extends Equatable {
   /// unless [leaveOnOld] (Q12, Q29).
   final List<ArNSNameRecord> following;
   final bool leaveOnOld;
+
+  /// A flow's names being read again before it moves them: what was read
+  /// earlier may miss a name on the version being replaced.
+  final bool checkingNames;
+
+  /// That read failed: names on the earlier version may not be shown, and
+  /// stay where they are unless the read is tried again.
+  final bool namesCheckFailed;
 
   /// Once a change is made: when it is live everywhere, in seconds. The
   /// longer of the record's cache time before the change and after it.
@@ -260,7 +270,9 @@ class ArNSNameDialogState extends Equatable {
     return record != null &&
         item != null &&
         record.transactionId != item.dataTxId &&
-        record.transactionId != placeholderTxId;
+        record.transactionId != placeholderTxId &&
+        // An earlier version of the same item is not "elsewhere".
+        !arnsIsVersionOf(record.target, item);
   }
 
   UndernameProblem? get newUndernameProblem {
@@ -354,6 +366,8 @@ class ArNSNameDialogState extends Equatable {
     bool? previousRemovalFailed,
     ArNSNameRecord? Function()? previousRecord,
     bool? leaveOnOld,
+    bool? checkingNames,
+    bool? namesCheckFailed,
     List<ArNSNameRecord>? following,
     int? Function()? liveWithinSeconds,
     ArNSRecordChoice? Function()? repointConfirmed,
@@ -388,6 +402,8 @@ class ArNSNameDialogState extends Equatable {
             previousRemovalFailed ?? this.previousRemovalFailed,
         following: following ?? this.following,
         leaveOnOld: leaveOnOld ?? this.leaveOnOld,
+        checkingNames: checkingNames ?? this.checkingNames,
+        namesCheckFailed: namesCheckFailed ?? this.namesCheckFailed,
         liveWithinSeconds: liveWithinSeconds != null
             ? liveWithinSeconds()
             : this.liveWithinSeconds,
@@ -422,6 +438,8 @@ class ArNSNameDialogState extends Equatable {
         previousRemovalFailed,
         following,
         leaveOnOld,
+        checkingNames,
+        namesCheckFailed,
         liveWithinSeconds,
         repointConfirmed,
       ];

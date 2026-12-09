@@ -1,6 +1,7 @@
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -77,6 +78,20 @@ void main() {
           hasTapAction: true,
         ));
 
+    // The new-window icon is not part of the name.
+    await tester.pumpWidget(
+        wrap(ArDriveLink(text: 'Docs', onTap: () {}, external: true)));
+    expect(
+        tester.getSemantics(find.byType(ArDriveLink)),
+        matchesSemantics(
+          label: 'Docs',
+          isLink: true,
+          hasEnabledState: true,
+          isEnabled: true,
+          isFocusable: true,
+          hasTapAction: true,
+        ));
+
     await tester.pumpWidget(
         wrap(ArDriveLink(text: 'Copy', onTap: () {}, isAction: true)));
     expect(
@@ -96,6 +111,39 @@ void main() {
   testWidgets('an external link shows the new-window icon', (tester) async {
     await tester.pumpWidget(
         wrap(ArDriveLink(text: 'Docs', onTap: () {}, external: true)));
-    expect(find.byIcon(ArDriveIconsData.new_window), findsOneWidget);
+    final glyph = String.fromCharCode(ArDriveIconsData.new_window.codePoint);
+    final text = tester.widget<RichText>(find.byType(RichText).first).text;
+    // Drawn, though not read out (its semantics label is empty).
+    expect(text.toPlainText(includeSemanticsLabels: false), contains(glyph));
+  });
+
+  // An inline widget could always break onto a line of its own: a link
+  // that only just fit left its icon alone under it.
+  testWidgets('an external link that only just fits keeps its icon with it',
+      (tester) async {
+    for (final width in [190.0, 200.0, 210.0, 220.0]) {
+      await tester.pumpWidget(wrap(Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox(
+          width: width,
+          child: ArDriveLink(
+              text: 'abcd/efghijklmn', onTap: () {}, external: true),
+        ),
+      )));
+      final paragraph =
+          tester.renderObject<RenderParagraph>(find.byType(RichText).first);
+      // As drawn: the icon's empty semantics label would drop it.
+      final text = paragraph.text.toPlainText(includeSemanticsLabels: false);
+      TextBox box(int at) => paragraph
+          .getBoxesForSelection(
+              TextSelection(baseOffset: at, extentOffset: at + 1))
+          .single;
+      final icon = box(text.length - 1);
+      final word = box(text.length - 3);
+      // On one line: their tops within a few pixels (the icon's size
+      // differs a little from the text's).
+      expect((icon.top - word.top).abs(), lessThan(4),
+          reason: 'at $width the icon is on the line of the last word');
+    }
   });
 }
