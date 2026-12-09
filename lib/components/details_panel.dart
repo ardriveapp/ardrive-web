@@ -1531,61 +1531,74 @@ class DetailsPanelItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final typography = ArDriveTypographyNew.of(context);
 
+    final label = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Flexible(
+          flex: 1,
+          child: Text(
+            // "ID" stays on the line of the word before it, so a
+            // narrow panel wraps "Metadata / transaction ID" rather
+            // than leaving "ID" on a line of its own.
+            itemTitle.replaceAll(' ID', '\u00A0ID'),
+            style: typography.paragraphNormal(
+              fontWeight: ArFontWeight.bold,
+            ),
+            maxLines: 4,
+          ),
+        ),
+        if (itemSubtitle != null)
+          Flexible(
+            flex: 3,
+            child: Text(
+              itemSubtitle!,
+              style: typography.paragraphSmall(
+                color: ArDriveTheme.of(context).themeData.colorTokens.textMid,
+              ),
+            ),
+          ),
+      ],
+    );
+    final value = leading == null
+        ? null
+        : Align(
+            alignment: Alignment.centerRight,
+            child: Padding(
+              padding: const EdgeInsets.only(left: 8.0),
+              child: leading!,
+            ),
+          );
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.start,
-          mainAxisSize: MainAxisSize.max,
-          children: [
-            Expanded(
-              flex: 4,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Flexible(
-                    flex: 1,
-                    child: Text(
-                      // "ID" stays on the line of the word before it, so a
-                      // narrow panel wraps "Metadata / transaction ID" rather
-                      // than leaving "ID" on a line of its own.
-                      itemTitle.replaceAll(' ID', '\u00A0ID'),
-                      style: typography.paragraphNormal(
-                        fontWeight: ArFontWeight.bold,
-                      ),
-                      maxLines: 4,
-                    ),
+        if (value == null)
+          Row(children: [Expanded(child: label)])
+        else if (!expandLeading)
+          Row(
+            children: [
+              Expanded(flex: 4, child: label),
+              Expanded(child: value),
+            ],
+          )
+        else
+          // The label takes the width it needs, at most two fifths of the
+          // row, and the value the rest: a short label such as "Link" leaves
+          // a long value room rather than a fixed share of empty space.
+          LayoutBuilder(
+            builder: (context, constraints) => Row(
+              children: [
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: constraints.maxWidth * 2 / 5,
                   ),
-                  if (itemSubtitle != null)
-                    Flexible(
-                      flex: 3,
-                      child: Text(
-                        itemSubtitle!,
-                        style: typography.paragraphSmall(
-                          color: ArDriveTheme.of(context)
-                              .themeData
-                              .colorTokens
-                              .textMid,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            if (leading != null)
-              Expanded(
-                flex: expandLeading ? 6 : 1,
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 8.0),
-                    child: leading!,
-                  ),
+                  child: label,
                 ),
-              ),
-          ],
-        ),
+                Expanded(child: value),
+              ],
+            ),
+          ),
         const SizedBox(
           height: 18,
         ),

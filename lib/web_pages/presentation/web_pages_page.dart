@@ -1,4 +1,5 @@
 import 'package:ardrive/core/crypto/file_keys.dart';
+import 'package:ardrive/utils/address_wrapping.dart';
 import 'package:ardrive/pages/drive_detail/components/hover_widget.dart';
 import 'package:ardrive/publication/domain/file_page.dart';
 import 'package:ardrive/publication/domain/private_page.dart';
@@ -798,7 +799,7 @@ class WebPageDetailsPanel extends StatelessWidget {
                 child: ArDriveLink(
                   // On the right, like every value in the panel, when it wraps.
                   textAlign: TextAlign.right,
-                  text: link.label,
+                  text: wrapAddressAtParts(link.label),
                   external: true,
                   onTap: actions.open,
                 ),
@@ -829,7 +830,8 @@ class WebPageDetailsPanel extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.end,
               mainAxisSize: MainAxisSize.min,
               children: [
-                DetailsPanelValueText(arnsHostFor(behind.literalName)),
+                DetailsPanelValueText(
+                    wrapAddressAtParts(arnsHostFor(behind.literalName))),
                 ArNSCaption(strings.arnsOnEarlierVersion),
                 ArDriveLink(
                   textAlign: TextAlign.right,

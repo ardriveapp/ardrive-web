@@ -1,4 +1,5 @@
 import 'package:ardrive/arns/domain/arns_names.dart';
+import 'package:ardrive/utils/address_wrapping.dart';
 import 'package:ardrive/arns/presentation/names/arns_names_cubit.dart';
 import 'package:ardrive/arns/presentation/widgets/arns_widgets.dart';
 import 'package:ardrive/blocs/drives/drives_cubit.dart';
@@ -597,7 +598,7 @@ void main() {
     expect(
       find.descendant(
         of: find.byType(WebPageDetailsPanel),
-        matching: find.text('notes_acme.ar.io'),
+        matching: find.text(wrapAddressAtParts('notes_acme.ar.io')),
       ),
       findsOneWidget,
     );
