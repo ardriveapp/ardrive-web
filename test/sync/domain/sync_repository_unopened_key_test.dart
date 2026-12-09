@@ -770,4 +770,75 @@ void main() {
         unorderedEquals(['file-newer', 'file-older']));
     expect(await db.driveDao.heldTxIds(driveId), isEmpty);
   });
+
+  // A file whose contents' key no ring key matched is stored as unmatched.
+  // Once that key joins the ring the drive is read again
+  // (DriveDao.putDriveKeyRing), and the same revisions read again carry
+  // the key found.
+  group('a revision read again with its contents\' key found', () {
+    FileEntity fileUnder(String dataDriveKeyId,
+            {String txId = 'metadata-file-a', DateTime? at}) =>
+        file('file-a')
+          ..txId = txId
+          ..createdAt = at ?? DateTime(2026, 8, 29)
+          ..dataDriveKeyId = dataDriveKeyId;
+
+    Future<List<String?>> revisionKeys() async => [
+          for (final r in await (db.select(db.fileRevisions)
+                ..orderBy([(r) => OrderingTerm(expression: r.dateCreated)]))
+              .get())
+            r.dataDriveKeyId,
+        ];
+    Future<String?> entryKey() async =>
+        (await db.select(db.fileEntries).getSingle()).dataDriveKeyId;
+
+    test('records it on the revision and the file', () async {
+      await insertDrive();
+      gatewayReturns([folder(rootFolderId), fileUnder('unmatched')]);
+      await syncToCompletion();
+      expect(await entryKey(), 'unmatched');
+
+      gatewayReturns([folder(rootFolderId), fileUnder(_keyId)]);
+      await syncToCompletion();
+
+      expect(await revisionKeys(), [_keyId]);
+      expect(await entryKey(), _keyId);
+    });
+
+    test('records it on an earlier revision, the file keeping its own',
+        () async {
+      await insertDrive();
+      final later = DateTime(2026, 9, 1);
+      gatewayReturns([
+        folder(rootFolderId),
+        fileUnder('unmatched'),
+        fileUnder('original', txId: 'metadata-later', at: later)
+          ..name = 'renamed',
+      ]);
+      await syncToCompletion();
+
+      gatewayReturns([
+        folder(rootFolderId),
+        fileUnder(_keyId),
+        fileUnder('original', txId: 'metadata-later', at: later)
+          ..name = 'renamed',
+      ]);
+      await syncToCompletion();
+
+      expect(await revisionKeys(), [_keyId, 'original']);
+      expect(await entryKey(), 'original');
+    });
+
+    test('never changes a key already recorded', () async {
+      await insertDrive();
+      gatewayReturns([folder(rootFolderId), fileUnder('original')]);
+      await syncToCompletion();
+
+      gatewayReturns([folder(rootFolderId), fileUnder(_keyId)]);
+      await syncToCompletion();
+
+      expect(await revisionKeys(), ['original']);
+      expect(await entryKey(), 'original');
+    });
+  });
 }

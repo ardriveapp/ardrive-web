@@ -3977,6 +3977,9 @@ class _SyncRepository implements SyncRepository {
     final latestRevisions = <String, FileRevisionsCompanion>{};
 
     final newRevisions = <FileRevisionsCompanion>[];
+    // Revisions stored as unmatched that this read matched: metadata
+    // transaction id to the key id found (DriveDao.putDriveKeyRing).
+    final rematched = <String, String>{};
     for (final entity in newEntities) {
       if (!latestRevisions.containsKey(entity.id) &&
           entity.parentFolderId != null) {
@@ -3984,6 +3987,21 @@ class _SyncRepository implements SyncRepository {
         final cached = latestRevisionsCache[entity.id!];
         if (cached != null) {
           latestRevisions[entity.id!] = cached;
+        }
+      }
+
+      final matched = entity.dataDriveKeyId;
+      if (matched != null && matched != FileEntity.dataKeyUnmatched) {
+        rematched[entity.txId] = matched;
+        // The same revision, already current: the entry is rebuilt from it.
+        final latest = latestRevisions[entity.id];
+        if (latest != null &&
+            latest.metadataTxId.value == entity.txId &&
+            latest.dataDriveKeyId.present &&
+            latest.dataDriveKeyId.value == FileEntity.dataKeyUnmatched) {
+          final upgraded = latest.copyWith(dataDriveKeyId: Value(matched));
+          latestRevisions[entity.id!] = upgraded;
+          latestRevisionsCache[entity.id!] = upgraded;
         }
       }
 
@@ -4043,6 +4061,7 @@ class _SyncRepository implements SyncRepository {
     );
     await _driveDao.insertNewFileRevisions(newRevisions);
     await _driveDao.insertNewNetworkTransactions(newNetworkTransactions);
+    await _driveDao.matchUnmatchedDataKeys(driveId, rematched);
 
     _recordSyncedEntities(driveId, newRevisions.map((r) => r.fileId.value));
 
