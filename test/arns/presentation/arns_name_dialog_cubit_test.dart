@@ -182,6 +182,8 @@ void main() {
     ArNSRecordChoice? choice,
     String? placeholder = _placeholder,
     Future<bool> Function()? walletMismatch,
+    ArNSNameableItemSearch? searchItems,
+    String? pickTxId,
   }) async {
     names = ArNSNamesCubit(repository: repository, walletCubit: wallet);
     final cubit = ArNSNameDialogCubit(
@@ -197,6 +199,8 @@ void main() {
       metadataWriter: metadata,
       paymentSource: payments,
       placeholderTxId: placeholder,
+      searchItems: searchItems,
+      pickTxId: pickTxId,
       clock: () => now,
     );
     await cubit.load();
@@ -861,6 +865,113 @@ void main() {
     expect((executedChange() as ArNSSetRecord).transactionId, _itemTx);
   });
 
+  test('Move to newest version opens Change on the newest, priced', () async {
+    const older = ArNSNameableItem(
+      fileId: 'other',
+      driveId: 'd1',
+      name: 'Other',
+      dataTxId: _otherTx,
+      isManifest: true,
+    );
+    final cubit = await open(
+      mode: ArNSNameDialogMode.pointRecord,
+      item: null,
+      choice: const ArNSRecordChoice(name: 'acme', undername: '@'),
+      searchItems: (_) async => const [older, _item],
+      pickTxId: _itemTx,
+    );
+
+    expect(cubit.state.item, _item);
+    expect(cubit.state.cost, isNotNull);
+    expect(cubit.state.canCommit, isTrue);
+
+    // Picked once: a search after it leaves the user's choice alone.
+    cubit.pickItem(older);
+    await cubit.searchItems('');
+    await pumpEventQueue();
+    expect(cubit.state.item, older);
+  });
+
+  test('a name on an earlier version of the item moves without "elsewhere"',
+      () async {
+    ArNSNameRecord on(String fileId) => ArNSNameRecord(
+          name: 'acme',
+          undername: '@',
+          transactionId: _otherTx,
+          ttlSeconds: 300,
+          target: ArNSFileItem(
+            fileId: fileId,
+            driveId: 'drive-1',
+            name: 'Site',
+            parentFolderId: 'root',
+            isManifest: true,
+            isHidden: false,
+            isLatestVersion: false,
+            newestTxId: _itemTx,
+          ),
+        );
+    Future<ArNSNameDialogCubit> moving(String fileId) async {
+      chain = [
+        _name(records: [on(fileId)])
+      ];
+      return open(
+        mode: ArNSNameDialogMode.pointRecord,
+        item: null,
+        choice: const ArNSRecordChoice(name: 'acme', undername: '@'),
+        searchItems: (_) async => const [_item],
+        pickTxId: _itemTx,
+      );
+    }
+
+    final same = await moving(_item.fileId);
+    expect(same.state.item, _item);
+    expect(same.state.repoints, isFalse);
+    await same.commit();
+    expect(same.state.stage, isNot(ArNSDialogStage.confirmRepoint));
+    expect((executedChange() as ArNSSetRecord).transactionId, _itemTx);
+
+    // Another file's name still asks first.
+    final other = await moving('another-file');
+    expect(other.state.repoints, isTrue);
+  });
+
+  test('Move to newest version never picks under a query the user typed',
+      () async {
+    final first = Completer<List<ArNSNameableItem>>();
+    final cubit = await open(
+      mode: ArNSNameDialogMode.pointRecord,
+      item: null,
+      choice: const ArNSRecordChoice(name: 'acme', undername: '@'),
+      // The first list is still on its way when the user types.
+      searchItems: (query) async {
+        if (query.isEmpty) return first.future;
+        return const [_item];
+      },
+      pickTxId: _itemTx,
+    );
+    await cubit.searchItems('my');
+    await pumpEventQueue();
+    expect(cubit.state.items, const [_item]);
+    expect(cubit.state.item, isNull);
+
+    first.complete(const [_item]);
+    await pumpEventQueue();
+    expect(cubit.state.item, isNull, reason: 'that list is out of date');
+  });
+
+  test('Move to newest version picks nothing when the newest is not listed',
+      () async {
+    final cubit = await open(
+      mode: ArNSNameDialogMode.pointRecord,
+      item: null,
+      choice: const ArNSRecordChoice(name: 'acme', undername: '@'),
+      searchItems: (_) async => const [_item],
+      pickTxId: 'NOT-LISTED',
+    );
+    expect(cubit.state.item, isNull);
+    expect(cubit.state.canCommit, isFalse);
+  });
+
   group('Change name moves the name', () {
     setUp(() {
       chain = [
@@ -1062,6 +1173,274 @@ void main() {
           ));
     });
 
+    group('following a republished item', () {
+      const oldTx = 'OldVersionTxOldVersionTxOldVersionTxOldVer1';
+      const olderTx = 'OlderVersionTxOlderVersionTxOlderVersionTx1';
+      ArNSNameRecord record(String undername, String tx) => ArNSNameRecord(
+            name: 'acme',
+            undername: undername,
+            transactionId: tx,
+            ttlSeconds: 300,
+          );
+      final follows = arnsFollowsPublication(
+        publicationId: 'pub-1',
+        versionTxIds: const [oldTx, olderTx],
+      );
+
+      test(
+          'a name only the fresh read shows still moves, and the step waits '
+          'for that read', () async {
+        // The saved copy predates the name; ArNS has it.
+        when(() => repository.cached(any()))
+            .thenAnswer((_) async => [_name(records: const [])]);
+        final read = Completer<List<ArNSManagedName>>();
+        when(() => repository.refresh(any())).thenAnswer((_) => read.future);
+
+        final cubit = flow()..load();
+        cubit.follow(follows);
+        await pumpEventQueue();
+
+        expect(cubit.state.checkingNames, isTrue);
+        expect(cubit.ready, isFalse, reason: 'what moves is not known yet');
+        expect(cubit.state.following, isEmpty);
+
+        read.complete([
+          _name(records: [record('arkive', oldTx)])
+        ]);
+        await pumpEventQueue();
+
+        expect(cubit.state.checkingNames, isFalse);
+        expect(cubit.state.namesCheckFailed, isFalse);
+        expect(cubit.state.following.map((r) => r.undername), ['arkive']);
+        expect(cubit.plannedNames, ['arkive_acme']);
+      });
+
+      test('names on any earlier version move, others stay', () async {
+        chain = [
+          _name(records: [
+            record('arkive', olderTx),
+            const ArNSNameRecord(
+              name: 'acme',
+              undername: 'pub',
+              transactionId: 'PubTxPubTxPubTxPubTxPubTxPubTxPubTxPubTx123',
+              ttlSeconds: 300,
+              target: ArNSPublicationItem(
+                publicationId: 'pub-1',
+                driveId: 'd',
+                scope: PublicationDriveScope(),
+                isLatestVersion: false,
+              ),
+            ),
+            record('other', _otherTx),
+          ])
+        ];
+        final cubit = flow()..load();
+        cubit.follow(follows);
+        await pumpEventQueue();
+
+        expect(
+            cubit.state.following.map((r) => r.undername), ['arkive', 'pub']);
+      });
+
+      test(
+          'a read that fails says so, publishing still goes ahead, and Try '
+          'again reads again', () async {
+        when(() => repository.cached(any()))
+            .thenAnswer((_) async => [_name(records: const [])]);
+        when(() => repository.refresh(any()))
+            .thenAnswer((_) async => throw Exception('rpc'));
+
+        final cubit = flow()..load();
+        cubit.follow(follows);
+        await pumpEventQueue();
+
+        expect(cubit.state.checkingNames, isFalse);
+        expect(cubit.state.namesCheckFailed, isTrue);
+        expect(cubit.ready, isTrue, reason: 'publishing is not held');
+
+        when(() => repository.refresh(any())).thenAnswer((_) async => [
+              _name(records: [record('arkive', oldTx)])
+            ]);
+        await cubit.recheckNames();
+        await pumpEventQueue();
+
+        expect(cubit.state.namesCheckFailed, isFalse);
+        expect(cubit.state.following.map((r) => r.undername), ['arkive']);
+      });
+
+      test(
+          'a read that hangs stops holding the flow; landing later '
+          'changes nothing until Try again', () async {
+        when(() => repository.cached(any()))
+            .thenAnswer((_) async => [_name(records: const [])]);
+        final read = Completer<List<ArNSManagedName>>();
+        when(() => repository.refresh(any())).thenAnswer((_) => read.future);
+        names = ArNSNamesCubit(repository: repository, walletCubit: wallet);
+        final cubit = ArNSFlowNameCubit(
+          namesCubit: names,
+          walletCubit: wallet,
+          actionClient: client,
+          executor: executor,
+          arioSDK: sdk,
+          metadataWriter: metadata,
+          paymentSource: payments,
+          clock: () => now,
+          checkTimeout: const Duration(milliseconds: 10),
+        );
+        final loading = cubit.load();
+        cubit.follow(follows);
+        await loading;
+
+        expect(cubit.state.checkingNames, isFalse);
+        expect(cubit.state.namesCheckFailed, isTrue);
+        expect(cubit.ready, isTrue);
+
+        read.complete([
+          _name(records: [record('arkive', oldTx)])
+        ]);
+        await pumpEventQueue();
+
+        // Nothing moves that the step didn't show and price.
+        expect(cubit.state.namesCheckFailed, isTrue);
+        expect(cubit.state.following, isEmpty);
+        expect(cubit.hasWork, isFalse);
+
+        when(() => repository.refresh(any())).thenAnswer((_) async => [
+              _name(records: [record('arkive', oldTx)])
+            ]);
+        await cubit.recheckNames();
+        await pumpEventQueue();
+        expect(cubit.state.namesCheckFailed, isFalse);
+        expect(cubit.state.following.map((r) => r.undername), ['arkive']);
+      });
+
+      test('names moved by the flow are not planned again afterwards',
+          () async {
+        chain = [
+          _name(records: [record('arkive', oldTx)])
+        ];
+        final cubit = flow()..load();
+        cubit.follow(follows);
+        await pumpEventQueue();
+        expect(cubit.state.following.single.transactionId, oldTx);
+
+        chain = [
+          _name(records: [record('arkive', _itemTx)])
+        ];
+        await names.refresh();
+        await pumpEventQueue();
+        expect(cubit.state.following.single.transactionId, oldTx,
+            reason: 'fixed once the check settled');
+      });
+
+      test('a read that fails keeps the names read before, and says so',
+          () async {
+        when(() => repository.cached(any())).thenAnswer((_) async => [
+              _name(records: [record('arkive', oldTx)])
+            ]);
+        when(() => repository.refresh(any()))
+            .thenAnswer((_) async => throw Exception('rpc'));
+        final cubit = flow()..load();
+        cubit.follow(follows);
+        await pumpEventQueue();
+
+        expect(cubit.state.namesCheckFailed, isTrue);
+        expect(cubit.state.following.map((r) => r.undername), ['arkive']);
+      });
+
+      test('follow after the read settled settles at once', () async {
+        chain = [
+          _name(records: [record('arkive', oldTx)])
+        ];
+        final cubit = flow();
+        await cubit.load();
+        cubit.follow(follows);
+        expect(cubit.state.checkingNames, isFalse);
+        expect(cubit.state.following.map((r) => r.undername), ['arkive']);
+      });
+
+      test('Try again does not pay again for a name that landed', () async {
+        chain = [
+          _name(records: [record('arkive', _itemTx)])
+        ];
+        final cubit = flow()..load();
+        cubit.follow(follows);
+        await pumpEventQueue();
+
+        final outcome = await cubit.retry(
+          _itemTx,
+          const ArNSFlowOutcome(failed: ['arkive_acme']),
+        );
+        expect(outcome.live, ['arkive_acme']);
+        expect(outcome.failed, isEmpty);
+        verifyNever(() => executor.execute(
+              name: any(named: 'name'),
+              change: any(named: 'change'),
+              owner: any(named: 'owner'),
+              payer: any(named: 'payer'),
+              paidBy: any(named: 'paidBy'),
+              onStep: any(named: 'onStep'),
+              onNonce: any(named: 'onNonce'),
+            ));
+      });
+
+      test('Try again changes only the names that failed', () async {
+        chain = [
+          _name(records: [record('arkive', oldTx), record('shop', oldTx)])
+        ];
+        final cubit = flow()..load();
+        cubit.follow(follows);
+        await pumpEventQueue();
+        expect(cubit.state.following.length, 2);
+
+        final changed = <String>[];
+        when(() => executor.execute(
+              name: any(named: 'name'),
+              change: any(named: 'change'),
+              owner: any(named: 'owner'),
+              payer: any(named: 'payer'),
+              paidBy: any(named: 'paidBy'),
+              onStep: any(named: 'onStep'),
+              onNonce: any(named: 'onNonce'),
+            )).thenAnswer((i) async {
+          final change = i.namedArguments[#change] as ArNSSetRecord;
+          changed.add(change.undername);
+        });
+
+        final outcome = await cubit.retry(
+          _itemTx,
+          const ArNSFlowOutcome(live: ['arkive_acme'], failed: ['shop_acme']),
+        );
+
+        expect(changed, ['shop']);
+        expect(outcome.live, ['arkive_acme', 'shop_acme']);
+        expect(outcome.failed, isEmpty);
+      });
+
+      test('a failed name no longer planned stays failed on Try again',
+          () async {
+        final cubit = flow()..load();
+        await pumpEventQueue();
+        final outcome = await cubit.retry(
+          _itemTx,
+          const ArNSFlowOutcome(failed: ['gone_acme']),
+        );
+        expect(outcome.failed, ['gone_acme']);
+        expect(outcome.live, isEmpty);
+      });
+
+      test('a new publication follows nothing and never waits', () async {
+        final read = Completer<List<ArNSManagedName>>();
+        when(() => repository.refresh(any())).thenAnswer((_) => read.future);
+        final cubit = flow()..load();
+        await pumpEventQueue();
+
+        expect(cubit.state.checkingNames, isFalse);
+        expect(cubit.ready, isTrue);
+        read.complete(chain);
+      });
+    });
+
     test('has no work and is ready with nothing chosen', () async {
       final cubit = flow()..load();
       await pumpEventQueue();
@@ -1203,6 +1582,29 @@ void main() {
       cubit.choose('acme', '@');
       await pumpEventQueue();
       expect(cubit.ready, isFalse);
+    });
+
+    // Picking the old version's name and then leaving it there: the row
+    // says it stays, so nothing is charged or changed for it.
+    test('a name left on the old version is not set again as chosen', () async {
+      final cubit = flow(following: [blog])..load();
+      await pumpEventQueue();
+      cubit.choose('acme', 'blog');
+      cubit.setLeaveOnOld(true);
+      await pumpEventQueue();
+
+      expect(cubit.hasWork, isFalse);
+      expect(cubit.plannedNames, isEmpty);
+      expect(await cubit.applyTo(_itemTx), const ArNSFlowOutcome());
+      verifyNever(() => executor.execute(
+            name: any(named: 'name'),
+            change: any(named: 'change'),
+            owner: any(named: 'owner'),
+            payer: any(named: 'payer'),
+            paidBy: any(named: 'paidBy'),
+            onStep: any(named: 'onStep'),
+            onNonce: any(named: 'onNonce'),
+          ));
     });
 
     test('a new undername or a moving name needs no repoint confirm', () async {

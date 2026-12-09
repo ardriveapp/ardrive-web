@@ -1913,6 +1913,7 @@ class PublishCubit extends Cubit<PublishState> {
       ArNSFlowOutcome? outcome;
       if (named != null && named.hasWork) {
         if (!isClosed) emit(state.copyWith(namingStarted: true));
+        _namedTxId = version.txId;
         outcome = await named.applyTo(
           version.txId,
           // GraphQL lags a new version: its names read as a publication now.
@@ -1986,6 +1987,20 @@ class PublishCubit extends Cubit<PublishState> {
         await names?.close();
       }
     }
+  }
+
+  /// The version the name step pointed names at, for [retryNames].
+  String? _namedTxId;
+
+  /// Tries again the names the publish couldn't change. The page stands
+  /// either way.
+  Future<ArNSFlowOutcome> retryNames(ArNSFlowOutcome previous) async {
+    final named = names;
+    final txId = _namedTxId;
+    if (named == null || txId == null) return previous;
+    final next = await named.retry(txId, previous);
+    if (!isClosed) emit(state.copyWith(names: next));
+    return next;
   }
 
   /// Whether [publish] is still running, which can outlast the dialog: a

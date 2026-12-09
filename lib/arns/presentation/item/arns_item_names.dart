@@ -1,4 +1,5 @@
 import 'package:ardrive/arns/data/arns_name_verifier.dart';
+import 'package:ardrive/utils/address_wrapping.dart';
 import 'package:ardrive/arns/domain/arns_nameable_item.dart';
 import 'package:ardrive/arns/domain/arns_names.dart';
 import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog.dart';
@@ -85,8 +86,22 @@ List<ArDriveDropdownItem> arnsItemMenuItems(
         ),
       );
 
+  final behind = context
+      .read<ArNSNamesCubit>()
+      .state
+      .recordsBehind(fileId: nameable.fileId, dataTxId: nameable.dataTxId);
+  final move = [
+    if (behind.isNotEmpty)
+      entry(
+        strings.arnsMoveToNewest,
+        Icons.upgrade,
+        () => moveArNSNameToNewest(context, behind.first, nameable.dataTxId),
+      ),
+  ];
+
   if (records.isEmpty) {
     return [
+      ...move,
       entry(
         strings.arnsAddName,
         arnsNameIcon,
@@ -99,6 +114,7 @@ List<ArDriveDropdownItem> arnsItemMenuItems(
     ];
   }
   return [
+    ...move,
     entry(
       strings.arnsChangeName,
       arnsNameIcon,
@@ -421,7 +437,23 @@ class _NameChipView extends StatelessWidget {
   }
 }
 
+/// A name on an earlier version moved to [dataTxId], the newest: Change,
+/// opened on it with the cost (docs/NAMES.md, "Behind").
+Future<void> moveArNSNameToNewest(
+  BuildContext context,
+  ArNSNameRecord record,
+  String dataTxId,
+) =>
+    showArNSNameDialog(
+      context,
+      mode: ArNSNameDialogMode.pointRecord,
+      choice: ArNSRecordChoice(name: record.name, undername: record.undername),
+      pickTxId: dataTxId,
+    );
+
 /// The details panel's Name section: the name, Copy link, Change, Remove.
+/// Where none is on this version but one is on an earlier, that one, with
+/// Move to newest version.
 class ArNSNameSection extends StatelessWidget {
   const ArNSNameSection({super.key, required this.item});
 
@@ -435,6 +467,8 @@ class ArNSNameSection extends StatelessWidget {
     return BlocBuilder<ArNSNamesCubit, ArNSNamesState>(
       builder: (context, state) {
         final records = state.recordsFor(item.dataTxId);
+        final behind =
+            state.recordsBehind(fileId: item.fileId, dataTxId: item.dataTxId);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
@@ -444,7 +478,7 @@ class ArNSNameSection extends StatelessWidget {
               style: typography.paragraphNormal(fontWeight: ArFontWeight.bold),
             ),
             const SizedBox(height: ArDriveSpacing.xs),
-            if (records.isEmpty)
+            if (records.isEmpty && behind.isEmpty)
               Row(
                 children: [
                   Expanded(child: ArNSCaption(strings.arnsNoNameYet)),
@@ -492,6 +526,33 @@ class ArNSNameSection extends StatelessWidget {
                 ),
                 const SizedBox(height: ArDriveSpacing.xs),
               ],
+            if (behind.isNotEmpty) ...[
+              ArNSCaption(strings.arnsShowsEarlierVersion(1,
+                  wrapAddressAtParts(arnsHostFor(behind.first.literalName)))),
+              const SizedBox(height: ArDriveSpacing.xxs),
+              Wrap(
+                spacing: ArDriveSpacing.md,
+                runSpacing: ArDriveSpacing.xxs,
+                children: [
+                  ArDriveLink(
+                    text: strings.arnsMoveToNewest,
+                    isAction: true,
+                    onTap: () => moveArNSNameToNewest(
+                        context, behind.first, item.dataTxId),
+                  ),
+                  if (records.isEmpty)
+                    ArDriveLink(
+                      text: strings.arnsAddName,
+                      isAction: true,
+                      onTap: () => showArNSNameDialog(
+                        context,
+                        mode: ArNSNameDialogMode.nameItem,
+                        item: item,
+                      ),
+                    ),
+                ],
+              ),
+            ],
             const SizedBox(height: 10),
             HorizontalDottedLine(
               color: colors.strokeLow,
@@ -519,7 +580,7 @@ class _NameLink extends StatelessWidget {
         const SizedBox(width: ArDriveSpacing.xs),
         Expanded(
           child: ArDriveLink(
-            text: arnsHostFor(literal),
+            text: wrapAddressAtParts(arnsHostFor(literal)),
             external: true,
             onTap: () => openUrl(url: arnsUrlFor(literal)),
           ),

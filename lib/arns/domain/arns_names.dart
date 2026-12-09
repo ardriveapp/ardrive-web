@@ -14,13 +14,21 @@ enum ArNSRole { owner, controller }
 
 /// The ArDrive item a record points to, when it is one.
 sealed class ArNSTarget extends Equatable {
-  const ArNSTarget({required this.driveId, required this.isLatestVersion});
+  const ArNSTarget({
+    required this.driveId,
+    required this.isLatestVersion,
+    this.newestTxId,
+  });
 
   final String driveId;
 
   /// False when the name points at an older version, as it does after a new
   /// version is uploaded from an app that doesn't move names.
   final bool isLatestVersion;
+
+  /// The newest version's data, where a name on an older version can move
+  /// to; null when it isn't known.
+  final String? newestTxId;
 }
 
 /// A file, which covers deployments: a manifest is a file.
@@ -33,6 +41,7 @@ class ArNSFileItem extends ArNSTarget {
     required this.isManifest,
     required this.isHidden,
     required super.isLatestVersion,
+    super.newestTxId,
   });
 
   final String fileId;
@@ -50,6 +59,7 @@ class ArNSFileItem extends ArNSTarget {
         isManifest,
         isHidden,
         isLatestVersion,
+        newestTxId,
       ];
 }
 
@@ -59,6 +69,7 @@ class ArNSPublicationItem extends ArNSTarget {
     required super.driveId,
     required this.scope,
     required super.isLatestVersion,
+    super.newestTxId,
   });
 
   final String publicationId;
@@ -67,7 +78,8 @@ class ArNSPublicationItem extends ArNSTarget {
   final PublicationScope scope;
 
   @override
-  List<Object?> get props => [publicationId, driveId, scope, isLatestVersion];
+  List<Object?> get props =>
+      [publicationId, driveId, scope, isLatestVersion, newestTxId];
 }
 
 /// One record of a name: the name itself (`@`) or an undername.
@@ -116,7 +128,8 @@ enum ArNSPointsToKind {
   /// The latest version of a file or deployment.
   file,
 
-  /// An older version of a file or deployment.
+  /// An older version of a file, deployment or publication: it can move to
+  /// the newest (docs/NAMES.md, "Behind").
   olderVersion,
 
   publication,
@@ -136,10 +149,61 @@ ArNSPointsToKind arnsPointsToKind(
   return switch (record.target) {
     ArNSFileItem(:final isLatestVersion) =>
       isLatestVersion ? ArNSPointsToKind.file : ArNSPointsToKind.olderVersion,
-    ArNSPublicationItem() => ArNSPointsToKind.publication,
+    ArNSPublicationItem(:final isLatestVersion) => isLatestVersion
+        ? ArNSPointsToKind.publication
+        : ArNSPointsToKind.olderVersion,
     null => ArNSPointsToKind.elsewhere,
   };
 }
+
+/// Whether a name's record is on a version of the item a flow is
+/// replacing: such names move to the new version with it (docs/NAMES.md,
+/// "New versions").
+typedef ArNSFollows = bool Function(ArNSNameRecord record);
+
+/// Names on any version of the publication [publicationId], the latest or
+/// an earlier one: a name left behind by an earlier publish moves too.
+/// [versionTxIds] catches the versions ArDrive hasn't matched to the
+/// publication yet.
+ArNSFollows arnsFollowsPublication({
+  required String publicationId,
+  Iterable<String> versionTxIds = const [],
+}) {
+  final txIds = versionTxIds.toSet();
+  return (record) =>
+      txIds.contains(record.transactionId) ||
+      switch (record.target) {
+        ArNSPublicationItem(publicationId: final id) => id == publicationId,
+        _ => false,
+      };
+}
+
+/// Names on any version of the file [fileId], a deployment's manifest
+/// included. [dataTxIds] catches versions ArDrive hasn't matched to the
+/// file yet.
+ArNSFollows arnsFollowsFile({
+  required String fileId,
+  Iterable<String> dataTxIds = const [],
+}) {
+  final txIds = dataTxIds.toSet();
+  return (record) =>
+      txIds.contains(record.transactionId) ||
+      switch (record.target) {
+        ArNSFileItem(fileId: final id) => id == fileId,
+        _ => false,
+      };
+}
+
+/// The records of [names] that [follows] picks.
+List<ArNSNameRecord> arnsRecordsFollowing(
+  List<ArNSManagedName> names,
+  ArNSFollows follows,
+) =>
+    [
+      for (final name in names)
+        for (final record in name.records)
+          if (follows(record)) record,
+    ];
 
 /// A name the ArNS wallet owns or manages, with its records.
 class ArNSManagedName extends Equatable {
