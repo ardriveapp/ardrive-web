@@ -8,6 +8,7 @@ import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/components/qr_code/qr_code_view.dart';
 import 'package:ardrive/core/activity_tracker.dart';
 import 'package:ardrive/core/crypto/crypto.dart' show DriveKey;
+import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/publication/data/publication_repository.dart';
 import 'package:ardrive/publication/domain/private_page.dart';
@@ -22,6 +23,7 @@ import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:ario_sdk/ario_sdk.dart';
 import 'package:bloc_test/bloc_test.dart';
 import 'package:cryptography/cryptography.dart';
+import 'package:drift/drift.dart' show Selectable;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_gen/gen_l10n/app_localizations.dart';
@@ -44,6 +46,28 @@ class _MockWalletCubit extends MockCubit<ArNSWalletState>
 
 class _MockFlowCubit extends MockCubit<ArNSNameDialogState>
     implements ArNSFlowNameCubit {}
+
+class _MockRevisions extends Mock implements Selectable<FileRevision> {}
+
+/// Records the revision each link's keys are asked for, and gives every
+/// revision its own key.
+class _RevisionKeys extends FileKeys {
+  _RevisionKeys(DriveDao driveDao) : super(driveDao: driveDao);
+
+  final shown = <String?>[];
+
+  @override
+  Future<({SecretKey key, SecretKey? dataKey})?> linkKeysFor({
+    required String driveId,
+    required String fileId,
+    required SecretKey? cipherKey,
+    Future<({String metadataTxId, String dataTxId})?> Function()? revision,
+  }) async {
+    final r = revision == null ? null : await revision();
+    shown.add(r?.metadataTxId);
+    return (key: SecretKey(List.filled(32, shown.length)), dataKey: null);
+  }
+}
 
 void main() {
   late _MockPublicationRepository repository;
@@ -93,7 +117,10 @@ void main() {
 
   /// [named]: one of the user's names on the newest version.
   Future<void> pump(WidgetTester tester,
-      {Publication? of, String? named}) async {
+      {Publication? of,
+      String? named,
+      FileEntry? file,
+      FileKeys? fileKeys}) async {
     final names = _MockNamesCubit();
     final wallet = _MockWalletCubit();
     final flow = _MockFlowCubit();
@@ -147,6 +174,7 @@ void main() {
           ChangeNotifierProvider<ActivityTracker>(
               create: (_) => ActivityTracker()),
           BlocProvider<ProfileCubit>.value(value: profile),
+          if (fileKeys != null) Provider<FileKeys>.value(value: fileKeys),
         ],
         child: ArDriveTheme(
           themeData: lightTheme(),
@@ -158,6 +186,7 @@ void main() {
                 child: PublishedView(
                   drive: drive,
                   folder: null,
+                  file: file,
                   publication: of ?? publication,
                   onUpdate: () {},
                   createNames: named == null ? null : (_) => flow,
@@ -170,6 +199,49 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('each earlier version of a private file page gets its own keys',
+      (tester) async {
+    const fileId = 'f1f1f1f1-0000-4000-8000-000000000001';
+    final meta = {'EARLIER': 'M' * 43, 'LATEST': 'N' * 43};
+    when(() => repository.readContent(any())).thenAnswer((i) async {
+      final txId = i.positionalArguments.first as String;
+      return PublishedContent(
+        config: PublicationConfig.parse('''
+{"version":2,"driveId":"${drive.id}","rootFolderId":"${drive.rootFolderId}",
+ "scope":{"type":"file","fileId":"$fileId"},"privacy":"private",
+ "owner":"iKryOeZQMONi2965nKz528htMMN_sBcjlhc-VncoRjA",
+ "file":{"dataTxId":"${'D' * 43}","metadataTxId":"${meta[txId]}",
+  "cipher":"AES256-GCM","cipherIv":"aXZpdml2aXZpdml2"},
+ "title":"Plans","description":"","images":{"social":"social.jpg"},
+ "publishedAt":"2026-10-20T00:00:00Z",
+ "viewer":{"release":"2.92.0","manifest":"${'V' * 43}"}}'''),
+        paths: const {},
+      );
+    });
+    final revisions = _MockRevisions();
+    when(() => revisions.getSingleOrNull()).thenAnswer((_) async => null);
+    when(() => driveDao.latestFileRevisionByFileId(
+        driveId: any(named: 'driveId'),
+        fileId: any(named: 'fileId'))).thenReturn(revisions);
+    final keys = _RevisionKeys(driveDao);
+    PublishedVersion version(String txId, int day) => PublishedVersion(
+          txId: txId,
+          publicationId: 'pub-1',
+          driveId: drive.id,
+          scope: const PublicationFileScope(fileId),
+          publishedAt: DateTime.utc(2026, 11, day),
+        );
+
+    await pump(
+      tester,
+      of: Publication([version('LATEST', 19), version('EARLIER', 1)]),
+      file: createMockFileEntry(id: fileId, driveId: drive.id),
+      fileKeys: keys,
+    );
+
+    expect(keys.shown, [meta['LATEST'], meta['EARLIER']]);
+  });
 
   testWidgets(
       'a private page whose settings did not load offers a retry, '

@@ -1555,6 +1555,41 @@ void main() {
         await c.close();
       });
 
+      test('its link carries the keys of the revision its page shows',
+          () async {
+        final private = await privateDrive();
+        final keys = _RevisionRecordingFileKeys(db.driveDao);
+        when(() =>
+                publisher.publish(any(), any(), onStep: any(named: 'onStep')))
+            .thenAnswer((_) async => PublishedVersion(
+                  txId: 'PAGE',
+                  publicationId: 'p',
+                  driveId: private.id,
+                  scope: const PublicationFileScope('plans'),
+                  publishedAt: DateTime.utc(2026),
+                ));
+        final c = cubit(
+          onDrive: private,
+          fileEntry: await fileNamed('plans', 'Plans.pdf',
+              driveId: private.id, parent: 'private-root'),
+          cipherOf: (id) async =>
+              (cipher: 'AES256-GCM', cipherIv: 'aXZpdml2aXZpdml2'),
+          fileKeys: keys,
+        );
+        await c.load();
+        await pumpEventQueue();
+        c.setTitle('Plans');
+        c.next();
+        await c.review();
+        await c.publish();
+
+        expect(c.state.stage, PublishStage.done);
+        expect(keys.shown, [
+          (metadataTxId: 'plansMeta', dataTxId: 'plansData'),
+        ]);
+        await c.close();
+      });
+
       test('is not priced when its cipher cannot be read', () async {
         final private = await privateDrive();
         final c = cubit(
@@ -2094,5 +2129,23 @@ class _CountingRing implements FileKeyRing {
   Future<SecretKey?> keyFor(String fileId, {String? dataTxId}) {
     _keys.derived++;
     return _ring.keyFor(fileId);
+  }
+}
+
+/// Records the revision each link's keys are asked for.
+class _RevisionRecordingFileKeys extends FileKeys {
+  _RevisionRecordingFileKeys(DriveDao driveDao) : super(driveDao: driveDao);
+
+  final shown = <({String metadataTxId, String dataTxId})?>[];
+
+  @override
+  Future<({SecretKey key, SecretKey? dataKey})?> linkKeysFor({
+    required String driveId,
+    required String fileId,
+    required SecretKey? cipherKey,
+    Future<({String metadataTxId, String dataTxId})?> Function()? revision,
+  }) async {
+    shown.add(revision == null ? null : await revision());
+    return null;
   }
 }

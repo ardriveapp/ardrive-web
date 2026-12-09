@@ -246,6 +246,24 @@ void main() {
     expect(read!.current.id, keyId2);
   });
 
+  test('a ring that knows less for the same current key keeps the fuller one',
+      () async {
+    // A visitor, signed out: the key is in memory only
+    await dao.writeDriveEntity(
+      name: 'drive',
+      entity: entity(driveId),
+      driveKey: DriveKey(second.key, true),
+      profileKey: null,
+    );
+    await dao.putDriveKeyRing(driveId: driveId, ring: ring);
+    // then opens an older link made with the same current key
+    await dao.putDriveKeyRing(
+        driveId: driveId,
+        ring: DriveKeyRing.stored(current: second, earlier: [original]));
+
+    expect(keysOf(await dao.getDriveKeyRing(driveId)), whole);
+  });
+
   test('a new ring replaces the stored one', () async {
     await remember(
         driveId, DriveKeyRing.stored(current: first, earlier: [original]));

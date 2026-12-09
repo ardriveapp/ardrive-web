@@ -297,9 +297,9 @@ void main() {
       idsAre((driveKeyId: keyId1, dataDriveKeyId: originalDriveKeyId));
       fileKeys = FileKeys(
         driveDao: driveDao,
+        // The page's metadata isn't indexed yet: the newest keys, refused
         tagsOf: (ids) async => {
-          for (final id in ids)
-            id: {'Cipher': 'AES256-CTR', 'Drive-Key-Id': keyId1}
+          'd': {'Cipher': 'AES256-CTR', 'Drive-Key-Id': keyId1}
         },
       );
       when(() => driveDao.revisionKeyIds(
@@ -343,6 +343,27 @@ void main() {
       expect(
           await linkKeys(shown: (metadataTxId: 'm-gone', dataTxId: 'd-gone')),
           [await derived(key1), await derived(original)]);
+    });
+
+    test('a revision this device lacks gets the keys its transactions name',
+        () async {
+      ringIs(changed, profileKey: cipherKey);
+      // The file was renamed under key 1 since; the page shows the original
+      idsAre((driveKeyId: keyId1, dataDriveKeyId: originalDriveKeyId));
+      fileKeys = FileKeys(
+        driveDao: driveDao,
+        tagsOf: (ids) async => {
+          'm-old': {'Entity-Type': 'file'},
+          'd-old': {'Cipher': 'AES256-CTR'},
+        },
+      );
+      when(() => driveDao.revisionKeyIds(
+          driveId: 'drive',
+          fileId: fileId,
+          metadataTxId: 'm-old')).thenAnswer((_) async => null);
+
+      expect(await linkKeys(shown: (metadataTxId: 'm-old', dataTxId: 'd-old')),
+          [await derived(original), null]);
     });
 
     test("a renamed page revision: its row's own two keys", () async {

@@ -351,8 +351,16 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     required DriveKeyRing ring,
     SecretKey? profileKey,
   }) async {
+    final held = _ringsInMemory[driveId];
+    // An older link for the same current key may list fewer keys than memory
+    // holds: the fuller ring stays.
+    if (held != null &&
+        held.holdsAsCurrent(ring.current.bytes) &&
+        held.holdsAll(ring)) {
+      ring = held;
+    }
     final known = {
-      ...?_ringsInMemory[driveId]?.keys.map((k) => k.id),
+      ...?held?.keys.map((k) => k.id),
       ...await _storedKeyIds(driveId),
     };
     _ringsInMemory[driveId] = ring;
