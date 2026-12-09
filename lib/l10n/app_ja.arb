@@ -4969,7 +4969,7 @@
   "@publishedToWeb": {
     "description": "Menu item and tooltip for a drive or folder that is already published as a web page; also the title of its management view."
   },
-  "publishUpdateTitle": "ウェブページを更新",
+  "publishUpdateTitle": "変更を公開",
   "@publishUpdateTitle": {
     "description": "Title of the publish dialog when it updates an existing web page."
   },
@@ -5296,7 +5296,7 @@
       }
     }
   },
-  "publishUpdate": "更新",
+  "publishUpdate": "変更を公開",
   "@publishUpdate": {
     "description": "Button: publishes the drive or folder again, starting from its look."
   },
@@ -5304,7 +5304,7 @@
   "@publishEarlierVersions": {
     "description": "Heading of the list of earlier versions of a web page."
   },
-  "publishUpdateNote": "更新すると新しいリンクが作られます。以前のリンクも引き続き使えます。",
+  "publishUpdateNote": "変更を公開すると新しいリンクが作られます。以前のリンクも引き続き使えます。",
   "@publishUpdateNote": {
     "description": "Note in the management view."
   },
@@ -5425,7 +5425,7 @@
   "@publishFileKeyInLink": {
     "description": "Under the link of a published private file page."
   },
-  "publishFileOutOfDate": "このページにはファイルの以前のバージョンが表示されています。現在のバージョンを表示するには更新してください。",
+  "publishFileOutOfDate": "このページにはファイルの以前のバージョンが表示されています。現在のバージョンを表示するには変更を公開してください。",
   "@publishFileOutOfDate": {
     "description": "In the published view of a file page made from an older version of the file."
   },
@@ -6372,6 +6372,9 @@
   "@arnsPointsToPublication": {
     "description": "The name points at a publication."
   },
+  "arnsPointsToOlderPublication": "公開ページの以前のバージョンを指しています",
+  "arnsMoveToNewest": "最新バージョンに移動",
+  "arnsOnEarlierVersion": "以前のバージョン",
   "arnsUseThisName": "この名前を使う",
   "@arnsUseThisName": {
     "description": "Prompt for an unused name."
@@ -6498,37 +6501,39 @@
   "@arnsCostNoteMove": {
     "description": "What the cost covers when a name moves."
   },
-  "arnsFlowNameNotSet": "アップロードは完了しましたが、{names}は変更されませんでした。名前を確認してから、そのメニューからもう一度お試しください。",
-  "@arnsFlowNameNotSet": {
-    "description": "A flow's name change failed after the upload succeeded.",
-    "placeholders": {
-      "names": {
-        "type": "String"
-      }
-    }
-  },
-  "arnsLeaveOnOldVersion": "名前を以前のバージョンのままにする",
-  "@arnsLeaveOnOldVersion": {
-    "description": "Checkbox in a new-version flow."
-  },
-  "arnsMovesToNewVersion": "{name}は新しいバージョンに移ります",
-  "@arnsMovesToNewVersion": {
-    "description": "A name follows a new version.",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "arnsStaysOnOldVersion": "{name}は以前のバージョンのままです",
-  "@arnsStaysOnOldVersion": {
-    "description": "The name is left on the old version.",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
+  "arnsFlowNamesRow": "{count, plural, other{名前}}",
+  "@arnsFlowNamesRow": {"description": "Title of the name row in a flow when the item already has names.", "placeholders": {"count": {"type": "int"}}},
+  "arnsMoveHere": "{count, plural, other{ここに移動}}",
+  "@arnsMoveHere": {"description": "Name row summary: the names move to the new version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsStayOnOldVersion": "{count, plural, other{以前のバージョンのまま}}",
+  "@arnsStayOnOldVersion": {"description": "Name row summary: the names are left on the old version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsNamesMoveHere": "{count, plural, other{{count} 件がここに移動}}",
+  "@arnsNamesMoveHere": {"description": "Name row summary with several names: how many move to the new version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsNamesStay": "{count, plural, other{{count} 件は以前のバージョンのまま}}",
+  "@arnsNamesStay": {"description": "Name row summary with several names: how many are left on the old version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsNamesAdded": "{count, plural, other{{count} 件を追加}}",
+  "@arnsNamesAdded": {"description": "Name row summary with several names: how many more names will point at the new version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsShowsEarlierVersion": "{count, plural, =1{{name} は以前のバージョンを表示しています。} other{{count} 件の名前が以前のバージョンを表示しています。}}",
+  "@arnsShowsEarlierVersion": {"description": "Published to web: names that point at an earlier version of the page. name is the first, as a host like blog_acme.ar.io.", "placeholders": {"count": {"type": "int"}, "name": {"type": "String"}}},
+  "arnsMoveItHere": "{count, plural, other{ここに移動}}",
+  "@arnsMoveItHere": {"description": "Action: point those names at the page's newest version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsMoveHereQuestion": "{count, plural, =1{{name} をこのバージョンに移動しますか?} other{{count} 件の名前をこのバージョンに移動しますか?}}",
+  "@arnsMoveHereQuestion": {"description": "Confirm before moving names to the newest version, above its cost.", "placeholders": {"count": {"type": "int"}, "name": {"type": "String"}}},
+  "arnsNowShowsThisVersion": "{count, plural, =1{{name} はこのバージョンを表示しています。} other{{count} 件の名前がこのバージョンを表示しています。}}",
+  "@arnsNowShowsThisVersion": {"description": "After moving names to the newest version.", "placeholders": {"count": {"type": "int"}, "name": {"type": "String"}}},
+  "publishPermanentLink": "固定リンク",
+  "@publishPermanentLink": {"description": "Published to web: the page's ardrive.net link, folded under its name."},
+  "arnsAddAnotherName": "別の名前を追加",
+  "arnsPlusForNames": "{count, plural, other{名前の分として、さらに {cost}}}",
+  "@arnsPlusForNames": {"description": "Under a flow's cost: what the name changes add.", "placeholders": {"count": {"type": "int"}, "cost": {"type": "String"}}},
+  "arnsLeaveOnOldVersion": "{count, plural, other{名前を以前のバージョンのままにする}}",
+  "@arnsLeaveOnOldVersion": {"description": "Checkbox in a new-version flow.", "placeholders": {"count": {"type": "int"}}},
+  "arnsFollowingMovesHere": "ここに移動",
+  "arnsFollowingStays": "以前のバージョンのまま",
+  "arnsNamesCheckFailed": "名前を読み込めなかったため、移る名前はありません。",
+  "arnsFlowNameNotChanged": "{names}を変更できませんでした。もう一度お試しいただくか、後で「名前」から変更してください。",
+  "@arnsFlowNameNotChanged": {"description": "A flow's name change failed after the item was saved; the notice offers Try again.", "placeholders": {"names": {"type": "String"}}},
+  "arnsNamesCheckPartial": "名前を読み込めなかったため、ここに表示されていない名前は以前のバージョンのままです。",
   "arnsNoNameThisTime": "名前を追加しない",
   "@arnsNoNameThisTime": {
     "description": "Clears the optional name in a flow."
@@ -6590,10 +6595,6 @@
         "type": "String"
       }
     }
-  },
-  "webPagesUpdatePage": "ページを更新",
-  "@webPagesUpdatePage": {
-    "description": "Web pages menu: publish a new version of the page."
   },
   "webPagesOpenFolder": "フォルダを開く",
   "@webPagesOpenFolder": {
@@ -8681,9 +8682,8 @@
   "publishAppBlockCtrIndex": "これらのページはアプリを開くため、この種類の大きなファイルにすることはできません。小さいファイルとしてもう一度アップロードしてから公開してください：",
   "publishAppBlockNewerPending": "{count, plural, =1{1 件のファイルの新しいバージョンは Arweave でまだ確認されていません。確認されると公開できます（通常は1時間以内）。} other{{count} 件のファイルの新しいバージョンは Arweave でまだ確認されていません。確認されると公開できます（通常は1時間以内）。}}",
   "publishAppEarlierUsed": "以前のバージョンを使用: {paths}",
-  "publishUpdateAppTitle": "アプリを更新",
+  "publishUpdateAppTitle": "変更を公開",
   "publishOpenApp": "アプリを開く",
-  "webPagesUpdateApp": "アプリを更新",
   "publishStepFilesApp": "アプリのファイルに署名しています",
   "publishStepWarmUpApp": "アプリを準備しています",
   "publishAppKeyNotRead": "このアプリの鍵を読み取れませんでした。",

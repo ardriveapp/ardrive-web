@@ -82,6 +82,7 @@ class OwnerPublicationLookup implements ArNSPublicationLookup {
             driveId: version.driveId,
             scope: version.scope,
             isLatestVersion: version.txId == publication.latest.txId,
+            newestTxId: publication.latest.txId,
           );
         }
       }
@@ -290,6 +291,7 @@ class ArNSNamesRepository {
         isManifest: row.dataContentType == ContentType.manifest,
         isHidden: row.isHidden,
         isLatestVersion: row.dataTxId == row.latestDataTxId,
+        newestTxId: row.latestDataTxId,
       );
       final existing = targets[row.dataTxId];
       // The same data in two files: prefer the one where it is current.

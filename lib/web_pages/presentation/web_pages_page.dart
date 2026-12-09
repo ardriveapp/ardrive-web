@@ -1,4 +1,5 @@
 import 'package:ardrive/core/crypto/file_keys.dart';
+import 'package:ardrive/utils/address_wrapping.dart';
 import 'package:ardrive/pages/drive_detail/components/hover_widget.dart';
 import 'package:ardrive/publication/domain/file_page.dart';
 import 'package:ardrive/publication/domain/private_page.dart';
@@ -429,6 +430,7 @@ class WebPageRow extends StatelessWidget {
       marks: [
         if (page.isPrivate)
           PrivateDriveLock(label: strings.publicationPrivateMark),
+        if (link.behind case final behind?) ArNSBehindMark(record: behind),
       ],
     );
     final updated = formatDate(page.updatedAt);
@@ -685,6 +687,19 @@ class _WebPageActions {
               ),
       );
 
+  /// A name on an earlier version, moved to this one in Change, which
+  /// opens on it with the cost.
+  void moveNameHere() {
+    final behind = link.behind;
+    if (behind == null) return;
+    showArNSNameDialog(
+      context,
+      mode: ArNSNameDialogMode.pointRecord,
+      choice: ArNSRecordChoice(name: behind.name, undername: behind.undername),
+      pickTxId: page.dataTxId,
+    );
+  }
+
   void openFolder() => openWebPageFolder(context, page);
 }
 
@@ -720,12 +735,13 @@ class WebPageMenu extends StatelessWidget {
             actions.showQrCode),
         if (actions.canUpdate)
           item(
-            actions.isApp
-                ? strings.webPagesUpdateApp
-                : strings.webPagesUpdatePage,
+            strings.publishUpdate,
             publishToWebIcon(size: ListRowMenu.iconSize),
             actions.update,
           ),
+        if (actions.canName && link.behind != null)
+          item(strings.arnsMoveToNewest, icon(Icons.upgrade),
+              actions.moveNameHere),
         if (actions.canName)
           item(actions.nameLabel, icon(arnsNameIcon), actions.name),
         item(strings.webPagesOpenFolder, icon(Icons.folder_open_outlined),
@@ -771,9 +787,7 @@ class WebPageDetailsPanel extends StatelessWidget {
         ),
         if (actions.canUpdate)
           DetailsPanelToolbarAction(
-            tooltip: actions.isApp
-                ? strings.webPagesUpdateApp
-                : strings.webPagesUpdatePage,
+            tooltip: strings.publishUpdate,
             icon: publishToWebIcon(size: defaultIconSize),
             onTap: actions.update,
           ),
@@ -799,7 +813,7 @@ class WebPageDetailsPanel extends StatelessWidget {
                 child: ArDriveLink(
                   // On the right, like every value in the panel, when it wraps.
                   textAlign: TextAlign.right,
-                  text: link.label,
+                  text: wrapAddressAtParts(link.label),
                   external: true,
                   onTap: actions.open,
                 ),
@@ -823,6 +837,24 @@ class WebPageDetailsPanel extends StatelessWidget {
             ],
           ),
         ),
+        if (link.behind case final behind? when actions.canName)
+          DetailsPanelItem(
+            itemTitle: strings.arnsName,
+            leading: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DetailsPanelValueText(
+                    wrapAddressAtParts(arnsHostFor(behind.literalName))),
+                ArNSCaption(strings.arnsOnEarlierVersion),
+                ArDriveLink(
+                  textAlign: TextAlign.right,
+                  text: strings.arnsMoveToNewest,
+                  onTap: actions.moveNameHere,
+                ),
+              ],
+            ),
+          ),
         DetailsPanelItem(
           itemTitle: strings.webPagesFrom,
           leading: ArDriveLink(

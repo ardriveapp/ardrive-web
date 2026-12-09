@@ -49,6 +49,21 @@ class ArNSNamesState extends Equatable {
   List<ArNSNameRecord> recordsFor(String dataTxId) =>
       recordsPointingAt(names, dataTxId);
 
+  /// The records on an earlier version of the file [fileId], whose newest
+  /// is [dataTxId]: they can move to it (docs/NAMES.md, "Behind").
+  List<ArNSNameRecord> recordsBehind({
+    required String fileId,
+    required String dataTxId,
+  }) =>
+      [
+        for (final name in names)
+          for (final r in name.records)
+            if (r.transactionId != dataTxId &&
+                r.target is ArNSFileItem &&
+                (r.target as ArNSFileItem).fileId == fileId)
+              r,
+      ];
+
   ArNSManagedName? nameOf(String name) {
     for (final n in names) {
       if (n.name == name) return n;

@@ -42,34 +42,6 @@ bool offersPublishFileToWeb(
     context.read<ConfigService>().config.enableDriveStatePublishing &&
     context.read<PublicationsCubit>().canPublishFile(drive);
 
-/// What a drive's, a folder's or a file's publication is, as the cubit's
-/// state holds it.
-Publication? _publicationIn(
-  PublicationsState state,
-  String driveId, {
-  String? folderId,
-  String? fileId,
-}) =>
-    fileId != null
-        ? state.filePageOf(driveId, fileId)
-        : state.publicationOf(driveId, folderId);
-
-/// "Published to web" once [folderId] (or the drive, when null) or [fileId]
-/// is published, else "Publish to web".
-String publishToWebLabel(
-  BuildContext context,
-  Drive drive,
-  String? folderId, {
-  String? fileId,
-}) {
-  final strings = appLocalizationsOf(context);
-  return _publicationIn(context.read<PublicationsCubit>().state, drive.id,
-              folderId: folderId, fileId: fileId) !=
-          null
-      ? strings.publishedToWeb
-      : strings.publishToWeb;
-}
-
 /// The web page with an upward arrow that stands for publishing to the web.
 ArDriveIcon publishToWebIcon({double? size, Color? color}) =>
     ArDriveIcons.publishToWeb(size: size ?? 24, color: color);
@@ -249,42 +221,24 @@ class PublishedToWebMark extends StatelessWidget {
   }
 }
 
-/// The menu item, worded from what is published right now: a publish that
-/// just finished turns it into "Published to web" without the menu being
-/// rebuilt.
+/// The menu item. It says "Publish to web" whether or not something is
+/// published already: it is the one way in, and the dialog it opens shows
+/// what is published and offers Publish changes.
 class PublishToWebMenuItem extends StatelessWidget {
   const PublishToWebMenuItem({
     super.key,
-    required this.drive,
-    this.folderId,
-    this.fileId,
     required this.iconSize,
     this.height,
   });
 
-  final Drive drive;
-
-  /// Null for the drive itself.
-  final String? folderId;
-
-  /// Set for a file.
-  final String? fileId;
   final double iconSize;
   final double? height;
 
   @override
-  Widget build(BuildContext context) =>
-      BlocBuilder<PublicationsCubit, PublicationsState>(
-        buildWhen: (a, b) =>
-            (_publicationIn(a, drive.id, folderId: folderId, fileId: fileId) !=
-                null) !=
-            (_publicationIn(b, drive.id, folderId: folderId, fileId: fileId) !=
-                null),
-        builder: (context, _) => ArDriveDropdownItemTile(
-          name: publishToWebLabel(context, drive, folderId, fileId: fileId),
-          icon: publishToWebIcon(size: iconSize),
-          height: height,
-        ),
+  Widget build(BuildContext context) => ArDriveDropdownItemTile(
+        name: appLocalizationsOf(context).publishToWeb,
+        icon: publishToWebIcon(size: iconSize),
+        height: height,
       );
 }
 

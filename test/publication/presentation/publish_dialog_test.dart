@@ -353,6 +353,8 @@ void main() {
       );
       when(() => names.ready).thenReturn(true);
       when(() => names.hasWork).thenReturn(following.isNotEmpty);
+      when(() => names.plannedNames)
+          .thenReturn([for (final r in following) r.literalName]);
       when(() => names.repointing).thenReturn(null);
       when(() => cubit.names).thenReturn(names);
       final wallet = _MockWalletCubit();
@@ -393,6 +395,19 @@ void main() {
             'A new link. maya.ar.io moves to it; the current link keeps working.'),
         findsOneWidget,
       );
+    });
+
+    // A page that already has a name: one row about it, saying what happens
+    // to it, never "Give it a name" as if it had none.
+    testWidgets('with a name, the name row is about it', (tester) async {
+      await review(tester, [record('maya')]);
+
+      expect(find.text('Name'), findsOneWidget);
+      expect(find.textContaining('maya.ar.io'), findsWidgets);
+      expect(find.textContaining('moves here'), findsOneWidget);
+      expect(find.text('Give it a name like yours.ar.io'), findsNothing);
+      expect(find.text('Add another name'), findsNothing,
+          reason: 'inside the row, folded');
     });
 
     testWidgets('with several names, says how many move', (tester) async {
