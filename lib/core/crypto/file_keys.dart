@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:ardrive/core/crypto/drive_key_versions.dart';
+import 'package:ardrive_utils/ardrive_utils.dart' show EntityTag;
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive_crypto/ardrive_crypto.dart'
     show Cipher, TransactionDecryptionException;
@@ -60,9 +61,78 @@ class DataKeyMismatchException extends TransactionDecryptionException {
 /// guard test `test/core/crypto/file_keys_guard_test.dart` fails if new code
 /// derives a file key anywhere else.
 class FileKeys {
-  FileKeys({required DriveDao driveDao}) : _driveDao = driveDao;
+  FileKeys({
+    required DriveDao driveDao,
+    Future<Map<String, Map<String, String>>> Function(List<String> txIds)?
+        tagsOf,
+  })  : _driveDao = driveDao,
+        _tagsOf = tagsOf;
 
   final DriveDao _driveDao;
+
+  /// The tags of up to 100 transactions, by id
+  /// (`ArweaveService.getTagsForTransactions`). Null: keys handed out are
+  /// not checked against the chain.
+  final Future<Map<String, Map<String, String>>> Function(List<String> txIds)?
+      _tagsOf;
+
+  /// Before a file key leaves this device, in a link or a page: each
+  /// AES256-CTR data transaction's `Drive-Key-Id` must name the key given
+  /// for it ([checkDataKeyId]), or whoever gets the key gets garbage.
+  /// [keys] is data transaction ID to key.
+  ///
+  /// Throws [DataKeyMismatchException] for the first that doesn't. One the
+  /// gateway doesn't know yet (a new upload), or tags that can't be read,
+  /// is not refused: that is no evidence of a wrong key.
+  Future<void> checkHandedOut(Map<String, SecretKey> keys) async {
+    final tagsOf = _tagsOf;
+    if (tagsOf == null) return;
+    final ids = [
+      for (final e in keys.entries)
+        if (driveKeyIdOf(e.value) != null) e.key
+    ];
+    for (var i = 0; i < ids.length; i += 100) {
+      final batch = ids.sublist(i, i + 100 > ids.length ? ids.length : i + 100);
+      final Map<String, Map<String, String>> tags;
+      try {
+        tags = await tagsOf(batch);
+      } catch (_) {
+        continue;
+      }
+      for (final txId in batch) {
+        final t = tags[txId];
+        if (t == null) continue;
+        checkDataKeyId(keys[txId]!,
+            cipher: t[EntityTag.cipher],
+            dataKeyIdTag: t[driveKeyIdTag],
+            dataTxId: txId);
+      }
+    }
+  }
+
+  /// [keyFor] for a file whose key is about to be handed out, checked with
+  /// [checkHandedOut] against its data now.
+  Future<SecretKey?> keyForHandingOut({
+    required String driveId,
+    required String fileId,
+    required SecretKey? cipherKey,
+  }) async {
+    final key =
+        await keyFor(driveId: driveId, fileId: fileId, cipherKey: cipherKey);
+    if (key == null) return null;
+    await _checkFileData(driveId, fileId, key);
+    return key;
+  }
+
+  /// [checkHandedOut] for [key] against [fileId]'s data now.
+  Future<void> _checkFileData(
+      String driveId, String fileId, SecretKey key) async {
+    if (_tagsOf == null) return;
+    final files = await _driveDao.fileById(fileId: fileId).get();
+    for (final file in files.where((f) => f.driveId == driveId)) {
+      await checkHandedOut({file.dataTxId: key});
+    }
+  }
 
   /// The keys a private page opened with, by drive. Held in memory only, for
   /// as long as the page is open.
@@ -125,7 +195,9 @@ class FileKeys {
     if (ring == null) return null;
     if (ring is! _DriveFileKeys || !ring._ring.hasVersions) {
       final key = await ring.keyFor(fileId);
-      return key == null ? null : (key: key, dataKey: null);
+      if (key == null) return null;
+      await _checkFileData(driveId, fileId, key);
+      return (key: key, dataKey: null);
     }
     final shown = revision == null ? null : await revision();
     // The shown revision's own keys, from its row. One this device lacks
@@ -137,6 +209,12 @@ class FileKeys {
         own == null ? await ring.detailsKeyFor(fileId) : own.details;
     final data = own == null ? await ring.keyFor(fileId) : own.data;
     if (details == null || data == null) return null;
+    // A link must not hand out a key that opens its large data to garbage.
+    if (shown != null) {
+      await checkHandedOut({shown.dataTxId: data});
+    } else {
+      await _checkFileData(driveId, fileId, data);
+    }
     final same =
         _sameBytes(await details.extractBytes(), await data.extractBytes());
     return (key: details, dataKey: same ? null : data);
