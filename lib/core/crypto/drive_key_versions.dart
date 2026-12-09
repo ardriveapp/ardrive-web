@@ -112,6 +112,12 @@ class DriveKeyRing {
   /// Whether [key] is this ring's current key.
   bool holdsAsCurrent(List<int> key) => _same(current.bytes, key);
 
+  /// Whether this ring holds every key of [other], each under the same id.
+  bool holdsAll(DriveKeyRing other) => other.keys.every((k) {
+        final mine = byId(k.id);
+        return mine != null && _same(mine.bytes, k.bytes);
+      });
+
   /// Every key but [current].
   List<DriveKeyVersion> get earlier => [
         for (final k in keys)

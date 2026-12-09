@@ -130,6 +130,23 @@ void main() {
       expect(await keyOf(), await derived(original));
     });
 
+    test("a file link's key opens the details; the contents key may differ",
+        () async {
+      idsAre((driveKeyId: keyId1, dataDriveKeyId: originalDriveKeyId));
+
+      Future<List<int>?> details() async => (await fileKeys.detailsKeyFor(
+              driveId: 'drive', fileId: fileId, cipherKey: cipherKey))
+          ?.extractBytes();
+
+      expect(await details(), await derived(key1));
+      expect(await keyOf(), await derived(original));
+
+      idsAre(null);
+      expect(await details(), await derived(key1));
+      idsAre((driveKeyId: keyId2, dataDriveKeyId: null));
+      expect(await details(), isNull);
+    });
+
     test('a dataKey no key made gives no key, not the metadata key', () async {
       idsAre((driveKeyId: keyId1, dataDriveKeyId: FileEntity.dataKeyUnmatched));
 
@@ -239,6 +256,153 @@ void main() {
       await expectLater(
           crypto.decryptDataFromTransaction(tx, Uint8List(64), key),
           throwsA(isA<DataKeyMismatchException>()));
+    });
+  });
+
+  group('the keys a link carries', () {
+    Future<List<List<int>?>?> linkKeys({
+      ({String metadataTxId, String dataTxId})? shown,
+      void Function()? asked,
+    }) async {
+      final keys = await fileKeys.linkKeysFor(
+        driveId: 'drive',
+        fileId: fileId,
+        cipherKey: cipherKey,
+        revision: () async {
+          asked?.call();
+          return shown;
+        },
+      );
+      if (keys == null) return null;
+      return [
+        List.of(await keys.key.extractBytes()),
+        switch (keys.dataKey) {
+          final k? => List.of(await k.extractBytes()),
+          null => null,
+        },
+      ];
+    }
+
+    test('one key, as before, and no revision is read for it', () async {
+      ringIs(unchanged, profileKey: cipherKey);
+      var asked = false;
+
+      expect(await linkKeys(asked: () => asked = true),
+          [await derived(original), null]);
+      expect(asked, isFalse);
+    });
+
+    test('large contents tagged with another key give no link', () async {
+      ringIs(changed, profileKey: cipherKey);
+      idsAre((driveKeyId: keyId1, dataDriveKeyId: originalDriveKeyId));
+      fileKeys = FileKeys(
+        driveDao: driveDao,
+        // The page's metadata isn't indexed yet: the newest keys, refused
+        tagsOf: (ids) async => {
+          'd': {'Cipher': 'AES256-CTR', 'Drive-Key-Id': keyId1}
+        },
+      );
+      when(() => driveDao.revisionKeyIds(
+          driveId: 'drive',
+          fileId: fileId,
+          metadataTxId: 'm')).thenAnswer((_) async => null);
+
+      await expectLater(linkKeys(shown: (metadataTxId: 'm', dataTxId: 'd')),
+          throwsA(isA<DataKeyMismatchException>()));
+    });
+
+    test('a renamed file: the newest details key, and the contents key',
+        () async {
+      ringIs(changed, profileKey: cipherKey);
+      idsAre((driveKeyId: keyId1, dataDriveKeyId: originalDriveKeyId));
+
+      expect(await linkKeys(), [await derived(key1), await derived(original)]);
+    });
+
+    test("a page's revision from before the change: its own key, alone",
+        () async {
+      ringIs(changed, profileKey: cipherKey);
+      idsAre((driveKeyId: keyId1, dataDriveKeyId: originalDriveKeyId));
+      when(() => driveDao.revisionKeyIds(
+              driveId: 'drive', fileId: fileId, metadataTxId: 'm-old'))
+          .thenAnswer((_) async => (driveKeyId: null, dataDriveKeyId: null));
+      idsAre((driveKeyId: null, dataDriveKeyId: null), dataTxId: 'd-old');
+
+      expect(await linkKeys(shown: (metadataTxId: 'm-old', dataTxId: 'd-old')),
+          [await derived(original), null]);
+    });
+
+    test("a revision this device lacks gets the file's newest keys", () async {
+      ringIs(changed, profileKey: cipherKey);
+      when(() => driveDao.revisionKeyIds(
+          driveId: 'drive',
+          fileId: fileId,
+          metadataTxId: 'm-gone')).thenAnswer((_) async => null);
+      idsAre((driveKeyId: keyId1, dataDriveKeyId: originalDriveKeyId));
+
+      expect(
+          await linkKeys(shown: (metadataTxId: 'm-gone', dataTxId: 'd-gone')),
+          [await derived(key1), await derived(original)]);
+    });
+
+    test('a revision this device lacks gets the keys its transactions name',
+        () async {
+      ringIs(changed, profileKey: cipherKey);
+      // The file was renamed under key 1 since; the page shows the original
+      idsAre((driveKeyId: keyId1, dataDriveKeyId: originalDriveKeyId));
+      fileKeys = FileKeys(
+        driveDao: driveDao,
+        tagsOf: (ids) async => {
+          'm-old': {'Entity-Type': 'file'},
+          'd-old': {'Cipher': 'AES256-CTR'},
+        },
+      );
+      when(() => driveDao.revisionKeyIds(
+          driveId: 'drive',
+          fileId: fileId,
+          metadataTxId: 'm-old')).thenAnswer((_) async => null);
+
+      expect(await linkKeys(shown: (metadataTxId: 'm-old', dataTxId: 'd-old')),
+          [await derived(original), null]);
+    });
+
+    test(
+        "a revision whose data the gateway doesn't know: the data's key "
+        'from a revision here', () async {
+      ringIs(changed, profileKey: cipherKey);
+      // Uploaded under key 1: details and data alike
+      idsAre((driveKeyId: keyId1, dataDriveKeyId: null));
+      idsAre((driveKeyId: keyId1, dataDriveKeyId: null), dataTxId: 'd-old');
+      fileKeys = FileKeys(
+        driveDao: driveDao,
+        tagsOf: (ids) async => {
+          'm-new': {'Drive-Key-Id': keyId1},
+        },
+      );
+      when(() => driveDao.revisionKeyIds(
+          driveId: 'drive',
+          fileId: fileId,
+          metadataTxId: 'm-new')).thenAnswer((_) async => null);
+
+      expect(await linkKeys(shown: (metadataTxId: 'm-new', dataTxId: 'd-old')),
+          [await derived(key1), null]);
+    });
+
+    test("a renamed page revision: its row's own two keys", () async {
+      ringIs(changed, profileKey: cipherKey);
+      when(() => driveDao.revisionKeyIds(
+              driveId: 'drive', fileId: fileId, metadataTxId: 'm-renamed'))
+          .thenAnswer((_) async =>
+              (driveKeyId: keyId1, dataDriveKeyId: originalDriveKeyId));
+
+      expect(
+          await linkKeys(
+              shown: (metadataTxId: 'm-renamed', dataTxId: 'd-original')),
+          [await derived(key1), await derived(original)]);
+      verifyNever(() => driveDao.fileKeyIds(
+          driveId: any(named: 'driveId'),
+          fileId: any(named: 'fileId'),
+          dataTxId: any(named: 'dataTxId')));
     });
   });
 

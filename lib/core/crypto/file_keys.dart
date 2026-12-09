@@ -120,11 +120,18 @@ class FileKeys {
     final key =
         await keyFor(driveId: driveId, fileId: fileId, cipherKey: cipherKey);
     if (key == null) return null;
+    await _checkFileData(driveId, fileId, key);
+    return key;
+  }
+
+  /// [checkHandedOut] for [key] against [fileId]'s data now.
+  Future<void> _checkFileData(
+      String driveId, String fileId, SecretKey key) async {
+    if (_tagsOf == null) return;
     final files = await _driveDao.fileById(fileId: fileId).get();
     for (final file in files.where((f) => f.driveId == driveId)) {
       await checkHandedOut({file.dataTxId: key});
     }
-    return key;
   }
 
   /// The keys a private page opened with, by drive. Held in memory only, for
@@ -172,6 +179,98 @@ class FileKeys {
     final ring = await forDrive(driveId, cipherKey: cipherKey);
     return ring?.keyFor(fileId, dataTxId: dataTxId);
   }
+
+  /// The keys a link to a private file carries: [key] opens the details,
+  /// and [dataKey], only when it differs, the contents. [revision] names the
+  /// revision the link shows, when it isn't the newest: asked for only once
+  /// the drive's password has changed, since until then every revision of
+  /// the file is under one key. Null when this device can't open the file.
+  Future<({SecretKey key, SecretKey? dataKey})?> linkKeysFor({
+    required String driveId,
+    required String fileId,
+    required SecretKey? cipherKey,
+    Future<({String metadataTxId, String dataTxId})?> Function()? revision,
+  }) async {
+    final ring = await forDrive(driveId, cipherKey: cipherKey);
+    if (ring == null) return null;
+    if (ring is! _DriveFileKeys || !ring._ring.hasVersions) {
+      final key = await ring.keyFor(fileId);
+      if (key == null) return null;
+      await _checkFileData(driveId, fileId, key);
+      return (key: key, dataKey: null);
+    }
+    final shown = revision == null ? null : await revision();
+    // The shown revision's own keys, from its row, else from the keys its
+    // transactions name. One the gateway doesn't know yet either gets the
+    // newest keys, as a page published just now would.
+    final own = shown == null
+        ? null
+        : await ring.revisionKeys(fileId, shown.metadataTxId) ??
+            await _revisionKeysFromTags(ring, fileId, shown);
+    final details =
+        own == null ? await ring.detailsKeyFor(fileId) : own.details;
+    final data = own == null ? await ring.keyFor(fileId) : own.data;
+    if (details == null || data == null) return null;
+    // A link must not hand out a key that opens its large data to garbage.
+    if (shown != null) {
+      await checkHandedOut({shown.dataTxId: data});
+    } else {
+      await _checkFileData(driveId, fileId, data);
+    }
+    final same =
+        _sameBytes(await details.extractBytes(), await data.extractBytes());
+    return (key: details, dataKey: same ? null : data);
+  }
+
+  /// The keys of a revision this device has no row for, by the
+  /// `Drive-Key-Id` its metadata and data transactions carry. Null when the
+  /// metadata's tags can't be read.
+  Future<({SecretKey? details, SecretKey? data})?> _revisionKeysFromTags(
+    _DriveFileKeys ring,
+    String fileId,
+    ({String metadataTxId, String dataTxId}) shown,
+  ) async {
+    final tagsOf = _tagsOf;
+    if (tagsOf == null) return null;
+    final Map<String, Map<String, String>> tags;
+    try {
+      tags = await tagsOf([shown.metadataTxId, shown.dataTxId]);
+    } catch (_) {
+      return null;
+    }
+    final metadata = tags[shown.metadataTxId];
+    if (metadata == null) return null;
+    final data = tags[shown.dataTxId];
+    final keys = await ring.keysByIds(
+      fileId,
+      detailsKeyId: metadata[driveKeyIdTag]?.toLowerCase(),
+      dataKeyId: data?[driveKeyIdTag]?.toLowerCase(),
+    );
+    // Data the gateway doesn't know yet may be under another key than its
+    // metadata: the key a revision here names for it, if any.
+    return data != null
+        ? keys
+        : (
+            details: keys.details,
+            data: await ring.keyFor(fileId, dataTxId: shown.dataTxId),
+          );
+  }
+
+  /// The key of a file's newest details (its metadata), which after a
+  /// password change can differ from the key of its data ([keyFor]). A file
+  /// link carries both when they differ. Null when this device can't open
+  /// them.
+  Future<SecretKey?> detailsKeyFor({
+    required String driveId,
+    required String fileId,
+    required SecretKey? cipherKey,
+  }) async {
+    final ring = await forDrive(driveId, cipherKey: cipherKey);
+    // A page carries one key per file: nothing it opens differs.
+    return ring is _DriveFileKeys
+        ? ring.detailsKeyFor(fileId)
+        : ring?.keyFor(fileId);
+  }
 }
 
 /// The file keys of one drive.
@@ -214,6 +313,52 @@ class _DriveFileKeys implements FileKeyRing {
       // none.
       driveKey = _ring.byId(ids.dataDriveKeyId ?? ids.driveKeyId);
     }
+    return _derive(fileId, driveKey);
+  }
+
+  /// The keys of [fileId]'s revision [metadataTxId]: its details' and its
+  /// data's, each null when the ring lacks it. Null when this device has no
+  /// such revision.
+  Future<({SecretKey? details, SecretKey? data})?> revisionKeys(
+    String fileId,
+    String metadataTxId,
+  ) async {
+    final ids = await _driveDao.revisionKeyIds(
+      driveId: _driveId,
+      fileId: fileId,
+      metadataTxId: metadataTxId,
+    );
+    if (ids == null) return null;
+    return (
+      details: await _derive(fileId, _ring.byId(ids.driveKeyId)),
+      // As [keyFor]: a dataKey no ring key makes names none.
+      data: await _derive(
+          fileId, _ring.byId(ids.dataDriveKeyId ?? ids.driveKeyId)),
+    );
+  }
+
+  /// [fileId]'s keys under the drive keys [detailsKeyId] and [dataKeyId]
+  /// (null: the original), each null when the ring lacks it.
+  Future<({SecretKey? details, SecretKey? data})> keysByIds(
+    String fileId, {
+    required String? detailsKeyId,
+    required String? dataKeyId,
+  }) async =>
+      (
+        details: await _derive(fileId, _ring.byId(detailsKeyId)),
+        data: await _derive(fileId, _ring.byId(dataKeyId)),
+      );
+
+  /// The key of [fileId]'s newest details, or null when the ring lacks it.
+  Future<SecretKey?> detailsKeyFor(String fileId) async {
+    final ids = await _driveDao.fileKeyIds(driveId: _driveId, fileId: fileId);
+    return _derive(
+      fileId,
+      ids == null ? _ring.current : _ring.byId(ids.driveKeyId),
+    );
+  }
+
+  Future<SecretKey?> _derive(String fileId, DriveKeyVersion? driveKey) async {
     if (driveKey == null) return null;
     final key = await _driveDao.getFileKey(fileId, driveKey.key);
     _driveKeyIds[key] = driveKey.id;
@@ -231,4 +376,12 @@ class _PageKeyRing implements FileKeyRing {
     final key = _files[fileId];
     return key == null ? null : SecretKey(key);
   }
+}
+
+bool _sameBytes(List<int> a, List<int> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }

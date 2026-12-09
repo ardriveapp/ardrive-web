@@ -14,10 +14,21 @@ void main() {
 
   /// The part of [location] a server would be sent - everything before the
   /// fragment.
-  String serverVisiblePartOf(String location) =>
-      location.split('#').first;
+  String serverVisiblePartOf(String location) => location.split('#').first;
 
   group('rewriteLegacyShareLink', () {
+    test('moves the contents key with the key, never into the query', () {
+      final rewritten = rewriteLegacyShareLink(
+          '/file/$fileId/view?d=AgAB&k=$fileKey&dk=$otherKey');
+
+      expect(rewritten, '/share/$fileId?d=AgAB#k=$fileKey&dk=$otherKey');
+      expect(serverVisiblePartOf(rewritten!), isNot(contains(otherKey)));
+
+      // Never on its own.
+      expect(rewriteLegacyShareLink('/file/$fileId/view?dk=$otherKey'),
+          '/share/$fileId');
+    });
+
     test('moves a legacy key out of the query and into the fragment', () {
       final rewritten =
           rewriteLegacyShareLink('/file/$fileId/view?fileKey=$fileKey');

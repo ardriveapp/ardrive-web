@@ -580,6 +580,66 @@ void main() {
     });
   });
 
+  group('a file renamed after the drive password changed', () {
+    // Its details are under the newer key and its contents under the earlier
+    // one (docs/ArweaveFS.md, "Drive key versions").
+    final detailsKey = SecretKey(List.filled(32, 11));
+    final contentsKey = SecretKey(List.filled(32, 12));
+
+    setUp(() async {
+      await insertDrive(privacy: DrivePrivacyTag.private);
+      await insertFile();
+    });
+
+    FileShareCubit withKeys({required SecretKey data}) => FileShareCubit(
+          driveId: driveId,
+          fileId: fileId,
+          profileCubit: profileCubit,
+          driveDao: driveDao,
+          fileKeys: _FixedFileKeys(driveDao, details: detailsKey, data: data),
+          arweave: arweave,
+        );
+
+    Future<String> base64Of(SecretKey key) async =>
+        encodeBytesToBase64(await key.extractBytes());
+
+    test('the link carries the details key as k and the contents key as dk',
+        () async {
+      final cubit = withKeys(data: contentsKey);
+      final keyless = await loaded(cubit);
+
+      // A keyless link carries neither: the recipient types the key, and the
+      // page reads the contents key from the file's details.
+      expect(parametersOf(keyless).keys, [SharedFileLinkParams.payload]);
+      expect(keyless.fileKeyBase64, await base64Of(detailsKey));
+
+      cubit.setKeyIsInLink(true);
+      final state = cubit.state as FileShareLoadSuccess;
+
+      expect(parametersOf(state)[SharedFileLinkParams.key],
+          await base64Of(detailsKey));
+      expect(parametersOf(state)[SharedFileLinkParams.dataKey],
+          await base64Of(contentsKey));
+      // And the recipient reads both back.
+      final payload = payloadOf(state);
+      expect(payload.key.raw, await base64Of(detailsKey));
+      expect(payload.dataKey.raw, await base64Of(contentsKey));
+    });
+
+    test('no dk when the contents are under the same key', () async {
+      final cubit = withKeys(data: detailsKey);
+      await loaded(cubit);
+
+      cubit.setKeyIsInLink(true);
+      final state = cubit.state as FileShareLoadSuccess;
+
+      expect(
+          parametersOf(state).keys,
+          unorderedEquals(
+              [SharedFileLinkParams.payload, SharedFileLinkParams.key]));
+    });
+  });
+
   group('unshareable files', () {
     blocTest<FileShareCubit, FileShareState>(
       'emits FileShareLoadedFailedFile when the data transaction failed',
@@ -595,4 +655,31 @@ void main() {
       },
     );
   });
+}
+
+/// Gives a file's details and contents keys apart, as a drive whose password
+/// changed does for a file renamed since.
+class _FixedFileKeys extends FileKeys {
+  _FixedFileKeys(DriveDao driveDao, {required this.details, required this.data})
+      : super(driveDao: driveDao);
+
+  final SecretKey details;
+  final SecretKey data;
+
+  @override
+  Future<SecretKey?> detailsKeyFor({
+    required String driveId,
+    required String fileId,
+    required SecretKey? cipherKey,
+  }) async =>
+      details;
+
+  @override
+  Future<SecretKey?> keyFor({
+    required String driveId,
+    required String fileId,
+    required SecretKey? cipherKey,
+    String? dataTxId,
+  }) async =>
+      data;
 }

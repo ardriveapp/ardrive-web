@@ -1,5 +1,6 @@
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/utils/link_generators.dart';
 import 'package:ardrive/utils/logger.dart';
@@ -107,6 +108,7 @@ class DriveShareCubit extends Cubit<DriveShareState> {
               driveKey: driveKey.key,
               folderId: folderId,
               includeKey: keyIsInLink,
+              ring: keyIsInLink ? await _driveKeyRing() : null,
             );
 
       // Extracted before the guard so that no await sits between the checks
@@ -154,6 +156,24 @@ class DriveShareCubit extends Cubit<DriveShareState> {
   /// store otherwise - a drive attached in this session but never persisted.
   /// Neither is guaranteed, and a [StateError] here is a real outcome rather
   /// than a should-never-happen: it lands on the failure state above.
+  /// Every key of the drive, so a link made after a password change opens
+  /// the whole drive. Null when they can't be read: the link then carries
+  /// the newest key alone.
+  Future<DriveKeyRing?> _driveKeyRing() async {
+    final profileState = _profileCubit.state;
+    try {
+      return await _driveDao.getDriveKeyRing(
+        drive.id,
+        profileKey: profileState is ProfileLoggedIn
+            ? profileState.user.cipherKey
+            : null,
+      );
+    } catch (e) {
+      logger.w('Could not read the earlier keys of drive ${drive.id}: $e');
+      return null;
+    }
+  }
+
   Future<DriveKey> _driveKey() async {
     final cached = _driveKeyCache;
 

@@ -53,23 +53,37 @@ Map<String, Object> buildFilePageBlock({
       },
     };
 
-/// A private file's key, encoded for a link, derived from the drive key the
-/// signed-in owner holds; null when this device does not hold it.
-Future<String?> fileKeyForLink(
+/// A private file's keys, encoded for a link: [key] opens its details and
+/// [dataKey], only when it differs, its contents.
+typedef FileLinkKeys = ({String key, String? dataKey});
+
+/// A private file's keys for a link, derived from the drive keys the
+/// signed-in owner holds; null when this device does not hold them.
+/// [revision] is the revision the page shows, when it may not be the newest
+/// (see [FileKeys.linkKeysFor]).
+Future<FileLinkKeys?> fileKeyForLink(
   FileKeys fileKeys,
   ProfileState profile, {
   required String driveId,
   required String fileId,
+  Future<({String metadataTxId, String dataTxId})?> Function()? revision,
 }) async {
   if (profile is! ProfileLoggedIn) return null;
   try {
-    final key = await fileKeys.keyForHandingOut(
+    final keys = await fileKeys.linkKeysFor(
       driveId: driveId,
       fileId: fileId,
       cipherKey: profile.user.cipherKey,
+      revision: revision,
     );
-    if (key == null) return null;
-    return encodeBytesToBase64(await key.extractBytes());
+    if (keys == null) return null;
+    final dataKey = keys.dataKey;
+    return (
+      key: encodeBytesToBase64(await keys.key.extractBytes()),
+      dataKey: dataKey == null
+          ? null
+          : encodeBytesToBase64(await dataKey.extractBytes()),
+    );
   } catch (e) {
     logger.w('[publication] the file key could not be derived: $e');
     return null;
@@ -78,11 +92,13 @@ Future<String?> fileKeyForLink(
 
 /// [page] with a private file's [key] after it, in the fragment: the app's
 /// hash route, which never leaves the browser. [page] itself when there is
-/// no key.
-String withFileKey(String page, String? key) {
+/// no key. [dataKey], the contents key when it isn't [key], goes beside it.
+String withFileKey(String page, String? key, {String? dataKey}) {
   if (key == null) return page;
   final base = page.endsWith('/') ? page : '$page/';
-  return '$base#/?${SharedFileLinkParams.key}=$key';
+  final contents =
+      dataKey == null ? '' : '&${SharedFileLinkParams.dataKey}=$dataKey';
+  return '$base#/?${SharedFileLinkParams.key}=$key$contents';
 }
 
 /// Whether [link] carries a file key, as [withFileKey] adds it.

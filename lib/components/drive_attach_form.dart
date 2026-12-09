@@ -2,6 +2,7 @@ import 'package:ardrive/utils/truncate_string.dart';
 import 'package:ardrive/blocs/activity/activity_cubit.dart';
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/entities/drive_entity.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/user_interaction_wrapper.dart';
@@ -23,6 +24,7 @@ Future<void> attachDrive({
   DriveID? driveId,
   String? driveName,
   DriveKey? driveKey,
+  DriveKeyRing? driveKeyRing,
 }) {
   final profileState = context.read<ProfileCubit>().state;
   final profileKey =
@@ -37,6 +39,7 @@ Future<void> attachDrive({
           initialDriveId: driveId,
           initialDriveName: driveName,
           initialDriveKey: driveKey,
+          initialDriveKeyRing: driveKeyRing,
           arweave: context.read<ArweaveService>(),
           driveDao: context.read<DriveDao>(),
           syncBloc: context.read<SyncCubit>(),

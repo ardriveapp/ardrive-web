@@ -1,3 +1,5 @@
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
+import 'package:ardrive/utils/drive_link_keys.dart';
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/entities/profile_types.dart';
@@ -32,9 +34,8 @@ void main() {
               name: 'My Drive',
               ownerAddress: ownerAddress,
               rootFolderId: rootFolderId,
-              privacy: isPrivate
-                  ? DrivePrivacyTag.private
-                  : DrivePrivacyTag.public,
+              privacy:
+                  isPrivate ? DrivePrivacyTag.private : DrivePrivacyTag.public,
               lastBlockHeight: const Value(1),
             ),
           );
@@ -196,11 +197,42 @@ void main() {
       expect(success.hasSeparateKeyArtifact, isFalse);
     });
 
+    test('after a password change the link carries the earlier keys too',
+        () async {
+      when(() => profileCubit.state).thenReturn(ProfilePromptAdd());
+      const keyId = '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10';
+
+      await insertDrive(isPrivate: true);
+      await driveDao.putDriveKeyInMemory(driveID: driveId, driveKey: driveKey);
+      await driveDao.putDriveKeyRing(
+        driveId: driveId,
+        ring: DriveKeyRing.stored(
+          current: DriveKeyVersion(keyId, await driveKey.key.extractBytes()),
+          earlier: [
+            DriveKeyVersion(originalDriveKeyId, List.filled(32, 7)),
+          ],
+        ),
+      );
+
+      final c = cubit(await drive());
+      await settled(c);
+
+      final keyless = (c.state as DriveShareLoadSuccess).driveShareLink;
+      expect(keyless.toString(), isNot(contains(driveKeysQueryParamName)));
+
+      await c.setKeyIsInLink(true);
+
+      final link = (c.state as DriveShareLoadSuccess).driveShareLink;
+      final query = Uri.parse(link.fragment).queryParameters;
+      expect(query[driveKeyIdQueryParamName], keyId);
+      expect(query[driveKeysQueryParamName], startsWith('original.'));
+    });
+
     test('a public drive has no key artifact to offer', () async {
       await insertDrive(isPrivate: false);
 
-      final success = await settled(cubit(await drive()))
-          as DriveShareLoadSuccess;
+      final success =
+          await settled(cubit(await drive())) as DriveShareLoadSuccess;
 
       expect(success.driveKeyBase64, isNull);
       expect(success.hasSeparateKeyArtifact, isFalse);
@@ -211,9 +243,8 @@ void main() {
 
       await insertDrive(isPrivate: false);
 
-      final success =
-          await settled(cubit(await drive(), folderId: folderId))
-              as DriveShareLoadSuccess;
+      final success = await settled(cubit(await drive(), folderId: folderId))
+          as DriveShareLoadSuccess;
 
       expect(
         success.driveShareLink.toString(),
@@ -245,8 +276,7 @@ void main() {
     });
 
     test('toggling the key rebuilds the link without a loading state',
-        (
-    ) async {
+        () async {
       // The dialog renders a centred spinner for DriveShareLoadInProgress, so
       // re-announcing it here would blank the dialog and take the checkbox the
       // sharer just clicked off the screen. The file share dialog rebuilds its

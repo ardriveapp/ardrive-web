@@ -60,6 +60,11 @@ class FileShareCubit extends Cubit<FileShareState> {
   bool _isPending = false;
   String? _fileKeyBase64;
 
+  /// The key of the file's contents, when it isn't [_fileKeyBase64]: after a
+  /// password change, a file renamed since keeps its contents under the
+  /// earlier key. Travels as `dk`, only beside the key.
+  String? _dataKeyBase64;
+
   String? _dataTxId;
   String? _metadataTxId;
   String? _ownerAddress;
@@ -115,20 +120,30 @@ class FileShareCubit extends Cubit<FileShareState> {
         latestRevision?.dataTxId == file.dataTxId ? latestRevision : null;
 
     SecretKey? fileKey;
+    SecretKey? dataKey;
 
     if (drive.privacy == DrivePrivacyTag.private) {
       final profile = _profileCubit.state;
-      fileKey = await _fileKeys.keyFor(
+      final cipherKey =
+          profile is ProfileLoggedIn ? profile.user.cipherKey : null;
+      // The link's key opens the file's newest details; its contents may be
+      // under an earlier key (docs/ArweaveFS.md, "Drive key versions").
+      fileKey = await _fileKeys.detailsKeyFor(
         driveId: drive.id,
         fileId: fileId,
-        cipherKey: profile is ProfileLoggedIn ? profile.user.cipherKey : null,
+        cipherKey: cipherKey,
+      );
+      dataKey = await _fileKeys.keyFor(
+        driveId: drive.id,
+        fileId: fileId,
+        cipherKey: cipherKey,
       );
 
-      if (fileKey == null) {
+      if (fileKey == null || dataKey == null) {
         throw StateError('Drive Key not found');
       }
       // A link must not hand out a key that opens its large data to garbage.
-      await _fileKeys.checkHandedOut({file.dataTxId: fileKey});
+      await _fileKeys.checkHandedOut({file.dataTxId: dataKey});
     }
 
     _fileName = file.name;
@@ -137,6 +152,10 @@ class FileShareCubit extends Cubit<FileShareState> {
     _fileKeyBase64 = fileKey == null
         ? null
         : encodeBytesToBase64(await fileKey.extractBytes());
+    final dataKeyBase64 = dataKey == null
+        ? null
+        : encodeBytesToBase64(await dataKey.extractBytes());
+    _dataKeyBase64 = dataKeyBase64 == _fileKeyBase64 ? null : dataKeyBase64;
 
     _dataTxId = file.dataTxId;
     _metadataTxId = sharedRevision?.metadataTxId;
@@ -348,6 +367,7 @@ class FileShareCubit extends Cubit<FileShareState> {
           detailsAreHidden: _detailsAreHidden,
         ),
         rawFileKey: _keyIsInLink ? _fileKeyBase64 : null,
+        rawDataKey: _keyIsInLink ? _dataKeyBase64 : null,
       );
 }
 

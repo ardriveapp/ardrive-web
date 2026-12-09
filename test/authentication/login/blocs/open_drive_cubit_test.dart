@@ -1,3 +1,4 @@
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/authentication/login/blocs/open_drive_cubit.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/entities/entities.dart';
@@ -367,6 +368,32 @@ void main() {
         expect(call.captured[3], isNull);
       },
     );
+
+    test('a link made after a password change keeps every key it carried',
+        () async {
+      const keyId = '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10';
+      const earlierKey = 'BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU';
+      registerFallbackValue(DriveKeyRing.original(List.filled(32, 0)));
+      when(() => driveDao.putDriveKeyRing(
+            driveId: any(named: 'driveId'),
+            ring: any(named: 'ring'),
+          )).thenAnswer((_) async {});
+
+      final cubit = build();
+      cubit.inputChanged('https://app.ardrive.io/#/drives/$privateDriveId'
+          '?driveKey=$rightKey&driveKeyId=$keyId'
+          '&driveKeys=original.$earlierKey');
+      await cubit.stream.firstWhere((s) => s.canOpen);
+      await cubit.open();
+
+      final ring = verify(() => driveDao.putDriveKeyRing(
+            driveId: privateDriveId,
+            ring: captureAny(named: 'ring'),
+          )).captured.single as DriveKeyRing;
+      expect(ring.current.id, keyId);
+      expect(ring.byId(originalDriveKeyId)!.bytes, List.filled(32, 5));
+      await cubit.close();
+    });
 
     blocTest<OpenDriveCubit, OpenDriveState>(
       'writes a private drive with its key, in memory only, and hands the '

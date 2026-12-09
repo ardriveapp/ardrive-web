@@ -331,6 +331,13 @@ Rules for a writer:
 
 The newest password opens every key, except in the state just described until it is resolved, so a drive is only as safe as its newest password. A key or password from before a change opens nothing written after it by a client that follows these rules. Anyone can see that and when a drive's password changed.
 
+**Share links (ArDrive app).** Not part of the protocol, but a client that makes ArDrive links should keep to it, since links are permanent:
+
+- A drive link's `driveKey` is the current key. After a change the link also carries `driveKeyId=<the current key's id>` and `driveKeys=<id>.<key>,<id>.<key>`: every earlier key with its id, base64url without padding, `original` for the first. Older apps ignore both and open what the current key opens.
+- A file link's `k` is the file key of the file's newest metadata. When `dataKey` names another key, the link also carries it as `dk`, beside `k` and placed like it. Without `dk`, a reader that has opened the metadata uses its `dataKey`.
+- A private file page's link does the same for the revision the page shows: `#/?k=<its metadata's file key>&dk=<its data's, when it differs>`.
+- A private drive or folder page carries its files' data keys and its catalog's own key, so nothing changes for it. A catalog never carries `dataKey`.
+
 ## Drive State
 
 A Drive State entity holds a drive's whole parsed state, up to a block height, in one SQLite database published by the drive's owner. A client imports it in one step and then queries only later blocks, instead of replaying every entity. It is a cache: a client that cannot use one syncs from snapshots and GQL as before.

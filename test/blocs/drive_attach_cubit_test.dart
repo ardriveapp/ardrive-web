@@ -1,3 +1,4 @@
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/blocs/activity/activity_cubit.dart';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -239,6 +240,86 @@ void main() {
           verify(() => drivesBloc.selectDrive(validPrivateDriveId)).called(1);
         },
       );
+    });
+
+    group('a link made after the drive password changed', () {
+      const keyId = '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10';
+      final original = List<int>.filled(32, 9);
+
+      Future<DriveKeyRing> ringWithNewest(List<int> newest) async =>
+          DriveKeyRing.stored(
+            current: DriveKeyVersion(keyId, newest),
+            earlier: [DriveKeyVersion(originalDriveKeyId, original)],
+          );
+
+      DriveAttachCubit withRing(DriveKeyRing ring) => DriveAttachCubit(
+            arweave: arweave,
+            driveDao: driveDao,
+            syncBloc: syncBloc,
+            activityCubit: ActivityCubit(),
+            drivesBloc: drivesBloc,
+            profileKey: profileKey,
+            initialDriveId: validPrivateDriveId,
+            initialDriveName: validDriveName,
+            initialDriveKey: validPrivateDriveKey,
+            initialDriveKeyRing: ring,
+          );
+
+      setUp(() {
+        registerFallbackValue(DriveKeyRing.original(original));
+        when(() => driveDao.putDriveKeyRing(
+              driveId: any(named: 'driveId'),
+              ring: any(named: 'ring'),
+              profileKey: any(named: 'profileKey'),
+            )).thenAnswer((_) async {});
+      });
+
+      test('attaching keeps every key it carried', () async {
+        final ring =
+            await ringWithNewest(await validPrivateDriveKey.key.extractBytes());
+        final cubit = withRing(ring);
+        await cubit.stream.firstWhere((s) => s is DriveAttachSuccess);
+
+        verify(() => driveDao.putDriveKeyRing(
+              driveId: validPrivateDriveId,
+              ring: ring,
+              profileKey: profileKey,
+            )).called(1);
+      });
+
+      test('an older link never replaces keys already held', () async {
+        final linkRing =
+            await ringWithNewest(await validPrivateDriveKey.key.extractBytes());
+        // Held from a later change: every key of the link's, and one more.
+        final held = DriveKeyRing.stored(
+          current: DriveKeyVersion(
+              '7c1d2e3f-4a5b-4c6d-8e7f-901234567890', List.filled(32, 6)),
+          earlier: linkRing.keys,
+        );
+        when(() => driveDao.getDriveKeyRing(validPrivateDriveId,
+            profileKey: profileKey)).thenAnswer((_) async => held);
+
+        final cubit = withRing(linkRing);
+        await cubit.stream.firstWhere((s) => s is DriveAttachSuccess);
+
+        verifyNever(() => driveDao.putDriveKeyRing(
+              driveId: any(named: 'driveId'),
+              ring: any(named: 'ring'),
+              profileKey: any(named: 'profileKey'),
+            ));
+      });
+
+      test('a ring whose newest key is not the one attached with is dropped',
+          () async {
+        final cubit = withRing(await ringWithNewest(List.filled(32, 8)));
+        await cubit.stream.firstWhere((s) => s is DriveAttachSuccess);
+
+        verifyNever(() => driveDao.putDriveKeyRing(
+              driveId: any(named: 'driveId'),
+              ring: any(named: 'ring'),
+              profileKey: any(named: 'profileKey'),
+            ));
+      });
     });
 
     // The dialog says it failed and stays open to try again, with the key

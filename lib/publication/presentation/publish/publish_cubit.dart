@@ -321,6 +321,10 @@ class PublishCubit extends Cubit<PublishState> {
   /// The file's revision a page is made from, read when the dialog opens.
   FileRevision? _revision;
 
+  /// The revision the page being published shows: its link carries that
+  /// revision's keys, though a newer one may have synced since.
+  FileRevision? _pageRevision;
+
   Future<void> _loadFile() async {
     final block = await _checkFileBlocks();
     if (isClosed) return;
@@ -458,6 +462,7 @@ class PublishCubit extends Cubit<PublishState> {
 
   Future<PublicationJob> _buildFileJob(ProfileLoggedIn profile) async {
     final revision = _revision!;
+    _pageRevision = revision;
     final keepCard = state.social == null &&
         _previousCard != null &&
         _cardKey(state) == _previousCardKey;
@@ -513,15 +518,18 @@ class PublishCubit extends Cubit<PublishState> {
   /// link: the key stays in the fragment, which never leaves the browser.
   Future<String> _withFileKey(String page) async {
     if (!isPrivateFile) return page;
-    return withFileKey(
-      page,
-      await fileKeyForLink(
-        _deps.fileKeys,
-        _deps.profileCubit.state,
-        driveId: drive.id,
-        fileId: file!.id,
-      ),
+    final shown = _pageRevision;
+    final keys = await fileKeyForLink(
+      _deps.fileKeys,
+      _deps.profileCubit.state,
+      driveId: drive.id,
+      fileId: file!.id,
+      revision: shown == null
+          ? null
+          : () async =>
+              (metadataTxId: shown.metadataTxId, dataTxId: shown.dataTxId),
     );
+    return withFileKey(page, keys?.key, dataKey: keys?.dataKey);
   }
 
   /// Whether a dialog blocked by sync can sync the drive itself.

@@ -15,6 +15,7 @@ import 'package:ardrive/core/activity_tracker.dart';
 import 'package:ardrive/core/arfs/repository/drive_repository.dart';
 import 'package:ardrive/core/arfs/repository/folder_repository.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/dev_tools/app_dev_tools.dart';
 import 'package:ardrive/account/presentation/account_page.dart';
@@ -252,6 +253,7 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
     if (selectedDriveChanged && selectedDriveId != _sharedDriveKeyDriveId) {
       sharedDriveKey = null;
       sharedRawDriveKey = null;
+      sharedDriveKeyRing = null;
       _sharedDriveKeyDriveId = null;
     }
 
@@ -275,12 +277,19 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
   }
 
   DriveKey? sharedDriveKey;
+
+  /// Every key of the drive [sharedDriveKey] opens, when the link carried the
+  /// earlier ones too (after a password change). Kept with the key.
+  DriveKeyRing? sharedDriveKeyRing;
   String? sharedRawDriveKey;
 
   String? sharedFileId;
   SecretKey? sharedFileKey;
   String? sharedRawFileKey;
   bool sharedFileKeyIsDamaged = false;
+
+  /// A private file page's contents key, from its link (`dk`).
+  SharedFileLinkKey sharedFileDataKey = SharedFileLinkKey.absent;
 
   /// The v2 payload the shared file link embedded, or `null` for a v1 link.
   SharedFileLinkPayload? sharedFileLinkPayload;
@@ -408,6 +417,7 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
       sharedFileKey: sharedFileKey,
       sharedRawFileKey: sharedRawFileKey,
       sharedFileKeyIsDamaged: sharedFileKeyIsDamaged,
+      sharedFileDataKey: sharedFileDataKey,
     );
     // A private drive or folder page's key, from its link, stays in every
     // route the page reports, so a reload anywhere in it still opens it. A
@@ -418,6 +428,7 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
           sharedFileKey: sharedFileKey,
           sharedRawFileKey: sharedRawFileKey,
           sharedFileKeyIsDamaged: sharedFileKeyIsDamaged,
+          sharedFileDataKey: sharedFileDataKey,
         );
     if (publication == null) {
       if (sharedRawFileKey != null) {
@@ -456,6 +467,7 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
         driveName: driveName,
         sharedDriveKey: sharedDriveKey,
         sharedRawDriveKey: sharedRawDriveKey,
+        sharedDriveKeyRing: sharedDriveKeyRing,
         driveFolderId: driveFolderId,
         sharedFileId: sharedFileId,
         sharedFileKey: sharedFileKey,
@@ -528,7 +540,8 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
     // link carried.
     if (config.scope case PublicationFileScope(:final fileId)) {
       sharedFileId = fileId;
-      sharedFileLinkPayload = filePagePayload(config);
+      sharedFileLinkPayload =
+          filePagePayload(config).copyWith(dataKey: sharedFileDataKey);
       notifyListeners();
       return;
     }
@@ -626,6 +639,8 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
                 driveId = null;
                 driveName = null;
                 sharedDriveKey = null;
+                sharedRawDriveKey = null;
+                sharedDriveKeyRing = null;
                 notifyListeners();
               }
 
@@ -911,9 +926,11 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
                                 driveId: driveId,
                                 driveName: driveName,
                                 driveKey: sharedDriveKey,
+                                driveKeyRing: sharedDriveKeyRing,
                               ).then((_) async {
                                 sharedDriveKey = null;
                                 sharedRawDriveKey = null;
+                                sharedDriveKeyRing = null;
 
                                 // An attached drive stays the one in view. For
                                 // a visitor with no profile it is the only
@@ -1359,6 +1376,7 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
     sharedRawFileKey = null;
     sharedFileLinkPayload = null;
     sharedFileKeyIsDamaged = false;
+    sharedFileDataKey = SharedFileLinkKey.absent;
     rawTransactionId = null;
     rawTransactionName = null;
     rawTransactionContentType = null;
@@ -1573,6 +1591,7 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
     sharedRawFileKey = null;
     sharedFileLinkPayload = null;
     sharedFileKeyIsDamaged = false;
+    sharedFileDataKey = SharedFileLinkKey.absent;
     rawTransactionId = null;
     rawTransactionName = null;
     rawTransactionContentType = null;
@@ -1628,6 +1647,7 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
     _pendingInfoDriveId = null;
     sharedDriveKey = null;
     sharedRawDriveKey = null;
+    sharedDriveKeyRing = null;
 
     if (loggedIn) {
       showDrivesList();
@@ -1686,6 +1706,7 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
         sharedFileKey = configuration.sharedFileKey;
         sharedRawFileKey = configuration.sharedRawFileKey;
         sharedFileKeyIsDamaged = configuration.sharedFileKeyIsDamaged;
+        sharedFileDataKey = configuration.sharedFileDataKey;
       }
       // Before the publication is in, [openPublication] follows it.
       if (publication != null && publication?.scope is! PublicationFileScope) {
@@ -1725,6 +1746,7 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
           );
     sharedDriveKey = configuration.sharedDriveKey;
     sharedRawDriveKey = configuration.sharedRawDriveKey;
+    sharedDriveKeyRing = configuration.sharedDriveKeyRing;
     _sharedDriveKeyDriveId =
         configuration.sharedDriveKey == null ? null : configuration.driveId;
     _keyPromptedForDriveId = null;
@@ -1839,6 +1861,7 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
 
     sharedDriveKey = driveKey;
     sharedRawDriveKey = null;
+    sharedDriveKeyRing = null;
     _sharedDriveKeyDriveId = driveKey == null ? null : driveId;
 
     _syncOnOpenDriveId = driveId;
@@ -1911,6 +1934,11 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
           driveID: drive.id,
           driveKey: linkKey,
         );
+        final ring = sharedDriveKeyRing;
+        if (ring != null &&
+            ring.holdsAsCurrent(await linkKey.key.extractBytes())) {
+          await driveDao.putDriveKeyRing(driveId: drive.id, ring: ring);
+        }
         return;
       }
     }
@@ -1991,10 +2019,12 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
     _selectedItemForFolderDriveId = null;
     sharedDriveKey = null;
     sharedRawDriveKey = null;
+    sharedDriveKeyRing = null;
     sharedFileId = null;
     sharedFileKey = null;
     sharedRawFileKey = null;
     sharedFileKeyIsDamaged = false;
+    sharedFileDataKey = SharedFileLinkKey.absent;
     sharedFileLinkPayload = null;
     rawTransactionId = null;
     rawTransactionName = null;

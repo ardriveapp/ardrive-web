@@ -3,6 +3,8 @@ import 'package:ardrive/utils/address_wrapping.dart';
 import 'package:ardrive/pages/drive_detail/components/hover_widget.dart';
 import 'package:ardrive/publication/domain/file_page.dart';
 import 'package:ardrive/publication/domain/private_page.dart';
+import 'package:ardrive/publication/domain/publication_config.dart'
+    show PublicationFile;
 import 'package:ardrive/publication/domain/sealed/seal_codec.dart' show b64u;
 import 'package:ardrive/publication/data/publication_repository.dart';
 import 'package:ardrive/components/private_drive_marks.dart';
@@ -506,15 +508,40 @@ class _WebPageActions {
     }
     final fileId = publication?.scope.fileIdOrNull;
     if (fileId != null) {
-      return withFileKey(
-        link.url,
-        await fileKeyForLink(
-          context.read<FileKeys>(),
-          context.read<ProfileCubit>().state,
-          driveId: page.driveId,
-          fileId: fileId,
-        ),
+      final repository = context.read<PublicationRepository>();
+      var readFailed = false;
+      final keys = await fileKeyForLink(
+        context.read<FileKeys>(),
+        context.read<ProfileCubit>().state,
+        driveId: page.driveId,
+        fileId: fileId,
+        // The page shows the revision it was published with.
+        revision: publication == null
+            ? null
+            : () async {
+                final PublicationFile? file;
+                try {
+                  file = (await repository.readContent(publication.latest.txId))
+                      .config
+                      .file;
+                } catch (_) {
+                  readFailed = true;
+                  rethrow;
+                }
+                return file == null
+                    ? null
+                    : (
+                        metadataTxId: file.metadataTxId,
+                        dataTxId: file.dataTxId,
+                      );
+              },
       );
+      // A link without its key opens nothing: none is copied.
+      if (keys == null) {
+        if (readFailed) _keyReadFailed = 'page';
+        return null;
+      }
+      return withFileKey(link.url, keys.key, dataKey: keys.dataKey);
     }
     if (publication == null) return link.url;
     final key = await _pageKey(publication);

@@ -1,4 +1,5 @@
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/utils/shared_file_link.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
@@ -49,6 +50,10 @@ class AppRoutePath {
   final DriveKey? sharedDriveKey;
   final String? sharedRawDriveKey;
 
+  /// Every key of the drive, when its link carried the earlier ones beside
+  /// [sharedDriveKey] (`driveKeys`, after a password change).
+  final DriveKeyRing? sharedDriveKeyRing;
+
   final String? sharedFileId;
 
   /// The private key of the corresponding shared file.
@@ -65,6 +70,11 @@ class AppRoutePath {
   /// that the recipient can be told the link itself is damaged instead of being
   /// left to guess why the key they were sent is not being used.
   final bool sharedFileKeyIsDamaged;
+
+  /// A private file page's contents key (`dk`), when its link carried one
+  /// beside [sharedRawFileKey]: after a password change, a file renamed since
+  /// keeps its contents under the earlier key.
+  final SharedFileLinkKey sharedFileDataKey;
 
   /// Everything a v2 shared file link embedded, parsed.
   ///
@@ -114,10 +124,12 @@ class AppRoutePath {
     this.driveFolderId,
     this.sharedDriveKey,
     this.sharedRawDriveKey,
+    this.sharedDriveKeyRing,
     this.sharedFileId,
     this.sharedFileKey,
     this.sharedRawFileKey,
     this.sharedFileKeyIsDamaged = false,
+    this.sharedFileDataKey = SharedFileLinkKey.absent,
     this.sharedFileLinkPayload,
     this.rawTransactionId,
     this.rawTransactionName,
@@ -156,12 +168,14 @@ class AppRoutePath {
     String? driveName,
     DriveKey? sharedDrivePk,
     String? sharedRawDriveKey,
+    DriveKeyRing? sharedDriveKeyRing,
   }) =>
       AppRoutePath(
         driveId: driveId,
         driveName: driveName,
         sharedDriveKey: sharedDrivePk,
         sharedRawDriveKey: sharedRawDriveKey,
+        sharedDriveKeyRing: sharedDriveKeyRing,
       );
 
   /// Creates a route that points to a folder in a particular drive.
@@ -175,6 +189,7 @@ class AppRoutePath {
     String? driveName,
     DriveKey? sharedDrivePk,
     String? sharedRawDriveKey,
+    DriveKeyRing? sharedDriveKeyRing,
   }) =>
       AppRoutePath(
         driveId: driveId,
@@ -182,6 +197,7 @@ class AppRoutePath {
         driveName: driveName,
         sharedDriveKey: sharedDrivePk,
         sharedRawDriveKey: sharedRawDriveKey,
+        sharedDriveKeyRing: sharedDriveKeyRing,
       );
 
   /// Creates a route that points to a particular shared file.
@@ -222,6 +238,7 @@ class AppRoutePath {
     String? folderId,
     String? fileId,
     SharedFileLinkKey fileKey = SharedFileLinkKey.absent,
+    SharedFileLinkKey dataKey = SharedFileLinkKey.absent,
   }) =>
       AppRoutePath(
         publicationFolderId: folderId,
@@ -229,5 +246,6 @@ class AppRoutePath {
         sharedFileKey: fileKey.secretKey,
         sharedRawFileKey: fileKey.raw,
         sharedFileKeyIsDamaged: fileKey.isDamaged,
+        sharedFileDataKey: dataKey,
       );
 }
