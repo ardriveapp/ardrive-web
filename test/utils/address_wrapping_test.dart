@@ -14,5 +14,8 @@ void main() {
   test('a shortened ID stays whole', () {
     expect(wrapAddressAtParts('ardrive.net/abc\u2026xyz'),
         'ardrive.\u200Bnet/abc\u2060\u2026\u2060xyz');
+    // The three dots web page links shorten with.
+    expect(wrapAddressAtParts('ardrive.net/abc...xyz'),
+        'ardrive.\u200Bnet/abc\u2060.\u2060.\u2060.\u2060xyz');
   });
 }
