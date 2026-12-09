@@ -119,3 +119,14 @@ double _pow10(int n) {
   }
   return v;
 }
+
+/// Whether [target] is a version of [item], the same publication or the
+/// same file: a name on it moves rather than is pointed "elsewhere".
+bool arnsIsVersionOf(ArNSTarget? target, ArNSNameableItem item) =>
+    switch (target) {
+      ArNSPublicationItem(:final publicationId) =>
+        item.isPublication && publicationId == item.fileId,
+      ArNSFileItem(:final fileId) =>
+        !item.isPublication && fileId == item.fileId,
+      null => false,
+    };
