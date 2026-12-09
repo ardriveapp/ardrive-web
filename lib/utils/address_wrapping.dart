@@ -15,4 +15,7 @@ String wrapAddressAtParts(String address) => address
       RegExp(r'\.{2,}|\u2026'),
       (m) => '\u2060${m[0]!.split('').join('\u2060')}\u2060',
     )
-    .replaceAllMapped(RegExp(r'\.(?!\u2060)'), (_) => '.\u200B');
+    .replaceAllMapped(RegExp(r'\.(?!\u2060)'), (_) => '.\u200B')
+    // And after a slash, which on its own does not break before a digit
+    // ("ardrive.net/1abc..."); never inside "//".
+    .replaceAllMapped(RegExp(r'(?<!/)/(?![/\u2060])'), (_) => '/\u200B');
