@@ -132,7 +132,8 @@ void main() {
       )));
       final paragraph =
           tester.renderObject<RenderParagraph>(find.byType(RichText).first);
-      final text = paragraph.text.toPlainText();
+      // As drawn: the icon's empty semantics label would drop it.
+      final text = paragraph.text.toPlainText(includeSemanticsLabels: false);
       TextBox box(int at) => paragraph
           .getBoxesForSelection(
               TextSelection(baseOffset: at, extentOffset: at + 1))
