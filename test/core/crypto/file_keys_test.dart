@@ -288,4 +288,72 @@ void main() {
           isNotNull);
     });
   });
+
+  // A link or a page hands a key to someone else, who can't tell garbage
+  // from a file: before it leaves, the chain's tag on large data must agree.
+  group('a key handed out', () {
+    setUp(() => ringIs(changed, profileKey: cipherKey));
+
+    FileKeys withTags(Map<String, Map<String, String>> tags,
+            {List<List<String>>? asked, bool fails = false}) =>
+        FileKeys(
+          driveDao: driveDao,
+          tagsOf: (ids) async {
+            asked?.add(ids);
+            if (fails) throw Exception('gateway down');
+            return {
+              for (final id in ids)
+                if (tags[id] != null) id: tags[id]!
+            };
+          },
+        );
+
+    Future<SecretKey> currentKey() async {
+      idsAre((driveKeyId: keyId1, dataDriveKeyId: null));
+      return (await fileKeys.keyFor(
+          driveId: 'drive', fileId: fileId, cipherKey: cipherKey))!;
+    }
+
+    test('large data whose tag names another key is refused', () async {
+      final key = await currentKey();
+      final keys = withTags({
+        'data': {'Cipher': 'AES256-CTR'}
+      });
+      await expectLater(keys.checkHandedOut({'data': key}),
+          throwsA(isA<DataKeyMismatchException>()));
+    });
+
+    test('large data whose tag names the key, and any GCM data, pass',
+        () async {
+      final key = await currentKey();
+      await withTags({
+        'ctr': {'Cipher': 'AES256-CTR', 'Drive-Key-Id': keyId1.toUpperCase()},
+        'gcm': {'Cipher': 'AES256-GCM'},
+      }).checkHandedOut({'ctr': key, 'gcm': key});
+    });
+
+    test('data the gateway has no tags for yet, or a failed read, passes',
+        () async {
+      final key = await currentKey();
+      await withTags({}).checkHandedOut({'new-upload': key});
+      await withTags({}, fails: true).checkHandedOut({'data': key});
+    });
+
+    test('a page key, which names no drive key, is not asked about', () async {
+      final asked = <List<String>>[];
+      await withTags({
+        'data': {'Cipher': 'AES256-CTR'}
+      }, asked: asked)
+          .checkHandedOut({'data': SecretKey(List.filled(32, 9))});
+      expect(asked, isEmpty);
+    });
+
+    test('many keys are asked about a hundred at a time', () async {
+      final key = await currentKey();
+      final asked = <List<String>>[];
+      await withTags({}, asked: asked)
+          .checkHandedOut({for (var i = 0; i < 250; i++) 'tx-$i': key});
+      expect(asked.map((b) => b.length), [100, 100, 50]);
+    });
+  });
 }

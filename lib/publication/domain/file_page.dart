@@ -63,7 +63,7 @@ Future<String?> fileKeyForLink(
 }) async {
   if (profile is! ProfileLoggedIn) return null;
   try {
-    final key = await fileKeys.keyFor(
+    final key = await fileKeys.keyForHandingOut(
       driveId: driveId,
       fileId: fileId,
       cipherKey: profile.user.cipherKey,
