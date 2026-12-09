@@ -9,7 +9,10 @@ String wrapAddressAtParts(String address) => address
     // A word joiner after a hyphen: no break there.
     .replaceAll('-', '-\u2060')
     // A zero-width space after a dot: a break there when one is needed.
-    .replaceAll('.', '.\u200B')
-    // Word joiners around an ellipsis: a shortened ID ("abc…xyz") stays
-    // whole.
-    .replaceAll('\u2026', '\u2060\u2026\u2060');
+    // Dots in a row are an ellipsis, as is "…": word joiners hold a
+    // shortened ID ("abc...xyz") whole.
+    .replaceAllMapped(
+      RegExp(r'\.{2,}|\u2026'),
+      (m) => '\u2060${m[0]!.split('').join('\u2060')}\u2060',
+    )
+    .replaceAllMapped(RegExp(r'\.(?!\u2060)'), (_) => '.\u200B');
