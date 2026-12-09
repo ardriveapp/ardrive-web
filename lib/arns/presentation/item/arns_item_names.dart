@@ -1,4 +1,5 @@
 import 'package:ardrive/arns/data/arns_name_verifier.dart';
+import 'package:ardrive/utils/address_wrapping.dart';
 import 'package:ardrive/arns/domain/arns_nameable_item.dart';
 import 'package:ardrive/arns/domain/arns_names.dart';
 import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog.dart';
@@ -526,8 +527,8 @@ class ArNSNameSection extends StatelessWidget {
                 const SizedBox(height: ArDriveSpacing.xs),
               ],
             if (behind.isNotEmpty) ...[
-              ArNSCaption(strings.arnsShowsEarlierVersion(
-                  1, arnsHostFor(behind.first.literalName))),
+              ArNSCaption(strings.arnsShowsEarlierVersion(1,
+                  wrapAddressAtParts(arnsHostFor(behind.first.literalName)))),
               const SizedBox(height: ArDriveSpacing.xxs),
               Wrap(
                 spacing: ArDriveSpacing.md,
@@ -579,7 +580,7 @@ class _NameLink extends StatelessWidget {
         const SizedBox(width: ArDriveSpacing.xs),
         Expanded(
           child: ArDriveLink(
-            text: arnsHostFor(literal),
+            text: wrapAddressAtParts(arnsHostFor(literal)),
             external: true,
             onTap: () => openUrl(url: arnsUrlFor(literal)),
           ),

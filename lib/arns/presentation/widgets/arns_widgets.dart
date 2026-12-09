@@ -130,7 +130,13 @@ class ArNSChoiceRow extends StatelessWidget {
       enabled: enabled,
       button: true,
       child: Material(
-        color: selected ? colors.containerL2 : Colors.transparent,
+        // Translucent, so the row is a shade darker (lighter in dark mode)
+        // than whatever it sits on: a solid grey was the dialog's own.
+        color: selected
+            ? (ArDriveTheme.of(context).themeData.name == 'dark'
+                ? colors.primitives.transparent100_8
+                : colors.primitives.transparent900_8)
+            : Colors.transparent,
         child: InkWell(
           onTap: enabled ? onTap : null,
           child: ConstrainedBox(
