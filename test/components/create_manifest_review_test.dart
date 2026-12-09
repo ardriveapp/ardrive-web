@@ -51,6 +51,7 @@ void main() {
   setUpAll(() {
     registerFallbackValue(UploadMethod.turbo);
     registerFallbackValue(<ArNSNameRecord>[]);
+    registerFallbackValue((ArNSNameRecord _) => false);
     registerFallbackValue(PrepareUploadPaymentMethod(params: _FakeParams()));
   });
 
@@ -104,7 +105,6 @@ void main() {
     Stream<UploadPaymentMethodState>? paymentStream,
     bool pending = false,
     ArNSFlowNameCubit? names,
-    Future<List<ArNSNameRecord>> Function(String)? lookupFollowing,
     String? existingManifestFileId,
     Size size = const Size(1200, 900),
   }) async {
@@ -184,7 +184,6 @@ void main() {
                   child: CreateManifestForm(
                     names: names,
                     paymentBloc: payment,
-                    lookupFollowing: lookupFollowing,
                   ),
                 ),
               ),
@@ -421,7 +420,7 @@ void main() {
       when(() => names.ready).thenAnswer((_) => ready);
       when(() => names.hasWork).thenReturn(false);
       when(() => names.close()).thenAnswer((_) async {});
-      when(() => names.setFollowing(any())).thenReturn(null);
+      when(() => names.follow(any())).thenReturn(null);
       whenListen(
         names,
         const Stream<ArNSNameDialogState>.empty(),
@@ -491,32 +490,38 @@ void main() {
     });
 
     testWidgets(
-        'a new version waits for the names it moves, then offers Create',
+        'a new version moves the names on any version of the deployment',
         (tester) async {
       ready = true;
-      final lookup = Completer<List<ArNSNameRecord>>();
       await pumpReview(
         tester,
         names: names,
         existingManifestFileId: 'old-file',
-        lookupFollowing: (_) => lookup.future,
       );
       tester.takeException();
 
-      expect(
-        tester
-            .widget<ArDriveButtonNew>(primary('Create deployment'))
-            .isDisabled,
-        isTrue,
-        reason: 'which names move is not known yet',
-      );
-
-      lookup.complete(const []);
-      await tester.pump();
-      await tester.pump();
-      tester.takeException();
-
-      verify(() => names.setFollowing(any())).called(1);
+      final follows = verify(() => names.follow(captureAny())).captured.single
+          as ArNSFollows;
+      ArNSNameRecord on(String fileId, {bool latest = true}) => ArNSNameRecord(
+            name: 'acme',
+            undername: '@',
+            transactionId: 'tx-$fileId-$latest',
+            ttlSeconds: 300,
+            target: ArNSFileItem(
+              fileId: fileId,
+              driveId: 'd',
+              name: 'site',
+              parentFolderId: 'p',
+              isLatestVersion: latest,
+              isManifest: true,
+              isHidden: false,
+            ),
+          );
+      expect(follows(on('old-file')), isTrue);
+      expect(follows(on('old-file', latest: false)), isTrue,
+          reason: 'a name left on an earlier version moves too');
+      expect(follows(on('other-file')), isFalse);
+      // Create waits on the name step, which reads the names again first.
       expect(
         tester
             .widget<ArDriveButtonNew>(primary('Create deployment'))
@@ -525,25 +530,11 @@ void main() {
       );
     });
 
-    testWidgets('a names lookup that fails does not leave Create off',
-        (tester) async {
+    testWidgets('a new deployment follows no names', (tester) async {
       ready = true;
-      await pumpReview(
-        tester,
-        names: names,
-        existingManifestFileId: 'old-file',
-        lookupFollowing: (_) async => throw Exception('db'),
-      );
-      await tester.pump();
-      await tester.pump();
+      await pumpReview(tester, names: names);
       tester.takeException();
-
-      expect(
-        tester
-            .widget<ArDriveButtonNew>(primary('Create deployment'))
-            .isDisabled,
-        isFalse,
-      );
+      verifyNever(() => names.follow(any()));
     });
   });
 }

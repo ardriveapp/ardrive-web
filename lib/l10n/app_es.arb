@@ -4969,7 +4969,7 @@
   "@publishedToWeb": {
     "description": "Menu item and tooltip for a drive or folder that is already published as a web page; also the title of its management view."
   },
-  "publishUpdateTitle": "Actualizar página web",
+  "publishUpdateTitle": "Publicar cambios",
   "@publishUpdateTitle": {
     "description": "Title of the publish dialog when it updates an existing web page."
   },
@@ -5296,7 +5296,7 @@
       }
     }
   },
-  "publishUpdate": "Actualizar",
+  "publishUpdate": "Publicar cambios",
   "@publishUpdate": {
     "description": "Button: publishes the drive or folder again, starting from its look."
   },
@@ -5304,7 +5304,7 @@
   "@publishEarlierVersions": {
     "description": "Heading of the list of earlier versions of a web page."
   },
-  "publishUpdateNote": "Una actualización recibe un enlace nuevo. Los enlaces anteriores siguen funcionando.",
+  "publishUpdateNote": "Al publicar cambios se crea un enlace nuevo. Los enlaces anteriores siguen funcionando.",
   "@publishUpdateNote": {
     "description": "Note in the management view."
   },
@@ -5425,7 +5425,7 @@
   "@publishFileKeyInLink": {
     "description": "Under the link of a published private file page."
   },
-  "publishFileOutOfDate": "Esta página muestra una versión anterior del archivo. Actualízala para mostrar la actual.",
+  "publishFileOutOfDate": "Esta página muestra una versión anterior del archivo. Publica los cambios para mostrar la actual.",
   "@publishFileOutOfDate": {
     "description": "In the published view of a file page made from an older version of the file."
   },
@@ -6372,6 +6372,9 @@
   "@arnsPointsToPublication": {
     "description": "The name points at a publication."
   },
+  "arnsPointsToOlderPublication": "Apunta a una versión anterior de una publicación",
+  "arnsMoveToNewest": "Mover a la versión más reciente",
+  "arnsOnEarlierVersion": "En una versión anterior",
   "arnsUseThisName": "Usar este nombre",
   "@arnsUseThisName": {
     "description": "Prompt for an unused name."
@@ -6498,37 +6501,39 @@
   "@arnsCostNoteMove": {
     "description": "What the cost covers when a name moves."
   },
-  "arnsFlowNameNotSet": "La carga terminó, pero {names} no se cambió. Revisa tus nombres e inténtalo de nuevo desde su menú.",
-  "@arnsFlowNameNotSet": {
-    "description": "A flow's name change failed after the upload succeeded.",
-    "placeholders": {
-      "names": {
-        "type": "String"
-      }
-    }
-  },
-  "arnsLeaveOnOldVersion": "Dejar el nombre en la versión anterior",
-  "@arnsLeaveOnOldVersion": {
-    "description": "Checkbox in a new-version flow."
-  },
-  "arnsMovesToNewVersion": "{name} pasa a la versión nueva",
-  "@arnsMovesToNewVersion": {
-    "description": "A name follows a new version.",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "arnsStaysOnOldVersion": "{name} se queda en la versión anterior",
-  "@arnsStaysOnOldVersion": {
-    "description": "The name is left on the old version.",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
+  "arnsFlowNamesRow": "{count, plural, =1{Nombre} other{Nombres}}",
+  "@arnsFlowNamesRow": {"description": "Title of the name row in a flow when the item already has names.", "placeholders": {"count": {"type": "int"}}},
+  "arnsMoveHere": "{count, plural, =1{pasa aquí} other{pasan aquí}}",
+  "@arnsMoveHere": {"description": "Name row summary: the names move to the new version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsStayOnOldVersion": "{count, plural, =1{se queda en la versión anterior} other{se quedan en la versión anterior}}",
+  "@arnsStayOnOldVersion": {"description": "Name row summary: the names are left on the old version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsNamesMoveHere": "{count, plural, =1{1 pasa aquí} other{{count} pasan aquí}}",
+  "@arnsNamesMoveHere": {"description": "Name row summary with several names: how many move to the new version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsNamesStay": "{count, plural, =1{1 se queda en la versión anterior} other{{count} se quedan en la versión anterior}}",
+  "@arnsNamesStay": {"description": "Name row summary with several names: how many are left on the old version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsNamesAdded": "{count, plural, =1{1 añadido} other{{count} añadidos}}",
+  "@arnsNamesAdded": {"description": "Name row summary with several names: how many more names will point at the new version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsShowsEarlierVersion": "{count, plural, =1{{name} muestra una versión anterior.} other{{count} nombres muestran una versión anterior.}}",
+  "@arnsShowsEarlierVersion": {"description": "Published to web: names that point at an earlier version of the page. name is the first, as a host like blog_acme.ar.io.", "placeholders": {"count": {"type": "int"}, "name": {"type": "String"}}},
+  "arnsMoveItHere": "{count, plural, =1{Moverlo aquí} other{Moverlos aquí}}",
+  "@arnsMoveItHere": {"description": "Action: point those names at the page's newest version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsMoveHereQuestion": "{count, plural, =1{¿Mover {name} a esta versión?} other{¿Mover {count} nombres a esta versión?}}",
+  "@arnsMoveHereQuestion": {"description": "Confirm before moving names to the newest version, above its cost.", "placeholders": {"count": {"type": "int"}, "name": {"type": "String"}}},
+  "arnsNowShowsThisVersion": "{count, plural, =1{{name} ya muestra esta versión.} other{{count} nombres ya muestran esta versión.}}",
+  "@arnsNowShowsThisVersion": {"description": "After moving names to the newest version.", "placeholders": {"count": {"type": "int"}, "name": {"type": "String"}}},
+  "publishPermanentLink": "Enlace permanente",
+  "@publishPermanentLink": {"description": "Published to web: the page's ardrive.net link, folded under its name."},
+  "arnsAddAnotherName": "Añadir otro nombre",
+  "arnsPlusForNames": "{count, plural, =1{Más {cost} por el nombre} other{Más {cost} por los nombres}}",
+  "@arnsPlusForNames": {"description": "Under a flow's cost: what the name changes add.", "placeholders": {"count": {"type": "int"}, "cost": {"type": "String"}}},
+  "arnsLeaveOnOldVersion": "{count, plural, =1{Dejar el nombre en la versión anterior} other{Dejar los nombres en la versión anterior}}",
+  "@arnsLeaveOnOldVersion": {"description": "Checkbox in a new-version flow.", "placeholders": {"count": {"type": "int"}}},
+  "arnsFollowingMovesHere": "Pasa aquí",
+  "arnsFollowingStays": "Se queda en la versión anterior",
+  "arnsNamesCheckFailed": "No se pudieron leer tus nombres, así que ninguno se moverá.",
+  "arnsFlowNameNotChanged": "No se pudo cambiar {names}. Inténtalo de nuevo o hazlo más tarde en Nombres.",
+  "@arnsFlowNameNotChanged": {"description": "A flow's name change failed after the item was saved; the notice offers Try again.", "placeholders": {"names": {"type": "String"}}},
+  "arnsNamesCheckPartial": "No se pudieron leer tus nombres, así que un nombre que no aparezca aquí se queda en la versión anterior.",
   "arnsNoNameThisTime": "No añadir un nombre",
   "@arnsNoNameThisTime": {
     "description": "Clears the optional name in a flow."
@@ -6590,10 +6595,6 @@
         "type": "String"
       }
     }
-  },
-  "webPagesUpdatePage": "Actualizar página",
-  "@webPagesUpdatePage": {
-    "description": "Web pages menu: publish a new version of the page."
   },
   "webPagesOpenFolder": "Abrir carpeta",
   "@webPagesOpenFolder": {
@@ -8681,9 +8682,8 @@
   "publishAppBlockCtrIndex": "Estas páginas abren la app, así que no pueden ser archivos grandes de este tipo. Vuelve a subirlas como archivos más pequeños y luego publica:",
   "publishAppBlockNewerPending": "{count, plural, =1{1 archivo tiene una versión más reciente que aún no está confirmada en Arweave. Podrás publicar cuando lo esté, normalmente en menos de una hora.} other{{count} archivos tienen una versión más reciente que aún no está confirmada en Arweave. Podrás publicar cuando lo esté, normalmente en menos de una hora.}}",
   "publishAppEarlierUsed": "Versión anterior usada: {paths}",
-  "publishUpdateAppTitle": "Actualizar aplicación",
+  "publishUpdateAppTitle": "Publicar cambios",
   "publishOpenApp": "Abrir aplicación",
-  "webPagesUpdateApp": "Actualizar aplicación",
   "publishStepFilesApp": "Firmando los archivos de la aplicación",
   "publishStepWarmUpApp": "Preparando la aplicación",
   "publishAppKeyNotRead": "No se pudo leer la clave de esta aplicación.",
