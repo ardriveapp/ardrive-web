@@ -100,9 +100,10 @@ class _Keys implements FileKeyRing {
   final Set<String> missing;
 
   @override
-  Future<SecretKey?> keyFor(String fileId) async => missing.contains(fileId)
-      ? null
-      : SecretKey(List.filled(32, fileId.hashCode & 255));
+  Future<SecretKey?> keyFor(String fileId, {String? dataTxId}) async =>
+      missing.contains(fileId)
+          ? null
+          : SecretKey(List.filled(32, fileId.hashCode & 255));
 }
 
 class _Lookup {

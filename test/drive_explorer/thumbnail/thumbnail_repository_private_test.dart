@@ -13,6 +13,7 @@ import 'package:ardrive_uploader/ardrive_uploader.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+import '../../test_utils/drive_key_stubs.dart';
 
 class _Arweave extends Mock implements ArweaveService {}
 
@@ -51,8 +52,8 @@ void main() {
     known = {'t1', 't2'};
     when(() => auth.currentUser)
         .thenThrow(const AuthenticationUserIsNotLoggedInException());
-    when(() => dao.getDriveKeyFromMemory(any()))
-        .thenAnswer((_) async => DriveKey(SecretKey([1, 2, 3]), false));
+    stubDriveKeys(dao,
+        driveKey: DriveKey(SecretKey(List.filled(32, 1)), false));
     when(() => dao.getFileKey(any(), any()))
         .thenAnswer((_) async => SecretKey([4, 5, 6]));
     when(() => downloader.downloadToMemory(
@@ -134,7 +135,8 @@ void main() {
           cipherIvString: any(named: 'cipherIvString'),
         )).captured.single as SecretKey;
     expect(await used.extractBytes(), pageKey);
-    verifyNever(() => dao.getDriveKeyFromMemory(any()));
+    verifyNever(
+        () => dao.getDriveKeyRing(any(), profileKey: any(named: 'profileKey')));
     verifyNever(() => dao.getFileKey(any(), any()));
   });
 

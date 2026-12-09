@@ -23,6 +23,7 @@ extension FolderRevisionCompanionExtensions on FolderRevisionsCompanion {
         isHidden: isHidden,
         // TODO: path is not used in the app, so it's not necessary to set it
         path: '',
+        driveKeyId: driveKeyId,
       );
 
   /// Returns a [NetworkTransactionsCompanion] representing the metadata transaction
@@ -49,6 +50,7 @@ extension FolderEntityExtensions on FolderEntity {
         customGQLTags: Value(customGqlTagsAsString),
         customJsonMetadata: Value(customJsonMetadataAsString),
         isHidden: Value(isHidden ?? false),
+        driveKeyId: Value(driveKeyId),
       );
 
   /// Returns the action performed on the folder that lead to the new revision.

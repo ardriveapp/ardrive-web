@@ -34,6 +34,11 @@ part 'drive_order.dart';
 part 'folder_node.dart';
 part 'folder_with_contents.dart';
 
+/// Which of a drive's keys a file's metadata and data are under: a
+/// `Drive-Key-Id`, null for the original key. [dataDriveKeyId] null means
+/// the data is under the metadata's key.
+typedef FileKeyIds = ({String? driveKeyId, String? dataDriveKeyId});
+
 @DriftAccessor(include: {'../../queries/drive_queries.drift'})
 class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
   final _uuid = const Uuid();
@@ -475,6 +480,14 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
         ));
 
     if (row == null || row.encryptedKey == null || profileKey == null) {
+      // As [getDriveKey]: a signed-in profile's private row with no key has
+      // its key in memory only when kept for this session.
+      if (row != null &&
+          profileKey != null &&
+          row.privacy == DrivePrivacyTag.private &&
+          !_sessionHeldDriveIds.contains(driveId)) {
+        return null;
+      }
       final inMemory = await getDriveKeyFromMemory(driveId);
       if (inMemory == null) return null;
       final bytes = await inMemory.key.extractBytes();
@@ -1486,6 +1499,88 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     }
 
     return getDriveKey(driveId, profileKey);
+  }
+
+  /// [fileId]'s newest stored revision made before [before]: what a revision
+  /// a held transaction gave up late follows.
+  Future<FileRevisionsCompanion?> fileRevisionBefore({
+    required String driveId,
+    required String fileId,
+    required DateTime before,
+  }) async {
+    final row = await (select(fileRevisions)
+          ..where((r) =>
+              r.driveId.equals(driveId) &
+              r.fileId.equals(fileId) &
+              r.dateCreated.isSmallerThanValue(before))
+          ..orderBy([(r) => OrderingTerm.desc(r.dateCreated)])
+          ..limit(1))
+        .getSingleOrNull();
+    return row?.toCompanion(true);
+  }
+
+  /// [folderId]'s newest stored revision made before [before]. See
+  /// [fileRevisionBefore].
+  Future<FolderRevisionsCompanion?> folderRevisionBefore({
+    required String driveId,
+    required String folderId,
+    required DateTime before,
+  }) async {
+    final row = await (select(folderRevisions)
+          ..where((r) =>
+              r.driveId.equals(driveId) &
+              r.folderId.equals(folderId) &
+              r.dateCreated.isSmallerThanValue(before))
+          ..orderBy([(r) => OrderingTerm.desc(r.dateCreated)])
+          ..limit(1))
+        .getSingleOrNull();
+    return row?.toCompanion(true);
+  }
+
+  /// The drive's newest stored revision made before [before]. See
+  /// [fileRevisionBefore].
+  Future<DriveRevisionsCompanion?> driveRevisionBefore({
+    required String driveId,
+    required DateTime before,
+  }) async {
+    final row = await (select(driveRevisions)
+          ..where((r) =>
+              r.driveId.equals(driveId) &
+              r.dateCreated.isSmallerThanValue(before))
+          ..orderBy([(r) => OrderingTerm.desc(r.dateCreated)])
+          ..limit(1))
+        .getSingleOrNull();
+    return row?.toCompanion(true);
+  }
+
+  /// Which of [driveId]'s keys [fileId] is under, as sync recorded it: the
+  /// key of its metadata and the key of its data (docs/ArweaveFS.md, "Drive
+  /// key versions"). Of the file as it is now or, with [dataTxId], of its
+  /// newest revision with that data. Null when this device has no such row.
+  Future<FileKeyIds?> fileKeyIds({
+    required String driveId,
+    required String fileId,
+    String? dataTxId,
+  }) async {
+    if (dataTxId == null) {
+      final row = await (select(fileEntries)
+            ..where((f) => f.driveId.equals(driveId) & f.id.equals(fileId)))
+          .getSingleOrNull();
+      return row == null
+          ? null
+          : (driveKeyId: row.driveKeyId, dataDriveKeyId: row.dataDriveKeyId);
+    }
+    final row = await (select(fileRevisions)
+          ..where((r) =>
+              r.driveId.equals(driveId) &
+              r.fileId.equals(fileId) &
+              r.dataTxId.equals(dataTxId))
+          ..orderBy([(r) => OrderingTerm.desc(r.dateCreated)])
+          ..limit(1))
+        .getSingleOrNull();
+    return row == null
+        ? null
+        : (driveKeyId: row.driveKeyId, dataDriveKeyId: row.dataDriveKeyId);
   }
 
   /// Returns the encryption key for the specified file.

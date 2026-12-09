@@ -182,6 +182,8 @@ class ProfileFileDownloadCubit extends FileDownloadCubit {
         driveId: drive.driveId,
         fileId: _file.id,
         cipherKey: cipherKey,
+        // This revision's data, which may be under an earlier key.
+        dataTxId: _file.txId,
       );
 
       if (fileKey == null) {

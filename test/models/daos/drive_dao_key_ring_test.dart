@@ -162,6 +162,23 @@ void main() {
     expect(await dao.hasKeyVersions(driveId), isTrue);
   });
 
+  test(
+      'signed in, a private row with no key gets no ring from memory unless '
+      'kept for the session, as getDriveKey', () async {
+    await dao.writeDriveEntity(
+      name: 'drive',
+      entity: entity(driveId),
+      driveKey: DriveKey(second.key, true),
+    );
+    await dao.putDriveKeyInMemory(
+        driveID: driveId, driveKey: DriveKey(second.key, true));
+
+    expect(await dao.getDriveKeyRing(driveId, profileKey: deviceKey), isNull);
+    expect(await dao.getDriveKey(driveId, deviceKey), isNull);
+    // A visitor still opens with what is in memory.
+    expect(await dao.getDriveKeyRing(driveId), isNotNull);
+  });
+
   test('"Forget on this device" moves the whole ring to memory', () async {
     await remember(driveId, ring);
     await newSession();

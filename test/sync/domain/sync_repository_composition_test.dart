@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/drive_state/domain/drive_state_format_version.dart';
 import 'package:ardrive/core/crypto/crypto.dart' show DriveKey;
 import 'package:ardrive/drive_state/data/drive_state_discovery.dart';
@@ -110,6 +111,18 @@ class _FailingDriveDao extends DriveDao {
     }
     return super.updateFileEntries(entries);
   }
+}
+
+/// A drive whose keys don't load: a stored earlier key that won't unwrap.
+class _RingFailsDriveDao extends DriveDao {
+  _RingFailsDriveDao(super.db);
+
+  @override
+  Future<DriveKeyRing?> getDriveKeyRing(
+    DriveID driveId, {
+    SecretKey? profileKey,
+  }) =>
+      throw StateError('an earlier key did not unwrap');
 }
 
 class _AcceptingValidation implements SnapshotValidationService {
@@ -234,6 +247,9 @@ void main() {
   /// repeats. This is where "covered exactly once" stops being arithmetic
   /// about ranges and becomes a count of deliveries.
   late List<String> deliveredTxIds;
+
+  /// The keys each parse was given to open the drive's entities with.
+  late List<DriveKeyRing?> ringsGiven;
 
   Map<String, dynamic> nodeJson(_PlantedTx tx) => {
         'id': tx.txId,
@@ -448,6 +464,7 @@ void main() {
     plantedInGql = [];
     undecodable = {};
     deliveredTxIds = [];
+    ringsGiven = [];
     snapshotQueryMins = [];
     gatewayHonoursMinBlockHeight = true;
 
@@ -568,11 +585,13 @@ void main() {
           any(),
           any(),
           driveId: any(named: 'driveId'),
+          ring: any(named: 'ring'),
           ownerAddress: any(named: 'ownerAddress'),
           currentBlockHeight: any(named: 'currentBlockHeight'),
           onEntityFetched: any(named: 'onEntityFetched'),
           cancellationToken: any(named: 'cancellationToken'),
         )).thenAnswer((invocation) async {
+      ringsGiven.add(invocation.namedArguments[#ring] as DriveKeyRing?);
       final txs = invocation.positionalArguments[0]
           as List<DriveEntityHistoryTransactionModel>;
       final known = {
@@ -629,6 +648,56 @@ void main() {
   tearDown(() async {
     await db.close();
     await producerDb.close();
+  });
+
+  test('the parse is given every key this device holds for the drive',
+      () async {
+    plantedInGql.add(const _PlantedTx(fileId: 'file-from-gql', height: 1900));
+
+    await sync();
+
+    expect(ringsGiven, isNotEmpty);
+    expect(ringsGiven, everyElement(isA<DriveKeyRing>()));
+    expect(await ringsGiven.first!.current.key.extractBytes(),
+        await driveKey.extractBytes());
+  });
+
+  group('when the drive\'s keys don\'t load', () {
+    Future<List<SyncProgress>> syncWithRingFailing() async {
+      final dao = _RingFailsDriveDao(db);
+      await dao.putDriveKeyInMemory(
+        driveID: driveId,
+        driveKey: DriveKey(driveKey, false),
+      );
+      buildRepository(enableSyncFromDriveState: false, driveDao: dao);
+      return sync();
+    }
+
+    Future<int?> watermark() async =>
+        (await db.driveDao.driveById(driveId: driveId).getSingle())
+            .lastBlockHeight;
+
+    test('a drive whose password changed is not synced with one key', () async {
+      plantedInGql.add(const _PlantedTx(fileId: 'file-from-gql', height: 1900));
+      await db.driveDao.markKeyVersions(driveId);
+
+      final progress = await syncWithRingFailing();
+
+      expect(progress.last.failedDriveIds, contains(driveId));
+      expect(ringsGiven, isEmpty, reason: 'nothing was parsed');
+      expect(await watermark(), localWatermark);
+    });
+
+    test('a drive whose password never changed syncs with its one key',
+        () async {
+      plantedInGql.add(const _PlantedTx(fileId: 'file-from-gql', height: 1900));
+
+      final progress = await syncWithRingFailing();
+
+      expect(progress.last.failedDriveIds, isEmpty);
+      expect(ringsGiven, isNotEmpty);
+      expect(ringsGiven, everyElement(equals(null)));
+    });
   });
 
   group('an artifact and snapshots above it', () {

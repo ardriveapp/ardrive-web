@@ -36,6 +36,10 @@ const allowed = <String, ({int calls, String why})>{
   ),
   'lib/blocs/pin_file/pin_file_bloc.dart': (calls: 1, why: 'pin'),
   'lib/utils/upload_plan_utils.dart': (calls: 1, why: 'upload'),
+  'lib/services/arweave/arweave_service.dart': (
+    calls: 1,
+    why: "sync: which ring key a file's dataKey was made from"
+  ),
 };
 
 final _call = RegExp(r'(?<![\w$])(getFileKey|deriveFileKey)\s*\(');

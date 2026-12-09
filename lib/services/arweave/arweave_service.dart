@@ -882,6 +882,40 @@ class ArweaveService {
     await Future.wait(List.generate(workerCount, (_) => worker()));
   }
 
+  /// Sets [file]'s [FileEntity.dataDriveKeyId] from its `dataKey`: the id of
+  /// the ring key whose file key it is, or [FileEntity.dataKeyUnmatched]
+  /// when none is. No `dataKey`, nothing to do: the data is under the key of
+  /// the metadata.
+  Future<void> _matchDataKey(FileEntity file, DriveKeyRing ring) async {
+    final dataKey = file.dataKey;
+    if (dataKey == null) return;
+    final List<int> bytes;
+    try {
+      bytes = base64Url.decode(base64Url.normalize(dataKey));
+    } catch (_) {
+      file.dataDriveKeyId = FileEntity.dataKeyUnmatched;
+      return;
+    }
+    for (final k in ring.keys) {
+      final derived =
+          await (await _crypto.deriveFileKey(k.key, file.id!)).extractBytes();
+      if (_sameBytes(derived, bytes)) {
+        file.dataDriveKeyId = k.id;
+        return;
+      }
+    }
+    file.dataDriveKeyId = FileEntity.dataKeyUnmatched;
+  }
+
+  static bool _sameBytes(List<int> a, List<int> b) {
+    if (a.length != b.length) return false;
+    var diff = 0;
+    for (var i = 0; i < a.length; i++) {
+      diff |= a[i] ^ b[i];
+    }
+    return diff == 0;
+  }
+
   /// Get the metadata of transactions
   ///
   /// mounts the `blockHistory`
@@ -900,6 +934,12 @@ class ArweaveService {
     int lastBlockHeight, {
     required String ownerAddress,
     required DriveID driveId,
+
+    /// Every key of the drive this device holds. Each entity is opened with
+    /// the key its `Drive-Key-Id` names, then the rest of the ring
+    /// (docs/ArweaveFS.md, "Drive key versions"). Without it, [driveKey]
+    /// alone, as the drive's original key.
+    DriveKeyRing? ring,
     int? currentBlockHeight,
     void Function()? onEntityFetched,
 
@@ -1015,26 +1055,57 @@ class ArweaveService {
           await metadataCache.put(transaction.id, rawEntityData);
         }
 
-        Entity? entity;
-        if (entityType == EntityTypeTag.drive) {
-          entity = await DriveEntity.fromTransaction(
-              transaction, _crypto, rawEntityData, driveKey);
-        } else if (entityType == EntityTypeTag.folder) {
-          entity = await FolderEntity.fromTransaction(
-              transaction, _crypto, rawEntityData, driveKey);
-        } else if (entityType == EntityTypeTag.file) {
-          entity = await FileEntity.fromTransaction(
-            transaction,
-            rawEntityData,
-            driveKey: driveKey,
-            crypto: _crypto,
-          );
+        // The keys to try, in order, with the id each one is recorded as.
+        final keyIdTag = tags[driveKeyIdTag]?.toLowerCase();
+        final List<(String?, SecretKey?)> keys = driveKey == null
+            ? [(null, null)]
+            : ring == null
+                ? [(null, driveKey)]
+                : [
+                    for (final k in ring.inTrialOrder(keyIdTag))
+                      (k.id == originalDriveKeyId ? null : k.id, k.key),
+                  ];
 
-          if (entity is FileEntity) {
-            if (entity.assignedNames != null) {
-              logger
-                  .d('FileEntity has assigned names: ${entity.assignedNames}');
-            }
+        Future<Entity?> parse(SecretKey? key) async {
+          if (entityType == EntityTypeTag.drive) {
+            return DriveEntity.fromTransaction(
+                transaction, _crypto, rawEntityData, key);
+          } else if (entityType == EntityTypeTag.folder) {
+            return FolderEntity.fromTransaction(
+                transaction, _crypto, rawEntityData, key);
+          } else if (entityType == EntityTypeTag.file) {
+            return FileEntity.fromTransaction(
+              transaction,
+              rawEntityData,
+              driveKey: key,
+              crypto: _crypto,
+            );
+          }
+          return null;
+        }
+
+        Entity? entity;
+        for (var k = 0; k < keys.length; k++) {
+          try {
+            entity = await parse(keys[k].$2);
+            entity?.driveKeyId = keys[k].$1;
+            break;
+          } on EntityTransactionParseException catch (e) {
+            // Another key may open it; anything else is broken whatever the
+            // key. The last key's refusal goes on as before.
+            if (!e.keyRejected || k == keys.length - 1) rethrow;
+          }
+        }
+        if (entity is FileEntity && driveKey != null) {
+          // No ring (none loaded, or the drive has none): the original key,
+          // which is what opened it, is the one key to match.
+          await _matchDataKey(entity,
+              ring ?? DriveKeyRing.original(await driveKey.extractBytes()));
+        }
+
+        if (entity is FileEntity) {
+          if (entity.assignedNames != null) {
+            logger.d('FileEntity has assigned names: ${entity.assignedNames}');
           }
         } else if (entityType == EntityTypeTag.snapshot) {
           // TODO: instantiate entity and add to blockHistory

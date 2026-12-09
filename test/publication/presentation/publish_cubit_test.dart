@@ -2029,7 +2029,7 @@ class _CountingRing implements FileKeyRing {
   final _CountingFileKeys _keys;
 
   @override
-  Future<SecretKey?> keyFor(String fileId) {
+  Future<SecretKey?> keyFor(String fileId, {String? dataTxId}) {
     _keys.derived++;
     return _ring.keyFor(fileId);
   }

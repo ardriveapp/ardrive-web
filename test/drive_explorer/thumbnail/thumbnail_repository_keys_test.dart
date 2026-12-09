@@ -14,6 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
 import '../../test_utils/mocks.dart';
+import '../../test_utils/drive_key_stubs.dart';
 
 class _MockDownloader extends Mock implements ArDriveDownloader {}
 
@@ -119,25 +120,26 @@ void main() {
     final cipherKey = SecretKey(List.filled(32, 1));
     when(() => user.cipherKey).thenReturn(cipherKey);
     when(() => auth.currentUser).thenReturn(user);
-    when(() => driveDao.getDriveKey('drive', cipherKey))
-        .thenAnswer((_) async => driveKey);
+    stubDriveKeys(driveDao,
+        driveId: 'drive', driveKey: driveKey, profileKey: cipherKey);
 
     final data = await repository.getThumbnail(fileDataTableItem: item);
 
     expect(data.data, [1, 2]);
     expect(keyUsed(), same(fileKey));
-    verifyNever(() => driveDao.getDriveKeyFromMemory(any()));
+    // Never as a visitor, whose keys are in memory.
+    verifyNever(() => driveDao.getDriveKeyRing(any(), profileKey: null));
   });
 
   test('a visitor decrypts with the drive key held in memory', () async {
     when(() => auth.currentUser)
         .thenThrow(const AuthenticationUserIsNotLoggedInException());
-    when(() => driveDao.getDriveKeyFromMemory('drive'))
-        .thenAnswer((_) async => driveKey);
+    stubDriveKeys(driveDao, driveId: 'drive', driveKey: driveKey);
 
     await repository.getThumbnail(fileDataTableItem: item);
 
     expect(keyUsed(), same(fileKey));
-    verifyNever(() => driveDao.getDriveKey(any(), any()));
+    verifyNever(() => driveDao.getDriveKeyRing(any(),
+        profileKey: any(named: 'profileKey', that: isA<SecretKey>())));
   });
 }

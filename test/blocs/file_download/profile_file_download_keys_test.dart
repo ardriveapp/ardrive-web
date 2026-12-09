@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
 import '../../test_utils/mocks.dart';
+import '../../test_utils/drive_key_stubs.dart';
 
 class _MockDownloader extends Mock implements ArDriveDownloader {}
 
@@ -116,8 +117,8 @@ void main() {
 
   test('a signed-in owner downloads with the key of their stored drive key',
       () async {
-    when(() => driveDao.getDriveKey('drive', cipherKey))
-        .thenAnswer((_) async => driveKey);
+    stubDriveKeys(driveDao,
+        driveId: 'drive', driveKey: driveKey, profileKey: cipherKey);
 
     await cubit().download(cipherKey);
 
@@ -125,14 +126,15 @@ void main() {
     expect(s.key, same(fileKey));
     expect(s.cipher, 'AES256-GCM');
     expect(s.iv, 'the-iv');
-    verifyNever(() => driveDao.getDriveKeyFromMemory(any()));
+    // Never as a visitor, whose keys are in memory.
+    verifyNever(() => driveDao.getDriveKeyRing(any(), profileKey: null));
   });
 
   test(
       'a file stored gzipped is downloaded with its encoding, so the '
       'downloader decodes it', () async {
-    when(() => driveDao.getDriveKey('drive', cipherKey))
-        .thenAnswer((_) async => driveKey);
+    stubDriveKeys(driveDao,
+        driveId: 'drive', driveKey: driveKey, profileKey: cipherKey);
 
     await cubit(
       forFile: createMockFile(
@@ -147,8 +149,8 @@ void main() {
   });
 
   test('a plain file is downloaded with no encoding', () async {
-    when(() => driveDao.getDriveKey('drive', cipherKey))
-        .thenAnswer((_) async => driveKey);
+    stubDriveKeys(driveDao,
+        driveId: 'drive', driveKey: driveKey, profileKey: cipherKey);
 
     await cubit().download(cipherKey);
 
@@ -156,18 +158,17 @@ void main() {
   });
 
   test('a visitor downloads with the drive key held in memory', () async {
-    when(() => driveDao.getDriveKeyFromMemory('drive'))
-        .thenAnswer((_) async => driveKey);
+    stubDriveKeys(driveDao, driveId: 'drive', driveKey: driveKey);
 
     await cubit().download(null);
 
     expect(started().key, same(fileKey));
-    verifyNever(() => driveDao.getDriveKey(any(), any()));
+    verifyNever(() => driveDao.getDriveKeyRing(any(),
+        profileKey: any(named: 'profileKey', that: isA<SecretKey>())));
   });
 
   test('with no drive key the download fails and never starts', () async {
-    when(() => driveDao.getDriveKeyFromMemory('drive'))
-        .thenAnswer((_) async => null);
+    stubDriveKeys(driveDao, driveId: 'drive', driveKey: null);
     final c = cubit();
 
     await c.download(null);

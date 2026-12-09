@@ -22,6 +22,7 @@ import 'package:http/http.dart' as http;
 import 'package:mocktail/mocktail.dart';
 
 import '../../test_utils/utils.dart';
+import '../../test_utils/drive_key_stubs.dart';
 
 class MockDataGatewayFallback extends Mock implements DataGatewayFallback {}
 
@@ -611,8 +612,7 @@ void main() {
         // No profile and no drive key in memory: there is no way to read this
         // file, so there is no reason to ask a gateway for it.
         when(() => mockProfileCubit.state).thenReturn(ProfileLoggingOut());
-        when(() => mockDriveDao.getDriveKeyFromMemory(driveId))
-            .thenAnswer((_) async => null);
+        stubDriveKeys(mockDriveDao, driveId: driveId, driveKey: null);
 
         return FsEntryPreviewCubit(
           driveId: driveId,
@@ -1038,8 +1038,7 @@ void main() {
         // No profile and no drive key in memory: there is no way to read this
         // file, so its ciphertext is not this page's to request.
         when(() => mockProfileCubit.state).thenReturn(ProfileLoggingOut());
-        when(() => mockDriveDao.getDriveKeyFromMemory(driveId))
-            .thenAnswer((_) async => null);
+        stubDriveKeys(mockDriveDao, driveId: driveId, driveKey: null);
 
         return FsEntryPreviewCubit(
           driveId: driveId,
@@ -1400,8 +1399,9 @@ void main() {
         if (asked++ == 0) throw Exception('database is locked');
         return ProfileLoggingOut();
       });
-      when(() => mockDriveDao.getDriveKeyFromMemory(driveId))
-          .thenAnswer((_) async => DriveKey(SecretKey([9]), false));
+      stubDriveKeys(mockDriveDao,
+          driveId: driveId,
+          driveKey: DriveKey(SecretKey(List.filled(32, 9)), false));
       when(() => mockDriveDao.getFileKey(fileId, any()))
           .thenAnswer((_) async => SecretKey([1, 2, 3]));
     }
@@ -1480,10 +1480,10 @@ void main() {
       final user = getTestUser();
       when(() => mockProfileCubit.state)
           .thenReturn(ProfileLoggedIn(user: user, useTurbo: false));
-      final driveKey = DriveKey(SecretKey([9]), false);
+      final driveKey = DriveKey(SecretKey(List.filled(32, 9)), false);
       final fileKey = SecretKey([4, 4, 4]);
-      when(() => mockDriveDao.getDriveKey(driveId, user.cipherKey))
-          .thenAnswer((_) async => driveKey);
+      stubDriveKeys(mockDriveDao,
+          driveId: driveId, driveKey: driveKey, profileKey: user.cipherKey);
       when(() => mockDriveDao.getFileKey(fileId, driveKey.key))
           .thenAnswer((_) async => fileKey);
       final cubit = explorerCubit(
@@ -1497,7 +1497,8 @@ void main() {
 
       verify(() => mockCrypto.decryptDataFromTransaction(any(), any(), fileKey))
           .called(greaterThan(0));
-      verifyNever(() => mockDriveDao.getDriveKeyFromMemory(any()));
+      // Never as a visitor, whose keys are in memory.
+      verifyNever(() => mockDriveDao.getDriveKeyRing(any(), profileKey: null));
       await cubit.close();
     });
 
