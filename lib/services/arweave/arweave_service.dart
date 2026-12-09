@@ -1988,6 +1988,9 @@ class ArweaveService {
     int maxRetries = defaultMaxRetries,
     bool configuredGatewayOnly = false,
   }) async {
+    // Tied to this read: a drive it doesn't find is not probed later
+    _newestDriveTxIsKeyed.remove(driveId);
+
     driveOwner ??= await getOwnerForDriveEntityWithId(driveId);
 
     if (driveOwner == null) {
