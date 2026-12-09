@@ -1,3 +1,4 @@
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/drive_state/data/drive_state_discovery.dart';
 import 'package:ardrive/drive_state/data/drive_state_import.dart';
 import 'package:ardrive/drive_state/data/drive_state_sync_source.dart';
@@ -803,6 +804,29 @@ void main() {
 
       expect(await revisionKeys(), [_keyId]);
       expect(await entryKey(), _keyId);
+    });
+
+    test('a key joining while a sync runs still has the history read again',
+        () async {
+      await insertDrive();
+      gatewayReturns([folder(rootFolderId), fileUnder('unmatched')]);
+      await syncToCompletion();
+
+      gatewayReturns([folder(rootFolderId), fileUnder('unmatched')],
+          duringHistory: () => db.driveDao.putDriveKeyRing(
+                driveId: driveId,
+                ring: DriveKeyRing.stored(
+                  current: DriveKeyVersion(_keyId, List.filled(32, 2)),
+                  earlier: [
+                    DriveKeyVersion(originalDriveKeyId, List.filled(32, 1))
+                  ],
+                ),
+              ));
+      await syncToCompletion();
+
+      final drive = await db.driveDao.driveById(driveId: driveId).getSingle();
+      expect(drive.lastBlockHeight, 0,
+          reason: 'the sync that was running must not write over the rewind');
     });
 
     test('records it on an earlier revision, the file keeping its own',

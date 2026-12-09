@@ -414,6 +414,12 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
   /// Rare: only a drive with such a row, and only when a key joins its
   /// ring. A row still unmatched after that stays so until another key
   /// joins.
+  /// How many times [_rewalkIfUnmatched] sent [driveId] back to the start in
+  /// this session; null for none. A sync that began before one must not
+  /// write its own position over it.
+  int? rewalksOf(DriveID driveId) => _rewalks[driveId];
+  final _rewalks = <DriveID, int>{};
+
   Future<void> _rewalkIfUnmatched(DriveID driveId) async {
     final unmatched = await (select(fileRevisions)
           ..where((r) =>
@@ -428,6 +434,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
         syncCursor: Value(null),
       ),
     );
+    _rewalks[driveId] = (_rewalks[driveId] ?? 0) + 1;
   }
 
   /// Records the key ids a sync found ([matched], metadata transaction id to
