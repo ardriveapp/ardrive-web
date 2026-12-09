@@ -103,6 +103,9 @@ class _ArDriveLinkState extends State<ArDriveLink> {
       TextSpan(
         text: widget.text,
         children: [
+          // A word joiner: the icon goes with the last word when the link
+          // wraps, never onto a line of its own.
+          if (widget.external) const TextSpan(text: '\u2060'),
           if (widget.external)
             WidgetSpan(
               alignment: PlaceholderAlignment.middle,
