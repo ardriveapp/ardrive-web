@@ -1790,6 +1790,68 @@ void main() {
     });
 
     test(
+        'a page never carries a key that opens its large data to garbage: '
+        'data tagged with another key blocks it', () async {
+      when(() => repository.readRelease(any()))
+          .thenAnswer((_) async => release(3));
+      final drive = await privateDrive();
+      await db.driveDao.keepDriveKeyForSession(
+          driveId: drive.id,
+          driveKey: DriveKey(SecretKey(List.filled(32, 7)), true));
+      when(() => creation.prepare(
+                driveId: any(named: 'driveId'),
+                driveKey: any(named: 'driveKey'),
+                wallet: any(named: 'wallet'),
+                isCancelled: any(named: 'isCancelled'),
+                pageScope: any(named: 'pageScope'),
+                catalogKey: any(named: 'catalogKey'),
+              ))
+          .thenAnswer((_) async =>
+              DriveStateCreationResult.prepared(PreparedDriveStateArtifact(
+                entity: DriveStateEntity(
+                    id: 'x',
+                    driveId: drive.id,
+                    blockEnd: 1,
+                    dataStart: 0,
+                    dataEnd: 1,
+                    entityCount: 2),
+                driveId: drive.id,
+                driveName: '',
+                entityCount: 2,
+                sizeInBytes: 900,
+                files: const [
+                  (id: 'ffffffff-0000-4000-8000-00000000000c', dataTxId: 'D')
+                ],
+              )));
+      when(() => publisher.sizeOf(any())).thenReturn(5000);
+
+      Future<PublishState> reviewWith(Map<String, String> dataTags) async {
+        final c = cubit(
+            onDrive: drive,
+            fileKeys: FileKeys(
+                driveDao: db.driveDao,
+                tagsOf: (ids) async => {for (final id in ids) id: dataTags}));
+        await c.load();
+        await c.review();
+        final state = c.state;
+        await c.close();
+        return state;
+      }
+
+      final refused = await reviewWith({
+        'Cipher': 'AES256-CTR',
+        'Drive-Key-Id': '3f0e6c1a-8d2b-4f57-9a61-0c5d7e2b4a10',
+      });
+      expect(refused.stage, PublishStage.blocked);
+      expect(refused.blocked, PublishBlock.other);
+      expect(refused.blockedReason, contains('large file'));
+
+      // No tag names the original key: the same data under it is published.
+      final fine = await reviewWith({'Cipher': 'AES256-CTR'});
+      expect(fine.stage, PublishStage.review, reason: fine.failure);
+    });
+
+    test(
         'a catalog bigger than a batch gets every file its own key, and '
         'pricing again derives only the files that are new', () async {
       when(() => repository.readRelease(any()))

@@ -600,7 +600,10 @@ class AppState extends State<App> {
         RepositoryProvider<DriveDao>(
             create: (context) => context.read<Database>().driveDao),
         RepositoryProvider<FileKeys>(
-            create: (context) => FileKeys(driveDao: context.read<DriveDao>())),
+            create: (context) => FileKeys(
+                  driveDao: context.read<DriveDao>(),
+                  tagsOf: arweave.getTagsForTransactions,
+                )),
         RepositoryProvider(create: (_) => ArNSWalletStore()),
         RepositoryProvider(create: (_) => ArNSPendingActionStore()),
         RepositoryProvider<UserRepository>(

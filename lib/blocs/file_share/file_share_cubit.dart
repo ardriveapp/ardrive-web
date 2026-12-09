@@ -142,6 +142,8 @@ class FileShareCubit extends Cubit<FileShareState> {
       if (fileKey == null || dataKey == null) {
         throw StateError('Drive Key not found');
       }
+      // A link must not hand out a key that opens its large data to garbage.
+      await _fileKeys.checkHandedOut({file.dataTxId: dataKey});
     }
 
     _fileName = file.name;
