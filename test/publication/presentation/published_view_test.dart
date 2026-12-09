@@ -1,5 +1,9 @@
 import 'dart:typed_data';
 
+import 'package:ardrive/arns/domain/arns_names.dart';
+import 'package:ardrive/arns/presentation/arns_wallet/arns_wallet_cubit.dart';
+import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog_cubit.dart';
+import 'package:ardrive/arns/presentation/names/arns_names_cubit.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/components/qr_code/qr_code_view.dart';
 import 'package:ardrive/core/activity_tracker.dart';
@@ -8,10 +12,15 @@ import 'package:ardrive/models/models.dart';
 import 'package:ardrive/publication/data/publication_repository.dart';
 import 'package:ardrive/publication/domain/private_page.dart';
 import 'package:ardrive/publication/domain/publication_config.dart';
+import 'package:ardrive/publication/domain/file_page.dart' show linkHasKey;
 import 'package:ardrive/publication/domain/sealed/seal_codec.dart' show b64u;
+import 'package:ardrive/publication/presentation/publish/publish_dialog.dart'
+    show PublishedLink;
 import 'package:ardrive/publication/presentation/publish/published_view.dart';
 import 'package:ardrive/services/config/config.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
+import 'package:ario_sdk/ario_sdk.dart';
+import 'package:bloc_test/bloc_test.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -26,6 +35,15 @@ import '../../test_utils/drive_key_stubs.dart';
 
 class _MockPublicationRepository extends Mock
     implements PublicationRepository {}
+
+class _MockNamesCubit extends MockCubit<ArNSNamesState>
+    implements ArNSNamesCubit {}
+
+class _MockWalletCubit extends MockCubit<ArNSWalletState>
+    implements ArNSWalletCubit {}
+
+class _MockFlowCubit extends MockCubit<ArNSNameDialogState>
+    implements ArNSFlowNameCubit {}
 
 void main() {
   late _MockPublicationRepository repository;
@@ -70,12 +88,59 @@ void main() {
 
   setUpAll(() {
     registerFallbackValue(SecretKey(Uint8List(32)));
+    registerFallbackValue((ArNSNameRecord _) => false);
   });
 
-  Future<void> pump(WidgetTester tester, {Publication? of}) async {
+  /// [named]: one of the user's names on the newest version.
+  Future<void> pump(WidgetTester tester,
+      {Publication? of, String? named}) async {
+    final names = _MockNamesCubit();
+    final wallet = _MockWalletCubit();
+    final flow = _MockFlowCubit();
+    if (named != null) {
+      final latest = (of ?? publication).latest;
+      whenListen(names, const Stream<ArNSNamesState>.empty(),
+          initialState: ArNSNamesState(
+            status: ArNSNamesStatus.loaded,
+            names: [
+              ArNSManagedName(
+                name: named,
+                processId: 'ant',
+                role: ArNSRole.owner,
+                type: ArNSNameType.permabuy,
+                endTimestamp: null,
+                undernameLimit: 10,
+                records: [
+                  ArNSNameRecord(
+                    name: named,
+                    undername: '@',
+                    transactionId: latest.txId,
+                    ttlSeconds: 300,
+                    target: ArNSPublicationItem(
+                      publicationId: latest.publicationId,
+                      driveId: latest.driveId,
+                      scope: latest.scope,
+                      isLatestVersion: true,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ));
+      whenListen(wallet, const Stream<ArNSWalletState>.empty(),
+          initialState: const ArNSWalletState());
+      whenListen(flow, const Stream<ArNSNameDialogState>.empty(),
+          initialState:
+              const ArNSNameDialogState(mode: ArNSNameDialogMode.nameItem));
+      when(() => flow.follow(any())).thenReturn(null);
+    }
     await tester.pumpWidget(
       MultiProvider(
         providers: [
+          if (named != null) ...[
+            BlocProvider<ArNSNamesCubit>.value(value: names),
+            BlocProvider<ArNSWalletCubit>.value(value: wallet),
+          ],
           Provider<PublicationRepository>.value(value: repository),
           Provider<DriveDao>.value(value: driveDao),
           Provider<ConfigService>.value(value: config),
@@ -95,6 +160,7 @@ void main() {
                   folder: null,
                   publication: of ?? publication,
                   onUpdate: () {},
+                  createNames: named == null ? null : (_) => flow,
                 ),
               ),
             ),
@@ -185,8 +251,16 @@ void main() {
       // A link app's link holds its key, behind the reveal.
       expect(find.textContaining('This link holds the app’s key.'),
           findsOneWidget);
-      expect(find.text('Update'), findsOneWidget);
-      expect(find.text('Open app'), findsOneWidget);
+      // Two actions: Publish changes in outline, so it never reads as a way
+      // to leave, then Open app as the primary. The close button closes.
+      ButtonVariant variantOf(String label) => tester
+          .widget<ArDriveButtonNew>(
+              find.widgetWithText(ArDriveButtonNew, label))
+          .variant;
+      expect(variantOf('Publish changes'), ButtonVariant.outline);
+      expect(variantOf('Open app'), ButtonVariant.primary);
+      expect(find.text('Done'), findsNothing);
+      expect(find.bySemanticsLabel('Close'), findsOneWidget);
     });
 
     testWidgets('says when its first page did not open', (tester) async {
@@ -212,6 +286,39 @@ void main() {
       await pump(tester, of: app);
       expect(find.textContaining('couldn’t open the app’s first page'),
           findsNothing);
+    });
+
+    PublishedLink linkLabelled(WidgetTester tester, String label) =>
+        tester.widget<PublishedLink>(find
+            .byWidgetPredicate((w) => w is PublishedLink && w.label == label));
+
+    testWidgets("a link app's name carries its key, as its permanent link does",
+        (tester) async {
+      final content = await read();
+      when(() => repository.readAppContent('LATEST'))
+          .thenAnswer((_) async => content);
+      await pump(tester, of: app, named: 'team');
+
+      final name = linkLabelled(tester, 'Name');
+      expect(name.link, startsWith('https://team.ar.io/'));
+      expect(linkHasKey(name.link), isTrue);
+      expect(name.isSecret, isTrue, reason: 'behind the reveal');
+      expect(name.note, contains('This link holds the app’s key.'));
+    });
+
+    testWidgets("a password app's name has no key in it, safe to post",
+        (tester) async {
+      final content = (await tester
+          .runAsync(() => read(password: 'a long password right here')))!;
+      when(() => repository.readAppContent('LATEST'))
+          .thenAnswer((_) async => content);
+      await pump(tester, of: app, named: 'team');
+
+      final name = linkLabelled(tester, 'Name');
+      expect(name.link, 'https://team.ar.io');
+      expect(linkHasKey(name.link), isFalse);
+      expect(name.needsPassword, isTrue);
+      expect(find.textContaining('k='), findsNothing);
     });
 
     testWidgets('an app with a password has a link that is safe to post',

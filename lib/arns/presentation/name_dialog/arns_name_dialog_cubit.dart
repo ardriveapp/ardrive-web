@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show max;
 
 import 'package:ardrive/arns/data/arns_change_executor.dart';
 import 'package:ardrive/arns/data/arns_file_metadata_writer.dart';
@@ -41,6 +42,7 @@ class ArNSNameDialogCubit extends Cubit<ArNSNameDialogState> {
     ArNSNameableItem? item,
     ArNSRecordChoice? choice,
     ArNSNameableItemSearch? searchItems,
+    String? pickTxId,
     DateTime Function()? clock,
     List<ArNSNameRecord> following = const [],
     Future<bool> Function()? walletMismatch,
@@ -53,6 +55,7 @@ class ArNSNameDialogCubit extends Cubit<ArNSNameDialogState> {
         _metadataWriter = metadataWriter,
         _paymentSource = paymentSource,
         _searchItems = searchItems,
+        _pickTxId = pickTxId,
         _clock = clock ?? DateTime.now,
         super(ArNSNameDialogState(
           mode: mode,
@@ -71,6 +74,10 @@ class ArNSNameDialogCubit extends Cubit<ArNSNameDialogState> {
   final ArNSFileMetadataWriter _metadataWriter;
   final ArNSPaymentSource _paymentSource;
   final ArNSNameableItemSearch? _searchItems;
+
+  /// Picked once the items arrive, if one is there: "Move to newest
+  /// version" opens on the newest version (docs/NAMES.md, "Behind").
+  String? _pickTxId;
   final DateTime Function() _clock;
 
   /// Whether the browser wallet moved to another account than the signed-in
@@ -251,6 +258,17 @@ class ArNSNameDialogCubit extends Cubit<ArNSNameDialogState> {
       final items = await search(query);
       if (isClosed || state.itemQuery != query) return;
       emit(state.copyWith(items: items));
+      final pick = _pickTxId;
+      // From the unfiltered list only: never under a query the user typed.
+      if (pick != null && query.isEmpty && state.item == null) {
+        _pickTxId = null;
+        for (final item in items) {
+          if (item.dataTxId == pick) {
+            pickItem(item);
+            break;
+          }
+        }
+      }
     } catch (e) {
       logger.w('Could not search items to name: $e');
     }

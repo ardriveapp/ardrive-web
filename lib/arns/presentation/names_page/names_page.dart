@@ -1269,7 +1269,24 @@ class ArNSRecordMenu extends StatelessWidget {
           ),
         );
 
+    final newest = record.target?.newestTxId;
+    final behind = newest != null &&
+        newest != record.transactionId &&
+        arnsPointsToKind(record) == ArNSPointsToKind.olderVersion;
+
     final items = [
+      if (behind)
+        item(
+          strings.arnsMoveToNewest,
+          Icons.upgrade,
+          () => showArNSNameDialog(
+            context,
+            mode: ArNSNameDialogMode.pointRecord,
+            choice: choice,
+            pickTxId: newest,
+          ),
+          enabled: !blocked,
+        ),
       item(
         unused ? strings.arnsUseThisName : strings.arnsChange,
         Icons.edit_outlined,

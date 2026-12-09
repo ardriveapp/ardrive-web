@@ -15,11 +15,25 @@ import 'package:flutter/material.dart';
 class ArDriveScrollArea extends StatefulWidget {
   const ArDriveScrollArea({
     super.key,
-    required this.child,
+    required Widget this.child,
     this.padding,
-  });
+  })  : itemCount = 0,
+        itemBuilder = null;
 
-  final Widget child;
+  /// A long list, built a row at a time as it scrolls into view, rather
+  /// than every row up front.
+  const ArDriveScrollArea.builder({
+    super.key,
+    required this.itemCount,
+    required IndexedWidgetBuilder this.itemBuilder,
+    this.padding,
+  }) : child = null;
+
+  final Widget? child;
+
+  /// With [ArDriveScrollArea.builder]: how many rows, and each one.
+  final int itemCount;
+  final IndexedWidgetBuilder? itemBuilder;
 
   /// Padding inside the scroll view, around [child]. The scrollbar sits
   /// outside it, so a right padding keeps the bar off the content.
@@ -86,11 +100,20 @@ class _ArDriveScrollAreaState extends State<ArDriveScrollArea> {
             crossAxisMargin: 10,
             radius: const Radius.circular(2),
             thumbColor: colors.iconLow,
-            child: SingleChildScrollView(
-              controller: _controller,
-              padding: widget.padding,
-              child: widget.child,
-            ),
+            child: widget.itemBuilder != null
+                ? ListView.builder(
+                    controller: _controller,
+                    padding: widget.padding,
+                    // As tall as its rows, up to the height it is given.
+                    shrinkWrap: true,
+                    itemCount: widget.itemCount,
+                    itemBuilder: widget.itemBuilder!,
+                  )
+                : SingleChildScrollView(
+                    controller: _controller,
+                    padding: widget.padding,
+                    child: widget.child,
+                  ),
           ),
         ),
         // Laid over the bottom edge rather than below it, so it takes no

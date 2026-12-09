@@ -88,6 +88,7 @@ class ChargedReviewDialog extends StatefulWidget {
     this.turboUnreachable = false,
     this.leading = const [],
     this.extras = const [],
+    this.costExtras = const [],
     this.lookUpSourceCredits,
     this.creditSharing,
     this.primaryEnabled = true,
@@ -132,6 +133,9 @@ class ChargedReviewDialog extends StatefulWidget {
 
   final List<Widget> leading;
   final List<Widget> extras;
+
+  /// See [UploadReviewDialog.costExtras].
+  final List<Widget> costExtras;
 
   /// Credits on the sign-in wallet, when credits are short. The app's own
   /// lookup when null.
@@ -268,6 +272,7 @@ class _ChargedReviewDialogState extends State<ChargedReviewDialog> {
       files: widget.files,
       leading: widget.leading,
       extras: widget.extras,
+      costExtras: widget.costExtras,
       summary: summary,
       primaryLabel: widget.primaryLabel,
       primaryBusy: widget.busy,
