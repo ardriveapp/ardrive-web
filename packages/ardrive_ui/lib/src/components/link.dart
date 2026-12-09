@@ -78,6 +78,8 @@ class ArDriveLink extends StatefulWidget {
 }
 
 class _ArDriveLinkState extends State<ArDriveLink> {
+  static const _newWindow = ArDriveIconsData.new_window;
+
   var _hovering = false;
   var _focused = false;
 
@@ -103,18 +105,18 @@ class _ArDriveLinkState extends State<ArDriveLink> {
       TextSpan(
         text: widget.text,
         children: [
-          // A word joiner: the icon goes with the last word when the link
-          // wraps, never onto a line of its own.
-          if (widget.external) const TextSpan(text: '\u2060'),
+          // The icon is a character of the icon font, after a no-break
+          // space: it goes with the last word when the link wraps, never
+          // onto a line of its own, as an inline widget would.
           if (widget.external)
-            WidgetSpan(
-              alignment: PlaceholderAlignment.middle,
-              child: Padding(
-                padding: const EdgeInsets.only(left: ArDriveSpacing.xxs),
-                child: ArDriveIcons.newWindow(
-                  size: (style.fontSize ?? 14) * 1.1,
-                  color: color,
-                ),
+            TextSpan(
+              text: '\u202F${String.fromCharCode(_newWindow.codePoint)}',
+              style: TextStyle(
+                fontFamily: _newWindow.fontFamily,
+                package: _newWindow.fontPackage,
+                fontSize: (style.fontSize ?? 14) * 1.1,
+                color: color,
+                decoration: TextDecoration.none,
               ),
             ),
         ],
