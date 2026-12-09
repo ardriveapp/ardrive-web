@@ -351,8 +351,17 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     required DriveKeyRing ring,
     SecretKey? profileKey,
   }) async {
+    final known = {
+      ...?_ringsInMemory[driveId]?.keys.map((k) => k.id),
+      ...await _storedKeyIds(driveId),
+    };
     _ringsInMemory[driveId] = ring;
     if (ring.hasVersions) await markKeyVersions(driveId);
+    // A key this device didn't have may be the one a file's contents were
+    // written with: rows recorded as unmatched are read again.
+    if (ring.keys.any((k) => !known.contains(k.id))) {
+      await _rewalkIfUnmatched(driveId);
+    }
     if (profileKey == null) return;
 
     await transaction(() async {
@@ -379,6 +388,78 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
       await _deleteStoredEarlierKeys(driveId);
       for (final key in earlier) {
         await into(attachedDatabase.driveKeys).insert(key);
+      }
+    });
+  }
+
+  /// The ids of [driveId]'s keys stored on this device, read without
+  /// opening them.
+  Future<Set<String>> _storedKeyIds(DriveID driveId) async {
+    final row = await driveById(driveId: driveId).getSingleOrNull();
+    final rows = await (select(attachedDatabase.driveKeys)
+          ..where((k) => k.driveId.equals(driveId)))
+        .get();
+    return {
+      if (row?.encryptedKey != null) row!.currentKeyId ?? originalDriveKeyId,
+      for (final r in rows) r.keyId,
+    };
+  }
+
+  /// When [driveId] has a file whose contents' key no key on its ring
+  /// matched ([FileEntity.dataKeyUnmatched]), its sync position goes back to
+  /// the start, so the next sync reads its history again with the ring it
+  /// has now and records the key it finds. The device never stores the
+  /// `dataKey` itself, so reading again is the only way to match it.
+  ///
+  /// Rare: only a drive with such a row, and only when a key joins its
+  /// ring. A row still unmatched after that stays so until another key
+  /// joins.
+  /// How many times [_rewalkIfUnmatched] sent [driveId] back to the start in
+  /// this session; null for none. A sync that began before one must not
+  /// write its own position over it.
+  int? rewalksOf(DriveID driveId) => _rewalks[driveId];
+  final _rewalks = <DriveID, int>{};
+
+  Future<void> _rewalkIfUnmatched(DriveID driveId) async {
+    final unmatched = await (select(fileRevisions)
+          ..where((r) =>
+              r.driveId.equals(driveId) &
+              r.dataDriveKeyId.equals(FileEntity.dataKeyUnmatched))
+          ..limit(1))
+        .get();
+    if (unmatched.isEmpty) return;
+    await (update(drives)..where((d) => d.id.equals(driveId))).write(
+      const DrivesCompanion(
+        lastBlockHeight: Value(0),
+        syncCursor: Value(null),
+      ),
+    );
+    _rewalks[driveId] = (_rewalks[driveId] ?? 0) + 1;
+  }
+
+  /// Records the key ids a sync found ([matched], metadata transaction id to
+  /// key id) on [driveId]'s file revisions stored as
+  /// [FileEntity.dataKeyUnmatched]. Others are left as they are.
+  Future<void> matchUnmatchedDataKeys(
+      DriveID driveId, Map<String, String> matched) async {
+    if (matched.isEmpty) return;
+    final unmatched = await (selectOnly(fileRevisions)
+          ..addColumns([fileRevisions.metadataTxId])
+          ..where(fileRevisions.driveId.equals(driveId) &
+              fileRevisions.dataDriveKeyId.equals(FileEntity.dataKeyUnmatched)))
+        .map((r) => r.read(fileRevisions.metadataTxId)!)
+        .get();
+    final found = unmatched.where(matched.containsKey).toSet();
+    if (found.isEmpty) return;
+    await transaction(() async {
+      for (final txId in found) {
+        await (update(fileRevisions)
+              ..where((r) =>
+                  r.driveId.equals(driveId) &
+                  r.metadataTxId.equals(txId) &
+                  r.dataDriveKeyId.equals(FileEntity.dataKeyUnmatched)))
+            .write(
+                FileRevisionsCompanion(dataDriveKeyId: Value(matched[txId])));
       }
     });
   }
