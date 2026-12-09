@@ -1024,28 +1024,27 @@ class _ItemPicker extends StatelessWidget {
             constraints: const BoxConstraints(maxHeight: 240),
             // A scrollbar and a line along the bottom while more waits
             // below, so a row cut by the edge reads as more to scroll to.
-            child: ArDriveScrollArea(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final item in state.items)
-                    ArNSChoiceRow(
-                      selected: state.item == item,
-                      title: item.name,
-                      subtitle: item.isPublication
-                          ? strings.arnsPublication
-                          : item.isManifest
-                              ? strings.arnsDeployment
-                              : null,
-                      leadingIcon: item.isPublication
-                          ? ArDriveIconsData.publish_to_web
-                          : item.isManifest
-                              ? Icons.web_outlined
-                              : Icons.insert_drive_file_outlined,
-                      onTap: () => cubit.pickItem(item),
-                    ),
-                ],
-              ),
+            child: ArDriveScrollArea.builder(
+              // Built as rows scroll into view: a drive can have many files.
+              itemCount: state.items.length,
+              itemBuilder: (context, index) {
+                final item = state.items[index];
+                return ArNSChoiceRow(
+                  selected: state.item == item,
+                  title: item.name,
+                  subtitle: item.isPublication
+                      ? strings.arnsPublication
+                      : item.isManifest
+                          ? strings.arnsDeployment
+                          : null,
+                  leadingIcon: item.isPublication
+                      ? ArDriveIconsData.publish_to_web
+                      : item.isManifest
+                          ? Icons.web_outlined
+                          : Icons.insert_drive_file_outlined,
+                  onTap: () => cubit.pickItem(item),
+                );
+              },
             ),
           ),
       ],

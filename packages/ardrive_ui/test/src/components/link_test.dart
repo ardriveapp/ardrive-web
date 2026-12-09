@@ -78,6 +78,20 @@ void main() {
           hasTapAction: true,
         ));
 
+    // The new-window icon is not part of the name.
+    await tester.pumpWidget(
+        wrap(ArDriveLink(text: 'Docs', onTap: () {}, external: true)));
+    expect(
+        tester.getSemantics(find.byType(ArDriveLink)),
+        matchesSemantics(
+          label: 'Docs',
+          isLink: true,
+          hasEnabledState: true,
+          isEnabled: true,
+          isFocusable: true,
+          hasTapAction: true,
+        ));
+
     await tester.pumpWidget(
         wrap(ArDriveLink(text: 'Copy', onTap: () {}, isAction: true)));
     expect(
@@ -98,7 +112,9 @@ void main() {
     await tester.pumpWidget(
         wrap(ArDriveLink(text: 'Docs', onTap: () {}, external: true)));
     final glyph = String.fromCharCode(ArDriveIconsData.new_window.codePoint);
-    expect(find.textContaining(glyph, findRichText: true), findsOneWidget);
+    final text = tester.widget<RichText>(find.byType(RichText).first).text;
+    // Drawn, though not read out (its semantics label is empty).
+    expect(text.toPlainText(includeSemanticsLabels: false), contains(glyph));
   });
 
   // An inline widget could always break onto a line of its own: a link

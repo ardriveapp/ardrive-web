@@ -121,4 +121,32 @@ void main() {
     await tester.pumpAndSettle();
     expect(moreBelow, findsNothing);
   });
+
+  testWidgets('a long list builds only the rows in view, and shows it scrolls',
+      (tester) async {
+    var built = 0;
+    await tester.pumpWidget(
+      ArDriveApp(
+        builder: (context) => MaterialApp(
+          home: Scaffold(
+            body: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 240),
+              child: ArDriveScrollArea.builder(
+                itemCount: 1000,
+                itemBuilder: (context, i) {
+                  built++;
+                  return SizedBox(height: 48, child: Text('Row $i'));
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(built, lessThan(50));
+    expect(scrollbar(tester).thumbVisibility, isTrue);
+    expect(moreBelow, findsOneWidget);
+  });
 }

@@ -111,6 +111,8 @@ class _ArDriveLinkState extends State<ArDriveLink> {
           if (widget.external)
             TextSpan(
               text: '\u202F${String.fromCharCode(_newWindow.codePoint)}',
+              // Not read out: the icon font's character means nothing aloud.
+              semanticsLabel: '',
               style: TextStyle(
                 fontFamily: _newWindow.fontFamily,
                 package: _newWindow.fontPackage,

@@ -13,9 +13,15 @@ void main() {
 
   test('a shortened ID stays whole', () {
     expect(wrapAddressAtParts('ardrive.net/abc\u2026xyz'),
-        'ardrive.\u200Bnet/abc\u2060\u2026\u2060xyz');
+        'ardrive.\u200Bnet/\u200Babc\u2060\u2026\u2060xyz');
     // The three dots web page links shorten with.
     expect(wrapAddressAtParts('ardrive.net/abc...xyz'),
-        'ardrive.\u200Bnet/abc\u2060.\u2060.\u2060.\u2060xyz');
+        'ardrive.\u200Bnet/\u200Babc\u2060.\u2060.\u2060.\u2060xyz');
+  });
+
+  test('a link breaks after a slash, even before a digit, never in "//"', () {
+    expect(
+        wrapAddressAtParts('ardrive.net/1abc'), 'ardrive.\u200Bnet/\u200B1abc');
+    expect(wrapAddressAtParts('a//b'), 'a//b');
   });
 }
