@@ -135,7 +135,8 @@ class ArNSChoiceRow extends StatelessWidget {
         color: selected
             ? (ArDriveTheme.of(context).themeData.name == 'dark'
                 ? colors.primitives.transparent100_8
-                : colors.primitives.transparent900_8)
+                // A step darker in light: 8% barely showed on the dialog.
+                : colors.primitives.transparent900_12)
             : Colors.transparent,
         child: InkWell(
           onTap: enabled ? onTap : null,
