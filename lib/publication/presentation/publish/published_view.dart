@@ -322,10 +322,10 @@ class _PublishedViewState extends State<PublishedView> {
                 : _fileDataKey);
   }
 
-  /// Whether an earlier version's link can be opened yet: a private file's
-  /// waits for its own keys.
+  /// Whether an earlier version's link can be opened: a private file's only
+  /// with its own keys, once found.
   bool _canOpenEarlier(String txId) =>
-      _canOpen && (!_isPrivateFile || _earlierKeys.containsKey(txId));
+      _canOpen && (!_isPrivateFile || _earlierKeys[txId] != null);
 
   @override
   Widget build(BuildContext context) {

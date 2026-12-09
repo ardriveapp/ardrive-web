@@ -240,14 +240,20 @@ class FileKeys {
     }
     final metadata = tags[shown.metadataTxId];
     if (metadata == null) return null;
-    final detailsKeyId = metadata[driveKeyIdTag]?.toLowerCase();
     final data = tags[shown.dataTxId];
-    return ring.keysByIds(
+    final keys = await ring.keysByIds(
       fileId,
-      detailsKeyId: detailsKeyId,
-      dataKeyId:
-          data == null ? detailsKeyId : data[driveKeyIdTag]?.toLowerCase(),
+      detailsKeyId: metadata[driveKeyIdTag]?.toLowerCase(),
+      dataKeyId: data?[driveKeyIdTag]?.toLowerCase(),
     );
+    // Data the gateway doesn't know yet may be under another key than its
+    // metadata: the key a revision here names for it, if any.
+    return data != null
+        ? keys
+        : (
+            details: keys.details,
+            data: await ring.keyFor(fileId, dataTxId: shown.dataTxId),
+          );
   }
 
   /// The key of a file's newest details (its metadata), which after a

@@ -56,6 +56,9 @@ class _RevisionKeys extends FileKeys {
 
   final shown = <String?>[];
 
+  /// Metadata transactions this device has no keys for.
+  final Set<String> noKeys = {};
+
   @override
   Future<({SecretKey key, SecretKey? dataKey})?> linkKeysFor({
     required String driveId,
@@ -65,6 +68,7 @@ class _RevisionKeys extends FileKeys {
   }) async {
     final r = revision == null ? null : await revision();
     shown.add(r?.metadataTxId);
+    if (noKeys.contains(r?.metadataTxId)) return null;
     return (key: SecretKey(List.filled(32, shown.length)), dataKey: null);
   }
 }
@@ -241,6 +245,53 @@ void main() {
     );
 
     expect(keys.shown, [meta['LATEST'], meta['EARLIER']]);
+  });
+
+  testWidgets('an earlier version without its keys has no Open',
+      (tester) async {
+    const fileId = 'f1f1f1f1-0000-4000-8000-000000000001';
+    final meta = {'E1': 'M' * 43, 'E2': 'K' * 43, 'LATEST': 'N' * 43};
+    when(() => repository.readContent(any())).thenAnswer((i) async {
+      final txId = i.positionalArguments.first as String;
+      return PublishedContent(
+        config: PublicationConfig.parse('''
+{"version":2,"driveId":"${drive.id}","rootFolderId":"${drive.rootFolderId}",
+ "scope":{"type":"file","fileId":"$fileId"},"privacy":"private",
+ "owner":"iKryOeZQMONi2965nKz528htMMN_sBcjlhc-VncoRjA",
+ "file":{"dataTxId":"${'D' * 43}","metadataTxId":"${meta[txId]}",
+  "cipher":"AES256-GCM","cipherIv":"aXZpdml2aXZpdml2"},
+ "title":"Plans","description":"","images":{"social":"social.jpg"},
+ "publishedAt":"2026-10-20T00:00:00Z",
+ "viewer":{"release":"2.92.0","manifest":"${'V' * 43}"}}'''),
+        paths: const {},
+      );
+    });
+    final revisions = _MockRevisions();
+    when(() => revisions.getSingleOrNull()).thenAnswer((_) async => null);
+    when(() => driveDao.latestFileRevisionByFileId(
+        driveId: any(named: 'driveId'),
+        fileId: any(named: 'fileId'))).thenReturn(revisions);
+    final keys = _RevisionKeys(driveDao)..noKeys.add('K' * 43);
+    PublishedVersion version(String txId, int day) => PublishedVersion(
+          txId: txId,
+          publicationId: 'pub-1',
+          driveId: drive.id,
+          scope: const PublicationFileScope(fileId),
+          publishedAt: DateTime.utc(2026, 11, day),
+        );
+
+    await pump(
+      tester,
+      of: Publication(
+          [version('LATEST', 19), version('E1', 2), version('E2', 1)]),
+      file: createMockFileEntry(id: fileId, driveId: drive.id),
+      fileKeys: keys,
+    );
+    await tester.tap(find.textContaining('(2)'));
+    await tester.pumpAndSettle();
+
+    // E1 opens with its own keys; E2, whose keys this device lacks, can't
+    expect(find.text('Open'), findsOneWidget);
   });
 
   testWidgets(
