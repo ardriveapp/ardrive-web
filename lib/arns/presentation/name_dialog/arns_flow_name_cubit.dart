@@ -46,6 +46,7 @@ class ArNSFlowNameCubit extends ArNSNameDialogCubit {
     super.clock,
     super.placeholderTxId,
     this.writesHint = true,
+    this.checkTimeout = const Duration(seconds: 20),
     Future<ArNSNameableItem?> Function(String dataTxId)? resolveItem,
   })  : _resolveItem = resolveItem,
         super(mode: ArNSNameDialogMode.nameItem);
@@ -53,10 +54,14 @@ class ArNSFlowNameCubit extends ArNSNameDialogCubit {
   /// Whether the names go into the file's metadata afterwards; false for a
   /// publication, which writes them into publication.json itself.
   final bool writesHint;
+
+  /// How long the flow waits for its names to be read again. A read still
+  /// running then counts as failed, so the flow is never held by it.
+  final Duration checkTimeout;
   final Future<ArNSNameableItem?> Function(String dataTxId)? _resolveItem;
 
   /// Whether the flow will change any name.
-  bool get hasWork => state.moving.isNotEmpty || _chosen != null;
+  bool get hasWork => state.moving.isNotEmpty || _chosenToAdd != null;
 
   /// The literal names that will point at the new item, for
   /// `publication.json` and the confirm step.
@@ -90,6 +95,9 @@ class ArNSFlowNameCubit extends ArNSNameDialogCubit {
   /// Ready to go: nothing to change, or a priced change the wallet can
   /// approve now.
   bool get ready {
+    // Names on the version being replaced may be missing from what was
+    // read before: the flow waits for them.
+    if (_follows != null && state.checkingNames) return false;
     if (!hasWork) return true;
     if (repointing != null) return false;
     final choice = state.choice;
@@ -112,15 +120,16 @@ class ArNSFlowNameCubit extends ArNSNameDialogCubit {
     return choice;
   }
 
-  /// The chosen name, unless it is already one of the names moving to the
-  /// new version: that one is changed once, as it moves.
+  /// The chosen name, unless it is already one of the old version's names:
+  /// that one moves with the others, or stays when they stay, and is never
+  /// set a second time.
   ArNSRecordChoice? get _chosenToAdd {
     final choice = _chosen;
     if (choice == null) return null;
-    final moving = state.moving.any(
+    final following = state.following.any(
       (r) => r.name == choice.name && r.undername == choice.undername,
     );
-    return moving ? null : choice;
+    return following ? null : choice;
   }
 
   /// No new name after all.
@@ -135,6 +144,102 @@ class ArNSFlowNameCubit extends ArNSNameDialogCubit {
 
   /// The names on the version being replaced, once known.
   void setFollowing(List<ArNSNameRecord> following) {
+    emit(state.copyWith(following: following));
+    unawaited(_reprice());
+  }
+
+  /// Which names are on the item being replaced: they move with it. Read
+  /// from the names as they are now and each time they are read again, so a
+  /// name missing from an earlier read still moves (docs/NAMES.md, "New
+  /// versions").
+  void follow(ArNSFollows follows) {
+    _follows = follows;
+    if (_namesChecked) {
+      _settleCheck();
+    } else {
+      _followFrom(_namesCubit.state.names);
+      emit(state.copyWith(checkingNames: true));
+    }
+  }
+
+  /// Tries again the names [previous] couldn't change, and adds what it
+  /// changes to [previous].
+  Future<ArNSFlowOutcome> retry(
+    String dataTxId,
+    ArNSFlowOutcome previous,
+  ) async {
+    // A change reported failed may have landed after all: one already on
+    // [dataTxId] is done, and isn't paid for again.
+    final landed = {
+      for (final name in _namesCubit.state.names)
+        for (final r in name.records)
+          if (r.transactionId == dataTxId) r.literalName,
+    };
+    final already = [
+      for (final n in previous.failed)
+        if (landed.contains(n)) n,
+    ];
+    final rest = previous.failed.where((n) => !landed.contains(n)).toSet();
+    final again = rest.isEmpty
+        ? const ArNSFlowOutcome()
+        : await applyTo(dataTxId, only: rest);
+    return ArNSFlowOutcome(
+      live: [...previous.live, ...already, ...again.live],
+      failed: again.failed,
+      liveWithinSeconds: previous.live.isEmpty
+          ? again.liveWithinSeconds
+          : again.live.isEmpty
+              ? previous.liveWithinSeconds
+              : max(previous.liveWithinSeconds, again.liveWithinSeconds),
+    );
+  }
+
+  /// Reads the names again after a read failed.
+  Future<void> recheckNames() async {
+    emit(state.copyWith(checkingNames: true, namesCheckFailed: false));
+    await _waitForRead(_namesCubit.refresh());
+    _settleCheck();
+  }
+
+  /// The names that move are taken while the check runs and fixed when it
+  /// settles: what the step shows, and prices, is what moves. A read that
+  /// lands later changes nothing until Try again shows it.
+  bool get _followingLive => _follows != null && state.checkingNames;
+
+  ArNSFollows? _follows;
+
+  /// Whether a read of the names finished since this flow began.
+  bool _namesChecked = false;
+
+  @override
+  Future<void> load() async {
+    await _waitForRead(super.load());
+    _namesChecked = true;
+    _settleCheck();
+  }
+
+  Future<void> _waitForRead(Future<void> read) =>
+      read.timeout(checkTimeout, onTimeout: () {});
+
+  void _settleCheck() {
+    if (isClosed) return;
+    final names = _namesCubit.state;
+    _followFrom(names.names);
+    emit(state.copyWith(
+      checkingNames: false,
+      namesCheckFailed:
+          _follows != null && (names.refreshFailed || names.refreshing),
+    ));
+  }
+
+  void _followFrom(List<ArNSManagedName> names) {
+    final follows = _follows;
+    if (follows == null || isClosed) return;
+    final following = arnsRecordsFollowing(names, follows);
+    String key(List<ArNSNameRecord> records) => [
+          for (final r in records) '${r.literalName}=${r.transactionId}',
+        ].join(',');
+    if (key(following) == key(state.following)) return;
     emit(state.copyWith(following: following));
     unawaited(_reprice());
   }
@@ -164,6 +269,7 @@ class ArNSFlowNameCubit extends ArNSNameDialogCubit {
   @override
   void _onNames(ArNSNamesState names) {
     super._onNames(names);
+    if (_followingLive) _followFrom(names.names);
     // The flow prices what moves even before a name is picked.
     if (state.cost == null && !state.pricing && hasWork) {
       unawaited(_reprice());
@@ -258,11 +364,12 @@ class ArNSFlowNameCubit extends ArNSNameDialogCubit {
   Future<ArNSFlowOutcome> applyTo(
     String dataTxId, {
     ArNSPublicationItem? publication,
+    Set<String>? only,
   }) async {
     if (publication != null) {
       _namesCubit.rememberPublication(dataTxId, publication);
     }
-    if (!hasWork) return const ArNSFlowOutcome();
+    if (only == null && !hasWork) return const ArNSFlowOutcome();
     // A step left by an earlier attempt that threw is not this one's: it
     // would say the wallet is asked before it is.
     if (!isClosed) emit(state.copyWith(step: () => null));
@@ -295,12 +402,22 @@ class ArNSFlowNameCubit extends ArNSNameDialogCubit {
       ));
     }
 
+    // A retry changes only the names that failed. One no longer planned,
+    // because its record moved some other way, is reported as failed still
+    // rather than quietly dropped.
+    final missing = <String>[];
+    if (only != null) {
+      planned.retainWhere((p) => only.contains(p.$3));
+      missing.addAll(only.where((n) => !planned.any((p) => p.$3 == n)));
+    }
+
     if (owner == null) {
-      return ArNSFlowOutcome(failed: [for (final p in planned) p.$3]);
+      return ArNSFlowOutcome(
+          failed: [for (final p in planned) p.$3, ...missing]);
     }
 
     final live = <String>[];
-    final failed = <String>[];
+    final failed = <String>[...missing];
     int? liveWithinSeconds;
     for (final (of, setRecord, literal, previousTtl) in planned) {
       try {

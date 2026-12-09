@@ -1,4 +1,5 @@
 import 'package:ardrive/core/crypto/file_keys.dart';
+import 'package:ardrive/utils/address_wrapping.dart';
 import 'package:ardrive/arns/data/arns_name_verifier.dart';
 import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/blocs/blocs.dart';
@@ -494,7 +495,9 @@ void main() {
 
     expect(find.text('Name'), findsOneWidget);
     expect(
-        find.textContaining('notes.ar.io', findRichText: true), findsOneWidget);
+        find.textContaining(wrapAddressAtParts('notes.ar.io'),
+            findRichText: true),
+        findsOneWidget);
     expect(find.textContaining('old_dapp', findRichText: true), findsNothing);
     expect(find.text('Copy link', findRichText: true), findsOneWidget);
     expect(find.text('Change', findRichText: true), findsNothing);
