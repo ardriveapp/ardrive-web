@@ -23,7 +23,9 @@ import 'package:ardrive/services/config/config_service.dart';
 import 'package:ardrive/turbo/services/payment_service.dart';
 import 'package:ardrive/turbo/services/upload_service.dart';
 import 'package:ardrive/turbo/topup/views/topup_modal.dart';
+import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
+import 'package:flutter_gen/gen_l10n/app_localizations.dart';
 import 'package:ardrive/pages/app_router_delegate.dart';
 import 'package:ardrive/utils/open_url.dart';
 import 'package:ardrive/utils/show_general_dialog.dart';
@@ -738,7 +740,7 @@ class _NameGroup extends StatelessWidget {
         children: [
           ArNSChoiceRow(
             selected: isChosen(arnsApex),
-            enabled: !blocked,
+            enabled: !blocked && !_following(apex),
             title: arnsHostFor(name.name),
             emphasized: true,
             subtitle: _pointsTo(context, apex),
@@ -751,7 +753,7 @@ class _NameGroup extends StatelessWidget {
           for (final record in undernames) ...[
             ArNSChoiceRow(
               selected: isChosen(record.undername),
-              enabled: !blocked,
+              enabled: !blocked && !_following(record),
               indent: true,
               title: arnsHostFor(record.literalName),
               subtitle: _pointsTo(context, record),
@@ -836,8 +838,20 @@ class _NameGroup extends StatelessWidget {
           ),
       ];
 
+  /// A name already following the item in an update: it is said in the
+  /// name row and moves (or stays) with it, so it isn't another name to add.
+  bool _following(ArNSNameRecord? record) =>
+      record != null &&
+      state.following.any((r) => r.literalName == record.literalName);
+
   String? _pointsTo(BuildContext context, ArNSNameRecord? record) {
     if (record == null) return null;
+    if (_following(record)) {
+      final strings = appLocalizationsOf(context);
+      return state.moving.any((r) => r.literalName == record.literalName)
+          ? strings.arnsFollowingMovesHere
+          : strings.arnsFollowingStays;
+    }
     // Q22: no ID in the picker; the Names page keeps it.
     if (arnsPointsToKind(record, placeholder: state.placeholderTxId) ==
         ArNSPointsToKind.elsewhere) {
@@ -1110,9 +1124,13 @@ class _CacheTimeSectionState extends State<_CacheTimeSection> {
 }
 
 class _CostLine extends StatelessWidget {
-  const _CostLine({required this.state, this.inFlow = false});
+  const _CostLine({required this.state, this.inFlow = false, this.plusFor});
 
   final ArNSNameDialogState state;
+
+  /// In a flow's cost, under its own amount: "Plus 0.12 credits for the
+  /// name", for this many names, instead of a cost row of its own.
+  final int? plusFor;
 
   /// Inside a flow's own dialog: top-up opens over it rather than closing
   /// it.
@@ -1143,17 +1161,23 @@ class _CostLine extends StatelessWidget {
               : strings.arnsCostSol(formatSol(cost.solLamports!)))
           : strings.arnsCostCredits(credits);
       // A managed name's fee is said once, with its amount (Q23).
-      children.add(ArNSCostRow(
-        label: strings.arnsCost,
-        value: value,
-        note: cost.paidInSol
-            ? strings.arnsControllerPaysSol
-            : cost.metadataWrites > 0
-                ? (state.removesPrevious
-                    ? strings.arnsCostNoteMove
-                    : strings.arnsCostNote)
-                : null,
-      ));
+      final note = cost.paidInSol
+          ? strings.arnsControllerPaysSol
+          : cost.metadataWrites > 0
+              ? (state.removesPrevious
+                  ? strings.arnsCostNoteMove
+                  : strings.arnsCostNote)
+              : null;
+      if (plusFor != null) {
+        children.add(ArNSBodyText(strings.arnsPlusForNames(plusFor!, value)));
+        if (note != null) children.add(ArNSCaption(note));
+      } else {
+        children.add(ArNSCostRow(
+          label: strings.arnsCost,
+          value: value,
+          note: note,
+        ));
+      }
       if (state.insufficientCredits) {
         children.addAll([
           const SizedBox(height: ArDriveSpacing.sm),
@@ -1404,7 +1428,6 @@ ArNSChangeExecutor arnsChangeExecutor(BuildContext context, ArioSDK arioSDK) {
 /// names cubit provided. Returns the flow's name cubit, or null.
 ArNSFlowNameCubit? createArNSFlowNameCubit(
   BuildContext context, {
-  List<ArNSNameRecord> following = const [],
   bool writesHint = true,
 }) {
   if (!arnsFlowNamesOn(context)) return null;
@@ -1430,7 +1453,6 @@ ArNSFlowNameCubit? createArNSFlowNameCubit(
       auth: auth,
       paymentService: paymentService,
     ),
-    following: following,
     writesHint: writesHint,
     placeholderTxId: context.read<ConfigService>().config.arnsPlaceholderTxId,
     resolveItem: (dataTxId) async {
@@ -1465,12 +1487,6 @@ bool arnsFlowNamesOn(BuildContext context) {
   }
 }
 
-/// The names on the item a new version replaces, from the owner's names.
-List<ArNSNameRecord> arnsNamesOnVersion(BuildContext context, String? txId) {
-  if (txId == null || !arnsFlowNamesOn(context)) return const [];
-  return context.read<ArNSNamesCubit>().state.recordsFor(txId);
-}
-
 /// The name step inside a flow: the names moving to the new version, with a
 /// box to leave them, and an optional new name, folded away (docs/NAMES.md,
 /// "Name an item", "New versions").
@@ -1488,6 +1504,31 @@ class ArNSFlowNameSection extends StatefulWidget {
 
   @override
   State<ArNSFlowNameSection> createState() => _ArNSFlowNameSectionState();
+}
+
+/// The folded name row's summary. One name is said by name; several are
+/// counted, so the row never cuts every part short.
+List<String> _namesSummary(
+  AppLocalizations strings,
+  List<ArNSNameRecord> moving,
+  List<ArNSNameRecord> staying,
+  String? added,
+) {
+  final count = moving.length + staying.length + (added == null ? 0 : 1);
+  if (count == 1 && moving.length == 1) {
+    return [arnsHostFor(moving.single.literalName), strings.arnsMoveHere(1)];
+  }
+  if (count == 1 && staying.length == 1) {
+    return [
+      arnsHostFor(staying.single.literalName),
+      strings.arnsStayOnOldVersion(1),
+    ];
+  }
+  return [
+    if (moving.isNotEmpty) strings.arnsNamesMoveHere(moving.length),
+    if (staying.isNotEmpty) strings.arnsNamesStay(staying.length),
+    if (added != null) strings.arnsNamesAdded(1),
+  ];
 }
 
 class _ArNSFlowNameSectionState extends State<ArNSFlowNameSection> {
@@ -1518,33 +1559,43 @@ class _ArNSFlowNameSectionState extends State<ArNSFlowNameSection> {
     final cubit = widget.cubit;
     final children = <Widget>[];
 
-    if (state.following.isNotEmpty) {
-      for (final record in state.following) {
-        children.add(Padding(
-          padding: const EdgeInsets.only(bottom: ArDriveSpacing.xxs),
-          child: Row(
-            children: [
-              Icon(arnsNameIcon, size: 16, color: colors.iconMid),
-              const SizedBox(width: ArDriveSpacing.xs),
-              Expanded(
-                child: ArNSBodyText(!state.moving.contains(record)
-                    ? strings
-                        .arnsStaysOnOldVersion(arnsHostFor(record.literalName))
-                    : strings.arnsMovesToNewVersion(
-                        arnsHostFor(record.literalName))),
-              ),
-            ],
-          ),
-        ));
-      }
-      children.add(ArDriveCheckBox(
-        checked: state.leaveOnOld,
-        title: strings.arnsLeaveOnOldVersion,
-        titleStyle: typography.paragraphNormal(color: colors.textHigh),
-        onChange: cubit.setLeaveOnOld,
-      ));
-      children.add(const SizedBox(height: ArDriveSpacing.sm));
+    // An update reads the names again before anything moves: a name left
+    // out of an earlier read would otherwise stay behind unsaid.
+    if (state.checkingNames) {
+      children.addAll([
+        ArNSWaitingLine(text: strings.arnsReadingNames),
+        const SizedBox(height: ArDriveSpacing.sm),
+      ]);
+    } else if (state.namesCheckFailed) {
+      children.addAll([
+        ArDriveNotice(
+          type: ArDriveNoticeType.warning,
+          // Names read earlier still move; say only what is unknown.
+          message: state.following.isEmpty
+              ? strings.arnsNamesCheckFailed
+              : strings.arnsNamesCheckPartial,
+          actionLabel: strings.tryAgain,
+          onAction: cubit.recheckNames,
+        ),
+        const SizedBox(height: ArDriveSpacing.sm),
+      ]);
     }
+
+    // An item that already has names: the row is about them, says in its
+    // summary what happens to them, and offers another name inside.
+    final following = state.following;
+    final hasNames = following.isNotEmpty;
+    final moving = state.moving;
+    final staying = [
+      for (final record in following)
+        if (!moving.any((r) => r.literalName == record.literalName)) record,
+    ];
+    final choice = state.choice;
+    final added = choice != null &&
+            choice.undername.isNotEmpty &&
+            !following.any((r) => r.literalName == choice.literalName)
+        ? arnsHostFor(choice.literalName)
+        : null;
 
     final headerAt = children.length;
 
@@ -1568,8 +1619,37 @@ class _ArNSFlowNameSectionState extends State<ArNSFlowNameSection> {
 
     // What opens under the row. With no names to pick there is nothing to
     // open: the row offers the console instead.
-    final noNames = state.stage == ArNSDialogStage.noNames;
-    final openContent = <Widget>[];
+    final noNames = state.stage == ArNSDialogStage.noNames && !hasNames;
+    final openContent = <Widget>[
+      if (hasNames) ...[
+        // Opened, the summary gives way: the names it named come first.
+        for (final record in following)
+          Padding(
+            padding: const EdgeInsets.only(bottom: ArDriveSpacing.xs),
+            child: Text(
+              arnsHostFor(record.literalName),
+              style: typography.paragraphNormal(color: colors.textHigh),
+            ),
+          ),
+        ArDriveCheckBox(
+          checked: state.leaveOnOld,
+          title: strings.arnsLeaveOnOldVersion(following.length),
+          titleStyle: typography.paragraphNormal(color: colors.textHigh),
+          onChange: cubit.setLeaveOnOld,
+        ),
+        if (state.stage != ArNSDialogStage.noNames) ...[
+          const SizedBox(height: ArDriveSpacing.md),
+          Text(
+            strings.arnsAddAnotherName,
+            style: typography.paragraphNormal(
+              fontWeight: ArFontWeight.semiBold,
+              color: colors.textMid,
+            ),
+          ),
+          const SizedBox(height: ArDriveSpacing.xs),
+        ],
+      ],
+    ];
     switch (state.stage) {
       case ArNSDialogStage.noNames:
         break;
@@ -1605,12 +1685,16 @@ class _ArNSFlowNameSectionState extends State<ArNSFlowNameSection> {
         // Keyed by whether it folds, so names arriving swap the row cleanly.
         key: ValueKey(noNames),
         icon: arnsNameIcon,
-        title: strings.arnsFlowNameRow,
-        summary: [
-          state.choice?.undername.isNotEmpty == true
-              ? arnsHostFor(state.choice!.literalName)
-              : strings.arnsOptional,
-        ],
+        title: hasNames
+            ? strings.arnsFlowNamesRow(following.length)
+            : strings.arnsFlowNameRow,
+        summary: hasNames
+            ? _namesSummary(strings, moving, staying, added)
+            : [
+                state.choice?.undername.isNotEmpty == true
+                    ? arnsHostFor(state.choice!.literalName)
+                    : strings.arnsOptional,
+              ],
         initiallyOpen: _open,
         onOpenChanged: (open) => setState(() => _open = open),
         trailing: noNames
@@ -1630,11 +1714,9 @@ class _ArNSFlowNameSectionState extends State<ArNSFlowNameSection> {
       ),
     );
 
+    // The price is said in the flow's cost ([ArNSFlowNameCost]); what is
+    // left here is what the step needs to go ahead.
     if (cubit.hasWork) {
-      children.addAll([
-        const SizedBox(height: ArDriveSpacing.sm),
-        _CostLine(state: state, inFlow: true),
-      ]);
       if (wallet.status != ArNSWalletStatus.connected) {
         children.addAll([
           const SizedBox(height: ArDriveSpacing.sm),
@@ -1685,14 +1767,88 @@ class _ArNSFlowNameSectionState extends State<ArNSFlowNameSection> {
   }
 }
 
-/// A flow's names afterwards, on its success screen.
-class ArNSFlowNameResult extends StatelessWidget {
-  const ArNSFlowNameResult({super.key, required this.outcome});
+/// The name step's price, said in the flow's own cost: "Plus 0.12 credits
+/// for the name", with what has to happen before it can be paid. Nothing
+/// when the step changes no name.
+class ArNSFlowNameCost extends StatelessWidget {
+  const ArNSFlowNameCost({super.key, required this.cubit});
 
-  final ArNSFlowOutcome outcome;
+  final ArNSFlowNameCubit cubit;
 
   @override
   Widget build(BuildContext context) {
+    return BlocProvider<ArNSNameDialogCubit>.value(
+      value: cubit,
+      child: BlocBuilder<ArNSNameDialogCubit, ArNSNameDialogState>(
+        builder: (context, state) {
+          if (!cubit.hasWork) return const SizedBox.shrink();
+          return Padding(
+            padding: const EdgeInsets.only(top: ArDriveSpacing.xs),
+            child: _CostLine(
+              state: state,
+              inFlow: true,
+              plusFor: cubit.plannedNames.length,
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// A flow's names afterwards, on its success screen.
+class ArNSFlowNameResult extends StatefulWidget {
+  const ArNSFlowNameResult({
+    super.key,
+    required this.outcome,
+    this.retry,
+    this.onChanged,
+  });
+
+  final ArNSFlowOutcome outcome;
+
+  /// Tries the names that failed again and gives the whole outcome after.
+  /// Null when it can't be offered: the failure then points to Names.
+  final Future<ArNSFlowOutcome> Function(ArNSFlowOutcome outcome)? retry;
+
+  /// The outcome after a retry, for a host whose title reflects it.
+  final ValueChanged<ArNSFlowOutcome>? onChanged;
+
+  @override
+  State<ArNSFlowNameResult> createState() => _ArNSFlowNameResultState();
+}
+
+class _ArNSFlowNameResultState extends State<ArNSFlowNameResult> {
+  late ArNSFlowOutcome _outcome = widget.outcome;
+  bool _retrying = false;
+
+  @override
+  void didUpdateWidget(ArNSFlowNameResult old) {
+    super.didUpdateWidget(old);
+    if (old.outcome != widget.outcome) _outcome = widget.outcome;
+  }
+
+  Future<void> _retry() async {
+    final retry = widget.retry;
+    if (retry == null || _retrying) return;
+    setState(() => _retrying = true);
+    var next = _outcome;
+    try {
+      next = await retry(_outcome);
+    } catch (e) {
+      logger.w('Trying the names again failed: $e');
+    }
+    if (!mounted) return;
+    setState(() {
+      _outcome = next;
+      _retrying = false;
+    });
+    widget.onChanged?.call(next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final outcome = _outcome;
     if (outcome.isEmpty) return const SizedBox.shrink();
     final strings = appLocalizationsOf(context);
     final colors = ArDriveTheme.of(context).themeData.colorTokens;
@@ -1729,12 +1885,17 @@ class ArNSFlowNameResult extends StatelessWidget {
           )),
         if (outcome.failed.isNotEmpty) ...[
           const SizedBox(height: ArDriveSpacing.xs),
-          ArDriveNotice(
-            type: ArDriveNoticeType.warning,
-            message: strings.arnsFlowNameNotSet(
-              outcome.failed.map(arnsHostFor).join(', '),
+          if (_retrying)
+            ArNSWaitingLine(text: strings.arnsSettingTheName)
+          else
+            ArDriveNotice(
+              type: ArDriveNoticeType.warning,
+              message: strings.arnsFlowNameNotChanged(
+                outcome.failed.map(arnsHostFor).join(', '),
+              ),
+              actionLabel: widget.retry == null ? null : strings.tryAgain,
+              onAction: widget.retry == null ? null : _retry,
             ),
-          ),
         ],
       ],
     );

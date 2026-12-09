@@ -6498,37 +6498,29 @@
   "@arnsCostNoteMove": {
     "description": "What the cost covers when a name moves."
   },
-  "arnsFlowNameNotSet": "La carga terminó, pero {names} no se cambió. Revisa tus nombres e inténtalo de nuevo desde su menú.",
-  "@arnsFlowNameNotSet": {
-    "description": "A flow's name change failed after the upload succeeded.",
-    "placeholders": {
-      "names": {
-        "type": "String"
-      }
-    }
-  },
-  "arnsLeaveOnOldVersion": "Dejar el nombre en la versión anterior",
-  "@arnsLeaveOnOldVersion": {
-    "description": "Checkbox in a new-version flow."
-  },
-  "arnsMovesToNewVersion": "{name} pasa a la versión nueva",
-  "@arnsMovesToNewVersion": {
-    "description": "A name follows a new version.",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "arnsStaysOnOldVersion": "{name} se queda en la versión anterior",
-  "@arnsStaysOnOldVersion": {
-    "description": "The name is left on the old version.",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
+  "arnsFlowNamesRow": "{count, plural, =1{Nombre} other{Nombres}}",
+  "@arnsFlowNamesRow": {"description": "Title of the name row in a flow when the item already has names.", "placeholders": {"count": {"type": "int"}}},
+  "arnsMoveHere": "{count, plural, =1{pasa aquí} other{pasan aquí}}",
+  "@arnsMoveHere": {"description": "Name row summary: the names move to the new version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsStayOnOldVersion": "{count, plural, =1{se queda en la versión anterior} other{se quedan en la versión anterior}}",
+  "@arnsStayOnOldVersion": {"description": "Name row summary: the names are left on the old version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsNamesMoveHere": "{count, plural, =1{1 pasa aquí} other{{count} pasan aquí}}",
+  "@arnsNamesMoveHere": {"description": "Name row summary with several names: how many move to the new version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsNamesStay": "{count, plural, =1{1 se queda en la versión anterior} other{{count} se quedan en la versión anterior}}",
+  "@arnsNamesStay": {"description": "Name row summary with several names: how many are left on the old version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsNamesAdded": "{count, plural, =1{1 añadido} other{{count} añadidos}}",
+  "@arnsNamesAdded": {"description": "Name row summary with several names: how many more names will point at the new version.", "placeholders": {"count": {"type": "int"}}},
+  "arnsAddAnotherName": "Añadir otro nombre",
+  "arnsPlusForNames": "{count, plural, =1{Más {cost} por el nombre} other{Más {cost} por los nombres}}",
+  "@arnsPlusForNames": {"description": "Under a flow's cost: what the name changes add.", "placeholders": {"count": {"type": "int"}, "cost": {"type": "String"}}},
+  "arnsLeaveOnOldVersion": "{count, plural, =1{Dejar el nombre en la versión anterior} other{Dejar los nombres en la versión anterior}}",
+  "@arnsLeaveOnOldVersion": {"description": "Checkbox in a new-version flow.", "placeholders": {"count": {"type": "int"}}},
+  "arnsFollowingMovesHere": "Pasa aquí",
+  "arnsFollowingStays": "Se queda en la versión anterior",
+  "arnsNamesCheckFailed": "No se pudieron leer tus nombres, así que ninguno se moverá.",
+  "arnsFlowNameNotChanged": "No se pudo cambiar {names}. Inténtalo de nuevo o hazlo más tarde en Nombres.",
+  "@arnsFlowNameNotChanged": {"description": "A flow's name change failed after the item was saved; the notice offers Try again.", "placeholders": {"names": {"type": "String"}}},
+  "arnsNamesCheckPartial": "No se pudieron leer tus nombres, así que un nombre que no aparezca aquí se queda en la versión anterior.",
   "arnsNoNameThisTime": "No añadir un nombre",
   "@arnsNoNameThisTime": {
     "description": "Clears the optional name in a flow."
