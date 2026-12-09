@@ -1,3 +1,4 @@
+import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/arns/domain/arns_names.dart';
 import 'package:ardrive/utils/address_wrapping.dart';
 import 'package:ardrive/arns/presentation/names/arns_names_cubit.dart';
@@ -15,7 +16,7 @@ import 'package:ardrive/pages/drive_detail/components/hover_widget.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/publication/data/publication_repository.dart';
 import 'package:ardrive/publication/domain/publication_config.dart'
-    show PublicationDriveScope, PublicationFolderScope;
+    show PublicationDriveScope, PublicationFileScope, PublicationFolderScope;
 import 'package:ardrive/publication/domain/private_page.dart' show pageSlots;
 import 'package:ardrive/publication/domain/sealed/seal_codec.dart' show b64u;
 import 'package:ardrive/publication/presentation/publish_to_web.dart'
@@ -154,7 +155,7 @@ void main() {
         initialState: WebPagesState(loaded: true, pages: pages),
       );
 
-  Future<void> pump(WidgetTester tester) async {
+  Future<void> pump(WidgetTester tester, {FileKeys? fileKeys}) async {
     await tester.binding.setSurfaceSize(const Size(1400, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
@@ -176,6 +177,8 @@ void main() {
               BlocProvider<ProfileCubit>.value(value: profile),
               Provider<PublicationRepository>.value(value: repository),
               RepositoryProvider<DriveDao>.value(value: driveDao),
+              if (fileKeys != null)
+                RepositoryProvider<FileKeys>.value(value: fileKeys),
               // Dialogs pause it while they are up.
               ListenableProvider<ActivityTracker>.value(
                 value: _MockActivityTracker(),
@@ -873,6 +876,61 @@ void main() {
       expect(find.text('Unlock the drive to copy its link.'), findsNothing);
     });
 
+    testWidgets(
+        "a file page whose revision can't be read copies no keyless link",
+        (tester) async {
+      when(() => profile.state)
+          .thenReturn(ProfileLoggedIn(user: fakeUserJson, useTurbo: false));
+      final copied = <String>[];
+      tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null));
+      when(() => repository.readContent(any()))
+          .thenThrow(const PublicationReadException('down'));
+      final publication = Publication([
+        PublishedVersion(
+          txId: 'file-page-tx',
+          publicationId: 'file-page',
+          driveId: driveId,
+          scope: const PublicationFileScope(
+              'f1f1f1f1-0000-4000-8000-0000000000f1'),
+          publishedAt: DateTime.utc(2026, 11, 2),
+        ),
+      ]);
+      pagesAre([
+        WebPage(
+          kind: WebPageKind.filePage,
+          publication: publication,
+          id: publication.id,
+          title: 'Plans.pdf',
+          driveId: driveId,
+          driveName: 'Vault',
+          folderName: 'site',
+          openFolderId: folderId,
+          dataTxId: 'file-page-tx',
+          updatedAt: DateTime(2026, 11),
+          isPrivate: true,
+        ),
+      ]);
+      await pump(tester, fileKeys: _AsksForRevision(driveDao));
+      await choose(tester, 'Plans.pdf');
+      await tester.tap(find.byTooltip('Copy link').first);
+      await tester.pump();
+      await tester.pump();
+
+      expect(copied, isEmpty);
+      expect(
+          find.text('Couldn’t read this page’s key. Check your connection and '
+              'try again.'),
+          findsOneWidget);
+    });
+
     testWidgets('a link app has nothing to copy on a locked drive',
         (tester) async {
       final copied = await copyOnLockedDrive(tester, await read());
@@ -928,4 +986,20 @@ void main() {
       expect(link.textAlign, TextAlign.right, reason: link.text);
     }
   });
+}
+
+/// Reads the revision a link shows, as a drive whose password changed does.
+class _AsksForRevision extends FileKeys {
+  _AsksForRevision(DriveDao driveDao) : super(driveDao: driveDao);
+
+  @override
+  Future<({SecretKey key, SecretKey? dataKey})?> linkKeysFor({
+    required String driveId,
+    required String fileId,
+    required SecretKey? cipherKey,
+    Future<({String metadataTxId, String dataTxId})?> Function()? revision,
+  }) async {
+    await revision?.call();
+    return (key: SecretKey(List.filled(32, 1)), dataKey: null);
+  }
 }

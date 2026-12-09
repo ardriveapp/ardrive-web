@@ -124,6 +124,11 @@ class _PublishedViewState extends State<PublishedView> {
   /// A private file page's contents key, when it isn't [_fileKey].
   String? _fileDataKey;
 
+  /// The keys of each earlier version of a private file page, by page:
+  /// each shows the revision it was published with, which may be under
+  /// another key. Null when this device can't open it.
+  final Map<String, FileLinkKeys?> _earlierKeys = {};
+
   /// A file page made from an earlier version of its file.
   bool _outOfDate = false;
 
@@ -265,6 +270,33 @@ class _PublishedViewState extends State<PublishedView> {
           published != null &&
           published.metadataTxId != revision.metadataTxId;
     });
+    if (_isPrivateFile) await _checkEarlier(file, keys);
+  }
+
+  /// [_earlierKeys], one version at a time. A version whose page can't be
+  /// read gets the latest one's keys, as every version did before.
+  Future<void> _checkEarlier(FileEntry file, FileLinkKeys? latest) async {
+    final repository = context.read<PublicationRepository>();
+    final fileKeys = context.read<FileKeys>();
+    final profile = context.read<ProfileCubit>().state;
+    for (final version in widget.publication.earlier) {
+      final shown = await repository
+          .readContent(version.txId)
+          .then<PublishedContent?>((c) => c)
+          .catchError((_) => null)
+          .then((c) => c?.config.file);
+      final keys = shown == null
+          ? latest
+          : await fileKeyForLink(fileKeys, profile,
+              driveId: file.driveId,
+              fileId: file.id,
+              revision: () async => (
+                    metadataTxId: shown.metadataTxId,
+                    dataTxId: shown.dataTxId,
+                  ));
+      if (!mounted) return;
+      setState(() => _earlierKeys[version.txId] = keys);
+    }
   }
 
   @override
@@ -273,10 +305,27 @@ class _PublishedViewState extends State<PublishedView> {
     super.dispose();
   }
 
-  String _link(String txId, {bool withKey = true}) => withFileKey(
-      '${context.read<ConfigService>().config.publicationGatewayUrl}/$txId/',
-      withKey ? _fileKey : null,
-      dataKey: withKey ? _fileDataKey : null);
+  String _link(String txId, {bool withKey = true}) {
+    final earlier = _earlierKeys.containsKey(txId);
+    final keys = _earlierKeys[txId];
+    return withFileKey(
+        '${context.read<ConfigService>().config.publicationGatewayUrl}/$txId/',
+        !withKey
+            ? null
+            : earlier
+                ? keys?.key
+                : _fileKey,
+        dataKey: !withKey
+            ? null
+            : earlier
+                ? keys?.dataKey
+                : _fileDataKey);
+  }
+
+  /// Whether an earlier version's link can be opened: a private file's only
+  /// with its own keys, once found.
+  bool _canOpenEarlier(String txId) =>
+      _isPrivateFile ? _earlierKeys[txId] != null : _canOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -466,7 +515,7 @@ class _PublishedViewState extends State<PublishedView> {
                               typography.paragraphNormal(color: colors.textMid),
                         ),
                       ),
-                      if (_canOpen)
+                      if (_canOpenEarlier(version.txId))
                         ArDriveLink(
                           text: strings.publishOpen,
                           external: true,
