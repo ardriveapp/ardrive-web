@@ -7,7 +7,7 @@ import 'package:ardrive/drive_state_sqlite/artifact_key_ids.dart';
 import 'package:ardrive/models/database/database.dart';
 import 'package:arweave/utils.dart' show encodeBytesToBase64;
 import 'package:cryptography/cryptography.dart';
-import 'package:drift/drift.dart' show Variable;
+import 'package:drift/drift.dart' show Value, Variable;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../test_utils/utils.dart';
@@ -194,6 +194,44 @@ void main() {
       expect(drive['customJsonMetadata'], own);
     });
 
+    test('a drive row tag it cannot read refuses as keys unavailable',
+        () async {
+      await db.customStatement('INSERT INTO artifact.drives VALUES (?, ?, ?)',
+          ['drive', '[{"name":"Drive-Key-Id","value":123}]', null]);
+      await expectLater(writeArtifactKeyIds(db, keys: null),
+          throwsA(isA<ArtifactKeysUnavailable>()));
+    });
+
+    test('a cancel during the last row stops the export', () async {
+      // The last row of the last keyed table, so no later row or table
+      // would see the cancel.
+      await db.into(db.fileRevisions).insert(FileRevisionsCompanion.insert(
+            fileId: fileId,
+            driveId: 'drive',
+            name: 'f',
+            parentFolderId: folderId,
+            size: 1,
+            lastModifiedDate: DateTime(2026),
+            metadataTxId: 'meta',
+            dataTxId: 'data',
+            action: 'create',
+            dateCreated: Value(DateTime.fromMillisecondsSinceEpoch(1000000)),
+            dataDriveKeyId: const Value(originalDriveKeyId),
+          ));
+      await db.customStatement(
+          'INSERT INTO artifact.file_revisions VALUES (?, ?, ?, ?, ?)',
+          [fileId, 'drive', 1000, null, null]);
+      final keys = _CancellingKeys();
+
+      await expectLater(
+        writeArtifactKeyIds(db, keys: keys, stopIfCancelled: () {
+          if (keys.cancelled) throw const _Cancelled();
+        }),
+        throwsA(isA<_Cancelled>()),
+      );
+      expect(keys.cancelled, isTrue);
+    });
+
     test('stops when cancelled', () async {
       await expectLater(
         writeArtifactKeyIds(db,
@@ -206,4 +244,18 @@ void main() {
 
 class _Cancelled implements Exception {
   const _Cancelled();
+}
+
+/// Holds every key, and is cancelled while it makes a `dataKey`.
+class _CancellingKeys implements ArtifactRowKeys {
+  var cancelled = false;
+
+  @override
+  bool holds(String keyId) => true;
+
+  @override
+  Future<String?> dataKey(String fileId, String keyId) async {
+    cancelled = true;
+    return 'a-data-key';
+  }
 }

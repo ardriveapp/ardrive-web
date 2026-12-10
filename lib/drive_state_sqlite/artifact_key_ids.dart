@@ -193,7 +193,13 @@ Future<void> writeArtifactKeyIds(
   bool stripOnly = false,
   void Function()? stopIfCancelled,
 }) async {
-  await _stripDriveRowKeyTag(db, 'artifact');
+  try {
+    await _stripDriveRowKeyTag(db, 'artifact');
+  } on FormatException catch (e) {
+    throw ArtifactKeysUnavailable(
+      'the drive row has custom tags this device cannot read: $e',
+    );
+  }
   for (final t in _keyedTables) {
     stopIfCancelled?.call();
     final join = t.rowKey.map((c) => 'm.$c = a.$c').join(' AND ');
@@ -279,6 +285,8 @@ Future<void> writeArtifactKeyIds(
       );
     }
   }
+  // A cancel that came during the last row's await.
+  stopIfCancelled?.call();
 }
 
 /// Takes each row's key ids back out of the artifact attached as [alias] into

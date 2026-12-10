@@ -3513,6 +3513,16 @@ class _SyncRepository implements SyncRepository {
             syncCursor: const Value(null),
           ));
           _drivesWalkedToTheEnd.add(drive.id);
+        } else if (_positionAfterSync(drive.id, currentBlockHeight) == 0) {
+          // A key joined the ring during this sync and sent the drive back to
+          // the start, and an artifact import since may have moved it on.
+          // Back to the start, so the next sync reads its history with that
+          // key.
+          await _driveDao.writeToDrive(DrivesCompanion(
+            id: Value(drive.id),
+            lastBlockHeight: const Value(0),
+            syncCursor: const Value(null),
+          ));
         }
       }
 

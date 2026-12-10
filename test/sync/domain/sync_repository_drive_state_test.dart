@@ -224,6 +224,9 @@ void main() {
     DriveStateProtection? protection,
     sqlite.ArtifactRowKeys? rowKeys,
     String? sealedUnderKeyId,
+
+    /// Runs as the artifact's body is fetched: mid-sync, before the import.
+    Future<void> Function()? whileFetching,
   }) async {
     final artifact = await sealArtifact(
       blockEnd: blockEnd,
@@ -242,7 +245,10 @@ void main() {
     when(() => arweave.getEntityDataFromNetwork(
           txId: artifactTxId,
           largeBody: any(named: 'largeBody'),
-        )).thenAnswer((_) async => artifact.body);
+        )).thenAnswer((_) async {
+      await whileFetching?.call();
+      return artifact.body;
+    });
   }
 
   Future<List<SyncProgress>> sync({bool syncDeep = false}) => syncRepository
@@ -884,11 +890,45 @@ void main() {
             BlockEntities(artifactBlockEnd - 50)..entities = [older]
           ]));
 
-      await sync();
+      final progress = await sync();
 
       expectExactlyOneOutcome(DriveStateOutcome.used);
+      // The walk ran to the end, rather than failing and leaving the name.
+      expect(progress.last.failedDriveIds, isEmpty);
       final file = (await fileRows()).singleWhere((f) => f.id == fileId);
       expect(file.name, fileId);
+    });
+
+    test(
+        'a key that joins the ring during the read sends the drive back to '
+        'the start, even with nothing walked after the import', () async {
+      // A revision whose contents no key matched yet.
+      await db.customStatement(
+          'INSERT INTO file_revisions (fileId, driveId, name, parentFolderId, '
+          'size, lastModifiedDate, metadataTxId, dataTxId, [action], '
+          "dataDriveKeyId) VALUES ('unmatched-file', '$driveId', 'u', "
+          "'$rootFolderId', 1, 0, 'unmatched-meta', 'unmatched-data', "
+          "'create', 'unmatched')");
+      await publish(whileFetching: () async {
+        // The key arrives mid-sync.
+        await db.driveDao.putDriveKeyRing(
+          driveId: driveId,
+          ring: DriveKeyRing.stored(
+            current: DriveKeyVersion(
+                '5e5e5e5e-5555-4555-8555-555555555555', List.filled(32, 5)),
+            earlier: [
+              DriveKeyVersion(
+                  originalDriveKeyId, await driveKey.extractBytes()),
+            ],
+          ),
+        );
+      });
+
+      final progress = await sync();
+
+      expectExactlyOneOutcome(DriveStateOutcome.used);
+      expect(progress.last.failedDriveIds, isEmpty);
+      expect((await driveRow()).lastBlockHeight, 0);
     });
   });
 }
