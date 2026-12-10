@@ -1988,6 +1988,9 @@ class ArweaveService {
     int maxRetries = defaultMaxRetries,
     bool configuredGatewayOnly = false,
   }) async {
+    // Tied to this read: a drive it doesn't find is not probed later
+    _newestDriveTxIsKeyed.remove(driveId);
+
     driveOwner ??= await getOwnerForDriveEntityWithId(driveId);
 
     if (driveOwner == null) {
@@ -2004,6 +2007,8 @@ class ArweaveService {
       return null;
     }
 
+    noteNewestDriveTx(driveId, fileTx.tags.map((t) => t.name));
+
     final entityBytes = await getEntityDataBytes(
       fileTx.id,
       configuredGatewayOnly: configuredGatewayOnly,
@@ -2019,6 +2024,47 @@ class ArweaveService {
         parseException,
       );
       return null;
+    }
+  }
+
+  /// Whether the newest metadata [getLatestDriveEntityWithId] read for a
+  /// drive carries a `Drive-Key-Id`: only then has its password changed.
+  final _newestDriveTxIsKeyed = <String, bool>{};
+
+  @visibleForTesting
+  void noteNewestDriveTx(String driveId, Iterable<String> tagNames) =>
+      _newestDriveTxIsKeyed[driveId] = tagNames.contains(driveKeyIdTag);
+
+  /// Whether [driveKey], which does not open [driveId]'s newest metadata,
+  /// opens the drive as it was created: a key, usually from a link, from
+  /// before the drive's password changed (docs/ArweaveFS.md, "Drive key
+  /// versions"). Ask only after [getLatestDriveEntityWithId] refused the
+  /// key. Unless that read found the newest metadata under a later key,
+  /// the answer is no without a request: a drive that never changed, or
+  /// was not found, costs nothing more. False when it can't tell.
+  Future<bool> driveKeyPredatesChange(
+    String driveId,
+    SecretKey driveKey, {
+    String? driveOwner,
+  }) async {
+    if (_newestDriveTxIsKeyed[driveId] != true) return false;
+    try {
+      driveOwner ??= await getOwnerForDriveEntityWithId(driveId);
+      if (driveOwner == null) return false;
+      final first = await getEarliestDriveTx(driveId, driveOwner);
+      if (first == null) return false;
+      await DriveEntity.fromTransaction(
+        first,
+        _crypto,
+        await getEntityDataBytes(first.id),
+        driveKey,
+      );
+      return true;
+    } catch (e) {
+      // Never the key: only that it could not be told.
+      logger.i('Could not tell whether a key for drive $driveId is an old one: '
+          '${e.runtimeType}');
+      return false;
     }
   }
 

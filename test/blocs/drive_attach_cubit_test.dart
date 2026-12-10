@@ -183,7 +183,36 @@ void main() {
               validPrivateDriveId,
               driveKey: invalidDriveKey,
             )).thenAnswer((_) => Future.value(null));
+        when(() => arweave.driveKeyPredatesChange(
+              validPrivateDriveId,
+              invalidDriveKey,
+            )).thenAnswer((_) async => false);
       });
+
+      blocTest<DriveAttachCubit, DriveAttachState>(
+        "says when the key is from before the drive's password changed",
+        build: () => driveAttachCubit,
+        setUp: () => when(() => arweave.driveKeyPredatesChange(
+              validPrivateDriveId,
+              invalidDriveKey,
+            )).thenAnswer((_) async => true),
+        act: (bloc) async {
+          await Future.microtask(() {
+            bloc.driveIdController.text = validPrivateDriveId;
+          });
+          await Future.delayed(const Duration(milliseconds: 1000));
+          bloc.driveKeyController.text = invalidDriveKeyBase64;
+          await bloc.drivePrivacyLoader();
+          await Future.delayed(const Duration(milliseconds: 1000));
+          bloc.submit();
+        },
+        expect: () => [
+          DriveAttachPrivate(),
+          DriveAttachKeyFromBeforeChange(),
+          DriveAttachPrivate()
+        ],
+        wait: const Duration(milliseconds: 1200),
+      );
 
       blocTest<DriveAttachCubit, DriveAttachState>(
         'emits invalid key state and the previous state when given invalid private drive details',

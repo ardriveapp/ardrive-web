@@ -19,3 +19,7 @@ class DriveAttachSuccess extends DriveAttachState {}
 class DriveAttachFailure extends DriveAttachState {}
 
 class DriveAttachInvalidDriveKey extends DriveAttachState {}
+
+/// The key opens the drive as it was before its password changed: the link
+/// it came from is an old one.
+class DriveAttachKeyFromBeforeChange extends DriveAttachInvalidDriveKey {}

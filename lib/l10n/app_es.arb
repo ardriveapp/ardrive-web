@@ -8725,5 +8725,6 @@
   "ignoreTheseFilesTitle": "¿Ignorar estos archivos?",
   "ignoreTheseFilesBody": "No se abrirán en este dispositivo y podrás volver a editar la unidad. Hazlo solo si no los añadiste tú.",
   "ignore": "Ignorar",
-  "ignoreTheseFailed": "Algo salió mal. Inténtalo de nuevo."
+  "ignoreTheseFailed": "Algo salió mal. Inténtalo de nuevo.",
+  "driveLinkFromBeforePasswordChange": "Este enlace es de antes de que cambiara la contraseña de la unidad. Pide un enlace nuevo."
 }

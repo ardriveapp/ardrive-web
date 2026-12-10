@@ -8725,5 +8725,6 @@
   "ignoreTheseFilesTitle": "忽略这些文件？",
   "ignoreTheseFilesBody": "它们将不会在此设备上打开，您可以再次编辑此网盘。仅当这些文件不是您添加的时才这样做。",
   "ignore": "忽略",
-  "ignoreTheseFailed": "出了点问题。请重试。"
+  "ignoreTheseFailed": "出了点问题。请重试。",
+  "driveLinkFromBeforePasswordChange": "此链接来自网盘密码更改之前。请索取新链接。"
 }

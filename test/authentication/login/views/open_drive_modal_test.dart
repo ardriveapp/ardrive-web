@@ -152,6 +152,25 @@ void main() {
     expect(openButton(tester).isDisabled, isTrue);
   });
 
+  testWidgets("a key from before the drive's password changed says so",
+      (tester) async {
+    await pump(
+      tester,
+      const OpenDrivePrivate(
+        driveId: driveId,
+        keyRejected: true,
+        keyIsFromBeforeChange: true,
+      ),
+    );
+
+    expect(
+        find.text("This link is from before the drive's password changed. "
+            'Ask for a new link.'),
+        findsOneWidget);
+    expect(find.text("This key doesn't open this drive."), findsNothing);
+    expect(openButton(tester).isDisabled, isTrue);
+  });
+
   testWidgets('an accepted key names the drive and can be opened',
       (tester) async {
     await pump(

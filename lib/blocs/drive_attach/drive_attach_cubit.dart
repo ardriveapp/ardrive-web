@@ -182,7 +182,15 @@ class DriveAttachCubit extends Cubit<DriveAttachState> {
             return;
           }
 
-          emit(DriveAttachInvalidDriveKey());
+          final key = _driveKey;
+          final isOld = key != null &&
+              await _arweave.driveKeyPredatesChange(
+                  driveIdController.text, key.key);
+          if (isClosed) return;
+
+          emit(isOld
+              ? DriveAttachKeyFromBeforeChange()
+              : DriveAttachInvalidDriveKey());
           emit(previousState);
           return;
         }

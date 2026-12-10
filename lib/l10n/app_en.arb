@@ -7101,5 +7101,7 @@
   "ignore": "Ignore",
   "@ignore": {"description": "Confirm button of the Ignore these files dialog."},
   "ignoreTheseFailed": "Something went wrong. Try again.",
-  "@ignoreTheseFailed": {"description": "Shown in the Ignore these files dialog when saving the choice on this device failed."}
+  "@ignoreTheseFailed": {"description": "Shown in the Ignore these files dialog when saving the choice on this device failed."},
+  "driveLinkFromBeforePasswordChange": "This link is from before the drive's password changed. Ask for a new link.",
+  "@driveLinkFromBeforePasswordChange": {"description": "Shown when a drive key, usually from a share link, opens the drive only as it was before its password changed"}
 }

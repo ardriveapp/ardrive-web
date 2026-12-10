@@ -280,9 +280,13 @@ class OpenDriveCubit extends Cubit<OpenDriveState> {
 
       if (entity == null) {
         _driveKey = null;
+        final isOld =
+            await _arweave.driveKeyPredatesChange(current.driveId, key.key);
+        if (_isStale(generation)) return;
         emit(current.copyWith(
           name: null,
           keyRejected: true,
+          keyIsFromBeforeChange: isOld,
           validating: false,
         ));
         return;

@@ -70,7 +70,7 @@ class DriveAttachForm extends StatefulWidget {
 }
 
 /// What the last attempt or lookup found, said in the dialog.
-enum _AttachProblem { none, notFound, invalidKey, failed }
+enum _AttachProblem { none, notFound, invalidKey, keyFromBeforeChange, failed }
 
 class _DriveAttachFormState extends State<DriveAttachForm> {
   bool _isFormValid = false;
@@ -141,6 +141,8 @@ class _DriveAttachFormState extends State<DriveAttachForm> {
       listener: (context, state) {
         if (state is DriveAttachPrivate) {
           _isPrivate = true;
+        } else if (state is DriveAttachKeyFromBeforeChange) {
+          setState(() => _problem = _AttachProblem.keyFromBeforeChange);
         } else if (state is DriveAttachInvalidDriveKey) {
           setState(() => _problem = _AttachProblem.invalidKey);
         } else if (state is DriveAttachDriveNotFound) {
@@ -264,6 +266,8 @@ class _DriveAttachFormState extends State<DriveAttachForm> {
                     _AttachProblem.notFound =>
                       l10n.validationAttachDriveCouldNotBeFound,
                     _AttachProblem.invalidKey => l10n.attachDriveInvalidKey,
+                    _AttachProblem.keyFromBeforeChange =>
+                      l10n.driveLinkFromBeforePasswordChange,
                     _ => l10n.actionFailedTryAgain,
                   },
                   actionLabel:
