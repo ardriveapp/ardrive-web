@@ -200,11 +200,13 @@ class FileKeys {
       return (key: key, dataKey: null);
     }
     final shown = revision == null ? null : await revision();
-    // The shown revision's own keys, from its row. One this device lacks
-    // gets the newest keys, as a page published just now would.
+    // The shown revision's own keys, from its row, else from the keys its
+    // transactions name. One the gateway doesn't know yet either gets the
+    // newest keys, as a page published just now would.
     final own = shown == null
         ? null
-        : await ring.revisionKeys(fileId, shown.metadataTxId);
+        : await ring.revisionKeys(fileId, shown.metadataTxId) ??
+            await _revisionKeysFromTags(ring, fileId, shown);
     final details =
         own == null ? await ring.detailsKeyFor(fileId) : own.details;
     final data = own == null ? await ring.keyFor(fileId) : own.data;
@@ -218,6 +220,40 @@ class FileKeys {
     final same =
         _sameBytes(await details.extractBytes(), await data.extractBytes());
     return (key: details, dataKey: same ? null : data);
+  }
+
+  /// The keys of a revision this device has no row for, by the
+  /// `Drive-Key-Id` its metadata and data transactions carry. Null when the
+  /// metadata's tags can't be read.
+  Future<({SecretKey? details, SecretKey? data})?> _revisionKeysFromTags(
+    _DriveFileKeys ring,
+    String fileId,
+    ({String metadataTxId, String dataTxId}) shown,
+  ) async {
+    final tagsOf = _tagsOf;
+    if (tagsOf == null) return null;
+    final Map<String, Map<String, String>> tags;
+    try {
+      tags = await tagsOf([shown.metadataTxId, shown.dataTxId]);
+    } catch (_) {
+      return null;
+    }
+    final metadata = tags[shown.metadataTxId];
+    if (metadata == null) return null;
+    final data = tags[shown.dataTxId];
+    final keys = await ring.keysByIds(
+      fileId,
+      detailsKeyId: metadata[driveKeyIdTag]?.toLowerCase(),
+      dataKeyId: data?[driveKeyIdTag]?.toLowerCase(),
+    );
+    // Data the gateway doesn't know yet may be under another key than its
+    // metadata: the key a revision here names for it, if any.
+    return data != null
+        ? keys
+        : (
+            details: keys.details,
+            data: await ring.keyFor(fileId, dataTxId: shown.dataTxId),
+          );
   }
 
   /// The key of a file's newest details (its metadata), which after a
@@ -300,6 +336,18 @@ class _DriveFileKeys implements FileKeyRing {
           fileId, _ring.byId(ids.dataDriveKeyId ?? ids.driveKeyId)),
     );
   }
+
+  /// [fileId]'s keys under the drive keys [detailsKeyId] and [dataKeyId]
+  /// (null: the original), each null when the ring lacks it.
+  Future<({SecretKey? details, SecretKey? data})> keysByIds(
+    String fileId, {
+    required String? detailsKeyId,
+    required String? dataKeyId,
+  }) async =>
+      (
+        details: await _derive(fileId, _ring.byId(detailsKeyId)),
+        data: await _derive(fileId, _ring.byId(dataKeyId)),
+      );
 
   /// The key of [fileId]'s newest details, or null when the ring lacks it.
   Future<SecretKey?> detailsKeyFor(String fileId) async {

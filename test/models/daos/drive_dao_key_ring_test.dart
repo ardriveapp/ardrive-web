@@ -246,6 +246,24 @@ void main() {
     expect(read!.current.id, keyId2);
   });
 
+  test('a ring that knows less for the same current key keeps the fuller one',
+      () async {
+    // A visitor, signed out: the key is in memory only
+    await dao.writeDriveEntity(
+      name: 'drive',
+      entity: entity(driveId),
+      driveKey: DriveKey(second.key, true),
+      profileKey: null,
+    );
+    await dao.putDriveKeyRing(driveId: driveId, ring: ring);
+    // then opens an older link made with the same current key
+    await dao.putDriveKeyRing(
+        driveId: driveId,
+        ring: DriveKeyRing.stored(current: second, earlier: [original]));
+
+    expect(keysOf(await dao.getDriveKeyRing(driveId)), whole);
+  });
+
   test('a new ring replaces the stored one', () async {
     await remember(
         driveId, DriveKeyRing.stored(current: first, earlier: [original]));
@@ -745,5 +763,78 @@ void main() {
     await DatabaseHelpers(db).deleteAllTables(rethrowOnError: true);
     expect(await storedRows(), 0);
     expect(await dao.hasKeyVersions(driveId), isFalse);
+  });
+
+  // A file whose contents' key wasn't on the ring when it was read is
+  // recorded as unmatched. The device never stores its dataKey, so only a
+  // read again matches it once that key joins.
+  group('a key joining the ring', () {
+    Future<void> fileUnder(String dataDriveKeyId) =>
+        db.into(db.fileRevisions).insert(FileRevisionsCompanion.insert(
+              fileId: 'file-$dataDriveKeyId',
+              driveId: driveId,
+              name: 'file',
+              parentFolderId: 'root',
+              size: 1,
+              lastModifiedDate: DateTime(2026),
+              metadataTxId: 'meta-$dataDriveKeyId',
+              dataTxId: 'data-$dataDriveKeyId',
+              action: 'create',
+              dataDriveKeyId: Value(dataDriveKeyId),
+            ));
+    Future<void> syncedTo(int height) => dao.writeToDrive(DrivesCompanion(
+        id: const Value(driveId), lastBlockHeight: Value(height)));
+    Future<int?> position() async =>
+        (await dao.driveById(driveId: driveId).getSingle()).lastBlockHeight;
+
+    final before = DriveKeyRing.stored(current: first, earlier: [original]);
+
+    test('reads a drive with an unmatched file again from the start', () async {
+      await remember(driveId, before);
+      await fileUnder(FileEntity.dataKeyUnmatched);
+      await syncedTo(500);
+
+      await dao.putDriveKeyRing(
+          driveId: driveId, ring: ring, profileKey: deviceKey);
+
+      expect(await position(), 0);
+    });
+
+    test('but not when every key on it was known', () async {
+      await remember(driveId, ring);
+      await fileUnder(FileEntity.dataKeyUnmatched);
+      await syncedTo(500);
+
+      await dao.putDriveKeyRing(
+          driveId: driveId, ring: ring, profileKey: deviceKey);
+      // A new session loads the stored ring: its keys are known too.
+      await newSession();
+      await dao.putDriveKeyRing(
+          driveId: driveId, ring: ring, profileKey: deviceKey);
+
+      expect(await position(), 500);
+    });
+
+    test('nor when no file is unmatched', () async {
+      await remember(driveId, before);
+      await fileUnder(keyId1);
+      await syncedTo(500);
+
+      await dao.putDriveKeyRing(
+          driveId: driveId, ring: ring, profileKey: deviceKey);
+
+      expect(await position(), 500);
+    });
+
+    test('kept for the session only, it reads the drive again too', () async {
+      await remember(driveId, before);
+      await fileUnder(FileEntity.dataKeyUnmatched);
+      await syncedTo(500);
+
+      // No device key: the ring lives in memory alone.
+      await dao.putDriveKeyRing(driveId: driveId, ring: ring);
+
+      expect(await position(), 0);
+    });
   });
 }
