@@ -8,10 +8,11 @@ import 'package:ardrive/entities/entities.dart';
 /// under the newer key. The link still opens the newest revision its key
 /// can open (docs/ArweaveFS.md, "Drive key versions").
 ///
-/// A candidate [open] can't parse is skipped, and so is every later one
-/// whose `Drive-Key-Id` ([keyIdOf]; none counts as one key) is the same:
-/// the key that failed on it fails on them too, and each try is a gateway
-/// read. [tried] carries those key ids from one page to the next.
+/// A candidate [open] can't parse is skipped. One whose key was rejected
+/// also skips every later one whose `Drive-Key-Id` ([keyIdOf]; none counts
+/// as one key) is the same: that key fails on them too, and each try is a
+/// gateway read. [tried] carries those key ids from one page to the next.
+/// A damaged candidate skips only itself.
 Future<T?> openNewest<C, T>(
   Iterable<C> candidates, {
   required String? Function(C) keyIdOf,
@@ -25,7 +26,7 @@ Future<T?> openNewest<C, T>(
     try {
       return await open(candidate);
     } on EntityTransactionParseException catch (e) {
-      tried.add(keyId);
+      if (e.keyRejected) tried.add(keyId);
       onSkipped?.call(e);
     }
   }

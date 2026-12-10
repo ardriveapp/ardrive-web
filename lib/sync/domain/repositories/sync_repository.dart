@@ -530,6 +530,17 @@ class _SyncRepository implements SyncRepository {
   /// (drives_held_for_keys), and those of them this sync read and opened:
   /// what lifts a hold. Only these are kept, not every transaction read.
   final Map<String, Map<String, String>> _heldTxIdsAtStartByDrive = {};
+
+  /// [DriveDao.rewalksOf] each drive when its sync began.
+  final Map<String, int?> _rewalksAtStartByDrive = {};
+
+  /// Where a finished sync leaves [driveId]: [height], unless a key joined
+  /// its ring during the sync and sent it back to the start. Then 0, so the
+  /// next sync still reads its history again with that key.
+  int _positionAfterSync(String driveId, int height) =>
+      _driveDao.rewalksOf(driveId) == _rewalksAtStartByDrive[driveId]
+          ? height
+          : 0;
   final Map<String, Set<String>> _openedTxIdsByDrive = {};
 
   void _recordUnopenedKeyedEntities(
@@ -2997,6 +3008,7 @@ class _SyncRepository implements SyncRepository {
     void Function()? onMetadataFetchProgress,
   }) async* {
     final token = cancellationToken ?? SyncCancellationToken();
+    _rewalksAtStartByDrive[driveId] = _driveDao.rewalksOf(driveId);
 
     /// Variables to count the current drive's progress information
     final drive = await _driveDao.driveById(driveId: driveId).getSingle();
@@ -3496,7 +3508,8 @@ class _SyncRepository implements SyncRepository {
         if (totalTransactionsReceived > 0) {
           await _driveDao.writeToDrive(DrivesCompanion(
             id: Value(drive.id),
-            lastBlockHeight: Value(currentBlockHeight),
+            lastBlockHeight:
+                Value(_positionAfterSync(drive.id, currentBlockHeight)),
             syncCursor: const Value(null),
           ));
           _drivesWalkedToTheEnd.add(drive.id);
@@ -3674,7 +3687,8 @@ class _SyncRepository implements SyncRepository {
       await _driveDao.writeToDrive(
         DrivesCompanion(
           id: Value(drive.id),
-          lastBlockHeight: Value(currentBlockHeight),
+          lastBlockHeight:
+              Value(_positionAfterSync(drive.id, currentBlockHeight)),
           syncCursor: const Value(null),
         ),
       );
@@ -3972,6 +3986,9 @@ class _SyncRepository implements SyncRepository {
     final latestRevisions = <String, FileRevisionsCompanion>{};
 
     final newRevisions = <FileRevisionsCompanion>[];
+    // Revisions stored as unmatched that this read matched: metadata
+    // transaction id to the key id found (DriveDao.putDriveKeyRing).
+    final rematched = <String, String>{};
     for (final entity in newEntities) {
       if (!latestRevisions.containsKey(entity.id) &&
           entity.parentFolderId != null) {
@@ -3979,6 +3996,21 @@ class _SyncRepository implements SyncRepository {
         final cached = latestRevisionsCache[entity.id!];
         if (cached != null) {
           latestRevisions[entity.id!] = cached;
+        }
+      }
+
+      final matched = entity.dataDriveKeyId;
+      if (matched != null && matched != FileEntity.dataKeyUnmatched) {
+        rematched[entity.txId] = matched;
+        // The same revision, already current: the entry is rebuilt from it.
+        final latest = latestRevisions[entity.id];
+        if (latest != null &&
+            latest.metadataTxId.value == entity.txId &&
+            latest.dataDriveKeyId.present &&
+            latest.dataDriveKeyId.value == FileEntity.dataKeyUnmatched) {
+          final upgraded = latest.copyWith(dataDriveKeyId: Value(matched));
+          latestRevisions[entity.id!] = upgraded;
+          latestRevisionsCache[entity.id!] = upgraded;
         }
       }
 
@@ -4038,6 +4070,7 @@ class _SyncRepository implements SyncRepository {
     );
     await _driveDao.insertNewFileRevisions(newRevisions);
     await _driveDao.insertNewNetworkTransactions(newNetworkTransactions);
+    await _driveDao.matchUnmatchedDataKeys(driveId, rematched);
 
     _recordSyncedEntities(driveId, newRevisions.map((r) => r.fileId.value));
 

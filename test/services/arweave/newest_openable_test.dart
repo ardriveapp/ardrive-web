@@ -1,3 +1,5 @@
+import 'package:ardrive/core/crypto/crypto.dart'
+    show EntityKeyRejectedException;
 import 'package:ardrive/entities/entities.dart';
 import 'package:ardrive/services/arweave/newest_openable.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,6 +19,7 @@ void main() {
     List<Rev> revisions, {
     required Set<String?> opens,
     Set<String?>? tried,
+    Set<String> damaged = const {},
   }) =>
       openNewest<Rev, String>(
         revisions,
@@ -24,8 +27,13 @@ void main() {
         tried: tried ?? {},
         open: (r) async {
           read.add(r.id);
+          if (damaged.contains(r.id)) {
+            throw EntityTransactionParseException(
+                transactionId: r.id, cause: const FormatException());
+          }
           if (!opens.contains(r.keyId)) {
-            throw EntityTransactionParseException(transactionId: r.id);
+            throw EntityTransactionParseException(
+                transactionId: r.id, cause: EntityKeyRejectedException());
           }
           return r.id;
         },
@@ -67,6 +75,24 @@ void main() {
 
     expect(found, isNull);
     expect(read, ['c', 'b', 'a']);
+  });
+
+  test('a damaged revision skips only itself, not its key', () async {
+    final tried = <String?>{};
+    final found = await newest([
+      (id: 'damaged', keyId: keyId1),
+      (id: 'renamed', keyId: keyId1),
+      (id: 'before', keyId: null),
+    ], opens: {
+      keyId1,
+      null
+    }, damaged: {
+      'damaged'
+    }, tried: tried);
+
+    expect(found, 'renamed');
+    expect(read, ['damaged', 'renamed']);
+    expect(tried, isEmpty);
   });
 
   test('what failed on one page is skipped on the next', () async {

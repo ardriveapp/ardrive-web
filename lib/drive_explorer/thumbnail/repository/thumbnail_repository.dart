@@ -230,6 +230,10 @@ class ThumbnailRepository {
       if (fileKey == null) {
         throw StateError('No key for ${fileEntry.id}');
       }
+      // The edit that names the images, checked before anything is
+      // downloaded or uploaded: refused then, it costs nothing.
+      await (await _writeKeyFor(drive.id, fileEntry.id))
+          .forFileEdit(fileEntry.asEntity(), ids: _keyIdsOf(fileEntry));
 
       // Private files need cipher/IV tags from the data transaction
       final dataTx =
@@ -330,20 +334,8 @@ class ThumbnailRepository {
       // them; the details, like every edit, under the drive's newest key.
       SecretKey? metadataKey;
       if (drive.isPrivate) {
-        final writeKey = await DriveWriteKeys(driveDao: _driveDao).forDrive(
-          drive.id,
-          profileKey: _arDriveAuth.currentUser.cipherKey,
-        );
-        if (writeKey == null) {
-          throw StateError('No key to write ${fileEntry.id} with');
-        }
-        metadataKey = await writeKey.forFileEdit(
-          fileEntity,
-          ids: (
-            driveKeyId: fileEntry.driveKeyId,
-            dataDriveKeyId: fileEntry.dataDriveKeyId,
-          ),
-        );
+        metadataKey = await (await _writeKeyFor(drive.id, fileEntry.id))
+            .forFileEdit(fileEntity, ids: _keyIdsOf(fileEntry));
       }
 
       final fileDataItem = await _arweaveService.prepareEntityDataItem(
@@ -369,6 +361,23 @@ class ThumbnailRepository {
 
   /// Uploads one thumbnail and answers its metadata, with its transaction id,
   /// once it is up.
+  /// The key an edit of [fileId] on [driveId] is written with: the drive's
+  /// newest. See [DriveWriteKeys].
+  Future<DriveWriteKey> _writeKeyFor(String driveId, String fileId) async {
+    final writeKey = await DriveWriteKeys(driveDao: _driveDao).forDrive(
+      driveId,
+      profileKey: _arDriveAuth.currentUser.cipherKey,
+    );
+    if (writeKey == null) throw StateError('No key to write $fileId with');
+    return writeKey;
+  }
+
+  /// The keys [entry]'s row says its details and contents are under.
+  FileKeyIds _keyIdsOf(FileEntry entry) => (
+        driveKeyId: entry.driveKeyId,
+        dataDriveKeyId: entry.dataDriveKeyId,
+      );
+
   Future<ThumbnailUploadMetadata> _uploadOneThumbnail({
     required ThumbnailUploadMetadata metadata,
     required IOFile file,

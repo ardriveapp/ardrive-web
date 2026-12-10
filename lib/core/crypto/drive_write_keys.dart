@@ -4,6 +4,7 @@ import 'package:ardrive/drive_state_sqlite/artifact_key_ids.dart'
     show ArtifactRowKeys;
 import 'package:ardrive/entities/entities.dart';
 import 'package:ardrive/models/models.dart';
+import 'package:ardrive_utils/ardrive_utils.dart' show DrivePrivacyTag;
 import 'package:arweave/utils.dart' show encodeBytesToBase64;
 import 'package:cryptography/cryptography.dart';
 import 'package:drift/drift.dart' show Value;
@@ -37,15 +38,28 @@ class DriveWriteKeys {
   final DriveDao _driveDao;
   final ArDriveCrypto _crypto;
 
-  /// The key new writes to [driveId] use, or null when this device holds
-  /// none for it (a public drive, or one it can't open).
+  /// The key new writes to [driveId] use, or null for a public drive.
+  ///
+  /// Throws [DriveWriteKeyException] for a drive that isn't attached (a key
+  /// kept in memory after a detach has lost its ring, so it would write
+  /// untagged), and for a private drive this device holds no key for (a
+  /// null key writes in the clear, which only a public drive may). The
+  /// drive's row and ring are read at one moment, so a detach can't land
+  /// between the two checks.
   Future<DriveWriteKey?> forDrive(
     String driveId, {
     required SecretKey? profileKey,
   }) async {
-    final ring =
-        await _driveDao.getDriveKeyRing(driveId, profileKey: profileKey);
-    if (ring == null) return null;
+    final attached =
+        await _driveDao.attachedDriveKeyRing(driveId, profileKey: profileKey);
+    if (attached == null) {
+      throw const DriveWriteKeyException('the drive is not attached');
+    }
+    final (:privacy, :ring) = attached;
+    if (ring == null) {
+      if (privacy == DrivePrivacyTag.public) return null;
+      throw const DriveWriteKeyException('no key for this private drive');
+    }
     return DriveWriteKey._(_driveDao, _crypto, driveId, ring);
   }
 }
@@ -116,7 +130,11 @@ class DriveWriteKey implements ArtifactRowKeys {
       throw const DriveWriteKeyException('the file is not on this device');
     }
     final dataId = ids.dataDriveKeyId ?? ids.driveKeyId ?? originalDriveKeyId;
-    if (dataId == FileEntity.dataKeyUnmatched) {
+    final dataVersion =
+        dataId == FileEntity.dataKeyUnmatched ? null : _ring.byId(dataId);
+    if (dataVersion == null) {
+      // A pin too: its contents are public, but its thumbnails are under
+      // that key, and another device may hold it.
       throw const DriveWriteKeyException('no held key opens the contents');
     }
     entity.driveKeyId = keyId;
@@ -125,10 +143,6 @@ class DriveWriteKey implements ArtifactRowKeys {
         ..dataKey = null
         ..dataDriveKeyId = null;
     } else {
-      final dataVersion = _ring.byId(dataId);
-      if (dataVersion == null) {
-        throw const DriveWriteKeyException('no held key opens the contents');
-      }
       final dataKey = await _crypto.deriveFileKey(dataVersion.key, fileId);
       entity
         ..dataKey = encodeBytesToBase64(await dataKey.extractBytes())
@@ -136,8 +150,12 @@ class DriveWriteKey implements ArtifactRowKeys {
         // where the contents are.
         ..dataDriveKeyId = dataId;
     }
-    return _crypto.deriveFileKey(key, fileId);
+    return _metadataKeyOf(fileId);
   }
+
+  /// The key a file's details are encrypted with under this drive key.
+  Future<SecretKey> _metadataKeyOf(String fileId) =>
+      _crypto.deriveFileKey(key, fileId);
 }
 
 /// [entry] as a write of [entity] left it: the keys its details and its
