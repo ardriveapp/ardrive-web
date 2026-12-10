@@ -123,7 +123,20 @@ void main() {
       expect(edited.dataDriveKeyId, originalDriveKeyId);
     });
 
-    test('an edit of a pin needs no contents key and names none', () async {
+    test('an edit of a pin keeps the key its thumbnails are under', () async {
+      final write = await writeKey(changed);
+      final pin = file()..pinnedDataOwnerAddress = 'owner';
+
+      await write
+          .forFileEdit(pin, ids: (driveKeyId: null, dataDriveKeyId: null));
+
+      expect(pin.dataKey, encodeBytesToBase64(await derived(original)));
+      expect(pin.dataDriveKeyId, originalDriveKeyId);
+    });
+
+    test(
+        'an edit of a pin no held key opens is still written: its contents '
+        'are public', () async {
       final write = await writeKey(changed);
       final pin = file()
         ..pinnedDataOwnerAddress = 'owner'
@@ -168,13 +181,27 @@ void main() {
     });
   });
 
-  test('no key held, no write key', () async {
+  test('a public drive: no key, no write key', () async {
     when(() => driveDao.getDriveKeyRing('drive', profileKey: profileKey))
         .thenAnswer((_) async => null);
+    when(() => driveDao.isPublicDrive('drive')).thenAnswer((_) async => true);
 
     expect(
         await DriveWriteKeys(driveDao: driveDao)
             .forDrive('drive', profileKey: profileKey),
         isNull);
+  });
+
+  // A null key writes in the clear.
+  test('a private drive with no key held is refused, never written in clear',
+      () async {
+    when(() => driveDao.getDriveKeyRing('drive', profileKey: profileKey))
+        .thenAnswer((_) async => null);
+    when(() => driveDao.isPublicDrive('drive')).thenAnswer((_) async => false);
+
+    expect(
+        () => DriveWriteKeys(driveDao: driveDao)
+            .forDrive('drive', profileKey: profileKey),
+        throwsA(isA<DriveWriteKeyException>()));
   });
 }
