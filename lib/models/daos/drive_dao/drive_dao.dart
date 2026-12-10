@@ -151,15 +151,9 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
   /// [_driveKeyVault]. Cleared with it.
   ///
   /// A ring here describes a drive only while the drive's current key is
-  /// this ring's current key ([_ringFor]): a drive re-attached with another
+  /// this ring's current key ([_keyRingOf]): a drive re-attached with another
   /// key is not this ring's drive any more.
   final Map<DriveID, DriveKeyRing> _ringsInMemory = {};
-
-  /// The ring in memory for [driveId], if [currentKey] is its current key.
-  DriveKeyRing? _ringFor(DriveID driveId, List<int> currentKey) {
-    final ring = _ringsInMemory[driveId];
-    return ring != null && ring.holdsAsCurrent(currentKey) ? ring : null;
-  }
 
   /// Detaching a drive from the drives list: its row goes, and with it, in
   /// one transaction, the earlier keys kept beside it. Not the mark that its
@@ -169,19 +163,14 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     await transaction(() async {
       await deleteDriveById(driveId: driveId);
       await _deleteStoredEarlierKeys(driveId);
+      _ringsInMemory.remove(driveId);
     });
-    _ringsInMemory.remove(driveId);
   }
 
   /// What wraps one of a drive's earlier keys: bound to the drive and to
   /// the key's id, so a row moved to another drive or id opens nothing.
   static String _earlierKeyBinding(DriveID driveId, String keyId) =>
       '$driveId/$keyId';
-
-  /// [driveId]'s privacy as attached on this device, or null when it isn't
-  /// attached (never was, or detached since).
-  Future<String?> attachedDrivePrivacy(DriveID driveId) async =>
-      (await driveById(driveId: driveId).getSingleOrNull())?.privacy;
 
   /// Whether this device has seen [driveId]'s password changed. It stays
   /// true when the drive is detached or its keys are forgotten, so nothing
@@ -563,16 +552,48 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
   Future<DriveKeyRing?> getDriveKeyRing(
     DriveID driveId, {
     SecretKey? profileKey,
+  }) async =>
+      _keyRingOf(driveId, await _keysAtOneMoment(driveId), profileKey);
+
+  /// [driveId]'s privacy and key ring, read at one moment with its row, or
+  /// null when the drive isn't attached. A detach is one transaction, so it
+  /// can't land between the two: a ring here is never a key left in memory
+  /// after one, which has lost its ring and would write untagged.
+  Future<({String privacy, DriveKeyRing? ring})?> attachedDriveKeyRing(
+    DriveID driveId, {
+    SecretKey? profileKey,
   }) async {
-    // The row and the keys beside it, as they were at one moment.
-    final (row, stored) = await transaction(() async => (
-          await driveById(driveId: driveId).getSingleOrNull(),
-          await (select(attachedDatabase.driveKeys)
+    final keys = await _keysAtOneMoment(driveId);
+    final row = keys.row;
+    if (row == null) return null;
+    return (
+      privacy: row.privacy,
+      ring: await _keyRingOf(driveId, keys, profileKey),
+    );
+  }
+
+  /// [driveId]'s row, the keys stored beside it and what memory holds for
+  /// it, read in one transaction: [detachDrive] and [deleteDriveRow] change
+  /// all of them in one.
+  Future<_DriveKeysAtOneMoment> _keysAtOneMoment(DriveID driveId) async {
+    await _vaultsReady;
+    return transaction(() async => (
+          row: await driveById(driveId: driveId).getSingleOrNull(),
+          stored: await (select(attachedDatabase.driveKeys)
                 ..where((k) => k.driveId.equals(driveId))
                 ..orderBy([(k) => OrderingTerm(expression: k.keyId)]))
               .get(),
+          inMemory: await _driveKeyVault.get(driveId),
+          ringInMemory: _ringsInMemory[driveId],
         ));
+  }
 
+  Future<DriveKeyRing?> _keyRingOf(
+    DriveID driveId,
+    _DriveKeysAtOneMoment keys,
+    SecretKey? profileKey,
+  ) async {
+    final (:row, :stored, :inMemory, :ringInMemory) = keys;
     if (row == null || row.encryptedKey == null || profileKey == null) {
       // As [getDriveKey]: a signed-in profile's private row with no key has
       // its key in memory only when kept for this session.
@@ -582,10 +603,11 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
           !_sessionHeldDriveIds.contains(driveId)) {
         return null;
       }
-      final inMemory = await getDriveKeyFromMemory(driveId);
       if (inMemory == null) return null;
       final bytes = await inMemory.key.extractBytes();
-      return _ringFor(driveId, bytes) ?? DriveKeyRing.original(bytes);
+      return ringInMemory != null && ringInMemory.holdsAsCurrent(bytes)
+          ? ringInMemory
+          : DriveKeyRing.original(bytes);
     }
 
     final currentBytes = await unwrapDriveKey(
@@ -2677,3 +2699,10 @@ class _StoredKeys {
   /// Whether more than a lone original key is stored.
   final bool hasRing;
 }
+
+typedef _DriveKeysAtOneMoment = ({
+  Drive? row,
+  List<StoredDriveKey> stored,
+  DriveKey? inMemory,
+  DriveKeyRing? ringInMemory,
+});

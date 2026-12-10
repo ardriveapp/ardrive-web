@@ -47,9 +47,15 @@ void main() {
     setUp(() {
       mockArDriveUploader = MockArDriveUploader();
       mockDriveDao = MockDriveDao();
-      // Writes go only to an attached drive.
-      when(() => mockDriveDao.attachedDrivePrivacy(any()))
-          .thenAnswer((_) async => DrivePrivacyTag.private);
+      // Writes go only to an attached drive, with the ring each test stubs.
+      when(() =>
+          mockDriveDao.attachedDriveKeyRing(any(),
+              profileKey: any(named: 'profileKey'))).thenAnswer((i) async => (
+            privacy: DrivePrivacyTag.private,
+            ring: await mockDriveDao.getDriveKeyRing(
+                i.positionalArguments.first as String,
+                profileKey: i.namedArguments[#profileKey] as SecretKey?),
+          ));
       mockArDriveAuth = MockArDriveAuth();
       mockLicenseService = MockLicenseService();
 

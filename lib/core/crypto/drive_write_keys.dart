@@ -41,17 +41,19 @@ class DriveWriteKeys {
   /// Throws [DriveWriteKeyException] for a drive that isn't attached (a key
   /// kept in memory after a detach has lost its ring, so it would write
   /// untagged), and for a private drive this device holds no key for (a
-  /// null key writes in the clear, which only a public drive may).
+  /// null key writes in the clear, which only a public drive may). The
+  /// drive's row and ring are read at one moment, so a detach can't land
+  /// between the two checks.
   Future<DriveWriteKey?> forDrive(
     String driveId, {
     required SecretKey? profileKey,
   }) async {
-    final privacy = await _driveDao.attachedDrivePrivacy(driveId);
-    if (privacy == null) {
+    final attached =
+        await _driveDao.attachedDriveKeyRing(driveId, profileKey: profileKey);
+    if (attached == null) {
       throw const DriveWriteKeyException('the drive is not attached');
     }
-    final ring =
-        await _driveDao.getDriveKeyRing(driveId, profileKey: profileKey);
+    final (:privacy, :ring) = attached;
     if (ring == null) {
       if (privacy == DrivePrivacyTag.public) return null;
       throw const DriveWriteKeyException('no key for this private drive');

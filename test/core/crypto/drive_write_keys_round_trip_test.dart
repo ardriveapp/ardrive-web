@@ -70,10 +70,10 @@ void main() {
     when(() => api.getSandboxedTx(any())).thenAnswer((i) async =>
         Response.bytes(bodies[i.positionalArguments.first as String]!, 200));
     final dao = MockDriveDao();
-    when(() => dao.attachedDrivePrivacy(driveId))
-        .thenAnswer((_) async => DrivePrivacyTag.private);
     when(() => dao.getDriveKeyRing(driveId, profileKey: null))
         .thenAnswer((_) async => ring);
+    when(() => dao.attachedDriveKeyRing(driveId, profileKey: null)).thenAnswer(
+        (_) async => (privacy: DrivePrivacyTag.private, ring: ring));
     arweave = ArweaveService(
       Arweave(api: api),
       crypto,

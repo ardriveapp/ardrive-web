@@ -35,10 +35,9 @@ void main() {
       (await crypto.deriveFileKey(SecretKey(driveKey), fileId)).extractBytes();
 
   Future<DriveWriteKey> writeKey(DriveKeyRing ring) async {
-    when(() => driveDao.attachedDrivePrivacy('drive'))
-        .thenAnswer((_) async => DrivePrivacyTag.private);
-    when(() => driveDao.getDriveKeyRing('drive', profileKey: profileKey))
-        .thenAnswer((_) async => ring);
+    when(() => driveDao.attachedDriveKeyRing('drive', profileKey: profileKey))
+        .thenAnswer(
+            (_) async => (privacy: DrivePrivacyTag.private, ring: ring));
     return (await DriveWriteKeys(driveDao: driveDao)
         .forDrive('drive', profileKey: profileKey))!;
   }
@@ -182,10 +181,8 @@ void main() {
   });
 
   test('a public drive: no key, no write key', () async {
-    when(() => driveDao.getDriveKeyRing('drive', profileKey: profileKey))
-        .thenAnswer((_) async => null);
-    when(() => driveDao.attachedDrivePrivacy('drive'))
-        .thenAnswer((_) async => DrivePrivacyTag.public);
+    when(() => driveDao.attachedDriveKeyRing('drive', profileKey: profileKey))
+        .thenAnswer((_) async => (privacy: DrivePrivacyTag.public, ring: null));
 
     expect(
         await DriveWriteKeys(driveDao: driveDao)
@@ -196,10 +193,9 @@ void main() {
   // A null key writes in the clear.
   test('a private drive with no key held is refused, never written in clear',
       () async {
-    when(() => driveDao.getDriveKeyRing('drive', profileKey: profileKey))
-        .thenAnswer((_) async => null);
-    when(() => driveDao.attachedDrivePrivacy('drive'))
-        .thenAnswer((_) async => DrivePrivacyTag.private);
+    when(() => driveDao.attachedDriveKeyRing('drive', profileKey: profileKey))
+        .thenAnswer(
+            (_) async => (privacy: DrivePrivacyTag.private, ring: null));
 
     expect(
         () => DriveWriteKeys(driveDao: driveDao)
@@ -209,10 +205,9 @@ void main() {
 
   test('a drive detached meanwhile is refused, even with its key in memory',
       () async {
-    when(() => driveDao.attachedDrivePrivacy('drive'))
+    // What the DAO reads for a detached drive, whatever key memory holds.
+    when(() => driveDao.attachedDriveKeyRing('drive', profileKey: profileKey))
         .thenAnswer((_) async => null);
-    when(() => driveDao.getDriveKeyRing('drive', profileKey: profileKey))
-        .thenAnswer((_) async => unchanged);
 
     expect(
         () => DriveWriteKeys(driveDao: driveDao)
