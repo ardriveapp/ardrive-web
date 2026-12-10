@@ -103,7 +103,9 @@ class _FileRepository implements FileRepository {
   Future<void> updateFile<T>(T fileEntry) async {
     if (fileEntry is FileEntry) {
       await _driveDao.writeToFile(fileEntry);
-      await _driveDao.writeFileEntity(fileEntry.asEntity());
+      await _driveDao.writeFileEntity(fileEntry.asEntity()
+        ..driveKeyId = fileEntry.driveKeyId
+        ..dataDriveKeyId = fileEntry.dataDriveKeyId);
     } else if (fileEntry is FileEntity) {
       await _driveDao.writeFileEntity(fileEntry);
     }

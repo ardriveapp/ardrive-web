@@ -134,4 +134,20 @@ void main() {
         drive.toRevisionCompanion(performedAction: 'create').driveKeyId.value,
         keyId1);
   });
+
+  test(
+      'a new version stored by an upload replaces the last one\'s keys with '
+      'its own', () async {
+    await store(revision('m1', 'd1', driveKeyId: keyId1, dataDriveKeyId: 'x'),
+        at: DateTime(2026, 1, 1));
+
+    // An upload under the original key: no ids, so none may linger.
+    await db.driveDao.writeFileEntity(revision('m2', 'd2'));
+    expect(await db.driveDao.fileKeyIds(driveId: driveId, fileId: fileId),
+        (driveKeyId: null, dataDriveKeyId: null));
+
+    await db.driveDao.writeFileEntity(revision('m3', 'd3', driveKeyId: keyId1));
+    expect(await db.driveDao.fileKeyIds(driveId: driveId, fileId: fileId),
+        (driveKeyId: keyId1, dataDriveKeyId: null));
+  });
 }

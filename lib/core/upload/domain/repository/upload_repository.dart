@@ -4,6 +4,7 @@ import 'package:ardrive/blocs/upload/models/upload_file.dart';
 import 'package:ardrive/blocs/upload/models/web_folder.dart';
 import 'package:ardrive/blocs/upload/upload_cubit.dart';
 import 'package:ardrive/components/file_picker_modal.dart';
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/entities/file_entity.dart';
 import 'package:ardrive/entities/folder_entity.dart';
 import 'package:ardrive/models/daos/drive_dao/drive_dao.dart';
@@ -120,11 +121,7 @@ class _UploadRepositoryImpl implements UploadRepository {
     List<String>? paidBy = const [],
     bool compressTextAndCode = false,
   }) async {
-    final private = targetDrive.isPrivate;
-    final driveKey = private
-        ? await _driveDao.getDriveKey(
-            targetDrive.id, _auth.currentUser.cipherKey)
-        : null;
+    final writeKey = await _writeKey(targetDrive);
 
     List<(ARFSUploadMetadataArgs, IOFile)> uploadFiles = [];
     for (var file in files) {
@@ -151,6 +148,7 @@ class _UploadRepositoryImpl implements UploadRepository {
         assignedName: assignedName,
         compressDeployment: compressTextAndCode,
         paidBy: paidBy,
+        driveKeyId: writeKey?.keyId,
       );
 
       uploadFiles.add((args, file.ioFile));
@@ -160,13 +158,13 @@ class _UploadRepositoryImpl implements UploadRepository {
     final uploadController = await _ardriveUploader.uploadFiles(
       files: uploadFiles,
       wallet: _auth.currentUser.wallet,
-      driveKey: driveKey?.key,
+      driveKey: writeKey?.key,
       uploadThumbnail: uploadThumbnail,
       type: uploadMethod == UploadMethod.ar ? UploadType.d2n : UploadType.turbo,
     );
 
     uploadController.onCompleteTask((tasks) {
-      _saveTaskToDB(tasks, conflictingFiles, []);
+      _saveTaskToDB(tasks, conflictingFiles, [], driveKeyId: writeKey?.keyId);
       PermanenceCache.shared.spendChanged();
     });
 
@@ -188,11 +186,7 @@ class _UploadRepositoryImpl implements UploadRepository {
     List<String>? paidBy = const [],
     bool compressTextAndCode = false,
   }) async {
-    final private = targetDrive.isPrivate;
-    final driveKey = private
-        ? await _driveDao.getDriveKey(
-            targetDrive.id, _auth.currentUser.cipherKey)
-        : null;
+    final writeKey = await _writeKey(targetDrive);
 
     List<(ARFSUploadMetadataArgs, IOEntity)> entities = [];
 
@@ -206,7 +200,8 @@ class _UploadRepositoryImpl implements UploadRepository {
           type: uploadMethod == UploadMethod.ar
               ? UploadType.d2n
               : UploadType.turbo,
-          paidBy: paidBy);
+          paidBy: paidBy,
+          driveKeyId: writeKey?.keyId);
 
       entities.add((
         folderMetadata,
@@ -243,7 +238,8 @@ class _UploadRepositoryImpl implements UploadRepository {
               licenseStateResolved?.params?.toAdditionalTags(),
           assignedName: assignedName,
           compressDeployment: compressTextAndCode,
-          paidBy: paidBy);
+          paidBy: paidBy,
+          driveKeyId: writeKey?.keyId);
 
       entities.add((fileMetadata, file.ioFile));
     }
@@ -253,11 +249,12 @@ class _UploadRepositoryImpl implements UploadRepository {
       wallet: _auth.currentUser.wallet,
       uploadThumbnail: uploadThumbnail,
       type: uploadMethod == UploadMethod.ar ? UploadType.d2n : UploadType.turbo,
-      driveKey: driveKey?.key,
+      driveKey: writeKey?.key,
     );
 
     uploadController.onCompleteTask((task) {
-      _saveTaskToDB(task, conflictingFiles, conflictingFolders);
+      _saveTaskToDB(task, conflictingFiles, conflictingFolders,
+          driveKeyId: writeKey?.keyId);
       PermanenceCache.shared.spendChanged();
     });
 
@@ -281,11 +278,24 @@ class _UploadRepositoryImpl implements UploadRepository {
     return null;
   }
 
+  /// The key a private drive's uploads are written under, or null for a
+  /// public drive. See [DriveWriteKeys].
+  Future<DriveWriteKey?> _writeKey(Drive targetDrive) async =>
+      targetDrive.isPrivate
+          ? await DriveWriteKeys(driveDao: _driveDao).forDrive(
+              targetDrive.id,
+              profileKey: _auth.currentUser.cipherKey,
+            )
+          : null;
+
+  /// Stores what [task] wrote. [driveKeyId] is the key it was written under
+  /// (null for a public drive or the original key).
   Future<void> _saveTaskToDB(
     UploadTask task,
     Map<String, String> conflictingFiles,
-    List<String> conflictingFolders,
-  ) async {
+    List<String> conflictingFolders, {
+    String? driveKeyId,
+  }) async {
     final metadatas = task.content;
 
     if (metadatas != null) {
@@ -314,7 +324,10 @@ class _UploadRepositoryImpl implements UploadRepository {
                 ? [fileMetadata.assignedName!]
                 : [],
             // TODO: pinnedDataOwnerAddress
-          );
+          )
+            // New contents, under the key they were uploaded with.
+            ..driveKeyId = driveKeyId
+            ..dataDriveKeyId = null;
           // Kept with the row so a rename or move before the next sync still
           // writes it: the data is stored as it was signed.
           if (fileMetadata.dataContentEncoding != null) {
@@ -385,7 +398,11 @@ class _UploadRepositoryImpl implements UploadRepository {
             throw Exception('Metadata tx id is null');
           }
 
-          entity.txId = metadata.metadataTxId!;
+          entity
+            ..txId = metadata.metadataTxId!
+            // The revision says which key the folder was written under, as
+            // its row does.
+            ..driveKeyId = driveKeyId;
 
           await _driveDao.transaction(() async {
             await _driveDao.createFolder(
@@ -393,6 +410,7 @@ class _UploadRepositoryImpl implements UploadRepository {
               parentFolderId: metadata.parentFolderId,
               folderName: metadata.name,
               folderId: metadata.id,
+              driveKeyId: driveKeyId,
             );
             await _driveDao.insertFolderRevision(
               entity.toRevisionCompanion(

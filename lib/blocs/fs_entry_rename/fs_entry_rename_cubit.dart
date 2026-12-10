@@ -1,5 +1,6 @@
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/turbo/services/upload_service.dart';
@@ -73,8 +74,9 @@ class FsEntryRenameCubit extends Cubit<FsEntryRenameState> {
       }
 
       final profile = _profileCubit.state as ProfileLoggedIn;
-      final driveKey =
-          await _driveDao.getDriveKey(driveId, profile.user.cipherKey);
+      final writeKey =
+          await DriveWriteKeys(driveDao: _driveDao, crypto: _crypto)
+              .forDrive(driveId, profileKey: profile.user.cipherKey);
 
       if (await _profileCubit.logoutIfWalletMismatch()) {
         emit(_isRenamingFolder
@@ -91,11 +93,12 @@ class FsEntryRenameCubit extends Cubit<FsEntryRenameState> {
 
         await _driveDao.transaction(() async {
           final folderEntity = folder.asEntity();
+          final folderKey = writeKey?.forDriveOrFolder(folderEntity);
           if (_turboUploadService.useTurboUpload) {
             final folderDataItem = await _arweave.prepareEntityDataItem(
               folderEntity,
               profile.user.wallet,
-              key: driveKey?.key,
+              key: folderKey,
             );
 
             await _turboUploadService.postDataItem(
@@ -105,13 +108,13 @@ class FsEntryRenameCubit extends Cubit<FsEntryRenameState> {
             folderEntity.txId = folderDataItem.id;
           } else {
             final folderTx = await _arweave.prepareEntityTx(
-                folderEntity, profile.user.wallet, driveKey?.key);
+                folderEntity, profile.user.wallet, folderKey);
 
             await _arweave.postTx(folderTx);
             folderEntity.txId = folderTx.id;
           }
 
-          await _driveDao.writeToFolder(folder);
+          await _driveDao.writeToFolder(stampFolderEntry(folder, folderEntity));
 
           await _driveDao.insertFolderRevision(folderEntity.toRevisionCompanion(
               performedAction: RevisionAction.rename));
@@ -160,11 +163,14 @@ class FsEntryRenameCubit extends Cubit<FsEntryRenameState> {
                 file.copyWith(dataContentType: Value(lookupMimeType(newName)));
           }
 
-          final fileKey = driveKey != null
-              ? await _crypto.deriveFileKey(driveKey.key, file.id)
-              : null;
-
           final fileEntity = file.asEntity();
+          final fileKey = await writeKey?.forFileEdit(
+            fileEntity,
+            ids: (
+              driveKeyId: file.driveKeyId,
+              dataDriveKeyId: file.dataDriveKeyId,
+            ),
+          );
 
           if (_turboUploadService.useTurboUpload) {
             final fileDataItem = await _arweave.prepareEntityDataItem(
@@ -189,7 +195,7 @@ class FsEntryRenameCubit extends Cubit<FsEntryRenameState> {
           logger.i(
               'Updating file ${file.id} with txId ${fileEntity.txId}. Data content type: ${fileEntity.dataContentType}');
 
-          await _driveDao.writeToFile(file);
+          await _driveDao.writeToFile(stampFileEntry(file, fileEntity));
 
           await _driveDao.insertFileRevision(fileEntity.toRevisionCompanion(
               performedAction: RevisionAction.rename));

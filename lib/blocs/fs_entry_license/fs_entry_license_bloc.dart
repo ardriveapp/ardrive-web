@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/blocs/upload/models/upload_review_summary.dart';
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/core/upload/metadata_write_cost.dart';
 import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
@@ -325,8 +326,8 @@ class FsEntryLicenseBloc
       params: licenseParams,
     );
     final wallet = profile.user.wallet;
-    final driveKey =
-        await _driveDao.getDriveKey(driveId, profile.user.cipherKey);
+    final writeKey = await DriveWriteKeys(driveDao: _driveDao, crypto: _crypto)
+        .forDrive(driveId, profileKey: profile.user.cipherKey);
     final owner = await wallet.getOwner();
     final appInfo = await AppInfoServices().getAppInfo();
     final signer = ArweaveSigner(wallet);
@@ -373,9 +374,10 @@ class FsEntryLicenseBloc
       );
 
       final fileEntity = licensed.asEntity();
-      final fileKey = driveKey != null
-          ? await _crypto.deriveFileKey(driveKey.key, licensed.id)
-          : null;
+      final fileKey = await writeKey?.forFileEdit(
+        fileEntity,
+        ids: (driveKeyId: file.driveKeyId, dataDriveKeyId: file.dataDriveKeyId),
+      );
       final fileDataItem = await _arweave.prepareEntityDataItem(
         fileEntity,
         wallet,
@@ -394,7 +396,7 @@ class FsEntryLicenseBloc
       write.steps.add(_WriteStep(
         fileDataItem,
         save: () async {
-          await _driveDao.writeToFile(licensed);
+          await _driveDao.writeToFile(stampFileEntry(licensed, fileEntity));
           await _driveDao.insertFileRevision(revision);
         },
       ));

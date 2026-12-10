@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/core/arfs/entities/arfs_entities.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/entities/entities.dart' show FileEntity;
 import 'package:ardrive/misc/misc.dart';
 import 'package:ardrive/models/models.dart';
@@ -302,13 +303,12 @@ class PinFileBloc extends Bloc<PinFileEvent, PinFileState> {
     );
 
     await _driveDao.transaction(() async {
-      final driveKey = await _driveDao.getDriveKey(
+      final writeKey =
+          await DriveWriteKeys(driveDao: _driveDao, crypto: _crypto).forDrive(
         _driveId,
-        profileState.user.cipherKey,
+        profileKey: profileState.user.cipherKey,
       );
-      final fileKey = driveKey != null
-          ? await _crypto.deriveFileKey(driveKey.key, newFileEntity.id!)
-          : null;
+      final fileKey = await writeKey?.forNewFile(newFileEntity);
 
       final isAPublicPin = fileKey == null;
 

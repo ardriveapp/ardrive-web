@@ -1,4 +1,5 @@
 import 'package:ardrive/blocs/blocs.dart';
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/entities/entities.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/services/services.dart';
@@ -79,15 +80,17 @@ class FolderCreateCubit extends Cubit<FolderCreateState> {
         final targetFolder =
             await _driveDao.folderById(folderId: parentFolderId).getSingle();
 
-        final driveKey = targetDrive.isPrivate
-            ? await _driveDao.getDriveKey(
-                targetFolder.driveId, profile.user.cipherKey)
+        final writeKey = targetDrive.isPrivate
+            ? await DriveWriteKeys(driveDao: _driveDao).forDrive(
+                targetFolder.driveId,
+                profileKey: profile.user.cipherKey)
             : null;
 
         final newFolderId = await _driveDao.createFolder(
           driveId: targetFolder.driveId,
           parentFolderId: targetFolder.id,
           folderName: folderName,
+          driveKeyId: writeKey?.keyId,
         );
 
         final folderEntity = FolderEntity(
@@ -96,11 +99,12 @@ class FolderCreateCubit extends Cubit<FolderCreateState> {
           parentFolderId: targetFolder.id,
           name: folderName,
         );
+        final folderKey = writeKey?.forDriveOrFolder(folderEntity);
         if (_turboUploadService.useTurboUpload) {
           final folderDataItem = await _arweave.prepareEntityDataItem(
             folderEntity,
             profile.user.wallet,
-            key: driveKey?.key,
+            key: folderKey,
           );
 
           await _turboUploadService.postDataItem(
@@ -112,7 +116,7 @@ class FolderCreateCubit extends Cubit<FolderCreateState> {
           final folderTx = await _arweave.prepareEntityTx(
             folderEntity,
             profile.user.wallet,
-            driveKey?.key,
+            folderKey,
           );
 
           await _arweave.postTx(folderTx);

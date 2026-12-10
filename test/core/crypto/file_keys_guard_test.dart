@@ -19,23 +19,16 @@ const allowed = <String, ({int calls, String why})>{
     calls: 2,
     why: 'getFileKey, which FileKeys calls'
   ),
-  // Writes: they encrypt new metadata and already hold the drive key.
+  // Writes: every edit and new file asks DriveWriteKeys, which picks the
+  // newest key and keeps the contents' key (design D5).
+  'lib/core/crypto/drive_write_keys.dart': (
+    calls: 3,
+    why: 'the one way a write gets its key'
+  ),
   'lib/entities/file_entity.dart': (
     calls: 1,
     why: 'file metadata, encrypted and decrypted with the drive'
   ),
-  'lib/blocs/fs_entry_move/fs_entry_move_bloc.dart': (calls: 1, why: 'move'),
-  'lib/blocs/fs_entry_rename/fs_entry_rename_cubit.dart': (
-    calls: 1,
-    why: 'rename'
-  ),
-  'lib/blocs/hide/hide_bloc.dart': (calls: 1, why: 'hide and unhide'),
-  'lib/blocs/fs_entry_license/fs_entry_license_bloc.dart': (
-    calls: 1,
-    why: 'license'
-  ),
-  'lib/blocs/pin_file/pin_file_bloc.dart': (calls: 1, why: 'pin'),
-  'lib/utils/upload_plan_utils.dart': (calls: 1, why: 'upload'),
   'lib/services/arweave/arweave_service.dart': (
     calls: 1,
     why: "sync: which ring key a file's dataKey was made from"

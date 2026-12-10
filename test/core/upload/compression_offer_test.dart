@@ -19,6 +19,7 @@ import 'package:mocktail/mocktail.dart';
 
 import '../../test_utils/utils.dart';
 import '../../utils/io_utils_test.dart';
+import '../../test_utils/drive_key_stubs.dart';
 
 class MockArDriveUploader extends Mock implements ArDriveUploader {}
 
@@ -162,7 +163,7 @@ void main() {
       );
       registerFallbackValue(getTestWallet());
       registerFallbackValue(UploadType.turbo);
-      registerFallbackValue(SecretKey([1, 2, 3, 4, 5]));
+      registerFallbackValue(SecretKey(List.filled(32, 7)));
       when(() => auth.currentUser).thenReturn(getTestUser());
       when(() => uploader.uploadEntities(
             entities: any(named: 'entities'),
@@ -178,8 +179,9 @@ void main() {
             type: any(named: 'type'),
             driveKey: any(named: 'driveKey'),
           )).thenAnswer((_) async => MockUploadController());
-      when(() => driveDao.getDriveKey(any(), any()))
-          .thenAnswer((_) async => DriveKey(SecretKey([1, 2, 3, 4, 5]), true));
+      stubDriveKeys(driveDao,
+          driveKey: DriveKey(SecretKey(List.filled(32, 7)), true),
+          anyProfile: true);
     });
 
     (MockDrive, MockFolderEntry) targets({required bool isPrivate}) {

@@ -5,6 +5,7 @@ import 'package:ardrive/blocs/hide/hide_event.dart';
 import 'package:ardrive/blocs/hide/hide_state.dart';
 import 'package:ardrive/blocs/upload/models/upload_review_summary.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/core/upload/metadata_write_cost.dart';
 import 'package:ardrive/entities/entities.dart';
 import 'package:ardrive/entities/profile_types.dart';
@@ -13,6 +14,7 @@ import 'package:ardrive/turbo/services/upload_service.dart';
 import 'package:ardrive/user/user.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:arweave/arweave.dart';
+import 'package:arweave/utils.dart' show encodeBytesToBase64;
 import 'package:cryptography/cryptography.dart';
 import 'package:drift/drift.dart' hide isNull;
 import 'package:flutter_test/flutter_test.dart';
@@ -200,6 +202,86 @@ void main() {
     verifyNever(() => arweave.prepareDataBundleTx(any(), any()));
     verifyNever(() => arweave.postTx(any()));
   }
+
+  group('on a drive whose password changed', () {
+    const keyId1 = '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10';
+    // A real file id: a file key is derived from it.
+    const privateFileId = '2b7c9e1d-4f3a-4c8b-9e2d-1a0b3c4d5e6f';
+    final original = List<int>.filled(32, 2);
+    final key1 = List<int>.filled(32, 5);
+
+    setUp(() async {
+      final profileKey = (profileCubit.state as ProfileLoggedIn).user.cipherKey;
+      await db.delete(db.drives).go();
+      await db.driveDao.writeDriveEntity(
+        name: 'drive',
+        entity: DriveEntity(
+          id: driveId,
+          name: 'drive',
+          rootFolderId: rootFolderId,
+          privacy: DrivePrivacyTag.private,
+          authMode: DriveAuthModeTag.password,
+        )..ownerAddress = 'owner',
+        driveKey: DriveKey(SecretKey(key1), true),
+        profileKey: profileKey,
+      );
+      await db.driveDao.putDriveKeyRing(
+        driveId: driveId,
+        ring: DriveKeyRing.stored(
+          current: DriveKeyVersion(keyId1, key1),
+          earlier: [DriveKeyVersion(originalDriveKeyId, original)],
+        ),
+        profileKey: profileKey,
+      );
+      final date = DateTime(2026);
+      await db.into(db.fileEntries).insert(FileEntriesCompanion.insert(
+            id: privateFileId,
+            driveId: driveId,
+            parentFolderId: rootFolderId,
+            name: 'plans.txt',
+            dataTxId: 'data',
+            size: 10,
+            dateCreated: Value(date),
+            lastModifiedDate: date,
+            dataContentType: const Value('text/plain'),
+            isHidden: const Value(false),
+            path: '',
+          ));
+    });
+
+    test(
+        'hiding a file from before the change writes under the newest key, '
+        'keeps its contents key, and says so on its row', () async {
+      costs(_summary(isFree: true, isCovered: true));
+
+      bloc.add(const HideFileEvent(driveId: driveId, fileId: privateFileId));
+      await bloc.stream
+          .firstWhere((s) => s is ConfirmingHideState && s.summary != null);
+      bloc.add(const ConfirmUploadEvent());
+      await bloc.stream.firstWhere((s) => s is SuccessHideState);
+
+      final written = verify(() => arweave.prepareEntityDataItem(
+            captureAny(),
+            any(),
+            key: captureAny(named: 'key'),
+          )).captured;
+      final entity = written[written.length - 2] as FileEntity;
+      final key = written.last as SecretKey;
+      final crypto = ArDriveCrypto();
+      Future<List<int>> fileKey(List<int> driveKey) async =>
+          (await crypto.deriveFileKey(SecretKey(driveKey), privateFileId))
+              .extractBytes();
+
+      expect(await key.extractBytes(), await fileKey(key1));
+      expect(entity.driveKeyId, keyId1);
+      expect(entity.dataKey, encodeBytesToBase64(await fileKey(original)));
+
+      final row = await db.driveDao.fileById(fileId: privateFileId).getSingle();
+      expect(row.isHidden, isTrue);
+      expect(row.driveKeyId, keyId1);
+      expect(row.dataDriveKeyId, originalDriveKeyId);
+    });
+  });
 
   test('free: written straight away through Turbo, no review', () async {
     costs(_summary(isFree: true, isCovered: true));
