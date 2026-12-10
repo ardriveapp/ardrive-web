@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ardrive/core/crypto/crypto.dart';
@@ -217,5 +218,75 @@ void main() {
             reason: '$cipher');
       }
     });
+  });
+
+  group('the rules at their edges', () {
+    test(
+        'decrypts what the ArDrive CTR writer wrote: its keystream, taken '
+        'from real uploader bytes, opens a file entity', () async {
+      // uploader-bytes.json holds bytes the uploader's own AES256-CTR writer
+      // made from a known plaintext. Their XOR is that writer's keystream
+      // under this key and IV, so a JSON body XORed with it is exactly what
+      // the writer would have stored for that JSON.
+      final fixture = json.decode(
+          File('test/publication/fixtures/uploader/uploader-bytes.json')
+              .readAsStringSync()) as Map<String, dynamic>;
+      final writerCase = (fixture['cases'] as List)
+          .cast<Map<String, dynamic>>()
+          .firstWhere((c) => c['name'] == 'ctr, 5000 bytes');
+      final written = base64Url
+          .decode(base64Url.normalize(writerCase['ciphertext'] as String));
+      final writerKey = SecretKey(
+          base64Url.decode(base64Url.normalize(fixture['key'] as String)));
+      final iv =
+          base64Url.decode(base64Url.normalize(writerCase['iv'] as String));
+      int ramp(int i) => (i * 7 + (i >> 8)) & 255;
+      final plain = utf8.encode(json.encode(fileJson));
+      final body = Uint8List.fromList([
+        for (var i = 0; i < plain.length; i++) plain[i] ^ written[i] ^ ramp(i),
+      ]);
+
+      final file = await FileEntity.fromTransaction(
+        tx(entityType: EntityTypeTag.file, cipher: 'AES256-CTR', iv: iv),
+        body,
+        fileKey: writerKey,
+        crypto: crypto,
+      );
+
+      expect(file.name, 'notes.txt');
+    });
+
+    for (final length in [11, 13, 16]) {
+      test('a $length-byte CTR IV is refused', () async {
+        final (body, iv) = await ctr(utf8.encode(json.encode(fileJson)), key);
+        final other = List<int>.generate(length, (i) => i < 12 ? iv[i] : 0);
+
+        final e = await causeOf(() => FileEntity.fromTransaction(
+              tx(
+                  entityType: EntityTypeTag.file,
+                  cipher: 'AES256-CTR',
+                  iv: other),
+              body,
+              fileKey: key,
+              crypto: crypto,
+            )) as EntityTransactionParseException;
+
+        expect(e.cause, isA<UnknownCipherException>());
+      });
+    }
+
+    for (final type in ['drive-key', 'snapshot', null]) {
+      test('CTR on a ${type ?? 'missing'} entity type is refused', () async {
+        final (body, iv) = await ctr(utf8.encode(json.encode(fileJson)), key);
+        final t = FakeDriveTx(id: 'x', ownerAddress: 'owner', tags: {
+          if (type != null) EntityTag.entityType: type,
+          EntityTag.cipher: 'AES256-CTR',
+          EntityTag.cipherIv: utils.encodeBytesToBase64(iv),
+        });
+
+        await expectLater(crypto.decryptEntityJson(t, body, key),
+            throwsA(isA<UnknownCipherException>()));
+      });
+    }
   });
 }
