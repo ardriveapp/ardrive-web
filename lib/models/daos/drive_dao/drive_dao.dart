@@ -97,7 +97,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
 
   Future<void> detachDrive(String driveId) async {
     try {
-      return db.transaction(() async {
+      await db.transaction(() async {
         await deleteDriveById(driveId: driveId);
         await deleteAllDriveRevisionsByDriveId(driveId: driveId);
         await deleteFoldersByDriveId(driveId: driveId);
@@ -106,8 +106,10 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
         await deleteFileRevisionsByDriveId(driveId: driveId);
         await deleteLicensesByDriveId(driveId: driveId);
         await _deleteStoredEarlierKeys(driveId);
-        _ringsInMemory.remove(driveId);
       });
+      // Once committed: a detach that rolls back keeps its ring. A read in
+      // between finds no row, so the ring left here gives nothing.
+      _ringsInMemory.remove(driveId);
     } catch (e) {
       throw _handleError('Error detaching drive', e);
     }
@@ -163,8 +165,9 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     await transaction(() async {
       await deleteDriveById(driveId: driveId);
       await _deleteStoredEarlierKeys(driveId);
-      _ringsInMemory.remove(driveId);
     });
+    // Once committed, as in [detachDrive].
+    _ringsInMemory.remove(driveId);
   }
 
   /// What wraps one of a drive's earlier keys: bound to the drive and to
@@ -573,8 +576,9 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
   }
 
   /// [driveId]'s row, the keys stored beside it and what memory holds for
-  /// it, read in one transaction: [detachDrive] and [deleteDriveRow] change
-  /// all of them in one.
+  /// it, read in one transaction. [detachDrive] and [deleteDriveRow] delete
+  /// the row in one and drop the ring after it commits, so a read finds the
+  /// row with its ring, or no row.
   Future<_DriveKeysAtOneMoment> _keysAtOneMoment(DriveID driveId) async {
     await _vaultsReady;
     return transaction(() async => (

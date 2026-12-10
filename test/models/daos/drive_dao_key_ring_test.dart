@@ -456,6 +456,29 @@ void main() {
     });
 
     for (final detach in ['deleteDriveRow', 'detachDrive']) {
+      test('$detach that fails to commit keeps the whole ring', () async {
+        await keptForSession();
+        // A deferred reference to the row fails the detach at COMMIT, after
+        // everything inside its transaction has run.
+        await db.customStatement('PRAGMA foreign_keys = ON');
+        await db.customStatement('CREATE TABLE pin_drive (drive_id TEXT '
+            'REFERENCES drives(id) DEFERRABLE INITIALLY DEFERRED)');
+        await db.customStatement("INSERT INTO pin_drive VALUES ('$driveId')");
+
+        await expectLater(
+            detach == 'deleteDriveRow'
+                ? dao.deleteDriveRow(driveId)
+                : dao.detachDrive(driveId),
+            throwsA(anything));
+
+        final read =
+            await dao.attachedDriveKeyRing(driveId, profileKey: deviceKey);
+        expect(read!.ring!.current.id, keyId2);
+        expect(keysOf(read.ring), whole);
+      });
+    }
+
+    for (final detach in ['deleteDriveRow', 'detachDrive']) {
       test(
           '$detach landing anywhere in the read gives nothing or the whole '
           'ring, never a lone key', () async {
