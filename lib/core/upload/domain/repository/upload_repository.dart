@@ -398,7 +398,11 @@ class _UploadRepositoryImpl implements UploadRepository {
             throw Exception('Metadata tx id is null');
           }
 
-          entity.txId = metadata.metadataTxId!;
+          entity
+            ..txId = metadata.metadataTxId!
+            // The revision says which key the folder was written under, as
+            // its row does.
+            ..driveKeyId = driveKeyId;
 
           await _driveDao.transaction(() async {
             await _driveDao.createFolder(

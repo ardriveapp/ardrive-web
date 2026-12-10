@@ -94,6 +94,15 @@ class DriveWriteKey {
   /// to anyone who opens the new details.
   Future<SecretKey> forFileEdit(FileEntity entity, {FileKeyIds? ids}) async {
     final fileId = entity.id!;
+    if (entity.pinnedDataOwnerAddress != null) {
+      // A pin's contents are public data: there is no contents key to keep
+      // or to need.
+      entity
+        ..driveKeyId = keyId
+        ..dataKey = null
+        ..dataDriveKeyId = null;
+      return _metadataKeyOf(fileId);
+    }
     ids ??= await _driveDao.fileKeyIds(driveId: _driveId, fileId: fileId);
     if (ids == null) {
       throw const DriveWriteKeyException('the file is not on this device');
@@ -119,8 +128,12 @@ class DriveWriteKey {
         // where the contents are.
         ..dataDriveKeyId = dataId;
     }
-    return _crypto.deriveFileKey(key, fileId);
+    return _metadataKeyOf(fileId);
   }
+
+  /// The key a file's details are encrypted with under this drive key.
+  Future<SecretKey> _metadataKeyOf(String fileId) =>
+      _crypto.deriveFileKey(key, fileId);
 }
 
 /// [entry] as a write of [entity] left it: the keys its details and its

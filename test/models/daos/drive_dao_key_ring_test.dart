@@ -451,6 +451,11 @@ void main() {
     expect(
         await (await dao.getDriveKey(driveId, deviceKey))!.key.extractBytes(),
         second.bytes);
+    // Under its own id: writes with it are tagged as the newest key, never
+    // as the original, and an edit that needs an earlier key is refused.
+    final session = await dao.getDriveKeyRing(driveId, profileKey: deviceKey);
+    expect(session!.current.id, keyId2);
+    expect(session.keys.map((k) => k.id), [keyId2]);
   });
 
   test('a forget that lands while the ring is being stored wins', () async {

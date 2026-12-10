@@ -123,6 +123,21 @@ void main() {
       expect(edited.dataDriveKeyId, originalDriveKeyId);
     });
 
+    test('an edit of a pin needs no contents key and names none', () async {
+      final write = await writeKey(changed);
+      final pin = file()
+        ..pinnedDataOwnerAddress = 'owner'
+        ..dataKey = 'stale';
+
+      final metadataKey = await write.forFileEdit(pin,
+          ids: (driveKeyId: null, dataDriveKeyId: FileEntity.dataKeyUnmatched));
+
+      expect(await metadataKey.extractBytes(), await derived(key1));
+      expect(pin.driveKeyId, keyId1);
+      expect(pin.dataKey, isNull);
+      expect(pin.dataDriveKeyId, isNull);
+    });
+
     group('refuses rather than lose the contents', () {
       for (final (why, ids) in <(String, FileKeyIds?)>[
         (

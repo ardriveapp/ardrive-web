@@ -800,7 +800,14 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
         } catch (e) {
           logger
               .w('Could not read a drive\'s earlier keys; forgetting them: $e');
-          _ringsInMemory.remove(driveId);
+          // The current key alone, under its own id: writes with it name it,
+          // never the original, and an edit that needs an earlier key is
+          // refused.
+          _ringsInMemory[driveId] = DriveKeyRing.stored(
+            current: DriveKeyVersion(
+                row.currentKeyId ?? originalDriveKeyId, current),
+            earlier: const [],
+          );
         }
         await keepDriveKeyForSession(
           driveId: driveId,
