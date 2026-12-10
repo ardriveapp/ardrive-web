@@ -543,6 +543,20 @@ class _SyncRepository implements SyncRepository {
           : 0;
   final Map<String, Set<String>> _openedTxIdsByDrive = {};
 
+  /// Puts [driveId] back at the start if a key joined its ring during this
+  /// sync ([_positionAfterSync] is 0). The key sent it there, and an artifact
+  /// imported since may have moved it on: the next sync must read its history
+  /// with that key. Runs however the sync ends, so a cancel or a failure
+  /// after the import doesn't keep the imported position.
+  Future<void> _keepRewalk(String driveId, int currentBlockHeight) async {
+    if (_positionAfterSync(driveId, currentBlockHeight) != 0) return;
+    await _driveDao.writeToDrive(DrivesCompanion(
+      id: Value(driveId),
+      lastBlockHeight: const Value(0),
+      syncCursor: const Value(null),
+    ));
+  }
+
   void _recordUnopenedKeyedEntities(
     String driveId,
     Map<String, String> txIds, {
@@ -2927,6 +2941,17 @@ class _SyncRepository implements SyncRepository {
       return lastBlockHeight;
     }
 
+    // Revisions whose contents key isn't known yet are matched only by
+    // reading their history again. An artifact would start the walk at its
+    // Block-End, above them, and its own copies of them don't replace the
+    // stored rows: they'd stay unmatched. So the whole range is walked.
+    if (await _driveDao.hasUnmatchedDataKeys(driveId)) {
+      logger.i('${DriveStateOutcomeReporter.logPrefix} $driveId: has files '
+          'whose contents key is not matched yet, so the artifact is not read '
+          'and the whole range is walked');
+      return lastBlockHeight;
+    }
+
     try {
       final result = await _driveStateSource.read(
         driveId: driveId,
@@ -3077,23 +3102,31 @@ class _SyncRepository implements SyncRepository {
       _heldTxIdsAtStartByDrive.remove(driveId);
     }
 
-    final syncFromBlockHeight = await _readDriveStateArtifact(
-      driveId: driveId,
-      ownerAddress: ownerAddress,
-      privacy: drive.privacy,
-      driveKey: driveKey?.key,
-      ring: ring,
-      lastBlockHeight: lastBlockHeight,
-      currentBlockHeight: currentBlockHeight,
-      syncDeep: syncDeep,
-      heldForKeys: heldForKeys,
-      token: token,
-    );
+    final int syncFromBlockHeight;
+    try {
+      syncFromBlockHeight = await _readDriveStateArtifact(
+        driveId: driveId,
+        ownerAddress: ownerAddress,
+        privacy: drive.privacy,
+        driveKey: driveKey?.key,
+        ring: ring,
+        lastBlockHeight: lastBlockHeight,
+        currentBlockHeight: currentBlockHeight,
+        syncDeep: syncDeep,
+        heldForKeys: heldForKeys,
+        token: token,
+      );
 
-    // And again after: the artifact read is the longest thing that can happen
-    // before the fetch loop starts, so a cancel arriving during it is observed
-    // here rather than after the first page of GraphQL.
-    token.checkCancellation();
+      // And again after: the artifact read is the longest thing that can
+      // happen before the fetch loop starts, so a cancel arriving during it
+      // is observed here rather than after the first page of GraphQL.
+      token.checkCancellation();
+    } catch (_) {
+      // The artifact may have imported, and moved the drive on, after a key
+      // sent it back to the start.
+      await _keepRewalk(drive.id, currentBlockHeight);
+      rethrow;
+    }
 
     final fetchPhaseStartDT = DateTime.now();
 
@@ -3513,16 +3546,6 @@ class _SyncRepository implements SyncRepository {
             syncCursor: const Value(null),
           ));
           _drivesWalkedToTheEnd.add(drive.id);
-        } else if (_positionAfterSync(drive.id, currentBlockHeight) == 0) {
-          // A key joined the ring during this sync and sent the drive back to
-          // the start, and an artifact import since may have moved it on.
-          // Back to the start, so the next sync reads its history with that
-          // key.
-          await _driveDao.writeToDrive(DrivesCompanion(
-            id: Value(drive.id),
-            lastBlockHeight: const Value(0),
-            syncCursor: const Value(null),
-          ));
         }
       }
 
@@ -3558,6 +3581,9 @@ class _SyncRepository implements SyncRepository {
 
       // Always dispose snapshot cache, even on error or cancellation
       await SnapshotItemOnChain.dispose(drive.id);
+
+      // However this sync ends: walked nothing, cancelled, or failed.
+      await _keepRewalk(drive.id, currentBlockHeight);
       logger.d('Disposed snapshot cache for drive ${drive.id}');
     }
   }

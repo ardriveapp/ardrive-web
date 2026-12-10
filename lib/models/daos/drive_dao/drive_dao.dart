@@ -425,14 +425,21 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
   int? rewalksOf(DriveID driveId) => _rewalks[driveId];
   final _rewalks = <DriveID, int>{};
 
-  Future<void> _rewalkIfUnmatched(DriveID driveId) async {
+  /// Whether any of [driveId]'s file revisions is stored as
+  /// [FileEntity.dataKeyUnmatched]: its contents key is not known yet, and
+  /// only reading its history again, with a key that matches, records it.
+  Future<bool> hasUnmatchedDataKeys(DriveID driveId) async {
     final unmatched = await (select(fileRevisions)
           ..where((r) =>
               r.driveId.equals(driveId) &
               r.dataDriveKeyId.equals(FileEntity.dataKeyUnmatched))
           ..limit(1))
         .get();
-    if (unmatched.isEmpty) return;
+    return unmatched.isNotEmpty;
+  }
+
+  Future<void> _rewalkIfUnmatched(DriveID driveId) async {
+    if (!await hasUnmatchedDataKeys(driveId)) return;
     await (update(drives)..where((d) => d.id.equals(driveId))).write(
       const DrivesCompanion(
         lastBlockHeight: Value(0),

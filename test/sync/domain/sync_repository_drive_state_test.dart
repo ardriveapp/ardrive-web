@@ -17,6 +17,7 @@ import 'package:ardrive/services/arweave/arweave_service.dart'
     show BlockEntities, DriveEntityHistory;
 import 'package:ardrive/services/arweave/graphql/graphql_api.graphql.dart';
 import 'package:ardrive/services/config/app_config.dart';
+import 'package:ardrive/sync/domain/sync_cancellation_token.dart';
 import 'package:ardrive/sync/constants.dart';
 import 'package:ardrive/sync/data/snapshot_validation_service.dart';
 import 'package:ardrive/sync/domain/models/drive_entity_history.dart';
@@ -899,36 +900,91 @@ void main() {
       expect(file.name, fileId);
     });
 
+    /// A revision whose contents no key matched yet.
+    Future<void> storeUnmatchedRevision() => db.customStatement(
+        'INSERT INTO file_revisions (fileId, driveId, name, parentFolderId, '
+        'size, lastModifiedDate, metadataTxId, dataTxId, [action], '
+        "dataDriveKeyId) VALUES ('unmatched-file', '$driveId', 'u', "
+        "'$rootFolderId', 1, 0, 'unmatched-meta', 'unmatched-data', "
+        "'create', 'unmatched')");
+
+    /// The key arrives mid-sync, while the artifact's body is fetched,
+    /// with a revision it may match stored by then.
+    Future<void> keyJoinsDuringTheRead() async {
+      await storeUnmatchedRevision();
+      await db.driveDao.putDriveKeyRing(
+        driveId: driveId,
+        ring: DriveKeyRing.stored(
+          current: DriveKeyVersion(
+              '5e5e5e5e-5555-4555-8555-555555555555', List.filled(32, 5)),
+          earlier: [
+            DriveKeyVersion(originalDriveKeyId, await driveKey.extractBytes()),
+          ],
+        ),
+      );
+    }
+
     test(
         'a key that joins the ring during the read sends the drive back to '
         'the start, even with nothing walked after the import', () async {
-      // A revision whose contents no key matched yet.
-      await db.customStatement(
-          'INSERT INTO file_revisions (fileId, driveId, name, parentFolderId, '
-          'size, lastModifiedDate, metadataTxId, dataTxId, [action], '
-          "dataDriveKeyId) VALUES ('unmatched-file', '$driveId', 'u', "
-          "'$rootFolderId', 1, 0, 'unmatched-meta', 'unmatched-data', "
-          "'create', 'unmatched')");
-      await publish(whileFetching: () async {
-        // The key arrives mid-sync.
-        await db.driveDao.putDriveKeyRing(
-          driveId: driveId,
-          ring: DriveKeyRing.stored(
-            current: DriveKeyVersion(
-                '5e5e5e5e-5555-4555-8555-555555555555', List.filled(32, 5)),
-            earlier: [
-              DriveKeyVersion(
-                  originalDriveKeyId, await driveKey.extractBytes()),
-            ],
-          ),
-        );
-      });
+      await publish(whileFetching: keyJoinsDuringTheRead);
 
       final progress = await sync();
 
       expectExactlyOneOutcome(DriveStateOutcome.used);
       expect(progress.last.failedDriveIds, isEmpty);
       expect((await driveRow()).lastBlockHeight, 0);
+    });
+
+    test(
+        'a key that joins the ring during the read sends the drive back to '
+        'the start, even when the walk after the import fails', () async {
+      await publish(whileFetching: keyJoinsDuringTheRead);
+      when(() => arweave.getSegmentedTransactionsFromDrive(
+            any(),
+            minBlockHeight: any(named: 'minBlockHeight'),
+            maxBlockHeight: any(named: 'maxBlockHeight'),
+            ownerAddress: any(named: 'ownerAddress'),
+            strategy: any(named: 'strategy'),
+          )).thenAnswer((_) => Stream.error(Exception('the gateway is down')));
+
+      final progress = await sync();
+
+      expectExactlyOneOutcome(DriveStateOutcome.used);
+      expect(progress.last.failedDriveIds, [driveId]);
+      expect((await driveRow()).lastBlockHeight, 0);
+    });
+
+    test(
+        'a key that joins the ring during the read sends the drive back to '
+        'the start, even when the sync is cancelled after the import',
+        () async {
+      final token = SyncCancellationToken();
+      await publish(whileFetching: () async {
+        await keyJoinsDuringTheRead();
+        token.cancel();
+      });
+
+      await expectLater(
+        syncRepository
+            .syncSingleDrive(driveId: driveId, cancellationToken: token)
+            .toList(),
+        throwsA(anything),
+      );
+
+      expect((await driveRow()).lastBlockHeight, 0);
+    });
+
+    test(
+        'a drive with files whose contents key is not matched yet walks its '
+        'whole history, not from the artifact', () async {
+      await storeUnmatchedRevision();
+      await publish();
+
+      await sync();
+
+      expect(outcomeLines(), isEmpty);
+      expect(gqlStartedAt(), 0);
     });
   });
 }
