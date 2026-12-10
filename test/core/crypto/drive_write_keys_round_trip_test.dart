@@ -15,6 +15,7 @@ import 'package:arweave/utils.dart'
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart';
+import 'package:ardrive_utils/ardrive_utils.dart' show DrivePrivacyTag;
 import 'package:mocktail/mocktail.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -69,6 +70,8 @@ void main() {
     when(() => api.getSandboxedTx(any())).thenAnswer((i) async =>
         Response.bytes(bodies[i.positionalArguments.first as String]!, 200));
     final dao = MockDriveDao();
+    when(() => dao.attachedDrivePrivacy(driveId))
+        .thenAnswer((_) async => DrivePrivacyTag.private);
     when(() => dao.getDriveKeyRing(driveId, profileKey: null))
         .thenAnswer((_) async => ring);
     arweave = ArweaveService(

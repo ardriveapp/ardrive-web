@@ -178,11 +178,10 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
   static String _earlierKeyBinding(DriveID driveId, String keyId) =>
       '$driveId/$keyId';
 
-  /// Whether [driveId] is on this device as a public drive: the only kind a
-  /// write may leave unencrypted.
-  Future<bool> isPublicDrive(DriveID driveId) async =>
-      (await driveById(driveId: driveId).getSingleOrNull())?.privacy ==
-      DrivePrivacyTag.public;
+  /// [driveId]'s privacy as attached on this device, or null when it isn't
+  /// attached (never was, or detached since).
+  Future<String?> attachedDrivePrivacy(DriveID driveId) async =>
+      (await driveById(driveId: driveId).getSingleOrNull())?.privacy;
 
   /// Whether this device has seen [driveId]'s password changed. It stays
   /// true when the drive is detached or its keys are forgotten, so nothing

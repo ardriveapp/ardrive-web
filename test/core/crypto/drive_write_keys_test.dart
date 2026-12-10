@@ -3,6 +3,7 @@ import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/entities/entities.dart';
 import 'package:ardrive/models/daos/drive_dao/drive_dao.dart';
+import 'package:ardrive_utils/ardrive_utils.dart' show DrivePrivacyTag;
 import 'package:arweave/utils.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -34,6 +35,8 @@ void main() {
       (await crypto.deriveFileKey(SecretKey(driveKey), fileId)).extractBytes();
 
   Future<DriveWriteKey> writeKey(DriveKeyRing ring) async {
+    when(() => driveDao.attachedDrivePrivacy('drive'))
+        .thenAnswer((_) async => DrivePrivacyTag.private);
     when(() => driveDao.getDriveKeyRing('drive', profileKey: profileKey))
         .thenAnswer((_) async => ring);
     return (await DriveWriteKeys(driveDao: driveDao)
@@ -135,20 +138,17 @@ void main() {
     });
 
     test(
-        'an edit of a pin no held key opens is still written: its contents '
-        'are public', () async {
+        'an edit of a pin no held key opens is refused: another device may '
+        'hold the key its thumbnails are under', () async {
       final write = await writeKey(changed);
-      final pin = file()
-        ..pinnedDataOwnerAddress = 'owner'
-        ..dataKey = 'stale';
+      final pin = file()..pinnedDataOwnerAddress = 'owner';
 
-      final metadataKey = await write.forFileEdit(pin,
-          ids: (driveKeyId: null, dataDriveKeyId: FileEntity.dataKeyUnmatched));
-
-      expect(await metadataKey.extractBytes(), await derived(key1));
-      expect(pin.driveKeyId, keyId1);
-      expect(pin.dataKey, isNull);
-      expect(pin.dataDriveKeyId, isNull);
+      expect(
+          () => write.forFileEdit(pin, ids: (
+                driveKeyId: null,
+                dataDriveKeyId: FileEntity.dataKeyUnmatched
+              )),
+          throwsA(isA<DriveWriteKeyException>()));
     });
 
     group('refuses rather than lose the contents', () {
@@ -184,7 +184,8 @@ void main() {
   test('a public drive: no key, no write key', () async {
     when(() => driveDao.getDriveKeyRing('drive', profileKey: profileKey))
         .thenAnswer((_) async => null);
-    when(() => driveDao.isPublicDrive('drive')).thenAnswer((_) async => true);
+    when(() => driveDao.attachedDrivePrivacy('drive'))
+        .thenAnswer((_) async => DrivePrivacyTag.public);
 
     expect(
         await DriveWriteKeys(driveDao: driveDao)
@@ -197,7 +198,21 @@ void main() {
       () async {
     when(() => driveDao.getDriveKeyRing('drive', profileKey: profileKey))
         .thenAnswer((_) async => null);
-    when(() => driveDao.isPublicDrive('drive')).thenAnswer((_) async => false);
+    when(() => driveDao.attachedDrivePrivacy('drive'))
+        .thenAnswer((_) async => DrivePrivacyTag.private);
+
+    expect(
+        () => DriveWriteKeys(driveDao: driveDao)
+            .forDrive('drive', profileKey: profileKey),
+        throwsA(isA<DriveWriteKeyException>()));
+  });
+
+  test('a drive detached meanwhile is refused, even with its key in memory',
+      () async {
+    when(() => driveDao.attachedDrivePrivacy('drive'))
+        .thenAnswer((_) async => null);
+    when(() => driveDao.getDriveKeyRing('drive', profileKey: profileKey))
+        .thenAnswer((_) async => unchanged);
 
     expect(
         () => DriveWriteKeys(driveDao: driveDao)

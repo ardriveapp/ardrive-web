@@ -2,6 +2,7 @@ import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/entities/entities.dart';
 import 'package:ardrive/models/models.dart';
+import 'package:ardrive_utils/ardrive_utils.dart' show DrivePrivacyTag;
 import 'package:arweave/utils.dart' show encodeBytesToBase64;
 import 'package:cryptography/cryptography.dart';
 import 'package:drift/drift.dart' show Value;
@@ -37,17 +38,22 @@ class DriveWriteKeys {
 
   /// The key new writes to [driveId] use, or null for a public drive.
   ///
-  /// Throws [DriveWriteKeyException] for any other drive this device holds
-  /// no key for (a locked private drive, or one detached meanwhile): a null
-  /// key writes in the clear, which only a public drive may.
+  /// Throws [DriveWriteKeyException] for a drive that isn't attached (a key
+  /// kept in memory after a detach has lost its ring, so it would write
+  /// untagged), and for a private drive this device holds no key for (a
+  /// null key writes in the clear, which only a public drive may).
   Future<DriveWriteKey?> forDrive(
     String driveId, {
     required SecretKey? profileKey,
   }) async {
+    final privacy = await _driveDao.attachedDrivePrivacy(driveId);
+    if (privacy == null) {
+      throw const DriveWriteKeyException('the drive is not attached');
+    }
     final ring =
         await _driveDao.getDriveKeyRing(driveId, profileKey: profileKey);
     if (ring == null) {
-      if (await _driveDao.isPublicDrive(driveId)) return null;
+      if (privacy == DrivePrivacyTag.public) return null;
       throw const DriveWriteKeyException('no key for this private drive');
     }
     return DriveWriteKey._(_driveDao, _crypto, driveId, ring);
@@ -108,16 +114,9 @@ class DriveWriteKey {
     final dataVersion =
         dataId == FileEntity.dataKeyUnmatched ? null : _ring.byId(dataId);
     if (dataVersion == null) {
-      // A pin's contents are public, so nothing is lost: only its
-      // thumbnails were under that key, and no held key opens them.
-      if (entity.pinnedDataOwnerAddress == null) {
-        throw const DriveWriteKeyException('no held key opens the contents');
-      }
-      entity
-        ..driveKeyId = keyId
-        ..dataKey = null
-        ..dataDriveKeyId = null;
-      return _metadataKeyOf(fileId);
+      // A pin too: its contents are public, but its thumbnails are under
+      // that key, and another device may hold it.
+      throw const DriveWriteKeyException('no held key opens the contents');
     }
     entity.driveKeyId = keyId;
     if (dataId == _ring.current.id) {

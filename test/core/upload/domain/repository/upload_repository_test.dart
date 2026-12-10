@@ -47,6 +47,9 @@ void main() {
     setUp(() {
       mockArDriveUploader = MockArDriveUploader();
       mockDriveDao = MockDriveDao();
+      // Writes go only to an attached drive.
+      when(() => mockDriveDao.attachedDrivePrivacy(any()))
+          .thenAnswer((_) async => DrivePrivacyTag.private);
       mockArDriveAuth = MockArDriveAuth();
       mockLicenseService = MockLicenseService();
 

@@ -15,6 +15,7 @@ import 'package:ardrive_io/ardrive_io.dart';
 import 'package:ardrive_uploader/ardrive_uploader.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ardrive_utils/ardrive_utils.dart' show DrivePrivacyTag;
 import 'package:mocktail/mocktail.dart';
 
 import '../../test_utils/utils.dart';
@@ -153,6 +154,9 @@ void main() {
     setUp(() {
       uploader = MockArDriveUploader();
       driveDao = MockDriveDao();
+      // Writes go only to an attached drive.
+      when(() => driveDao.attachedDrivePrivacy(any()))
+          .thenAnswer((_) async => DrivePrivacyTag.private);
       auth = MockArDriveAuth();
       repository = UploadRepository(
         ardriveUploader: uploader,
