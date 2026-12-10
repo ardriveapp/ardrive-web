@@ -131,6 +131,31 @@ void main() {
   });
 
   test(
+      'a drive a gateway relabels AES256-CTR is unreadable with any key, '
+      'never opened and never a wrong password', () async {
+    final drive = await makeWebPrivateDrive(
+        wallet: wallet, driveId: _driveA, password: 'pw');
+    final relabelled = FakeDriveTx(
+      id: drive.tx.id,
+      ownerAddress: owner,
+      tags: {
+        for (final tag in drive.tx.tags)
+          tag.name: tag.name == 'Cipher' ? 'AES256-CTR' : tag.value,
+      },
+    );
+
+    for (final key in [
+      drive.key,
+      DriveKey(SecretKey(List.filled(32, 1)), true),
+    ]) {
+      await expectLater(
+        unlocker.openWithKey(relabelled, drive.data, key),
+        throwsA(isA<DriveUnreadableException>()),
+      );
+    }
+  });
+
+  test(
       'an AES error that is not an authentication failure is unreadable, '
       'never a wrong password', () async {
     final drive = await makeWebPrivateDrive(

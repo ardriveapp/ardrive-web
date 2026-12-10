@@ -479,28 +479,24 @@ class DriveUnlocker {
     final cipher = driveTx.getTag(EntityTag.cipher);
     final cipherIv = driveTx.getTag(EntityTag.cipherIv);
 
-    if (cipher == Cipher.aes256gcm && cipherIv != null) {
-      try {
-        await _crypto.decrypt(
-            data, key.key, utils.decodeBase64ToBytes(cipherIv));
-      } on SecretBoxAuthenticationError {
-        return null;
-      } catch (_) {
-        throw DriveUnreadableException(driveId);
-      }
+    // Drive metadata is AES256-GCM, always. A drive labelled anything else
+    // proves nothing about the password (CTR has no tag), so it is
+    // unreadable rather than a wrong password.
+    if (cipher != Cipher.aes256gcm || cipherIv == null) {
+      throw DriveUnreadableException(driveId);
+    }
+    try {
+      await _crypto.decrypt(data, key.key, utils.decodeBase64ToBytes(cipherIv));
+    } on SecretBoxAuthenticationError {
+      return null;
+    } catch (_) {
+      throw DriveUnreadableException(driveId);
     }
 
     try {
       return await DriveEntity.fromTransaction(driveTx, _crypto, data, key.key);
     } on EntityTransactionParseException {
-      if (cipher == Cipher.aes256gcm) {
-        throw DriveUnreadableException(driveId);
-      }
-
-      // AES-CTR carries no authentication tag, so unreadable output is the
-      // only sign of a wrong key. No ArDrive app writes drive metadata this
-      // way; this keeps an old one from reading as "couldn't reach".
-      return null;
+      throw DriveUnreadableException(driveId);
     }
   }
 

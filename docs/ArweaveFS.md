@@ -70,6 +70,24 @@ On every encrypted entity, a `Cipher` tag must be specified. The required public
 
 Additionally, all encrypted transactions should have the `Content-Type` tag `application/octet-stream` as opposed to `application/json`.
 
+### Ciphers
+
+The `Cipher` and `Cipher-IV` tags reach a reader from whoever indexes the transaction, and nothing it checks binds them to the data. AES256-CTR has no authentication tag, so a gateway that relabels AES256-GCM data as AES256-CTR would have it decrypted with no integrity check. A reader therefore accepts a cipher only where an ArDrive app has written it:
+
+| What is encrypted | Accepted |
+|---|---|
+| Drive metadata, a Drive Signature, a Drive Key entity (`drive-key`) | AES256-GCM only, with a 12-byte `Cipher-IV` |
+| Folder and File metadata | AES256-GCM, or AES256-CTR with a 12-byte `Cipher-IV` |
+| A file's thumbnails | AES256-GCM only |
+| File data | AES256-GCM, or AES256-CTR with a 12-byte `Cipher-IV` |
+
+- A drive's password is checked only against AES256-GCM metadata: AES256-CTR decrypts under any key, so it proves nothing about one.
+- AES256-CTR metadata is old: ArDrive web 2.15.0 to 2.19.1 wrote 6,051 File and Folder entities this way between September 27 and October 23, 2023, all under the drive's original key and all with 12-byte IVs. No other client, and no other entity type, has used it. A reader opens such an entity only if it decrypts to a JSON object. Under a key it doesn't, that key didn't open it, and a reader holding several keys tries the rest. If none opens it, the entity is unreadable: it is never treated as written under a key the reader lacks, never holds a drive and never makes it read-only (see "Drive key versions"), since a relabelled AES256-GCM entity looks exactly like this.
+- An AES256-CTR `Cipher-IV` is 12 bytes, and the 16-byte counter block of block `n` is the IV followed by `n` as a 32-bit big-endian integer, `n` starting at 0. A 16-byte `Cipher-IV` is not used as the counter block: with one, a gateway could choose the counter that lines a relabelled AES256-GCM body up with its own keystream.
+- Relabelling file data from AES256-GCM to AES256-CTR is not fully closed by these rules: it needs the data transaction's signed tags checked, which ArDrive readers don't do yet.
+
+*Decided 2026-12-10 from a sweep of every transaction tagged `Cipher: AES256-CTR`.*
+
 Private drives have a global drive key, `D`, and multiple file keys, `F`, for encryption. `D` is used for encrypting both Drive and Folder metadata whereas `F` is used for encrypting File metadata and the actual stored data. Having these different keys, `D` and `F`, allows a user to share specific files without revealing the contents of their entire drive.
 
 `D` is derived using HKDF-SHA256 with an unsalted RSA-PSS signature of the drive's id and a user provided password. `F` is also derived using HKDF-SHA256 with the drive key and the file's id. A reference implementation is available [here](private_drive_kdf_reference.dart).
