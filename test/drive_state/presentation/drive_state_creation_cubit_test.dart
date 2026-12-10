@@ -375,6 +375,52 @@ void main() {
     );
 
     blocTest<DriveStateCreationCubit, DriveStateCreationState>(
+      'refuses, saying why, for a private drive whose key this device '
+      "doesn't hold",
+      build: cubitWith,
+      setUp: () async {
+        await insertDrive();
+        // Locked: no key on the row, none in memory.
+        await (db.update(db.drives)..where((d) => d.id.equals(driveId)))
+            .write(const DrivesCompanion(
+          encryptedKey: Value(null),
+          keyEncryptionIv: Value(null),
+        ));
+      },
+      act: (cubit) => cubit.prepare(),
+      expect: () => [
+        isA<DriveStateCreationPreparing>(),
+        isA<DriveStateCreationRefused>().having(
+          (s) => s.refusal,
+          'refusal',
+          DriveStateCreationRefusal.protectionUnavailable,
+        ),
+      ],
+      verify: (_) => verifyNever(
+          () => uploader.publish(any(), method: any(named: 'method'))),
+    );
+
+    blocTest<DriveStateCreationCubit, DriveStateCreationState>(
+      'refuses as not found for a drive detached before it is prepared',
+      build: cubitWith,
+      setUp: () async {
+        await insertDrive();
+        await driveDao.deleteDriveRow(driveId);
+      },
+      act: (cubit) => cubit.prepare(),
+      expect: () => [
+        isA<DriveStateCreationPreparing>(),
+        isA<DriveStateCreationRefused>().having(
+          (s) => s.refusal,
+          'refusal',
+          DriveStateCreationRefusal.driveNotFound,
+        ),
+      ],
+      verify: (_) => verifyNever(
+          () => uploader.publish(any(), method: any(named: 'method'))),
+    );
+
+    blocTest<DriveStateCreationCubit, DriveStateCreationState>(
       'refuses when nobody is logged in',
       build: cubitWith,
       setUp: () =>

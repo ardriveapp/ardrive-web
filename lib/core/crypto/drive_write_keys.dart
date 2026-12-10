@@ -13,9 +13,13 @@ import 'package:drift/drift.dart' show Value;
 /// losing something: a file whose contents are under a key this device
 /// doesn't hold.
 class DriveWriteKeyException implements Exception {
-  const DriveWriteKeyException(this.message);
+  const DriveWriteKeyException(this.message, {this.driveNotAttached = false});
 
   final String message;
+
+  /// The drive isn't on this device (never attached, or detached since),
+  /// rather than locked.
+  final bool driveNotAttached;
 
   @override
   String toString() => 'DriveWriteKeyException: $message';
@@ -53,7 +57,10 @@ class DriveWriteKeys {
     final attached =
         await _driveDao.attachedDriveKeyRing(driveId, profileKey: profileKey);
     if (attached == null) {
-      throw const DriveWriteKeyException('the drive is not attached');
+      throw const DriveWriteKeyException(
+        'the drive is not attached',
+        driveNotAttached: true,
+      );
     }
     final (:privacy, :ring) = attached;
     if (ring == null) {
