@@ -3709,8 +3709,18 @@ class _SyncRepository implements SyncRepository {
 
     // Pre-load all latest/oldest revisions for this drive into maps.
     // Replaces thousands of individual DB queries with 4 bulk queries.
-    final isFirstSync =
-        drive.lastBlockHeight == null || drive.lastBlockHeight == 0;
+    // [drive] was read before the sync began. On a first sync a drive state
+    // artifact may since have landed rows and a watermark; those rows are
+    // what the walk must compare against, or an older revision mined late
+    // would read as a file's first and replace the imported entry.
+    var watermark = drive.lastBlockHeight ?? 0;
+    if (watermark == 0) {
+      watermark =
+          (await _driveDao.driveById(driveId: drive.id).getSingleOrNull())
+                  ?.lastBlockHeight ??
+              0;
+    }
+    final isFirstSync = watermark == 0;
 
     final latestFileRevisionsCache = isFirstSync
         ? <String, FileRevisionsCompanion>{}

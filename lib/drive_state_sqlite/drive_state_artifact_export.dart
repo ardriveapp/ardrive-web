@@ -306,6 +306,7 @@ Future<DriveStateArtifact> exportDriveState(
               db,
               keys: rowKeys,
               stripOnly: scope != null,
+              stopIfCancelled: stopIfCancelled,
             );
           } on ArtifactKeysUnavailable catch (e) {
             throw ArtifactExportRefused(

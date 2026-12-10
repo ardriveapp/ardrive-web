@@ -13,9 +13,13 @@ import 'package:ardrive/drive_state_sqlite/drive_state_artifact_export.dart'
     as sqlite;
 import 'package:ardrive/entities/entities.dart';
 import 'package:ardrive/models/models.dart';
+import 'package:ardrive/services/arweave/arweave_service.dart'
+    show BlockEntities, DriveEntityHistory;
+import 'package:ardrive/services/arweave/graphql/graphql_api.graphql.dart';
 import 'package:ardrive/services/config/app_config.dart';
 import 'package:ardrive/sync/constants.dart';
 import 'package:ardrive/sync/data/snapshot_validation_service.dart';
+import 'package:ardrive/sync/domain/models/drive_entity_history.dart';
 import 'package:ardrive/sync/domain/repositories/sync_repository.dart';
 import 'package:ardrive/sync/domain/sync_progress.dart';
 import 'package:ardrive/sync/utils/batch_processor.dart';
@@ -286,7 +290,10 @@ void main() {
   Future<Drive> driveRow() =>
       (db.select(db.drives)..where((d) => d.id.equals(driveId))).getSingle();
 
-  void buildRepository({required bool enableSyncFromDriveState}) {
+  void buildRepository({
+    required bool enableSyncFromDriveState,
+    BatchProcessor? batchProcessor,
+  }) {
     when(() => configService.config).thenReturn(AppConfig(
       allowedDataItemSizeForTurbo: 0,
       stripePublishableKey: '',
@@ -300,7 +307,7 @@ void main() {
       arweave: arweave,
       driveDao: db.driveDao,
       configService: configService,
-      batchProcessor: _MockBatchProcessor(),
+      batchProcessor: batchProcessor ?? _MockBatchProcessor(),
       snapshotValidationService: _MockSnapshotValidationService(),
       userPreferencesRepository: userPreferences,
       driveStateSyncSource: DriveStateSyncSource(
@@ -807,6 +814,81 @@ void main() {
       // through the reporter's sink, which is what `logged` collects.
       expect(outcomeLines(), isEmpty);
       expect(logged, isEmpty);
+    });
+  });
+
+  group('a first sync that imports an artifact', () {
+    const fileId = '${rootFolderId}0';
+
+    setUp(() async {
+      // The drive as a client that has just attached it: never synced.
+      await db.driveDao.writeToDrive(const DrivesCompanion(
+        id: Value(driveId),
+        lastBlockHeight: Value(0),
+      ));
+      buildRepository(
+        enableSyncFromDriveState: true,
+        batchProcessor: BatchProcessor(),
+      );
+    });
+
+    test(
+        'compares the walk with the imported rows: an older revision mined '
+        'late does not replace the imported entry', () async {
+      await publish();
+
+      // After the artifact, GraphQL hands back an older revision of a file
+      // the artifact holds, mined late.
+      final transaction = DriveEntityHistoryTransactionModel(
+        transactionCommonMixin:
+            DriveEntityHistory$Query$TransactionConnection$TransactionEdge$Transaction
+                .fromJson({
+          'id': 'older-meta',
+          'owner': {'address': ownerAddress},
+          'tags': <dynamic>[],
+          'block': {'height': artifactBlockEnd - 50, 'timestamp': 1},
+        }),
+        cursor: 'older',
+      );
+      when(() => arweave.getSegmentedTransactionsFromDrive(
+            any(),
+            minBlockHeight: any(named: 'minBlockHeight'),
+            maxBlockHeight: any(named: 'maxBlockHeight'),
+            ownerAddress: any(named: 'ownerAddress'),
+            strategy: any(named: 'strategy'),
+          )).thenAnswer((_) => Stream.value([transaction]));
+      final older = FileEntity(
+        id: fileId,
+        driveId: driveId,
+        parentFolderId: rootFolderId,
+        name: 'the older name',
+        size: 500,
+        lastModifiedDate: DateTime(2016),
+        dataTxId: 'older-data',
+        dataContentType: 'text/plain',
+      )
+        ..txId = 'older-meta'
+        ..ownerAddress = ownerAddress
+        ..createdAt = DateTime(2016);
+      when(() => arweave.createDriveEntityHistoryFromTransactions(
+            any(),
+            any(),
+            any(),
+            driveId: any(named: 'driveId'),
+            ring: any(named: 'ring'),
+            ownerAddress: any(named: 'ownerAddress'),
+            currentBlockHeight: any(named: 'currentBlockHeight'),
+            onEntityFetched: any(named: 'onEntityFetched'),
+            cancellationToken: any(named: 'cancellationToken'),
+          )).thenAnswer((_) async => DriveEntityHistory(artifactBlockEnd - 50, [
+            BlockEntities(artifactBlockEnd - 50)..entities = [older]
+          ]));
+
+      await sync();
+
+      expectExactlyOneOutcome(DriveStateOutcome.used);
+      final file = (await fileRows()).singleWhere((f) => f.id == fileId);
+      expect(file.name, fileId);
     });
   });
 }

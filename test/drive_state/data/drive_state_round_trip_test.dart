@@ -1370,7 +1370,8 @@ void main() {
   /// `Drive-Key-Id` in its custom tags and its contents' file key as
   /// `dataKey` in its custom metadata, and comes back out into the columns.
   group('a drive whose password changed', () {
-    const newerId = '33333333-3333-4333-8333-333333333333';
+    // Letters, so a test can tell an id from its capitals.
+    const newerId = '3a3b3c3d-3333-4333-8333-33333333333e';
     const otherId = '44444444-4444-4444-8444-444444444444';
     final newerBytes = List<int>.filled(32, 9);
     late DriveKeyRing producerRing;
@@ -1559,6 +1560,12 @@ void main() {
         throwsA(isA<sqlite.ArtifactExportRefused>().having((e) => e.reason,
             'reason', sqlite.ArtifactExportRefusal.keysUnavailable)),
       );
+    });
+
+    test('an artifact tagged in capitals opens as its lowercase id', () async {
+      final result =
+          await publishAndRead(sealedUnderKeyId: newerId.toUpperCase());
+      expect(result.outcome, DriveStateOutcome.used, reason: result.detail);
     });
 
     test('a reader without the key the artifact names reads nothing', () async {

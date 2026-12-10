@@ -31,6 +31,8 @@ void main() {
     await db.customStatement(
         'ATTACH DATABASE ? AS artifact', ['${dir.path}/a.sqlite']);
     for (final sql in [
+      'CREATE TABLE artifact.drives (id TEXT, customGQLTags TEXT, '
+          'customJsonMetadata TEXT)',
       'CREATE TABLE artifact.folder_entries (id TEXT, driveId TEXT, '
           'customGQLTags TEXT, customJsonMetadata TEXT)',
       'CREATE TABLE artifact.file_entries (id TEXT, driveId TEXT, '
@@ -111,6 +113,43 @@ void main() {
       await expectLater(read(ring), throwsA(isA<ArtifactKeysUnavailable>()));
     });
 
+    test('names spelled with JSON escapes read as the plain ones', () async {
+      // "Drive-Key-Id" and "dataKey" with their K escaped: valid JSON that a
+      // match on the text alone misses.
+      await putFile(
+        tagsJson: '[{"name":"Drive-\\u004bey-Id","value":"$newerId"}]',
+        metadataJson: '{"data\\u004Bey":"$originalDataKey"}',
+      );
+      await read(ring);
+
+      final file = await row('file_entries', fileId);
+      expect(file['driveKeyId'], newerId);
+      expect(file['dataDriveKeyId'], originalDriveKeyId);
+      expect(file['customGQLTags'], isNull);
+      expect(file['customJsonMetadata'], isNull);
+    });
+
+    test('a key id in capitals is read lowercased', () async {
+      const lettered = 'abcdef12-3456-4789-8abc-def012345678';
+      await putFile(tagsJson: tags(lettered.toUpperCase()));
+      await read(DriveKeyRing.stored(
+        current: DriveKeyVersion(lettered, List.filled(32, 9)),
+        earlier: [DriveKeyVersion(originalDriveKeyId, originalBytes)],
+      ));
+      expect((await row('file_entries', fileId))['driveKeyId'], lettered);
+    });
+
+    test("the drive row's tag is dropped; its own metadata stays", () async {
+      const own = '{"dataKey":"the-drive-s-own"}';
+      await db.customStatement('INSERT INTO artifact.drives VALUES (?, ?, ?)',
+          ['drive', tags(newerId, topic: true), own]);
+      await read(ring);
+
+      final drive = await row('drives', 'drive');
+      expect(drive['customGQLTags'], tags(null, topic: true));
+      expect(drive['customJsonMetadata'], own);
+    });
+
     test("a folder's own dataKey is left in its metadata, unread", () async {
       const own = '{"dataKey":"not-a-file-key","colour":"red"}';
       await putFolder(tagsJson: tags(newerId), metadataJson: own);
@@ -141,4 +180,30 @@ void main() {
           (await row('folder_entries', folderId))['customJsonMetadata'], own);
     });
   });
+
+  group('export', () {
+    test('drops a stale tag from the drive row, keeping its metadata',
+        () async {
+      const own = '{"dataKey":"the-drive-s-own"}';
+      await db.customStatement('INSERT INTO artifact.drives VALUES (?, ?, ?)',
+          ['drive', tags(newerId, topic: true), own]);
+      await writeArtifactKeyIds(db, keys: null);
+
+      final drive = await row('drives', 'drive');
+      expect(drive['customGQLTags'], tags(null, topic: true));
+      expect(drive['customJsonMetadata'], own);
+    });
+
+    test('stops when cancelled', () async {
+      await expectLater(
+        writeArtifactKeyIds(db,
+            keys: null, stopIfCancelled: () => throw const _Cancelled()),
+        throwsA(isA<_Cancelled>()),
+      );
+    });
+  });
+}
+
+class _Cancelled implements Exception {
+  const _Cancelled();
 }
