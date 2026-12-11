@@ -18,11 +18,12 @@ class _MockInternetChecker extends Mock implements InternetChecker {}
 /// A gateway holding [entries] (key id of each drive entry, newest first).
 /// Like a real one, it answers at most the query's page size.
 class _Gateway extends GraphQLRetry {
-  _Gateway(this.entries, {this.pageSize = 100})
+  _Gateway(this.entries)
       : super(_MockArtemisClient(), internetChecker: _MockInternetChecker());
 
   final List<String> entries;
-  final int pageSize;
+  // A gateway's largest page.
+  static const pageSize = 100;
 
   @override
   Future<GraphQLResponse<T>> execute<T, U extends JsonSerializable>(
