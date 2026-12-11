@@ -8745,7 +8745,7 @@
   "accountDrivePasswordWaitingForWallet": "密码更改正在等待你的钱包。",
   "accountDrivePasswordNotFinished": "暂时无法完成。请一分钟后重试。",
   "accountFinish": "完成",
-  "passwordOpensNoDrivesChanged": "你的网盘密码已更改。选择“重试”输入新密码，或再次输入此密码，在网盘锁定的情况下继续。",
+  "passwordOpensNoDrivesChanged": "你的网盘密码已更改。请用新密码重试，或再次输入此密码，在网盘锁定的情况下继续。",
   "changeDrivePasswordAlsoSignIn": "你的登录密码也会随之更改。",
   "accountDrivePasswordNote": "如果其他人可能知道它，请更改。",
   "@changeDrivePasswordNote": {"description": "Change drive password: what changes, under the fields."},

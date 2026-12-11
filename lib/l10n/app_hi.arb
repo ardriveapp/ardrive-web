@@ -8745,7 +8745,7 @@
   "accountDrivePasswordWaitingForWallet": "एक पासवर्ड बदलाव आपके वॉलेट की प्रतीक्षा कर रहा है।",
   "accountDrivePasswordNotFinished": "अभी पूरा नहीं हो सका। एक मिनट बाद फिर से कोशिश करें।",
   "accountFinish": "पूरा करें",
-  "passwordOpensNoDrivesChanged": "आपका ड्राइव पासवर्ड बदल दिया गया था। नया पासवर्ड डालने के लिए पुनः प्रयास करें चुनें, या अपनी ड्राइव लॉक रखकर जारी रखने के लिए यही पासवर्ड फिर से डालें।",
+  "passwordOpensNoDrivesChanged": "आपका ड्राइव पासवर्ड बदल दिया गया था। नए पासवर्ड से फिर से कोशिश करें, या अपनी ड्राइव लॉक रखकर जारी रखने के लिए यही पासवर्ड फिर से डालें।",
   "changeDrivePasswordAlsoSignIn": "इससे आपका साइन-इन पासवर्ड भी बदल जाता है।",
   "accountDrivePasswordNote": "अगर किसी और को इसका पता हो सकता है, तो इसे बदलें।",
   "@changeDrivePasswordNote": {"description": "Change drive password: what changes, under the fields."},

@@ -7122,7 +7122,7 @@
   "accountDrivePasswordWaitingForWallet": "A password change is waiting for your wallet.",
   "accountDrivePasswordNotFinished": "Couldn't finish yet. Try again in a minute.",
   "accountFinish": "Finish",
-  "passwordOpensNoDrivesChanged": "Your drive password was changed. Choose Try again to enter the new one, or re-enter this password to continue with your drives locked.",
+  "passwordOpensNoDrivesChanged": "Your drive password was changed. Try again with the new one, or re-enter this password to continue with your drives locked.",
   "changeDrivePasswordAlsoSignIn": "This also changes your sign-in password.",
   "accountDrivePasswordNote": "Change it if someone else might know it.",
   "@changeDrivePasswordNote": {"description": "Change drive password: what changes, under the fields."},
