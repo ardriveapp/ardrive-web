@@ -178,6 +178,9 @@ void main() {
       },
       body: (txId) async => bodies[txId]!,
       keyIdsInUse: db.driveDao.keyIdsInUse,
+      // No other device's drive entry on chain: an old record no one uses
+      // is an orphan.
+      keyIdsNamedOnChain: (owner, driveId, ids) async => const {},
       now: () => now,
     );
     unlocker = DriveUnlocker(

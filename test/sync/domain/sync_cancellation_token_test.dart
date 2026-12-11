@@ -32,6 +32,17 @@ void main() {
         throwsA(isA<SyncCancelledException>()));
   });
 
+  test('orStop: already stopped, work that fails later is not uncaught',
+      () async {
+    final token = SyncCancellationToken()..cancel();
+    final work = Completer<void>();
+    await expectLater(
+        token.orStop(work.future), throwsA(isA<SyncCancelledException>()));
+    work.completeError(Exception('discovery failed'));
+    // An unhandled error here fails the test.
+    await pumpEventQueue();
+  });
+
   test('whenCancelled never fails for a token disposed uncancelled', () async {
     final token = SyncCancellationToken();
     var settled = false;

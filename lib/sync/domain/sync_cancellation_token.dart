@@ -42,7 +42,11 @@ class SyncCancellationToken {
   /// Waits for [work], or throws [SyncCancelledException] as soon as this
   /// is cancelled. [work] itself goes on.
   Future<void> orStop(Future<void> work) async {
-    checkCancellation();
+    if (_isCancelled) {
+      // Already started: its error, if any, comes later and nobody waits.
+      unawaited(work.then((_) {}, onError: (_) {}));
+      throw SyncCancelledException();
+    }
     await Future.any([work, whenCancelled]);
     checkCancellation();
   }
