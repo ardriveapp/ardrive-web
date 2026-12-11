@@ -410,6 +410,7 @@ class DriveUnlocker {
     for (final drive in drives) {
       final driveId = drive.tx.getTag(EntityTag.driveId);
       if (driveId == null ||
+          !gcmLabelled(drive.tx) ||
           forgotten.contains(driveId) ||
           _session.holdsSignatureFor(owner, driveId) ||
           _session.walletDeclined(owner, driveId) ||
@@ -465,6 +466,14 @@ class DriveUnlocker {
     }
   }
 
+  /// Whether [driveTx] is labelled as drive metadata is written: AES256-GCM
+  /// with an IV. Nothing else can prove a password ([openWithKey]), so a
+  /// drive that isn't is never put in a batch signature: the wallet is not
+  /// asked to approve a signature it might not need.
+  static bool gcmLabelled(TransactionCommonMixin driveTx) =>
+      driveTx.getTag(EntityTag.cipher) == Cipher.aes256gcm &&
+      driveTx.getTag(EntityTag.cipherIv) != null;
+
   /// Decrypts the drive metadata [data] of [driveTx] with [key].
   ///
   /// Null when the key is wrong: AES-GCM authentication failed. Throws
@@ -479,28 +488,24 @@ class DriveUnlocker {
     final cipher = driveTx.getTag(EntityTag.cipher);
     final cipherIv = driveTx.getTag(EntityTag.cipherIv);
 
-    if (cipher == Cipher.aes256gcm && cipherIv != null) {
-      try {
-        await _crypto.decrypt(
-            data, key.key, utils.decodeBase64ToBytes(cipherIv));
-      } on SecretBoxAuthenticationError {
-        return null;
-      } catch (_) {
-        throw DriveUnreadableException(driveId);
-      }
+    // Drive metadata is AES256-GCM, always. A drive labelled anything else
+    // proves nothing about the password (CTR has no tag), so it is
+    // unreadable rather than a wrong password.
+    if (cipher != Cipher.aes256gcm || cipherIv == null) {
+      throw DriveUnreadableException(driveId);
+    }
+    try {
+      await _crypto.decrypt(data, key.key, utils.decodeBase64ToBytes(cipherIv));
+    } on SecretBoxAuthenticationError {
+      return null;
+    } catch (_) {
+      throw DriveUnreadableException(driveId);
     }
 
     try {
       return await DriveEntity.fromTransaction(driveTx, _crypto, data, key.key);
     } on EntityTransactionParseException {
-      if (cipher == Cipher.aes256gcm) {
-        throw DriveUnreadableException(driveId);
-      }
-
-      // AES-CTR carries no authentication tag, so unreadable output is the
-      // only sign of a wrong key. No ArDrive app writes drive metadata this
-      // way; this keeps an old one from reading as "couldn't reach".
-      return null;
+      throw DriveUnreadableException(driveId);
     }
   }
 
@@ -556,6 +561,13 @@ class DriveUnlocker {
     }
 
     if (records.isEmpty) {
+      // A drive labelled anything but AES256-GCM can't prove a password
+      // (see [openWithKey]): said before the wallet is asked to sign or
+      // Argon2id runs for nothing. A changed drive is not refused here: its
+      // ring may still open an earlier entry of the history.
+      if (!gcmLabelled(driveTx)) {
+        return const DriveKeyAttempt.failed(DriveUnlockFailure.unavailable);
+      }
       return _tryOriginalKey(
         wallet: wallet,
         owner: owner,
@@ -1370,7 +1382,8 @@ class DriveUnlocker {
         wallet: wallet,
         driveIds: [
           for (final (id, type) in [
-            (driveId, _signatureTypeOf(metadata.tx)),
+            if (gcmLabelled(metadata.tx))
+              (driveId, _signatureTypeOf(metadata.tx)),
             for (final other in others)
               (other, lockedTypes[other] ?? DriveSignatureType.v1),
           ])

@@ -246,6 +246,24 @@ void main() {
     expect(read!.current.id, keyId2);
   });
 
+  test('a ring that knows less for the same current key keeps the fuller one',
+      () async {
+    // A visitor, signed out: the key is in memory only
+    await dao.writeDriveEntity(
+      name: 'drive',
+      entity: entity(driveId),
+      driveKey: DriveKey(second.key, true),
+      profileKey: null,
+    );
+    await dao.putDriveKeyRing(driveId: driveId, ring: ring);
+    // then opens an older link made with the same current key
+    await dao.putDriveKeyRing(
+        driveId: driveId,
+        ring: DriveKeyRing.stored(current: second, earlier: [original]));
+
+    expect(keysOf(await dao.getDriveKeyRing(driveId)), whole);
+  });
+
   test('a new ring replaces the stored one', () async {
     await remember(
         driveId, DriveKeyRing.stored(current: first, earlier: [original]));
@@ -399,6 +417,93 @@ void main() {
     expect(read!.current.id, keyId2);
   });
 
+  group('read for a write, with the row at one moment:', () {
+    Future<void> keptForSession() async {
+      await dao.keepDriveKeyForSession(
+          driveId: driveId, driveKey: DriveKey(second.key, true));
+      await dao.writeDriveEntity(
+        name: 'drive',
+        entity: entity(driveId),
+        driveKey: DriveKey(second.key, true),
+        profileKey: deviceKey,
+      );
+      await dao.putDriveKeyRing(
+          driveId: driveId, ring: ring, profileKey: deviceKey);
+    }
+
+    test('an attached drive gives its privacy and its whole ring', () async {
+      await keptForSession();
+      final read =
+          await dao.attachedDriveKeyRing(driveId, profileKey: deviceKey);
+      expect(read!.privacy, DrivePrivacyTag.private);
+      expect(read.ring!.current.id, keyId2);
+      expect(keysOf(read.ring), whole);
+    });
+
+    test('a detached drive gives nothing, though its key is still in memory',
+        () async {
+      await keptForSession();
+      await dao.deleteDriveRow(driveId);
+      // The key a write must not pick up: alone, it reads as the original.
+      expect(await dao.getDriveKeyFromMemory(driveId), isNotNull);
+      expect(await dao.attachedDriveKeyRing(driveId, profileKey: deviceKey),
+          isNull);
+
+      await keptForSession();
+      await dao.detachDrive(driveId);
+      expect(await dao.attachedDriveKeyRing(driveId, profileKey: deviceKey),
+          isNull);
+    });
+
+    for (final detach in ['deleteDriveRow', 'detachDrive']) {
+      test('$detach that fails to commit keeps the whole ring', () async {
+        await keptForSession();
+        // A deferred reference to the row fails the detach at COMMIT, after
+        // everything inside its transaction has run.
+        await db.customStatement('PRAGMA foreign_keys = ON');
+        await db.customStatement('CREATE TABLE pin_drive (drive_id TEXT '
+            'REFERENCES drives(id) DEFERRABLE INITIALLY DEFERRED)');
+        await db.customStatement("INSERT INTO pin_drive VALUES ('$driveId')");
+
+        await expectLater(
+            detach == 'deleteDriveRow'
+                ? dao.deleteDriveRow(driveId)
+                : dao.detachDrive(driveId),
+            throwsA(anything));
+
+        final read =
+            await dao.attachedDriveKeyRing(driveId, profileKey: deviceKey);
+        expect(read!.ring!.current.id, keyId2);
+        expect(keysOf(read.ring), whole);
+      });
+    }
+
+    for (final detach in ['deleteDriveRow', 'detachDrive']) {
+      test(
+          '$detach landing anywhere in the read gives nothing or the whole '
+          'ring, never a lone key', () async {
+        // Each run starts the detach a few more event-loop turns into the
+        // read, so some land between reading the row and using it.
+        for (var turns = 0; turns <= 40; turns++) {
+          await keptForSession();
+          final reading =
+              dao.attachedDriveKeyRing(driveId, profileKey: deviceKey);
+          for (var t = 0; t < turns; t++) {
+            await Future<void>(() {});
+          }
+          await (detach == 'deleteDriveRow'
+              ? dao.deleteDriveRow(driveId)
+              : dao.detachDrive(driveId));
+          final read = await reading;
+          if (read != null) {
+            expect(read.ring!.current.id, keyId2, reason: 'after $turns turns');
+            expect(keysOf(read.ring), whole, reason: 'after $turns turns');
+          }
+        }
+      });
+    }
+  });
+
   test('detaching from the menu, then attaching with the first password',
       () async {
     await remember(driveId, ring);
@@ -433,6 +538,11 @@ void main() {
     expect(
         await (await dao.getDriveKey(driveId, deviceKey))!.key.extractBytes(),
         second.bytes);
+    // Under its own id: writes with it are tagged as the newest key, never
+    // as the original, and an edit that needs an earlier key is refused.
+    final session = await dao.getDriveKeyRing(driveId, profileKey: deviceKey);
+    expect(session!.current.id, keyId2);
+    expect(session.keys.map((k) => k.id), [keyId2]);
   });
 
   test('a forget that lands while the ring is being stored wins', () async {
@@ -745,5 +855,78 @@ void main() {
     await DatabaseHelpers(db).deleteAllTables(rethrowOnError: true);
     expect(await storedRows(), 0);
     expect(await dao.hasKeyVersions(driveId), isFalse);
+  });
+
+  // A file whose contents' key wasn't on the ring when it was read is
+  // recorded as unmatched. The device never stores its dataKey, so only a
+  // read again matches it once that key joins.
+  group('a key joining the ring', () {
+    Future<void> fileUnder(String dataDriveKeyId) =>
+        db.into(db.fileRevisions).insert(FileRevisionsCompanion.insert(
+              fileId: 'file-$dataDriveKeyId',
+              driveId: driveId,
+              name: 'file',
+              parentFolderId: 'root',
+              size: 1,
+              lastModifiedDate: DateTime(2026),
+              metadataTxId: 'meta-$dataDriveKeyId',
+              dataTxId: 'data-$dataDriveKeyId',
+              action: 'create',
+              dataDriveKeyId: Value(dataDriveKeyId),
+            ));
+    Future<void> syncedTo(int height) => dao.writeToDrive(DrivesCompanion(
+        id: const Value(driveId), lastBlockHeight: Value(height)));
+    Future<int?> position() async =>
+        (await dao.driveById(driveId: driveId).getSingle()).lastBlockHeight;
+
+    final before = DriveKeyRing.stored(current: first, earlier: [original]);
+
+    test('reads a drive with an unmatched file again from the start', () async {
+      await remember(driveId, before);
+      await fileUnder(FileEntity.dataKeyUnmatched);
+      await syncedTo(500);
+
+      await dao.putDriveKeyRing(
+          driveId: driveId, ring: ring, profileKey: deviceKey);
+
+      expect(await position(), 0);
+    });
+
+    test('but not when every key on it was known', () async {
+      await remember(driveId, ring);
+      await fileUnder(FileEntity.dataKeyUnmatched);
+      await syncedTo(500);
+
+      await dao.putDriveKeyRing(
+          driveId: driveId, ring: ring, profileKey: deviceKey);
+      // A new session loads the stored ring: its keys are known too.
+      await newSession();
+      await dao.putDriveKeyRing(
+          driveId: driveId, ring: ring, profileKey: deviceKey);
+
+      expect(await position(), 500);
+    });
+
+    test('nor when no file is unmatched', () async {
+      await remember(driveId, before);
+      await fileUnder(keyId1);
+      await syncedTo(500);
+
+      await dao.putDriveKeyRing(
+          driveId: driveId, ring: ring, profileKey: deviceKey);
+
+      expect(await position(), 500);
+    });
+
+    test('kept for the session only, it reads the drive again too', () async {
+      await remember(driveId, before);
+      await fileUnder(FileEntity.dataKeyUnmatched);
+      await syncedTo(500);
+
+      // No device key: the ring lives in memory alone.
+      await dao.putDriveKeyRing(driveId: driveId, ring: ring);
+
+      expect(await position(), 0);
+    });
   });
 }

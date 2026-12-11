@@ -51,6 +51,8 @@ void main() {
     String id, {
     required String type,
     String? driveKeyId,
+    String cipher = 'AES256-GCM',
+    List<int>? cipherIv,
   }) =>
       DriveEntityHistoryTransactionModel(
         transactionCommonMixin:
@@ -69,8 +71,11 @@ void main() {
               {'name': EntityTag.fileId, 'value': fileId},
               {'name': EntityTag.parentFolderId, 'value': 'root'},
             ],
-            {'name': EntityTag.cipher, 'value': 'AES256-GCM'},
-            {'name': EntityTag.cipherIv, 'value': base64Url.encode(iv)},
+            {'name': EntityTag.cipher, 'value': cipher},
+            {
+              'name': EntityTag.cipherIv,
+              'value': base64Url.encode(cipherIv ?? iv)
+            },
             {'name': EntityTag.unixTime, 'value': '1700000000'},
             if (driveKeyId != null)
               {'name': driveKeyIdTag, 'value': driveKeyId},
@@ -87,6 +92,17 @@ void main() {
       nonce: iv,
     );
     return Uint8List.fromList(box.concatenation(nonce: false));
+  }
+
+  /// Sealed the way ArDrive web 2.15.0 to 2.19.1 wrote folder metadata:
+  /// AES256-CTR with a 12-byte nonce. Returns the nonce.
+  Future<List<int>> ctrFolderUnder(String id, List<int> driveKey) async {
+    final nonce = List<int>.generate(12, (i) => i * 17 + 3);
+    final box = await AesCtr.with256bits(macAlgorithm: MacAlgorithm.empty)
+        .encrypt(utf8.encode(jsonEncode({'name': id})),
+            secretKey: SecretKey(driveKey), nonce: nonce);
+    bodies[id] = Uint8List.fromList(box.cipherText);
+    return nonce;
   }
 
   Future<SecretKey> fileKeyOf(List<int> driveKey) =>
@@ -259,6 +275,56 @@ void main() {
       final file = byTxId(history)['plain'] as FileEntity;
       expect(file.driveKeyId, keyId1);
       expect(file.dataDriveKeyId, isNull);
+    });
+  });
+
+  group('folder metadata written as AES256-CTR (2023)', () {
+    test('opens with the original key', () async {
+      final nonce = await ctrFolderUnder('legacy', original);
+
+      final history = await parse([
+        tx('legacy',
+            type: EntityTypeTag.folder, cipher: 'AES256-CTR', cipherIv: nonce),
+      ], withRing: ring);
+
+      expect((byTxId(history)['legacy'] as FolderEntity?)?.name, 'legacy');
+    });
+
+    test(
+        'opens with the original key after the key a gateway-added hint '
+        'names fails', () async {
+      final nonce = await ctrFolderUnder('legacy', original);
+
+      final history = await parse([
+        tx('legacy',
+            type: EntityTypeTag.folder,
+            driveKeyId: keyId1,
+            cipher: 'AES256-CTR',
+            cipherIv: nonce),
+      ], withRing: ring);
+
+      final legacy = byTxId(history)['legacy'];
+      expect((legacy as FolderEntity?)?.name, 'legacy');
+      // The original key: recorded as no key id.
+      expect(legacy?.driveKeyId, isNull);
+      expect(history.unopenedKeyedTxIds, isEmpty);
+    });
+
+    test(
+        'a GCM entity a gateway relabels CTR opens under no key, and does not '
+        'hold the drive, though it names a key', () async {
+      await folderUnder('relabelled', key1);
+
+      final history = await parse([
+        tx('relabelled',
+            type: EntityTypeTag.folder,
+            driveKeyId: keyId1,
+            cipher: 'AES256-CTR'),
+      ], withRing: ring);
+
+      expect(byTxId(history), isEmpty);
+      expect(history.unopenedKeyedTxIds, isEmpty);
+      expect(history.lowestUnopenedKeyedHeight, isNull);
     });
   });
 }

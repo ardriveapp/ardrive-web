@@ -538,7 +538,32 @@ class _SyncRepository implements SyncRepository {
   /// (drives_held_for_keys), and those of them this sync read and opened:
   /// what lifts a hold. Only these are kept, not every transaction read.
   final Map<String, Map<String, String>> _heldTxIdsAtStartByDrive = {};
+
+  /// [DriveDao.rewalksOf] each drive when its sync began.
+  final Map<String, int?> _rewalksAtStartByDrive = {};
+
+  /// Where a finished sync leaves [driveId]: [height], unless a key joined
+  /// its ring during the sync and sent it back to the start. Then 0, so the
+  /// next sync still reads its history again with that key.
+  int _positionAfterSync(String driveId, int height) =>
+      _driveDao.rewalksOf(driveId) == _rewalksAtStartByDrive[driveId]
+          ? height
+          : 0;
   final Map<String, Set<String>> _openedTxIdsByDrive = {};
+
+  /// Puts [driveId] back at the start if a key joined its ring during this
+  /// sync ([_positionAfterSync] is 0). The key sent it there, and an artifact
+  /// imported since may have moved it on: the next sync must read its history
+  /// with that key. Runs however the sync ends, so a cancel or a failure
+  /// after the import doesn't keep the imported position.
+  Future<void> _keepRewalk(String driveId, int currentBlockHeight) async {
+    if (_positionAfterSync(driveId, currentBlockHeight) != 0) return;
+    await _driveDao.writeToDrive(DrivesCompanion(
+      id: Value(driveId),
+      lastBlockHeight: const Value(0),
+      syncCursor: const Value(null),
+    ));
+  }
 
   void _recordUnopenedKeyedEntities(
     String driveId,
@@ -2944,6 +2969,17 @@ class _SyncRepository implements SyncRepository {
       return lastBlockHeight;
     }
 
+    // Revisions whose contents key isn't known yet are matched only by
+    // reading their history again. An artifact would start the walk at its
+    // Block-End, above them, and its own copies of them don't replace the
+    // stored rows: they'd stay unmatched. So the whole range is walked.
+    if (await _driveDao.hasUnmatchedDataKeys(driveId)) {
+      logger.i('${DriveStateOutcomeReporter.logPrefix} $driveId: has files '
+          'whose contents key is not matched yet, so the artifact is not read '
+          'and the whole range is walked');
+      return lastBlockHeight;
+    }
+
     try {
       final result = await _driveStateSource.read(
         driveId: driveId,
@@ -3025,6 +3061,7 @@ class _SyncRepository implements SyncRepository {
     void Function()? onMetadataFetchProgress,
   }) async* {
     final token = cancellationToken ?? SyncCancellationToken();
+    _rewalksAtStartByDrive[driveId] = _driveDao.rewalksOf(driveId);
 
     /// Variables to count the current drive's progress information
     final drive = await _driveDao.driveById(driveId: driveId).getSingle();
@@ -3093,23 +3130,31 @@ class _SyncRepository implements SyncRepository {
       _heldTxIdsAtStartByDrive.remove(driveId);
     }
 
-    final syncFromBlockHeight = await _readDriveStateArtifact(
-      driveId: driveId,
-      ownerAddress: ownerAddress,
-      privacy: drive.privacy,
-      driveKey: driveKey?.key,
-      ring: ring,
-      lastBlockHeight: lastBlockHeight,
-      currentBlockHeight: currentBlockHeight,
-      syncDeep: syncDeep,
-      heldForKeys: heldForKeys,
-      token: token,
-    );
+    final int syncFromBlockHeight;
+    try {
+      syncFromBlockHeight = await _readDriveStateArtifact(
+        driveId: driveId,
+        ownerAddress: ownerAddress,
+        privacy: drive.privacy,
+        driveKey: driveKey?.key,
+        ring: ring,
+        lastBlockHeight: lastBlockHeight,
+        currentBlockHeight: currentBlockHeight,
+        syncDeep: syncDeep,
+        heldForKeys: heldForKeys,
+        token: token,
+      );
 
-    // And again after: the artifact read is the longest thing that can happen
-    // before the fetch loop starts, so a cancel arriving during it is observed
-    // here rather than after the first page of GraphQL.
-    token.checkCancellation();
+      // And again after: the artifact read is the longest thing that can
+      // happen before the fetch loop starts, so a cancel arriving during it
+      // is observed here rather than after the first page of GraphQL.
+      token.checkCancellation();
+    } catch (_) {
+      // The artifact may have imported, and moved the drive on, after a key
+      // sent it back to the start.
+      await _keepRewalk(drive.id, currentBlockHeight);
+      rethrow;
+    }
 
     final fetchPhaseStartDT = DateTime.now();
 
@@ -3524,7 +3569,8 @@ class _SyncRepository implements SyncRepository {
         if (totalTransactionsReceived > 0) {
           await _driveDao.writeToDrive(DrivesCompanion(
             id: Value(drive.id),
-            lastBlockHeight: Value(currentBlockHeight),
+            lastBlockHeight:
+                Value(_positionAfterSync(drive.id, currentBlockHeight)),
             syncCursor: const Value(null),
           ));
           _drivesWalkedToTheEnd.add(drive.id);
@@ -3563,6 +3609,9 @@ class _SyncRepository implements SyncRepository {
 
       // Always dispose snapshot cache, even on error or cancellation
       await SnapshotItemOnChain.dispose(drive.id);
+
+      // However this sync ends: walked nothing, cancelled, or failed.
+      await _keepRewalk(drive.id, currentBlockHeight);
       logger.d('Disposed snapshot cache for drive ${drive.id}');
     }
   }
@@ -3702,7 +3751,8 @@ class _SyncRepository implements SyncRepository {
       await _driveDao.writeToDrive(
         DrivesCompanion(
           id: Value(drive.id),
-          lastBlockHeight: Value(currentBlockHeight),
+          lastBlockHeight:
+              Value(_positionAfterSync(drive.id, currentBlockHeight)),
           syncCursor: const Value(null),
         ),
       );
@@ -3723,38 +3773,44 @@ class _SyncRepository implements SyncRepository {
 
     // Pre-load all latest/oldest revisions for this drive into maps.
     // Replaces thousands of individual DB queries with 4 bulk queries.
-    final isFirstSync =
-        drive.lastBlockHeight == null || drive.lastBlockHeight == 0;
+    // [drive] was read before the sync began. On a first sync a drive state
+    // artifact may since have landed rows and a watermark; those rows are
+    // what the walk must compare against, or an older revision mined late
+    // would read as a file's first and replace the imported entry.
+    var watermark = drive.lastBlockHeight ?? 0;
+    if (watermark == 0) {
+      watermark =
+          (await _driveDao.driveById(driveId: drive.id).getSingleOrNull())
+                  ?.lastBlockHeight ??
+              0;
+    }
+    // Loaded even at block 0: a drive sent back to the start to match a
+    // key (DriveDao.putDriveKeyRing) still holds its rows, and a walk that
+    // didn't compare against them would store every revision again. On a
+    // drive with none the queries return nothing.
 
-    final latestFileRevisionsCache = isFirstSync
-        ? <String, FileRevisionsCompanion>{}
-        : <String, FileRevisionsCompanion>{
-            for (final e
-                in (await _driveDao.getAllLatestFileRevisionsMap(drive.id))
-                    .entries)
-              e.key: e.value.toCompanion(true),
-          };
+    final latestFileRevisionsCache = <String, FileRevisionsCompanion>{
+      for (final e
+          in (await _driveDao.getAllLatestFileRevisionsMap(drive.id)).entries)
+        e.key: e.value.toCompanion(true),
+    };
 
-    final latestFolderRevisionsCache = isFirstSync
-        ? <String, FolderRevisionsCompanion>{}
-        : <String, FolderRevisionsCompanion>{
-            for (final e
-                in (await _driveDao.getAllLatestFolderRevisionsMap(drive.id))
-                    .entries)
-              e.key: e.value.toCompanion(true),
-          };
+    final latestFolderRevisionsCache = <String, FolderRevisionsCompanion>{
+      for (final e
+          in (await _driveDao.getAllLatestFolderRevisionsMap(drive.id)).entries)
+        e.key: e.value.toCompanion(true),
+    };
 
     // Oldest revision maps — immutable during processing since inserting
     // newer revisions doesn't change the oldest.
-    final oldestFileRevisionsCache = isFirstSync
-        ? <String, FileRevision>{}
-        : await _driveDao.getAllOldestFileRevisionsMap(drive.id);
+    final oldestFileRevisionsCache =
+        await _driveDao.getAllOldestFileRevisionsMap(drive.id);
 
-    final oldestFolderRevisionsCache = isFirstSync
-        ? <String, FolderRevision>{}
-        : await _driveDao.getAllOldestFolderRevisionsMap(drive.id);
+    final oldestFolderRevisionsCache =
+        await _driveDao.getAllOldestFolderRevisionsMap(drive.id);
 
-    if (!isFirstSync) {
+    if (latestFileRevisionsCache.isNotEmpty ||
+        latestFolderRevisionsCache.isNotEmpty) {
       logger.d('Pre-loaded revision caches: '
           '${latestFileRevisionsCache.length} files, '
           '${latestFolderRevisionsCache.length} folders');
@@ -4000,6 +4056,9 @@ class _SyncRepository implements SyncRepository {
     final latestRevisions = <String, FileRevisionsCompanion>{};
 
     final newRevisions = <FileRevisionsCompanion>[];
+    // Revisions stored as unmatched that this read matched: metadata
+    // transaction id to the key id found (DriveDao.putDriveKeyRing).
+    final rematched = <String, String>{};
     for (final entity in newEntities) {
       if (!latestRevisions.containsKey(entity.id) &&
           entity.parentFolderId != null) {
@@ -4007,6 +4066,21 @@ class _SyncRepository implements SyncRepository {
         final cached = latestRevisionsCache[entity.id!];
         if (cached != null) {
           latestRevisions[entity.id!] = cached;
+        }
+      }
+
+      final matched = entity.dataDriveKeyId;
+      if (matched != null && matched != FileEntity.dataKeyUnmatched) {
+        rematched[entity.txId] = matched;
+        // The same revision, already current: the entry is rebuilt from it.
+        final latest = latestRevisions[entity.id];
+        if (latest != null &&
+            latest.metadataTxId.value == entity.txId &&
+            latest.dataDriveKeyId.present &&
+            latest.dataDriveKeyId.value == FileEntity.dataKeyUnmatched) {
+          final upgraded = latest.copyWith(dataDriveKeyId: Value(matched));
+          latestRevisions[entity.id!] = upgraded;
+          latestRevisionsCache[entity.id!] = upgraded;
         }
       }
 
@@ -4066,6 +4140,7 @@ class _SyncRepository implements SyncRepository {
     );
     await _driveDao.insertNewFileRevisions(newRevisions);
     await _driveDao.insertNewNetworkTransactions(newNetworkTransactions);
+    await _driveDao.matchUnmatchedDataKeys(driveId, rematched);
 
     _recordSyncedEntities(driveId, newRevisions.map((r) => r.fileId.value));
 

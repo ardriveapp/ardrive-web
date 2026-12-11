@@ -843,10 +843,13 @@ A private page's catalog (`docs/ArweaveFS.md`, "The catalog") carries
 neither. Its readers take each file's key from the page's own list, and no
 `dataKey` ever enters a catalog.
 
-A reader that predates key versions opens only artifacts with no
-`Drive-Key-Id` tag. An artifact of a drive whose password changed is tagged,
-so that reader fails to decrypt it and falls back to sync, which is where its
-own handling of that drive already stands.
+A reader that predates key versions ignores the tag and tries the one key it
+has. If that key isn't the one the artifact is sealed under, decryption fails
+and it falls back to sync. If it is (for example, a drive link shared after
+the change carries the newest key), it opens the artifact and reads every row
+as under that key. Rows under earlier keys then fail when their contents are
+fetched, as they would for that reader after a sync: it can't open what an
+earlier key sealed either way.
 
 ### 3.4 Every artifact is a full copy
 
