@@ -1640,22 +1640,25 @@ class ArweaveService {
     String driveId,
     Iterable<String> keyIds,
   ) async {
-    final asked = keyIds.toSet();
-    if (asked.isEmpty) return const {};
-    final data = (await graphQLRetry.execute(DriveEntitiesUnderKeysQuery(
-      variables: DriveEntitiesUnderKeysArguments(
-        ownerAddress: owner,
-        driveId: driveId,
-        keyIds: asked.toList(),
-      ),
-    )))
-        .data;
-    if (data == null) throw StateError('GraphQL returned no data');
-    return {
-      for (final e in data.transactions.edges)
-        for (final t in e.node.tags)
-          if (t.name == 'Drive-Key-Id' && asked.contains(t.value)) t.value,
-    };
+    final named = <String>{};
+    // One key at a time: any entry naming it is enough, and a page full of
+    // another key's entries can't hide it.
+    for (final keyId in keyIds.toSet()) {
+      final data = (await graphQLRetry.execute(DriveEntitiesUnderKeysQuery(
+        variables: DriveEntitiesUnderKeysArguments(
+          ownerAddress: owner,
+          driveId: driveId,
+          keyIds: [keyId],
+        ),
+      )))
+          .data;
+      if (data == null) throw StateError('GraphQL returned no data');
+      if (data.transactions.edges.any((e) => e.node.tags
+          .any((t) => t.name == 'Drive-Key-Id' && t.value == keyId))) {
+        named.add(keyId);
+      }
+    }
+    return named;
   }
 
   /// The size of [txId]'s data as the network indexed it. Null when the

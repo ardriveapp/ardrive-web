@@ -929,6 +929,23 @@ void main() {
       expect(ring!.current.bytes, old);
     });
 
+    test(
+        'detached while its record is posted: unavailable, not waiting on a '
+        'change that is gone', () async {
+      await driveWith('old');
+      indexed = false; // the record isn't listed yet
+      final hold = poster.holdRecord = Completer<void>();
+      final changing = change('old', 'new');
+      while (poster.recordAttempts == 0) {
+        await pumpEventQueue();
+      }
+      await db.driveDao.detachDrive(_drive);
+      hold.complete();
+
+      expect(await changing, {_drive: DriveKeyChangeResult.unavailable});
+      expect(poster.drives, isEmpty);
+    });
+
     test('a drive detached while its entry is posted is not written back',
         () async {
       await driveWith('old');

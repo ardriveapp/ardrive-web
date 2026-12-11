@@ -5,7 +5,7 @@ query DriveEntitiesUnderKeys(
 ) {
   transactions(
     owners: [$ownerAddress]
-    first: 100
+    first: 1
     tags: [
       { name: "Entity-Type", values: ["drive"] }
       { name: "Drive-Id", values: [$driveId] }
