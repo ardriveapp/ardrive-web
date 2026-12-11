@@ -223,7 +223,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
 
   /// What wraps the new key of a change in progress: bound to the drive and
   /// the key's id, and apart from the bindings of keys on a ring.
-  static String _keyChangeBinding(DriveID driveId, String keyId) =>
+  static String keyChangeBinding(DriveID driveId, String keyId) =>
       '$driveId/change/$keyId';
 
   /// Saves [change] before anything of it is sent: on disk, its new key
@@ -262,8 +262,8 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
       }
       return true;
     }
-    final box = await wrapDriveKey(change.key.bytes, profileKey,
-        _keyChangeBinding(driveId, change.key.id));
+    final box = await wrapDriveKey(
+        change.key.bytes, profileKey, keyChangeBinding(driveId, change.key.id));
     return transaction(() async {
       // A sign-out's wipe is a transaction too: it lands before this (and
       // [onlyIf] fails) or after (and deletes it).
@@ -363,7 +363,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
           encryptedKey: row.encryptedKey,
           iv: row.keyEncryptionIv,
           wrapKey: profileKey,
-          driveId: _keyChangeBinding(row.driveId, row.keyId),
+          driveId: keyChangeBinding(row.driveId, row.keyId),
         );
       } catch (_) {
         continue;
@@ -412,6 +412,33 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
                 ..where((c) => c.driveId.equals(driveId)))
               .getSingleOrNull() !=
           null;
+
+  /// Whether any of [ownerAddress]'s drives has a password change saved on
+  /// this device, as it changes: Account and security says one is still
+  /// finishing. A change held only in memory (Remember off) counts too, as
+  /// of each update of the table.
+  Stream<bool> watchHasKeyChange({required String ownerAddress}) {
+    final changes = attachedDatabase.driveKeyChanges;
+    final query = select(changes).join([
+      innerJoin(drives, drives.id.equalsExp(changes.driveId)),
+    ])
+      ..where(drives.ownerAddress.equals(ownerAddress));
+    return query
+        .watch()
+        .map((rows) => rows.isNotEmpty || _keyChangesInMemory.isNotEmpty)
+        .distinct();
+  }
+
+  /// Whether [driveId]'s change is saved on disk where [profileKey] opens
+  /// it, so it finishes on a later sync even after this tab closes. One held
+  /// in memory ends with the tab, and one [profileKey] doesn't open never
+  /// finishes.
+  Future<bool> isKeyChangeOnDisk(
+    DriveID driveId, {
+    required SecretKey profileKey,
+  }) async =>
+      !_keyChangesInMemory.containsKey(driveId) &&
+      await keyChange(driveId, profileKey: profileKey) != null;
 
   /// Drops [driveId]'s change: done, given up, or its drive forgotten.
   Future<void> deleteKeyChange(DriveID driveId) async {

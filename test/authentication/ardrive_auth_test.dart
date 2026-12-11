@@ -514,9 +514,28 @@ void main() {
           privateDrivesAre([fakePrivateDriveV1],
               failure: DriveUnlockFailure.wrongPassword);
 
-          expectLater(
+          await expectLater(
               () => arDriveAuth.login(wallet, 'password', ProfileType.json),
-              throwsA(isA<PasswordOpensNoDriveException>()));
+              throwsA(isA<PasswordOpensNoDriveException>().having(
+                  (e) => e.passwordChanged, 'passwordChanged', isFalse)));
+        });
+
+        test(
+            'a password the drives had before it was changed says so, so '
+            'the new one is asked for', () async {
+          when(() => mockArweaveService.getFirstPrivateDriveTx(wallet,
+                  maxRetries: any(named: 'maxRetries')))
+              .thenAnswer((_) async => fakePrivateDriveV1);
+          when(() =>
+                  mockArweaveService.getDriveSignatureForDrive(wallet, any()))
+              .thenAnswer((_) async => Future.value(null));
+          privateDrivesAre([fakePrivateDriveV1],
+              failure: DriveUnlockFailure.passwordChanged);
+
+          await expectLater(
+              () => arDriveAuth.login(wallet, 'password', ProfileType.json),
+              throwsA(isA<PasswordOpensNoDriveException>().having(
+                  (e) => e.passwordChanged, 'passwordChanged', isTrue)));
         });
       });
 

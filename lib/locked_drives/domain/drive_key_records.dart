@@ -453,6 +453,9 @@ Future<DriveKeyRecordsOutcome> openDriveKeyRecords({
   final unopenedByKeyId = <String, List<String>>{};
   // One derivation per key id; every record is still opened.
   final keys = <String, DriveKeyVersion>{};
+  // Records neither the password nor a held key opened, tried again below
+  // with the keys the opened records carry.
+  final notYet = <(PostedDriveKeyRecord, DriveKeyVersion)>[];
 
   for (final record in records) {
     final key = keys[record.sealed.keyId] ??= await DriveKeyVersions.key(
@@ -486,19 +489,51 @@ Future<DriveKeyRecordsOutcome> openDriveKeyRecords({
       }
     }
     if (contents == null) {
-      unopenedByKeyId.putIfAbsent(key.id, () => []).add(record.txId);
-      failed.add(record.txId);
+      notYet.add((record, key));
       continue;
     }
-    final earlier = opened[openedBy];
-    if (earlier == null) {
-      opened[openedBy] = contents;
-    } else if (!_sameEarlier(earlier, contents)) {
-      // The same change posted twice counts once; two different records
-      // for one key id are a faulty writer's.
+    if (!_add(opened, openedBy, contents)) {
       return const DriveKeyRecordsContradict(
           'two records for one key id disagree');
     }
+  }
+
+  // An earlier change's record is sealed with that change's key, which the
+  // newer records list as earlier: the ring opens it, so it isn't another
+  // password's. Again until nothing more opens, as each opened record can
+  // carry the key of another.
+  for (var progress = true; progress && notYet.isNotEmpty;) {
+    progress = false;
+    final learned = {
+      for (final contents in opened.values)
+        for (final k in contents.earlier) k.id: k,
+    };
+    for (final entry in [...notYet]) {
+      final (record, _) = entry;
+      final learnedKey = learned[record.sealed.keyId];
+      if (learnedKey == null) continue;
+      final OpenedDriveKeyRecord contents;
+      try {
+        contents = await DriveKeyVersions.open(
+          driveId: driveId,
+          key: learnedKey,
+          iv: record.sealed.iv,
+          data: record.sealed.data,
+        );
+      } on DriveKeyRecordException {
+        continue;
+      }
+      notYet.remove(entry);
+      progress = true;
+      if (!_add(opened, learnedKey, contents)) {
+        return const DriveKeyRecordsContradict(
+            'two records for one key id disagree');
+      }
+    }
+  }
+  for (final (record, key) in notYet) {
+    unopenedByKeyId.putIfAbsent(key.id, () => []).add(record.txId);
+    failed.add(record.txId);
   }
   // A record that didn't open under a key id whose record did open is not
   // another password's: this password makes that id's key. It is junk.
@@ -522,6 +557,22 @@ Future<DriveKeyRecordsOutcome> openDriveKeyRecords({
   } on DriveKeyRecordException catch (e) {
     return DriveKeyRecordsContradict(e.reason);
   }
+}
+
+/// Adds [contents], opened by [key], to [opened]. The same change posted
+/// twice counts once; false when two different records for one key id
+/// disagree, which is a faulty writer's.
+bool _add(
+  Map<DriveKeyVersion, OpenedDriveKeyRecord> opened,
+  DriveKeyVersion key,
+  OpenedDriveKeyRecord contents,
+) {
+  final earlier = opened[key];
+  if (earlier == null) {
+    opened[key] = contents;
+    return true;
+  }
+  return _sameEarlier(earlier, contents);
 }
 
 bool _sameBytes(List<int> a, List<int> b) {

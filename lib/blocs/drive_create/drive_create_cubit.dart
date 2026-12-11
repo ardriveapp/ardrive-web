@@ -346,6 +346,11 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
     final session = _driveUnlocker?.session;
     final drivePassword = session?.newDrivePassword(address);
 
+    // A password change still finishing: the sign-in password becomes the
+    // new one once it does, so a new drive is made with that one already.
+    final pending = session?.pendingSignInPassword(address);
+    if (pending != null) return pending.password;
+
     if (drivePassword != null &&
         (profile.user.password.isEmpty ||
             session!.signInPasswordProven(address) == false)) {

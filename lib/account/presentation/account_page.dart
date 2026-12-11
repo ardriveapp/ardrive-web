@@ -1,3 +1,9 @@
+import 'package:ardrive/utils/logger.dart';
+import 'package:ardrive/services/arconnect/arconnect_wallet.dart';
+import 'package:ardrive/locked_drives/domain/pending_sign_in_password.dart';
+import 'package:ardrive/locked_drives/domain/drive_unlock_session.dart';
+import 'package:ardrive/locked_drives/domain/drive_password_change.dart';
+import 'package:ardrive/locked_drives/presentation/change_drive_password_dialog.dart';
 import 'package:ardrive/account/data/ethereum_wallet_detection.dart';
 import 'package:ardrive/app_shell.dart';
 import 'package:ardrive/arns/data/arns_wallet_store.dart';
@@ -368,6 +374,11 @@ class AccountSections extends StatelessWidget {
                         : strings.accountWalletSignsYouIn(walletName),
                     trailing: PageStatusLabel(strings.accountConnected),
                   ),
+                // Not for MetaMask: an older account's password is part of
+                // its wallet, so it can't change on its own.
+                if (_driveKeyVersionsOn(context) &&
+                    kind != AccountSignInKind.ethereum)
+                  _DrivePasswordRow(ownerAddress: user.walletAddress),
               ],
             ),
             PageSection(
@@ -451,6 +462,15 @@ class AccountSections extends StatelessWidget {
   }
 }
 
+/// Whether drive key versions are on, so a drive password can change.
+bool _driveKeyVersionsOn(BuildContext context) {
+  try {
+    return context.read<ConfigService>().config.driveKeyVersions;
+  } on ProviderNotFoundException {
+    return false;
+  }
+}
+
 /// Whether names are on, so a Solana wallet can be linked for them.
 bool _namesOn(BuildContext context) {
   try {
@@ -513,6 +533,99 @@ class NamesWalletRow extends StatelessWidget {
 }
 
 /// "2 drives remembered · Forget", or "No drives remembered".
+/// Change drive password. While a change is still finishing on this device,
+/// the note says so. A browser wallet's change goes on only when the person
+/// acts, never in a background sync, so for one the row offers Finish.
+class _DrivePasswordRow extends StatefulWidget {
+  const _DrivePasswordRow({required this.ownerAddress});
+
+  final String ownerAddress;
+
+  @override
+  State<_DrivePasswordRow> createState() => _DrivePasswordRowState();
+}
+
+class _DrivePasswordRowState extends State<_DrivePasswordRow> {
+  late final Stream<bool> _finishing = context
+      .read<DriveDao>()
+      .watchHasKeyChange(ownerAddress: widget.ownerAddress);
+  bool _busy = false;
+  bool _notYet = false;
+
+  Future<void> _finish() async {
+    setState(() {
+      _busy = true;
+      _notYet = false;
+    });
+    final auth = context.read<ArDriveAuth>();
+    final session = context.read<DriveUnlockSession>();
+    final dao = context.read<DriveDao>();
+    var finished = false;
+    try {
+      final user = auth.currentUser;
+      final results = await context
+          .read<DrivePasswordChange>()
+          .resume(wallet: user.wallet, profileKey: user.cipherKey);
+      await settlePendingSignInPassword(
+        session: session,
+        auth: auth,
+        ownerAddress: user.walletAddress,
+        results: results,
+        isSaved: dao.hasKeyChange,
+      );
+      // Nothing back: another tab owns the database, so nothing finished.
+      finished = results.isNotEmpty &&
+          results.values.every((r) => r == DriveKeyChangeResult.done);
+    } catch (e) {
+      logger.w('Could not finish a drive password change: ${e.runtimeType}');
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _notYet = !finished;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = appLocalizationsOf(context);
+    final browserWallet =
+        context.read<ArDriveAuth>().currentUser.wallet is ArConnectWallet;
+    return StreamBuilder<bool>(
+      stream: _finishing,
+      builder: (context, snapshot) {
+        final finishing = snapshot.data == true;
+        final finishHere = finishing && browserWallet;
+        return PageRow(
+          key: const Key('accountDrivePasswordRow'),
+          title: strings.drivePasswordLabel,
+          note: !finishing
+              ? strings.accountDrivePasswordNote
+              : !finishHere
+                  ? strings.accountDrivePasswordFinishing
+                  : _notYet
+                      ? strings.accountDrivePasswordNotFinished
+                      : strings.accountDrivePasswordWaitingForWallet,
+          trailing: finishHere
+              ? PageRowButton(
+                  key: const Key('accountDrivePasswordFinish'),
+                  minWidth: accountButtonMinWidth,
+                  text: strings.accountFinish,
+                  isDisabled: _busy,
+                  onPressed: _finish,
+                )
+              : PageRowButton(
+                  key: const Key('accountDrivePasswordChange'),
+                  minWidth: accountButtonMinWidth,
+                  text: strings.accountChange,
+                  onPressed: () => showChangeDrivePasswordDialog(context),
+                ),
+        );
+      },
+    );
+  }
+}
+
 class _RememberedDrivesRow extends StatelessWidget {
   const _RememberedDrivesRow({required this.tabs});
 
@@ -760,7 +873,9 @@ class _AddressRow extends StatelessWidget {
       // icon, plus the 2 px the glyph keeps inside its own box, instead of
       // the icon sitting 12 px inside it.
       trailingBleed: action == null
-          ? (AddressCopyButton.targetSize - AddressCopyButton.defaultIconSize) / 2 + 2
+          ? (AddressCopyButton.targetSize - AddressCopyButton.defaultIconSize) /
+                  2 +
+              2
           : 0,
       subtitle: ArDriveIdText(
         shortenId(address),
@@ -793,10 +908,12 @@ class PageRowButton extends StatelessWidget {
     required this.text,
     required this.onPressed,
     this.minWidth = ArDriveButtonNew.minLabelWidth,
+    this.isDisabled = false,
   });
 
   final String text;
   final VoidCallback onPressed;
+  final bool isDisabled;
 
   /// At least this wide; wider when the label needs it.
   final double minWidth;
@@ -809,6 +926,7 @@ class PageRowButton extends StatelessWidget {
       variant: ButtonVariant.secondary,
       size: ArDriveButtonSize.compact,
       maxWidth: ArDriveButtonNew.fittedWidth(context, text, minWidth: minWidth),
+      isDisabled: isDisabled,
       onPressed: onPressed,
     );
   }

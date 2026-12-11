@@ -42,6 +42,9 @@ class _FakePoster implements DriveKeyChangePoster {
   bool failNextDrive = false;
   var _count = 0;
 
+  /// The payment headers each post was given.
+  final headers = <Map<String, String>>[];
+
   /// Every record post tried, arrived or not.
   var recordAttempts = 0;
 
@@ -53,7 +56,11 @@ class _FakePoster implements DriveKeyChangePoster {
 
   @override
   Future<String> postRecord(
-      DriveKeyChangeInProgress change, Wallet wallet) async {
+    DriveKeyChangeInProgress change,
+    Wallet wallet, {
+    Map<String, String> headers = const {},
+  }) async {
+    this.headers.add(headers);
     recordAttempts++;
     await holdRecord?.future;
     final txId = 'posted-record-${_count++}';
@@ -69,7 +76,12 @@ class _FakePoster implements DriveKeyChangePoster {
 
   @override
   Future<String> postDrive(
-      DriveEntity entity, SecretKey key, Wallet wallet) async {
+    DriveEntity entity,
+    SecretKey key,
+    Wallet wallet, {
+    Map<String, String> headers = const {},
+  }) async {
+    this.headers.add(headers);
     await duringDrive?.call();
     if (failNextDrive) {
       failNextDrive = false;
@@ -333,6 +345,37 @@ void main() {
     expect(await db.driveDao.hasKeyChange(_drive), isFalse);
   });
 
+  test(
+      'a drive already on the new password, as after a sync finished it, '
+      'is done with nothing sent', () async {
+    await driveWith('old');
+    await change('old', 'new');
+    now = now.add(const Duration(minutes: 1));
+
+    // Try again, still typing the old password as the current one.
+    expect(await change('old', 'new'), {_drive: DriveKeyChangeResult.done});
+    expect(poster.records, hasLength(1));
+    expect(poster.drives, hasLength(1));
+  });
+
+  test(
+      'changing to the password the drive already has after two changes, '
+      'from an earlier one, is done with nothing sent', () async {
+    await driveWith('old');
+    await change('old', 'new');
+    now = now.add(const Duration(minutes: 1));
+    await change('new', 'third');
+    now = now.add(const Duration(minutes: 1));
+    final records = poster.records.length;
+
+    // The sign-in password stayed on 'new' while the drive went on.
+    expect(await change('new', 'third'), {_drive: DriveKeyChangeResult.done});
+    expect(poster.records, hasLength(records));
+    // And 'old', which it had before, is still refused.
+    expect(await change('new', 'old'),
+        {_drive: DriveKeyChangeResult.reusedPassword});
+  });
+
   test('the same password, or one the drive had before, is refused', () async {
     await driveWith('old');
     expect(await change('old', 'old'),
@@ -426,6 +469,25 @@ void main() {
     expect(poster.records[1].key.id, poster.records[0].key.id);
     expect(poster.records[1].record.iv, poster.records[0].record.iv);
     expect(poster.records[1].record.data, poster.records[0].record.data);
+  });
+
+  test(
+      'a change saved to one password holds back a change to another, '
+      'never the same one', () async {
+    await driveWith('old');
+    poster
+      ..failNextRecord = true
+      ..arrives = false;
+    await change('old', 'new');
+
+    Future<bool?> allows(String next) => changer.savedChangesAllow(
+          wallet: wallet,
+          profileKey: deviceKey,
+          newPassword: next,
+          driveIds: [_drive],
+        );
+    expect(await allows('other'), isFalse);
+    expect(await allows('new'), isTrue);
   });
 
   test('a post that failed is saved and tried again', () async {
@@ -679,6 +741,23 @@ void main() {
     expect(tags, containsPair('Cipher-IV', 'AAAAAAAAAAAAAAAA'));
     expect(tags, containsPair('Content-Type', 'application/octet-stream'));
     expect(tags, containsPair('Unix-Time', '1796601600'));
+  });
+
+  test('the reviewed payment headers go with both posts', () async {
+    await driveWith('old');
+    final results = await changer.change(
+      wallet: wallet,
+      profileKey: deviceKey,
+      currentPassword: 'old',
+      newPassword: 'new',
+      driveIds: [_drive],
+      headers: const {'x-paid-by': 'sharer'},
+    );
+    expect(results, {_drive: DriveKeyChangeResult.done});
+    expect(poster.headers, [
+      {'x-paid-by': 'sharer'},
+      {'x-paid-by': 'sharer'},
+    ]);
   });
 
   group('review fixes', () {
