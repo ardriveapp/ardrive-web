@@ -428,6 +428,25 @@ void main() {
     expect(poster.records[1].record.data, poster.records[0].record.data);
   });
 
+  test('signed out while resume reads the saved changes: nothing is sent',
+      () async {
+    await driveWith('old');
+    poster
+      ..failNextRecord = true
+      ..arrives = false;
+    expect(
+        await change('old', 'new'), {_drive: DriveKeyChangeResult.notPosted});
+    now = now.add(const Duration(hours: 2));
+    final attempts = poster.recordAttempts;
+
+    // The sign-out lands while the saved changes are read.
+    final resuming = changer.resume(wallet: wallet, profileKey: deviceKey);
+    DriveKeyArgon2id.clearCache();
+    await resuming;
+
+    expect(poster.recordAttempts, attempts);
+  });
+
   test('a post that failed is saved and tried again', () async {
     final drive = await driveWith('old');
     poster

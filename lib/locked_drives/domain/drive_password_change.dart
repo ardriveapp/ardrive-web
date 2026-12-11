@@ -263,9 +263,10 @@ class DrivePasswordChange {
     bool mayAskWallet = true,
   }) async {
     if (!_ownsDatabase()) return const {};
+    // Before anything is awaited: a sign-out during the read ends it.
+    final session = DriveKeyArgon2id.generation;
     final changes = await _driveDao.keyChanges(profileKey: profileKey);
     if (changes.isEmpty) return const {};
-    final session = DriveKeyArgon2id.generation;
     final owner = await wallet.getAddress();
     _records.refresh();
     return {

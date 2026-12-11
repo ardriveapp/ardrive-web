@@ -106,10 +106,17 @@ class DriveKeyRecordReader {
     final onChain = _keyIdsNamedOnChain;
     if (local == null || onChain == null || listed.isEmpty) return const {};
     final inUse = await local(driveId);
+    // A key with any record pending or within the hour (a repost of the
+    // same bytes, say) is no orphan, however old its other records.
+    final young = {
+      for (final tx in listed)
+        if (_wellFormed(tx, owner, driveId) case (:final keyId, iv: _))
+          if (!_isOld(_minedAt(tx))) keyId,
+    };
     final candidates = {
       for (final tx in listed)
         if (_wellFormed(tx, owner, driveId) case (:final keyId, iv: _))
-          if (!inUse.contains(keyId) && _isOld(_minedAt(tx))) keyId,
+          if (!inUse.contains(keyId) && !young.contains(keyId)) keyId,
     };
     if (candidates.isEmpty) return const {};
     try {
