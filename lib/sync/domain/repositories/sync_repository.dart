@@ -3756,37 +3756,33 @@ class _SyncRepository implements SyncRepository {
                   ?.lastBlockHeight ??
               0;
     }
-    final isFirstSync = watermark == 0;
+    // Loaded even at block 0: a drive sent back to the start to match a
+    // key (DriveDao.putDriveKeyRing) still holds its rows, and a walk that
+    // didn't compare against them would store every revision again. On a
+    // drive with none the queries return nothing.
 
-    final latestFileRevisionsCache = isFirstSync
-        ? <String, FileRevisionsCompanion>{}
-        : <String, FileRevisionsCompanion>{
-            for (final e
-                in (await _driveDao.getAllLatestFileRevisionsMap(drive.id))
-                    .entries)
-              e.key: e.value.toCompanion(true),
-          };
+    final latestFileRevisionsCache = <String, FileRevisionsCompanion>{
+      for (final e
+          in (await _driveDao.getAllLatestFileRevisionsMap(drive.id)).entries)
+        e.key: e.value.toCompanion(true),
+    };
 
-    final latestFolderRevisionsCache = isFirstSync
-        ? <String, FolderRevisionsCompanion>{}
-        : <String, FolderRevisionsCompanion>{
-            for (final e
-                in (await _driveDao.getAllLatestFolderRevisionsMap(drive.id))
-                    .entries)
-              e.key: e.value.toCompanion(true),
-          };
+    final latestFolderRevisionsCache = <String, FolderRevisionsCompanion>{
+      for (final e
+          in (await _driveDao.getAllLatestFolderRevisionsMap(drive.id)).entries)
+        e.key: e.value.toCompanion(true),
+    };
 
     // Oldest revision maps — immutable during processing since inserting
     // newer revisions doesn't change the oldest.
-    final oldestFileRevisionsCache = isFirstSync
-        ? <String, FileRevision>{}
-        : await _driveDao.getAllOldestFileRevisionsMap(drive.id);
+    final oldestFileRevisionsCache =
+        await _driveDao.getAllOldestFileRevisionsMap(drive.id);
 
-    final oldestFolderRevisionsCache = isFirstSync
-        ? <String, FolderRevision>{}
-        : await _driveDao.getAllOldestFolderRevisionsMap(drive.id);
+    final oldestFolderRevisionsCache =
+        await _driveDao.getAllOldestFolderRevisionsMap(drive.id);
 
-    if (!isFirstSync) {
+    if (latestFileRevisionsCache.isNotEmpty ||
+        latestFolderRevisionsCache.isNotEmpty) {
       logger.d('Pre-loaded revision caches: '
           '${latestFileRevisionsCache.length} files, '
           '${latestFolderRevisionsCache.length} folders');

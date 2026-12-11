@@ -937,6 +937,75 @@ void main() {
     });
 
     test(
+        'a key that joins the ring during the read is matched to the '
+        'revision by the next sync, which walks from the start', () async {
+      await publish(whileFetching: keyJoinsDuringTheRead);
+      await sync();
+      expect((await driveRow()).lastBlockHeight, 0);
+
+      // The next sync reads the history again, and with the key now on the
+      // ring the revision's contents key is matched.
+      clearInteractions(arweave);
+      final transaction = DriveEntityHistoryTransactionModel(
+        transactionCommonMixin:
+            DriveEntityHistory$Query$TransactionConnection$TransactionEdge$Transaction
+                .fromJson({
+          'id': 'unmatched-meta',
+          'owner': {'address': ownerAddress},
+          'tags': <dynamic>[],
+          'block': {'height': 10, 'timestamp': 1},
+        }),
+        cursor: 'unmatched',
+      );
+      when(() => arweave.getSegmentedTransactionsFromDrive(
+            any(),
+            minBlockHeight: any(named: 'minBlockHeight'),
+            maxBlockHeight: any(named: 'maxBlockHeight'),
+            ownerAddress: any(named: 'ownerAddress'),
+            strategy: any(named: 'strategy'),
+          )).thenAnswer((_) => Stream.value([transaction]));
+      final reread = FileEntity(
+        id: 'unmatched-file',
+        driveId: driveId,
+        parentFolderId: rootFolderId,
+        name: 'u',
+        size: 1,
+        lastModifiedDate: DateTime.fromMillisecondsSinceEpoch(0),
+        dataTxId: 'unmatched-data',
+        dataContentType: 'text/plain',
+      )
+        ..txId = 'unmatched-meta'
+        ..ownerAddress = ownerAddress
+        ..createdAt = DateTime.fromMillisecondsSinceEpoch(10000)
+        ..dataDriveKeyId = '5e5e5e5e-5555-4555-8555-555555555555';
+      when(() => arweave.createDriveEntityHistoryFromTransactions(
+            any(),
+            any(),
+            any(),
+            driveId: any(named: 'driveId'),
+            ring: any(named: 'ring'),
+            ownerAddress: any(named: 'ownerAddress'),
+            currentBlockHeight: any(named: 'currentBlockHeight'),
+            onEntityFetched: any(named: 'onEntityFetched'),
+            cancellationToken: any(named: 'cancellationToken'),
+          )).thenAnswer((_) async => DriveEntityHistory(10, [
+            BlockEntities(10)..entities = [reread]
+          ]));
+
+      final progress = await sync();
+
+      expect(progress.last.failedDriveIds, isEmpty);
+      expect(gqlStartedAt(), 0);
+      final revisions = await (db.select(db.fileRevisions)
+            ..where((r) => r.metadataTxId.equals('unmatched-meta')))
+          .get();
+      // Matched in place, not stored again.
+      expect(revisions.single.dataDriveKeyId,
+          '5e5e5e5e-5555-4555-8555-555555555555');
+      expect(await db.driveDao.hasUnmatchedDataKeys(driveId), isFalse);
+    });
+
+    test(
         'a key that joins the ring during the read sends the drive back to '
         'the start, even when the walk after the import fails', () async {
       await publish(whileFetching: keyJoinsDuringTheRead);
