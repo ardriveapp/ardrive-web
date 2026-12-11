@@ -548,6 +548,11 @@ class _SyncRepository implements SyncRepository {
   /// [DriveDao.rewalksOf] each drive when its sync began.
   final Map<String, int?> _rewalksAtStartByDrive = {};
 
+  /// [DriveDao.rewalksSnapshot] taken before this sync read its drives'
+  /// positions: a key that joins between that read and the drive's walk
+  /// (a password change finishing) still sends the drive back to the start.
+  Map<String, int>? _rewalksBeforeRead;
+
   /// Where a finished sync leaves [driveId]: [height], unless a key joined
   /// its ring during the sync and sent it back to the start. Then 0, so the
   /// next sync still reads its history again with that key.
@@ -776,7 +781,7 @@ class _SyncRepository implements SyncRepository {
     // Stop releases the sync at once; the change itself goes on.
     await Future.any([
       run(),
-      if (token != null) token.onCancelled.first,
+      if (token != null) token.whenCancelled,
     ]);
   }
 
@@ -810,6 +815,8 @@ class _SyncRepository implements SyncRepository {
     // from an earlier sync, or from Unlock, could miss a newer record.
     _driveUnlocker.refreshKeyRecords();
     await _resumeKeyChangesFor(wallet, cipherKey, token: token);
+    // Stopped during that wait: the sync ends as stopped, the change goes on.
+    token.checkCancellation();
 
     // Names a snapshot damaged before snapshots were read as UTF-8 - see
     // [DriveDao.repairMisdecodedNames]. Once per device, before anything
@@ -832,6 +839,7 @@ class _SyncRepository implements SyncRepository {
     }
 
     // Sync the contents of each drive attached in the app.
+    _rewalksBeforeRead = _driveDao.rewalksSnapshot();
     var drives = await _driveDao.allDrives().map((d) => d).get();
 
     // Narrowed to the drives asked for. Named for what it does rather
@@ -1616,6 +1624,7 @@ class _SyncRepository implements SyncRepository {
     final syncProgressController = MonotonicProgressSink();
 
     // Get the specific drive
+    _rewalksBeforeRead = _driveDao.rewalksSnapshot();
     final drive = await _driveDao.driveById(driveId: driveId).getSingleOrNull();
     if (drive == null) {
       yield syncProgressController.raise(SyncProgress.emptySyncCompleted());
@@ -3086,7 +3095,9 @@ class _SyncRepository implements SyncRepository {
     void Function()? onMetadataFetchProgress,
   }) async* {
     final token = cancellationToken ?? SyncCancellationToken();
-    _rewalksAtStartByDrive[driveId] = _driveDao.rewalksOf(driveId);
+    final before = _rewalksBeforeRead;
+    _rewalksAtStartByDrive[driveId] =
+        before != null ? before[driveId] : _driveDao.rewalksOf(driveId);
 
     /// Variables to count the current drive's progress information
     final drive = await _driveDao.driveById(driveId: driveId).getSingle();

@@ -718,7 +718,12 @@ class DrivePasswordChange {
     // key, the same on both, so one of them finishes. Only once this
     // change's record is posted, and only against a key not yet in use:
     // one another device has switched to is a change made elsewhere.
-    final isPosted = change.recordTxId != null;
+    // Posted: answered, or listed though its answer was lost.
+    final isPosted = change.recordTxId != null ||
+        posted.any((r) =>
+            r.sealed.keyId == change.key.id &&
+            _same(r.sealed.iv, change.record.iv) &&
+            _same(r.sealed.data, change.record.data));
     final inUse = isPosted
         ? await _driveDao.keyIdsInUse(change.driveId)
         : const <String>{};
@@ -862,12 +867,15 @@ class DrivePasswordChange {
     // Memory doesn't roll back with the transaction: what it held is put
     // back if the writes fail, so a retry finds the new keys new again
     // (and reads the history with them).
-    final held = await _driveDao.driveKeyMemory(driveId);
+    ({DriveKey? key, DriveKeyRing? ring})? held;
     final bool wrote;
     try {
       wrote = await _driveDao.transaction(() async {
         if (!await _isPending(driveId, ring.current.id)) return false;
         stillSignedIn();
+        // Read here, in the transaction: a Forget can't move the key
+        // between this read and the writes below.
+        held = await _driveDao.driveKeyMemory(driveId);
         // In memory first: the row write below stores the whole ring with the
         // key, or nothing on disk for a drive kept for this session.
         await _driveDao.putDriveKeyInMemory(driveID: driveId, driveKey: key);
@@ -903,8 +911,12 @@ class DrivePasswordChange {
 
       // Signed out meanwhile: nothing of this account goes back, and what
       // the writes put in memory after the clear goes too.
-      if (signedIn()) {
-        await _driveDao.restoreDriveKeyMemory(driveId, held, onlyIf: signedIn);
+      final before = held;
+      if (before == null) {
+        // Failed before anything went into memory.
+      } else if (signedIn()) {
+        await _driveDao.restoreDriveKeyMemory(driveId, before,
+            onlyIf: signedIn);
       } else {
         await _driveDao.dropDriveKeyFromMemory(driveId);
       }

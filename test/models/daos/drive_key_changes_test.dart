@@ -1,5 +1,5 @@
-
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_key_argon2id.dart';
 import 'package:ardrive/core/crypto/drive_key_change_state.dart';
 import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/entities/entities.dart';
@@ -218,9 +218,81 @@ void main() {
     await db.driveDao.detachDrive(driveId);
     expect(await db.driveDao.hasKeyChange(driveId), isFalse);
 
-    await db.driveDao.saveKeyChange(change());
+    // Attached again, with a change kept in memory only (no device key).
+    await privateDrive();
+    expect(await db.driveDao.saveKeyChange(change()), isTrue);
+    expect(await db.driveDao.hasKeyChange(driveId), isTrue);
     await db.driveDao.clearSessionMemory();
     expect(await db.driveDao.hasKeyChange(driveId), isFalse);
+  });
+
+  test('detached as a session-only change goes into memory: not kept',
+      () async {
+    await db.driveDao.forgetDriveKey(driveId, profileKey);
+    Future<void>? detaching;
+    var checks = 0;
+
+    // The second check comes after the stored row is deleted, right before
+    // the change goes into memory: the detach starts there.
+    final saved = await db.driveDao
+        .saveKeyChange(change(), profileKey: profileKey, onlyIf: () {
+      if (++checks == 2) detaching = db.driveDao.detachDrive(driveId);
+      return true;
+    });
+    await detaching;
+
+    expect(saved, isFalse);
+    expect(await db.driveDao.hasKeyChange(driveId), isFalse);
+  });
+
+  test('a post answered while Forget moves the change keeps its answer',
+      () async {
+    await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
+
+    final results = await Future.wait([
+      db.driveDao.forgetDriveKey(driveId, profileKey),
+      db.driveDao.setKeyChangeStep(driveId, DriveKeyChangeStep.posted,
+          recordTxId: 'tx-1', postedAt: DateTime.utc(2026)),
+    ]);
+
+    expect(results[1], isTrue);
+    final kept = (await db.driveDao.keyChanges()).single;
+    expect(kept.recordTxId, 'tx-1');
+    expect(kept.step, DriveKeyChangeStep.posted);
+  });
+
+  test('signed out as memory is put back after a failed switch: none stays',
+      () async {
+    final ring = DriveKeyRing.stored(
+        current: DriveKeyVersion(keyId, newKey), earlier: const []);
+    var checks = 0;
+
+    await db.driveDao.restoreDriveKeyMemory(
+      driveId,
+      (key: DriveKey(SecretKey(newKey), true), ring: ring),
+      // Signed out while the vault is written: the second check fails.
+      onlyIf: () => ++checks == 1,
+    );
+
+    final held = await db.driveDao.driveKeyMemory(driveId);
+    expect(held.key, isNull);
+    expect(held.ring, isNull);
+  });
+
+  test('a pending change does not follow an account switch into memory',
+      () async {
+    await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
+    final keeping = db.driveDao.keepDriveKeyForSession(
+      driveId: driveId,
+      driveKey: DriveKey(SecretKey(List.filled(32, 2)), true),
+      profileKey: profileKey,
+    );
+    // The switch: the session ends and memory is cleared meanwhile.
+    DriveKeyArgon2id.clearCache();
+    await db.driveDao.clearSessionMemory();
+    await keeping;
+
+    expect(await db.driveDao.keyChanges(), isEmpty);
   });
 
   test(

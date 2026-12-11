@@ -98,12 +98,14 @@ void main() {
 
     final sync = repository
         .syncAllDrives(wallet: wallet, cancellationToken: token)
-        .drain<void>()
-        .catchError((_) {});
+        .drain<void>();
     await pumpEventQueue();
     token.cancel();
 
-    await sync.timeout(const Duration(seconds: 5));
-    expect(calls.first, 'resume');
+    // Ends as stopped, at once, and goes no further (the wallet's address
+    // is never read).
+    await expectLater(sync.timeout(const Duration(seconds: 5)),
+        throwsA(isA<SyncCancelledException>()));
+    expect(calls, ['resume']);
   });
 }
