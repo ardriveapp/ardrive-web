@@ -2524,7 +2524,7 @@ class _SyncRepository implements SyncRepository {
     // Before the rows are written, so none of them stores these keys.
     for (final entry in openedForSessionOnly.entries) {
       await _driveDao.keepDriveKeyForSession(
-          driveId: entry.key, driveKey: entry.value);
+          driveId: entry.key, driveKey: entry.value, profileKey: cipherKey);
     }
 
     final walletAddress = await wallet.getAddress();

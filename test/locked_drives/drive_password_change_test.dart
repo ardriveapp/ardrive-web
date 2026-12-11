@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -43,6 +44,15 @@ class _FakePoster implements DriveKeyChangePoster {
   /// The payment headers each post was given.
   final headers = <Map<String, String>>[];
 
+  /// Every record post tried, arrived or not.
+  var recordAttempts = 0;
+
+  /// Record posts wait for this, when set.
+  Completer<void>? holdRecord;
+
+  /// Called as a drive entry is posted, before it is accepted.
+  Future<void> Function()? duringDrive;
+
   @override
   Future<String> postRecord(
     DriveKeyChangeInProgress change,
@@ -50,6 +60,8 @@ class _FakePoster implements DriveKeyChangePoster {
     Map<String, String> headers = const {},
   }) async {
     this.headers.add(headers);
+    recordAttempts++;
+    await holdRecord?.future;
     final txId = 'posted-record-${_count++}';
     final fail = failNextRecord;
     failNextRecord = false;
@@ -69,6 +81,7 @@ class _FakePoster implements DriveKeyChangePoster {
     Map<String, String> headers = const {},
   }) async {
     this.headers.add(headers);
+    await duringDrive?.call();
     if (failNextDrive) {
       failNextDrive = false;
       throw Exception('offline');
@@ -117,6 +130,8 @@ void main() {
     return tx;
   }
 
+  var sleeps = 0;
+
   DrivePasswordChange build({bool Function(String)? isReadOnly}) =>
       DrivePasswordChange(
         driveDao: db.driveDao,
@@ -128,7 +143,7 @@ void main() {
         isReadOnly: isReadOnly ?? (_) => readOnly,
         ownsDatabase: () => true,
         readBackWaits: const [Duration.zero, Duration.zero],
-        sleep: (_) async {},
+        sleep: (_) async => sleeps++,
         now: () => now,
       );
 
@@ -145,6 +160,7 @@ void main() {
     indexed = true;
     notYetIndexed = [];
     readOnly = false;
+    sleeps = 0;
     now = DateTime.utc(2026, 12, 7, 10);
     reader = DriveKeyRecordReader(
       page: (owner, {driveId, required after}) async {
@@ -401,6 +417,9 @@ void main() {
     notYetIndexed.clear();
     now = now.add(const Duration(hours: 1));
     indexed = true;
+    // Posted again; a sync doesn't wait to read it back, the next one does.
+    expect(await changer.resume(wallet: wallet, profileKey: deviceKey),
+        {_drive: DriveKeyChangeResult.waiting});
     expect(await changer.resume(wallet: wallet, profileKey: deviceKey),
         {_drive: DriveKeyChangeResult.done});
     expect(poster.records, hasLength(2));
@@ -440,6 +459,27 @@ void main() {
     expect((await db.driveDao.keyChange(_drive, profileKey: deviceKey))!.step,
         DriveKeyChangeStep.saved);
 
+    // Its answer may only have been lost: a sync leaves it for the hour.
+    expect(await changer.resume(wallet: wallet, profileKey: deviceKey),
+        {_drive: DriveKeyChangeResult.waiting});
+    expect(poster.records, isEmpty);
+
+    // The person asking again posts it now.
+    expect(await change('old', 'new'), {_drive: DriveKeyChangeResult.done});
+    expect(poster.records, hasLength(1));
+  });
+
+  test('a sync posts a failed record again once the hour is up', () async {
+    await driveWith('old');
+    poster
+      ..failNextRecord = true
+      ..arrives = false;
+    await change('old', 'new');
+
+    now = now.add(const Duration(hours: 1));
+    expect(await changer.resume(wallet: wallet, profileKey: deviceKey),
+        {_drive: DriveKeyChangeResult.waiting});
+    expect(poster.records, hasLength(1));
     expect(await changer.resume(wallet: wallet, profileKey: deviceKey),
         {_drive: DriveKeyChangeResult.done});
   });
@@ -592,7 +632,15 @@ void main() {
         {_drive: DriveKeyChangeResult.waiting});
     expect(poster.records, isEmpty);
 
-    expect(await changer.resume(wallet: wander, profileKey: deviceKey),
+    // The person acts: Finish enters the same new password.
+    expect(
+        await changer.change(
+          wallet: wander,
+          profileKey: deviceKey,
+          currentPassword: 'old',
+          newPassword: 'new',
+          driveIds: [_drive],
+        ),
         {_drive: DriveKeyChangeResult.done});
   });
 
@@ -667,5 +715,146 @@ void main() {
       {'x-paid-by': 'sharer'},
       {'x-paid-by': 'sharer'},
     ]);
+  });
+
+  group('review fixes', () {
+    test('a sync never waits to read back a record it just posted', () async {
+      await driveWith('old');
+      poster
+        ..failNextRecord = true
+        ..arrives = false;
+      await change('old', 'new');
+      now = now.add(const Duration(hours: 1));
+      sleeps = 0;
+
+      expect(await changer.resume(wallet: wallet, profileKey: deviceKey),
+          {_drive: DriveKeyChangeResult.waiting});
+      expect(poster.recordAttempts, 2);
+      expect(sleeps, 0);
+    });
+
+    test('a post whose answer was lost is not sent again by a sync', () async {
+      await driveWith('old');
+      indexed = false;
+      poster.failNextRecord = true;
+
+      expect(
+          await change('old', 'new'), {_drive: DriveKeyChangeResult.notPosted});
+      expect(await changer.resume(wallet: wallet, profileKey: deviceKey),
+          {_drive: DriveKeyChangeResult.waiting});
+      expect(poster.recordAttempts, 1);
+    });
+
+    test('resuming reads the change again: one finished meanwhile is left',
+        () async {
+      await driveWith('old');
+      indexed = false;
+      await change('old', 'new');
+      indexed = true;
+      changer.debugInResumeSlot = (id) => db.driveDao.deleteKeyChange(id);
+
+      expect(await changer.resume(wallet: wallet, profileKey: deviceKey),
+          {_drive: DriveKeyChangeResult.done});
+      expect(poster.drives, isEmpty);
+    });
+
+    test('a change asked for never takes the result of another one', () async {
+      await driveWith('old');
+      poster.holdRecord = Completer<void>();
+      final first = change('old', 'new');
+      await pumpEventQueue();
+      final second = change('old', 'other');
+      await pumpEventQueue();
+      poster.holdRecord!.complete();
+
+      expect(await first, {_drive: DriveKeyChangeResult.done});
+      expect(await second, isNot({_drive: DriveKeyChangeResult.done}));
+      expect(poster.records, hasLength(1));
+    });
+
+    test(
+        'an earlier password is not the current one, even on a device '
+        'holding the current key', () async {
+      await driveWith('old');
+      await change('old', 'new');
+      now = now.add(const Duration(minutes: 1));
+      await change('new', 'newer');
+      now = now.add(const Duration(minutes: 1));
+
+      expect(await change('new', 'newest'),
+          {_drive: DriveKeyChangeResult.otherPassword});
+      expect(poster.records, hasLength(2));
+    });
+
+    test('the new key is not used for writes until its entry is posted',
+        () async {
+      final drive = await driveWith('old');
+      poster.failNextDrive = true;
+
+      expect(
+          await change('old', 'new'), {_drive: DriveKeyChangeResult.waiting});
+      final old = await drive.key.key.extractBytes();
+      final inMemory = await db.driveDao.getDriveKeyFromMemory(_drive);
+      if (inMemory != null) {
+        expect(await inMemory.key.extractBytes(), old);
+      }
+      final ring =
+          await db.driveDao.getDriveKeyRing(_drive, profileKey: deviceKey);
+      expect(ring!.current.bytes, old);
+    });
+
+    test('a drive detached while its entry is posted is not written back',
+        () async {
+      await driveWith('old');
+      poster.duringDrive = () => db.driveDao.detachDrive(_drive);
+
+      expect(await change('old', 'new'),
+          {_drive: DriveKeyChangeResult.unavailable});
+      expect(await db.driveDao.driveById(driveId: _drive).getSingleOrNull(),
+          isNull);
+    });
+
+    test(
+        'signed out while the entry is posted: nothing is written, and the '
+        'entry already posted is not posted again', () async {
+      final drive = await driveWith('old');
+      poster.duringDrive = () async => DriveKeyArgon2id.clearCache();
+
+      expect(await change('old', 'new'),
+          {_drive: DriveKeyChangeResult.unavailable});
+      expect(await currentKeyOnDevice(), await drive.key.key.extractBytes());
+      expect(poster.drives, hasLength(1));
+
+      // Arweave now shows that entry, under the new key.
+      final posted = poster.drives.single;
+      final box = await ArDriveCrypto().encrypt(
+        Uint8List.fromList(utf8.encode(json.encode({
+          'name': posted.entity.name,
+          'rootFolderId': posted.entity.rootFolderId,
+        }))),
+        SecretKey(posted.key),
+      );
+      final entry = FakeDriveTx(
+        id: 'posted-entry',
+        ownerAddress: owner,
+        tags: {
+          for (final t in drive.tx.tags) t.name: t.value,
+          EntityTag.cipherIv: utils.encodeBytesToBase64(box.nonce),
+          driveKeyIdTag: posted.entity.driveKeyId!,
+        },
+      );
+      when(() => arweave.getLatestDriveTx(_drive, owner,
+          maxRetries: any(named: 'maxRetries'))).thenAnswer((_) async => entry);
+      when(() => arweave.getEntityDataBytes(entry.id,
+              configuredGatewayOnly: any(named: 'configuredGatewayOnly')))
+          .thenAnswer(
+              (_) async => Uint8List.fromList(box.concatenation(nonce: false)));
+      poster.duringDrive = null;
+
+      expect(await changer.resume(wallet: wallet, profileKey: deviceKey),
+          {_drive: DriveKeyChangeResult.done});
+      expect(poster.drives, hasLength(1));
+      expect(await currentKeyOnDevice(), posted.key);
+    });
   });
 }

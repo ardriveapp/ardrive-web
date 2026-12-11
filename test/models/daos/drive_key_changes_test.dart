@@ -146,6 +146,32 @@ void main() {
         step: DriveKeyChangeStep.posted, txId: 'tx-1');
   });
 
+  test('Unlock with Remember off moves it to memory too', () async {
+    await db.driveDao.saveKeyChange(
+        change(step: DriveKeyChangeStep.posted, txId: 'tx-1'),
+        profileKey: profileKey);
+
+    await db.driveDao.keepDriveKeyForSession(
+      driveId: driveId,
+      driveKey: DriveKey(SecretKey(List.filled(32, 2)), true),
+      profileKey: profileKey,
+    );
+
+    expect(await db.select(db.driveKeyChanges).get(), isEmpty);
+    expectSame(await db.driveDao.keyChange(driveId, profileKey: profileKey),
+        step: DriveKeyChangeStep.posted, txId: 'tx-1');
+  });
+
+  test('Forget landing while a change is saved keeps it off the disk',
+      () async {
+    final saving = db.driveDao.saveKeyChange(change(), profileKey: profileKey);
+    final forgetting = db.driveDao.forgetDriveKey(driveId, profileKey);
+    await Future.wait([saving, forgetting]);
+
+    expect(await db.select(db.driveKeyChanges).get(), isEmpty);
+    expectSame(await db.driveDao.keyChange(driveId, profileKey: profileKey));
+  });
+
   test('goes with the drive, and with the session', () async {
     await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
     await db.driveDao.detachDrive(driveId);
