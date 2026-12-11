@@ -404,6 +404,11 @@ abstract class SyncRepository {
     Future<void> Function(Wallet wallet, SecretKey? cipherKey)?
         resumeKeyChanges,
 
+    /// How long a sync waits for those changes to go on; a post still under
+    /// way goes on, and the next pass looks at it again.
+    @visibleForTesting
+    Duration resumeKeyChangesWait = const Duration(seconds: 20),
+
     /// Replaces [_txStatusUpdateTimeout] so a test need not wait thirty seconds.
     @visibleForTesting Duration? statusUpdateTimeout,
 
@@ -421,6 +426,7 @@ abstract class SyncRepository {
       userPreferencesRepository: userPreferencesRepository,
       driveStateSyncSource: driveStateSyncSource,
       resumeKeyChanges: resumeKeyChanges,
+      resumeKeyChangesWait: resumeKeyChangesWait,
       driveUnlocker: driveUnlocker ??
           DriveUnlocker(
             crypto: ArDriveCrypto(),
@@ -728,7 +734,9 @@ class _SyncRepository implements SyncRepository {
     required Duration statusBatchTimeout,
     Future<void> Function(Wallet wallet, SecretKey? cipherKey)?
         resumeKeyChanges,
+    required Duration resumeKeyChangesWait,
   })  : _resumeKeyChanges = resumeKeyChanges,
+        _resumeKeyChangesWait = resumeKeyChangesWait,
         _statusUpdateTimeout = statusUpdateTimeout,
         _statusBatchTimeout = statusBatchTimeout,
         _driveStateSyncSource = driveStateSyncSource,
@@ -743,13 +751,20 @@ class _SyncRepository implements SyncRepository {
   final Future<void> Function(Wallet wallet, SecretKey? cipherKey)?
       _resumeKeyChanges;
 
+  final Duration _resumeKeyChangesWait;
+
   /// See [SyncRepository]'s `resumeKeyChanges`. Never stops a sync.
+
   Future<void> _resumeKeyChangesFor(
       Wallet? wallet, SecretKey? cipherKey) async {
     final resume = _resumeKeyChanges;
     if (resume == null || wallet == null) return;
     try {
-      await resume(wallet, cipherKey);
+      // A sync waits this long at most: a post still under way goes on,
+      // and the next pass looks at it again.
+      await resume(wallet, cipherKey).timeout(_resumeKeyChangesWait);
+    } on TimeoutException {
+      logger.w('A drive password change is still under way; syncing on');
     } catch (e, stackTrace) {
       logger.e('Could not continue a drive password change', e, stackTrace);
     }

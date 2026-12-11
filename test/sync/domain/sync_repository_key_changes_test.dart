@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:ardrive/sync/data/snapshot_validation_service.dart';
 import 'package:ardrive/sync/domain/repositories/sync_repository.dart';
 import 'package:ardrive/sync/utils/batch_processor.dart';
@@ -27,7 +28,8 @@ void main() {
   late List<String> calls;
   final cipherKey = SecretKey(List.filled(32, 1));
 
-  SyncRepository build(Future<void> Function(Wallet, SecretKey?) resume) =>
+  SyncRepository build(Future<void> Function(Wallet, SecretKey?) resume,
+          {Duration wait = const Duration(seconds: 20)}) =>
       SyncRepository(
         arweave: MockArweaveService(),
         driveDao: MockDriveDao(),
@@ -36,6 +38,7 @@ void main() {
         snapshotValidationService: _MockSnapshotValidationService(),
         userPreferencesRepository: _MockUserPreferencesRepository(),
         resumeKeyChanges: resume,
+        resumeKeyChangesWait: wait,
       );
 
   setUp(() {
@@ -69,6 +72,17 @@ void main() {
       calls.add('resume');
       throw Exception('offline');
     }));
+
+    expect(calls, ['resume', 'discovery']);
+  });
+
+  test('discovery waits on a change still under way only so long', () async {
+    final never = Completer<void>();
+
+    await discover(build((_, __) {
+      calls.add('resume');
+      return never.future;
+    }, wait: const Duration(milliseconds: 10)));
 
     expect(calls, ['resume', 'discovery']);
   });

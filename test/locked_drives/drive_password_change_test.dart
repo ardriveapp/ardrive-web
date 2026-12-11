@@ -87,6 +87,9 @@ void main() {
   late DriveKeyArgon2id kdf;
   late DriveUnlocker unlocker;
   late DriveKeyRecordReader reader;
+
+  /// Called as records are listed.
+  Future<void> Function()? onPage;
   late _FakePoster poster;
   late DrivePasswordChange changer;
   late DateTime now;
@@ -149,9 +152,11 @@ void main() {
     notYetIndexed = [];
     readOnly = false;
     sleeps = 0;
+    onPage = null;
     now = DateTime.utc(2026, 12, 7, 10);
     reader = DriveKeyRecordReader(
       page: (owner, {driveId, required after}) async {
+        await onPage?.call();
         if (indexed) {
           listed.insertAll(0, notYetIndexed.reversed);
           notYetIndexed.clear();
@@ -639,6 +644,61 @@ void main() {
   });
 
   group('review fixes', () {
+    test('detached as a change is prepared: nothing is saved or sent',
+        () async {
+      await driveWith('old');
+      var calls = 0;
+      changer = build(isReadOnly: (_) {
+        if (calls++ == 0) unawaited(db.driveDao.detachDrive(_drive));
+        return false;
+      });
+
+      expect(await change('old', 'new'),
+          {_drive: DriveKeyChangeResult.unavailable});
+      expect(poster.recordAttempts, 0);
+    });
+
+    test('detached once its change is saved: the record is never sent',
+        () async {
+      await driveWith('old');
+      onPage = () async {
+        if (await db.driveDao.hasKeyChange(_drive)) {
+          await db.driveDao.detachDrive(_drive);
+        }
+      };
+
+      expect(await change('old', 'new'),
+          {_drive: DriveKeyChangeResult.unavailable});
+      expect(poster.recordAttempts, 0);
+    });
+
+    test(
+        'local writes that fail leave the old key in use, and the next try '
+        'finishes', () async {
+      final drive = await driveWith('old');
+      var fail = true;
+      changer.debugInSwitch = (_) async {
+        if (fail) {
+          fail = false;
+          throw StateError('disk full');
+        }
+      };
+
+      expect(
+          await change('old', 'new'), {_drive: DriveKeyChangeResult.waiting});
+      final old = await drive.key.key.extractBytes();
+      expect(await currentKeyOnDevice(), old);
+      final inMemory = await db.driveDao.getDriveKeyFromMemory(_drive);
+      if (inMemory != null) expect(await inMemory.key.extractBytes(), old);
+      final ring =
+          await db.driveDao.getDriveKeyRing(_drive, profileKey: deviceKey);
+      expect(ring!.current.bytes, old);
+
+      expect(await changer.resume(wallet: wallet, profileKey: deviceKey),
+          {_drive: DriveKeyChangeResult.done});
+      expect(await currentKeyOnDevice(), isNot(old));
+    });
+
     test('a sync never waits on a change the person is making', () async {
       await driveWith('old');
       poster.holdRecord = Completer<void>();
@@ -724,8 +784,9 @@ void main() {
       indexed = true;
       changer.debugInResumeSlot = (id) => db.driveDao.deleteKeyChange(id);
 
+      // Given up elsewhere: its key isn't the drive's, so not done.
       expect(await changer.resume(wallet: wallet, profileKey: deviceKey),
-          {_drive: DriveKeyChangeResult.done});
+          {_drive: DriveKeyChangeResult.unavailable});
       expect(poster.drives, isEmpty);
     });
 
