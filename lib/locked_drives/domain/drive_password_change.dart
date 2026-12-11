@@ -549,8 +549,10 @@ class DrivePasswordChange {
         }
         // Kept before sending: if the answer is lost, the attempt is known.
         final attempted = _now();
-        await _driveDao.setKeyChangeStep(driveId, change.step,
-            postedAt: attempted);
+        if (!await _driveDao.setKeyChangeStep(driveId, change.step,
+            postedAt: attempted)) {
+          return DriveKeyChangeResult.unavailable;
+        }
         change = change.copyWith(postedAt: attempted);
 
         final String txId;
@@ -788,7 +790,22 @@ class DrivePasswordChange {
         return true;
       });
     } catch (_) {
-      await _driveDao.restoreDriveKeyMemory(driveId, held);
+      bool signedIn() {
+        try {
+          stillSignedIn();
+          return true;
+        } on _SignedOut {
+          return false;
+        }
+      }
+
+      // Signed out meanwhile: nothing of this account goes back, and what
+      // the writes put in memory after the clear goes too.
+      if (signedIn()) {
+        await _driveDao.restoreDriveKeyMemory(driveId, held, onlyIf: signedIn);
+      } else {
+        await _driveDao.dropDriveKeyFromMemory(driveId);
+      }
       rethrow;
     }
     if (!wrote) throw const _ChangeGone();

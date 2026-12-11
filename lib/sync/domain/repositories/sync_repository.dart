@@ -755,19 +755,29 @@ class _SyncRepository implements SyncRepository {
 
   /// See [SyncRepository]'s `resumeKeyChanges`. Never stops a sync.
 
-  Future<void> _resumeKeyChangesFor(
-      Wallet? wallet, SecretKey? cipherKey) async {
+  Future<void> _resumeKeyChangesFor(Wallet? wallet, SecretKey? cipherKey,
+      {SyncCancellationToken? token}) async {
     final resume = _resumeKeyChanges;
-    if (resume == null || wallet == null) return;
-    try {
-      // A sync waits this long at most: a post still under way goes on,
-      // and the next pass looks at it again.
-      await resume(wallet, cipherKey).timeout(_resumeKeyChangesWait);
-    } on TimeoutException {
-      logger.w('A drive password change is still under way; syncing on');
-    } catch (e, stackTrace) {
-      logger.e('Could not continue a drive password change', e, stackTrace);
+    if (resume == null || wallet == null || (token?.isCancelled ?? false)) {
+      return;
     }
+    Future<void> run() async {
+      try {
+        // A sync waits this long at most: a post still under way goes on,
+        // and the next pass looks at it again.
+        await resume(wallet, cipherKey).timeout(_resumeKeyChangesWait);
+      } on TimeoutException {
+        logger.w('A drive password change is still under way; syncing on');
+      } catch (e, stackTrace) {
+        logger.e('Could not continue a drive password change', e, stackTrace);
+      }
+    }
+
+    // Stop releases the sync at once; the change itself goes on.
+    await Future.any([
+      run(),
+      if (token != null) token.onCancelled.first,
+    ]);
   }
 
   @override
@@ -799,7 +809,7 @@ class _SyncRepository implements SyncRepository {
     // before any drive is looked at and before any early return: one kept
     // from an earlier sync, or from Unlock, could miss a newer record.
     _driveUnlocker.refreshKeyRecords();
-    await _resumeKeyChangesFor(wallet, cipherKey);
+    await _resumeKeyChangesFor(wallet, cipherKey, token: token);
 
     // Names a snapshot damaged before snapshots were read as UTF-8 - see
     // [DriveDao.repairMisdecodedNames]. Once per device, before anything

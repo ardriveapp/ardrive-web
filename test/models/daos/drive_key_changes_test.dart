@@ -163,6 +163,29 @@ void main() {
     expectSame(await db.driveDao.keyChange(driveId, profileKey: profileKey));
   });
 
+  test('a step for a drive with no change moves nothing', () async {
+    expect(
+        await db.driveDao.setKeyChangeStep(driveId, DriveKeyChangeStep.posted),
+        isFalse);
+  });
+
+  test('a step for a change no longer there moves nothing', () async {
+    await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
+    await db.driveDao.detachDrive(driveId);
+    expect(
+        await db.driveDao.setKeyChangeStep(driveId, DriveKeyChangeStep.posted),
+        isFalse);
+  });
+
+  test('detached while a session-only change is saved: not kept', () async {
+    await db.driveDao.forgetDriveKey(driveId, profileKey);
+    await Future.wait([
+      db.driveDao.saveKeyChange(change(), profileKey: profileKey),
+      db.driveDao.detachDrive(driveId),
+    ]);
+    expect(await db.driveDao.hasKeyChange(driveId), isFalse);
+  });
+
   test('is not saved for a drive no longer attached', () async {
     await db.driveDao.detachDrive(driveId);
 

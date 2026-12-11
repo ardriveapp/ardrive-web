@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:ardrive/sync/domain/sync_cancellation_token.dart';
 import 'package:ardrive/sync/data/snapshot_validation_service.dart';
 import 'package:ardrive/sync/domain/repositories/sync_repository.dart';
 import 'package:ardrive/sync/utils/batch_processor.dart';
@@ -85,5 +86,24 @@ void main() {
     }, wait: const Duration(milliseconds: 10)));
 
     expect(calls, ['resume', 'discovery']);
+  });
+
+  test('Stop releases a sync waiting on a change still under way', () async {
+    final token = SyncCancellationToken();
+    final never = Completer<void>();
+    final repository = build((_, __) {
+      calls.add('resume');
+      return never.future;
+    }, wait: const Duration(hours: 1));
+
+    final sync = repository
+        .syncAllDrives(wallet: wallet, cancellationToken: token)
+        .drain<void>()
+        .catchError((_) {});
+    await pumpEventQueue();
+    token.cancel();
+
+    await sync.timeout(const Duration(seconds: 5));
+    expect(calls.first, 'resume');
   });
 }

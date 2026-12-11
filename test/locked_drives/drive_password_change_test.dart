@@ -19,6 +19,7 @@ import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:arweave/arweave.dart';
 import 'package:arweave/utils.dart' as utils;
 import 'package:cryptography/cryptography.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
@@ -644,6 +645,62 @@ void main() {
   });
 
   group('review fixes', () {
+    test(
+        'a failed switch is read with the new key again on the next try: '
+        'an unmatched file is walked again', () async {
+      await driveWith('old');
+      await db.into(db.fileRevisions).insert(FileRevisionsCompanion.insert(
+            fileId: 'unmatched-file',
+            driveId: _drive,
+            name: 'file',
+            parentFolderId: 'root',
+            size: 1,
+            lastModifiedDate: DateTime(2026),
+            metadataTxId: 'meta-unmatched',
+            dataTxId: 'data-unmatched',
+            action: 'create',
+            dataDriveKeyId: const Value(FileEntity.dataKeyUnmatched),
+          ));
+      await db.driveDao.writeToDrive(const DrivesCompanion(
+          id: Value(_drive), lastBlockHeight: Value(100)));
+      Future<int?> position() async =>
+          (await db.driveDao.driveById(driveId: _drive).getSingle())
+              .lastBlockHeight;
+      var fail = true;
+      changer.debugInSwitch = (_) async {
+        if (fail) {
+          fail = false;
+          throw StateError('disk full');
+        }
+      };
+
+      expect(
+          await change('old', 'new'), {_drive: DriveKeyChangeResult.waiting});
+      expect(await position(), 100);
+
+      expect(await changer.resume(wallet: wallet, profileKey: deviceKey),
+          {_drive: DriveKeyChangeResult.done});
+      expect(await position(), 0);
+    });
+
+    test(
+        'signed out as a switch fails: nothing of the account goes back into '
+        'memory', () async {
+      await driveWith('old');
+      // Kept for the session: its key lives in memory.
+      await db.driveDao.forgetDriveKey(_drive, deviceKey);
+      changer.debugInSwitch = (_) async {
+        DriveKeyArgon2id.clearCache();
+        await db.driveDao.clearSessionMemory();
+        throw StateError('disk full');
+      };
+
+      await change('old', 'new');
+      final held = await db.driveDao.driveKeyMemory(_drive);
+      expect(held.key, isNull);
+      expect(held.ring, isNull);
+    });
+
     test('detached as a change is prepared: nothing is saved or sent',
         () async {
       await driveWith('old');
