@@ -175,10 +175,30 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
       // The newest key, as every write to the drive uses
       // (docs/ArweaveFS.md, "Drive key versions"): the artifact is sealed
       // under it and names it, and its rows name theirs.
-      final writeKey = await DriveWriteKeys(driveDao: _driveDao).forDrive(
-        driveId,
-        profileKey: profile.user.cipherKey,
-      );
+      final DriveWriteKey? writeKey;
+      try {
+        writeKey = await DriveWriteKeys(driveDao: _driveDao).forDrive(
+          driveId,
+          profileKey: profile.user.cipherKey,
+        );
+      } on DriveWriteKeyException catch (e) {
+        // A private drive this device holds no key for (locked), or a drive
+        // detached meanwhile: told as the service would tell them, not as a
+        // failure.
+        if (isClosed) return;
+        logger.i('[drive-state] no write key for $driveId: ${e.message}');
+        emit(e.driveNotAttached
+            ? DriveStateCreationRefused(
+                refusal: DriveStateCreationRefusal.driveNotFound,
+                reason: 'This drive is not in your local database.',
+              )
+            : DriveStateCreationRefused(
+                refusal: DriveStateCreationRefusal.protectionUnavailable,
+                reason: 'This drive is private and its key is not available, '
+                    'so its state cannot be sealed.',
+              ));
+        return;
+      }
       if (isClosed) return;
 
       final result = await _service.prepare(

@@ -1,3 +1,4 @@
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/drive_state/data/drive_state_discovery.dart';
 import 'package:ardrive/drive_state/data/drive_state_import.dart';
 import 'package:ardrive/drive_state/data/drive_state_sync_source.dart';
@@ -769,5 +770,99 @@ void main() {
     expect(fileRevisions.map((r) => r.metadataTxId),
         unorderedEquals(['file-newer', 'file-older']));
     expect(await db.driveDao.heldTxIds(driveId), isEmpty);
+  });
+
+  // A file whose contents' key no ring key matched is stored as unmatched.
+  // Once that key joins the ring the drive is read again
+  // (DriveDao.putDriveKeyRing), and the same revisions read again carry
+  // the key found.
+  group('a revision read again with its contents\' key found', () {
+    FileEntity fileUnder(String dataDriveKeyId,
+            {String txId = 'metadata-file-a', DateTime? at}) =>
+        file('file-a')
+          ..txId = txId
+          ..createdAt = at ?? DateTime(2026, 8, 29)
+          ..dataDriveKeyId = dataDriveKeyId;
+
+    Future<List<String?>> revisionKeys() async => [
+          for (final r in await (db.select(db.fileRevisions)
+                ..orderBy([(r) => OrderingTerm(expression: r.dateCreated)]))
+              .get())
+            r.dataDriveKeyId,
+        ];
+    Future<String?> entryKey() async =>
+        (await db.select(db.fileEntries).getSingle()).dataDriveKeyId;
+
+    test('records it on the revision and the file', () async {
+      await insertDrive();
+      gatewayReturns([folder(rootFolderId), fileUnder('unmatched')]);
+      await syncToCompletion();
+      expect(await entryKey(), 'unmatched');
+
+      gatewayReturns([folder(rootFolderId), fileUnder(_keyId)]);
+      await syncToCompletion();
+
+      expect(await revisionKeys(), [_keyId]);
+      expect(await entryKey(), _keyId);
+    });
+
+    test('a key joining while a sync runs still has the history read again',
+        () async {
+      await insertDrive();
+      gatewayReturns([folder(rootFolderId), fileUnder('unmatched')]);
+      await syncToCompletion();
+
+      gatewayReturns([folder(rootFolderId), fileUnder('unmatched')],
+          duringHistory: () => db.driveDao.putDriveKeyRing(
+                driveId: driveId,
+                ring: DriveKeyRing.stored(
+                  current: DriveKeyVersion(_keyId, List.filled(32, 2)),
+                  earlier: [
+                    DriveKeyVersion(originalDriveKeyId, List.filled(32, 1))
+                  ],
+                ),
+              ));
+      await syncToCompletion();
+
+      final drive = await db.driveDao.driveById(driveId: driveId).getSingle();
+      expect(drive.lastBlockHeight, 0,
+          reason: 'the sync that was running must not write over the rewind');
+    });
+
+    test('records it on an earlier revision, the file keeping its own',
+        () async {
+      await insertDrive();
+      final later = DateTime(2026, 9, 1);
+      gatewayReturns([
+        folder(rootFolderId),
+        fileUnder('unmatched'),
+        fileUnder('original', txId: 'metadata-later', at: later)
+          ..name = 'renamed',
+      ]);
+      await syncToCompletion();
+
+      gatewayReturns([
+        folder(rootFolderId),
+        fileUnder(_keyId),
+        fileUnder('original', txId: 'metadata-later', at: later)
+          ..name = 'renamed',
+      ]);
+      await syncToCompletion();
+
+      expect(await revisionKeys(), [_keyId, 'original']);
+      expect(await entryKey(), 'original');
+    });
+
+    test('never changes a key already recorded', () async {
+      await insertDrive();
+      gatewayReturns([folder(rootFolderId), fileUnder('original')]);
+      await syncToCompletion();
+
+      gatewayReturns([folder(rootFolderId), fileUnder(_keyId)]);
+      await syncToCompletion();
+
+      expect(await revisionKeys(), ['original']);
+      expect(await entryKey(), 'original');
+    });
   });
 }

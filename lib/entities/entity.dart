@@ -225,6 +225,11 @@ class EntityTransactionParseException implements UntrackedException {
 
   /// Its metadata is well formed and the drive key given did not open it.
   bool get keyRejected => cause is EntityKeyRejectedException;
+
+  /// AES256-CTR metadata the key given did not open. Another key may, but
+  /// when none does it is unreadable, not held: see
+  /// [CtrEntityUnopenedException].
+  bool get ctrUnopened => cause is CtrEntityUnopenedException;
 }
 
 class EntityTransactionDataNetworkException implements Exception {

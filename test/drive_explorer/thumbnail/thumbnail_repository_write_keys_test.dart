@@ -1,5 +1,6 @@
 import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/download/ardrive_downloader.dart';
@@ -37,6 +38,23 @@ class _Controller extends Mock implements UploadController {}
 
 class _FakeIOFile extends Fake implements IOFile {}
 
+/// Opens the contents whatever the row said a moment ago: as when sync
+/// rematches the file between the row read and the key lookup.
+class _RematchedFileKeys extends FileKeys {
+  _RematchedFileKeys(this.key, {required super.driveDao});
+
+  final SecretKey key;
+
+  @override
+  Future<SecretKey?> keyFor({
+    required String driveId,
+    required String fileId,
+    required SecretKey? cipherKey,
+    String? dataTxId,
+  }) async =>
+      key;
+}
+
 /// Adding thumbnails to a private file rewrites its details. After a
 /// password change they go under the newest key, like every edit, with the
 /// contents' key as `dataKey`; the thumbnails stay under the contents' key,
@@ -53,6 +71,9 @@ void main() {
   late Database db;
   late _Arweave arweave;
   late _Uploader uploader;
+  late _Downloader downloader;
+  late _Auth auth;
+  late _Turbo turbo;
   late ThumbnailRepository repo;
 
   setUpAll(() {
@@ -118,7 +139,7 @@ void main() {
         ));
 
     final wallet = getTestWallet();
-    final auth = _Auth();
+    auth = _Auth();
     when(() => auth.currentUser).thenReturn(User(
       password: 'password',
       wallet: wallet,
@@ -150,7 +171,7 @@ void main() {
       return item;
     });
 
-    final downloader = _Downloader();
+    downloader = _Downloader();
     when(() => downloader.downloadToMemory(
           txId: any(named: 'txId'),
           fileSize: any(named: 'fileSize'),
@@ -190,7 +211,7 @@ void main() {
       return controller;
     });
 
-    final turbo = _Turbo();
+    turbo = _Turbo();
     when(() => turbo.postDataItem(
           dataItem: any(named: 'dataItem'),
           wallet: any(named: 'wallet'),
@@ -221,6 +242,48 @@ void main() {
 
   Future<List<int>> fileKeyOf(List<int> driveKey) async =>
       (await crypto.deriveFileKey(SecretKey(driveKey), fileId)).extractBytes();
+
+  test(
+      'an edit this device can\'t write is refused before anything is '
+      'downloaded or uploaded', () async {
+    await (db.update(db.fileEntries)..where((f) => f.id.equals(fileId))).write(
+        const FileEntriesCompanion(
+            dataDriveKeyId: Value(FileEntity.dataKeyUnmatched)));
+    final rematched = ThumbnailRepository(
+      arweaveService: arweave,
+      arDriveDownloader: downloader,
+      driveDao: db.driveDao,
+      fileKeys: _RematchedFileKeys(
+          await crypto.deriveFileKey(SecretKey(original), fileId),
+          driveDao: db.driveDao),
+      arDriveAuth: auth,
+      arDriveUploader: uploader,
+      turboUploadService: turbo,
+      generateThumbnails: (_) async => [],
+    );
+
+    await expectLater(rematched.uploadThumbnail(fileId: fileId),
+        throwsA(isA<DriveWriteKeyException>()));
+    verifyNever(() => downloader.downloadToMemory(
+          txId: any(named: 'txId'),
+          fileSize: any(named: 'fileSize'),
+          fileName: any(named: 'fileName'),
+          lastModifiedDate: any(named: 'lastModifiedDate'),
+          contentType: any(named: 'contentType'),
+          isManifest: any(named: 'isManifest'),
+          fileKey: any(named: 'fileKey'),
+          cipher: any(named: 'cipher'),
+          cipherIvString: any(named: 'cipherIvString'),
+          dataContentEncoding: any(named: 'dataContentEncoding'),
+        ));
+    verifyNever(() => uploader.uploadThumbnail(
+          file: any(named: 'file'),
+          wallet: any(named: 'wallet'),
+          type: any(named: 'type'),
+          thumbnailMetadata: any(named: 'thumbnailMetadata'),
+          fileKey: any(named: 'fileKey'),
+        ));
+  });
 
   test(
       'the details go under the newest key with the contents key kept; '

@@ -47,6 +47,15 @@ void main() {
     setUp(() {
       mockArDriveUploader = MockArDriveUploader();
       mockDriveDao = MockDriveDao();
+      // Writes go only to an attached drive, with the ring each test stubs.
+      when(() =>
+          mockDriveDao.attachedDriveKeyRing(any(),
+              profileKey: any(named: 'profileKey'))).thenAnswer((i) async => (
+            privacy: DrivePrivacyTag.private,
+            ring: await mockDriveDao.getDriveKeyRing(
+                i.positionalArguments.first as String,
+                profileKey: i.namedArguments[#profileKey] as SecretKey?),
+          ));
       mockArDriveAuth = MockArDriveAuth();
       mockLicenseService = MockLicenseService();
 
@@ -61,6 +70,83 @@ void main() {
       registerFallbackValue(getTestWallet());
       registerFallbackValue(UploadType.d2n);
       registerFallbackValue(SecretKey(List.filled(32, 7)));
+    });
+
+    test(
+        'on a drive whose password changed, an uploaded folder\'s revision '
+        'names the key it was written under', () async {
+      const keyId1 = '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10';
+      final mockDrive = MockDrive();
+      final mockFolderEntry = MockFolderEntry();
+      final mockUploadController = MockUploadController();
+
+      when(() => mockArDriveAuth.currentUser).thenReturn(getTestUser());
+      when(() => mockDrive.privacy).thenReturn('private');
+      when(() => mockDrive.id).thenReturn('drive-id');
+      when(() => mockFolderEntry.id).thenReturn('folder-id');
+      when(() => mockDriveDao.getDriveKeyRing(any(),
+              profileKey: any(named: 'profileKey')))
+          .thenAnswer((_) async => DriveKeyRing.stored(
+                current: DriveKeyVersion(keyId1, List.filled(32, 9)),
+                earlier: [
+                  DriveKeyVersion(originalDriveKeyId, List.filled(32, 7)),
+                ],
+              ));
+      when(() => mockArDriveUploader.uploadEntities(
+            entities: any(named: 'entities'),
+            wallet: any(named: 'wallet'),
+            driveKey: any(named: 'driveKey'),
+            uploadThumbnail: false,
+            type: UploadType.d2n,
+          )).thenAnswer((_) async => mockUploadController);
+      when(() => mockUploadController.onCompleteTask(any()))
+          .thenAnswer((_) async => {});
+      // ignore: prefer_void_to_null
+      when(() => mockDriveDao.transaction<Null>(any())).thenAnswer(
+          // ignore: prefer_void_to_null
+          (i) => (i.positionalArguments[0] as Future<Null> Function())());
+      when(() => mockDriveDao.createFolder(
+            driveId: any(named: 'driveId'),
+            parentFolderId: any(named: 'parentFolderId'),
+            folderName: any(named: 'folderName'),
+            folderId: any(named: 'folderId'),
+            driveKeyId: any(named: 'driveKeyId'),
+          )).thenAnswer((_) async => 'new-folder');
+      registerFallbackValue(const FolderRevisionsCompanion());
+      when(() => mockDriveDao.insertFolderRevision(any()))
+          .thenAnswer((_) async {});
+
+      await uploadRepository.uploadFolders(
+        files: const [],
+        targetDrive: mockDrive,
+        conflictingFiles: const {},
+        conflictingFolders: const [],
+        targetFolder: mockFolderEntry,
+        uploadMethod: UploadMethod.ar,
+        foldersByPath: const {},
+        uploadThumbnail: false,
+      );
+
+      final onComplete =
+          verify(() => mockUploadController.onCompleteTask(captureAny()))
+              .captured
+              .single as void Function(UploadTask);
+      final folder = ARFSFolderUploadMetatadata(
+        driveId: 'drive-id',
+        parentFolderId: 'folder-id',
+        name: 'Photos',
+        id: 'new-folder',
+        isPrivate: true,
+      )..setMetadataTxId = 'metadata-tx';
+      onComplete(FolderUploadTask(
+          folders: const [], content: [folder], type: UploadType.d2n));
+      await pumpEventQueue();
+
+      final revision =
+          verify(() => mockDriveDao.insertFolderRevision(captureAny()))
+              .captured
+              .single as FolderRevisionsCompanion;
+      expect(revision.driveKeyId.value, keyId1);
     });
 
     group('uploadFiles', () {

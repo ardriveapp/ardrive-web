@@ -135,11 +135,41 @@ Map<String, bool> get artifactKeyedTables =>
 /// The SQL that picks the rows worth reading: those that carry either field
 /// already. `dataKey` is a file's field only: a folder's or a drive's custom
 /// metadata may hold one of its own, and keeps it, as sync keeps it.
-String _mentionsKeys(String prefix, {required bool hasData}) =>
-    "(instr(coalesce(${prefix}customGQLTags, ''), "
-    "'${EntityTag.driveKeyId}') > 0"
-    '${hasData ? " OR instr(coalesce(${prefix}customJsonMetadata, ''), "
-        "'$_dataKeyField') > 0" : ''})';
+///
+/// A JSON string may spell a name with `\u` escapes, which the text
+/// match misses, so a field with any escape is read too and decoded, which
+/// is the only reading that counts.
+String _mentionsKeys(String prefix, {required bool hasData}) {
+  String mentions(String column, String name) =>
+      "instr(coalesce($prefix$column, ''), '$name') > 0 "
+      "OR instr(coalesce($prefix$column, ''), '\\u') > 0";
+  return '(${mentions('customGQLTags', EntityTag.driveKeyId)}'
+      '${hasData ? ' OR ${mentions('customJsonMetadata', _dataKeyField)}' : ''})';
+}
+
+/// Drops any `Drive-Key-Id` tag from the drive row of the artifact attached
+/// as [alias]. The drive's own key ids are on its revisions; a tag on the
+/// row is a stale copy an older build stored. Its custom metadata, `dataKey`
+/// included, is the drive's own and stays.
+Future<void> _stripDriveRowKeyTag(GeneratedDatabase db, String alias) async {
+  final rows = await db
+      .customSelect(
+        'SELECT rowid AS rid, customGQLTags AS tags FROM $alias.drives '
+        'WHERE ${_mentionsKeys('', hasData: false)}',
+      )
+      .get();
+  for (final row in rows) {
+    final stored = row.readNullable<String>('tags');
+    final tags = _takeKeyTag(stored).tags;
+    await db.customStatement(
+      'UPDATE $alias.drives SET customGQLTags = ? WHERE rowid = ?',
+      [
+        tags == null || tags.isEmpty ? null : jsonEncode(tags),
+        row.read<int>('rid'),
+      ],
+    );
+  }
+}
 
 /// Writes each artifact row's key ids into its custom fields, while the
 /// artifact is attached as `artifact` and the export's transaction is open.
@@ -155,12 +185,23 @@ String _mentionsKeys(String prefix, {required bool hasData}) =>
 /// With [stripOnly] (a private page's catalog) the fields are only dropped:
 /// a page's readers take each file's key from the page's own list, and no
 /// `dataKey` enters a catalog.
+///
+/// [stopIfCancelled] is called between rows and throws to stop the export.
 Future<void> writeArtifactKeyIds(
   GeneratedDatabase db, {
   required ArtifactRowKeys? keys,
   bool stripOnly = false,
+  void Function()? stopIfCancelled,
 }) async {
+  try {
+    await _stripDriveRowKeyTag(db, 'artifact');
+  } on FormatException catch (e) {
+    throw ArtifactKeysUnavailable(
+      'the drive row has custom tags this device cannot read: $e',
+    );
+  }
   for (final t in _keyedTables) {
+    stopIfCancelled?.call();
     final join = t.rowKey.map((c) => 'm.$c = a.$c').join(' AND ');
     final dataColumn = t.hasData ? 'm.dataDriveKeyId' : 'NULL';
     final rows = await db
@@ -175,6 +216,7 @@ Future<void> writeArtifactKeyIds(
         .get();
 
     for (final row in rows) {
+      stopIfCancelled?.call();
       final stored = stripOnly ? null : row.readNullable<String>('keyId');
       // The original key is named by no tag.
       final keyId = stored == originalDriveKeyId ? null : stored;
@@ -243,6 +285,8 @@ Future<void> writeArtifactKeyIds(
       );
     }
   }
+  // A cancel that came during the last row's await.
+  stopIfCancelled?.call();
 }
 
 /// Takes each row's key ids back out of the artifact attached as [alias] into
@@ -256,8 +300,9 @@ Future<void> writeArtifactKeyIds(
 /// names a key [ring] doesn't hold, so the drive syncs from its transactions
 /// instead, which hold what this device can't open. With no [ring] (a public
 /// drive) both names are dropped and record nothing, as sync drops them; a
-/// tag naming the original key records none either. Throws [FormatException] for custom fields that aren't what the
-/// format says.
+/// tag naming the original key records none either. A tag on the drive row
+/// is dropped too. Throws [FormatException] for custom fields that aren't
+/// what the format says.
 Future<void> readArtifactKeyIds(
   GeneratedDatabase db, {
   required String alias,
@@ -265,6 +310,7 @@ Future<void> readArtifactKeyIds(
   ArDriveCrypto? crypto,
 }) async {
   crypto ??= ArDriveCrypto();
+  await _stripDriveRowKeyTag(db, alias);
   for (final t in _keyedTables) {
     await db.customStatement(
       'ALTER TABLE $alias.${t.table} ADD COLUMN driveKeyId TEXT',
@@ -290,7 +336,9 @@ Future<void> readArtifactKeyIds(
       final tagged = _takeKeyTag(storedTags);
       // A public drive has no keys: the reserved names are dropped, as sync
       // drops them, and name nothing.
-      final named = ring == null ? null : tagged.keyId;
+      // Key ids are lowercase; readers lowercase what they read
+      // (docs/ArweaveFS.md, "Drive key versions").
+      final named = ring == null ? null : tagged.keyId?.toLowerCase();
       final keyId = named == originalDriveKeyId ? null : named;
       if (keyId != null && ring!.byId(keyId) == null) {
         throw ArtifactKeysUnavailable(

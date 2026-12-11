@@ -446,6 +446,30 @@ void main() {
     });
   });
 
+  test(
+      'discovery leaves a drive a gateway relabelled AES256-CTR out of the '
+      'batch', () async {
+    final drives = await drivesWith(['pw', 'pw', 'pw']);
+    final metadata = metadataOf(drives);
+    final relabelled = FakeDriveTx(
+      id: drives[0].tx.id,
+      ownerAddress: owner,
+      tags: {
+        for (final tag in drives[0].tx.tags)
+          tag.name: tag.name == 'Cipher' ? 'AES256-CTR' : tag.value,
+      },
+    );
+
+    final outcome = await unlocker.signForDiscovery(
+      wallet: wander.wallet,
+      drives: [(tx: relabelled, data: drives[0].data), ...metadata.skip(1)],
+    );
+
+    expect(outcome, DriveSignatureBatch.signed);
+    expect(wander.lastBatchSize, 2);
+    expect(session.holdsSignatureFor(owner, drives[0].driveId), isFalse);
+  });
+
   group('forgotten on this device', () {
     test('discovery never signs for a forgotten drive', () async {
       final drives = await drivesWith(['pw', 'pw', 'pw']);

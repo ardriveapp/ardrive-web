@@ -582,7 +582,9 @@ class DriveStateImporter {
     //    (docs/ArweaveFS.md, "Drive key versions"), never by trying keys.
     var openWith = protection;
     if (protection is DriveStateEncrypted) {
-      final keyed = protection.underKey(candidate.tag(EntityTag.driveKeyId));
+      // Lowercased, as readers read key ids (docs/ArweaveFS.md).
+      final keyed = protection
+          .underKey(candidate.tag(EntityTag.driveKeyId)?.toLowerCase());
       if (keyed == null) {
         return const DriveStateImportResult.rejected(
           DriveStateOutcome.decryptFailed,

@@ -98,7 +98,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
 
   Future<void> detachDrive(String driveId) async {
     try {
-      return db.transaction(() async {
+      await db.transaction(() async {
         await deleteDriveById(driveId: driveId);
         await deleteAllDriveRevisionsByDriveId(driveId: driveId);
         await deleteFoldersByDriveId(driveId: driveId);
@@ -108,8 +108,10 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
         await deleteLicensesByDriveId(driveId: driveId);
         await _deleteStoredEarlierKeys(driveId);
         await deleteKeyChange(driveId);
-        _ringsInMemory.remove(driveId);
       });
+      // Once committed: a detach that rolls back keeps its ring. A read in
+      // between finds no row, so the ring left here gives nothing.
+      _ringsInMemory.remove(driveId);
     } catch (e) {
       throw _handleError('Error detaching drive', e);
     }
@@ -153,15 +155,9 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
   /// [_driveKeyVault]. Cleared with it.
   ///
   /// A ring here describes a drive only while the drive's current key is
-  /// this ring's current key ([_ringFor]): a drive re-attached with another
+  /// this ring's current key ([_keyRingOf]): a drive re-attached with another
   /// key is not this ring's drive any more.
   final Map<DriveID, DriveKeyRing> _ringsInMemory = {};
-
-  /// The ring in memory for [driveId], if [currentKey] is its current key.
-  DriveKeyRing? _ringFor(DriveID driveId, List<int> currentKey) {
-    final ring = _ringsInMemory[driveId];
-    return ring != null && ring.holdsAsCurrent(currentKey) ? ring : null;
-  }
 
   /// Detaching a drive from the drives list: its row goes, and with it, in
   /// one transaction, the earlier keys kept beside it. Not the mark that its
@@ -173,6 +169,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
       await _deleteStoredEarlierKeys(driveId);
       await deleteKeyChange(driveId);
     });
+    // Once committed, as in [detachDrive].
     _ringsInMemory.remove(driveId);
   }
 
@@ -523,8 +520,25 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     required DriveKeyRing ring,
     SecretKey? profileKey,
   }) async {
+    final held = _ringsInMemory[driveId];
+    // An older link for the same current key may list fewer keys than memory
+    // holds: the fuller ring stays.
+    if (held != null &&
+        held.holdsAsCurrent(ring.current.bytes) &&
+        held.holdsAll(ring)) {
+      ring = held;
+    }
+    final known = {
+      ...?held?.keys.map((k) => k.id),
+      ...await _storedKeyIds(driveId),
+    };
     _ringsInMemory[driveId] = ring;
     if (ring.hasVersions) await markKeyVersions(driveId);
+    // A key this device didn't have may be the one a file's contents were
+    // written with: rows recorded as unmatched are read again.
+    if (ring.keys.any((k) => !known.contains(k.id))) {
+      await _rewalkIfUnmatched(driveId);
+    }
     if (profileKey == null) return;
 
     await transaction(() async {
@@ -551,6 +565,85 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
       await _deleteStoredEarlierKeys(driveId);
       for (final key in earlier) {
         await into(attachedDatabase.driveKeys).insert(key);
+      }
+    });
+  }
+
+  /// The ids of [driveId]'s keys stored on this device, read without
+  /// opening them.
+  Future<Set<String>> _storedKeyIds(DriveID driveId) async {
+    final row = await driveById(driveId: driveId).getSingleOrNull();
+    final rows = await (select(attachedDatabase.driveKeys)
+          ..where((k) => k.driveId.equals(driveId)))
+        .get();
+    return {
+      if (row?.encryptedKey != null) row!.currentKeyId ?? originalDriveKeyId,
+      for (final r in rows) r.keyId,
+    };
+  }
+
+  /// When [driveId] has a file whose contents' key no key on its ring
+  /// matched ([FileEntity.dataKeyUnmatched]), its sync position goes back to
+  /// the start, so the next sync reads its history again with the ring it
+  /// has now and records the key it finds. The device never stores the
+  /// `dataKey` itself, so reading again is the only way to match it.
+  ///
+  /// Rare: only a drive with such a row, and only when a key joins its
+  /// ring. A row still unmatched after that stays so until another key
+  /// joins.
+  /// How many times [_rewalkIfUnmatched] sent [driveId] back to the start in
+  /// this session; null for none. A sync that began before one must not
+  /// write its own position over it.
+  int? rewalksOf(DriveID driveId) => _rewalks[driveId];
+  final _rewalks = <DriveID, int>{};
+
+  /// Whether any of [driveId]'s file revisions is stored as
+  /// [FileEntity.dataKeyUnmatched]: its contents key is not known yet, and
+  /// only reading its history again, with a key that matches, records it.
+  Future<bool> hasUnmatchedDataKeys(DriveID driveId) async {
+    final unmatched = await (select(fileRevisions)
+          ..where((r) =>
+              r.driveId.equals(driveId) &
+              r.dataDriveKeyId.equals(FileEntity.dataKeyUnmatched))
+          ..limit(1))
+        .get();
+    return unmatched.isNotEmpty;
+  }
+
+  Future<void> _rewalkIfUnmatched(DriveID driveId) async {
+    if (!await hasUnmatchedDataKeys(driveId)) return;
+    await (update(drives)..where((d) => d.id.equals(driveId))).write(
+      const DrivesCompanion(
+        lastBlockHeight: Value(0),
+        syncCursor: Value(null),
+      ),
+    );
+    _rewalks[driveId] = (_rewalks[driveId] ?? 0) + 1;
+  }
+
+  /// Records the key ids a sync found ([matched], metadata transaction id to
+  /// key id) on [driveId]'s file revisions stored as
+  /// [FileEntity.dataKeyUnmatched]. Others are left as they are.
+  Future<void> matchUnmatchedDataKeys(
+      DriveID driveId, Map<String, String> matched) async {
+    if (matched.isEmpty) return;
+    final unmatched = await (selectOnly(fileRevisions)
+          ..addColumns([fileRevisions.metadataTxId])
+          ..where(fileRevisions.driveId.equals(driveId) &
+              fileRevisions.dataDriveKeyId.equals(FileEntity.dataKeyUnmatched)))
+        .map((r) => r.read(fileRevisions.metadataTxId)!)
+        .get();
+    final found = unmatched.where(matched.containsKey).toSet();
+    if (found.isEmpty) return;
+    await transaction(() async {
+      for (final txId in found) {
+        await (update(fileRevisions)
+              ..where((r) =>
+                  r.driveId.equals(driveId) &
+                  r.metadataTxId.equals(txId) &
+                  r.dataDriveKeyId.equals(FileEntity.dataKeyUnmatched)))
+            .write(
+                FileRevisionsCompanion(dataDriveKeyId: Value(matched[txId])));
       }
     });
   }
@@ -641,16 +734,49 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
   Future<DriveKeyRing?> getDriveKeyRing(
     DriveID driveId, {
     SecretKey? profileKey,
+  }) async =>
+      _keyRingOf(driveId, await _keysAtOneMoment(driveId), profileKey);
+
+  /// [driveId]'s privacy and key ring, read at one moment with its row, or
+  /// null when the drive isn't attached. A detach is one transaction, so it
+  /// can't land between the two: a ring here is never a key left in memory
+  /// after one, which has lost its ring and would write untagged.
+  Future<({String privacy, DriveKeyRing? ring})?> attachedDriveKeyRing(
+    DriveID driveId, {
+    SecretKey? profileKey,
   }) async {
-    // The row and the keys beside it, as they were at one moment.
-    final (row, stored) = await transaction(() async => (
-          await driveById(driveId: driveId).getSingleOrNull(),
-          await (select(attachedDatabase.driveKeys)
+    final keys = await _keysAtOneMoment(driveId);
+    final row = keys.row;
+    if (row == null) return null;
+    return (
+      privacy: row.privacy,
+      ring: await _keyRingOf(driveId, keys, profileKey),
+    );
+  }
+
+  /// [driveId]'s row, the keys stored beside it and what memory holds for
+  /// it, read in one transaction. [detachDrive] and [deleteDriveRow] delete
+  /// the row in one and drop the ring after it commits, so a read finds the
+  /// row with its ring, or no row.
+  Future<_DriveKeysAtOneMoment> _keysAtOneMoment(DriveID driveId) async {
+    await _vaultsReady;
+    return transaction(() async => (
+          row: await driveById(driveId: driveId).getSingleOrNull(),
+          stored: await (select(attachedDatabase.driveKeys)
                 ..where((k) => k.driveId.equals(driveId))
                 ..orderBy([(k) => OrderingTerm(expression: k.keyId)]))
               .get(),
+          inMemory: await _driveKeyVault.get(driveId),
+          ringInMemory: _ringsInMemory[driveId],
         ));
+  }
 
+  Future<DriveKeyRing?> _keyRingOf(
+    DriveID driveId,
+    _DriveKeysAtOneMoment keys,
+    SecretKey? profileKey,
+  ) async {
+    final (:row, :stored, :inMemory, :ringInMemory) = keys;
     if (row == null || row.encryptedKey == null || profileKey == null) {
       // As [getDriveKey]: a signed-in profile's private row with no key has
       // its key in memory only when kept for this session.
@@ -660,10 +786,11 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
           !_sessionHeldDriveIds.contains(driveId)) {
         return null;
       }
-      final inMemory = await getDriveKeyFromMemory(driveId);
       if (inMemory == null) return null;
       final bytes = await inMemory.key.extractBytes();
-      return _ringFor(driveId, bytes) ?? DriveKeyRing.original(bytes);
+      return ringInMemory != null && ringInMemory.holdsAsCurrent(bytes)
+          ? ringInMemory
+          : DriveKeyRing.original(bytes);
     }
 
     final currentBytes = await unwrapDriveKey(
@@ -884,7 +1011,14 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
         } catch (e) {
           logger
               .w('Could not read a drive\'s earlier keys; forgetting them: $e');
-          _ringsInMemory.remove(driveId);
+          // The current key alone, under its own id: writes with it name it,
+          // never the original, and an edit that needs an earlier key is
+          // refused.
+          _ringsInMemory[driveId] = DriveKeyRing.stored(
+            current: DriveKeyVersion(
+                row.currentKeyId ?? originalDriveKeyId, current),
+            earlier: const [],
+          );
         }
         await keepDriveKeyForSession(
           driveId: driveId,
@@ -2754,3 +2888,10 @@ class _StoredKeys {
   /// Whether more than a lone original key is stored.
   final bool hasRing;
 }
+
+typedef _DriveKeysAtOneMoment = ({
+  Drive? row,
+  List<StoredDriveKey> stored,
+  DriveKey? inMemory,
+  DriveKeyRing? ringInMemory,
+});
