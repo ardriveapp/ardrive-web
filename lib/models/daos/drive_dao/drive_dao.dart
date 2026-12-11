@@ -189,32 +189,41 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
   /// wrapped by [profileKey], or in memory for a drive kept for this
   /// session only, a forgotten one, or with no [profileKey]. Replaces any
   /// change saved for the drive.
-  Future<void> saveKeyChange(
+  ///
+  /// Saved only while [onlyIf] holds, checked where it is written; returns
+  /// whether it was saved.
+  Future<bool> saveKeyChange(
     DriveKeyChangeInProgress change, {
     SecretKey? profileKey,
+    bool Function()? onlyIf,
   }) async {
     final driveId = change.driveId;
     final onDisk = profileKey != null &&
         !_sessionHeldDriveIds.contains(driveId) &&
         !(await forgottenDriveIds()).contains(driveId);
     if (!onDisk) {
+      if (!(onlyIf?.call() ?? true)) return false;
       await deleteKeyChange(driveId);
       _keyChangesInMemory[driveId] = change;
-      return;
+      return true;
     }
     final box = await wrapDriveKey(change.key.bytes, profileKey,
         _keyChangeBinding(driveId, change.key.id));
-    await transaction(() async {
+    return transaction(() async {
+      // A sign-out's wipe is a transaction too: it lands before this (and
+      // [onlyIf] fails) or after (and deletes it).
+      if (!(onlyIf?.call() ?? true)) return false;
       // Decided again here, in one transaction with Forget: forgotten
       // while the key was wrapped, the change stays in memory.
       if (_sessionHeldDriveIds.contains(driveId) ||
           (await forgottenDriveIds()).contains(driveId)) {
         await _deleteStoredKeyChange(driveId);
         _keyChangesInMemory[driveId] = change;
-        return;
+        return true;
       }
       _keyChangesInMemory.remove(driveId);
       await _insertKeyChange(change, box);
+      return true;
     });
   }
 
@@ -1040,22 +1049,25 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
 
   /// [forgetDriveKey] without the device key, for a tab that is not signed
   /// in: the stored key is deleted unread and the drive marked.
-  Future<void> forgetStoredDriveKeyUnread(DriveID driveId) =>
-      transaction(() async {
-        await into(attachedDatabase.forgottenDrives).insert(
-          ForgottenDrivesCompanion.insert(driveId: driveId),
-          mode: InsertMode.insertOrIgnore,
-        );
-        await (update(drives)..where((d) => d.id.equals(driveId))).write(
-          const DrivesCompanion(
-            encryptedKey: Value(null),
-            keyEncryptionIv: Value(null),
-            currentKeyId: Value(null),
-          ),
-        );
-        await _deleteStoredEarlierKeys(driveId);
-        await deleteKeyChange(driveId);
-      });
+  Future<void> forgetStoredDriveKeyUnread(DriveID driveId) async {
+    await transaction(() async {
+      await into(attachedDatabase.forgottenDrives).insert(
+        ForgottenDrivesCompanion.insert(driveId: driveId),
+        mode: InsertMode.insertOrIgnore,
+      );
+      await (update(drives)..where((d) => d.id.equals(driveId))).write(
+        const DrivesCompanion(
+          encryptedKey: Value(null),
+          keyEncryptionIv: Value(null),
+          currentKeyId: Value(null),
+        ),
+      );
+      await _deleteStoredEarlierKeys(driveId);
+      await _deleteStoredKeyChange(driveId);
+    });
+    // Once committed, as in [detachDrive].
+    _keyChangesInMemory.remove(driveId);
+  }
 
   /// "Forget all on this device": [forgetDriveKey] for every drive of
   /// [ownerAddress] whose key is stored here. Returns how many.

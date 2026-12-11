@@ -639,6 +639,56 @@ void main() {
   });
 
   group('review fixes', () {
+    test('a sync never waits on a change the person is making', () async {
+      await driveWith('old');
+      poster.holdRecord = Completer<void>();
+      final asked = change('old', 'new');
+      await pumpEventQueue();
+
+      expect(await changer.resume(wallet: wallet, profileKey: deviceKey),
+          {_drive: DriveKeyChangeResult.waiting});
+      poster.holdRecord!.complete();
+      expect(await asked, {_drive: DriveKeyChangeResult.done});
+    });
+
+    test('signed out as a change is prepared: nothing is saved or sent',
+        () async {
+      await driveWith('old');
+      var calls = 0;
+      changer = build(isReadOnly: (_) {
+        if (calls++ == 0) DriveKeyArgon2id.clearCache();
+        return false;
+      });
+
+      expect(await change('old', 'new'),
+          {_drive: DriveKeyChangeResult.unavailable});
+      expect(await db.driveDao.hasKeyChange(_drive), isFalse);
+      expect(poster.recordAttempts, 0);
+    });
+
+    test('a change replaced while its entry is posted is not written back',
+        () async {
+      final drive = await driveWith('old');
+      poster.duringDrive = () async {
+        final mine =
+            (await db.driveDao.keyChange(_drive, profileKey: deviceKey))!;
+        await db.driveDao.saveKeyChange(
+          DriveKeyChangeInProgress(
+            driveId: _drive,
+            key: DriveKeyVersion(
+                '9f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b19', List.filled(32, 7)),
+            record: mine.record,
+            step: DriveKeyChangeStep.saved,
+            createdAt: mine.createdAt,
+          ),
+          profileKey: deviceKey,
+        );
+      };
+
+      expect(await change('old', 'new'),
+          {_drive: DriveKeyChangeResult.unavailable});
+      expect(await currentKeyOnDevice(), await drive.key.key.extractBytes());
+    });
     test('a sync never waits to read back a record it just posted', () async {
       await driveWith('old');
       poster
