@@ -1653,7 +1653,7 @@ class DriveUnlocker {
       await _driveDao.allowRememberingDriveKey(driveId);
     } else {
       await _driveDao.keepDriveKeyForSession(
-          driveId: driveId, driveKey: attempt.key!);
+          driveId: driveId, driveKey: attempt.key!, profileKey: profileKey);
     }
 
     // In memory first: the row write below then stores the whole ring with
