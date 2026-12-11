@@ -552,6 +552,14 @@ class DriveUnlocker {
     }
 
     if (records.isEmpty) {
+      // A drive labelled anything but AES256-GCM can't prove a password
+      // (see [openWithKey]): said before the wallet is asked to sign or
+      // Argon2id runs for nothing. A changed drive is not refused here: its
+      // ring may still open an earlier entry of the history.
+      if (driveTx.getTag(EntityTag.cipher) != Cipher.aes256gcm ||
+          driveTx.getTag(EntityTag.cipherIv) == null) {
+        return const DriveKeyAttempt.failed(DriveUnlockFailure.unavailable);
+      }
       return _tryOriginalKey(
         wallet: wallet,
         owner: owner,

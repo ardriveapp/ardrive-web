@@ -156,6 +156,28 @@ void main() {
   });
 
   test(
+      'a password on a drive relabelled AES256-CTR is unavailable before '
+      'the wallet is asked to sign', () async {
+    final drive = await makeWebPrivateDrive(
+        wallet: wallet, driveId: _driveA, password: 'pw');
+    final relabelled = FakeDriveTx(
+      id: drive.tx.id,
+      ownerAddress: owner,
+      tags: {
+        for (final tag in drive.tx.tags)
+          tag.name: tag.name == 'Cipher' ? 'AES256-CTR' : tag.value,
+      },
+    );
+    signer.signatures = 0;
+
+    final attempt = await unlocker.tryPassword(
+        wallet: wallet, driveTx: relabelled, data: drive.data, password: 'pw');
+
+    expect(attempt.failure, DriveUnlockFailure.unavailable);
+    expect(signer.signatures, 0);
+  });
+
+  test(
       'an AES error that is not an authentication failure is unreadable, '
       'never a wrong password', () async {
     final drive = await makeWebPrivateDrive(
