@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
+import 'package:ardrive/core/crypto/crypto.dart' show requireGcmThumbnail;
 import 'package:ardrive/download/ardrive_downloader.dart';
 import 'package:ardrive/drive_explorer/thumbnail/missing_thumbnails.dart';
 import 'package:ardrive/drive_explorer/thumbnail/thumbnail.dart';
@@ -155,6 +156,7 @@ class ThumbnailRepository {
     // One batched query for every thumbnail asked for together. Throws
     // TransactionNotFoundException when the gateway has no such transaction.
     final tags = await _tagBatcher.tagsFor(txId);
+    requireGcmThumbnail(tags[EntityTag.cipher], txId);
 
     // A visitor has no profile, so their drive key is in the memory vault,
     // which is where download and preview already look; a private page's

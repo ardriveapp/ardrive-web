@@ -4,6 +4,7 @@ import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/utils/constants.dart';
 import 'package:ardrive/utils/logger.dart';
+import 'package:ardrive_utils/ardrive_utils.dart' show EntityTag;
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -78,6 +79,7 @@ class SharedFileThumbnailLoader {
       if (transaction == null) {
         return null;
       }
+      requireGcmThumbnail(transaction.getTag(EntityTag.cipher), txId);
 
       // Decrypted and nothing more: a thumbnail is never stored gzipped, so
       // whatever `dataContentEncoding` the file's own metadata carries is about

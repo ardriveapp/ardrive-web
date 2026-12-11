@@ -1075,8 +1075,11 @@ class ArweaveService {
             break;
           } on EntityTransactionParseException catch (e) {
             // Another key may open it; anything else is broken whatever the
-            // key. The last key's refusal goes on as before.
-            if (!e.keyRejected || k == keys.length - 1) rethrow;
+            // key. The last key's refusal goes on as before: for CTR, that
+            // is unreadable, never held (see CtrEntityUnopenedException).
+            if (!(e.keyRejected || e.ctrUnopened) || k == keys.length - 1) {
+              rethrow;
+            }
           }
         }
         if (entity is FileEntity && driveKey != null) {

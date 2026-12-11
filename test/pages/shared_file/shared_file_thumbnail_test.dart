@@ -4,6 +4,8 @@ import 'package:archive/archive.dart' show GZipEncoder;
 import 'package:ardrive/pages/shared_file/shared_file_identity.dart';
 import 'package:ardrive/pages/shared_file/shared_file_thumbnail.dart';
 import 'package:ardrive/services/arweave/data_gateway_fallback.dart';
+import 'package:ardrive/services/arweave/graphql/graphql_api.graphql.dart'
+    show TransactionCommonMixin$Tag;
 import 'package:ardrive/utils/constants.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:arweave/arweave.dart';
@@ -88,6 +90,17 @@ final transparentPng = Uint8List.fromList(<int>[
 /// thumbnails through this instead: the shared gateway waterfall, plus the
 /// recipient's own access key for a private file's encrypted thumbnail.
 void main() {
+  /// The thumbnail's transaction, tagged AES256-GCM as every one is written.
+  MockTransactionCommonMixin gcmTx() {
+    final tx = MockTransactionCommonMixin();
+    when(() => tx.tags).thenReturn([
+      TransactionCommonMixin$Tag()
+        ..name = 'Cipher'
+        ..value = 'AES256-GCM',
+    ]);
+    return tx;
+  }
+
   const thumbnailTxId = 'thumbnail-tx-id';
 
   late MockArweaveService mockArweaveService;
@@ -184,7 +197,7 @@ void main() {
 
   test('a private thumbnail is decrypted with the recipient access key',
       () async {
-    final transaction = MockTransactionCommonMixin();
+    final transaction = gcmTx();
     final fileKey = SecretKey([1, 2, 3]);
 
     when(() => mockGatewayFallback.fetchDataAtMost(any(), any(),
@@ -230,7 +243,7 @@ void main() {
             maxBytes: any(named: 'maxBytes')))
         .thenAnswer((_) async => Uint8List.fromList([1, 2, 3]));
     when(() => mockArweaveService.getTransactionDetails(any()))
-        .thenAnswer((_) async => MockTransactionCommonMixin());
+        .thenAnswer((_) async => gcmTx());
     when(() => mockCrypto.decryptDataFromTransaction(any(), any(), any()))
         .thenAnswer((_) async => gzipLooking);
 
@@ -347,6 +360,35 @@ void main() {
       expect(loader.requests, isEmpty);
       expect(find.byType(Image), findsNothing);
     });
+  });
+
+  test(
+      'a thumbnail labelled anything but AES256-GCM is dropped, '
+      'never decrypted', () async {
+    for (final cipher in ['AES256-CTR', null]) {
+      final transaction = MockTransactionCommonMixin();
+      when(() => transaction.tags).thenReturn([
+        if (cipher != null)
+          TransactionCommonMixin$Tag()
+            ..name = 'Cipher'
+            ..value = cipher,
+      ]);
+      when(() => mockGatewayFallback.fetchDataAtMost(any(), any(),
+              maxBytes: any(named: 'maxBytes')))
+          .thenAnswer((_) async => Uint8List.fromList([1, 2, 3]));
+      when(() => mockArweaveService.getTransactionDetails(any()))
+          .thenAnswer((_) async => transaction);
+
+      final bytes = await buildLoader().load(
+        txId: thumbnailTxId,
+        isPrivate: true,
+        fileKey: SecretKey([1, 2, 3]),
+      );
+
+      expect(bytes, isNull, reason: '$cipher');
+    }
+    verifyNever(
+        () => mockCrypto.decryptDataFromTransaction(any(), any(), any()));
   });
 
   test('a thumbnail that will not decrypt is dropped silently', () async {

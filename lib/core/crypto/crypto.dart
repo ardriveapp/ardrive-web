@@ -287,22 +287,30 @@ class ArDriveCrypto {
 
       final cipherIv = utils.decodeBase64ToBytes(cipherIvTag);
 
-      final keyData = Uint8List.fromList(await key.extractBytes());
+      // The Cipher tag comes from the gateway, and AES256-CTR has no
+      // authentication tag: an entity relabelled CTR skips the GCM check.
+      // Only file and folder metadata was ever written as CTR (ArDrive web
+      // 2.15.0 to 2.19.1, Sept-Oct 2023, always with a 12-byte IV). Anything
+      // else labelled CTR is refused. See docs/ArweaveFS.md, "Ciphers".
+      if (cipher == Cipher.aes256ctr &&
+          (!_ctrMetadataEntityTypes
+                  .contains(transaction.getTag(EntityTag.entityType)) ||
+              cipherIv.length != ctrMetadataIvLength)) {
+        throw UnknownCipherException(
+          corruptedDataAppVersion: transaction.getTag(EntityTag.appVersion),
+          corruptedTransactionId: transaction.id,
+        );
+      }
 
       Uint8List decryptedData;
 
       if (cipher == Cipher.aes256ctr) {
-        final stream = await decryptTransactionDataStream(
-          cipher,
-          cipherIv,
-          Stream.fromIterable([data]),
-          keyData,
-          data.length,
-        );
-
-        final bytes = await concatenateUint8ListStream(stream);
-
-        decryptedData = bytes;
+        // Buffered: metadata is small. The 12-byte IV is zero padded into the
+        // counter block, which is the block ArDrive's CTR writer started at
+        // (see cipherBufferImpl).
+        decryptedData = Uint8List.fromList(await cipherBufferImpl(cipher)
+            .decrypt(SecretBox(data, nonce: cipherIv, mac: Mac.empty),
+                secretKey: key));
       } else if (cipher == Cipher.aes256gcm) {
         final secretBox = secretBoxFromDataWithMacConcatenation(
           data,
@@ -335,14 +343,22 @@ class ArDriveCrypto {
         jsonMap = json.decode(utf8.decode(decryptedData));
       } on FormatException {
         // AES-CTR has no tag: a wrong key shows only as bytes that are not
-        // JSON. GCM got here with the right key, so its body is malformed.
+        // JSON. It may equally be a GCM entity relabelled CTR, so it is not
+        // a rejected key: see [CtrEntityUnopenedException]. GCM got here
+        // with the right key, so its body is malformed.
         if (cipher == Cipher.aes256ctr) {
-          throw EntityKeyRejectedException(
+          throw CtrEntityUnopenedException(
             corruptedDataAppVersion: transaction.getTag(EntityTag.appVersion),
             corruptedTransactionId: transaction.id,
           );
         }
         rethrow;
+      }
+      if (cipher == Cipher.aes256ctr && jsonMap is! Map<String, dynamic>) {
+        throw CtrEntityUnopenedException(
+          corruptedDataAppVersion: transaction.getTag(EntityTag.appVersion),
+          corruptedTransactionId: transaction.id,
+        );
       }
 
       return jsonMap as Map<String, dynamic>?;
@@ -519,6 +535,40 @@ class _GivenSignature implements Signer {
     signedMessage = message;
     return _signature;
   }
+}
+
+/// Throws [UnknownCipherException] unless a private thumbnail's [cipher] is
+/// AES256-GCM.
+///
+/// No ArDrive app has written a thumbnail any other way, and the `Cipher` tag
+/// comes from the gateway: one relabelled AES256-CTR would be decrypted with
+/// no authentication tag checked. See docs/ArweaveFS.md, "Ciphers".
+void requireGcmThumbnail(String? cipher, String txId) {
+  if (cipher != Cipher.aes256gcm) {
+    throw UnknownCipherException(corruptedTransactionId: txId);
+  }
+}
+
+/// The entity types whose metadata may be AES256-CTR.
+const _ctrMetadataEntityTypes = {EntityTypeTag.file, EntityTypeTag.folder};
+
+/// The length of an AES256-CTR `Cipher-IV`, in bytes.
+const ctrMetadataIvLength = 12;
+
+/// The key given did not open an AES256-CTR file or folder entity: it is not
+/// a JSON object under that key.
+///
+/// Another key may open it, so a caller holding several tries them all. Not
+/// an [EntityKeyRejectedException]: CTR has no authentication tag, so this
+/// is also what a GCM entity relabelled CTR by a gateway looks like. CTR
+/// metadata was only ever written before drive key versions, under the
+/// original key, which every ring holds. So when no key opens one, it is
+/// unreadable, never held for a key this device lacks.
+class CtrEntityUnopenedException extends TransactionDecryptionException {
+  CtrEntityUnopenedException({
+    super.corruptedDataAppVersion,
+    super.corruptedTransactionId,
+  });
 }
 
 /// The key given did not open an entity's metadata: its tags and body are
