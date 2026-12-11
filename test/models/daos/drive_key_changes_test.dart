@@ -172,6 +172,25 @@ void main() {
     expectSame(await db.driveDao.keyChange(driveId, profileKey: profileKey));
   });
 
+  test('is not saved for a drive no longer attached', () async {
+    await db.driveDao.detachDrive(driveId);
+
+    expect(await db.driveDao.saveKeyChange(change(), profileKey: profileKey),
+        isFalse);
+    expect(await db.driveDao.hasKeyChange(driveId), isFalse);
+  });
+
+  test('signed out while a session-only change is saved: not kept', () async {
+    await db.driveDao.forgetDriveKey(driveId, profileKey);
+    var checks = 0;
+
+    expect(
+        await db.driveDao.saveKeyChange(change(),
+            profileKey: profileKey, onlyIf: () => checks++ == 0),
+        isFalse);
+    expect(await db.driveDao.hasKeyChange(driveId), isFalse);
+  });
+
   test('goes with the drive, and with the session', () async {
     await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
     await db.driveDao.detachDrive(driveId);

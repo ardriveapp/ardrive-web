@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:ardrive/core/crypto/drive_key_argon2id.dart';
 import 'package:ardrive/components/signing_out_cover.dart';
 import 'package:ardrive/turbo/utils/get_signature_headers_for_turbo.dart';
 import 'package:ardrive/arns/data/arns_pending_action_store.dart';
@@ -783,6 +784,10 @@ class ArDriveAuthImpl implements ArDriveAuth {
     bool strict = false,
     bool clearSession = true,
   }) async {
+    // Before any table is emptied: work begun for the account leaving (a
+    // drive password change) sees the session end and writes nothing after
+    // the wipe.
+    DriveKeyArgon2id.clearCache();
     // Signed Turbo headers belong to the account that signed them.
     if (clearSession) TurboSignatureHeadersManager.clearSession();
 

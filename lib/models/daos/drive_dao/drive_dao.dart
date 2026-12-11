@@ -128,6 +128,36 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     }
   }
 
+  /// [driveId]'s key and ring as memory holds them now, for
+  /// [restoreDriveKeyMemory] to put back.
+  Future<({DriveKey? key, DriveKeyRing? ring})> driveKeyMemory(
+      DriveID driveId) async {
+    await _vaultsReady;
+    return (
+      key: await _driveKeyVault.get(driveId),
+      ring: _ringsInMemory[driveId],
+    );
+  }
+
+  /// Puts back what [driveKeyMemory] read: a write that rolled back leaves
+  /// memory as it found it.
+  Future<void> restoreDriveKeyMemory(
+      DriveID driveId, ({DriveKey? key, DriveKeyRing? ring}) held) async {
+    await _vaultsReady;
+    final key = held.key;
+    if (key == null) {
+      await _driveKeyVault.remove(driveId);
+    } else {
+      await _driveKeyVault.put(driveId, key);
+    }
+    final ring = held.ring;
+    if (ring == null) {
+      _ringsInMemory.remove(driveId);
+    } else {
+      _ringsInMemory[driveId] = ring;
+    }
+  }
+
   /// Drops [driveId]'s key and ring from memory: a key found no longer
   /// current must not be the one a write picks up.
   Future<void> dropDriveKeyFromMemory(DriveID driveId) async {
@@ -202,8 +232,13 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
         !_sessionHeldDriveIds.contains(driveId) &&
         !(await forgottenDriveIds()).contains(driveId);
     if (!onDisk) {
+      if (!await _isAttached(driveId) || !(onlyIf?.call() ?? true)) {
+        return false;
+      }
+      await _deleteStoredKeyChange(driveId);
+      // Checked again with nothing awaited before the write: a sign-out
+      // during the delete cleared memory, and nothing is put back.
       if (!(onlyIf?.call() ?? true)) return false;
-      await deleteKeyChange(driveId);
       _keyChangesInMemory[driveId] = change;
       return true;
     }
@@ -213,6 +248,8 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
       // A sign-out's wipe is a transaction too: it lands before this (and
       // [onlyIf] fails) or after (and deletes it).
       if (!(onlyIf?.call() ?? true)) return false;
+      // Detached meanwhile: no change is kept for a drive that isn't here.
+      if (!await _isAttached(driveId)) return false;
       // Decided again here, in one transaction with Forget: forgotten
       // while the key was wrapped, the change stays in memory.
       if (_sessionHeldDriveIds.contains(driveId) ||
@@ -369,6 +406,9 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     await _deleteStoredKeyChange(driveId);
     _keyChangesInMemory.remove(driveId);
   }
+
+  Future<bool> _isAttached(DriveID driveId) async =>
+      await driveById(driveId: driveId).getSingleOrNull() != null;
 
   Future<void> _deleteStoredKeyChange(DriveID driveId) =>
       (delete(attachedDatabase.driveKeyChanges)
@@ -997,14 +1037,25 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     // looks at this last, just before it writes, and then stores nothing.
     _sessionHeldDriveIds.add(driveId);
     await putDriveKeyInMemory(driveID: driveId, driveKey: driveKey);
-    await transaction(() async {
+    final moved = await transaction(
+        () => _keepForSession(driveId, profileKey: profileKey));
+    // Once committed: if the row stays, the change stays where it was.
+    if (moved != null) _keyChangesInMemory[driveId] = moved;
+  }
+
+  /// [keepDriveKeyForSession]'s writes, in the caller's transaction. Returns
+  /// the change in progress whose row it deleted, for the caller to keep in
+  /// memory once that transaction commits.
+  Future<DriveKeyChangeInProgress?> _keepForSession(
+    DriveID driveId, {
+    SecretKey? profileKey,
+  }) async {
+    {
       await _deleteStoredEarlierKeys(driveId);
+      DriveKeyChangeInProgress? moved;
       if (profileKey != null) {
-        final change = await keyChange(driveId, profileKey: profileKey);
-        if (change != null) {
-          await _deleteStoredKeyChange(driveId);
-          _keyChangesInMemory[driveId] = change;
-        }
+        moved = await keyChange(driveId, profileKey: profileKey);
+        if (moved != null) await _deleteStoredKeyChange(driveId);
       }
       await into(attachedDatabase.forgottenDrives).insert(
         ForgottenDrivesCompanion.insert(driveId: driveId),
@@ -1017,7 +1068,8 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
           currentKeyId: Value(null),
         ),
       );
-    });
+      return moved;
+    }
   }
 
   /// Lets [driveId]'s key be stored on this device again: the next write
@@ -1032,47 +1084,53 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
   /// "Forget on this device": the stored key of [driveId] is deleted. The
   /// drive stays open for this session, from memory, and the next session
   /// starts with it locked. Returns false when nothing was stored.
-  Future<bool> forgetDriveKey(DriveID driveId, SecretKey profileKey) =>
-      // One transaction: the key and the ring that move to memory are the
-      // ones whose stored copy is deleted.
-      transaction(() async {
-        final stored = await _storedKeys(driveId, profileKey);
-        final row = stored.row;
-        final current = stored.current;
-        if (row == null || current == null) return false;
+  Future<bool> forgetDriveKey(DriveID driveId, SecretKey profileKey) async {
+    DriveKeyChangeInProgress? moved;
+    // One transaction: the key and the ring that move to memory are the
+    // ones whose stored copy is deleted.
+    final forgot = await transaction(() async {
+      final stored = await _storedKeys(driveId, profileKey);
+      final row = stored.row;
+      final current = stored.current;
+      if (row == null || current == null) return false;
 
-        // The whole ring moves to memory before its stored copy goes. A
-        // ring that can't be read is forgotten all the same, and the
-        // current key is still kept for the session.
-        try {
-          if (!stored.readable) {
-            throw const DriveKeyRecordException('an earlier key is unreadable');
-          }
-          _ringsInMemory[driveId] = DriveKeyRing.stored(
-            current: DriveKeyVersion(
-                row.currentKeyId ?? originalDriveKeyId, current),
-            earlier: stored.earlier,
-          );
-        } catch (e) {
-          logger
-              .w('Could not read a drive\'s earlier keys; forgetting them: $e');
-          // The current key alone, under its own id: writes with it name it,
-          // never the original, and an edit that needs an earlier key is
-          // refused.
-          _ringsInMemory[driveId] = DriveKeyRing.stored(
-            current: DriveKeyVersion(
-                row.currentKeyId ?? originalDriveKeyId, current),
-            earlier: const [],
-          );
+      // The whole ring moves to memory before its stored copy goes. A
+      // ring that can't be read is forgotten all the same, and the
+      // current key is still kept for the session.
+      try {
+        if (!stored.readable) {
+          throw const DriveKeyRecordException('an earlier key is unreadable');
         }
-        // A change in progress moves to memory with the keys.
-        await keepDriveKeyForSession(
-          driveId: driveId,
-          driveKey: DriveKey(SecretKey(current), row.driveKeyGenerated ?? true),
-          profileKey: profileKey,
+        _ringsInMemory[driveId] = DriveKeyRing.stored(
+          current:
+              DriveKeyVersion(row.currentKeyId ?? originalDriveKeyId, current),
+          earlier: stored.earlier,
         );
-        return true;
-      });
+      } catch (e) {
+        logger.w('Could not read a drive\'s earlier keys; forgetting them: $e');
+        // The current key alone, under its own id: writes with it name it,
+        // never the original, and an edit that needs an earlier key is
+        // refused.
+        _ringsInMemory[driveId] = DriveKeyRing.stored(
+          current:
+              DriveKeyVersion(row.currentKeyId ?? originalDriveKeyId, current),
+          earlier: const [],
+        );
+      }
+      // As [keepDriveKeyForSession]; a change in progress moves to
+      // memory with the keys, once this transaction commits.
+      _sessionHeldDriveIds.add(driveId);
+      await putDriveKeyInMemory(
+        driveID: driveId,
+        driveKey: DriveKey(SecretKey(current), row.driveKeyGenerated ?? true),
+      );
+      moved = await _keepForSession(driveId, profileKey: profileKey);
+      return true;
+    });
+    final change = moved;
+    if (change != null) _keyChangesInMemory[driveId] = change;
+    return forgot;
+  }
 
   /// [forgetDriveKey] without the device key, for a tab that is not signed
   /// in: the stored key is deleted unread and the drive marked.

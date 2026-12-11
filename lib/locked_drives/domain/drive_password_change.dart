@@ -315,7 +315,15 @@ class DrivePasswordChange {
                 // or given up this change since the list was read.
                 final change = await _driveDao.keyChange(listed.driveId,
                     profileKey: profileKey);
-                if (change == null) return DriveKeyChangeResult.done;
+                if (change == null) {
+                  // Gone: done only if its key is the drive's now (finished by
+                  // another call), not when detached or given up.
+                  final ring = await _driveDao.getDriveKeyRing(listed.driveId,
+                      profileKey: profileKey);
+                  return ring?.current.id == listed.key.id
+                      ? DriveKeyChangeResult.done
+                      : DriveKeyChangeResult.unavailable;
+                }
                 // A sync waits on this: what is on Arweave now is checked, and
                 // a record not there yet is looked for on a later pass.
                 return _continue(change, wallet, owner, profileKey,
@@ -596,6 +604,10 @@ class DrivePasswordChange {
         }
         if (!maySign) return DriveKeyChangeResult.waiting;
 
+        // Detached, or replaced, since it was saved: never sent.
+        if (!await _isPending(driveId, change.key.id)) {
+          return DriveKeyChangeResult.unavailable;
+        }
         // Kept before sending: if the answer is lost, the attempt is known.
         final attempted = _now();
         await _driveDao.setKeyChangeStep(driveId, change.step,
@@ -817,24 +829,42 @@ class DrivePasswordChange {
     // Only once the entry is posted does the new key become the one writes
     // use. One transaction, checked inside it: a detach or sign-out's wipe
     // lands wholly before (nothing is written) or after.
-    final wrote = await _driveDao.transaction(() async {
-      if (!await _isPending(driveId, ring.current.id)) return false;
-      stillSignedIn();
-      // In memory first: the row write below stores the whole ring with the
-      // key, or nothing on disk for a drive kept for this session.
-      await _driveDao.putDriveKeyInMemory(driveID: driveId, driveKey: key);
-      await _driveDao.putDriveKeyRing(driveId: driveId, ring: ring);
-      await _driveDao.writeDriveEntity(
-        name: entity.name!,
-        entity: entity,
-        driveKey: key,
-        profileKey: profileKey,
-      );
-      await _driveDao.insertDriveRevision(entity.toRevisionCompanion(
-        performedAction: RevisionAction.rename,
-      ));
-      return true;
-    });
+    // Memory doesn't roll back with the transaction: what it held is put
+    // back if the writes fail, so a retry finds the new keys new again
+    // (and reads the history with them).
+    final held = await _driveDao.driveKeyMemory(driveId);
+    final bool wrote;
+    try {
+      wrote = await _driveDao.transaction(() async {
+        if (!await _isPending(driveId, ring.current.id)) return false;
+        stillSignedIn();
+        // In memory first: the row write below stores the whole ring with the
+        // key, or nothing on disk for a drive kept for this session.
+        await _driveDao.putDriveKeyInMemory(driveID: driveId, driveKey: key);
+        await _driveDao.putDriveKeyRing(driveId: driveId, ring: ring);
+        await _driveDao.writeDriveEntity(
+          name: entity.name!,
+          entity: entity,
+          driveKey: key,
+          profileKey: profileKey,
+        );
+        await _driveDao.insertDriveRevision(entity.toRevisionCompanion(
+          performedAction: RevisionAction.rename,
+        ));
+        await debugInSwitch?.call(driveId);
+        // The device must now write with the new key; if it kept the old one
+        // (an earlier key it couldn't read), nothing here is kept.
+        final now =
+            await _driveDao.getDriveKeyRing(driveId, profileKey: profileKey);
+        if (now == null || !_same(now.current.bytes, ring.current.bytes)) {
+          throw StateError('the new key did not become current on this device');
+        }
+        return true;
+      });
+    } catch (_) {
+      await _driveDao.restoreDriveKeyMemory(driveId, held);
+      rethrow;
+    }
     if (!wrote) throw const _ChangeGone();
     try {
       stillSignedIn();
@@ -843,14 +873,11 @@ class DrivePasswordChange {
       await _driveDao.dropDriveKeyFromMemory(driveId);
       rethrow;
     }
-    // The device must now write with the new key; if it kept the old one
-    // (an earlier key it couldn't read), the change isn't done.
-    final now =
-        await _driveDao.getDriveKeyRing(driveId, profileKey: profileKey);
-    if (now == null || !_same(now.current.bytes, ring.current.bytes)) {
-      throw StateError('the new key did not become current on this device');
-    }
   }
+
+  /// Called in [_switchTo]'s transaction, after its writes.
+  @visibleForTesting
+  Future<void> Function(String driveId)? debugInSwitch;
 
   /// Whether [driveId] is still attached, with this change, to [keyId],
   /// still saved.
