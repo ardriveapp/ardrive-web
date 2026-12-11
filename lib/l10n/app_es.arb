@@ -8745,7 +8745,7 @@
   "accountDrivePasswordWaitingForWallet": "Un cambio de contraseña está esperando a tu billetera.",
   "accountDrivePasswordNotFinished": "Aún no se pudo terminar. Vuelve a intentarlo en un minuto.",
   "accountFinish": "Terminar",
-  "passwordOpensNoDrivesChanged": "La contraseña de tus unidades cambió. Introduce la nueva o continúa con tus unidades bloqueadas.",
+  "passwordOpensNoDrivesChanged": "La contraseña de tus unidades cambió. Elige Intentar de nuevo para introducir la nueva, o vuelve a escribir esta contraseña para continuar con tus unidades bloqueadas.",
   "changeDrivePasswordAlsoSignIn": "También cambia tu contraseña de inicio de sesión.",
   "accountDrivePasswordNote": "Cámbiala si alguien más podría conocerla.",
   "@changeDrivePasswordNote": {"description": "Change drive password: what changes, under the fields."},

@@ -8745,7 +8745,7 @@
   "accountDrivePasswordWaitingForWallet": "パスワードの変更がウォレットの承認を待っています。",
   "accountDrivePasswordNotFinished": "まだ完了できませんでした。1 分ほどしてからもう一度お試しください。",
   "accountFinish": "完了する",
-  "passwordOpensNoDrivesChanged": "ドライブのパスワードは変更されています。新しいパスワードを入力するか、ドライブをロックしたまま続けてください。",
+  "passwordOpensNoDrivesChanged": "ドライブのパスワードは変更されています。新しいパスワードを入力するには「再度お試しください」を選ぶか、ドライブをロックしたまま続けるにはこのパスワードをもう一度入力してください。",
   "changeDrivePasswordAlsoSignIn": "サインインのパスワードも変わります。",
   "accountDrivePasswordNote": "ほかの人に知られている可能性があれば変更してください。",
   "@changeDrivePasswordNote": {"description": "Change drive password: what changes, under the fields."},
