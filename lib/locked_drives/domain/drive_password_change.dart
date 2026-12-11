@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'dart:typed_data';
 
 import 'package:ardrive/core/crypto/crypto.dart';
@@ -113,13 +114,13 @@ class ArweaveDriveKeyChangePoster implements DriveKeyChangePoster {
     Wallet wallet,
   ) async {
     // Read-only is checked before a change starts; checked again here,
-    // right before signing.
-    _arweave.refuseReadOnlyDrive(change.driveId);
+    // after the last wait before signing.
     final version = (await PackageInfo.fromPlatform()).version;
     if (_turbo.useTurboUpload) {
       final item = DataItem.withBlobData(data: change.record.data);
       addDriveKeyRecordTags(item, change, appVersion: version);
       item.setOwner(await wallet.getOwner());
+      _arweave.refuseReadOnlyDrive(change.driveId);
       await item.sign(ArweaveSigner(wallet));
       await _turbo.postDataItem(dataItem: item, wallet: wallet);
       return item.id;
@@ -127,6 +128,7 @@ class ArweaveDriveKeyChangePoster implements DriveKeyChangePoster {
     final unsigned = Transaction.withBlobData(data: change.record.data);
     addDriveKeyRecordTags(unsigned, change, appVersion: version);
     final tx = await _arweave.client.transactions.prepare(unsigned, wallet);
+    _arweave.refuseReadOnlyDrive(change.driveId);
     await tx.sign(ArweaveSigner(wallet));
     await _arweave.postTx(tx);
     return tx.id;
@@ -234,7 +236,7 @@ class DrivePasswordChange {
     _records.refresh();
     return {
       for (final driveId in driveIds)
-        driveId: await _once(
+        driveId: await _ownTurn(
           driveId,
           () => _changeOne(
             driveId: driveId,
@@ -263,13 +265,38 @@ class DrivePasswordChange {
     final owner = await wallet.getAddress();
     _records.refresh();
     return {
-      for (final change in changes)
-        change.driveId: await _once(
-          change.driveId,
-          () => _continue(change, wallet, owner, profileKey,
-              mayAskWallet: mayAskWallet),
-        ),
+      for (final listed in changes)
+        listed.driveId: await _once(listed.driveId, () async {
+          await debugInResumeSlot?.call(listed.driveId);
+          // Read again in the drive's slot: another call may have finished
+          // or given up this change since the list was read.
+          final change =
+              await _driveDao.keyChange(listed.driveId, profileKey: profileKey);
+          if (change == null) return DriveKeyChangeResult.done;
+          // A sync waits on this: what is on Arweave now is checked, and
+          // a record not there yet is looked for on a later pass.
+          return _continue(change, wallet, owner, profileKey,
+              mayAskWallet: mayAskWallet, readBackWaits: const []);
+        }),
     };
+  }
+
+  /// Called in [resume], in a drive's slot before its change is read again.
+  @visibleForTesting
+  Future<void> Function(String driveId)? debugInResumeSlot;
+
+  /// [run] in [driveId]'s slot once any other change of it has finished:
+  /// a change asked for never takes the result of another one.
+  Future<DriveKeyChangeResult> _ownTurn(
+    String driveId,
+    Future<DriveKeyChangeResult> Function() run,
+  ) async {
+    for (var other = _running[driveId];
+        other != null;
+        other = _running[driveId]) {
+      await other;
+    }
+    return _once(driveId, run);
   }
 
   Future<DriveKeyChangeResult> _once(
@@ -301,8 +328,10 @@ class DrivePasswordChange {
   }) async {
     final saved = await _driveDao.keyChange(driveId, profileKey: profileKey);
     if (saved != null) {
-      return switch (await _makesKeyOf(saved, newPassword, wallet, owner)) {
-        true => await _continue(saved, wallet, owner, profileKey),
+      return switch (
+          await _makesKey(driveId, saved.key, newPassword, wallet, owner)) {
+        true =>
+          await _continue(saved, wallet, owner, profileKey, askedFor: true),
         false => DriveKeyChangeResult.inProgress,
         null => DriveKeyChangeResult.unavailable,
       };
@@ -372,6 +401,19 @@ class DrivePasswordChange {
         DriveKeyRing.original(await current.key!.key.extractBytes());
     final original = ring.byId(originalDriveKeyId);
     if (original == null) return DriveKeyChangeResult.readOnly;
+    // Opened, the ring may hold keys this device already had: the password
+    // itself must make the current one, not only an earlier one.
+    if (ring.current.id != originalDriveKeyId) {
+      switch (await _makesKey(
+          driveId, ring.current, currentPassword, wallet, owner)) {
+        case true:
+          break;
+        case false:
+          return DriveKeyChangeResult.otherPassword;
+        case null:
+          return DriveKeyChangeResult.unavailable;
+      }
+    }
 
     final signed =
         await _unlocker.v2SignatureFor(wallet: wallet, driveId: driveId);
@@ -412,7 +454,7 @@ class DrivePasswordChange {
     );
     // Before anything is sent.
     await _driveDao.saveKeyChange(change, profileKey: profileKey);
-    return _continue(change, wallet, owner, profileKey);
+    return _continue(change, wallet, owner, profileKey, askedFor: true);
   }
 
   Future<DriveKeyChangeResult> _continue(
@@ -421,9 +463,20 @@ class DrivePasswordChange {
     String owner,
     SecretKey? profileKey, {
     bool mayAskWallet = true,
+    bool askedFor = false,
+    List<Duration>? readBackWaits,
   }) async {
     var change = saved;
     final driveId = change.driveId;
+    // A sign-out from here on ends this change's work: it never posts or
+    // writes with the keys of the account signed out.
+    final session = DriveKeyArgon2id.generation;
+    void stillSignedIn() {
+      if (session != DriveKeyArgon2id.generation) {
+        throw const _SignedOut();
+      }
+    }
+
     if (_isReadOnly?.call(driveId) ?? false) {
       return DriveKeyChangeResult.readOnly;
     }
@@ -454,17 +507,29 @@ class DrivePasswordChange {
         // fork the drive's keys. Given up; nothing was written under it.
         if (look.movedOn) return _giveUp(driveId);
 
+        // Tried within the hour: a post whose answer was lost may still be
+        // on its way. Only the person asking again posts it sooner, and
+        // never once it is known posted.
         final postedAt = change.postedAt;
-        if (change.step == DriveKeyChangeStep.posted &&
-            postedAt != null &&
-            _now().difference(postedAt) < _repostAfter) {
+        final recent =
+            postedAt != null && _now().difference(postedAt) < _repostAfter;
+        if (recent && (change.step == DriveKeyChangeStep.posted || !askedFor)) {
           return DriveKeyChangeResult.waiting;
         }
         if (!maySign) return DriveKeyChangeResult.waiting;
 
+        // Kept before sending: if the answer is lost, the attempt is known.
+        final attempted = _now();
+        await _driveDao.setKeyChangeStep(driveId, change.step,
+            postedAt: attempted);
+        change = change.copyWith(postedAt: attempted);
+
         final String txId;
         try {
+          stillSignedIn();
           txId = await _poster.postRecord(change, wallet);
+        } on _SignedOut {
+          return DriveKeyChangeResult.unavailable;
         } on DriveReadOnlyException {
           return DriveKeyChangeResult.readOnly;
         } catch (e) {
@@ -481,7 +546,7 @@ class DrivePasswordChange {
         );
 
         OpenedDriveKeyRecord? opened;
-        for (final wait in _readBackWaits) {
+        for (final wait in readBackWaits ?? _readBackWaits) {
           await _sleep(wait);
           try {
             opened = (await _look(change, owner, sealedFor)).opened;
@@ -512,7 +577,13 @@ class DrivePasswordChange {
         wallet: wallet,
         owner: owner,
         profileKey: profileKey,
+        stillSignedIn: stillSignedIn,
       );
+    } on _SignedOut {
+      return DriveKeyChangeResult.unavailable;
+    } on _ChangeGone {
+      // Detached, forgotten or finished elsewhere meanwhile: nothing to do.
+      return DriveKeyChangeResult.unavailable;
     } catch (e) {
       // The record is on Arweave: the next visit writes the entry.
       logger.w('Could not write $driveId under its new key: $e');
@@ -579,17 +650,18 @@ class DrivePasswordChange {
     }
   }
 
-  /// Whether [password] makes [change]'s new key: the change it would
-  /// start is the one already saved.
-  Future<bool?> _makesKeyOf(
-    DriveKeyChangeInProgress change,
+  /// Whether [password] makes [expected], a key of [driveId]'s versions.
+  /// Null when that couldn't be worked out.
+  Future<bool?> _makesKey(
+    String driveId,
+    DriveKeyVersion expected,
     String password,
     Wallet wallet,
     String owner,
   ) async {
-    final signature = (await _unlocker.v2SignatureFor(
-            wallet: wallet, driveId: change.driveId))
-        .signature;
+    final signature =
+        (await _unlocker.v2SignatureFor(wallet: wallet, driveId: driveId))
+            .signature;
     if (signature == null) return null;
     final Uint8List stretched;
     try {
@@ -600,10 +672,10 @@ class DrivePasswordChange {
     final key = await DriveKeyVersions.key(
       stretched: stretched,
       walletSignature: signature,
-      driveId: change.driveId,
-      keyId: change.key.id,
+      driveId: driveId,
+      keyId: expected.id,
     );
-    return _same(key.bytes, change.key.bytes);
+    return _same(key.bytes, expected.bytes);
   }
 
   /// The new key becomes the drive's current key, on this device and on
@@ -618,25 +690,76 @@ class DrivePasswordChange {
     required Wallet wallet,
     required String owner,
     required SecretKey? profileKey,
+    required void Function() stillSignedIn,
   }) async {
     final latest = await _arweave.getLatestDriveTx(driveId, owner);
     if (latest == null) throw StateError('the drive was not found');
     final data = await _arweave.getEntityDataBytes(latest.id);
     DriveEntity? newest;
+    DriveKeyVersion? openedWith;
     for (final k in ring.inTrialOrder(latest.getTag(driveKeyIdTag))) {
       newest = await _unlocker.openWithKey(
           latest, data, DriveKey(SecretKey(k.bytes), true));
-      if (newest != null) break;
+      if (newest != null) {
+        openedWith = k;
+        break;
+      }
     }
     if (newest == null) throw StateError('no key on the ring opens the drive');
 
     final key = DriveKey(SecretKey(ring.current.bytes), true);
+    final DriveEntity entity;
+    if (openedWith?.id == ring.current.id) {
+      // Already written under the new key (a post whose local writes
+      // failed): that entry is the one kept, not posted again.
+      entity = newest;
+    } else {
+      entity = _entryUnder(driveId, newest, ring);
+      await _stillPending(driveId, profileKey);
+      stillSignedIn();
+      entity.txId = await _poster.postDrive(entity, key.key, wallet);
+      entity.ownerAddress = owner;
+    }
+
+    // Only once the entry is posted does the new key become the one writes
+    // use. Detached or signed out meanwhile: nothing is written back.
+    await _stillPending(driveId, profileKey);
+    stillSignedIn();
     // In memory first: the row write below stores the whole ring with the
     // key, or nothing on disk for a drive kept for this session.
     await _driveDao.putDriveKeyInMemory(driveID: driveId, driveKey: key);
     await _driveDao.putDriveKeyRing(driveId: driveId, ring: ring);
+    await _driveDao.writeDriveEntity(
+      name: entity.name!,
+      entity: entity,
+      driveKey: key,
+      profileKey: profileKey,
+    );
+    await _driveDao.insertDriveRevision(entity.toRevisionCompanion(
+      performedAction: RevisionAction.rename,
+    ));
+    // The device must now write with the new key; if it kept the old one
+    // (an earlier key it couldn't read), the change isn't done.
+    final now =
+        await _driveDao.getDriveKeyRing(driveId, profileKey: profileKey);
+    if (now == null || !_same(now.current.bytes, ring.current.bytes)) {
+      throw StateError('the new key did not become current on this device');
+    }
+  }
 
-    final entity = DriveEntity(
+  /// Throws [_ChangeGone] once [driveId] is detached or its change is gone.
+  Future<void> _stillPending(String driveId, SecretKey? profileKey) async {
+    if (!await _driveDao.hasKeyChange(driveId) ||
+        await _driveDao.driveById(driveId: driveId).getSingleOrNull() == null) {
+      throw const _ChangeGone();
+    }
+  }
+
+  /// The drive's entry as [newest] has it, written under [ring]'s current
+  /// key.
+  DriveEntity _entryUnder(
+      String driveId, DriveEntity newest, DriveKeyRing ring) {
+    return DriveEntity(
       id: driveId,
       name: newest.name,
       rootFolderId: newest.rootFolderId,
@@ -649,18 +772,6 @@ class DrivePasswordChange {
       ..customGqlTags = newest.customGqlTags
       ..driveKeyId = ring.current.id
       ..createdAt = _now();
-    entity.txId = await _poster.postDrive(entity, key.key, wallet);
-    entity.ownerAddress = owner;
-
-    await _driveDao.writeDriveEntity(
-      name: entity.name!,
-      entity: entity,
-      driveKey: key,
-      profileKey: profileKey,
-    );
-    await _driveDao.insertDriveRevision(entity.toRevisionCompanion(
-      performedAction: RevisionAction.rename,
-    ));
   }
 
   static bool _same(List<int> a, List<int> b) {
@@ -670,4 +781,15 @@ class DrivePasswordChange {
     }
     return true;
   }
+}
+
+/// The account signed out while a change was working.
+class _SignedOut implements Exception {
+  const _SignedOut();
+}
+
+/// The change's drive was detached, or the change finished or was dropped,
+/// while it was working.
+class _ChangeGone implements Exception {
+  const _ChangeGone();
 }
