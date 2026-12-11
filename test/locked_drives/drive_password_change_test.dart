@@ -165,6 +165,8 @@ void main() {
         return (transactions: [...listed], nextCursor: null);
       },
       body: (txId) async => bodies[txId]!,
+      keyIdsInUse: db.driveDao.keyIdsInUse,
+      now: () => now,
     );
     unlocker = DriveUnlocker(
       crypto: ArDriveCrypto(),
@@ -239,6 +241,38 @@ void main() {
       signature: await ArDriveCrypto()
           .walletSignatureForDrive(wallet, _drive, DriveSignatureType.v2),
     );
+  }
+
+  /// A record another device posted in [txId], changing the drive's
+  /// [drive] password to [password]; mined at [minedAt], or pending.
+  Future<TransactionCommonMixin> otherDeviceRecord(
+    PrivateDriveFixture drive,
+    String password,
+    String txId, {
+    DateTime? minedAt,
+    String keyId = '7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d',
+  }) async {
+    final key = await DriveKeyVersions.key(
+      stretched: await kdf.stretch(password, owner),
+      walletSignature: await ArDriveCrypto()
+          .walletSignatureForDrive(wallet, _drive, DriveSignatureType.v2),
+      driveId: _drive,
+      keyId: keyId,
+    );
+    final sealed = await DriveKeyVersions.seal(
+      driveId: _drive,
+      key: key,
+      earlier: [
+        DriveKeyVersion(originalDriveKeyId, await drive.key.key.extractBytes())
+      ],
+    );
+    final tx = recordTx(txId, keyId, sealed.iv, sealed.data);
+    if (minedAt != null) {
+      tx.block = TransactionCommonMixin$Block()
+        ..height = 1
+        ..timestamp = minedAt.millisecondsSinceEpoch ~/ 1000;
+    }
+    return tx;
   }
 
   Future<List<int>> currentKeyOnDevice() async =>
@@ -944,6 +978,99 @@ void main() {
           {_drive: DriveKeyChangeResult.done});
       expect(poster.drives, hasLength(1));
       expect(await currentKeyOnDevice(), posted.key);
+    });
+  });
+
+  // Two devices that change one password at once.
+  group('changed on two devices at once', () {
+    test('the greater key id wins, as for the current key: this one finishes',
+        () async {
+      final drive = await driveWith('old');
+      final theirs = await otherDeviceRecord(drive, 'theirs', 'theirs',
+          keyId: '00000000-0000-4000-8000-000000000001');
+      onPage = () async {
+        if (poster.records.isNotEmpty && !listed.contains(theirs)) {
+          listed.add(theirs);
+        }
+      };
+
+      expect(await change('old', 'new'), {_drive: DriveKeyChangeResult.done});
+      expect(poster.drives, hasLength(1));
+    });
+
+    test('a greater one elsewhere wins: this one gives up, nothing written',
+        () async {
+      final drive = await driveWith('old');
+      final theirs = await otherDeviceRecord(drive, 'theirs', 'theirs',
+          keyId: 'ffffffff-ffff-4fff-bfff-ffffffffffff');
+      onPage = () async {
+        if (poster.records.isNotEmpty && !listed.contains(theirs)) {
+          listed.add(theirs);
+        }
+      };
+
+      expect(await change('old', 'new'),
+          {_drive: DriveKeyChangeResult.superseded});
+      expect(poster.drives, isEmpty);
+      expect(await db.driveDao.hasKeyChange(_drive), isFalse);
+    });
+
+    test(
+        'a drive already switched to a key this change does not know: it '
+        'gives up rather than fork', () async {
+      final drive = await driveWith('old');
+      final switched = FakeDriveTx(
+        id: 'switched-elsewhere',
+        ownerAddress: owner,
+        tags: {
+          for (final t in drive.tx.tags) t.name: t.value,
+          driveKeyIdTag: '5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e',
+        },
+      );
+      onPage = () async {
+        if (poster.records.isNotEmpty) {
+          when(() => arweave.getLatestDriveTx(_drive, owner,
+                  maxRetries: any(named: 'maxRetries')))
+              .thenAnswer((_) async => switched);
+        }
+      };
+
+      expect(await change('old', 'new'),
+          {_drive: DriveKeyChangeResult.superseded});
+      expect(poster.drives, isEmpty);
+    });
+
+    test(
+        'a first change under way elsewhere: this password may be the old '
+        'one, and nothing is sent', () async {
+      final drive = await driveWith('old');
+      listed.add(await otherDeviceRecord(drive, 'theirs', 'other-pending'));
+
+      expect(await change('old', 'new'),
+          {_drive: DriveKeyChangeResult.otherPassword});
+      expect(poster.records, isEmpty);
+    });
+
+    test(
+        'a later change under way elsewhere: changed on another device, not '
+        '"Unlock it first"', () async {
+      final drive = await driveWith('old');
+      await change('old', 'mid');
+      now = now.add(const Duration(minutes: 1));
+      listed.add(await otherDeviceRecord(drive, 'theirs', 'other-pending'));
+
+      expect(await change('mid', 'new'),
+          {_drive: DriveKeyChangeResult.superseded});
+      expect(poster.records, hasLength(1));
+    });
+
+    test('the loser\'s record left behind no longer blocks a change', () async {
+      final drive = await driveWith('old');
+      listed.add(await otherDeviceRecord(drive, 'theirs', 'orphan',
+          minedAt: now.subtract(const Duration(hours: 2))));
+
+      expect(await change('old', 'new'), {_drive: DriveKeyChangeResult.done});
+      expect(await anotherDevice('new'), isA<DriveKeyRecordsOpened>());
     });
   });
 }

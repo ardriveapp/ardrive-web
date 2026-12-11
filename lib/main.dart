@@ -263,6 +263,7 @@ Future<void> _initializeServices() async {
     page: arweave.driveKeyRecordPage,
     body: (txId) => arweave.getEntityDataBytes(txId),
     declaredSize: arweave.declaredDataSize,
+    keyIdsInUse: db.driveDao.keyIdsInUse,
   );
   driveUnlocker = DriveUnlocker(
     crypto: ArDriveCrypto(),

@@ -498,6 +498,35 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
             ));
       });
 
+  /// Every key id [driveId] is known to use on this device: named by its
+  /// stored entries, files and folders (as their own key or their
+  /// contents'), by items held for a key, by the keys this device holds,
+  /// and by a password change in progress here. A drive key record whose
+  /// key is none of these may be an orphan ([DriveKeyRecordReader]).
+  Future<Set<String>> keyIdsInUse(DriveID driveId) async {
+    final rows = await customSelect(
+      'SELECT driveKeyId AS id FROM drive_revisions WHERE driveId = ?1'
+      ' UNION SELECT driveKeyId FROM folder_revisions WHERE driveId = ?1'
+      ' UNION SELECT driveKeyId FROM file_revisions WHERE driveId = ?1'
+      ' UNION SELECT dataDriveKeyId FROM file_revisions WHERE driveId = ?1'
+      ' UNION SELECT keyId FROM drives_held_for_keys WHERE driveId = ?1',
+      variables: [Variable.withString(driveId)],
+      readsFrom: {
+        driveRevisions,
+        folderRevisions,
+        fileRevisions,
+        attachedDatabase.drivesHeldForKeys,
+      },
+    ).get();
+    return {
+      for (final r in rows)
+        if (r.readNullable<String>('id') case final String id) id,
+      ...?_ringsInMemory[driveId]?.keys.map((k) => k.id),
+      ...await _storedKeyIds(driveId),
+      if (await keyChangeKeyId(driveId) case final String id) id,
+    };
+  }
+
   /// The key IDs the person chose to ignore on [driveId] (Ignore these).
   Future<Set<String>> ignoredKeyIds(DriveID driveId) async => {
         for (final row in await (select(attachedDatabase.driveKeyIdsIgnored)
