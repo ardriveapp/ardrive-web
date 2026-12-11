@@ -438,7 +438,13 @@ class DrivePasswordChange {
     }
     // A record the current password doesn't open: the ring isn't whole.
     if (current.unopenedRecords.isNotEmpty) {
-      return DriveKeyChangeResult.readOnly;
+      // Keys nothing here uses yet: another device's change, under way (an
+      // older one is an orphan, left out when read). Not a dead end: once
+      // it finishes, or within the hour, a change goes ahead.
+      final inUse = await _driveDao.keyIdsInUse(driveId);
+      return current.unopenedRecords.values.any(inUse.contains)
+          ? DriveKeyChangeResult.readOnly
+          : DriveKeyChangeResult.superseded;
     }
 
     // The new password must make no key the drive had: one that opens it
@@ -610,8 +616,10 @@ class DrivePasswordChange {
         }
         // Kept before sending: if the answer is lost, the attempt is known.
         final attempted = _now();
-        await _driveDao.setKeyChangeStep(driveId, change.step,
-            postedAt: attempted);
+        if (!await _driveDao.setKeyChangeStep(driveId, change.step,
+            postedAt: attempted)) {
+          return DriveKeyChangeResult.unavailable;
+        }
         change = change.copyWith(postedAt: attempted);
 
         final String txId;
@@ -675,6 +683,8 @@ class DrivePasswordChange {
     } on _ChangeGone {
       // Detached, forgotten or finished elsewhere meanwhile: nothing to do.
       return DriveKeyChangeResult.unavailable;
+    } on _ChangedElsewhere {
+      return _giveUp(driveId);
     } catch (e) {
       // The record is on Arweave: the next visit writes the entry.
       logger.w('Could not write $driveId under its new key: $e');
@@ -703,7 +713,21 @@ class DrivePasswordChange {
     _records.refresh();
     final posted = await _records.recordsOf(owner, change.driveId);
     final known = {for (final k in sealedFor.earlier) k.id, change.key.id};
-    final movedOn = posted.any((r) => !known.contains(r.sealed.keyId));
+    // Two devices that change one password at once, from the same keys:
+    // the greater Drive-Key-Id wins, as docs/ArweaveFS.md picks the current
+    // key, the same on both, so one of them finishes. Only once this
+    // change's record is posted, and only against a key not yet in use:
+    // one another device has switched to is a change made elsewhere.
+    final isPosted = change.recordTxId != null;
+    final inUse = isPosted
+        ? await _driveDao.keyIdsInUse(change.driveId)
+        : const <String>{};
+    bool beaten(PostedDriveKeyRecord r) =>
+        isPosted &&
+        !inUse.contains(r.sealed.keyId) &&
+        r.sealed.keyId.compareTo(change.key.id) < 0;
+    final movedOn =
+        posted.any((r) => !known.contains(r.sealed.keyId) && !beaten(r));
     for (final record in posted) {
       if (record.sealed.keyId != change.key.id ||
           !_same(record.sealed.iv, change.record.iv) ||
@@ -796,6 +820,12 @@ class DrivePasswordChange {
   }) async {
     final latest = await _arweave.getLatestDriveTx(driveId, owner);
     if (latest == null) throw StateError('the drive was not found');
+    // Written under a key this change doesn't know: another device switched
+    // first. This change gives up rather than fork the drive.
+    final latestKeyId = latest.getTag(driveKeyIdTag) ?? originalDriveKeyId;
+    if (ring.byId(latestKeyId.toLowerCase()) == null) {
+      throw const _ChangedElsewhere();
+    }
     final data = await _arweave.getEntityDataBytes(latest.id);
     DriveEntity? newest;
     DriveKeyVersion? openedWith;
@@ -862,7 +892,22 @@ class DrivePasswordChange {
         return true;
       });
     } catch (_) {
-      await _driveDao.restoreDriveKeyMemory(driveId, held);
+      bool signedIn() {
+        try {
+          stillSignedIn();
+          return true;
+        } on _SignedOut {
+          return false;
+        }
+      }
+
+      // Signed out meanwhile: nothing of this account goes back, and what
+      // the writes put in memory after the clear goes too.
+      if (signedIn()) {
+        await _driveDao.restoreDriveKeyMemory(driveId, held, onlyIf: signedIn);
+      } else {
+        await _driveDao.dropDriveKeyFromMemory(driveId);
+      }
       rethrow;
     }
     if (!wrote) throw const _ChangeGone();
@@ -922,4 +967,9 @@ class _SignedOut implements Exception {
 /// while it was working.
 class _ChangeGone implements Exception {
   const _ChangeGone();
+}
+
+/// The drive was switched to a key this change doesn't know.
+class _ChangedElsewhere implements Exception {
+  const _ChangedElsewhere();
 }

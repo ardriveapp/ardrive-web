@@ -36,11 +36,14 @@ typedef DriveKeyRecordPageReader = Future<DriveKeyRecordPage> Function(
 
 /// A `drive-key` record as posted: sealed, with the transaction it is in.
 class PostedDriveKeyRecord {
-  PostedDriveKeyRecord(this.txId, this.driveId, this.sealed);
+  PostedDriveKeyRecord(this.txId, this.driveId, this.sealed, {this.minedAt});
 
   final String txId;
   final String driveId;
   final SealedDriveKeyRecord sealed;
+
+  /// When its block was mined; null while pending.
+  final DateTime? minedAt;
 }
 
 /// The `drive-key` records of an account (docs/ArweaveFS.md, "Drive key
@@ -55,9 +58,51 @@ class DriveKeyRecordReader {
     required DriveKeyRecordPageReader page,
     required Future<Uint8List> Function(String txId) body,
     Future<int?> Function(String txId)? declaredSize,
+    Future<Set<String>> Function(String driveId)? keyIdsInUse,
+    DateTime Function()? now,
   })  : _page = page,
         _body = body,
-        _declaredSize = declaredSize;
+        _declaredSize = declaredSize,
+        _keyIdsInUse = keyIdsInUse,
+        _now = now ?? DateTime.now;
+
+  /// The key ids [driveId]'s entries, files, folders and this device use.
+  /// A record whose key none of them uses, mined over [orphanAfter] ago, is
+  /// an orphan: left out.
+  final Future<Set<String>> Function(String driveId)? _keyIdsInUse;
+  final DateTime Function() _now;
+
+  /// How long a record's key may go unused before the record is an orphan:
+  /// a change in progress posts its drive entry within minutes of its
+  /// record.
+  ///
+  /// Two devices that changed one password at once leave the loser's record
+  /// behind, its key never written with. Counted, it would make the drive
+  /// read-only and block every later change. Only the owner's wallet posts
+  /// records, so leaving them out gives no one else a say; and the check is
+  /// made on every read, never stored, so a record whose key turns up in use
+  /// counts again.
+  static const orphanAfter = Duration(hours: 1);
+
+  /// Whether a record of [keyId] mined at [minedAt] is an orphan, given
+  /// [inUse].
+  /// Never without [_keyIdsInUse]: not knowing what is in use, nothing
+  /// is left out.
+  bool _isOrphan(String keyId, DateTime? minedAt, Set<String> inUse) =>
+      _keyIdsInUse != null &&
+      !inUse.contains(keyId) &&
+      minedAt != null &&
+      _now().difference(minedAt) > orphanAfter;
+
+  Future<Set<String>> _inUse(String driveId) async =>
+      await _keyIdsInUse?.call(driveId) ?? const {};
+
+  static DateTime? _minedAt(TransactionCommonMixin tx) {
+    final seconds = tx.block?.timestamp;
+    return seconds == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(seconds * 1000, isUtc: true);
+  }
 
   final DriveKeyRecordPageReader _page;
   final Future<Uint8List> Function(String txId) _body;
@@ -113,8 +158,12 @@ class DriveKeyRecordReader {
     String driveId,
   ) async {
     driveId = driveId.toLowerCase();
+    final listed = await _listed(owner, driveId);
+    final inUse = listed.isEmpty ? const <String>{} : await _inUse(driveId);
     final records = <PostedDriveKeyRecord>[];
-    for (final tx in await _listed(owner, driveId)) {
+    for (final tx in listed) {
+      final keyId = _wellFormed(tx, owner, driveId)?.keyId;
+      if (keyId != null && _isOrphan(keyId, _minedAt(tx), inUse)) continue;
       final record = await _read(tx, owner, driveId);
       if (record != null) records.add(record);
     }
@@ -127,11 +176,13 @@ class DriveKeyRecordReader {
   /// read.
   Future<Map<String, String>> keyIdsOf(String owner, String driveId) async {
     driveId = driveId.toLowerCase();
+    final listed = await _listed(owner, driveId);
+    final inUse = listed.isEmpty ? const <String>{} : await _inUse(driveId);
     return {
-      for (final tx in await _listed(owner, driveId))
+      for (final tx in listed)
         if (!_junk.contains(tx.id))
           if (_wellFormed(tx, owner, driveId) case (:final keyId, iv: _))
-            tx.id: keyId,
+            if (!_isOrphan(keyId, _minedAt(tx), inUse)) tx.id: keyId,
     };
   }
 
@@ -292,7 +343,8 @@ class DriveKeyRecordReader {
       _bodies[tx.id] = data;
     }
     return PostedDriveKeyRecord(
-        tx.id, driveId, SealedDriveKeyRecord(keyId, iv, data));
+        tx.id, driveId, SealedDriveKeyRecord(keyId, iv, data),
+        minedAt: _minedAt(tx));
   }
 }
 

@@ -46,6 +46,7 @@ void main() {
     String from = owner,
     String? cipher = 'AES256-GCM',
     String? iv,
+    int? minedAt = 1700000000,
   }) {
     final id = 'record-${txCount++}';
     bodies[id] = body ?? sealed?.data ?? junkBody;
@@ -67,7 +68,7 @@ void main() {
                   .replaceAll('=', ''),
         },
       ],
-      'block': {'height': 100, 'timestamp': 1700000000},
+      'block': minedAt == null ? null : {'height': 100, 'timestamp': minedAt},
     });
   }
 
@@ -109,7 +110,12 @@ void main() {
   // The data sizes the network indexed; null for no lookup at all.
   late Map<String, int>? declaredSizes;
 
-  DriveKeyRecordReader reader() => DriveKeyRecordReader(
+  DriveKeyRecordReader reader(
+          {Future<Set<String>> Function(String)? keyIdsInUse,
+          DateTime Function()? now}) =>
+      DriveKeyRecordReader(
+        keyIdsInUse: keyIdsInUse,
+        now: now,
         page: (owner, {driveId, required after}) async {
           if (listingFails) throw Exception('offline');
           if (after.isEmpty) {
@@ -360,6 +366,92 @@ void main() {
       // (a failed listing is not counted).
       await r.recordsOf(owner, otherDrive);
       expect(listings, 1);
+    });
+  });
+
+  // Two devices that change one password at once leave the loser's record
+  // behind, its key never used. Counted, it would make the drive read-only
+  // and block every later change.
+  group('orphans', () {
+    // 1700000000 is 2023-11-14 22:13:20 UTC.
+    final mined = DateTime.utc(2023, 11, 14, 22, 13, 20);
+    DateTime Function() at(Duration after) => () => mined.add(after);
+    Future<Set<String>> Function(String) using(Set<String> ids) =>
+        (_) async => ids;
+
+    test('a record whose key nothing uses, an hour on, is left out', () async {
+      final k1 = await keyOf(1, keyId1);
+      posted = [
+        await record(2, keyId2, [original, k1]),
+        await record(1, keyId1, [original]),
+      ];
+      final read = reader(
+          keyIdsInUse: using({keyId1}),
+          now: at(const Duration(hours: 1, minutes: 1)));
+
+      expect([
+        for (final r in await read.recordsOf(owner, driveId)) r.sealed.keyId
+      ], [
+        keyId1
+      ]);
+      expect((await read.keyIdsOf(owner, driveId)).values, [keyId1]);
+    });
+
+    test('within the hour, a change under way elsewhere, it counts', () async {
+      posted = [
+        await record(2, keyId2, [original])
+      ];
+      final read =
+          reader(keyIdsInUse: using({}), now: at(const Duration(minutes: 59)));
+
+      expect(await read.recordsOf(owner, driveId), hasLength(1));
+      expect(await read.keyIdsOf(owner, driveId), hasLength(1));
+    });
+
+    test('still pending, it counts', () async {
+      posted = [
+        tx(keyId2, sealed: await seal(2, keyId2, [original]), minedAt: null)
+      ];
+      final read =
+          reader(keyIdsInUse: using({}), now: at(const Duration(days: 30)));
+
+      expect(await read.recordsOf(owner, driveId), hasLength(1));
+    });
+
+    test('a key in use counts, however old its record', () async {
+      posted = [
+        await record(2, keyId2, [original])
+      ];
+      final read = reader(
+          keyIdsInUse: using({keyId2}), now: at(const Duration(days: 30)));
+
+      expect(await read.recordsOf(owner, driveId), hasLength(1));
+      expect(await read.keyIdsOf(owner, driveId), hasLength(1));
+    });
+
+    test('is asked again on every read: a key that comes into use counts',
+        () async {
+      posted = [
+        await record(2, keyId2, [original])
+      ];
+      var inUse = <String>{};
+      final read = reader(
+          keyIdsInUse: (_) async => inUse, now: at(const Duration(days: 30)));
+
+      expect(await read.recordsOf(owner, driveId), isEmpty);
+      inUse = {keyId2};
+      expect(await read.recordsOf(owner, driveId), hasLength(1));
+    });
+
+    test('another wallet\'s records are junk whatever their age', () async {
+      posted = [
+        tx(keyId2,
+            sealed: await seal(2, keyId2, [original]), from: 'someone-else')
+      ];
+      final read = reader(
+          keyIdsInUse: using({keyId2}), now: at(const Duration(minutes: 1)));
+
+      expect(await read.recordsOf(owner, driveId), isEmpty);
     });
   });
 

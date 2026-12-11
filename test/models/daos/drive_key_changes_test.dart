@@ -1,4 +1,3 @@
-import 'dart:typed_data';
 
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/core/crypto/drive_key_change_state.dart';
@@ -172,6 +171,29 @@ void main() {
     expectSame(await db.driveDao.keyChange(driveId, profileKey: profileKey));
   });
 
+  test('a step for a drive with no change moves nothing', () async {
+    expect(
+        await db.driveDao.setKeyChangeStep(driveId, DriveKeyChangeStep.posted),
+        isFalse);
+  });
+
+  test('a step for a change no longer there moves nothing', () async {
+    await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
+    await db.driveDao.detachDrive(driveId);
+    expect(
+        await db.driveDao.setKeyChangeStep(driveId, DriveKeyChangeStep.posted),
+        isFalse);
+  });
+
+  test('detached while a session-only change is saved: not kept', () async {
+    await db.driveDao.forgetDriveKey(driveId, profileKey);
+    await Future.wait([
+      db.driveDao.saveKeyChange(change(), profileKey: profileKey),
+      db.driveDao.detachDrive(driveId),
+    ]);
+    expect(await db.driveDao.hasKeyChange(driveId), isFalse);
+  });
+
   test('is not saved for a drive no longer attached', () async {
     await db.driveDao.detachDrive(driveId);
 
@@ -199,6 +221,37 @@ void main() {
     await db.driveDao.saveKeyChange(change());
     await db.driveDao.clearSessionMemory();
     expect(await db.driveDao.hasKeyChange(driveId), isFalse);
+  });
+
+  test(
+      'the keys in use count its change in progress, items held for a key '
+      'and the contents keys of files', () async {
+    expect(await db.driveDao.keyIdsInUse(driveId), isNot(contains(keyId)));
+
+    await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
+    expect(await db.driveDao.keyIdsInUse(driveId), contains(keyId));
+    await db.driveDao.deleteKeyChange(driveId);
+
+    await db.driveDao.addHeldTxs(
+        driveId, {'held-tx': '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f'});
+    await db.into(db.fileRevisions).insert(FileRevisionsCompanion.insert(
+          fileId: 'file',
+          driveId: driveId,
+          name: 'file',
+          parentFolderId: 'root',
+          size: 1,
+          lastModifiedDate: DateTime(2026),
+          metadataTxId: 'meta',
+          dataTxId: 'data',
+          action: 'create',
+          dataDriveKeyId: const Value('2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a'),
+        ));
+    expect(
+        await db.driveDao.keyIdsInUse(driveId),
+        containsAll([
+          '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f',
+          '2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a',
+        ]));
   });
 
   test('done: deleted', () async {

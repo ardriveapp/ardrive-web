@@ -141,9 +141,13 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
 
   /// Puts back what [driveKeyMemory] read: a write that rolled back leaves
   /// memory as it found it.
+  ///
+  /// Nothing is put back once [onlyIf] fails (signed out meanwhile).
   Future<void> restoreDriveKeyMemory(
-      DriveID driveId, ({DriveKey? key, DriveKeyRing? ring}) held) async {
+      DriveID driveId, ({DriveKey? key, DriveKeyRing? ring}) held,
+      {bool Function()? onlyIf}) async {
     await _vaultsReady;
+    if (!(onlyIf?.call() ?? true)) return;
     final key = held.key;
     if (key == null) {
       await _driveKeyVault.remove(driveId);
@@ -240,6 +244,14 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
       // during the delete cleared memory, and nothing is put back.
       if (!(onlyIf?.call() ?? true)) return false;
       _keyChangesInMemory[driveId] = change;
+      // Then the drive again: a detach that committed meanwhile dropped
+      // memory before this write, so this one is taken back.
+      if (!await _isAttached(driveId)) {
+        if (identical(_keyChangesInMemory[driveId], change)) {
+          _keyChangesInMemory.remove(driveId);
+        }
+        return false;
+      }
       return true;
     }
     final box = await wrapDriveKey(
@@ -285,7 +297,10 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
 
   /// Moves [driveId]'s change on to [step], posted in [recordTxId] at
   /// [postedAt] when given. Nothing when no change is saved for it.
-  Future<void> setKeyChangeStep(
+  ///
+  /// Returns false when [driveId] has no change to move on (detached, or
+  /// finished, meanwhile).
+  Future<bool> setKeyChangeStep(
     DriveID driveId,
     DriveKeyChangeStep step, {
     String? recordTxId,
@@ -295,15 +310,16 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     if (inMemory != null) {
       _keyChangesInMemory[driveId] = inMemory.copyWith(
           step: step, recordTxId: recordTxId, postedAt: postedAt);
-      return;
+      return true;
     }
-    await (update(attachedDatabase.driveKeyChanges)
+    final updated = await (update(attachedDatabase.driveKeyChanges)
           ..where((c) => c.driveId.equals(driveId)))
         .write(DriveKeyChangesCompanion(
       step: Value(step.name),
       recordTxId: recordTxId != null ? Value(recordTxId) : const Value.absent(),
       postedAt: postedAt != null ? Value(postedAt) : const Value.absent(),
     ));
+    return updated > 0;
   }
 
   /// The changes in progress on this device. One saved on disk that
@@ -508,6 +524,35 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
               mode: InsertMode.insertOrIgnore,
             ));
       });
+
+  /// Every key id [driveId] is known to use on this device: named by its
+  /// stored entries, files and folders (as their own key or their
+  /// contents'), by items held for a key, by the keys this device holds,
+  /// and by a password change in progress here. A drive key record whose
+  /// key is none of these may be an orphan ([DriveKeyRecordReader]).
+  Future<Set<String>> keyIdsInUse(DriveID driveId) async {
+    final rows = await customSelect(
+      'SELECT driveKeyId AS id FROM drive_revisions WHERE driveId = ?1'
+      ' UNION SELECT driveKeyId FROM folder_revisions WHERE driveId = ?1'
+      ' UNION SELECT driveKeyId FROM file_revisions WHERE driveId = ?1'
+      ' UNION SELECT dataDriveKeyId FROM file_revisions WHERE driveId = ?1'
+      ' UNION SELECT keyId FROM drives_held_for_keys WHERE driveId = ?1',
+      variables: [Variable.withString(driveId)],
+      readsFrom: {
+        driveRevisions,
+        folderRevisions,
+        fileRevisions,
+        attachedDatabase.drivesHeldForKeys,
+      },
+    ).get();
+    return {
+      for (final r in rows)
+        if (r.readNullable<String>('id') case final String id) id,
+      ...?_ringsInMemory[driveId]?.keys.map((k) => k.id),
+      ...await _storedKeyIds(driveId),
+      if (await keyChangeKeyId(driveId) case final String id) id,
+    };
+  }
 
   /// The key IDs the person chose to ignore on [driveId] (Ignore these).
   Future<Set<String>> ignoredKeyIds(DriveID driveId) async => {
