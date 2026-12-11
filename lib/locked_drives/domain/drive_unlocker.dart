@@ -410,6 +410,7 @@ class DriveUnlocker {
     for (final drive in drives) {
       final driveId = drive.tx.getTag(EntityTag.driveId);
       if (driveId == null ||
+          !gcmLabelled(drive.tx) ||
           forgotten.contains(driveId) ||
           _session.holdsSignatureFor(owner, driveId) ||
           _session.walletDeclined(owner, driveId) ||
@@ -464,6 +465,14 @@ class DriveUnlocker {
       return DateTime.fromMillisecondsSinceEpoch(0);
     }
   }
+
+  /// Whether [driveTx] is labelled as drive metadata is written: AES256-GCM
+  /// with an IV. Nothing else can prove a password ([openWithKey]), so a
+  /// drive that isn't is never put in a batch signature: the wallet is not
+  /// asked to approve a signature it might not need.
+  static bool gcmLabelled(TransactionCommonMixin driveTx) =>
+      driveTx.getTag(EntityTag.cipher) == Cipher.aes256gcm &&
+      driveTx.getTag(EntityTag.cipherIv) != null;
 
   /// Decrypts the drive metadata [data] of [driveTx] with [key].
   ///
@@ -556,8 +565,7 @@ class DriveUnlocker {
       // (see [openWithKey]): said before the wallet is asked to sign or
       // Argon2id runs for nothing. A changed drive is not refused here: its
       // ring may still open an earlier entry of the history.
-      if (driveTx.getTag(EntityTag.cipher) != Cipher.aes256gcm ||
-          driveTx.getTag(EntityTag.cipherIv) == null) {
+      if (!gcmLabelled(driveTx)) {
         return const DriveKeyAttempt.failed(DriveUnlockFailure.unavailable);
       }
       return _tryOriginalKey(
@@ -1355,7 +1363,8 @@ class DriveUnlocker {
         wallet: wallet,
         driveIds: [
           for (final (id, type) in [
-            (driveId, _signatureTypeOf(metadata.tx)),
+            if (gcmLabelled(metadata.tx))
+              (driveId, _signatureTypeOf(metadata.tx)),
             for (final other in others)
               (other, lockedTypes[other] ?? DriveSignatureType.v1),
           ])
