@@ -36,11 +36,14 @@ typedef DriveKeyRecordPageReader = Future<DriveKeyRecordPage> Function(
 
 /// A `drive-key` record as posted: sealed, with the transaction it is in.
 class PostedDriveKeyRecord {
-  PostedDriveKeyRecord(this.txId, this.driveId, this.sealed);
+  PostedDriveKeyRecord(this.txId, this.driveId, this.sealed, {this.minedAt});
 
   final String txId;
   final String driveId;
   final SealedDriveKeyRecord sealed;
+
+  /// When its block was mined; null while pending.
+  final DateTime? minedAt;
 }
 
 /// The `drive-key` records of an account (docs/ArweaveFS.md, "Drive key
@@ -55,9 +58,85 @@ class DriveKeyRecordReader {
     required DriveKeyRecordPageReader page,
     required Future<Uint8List> Function(String txId) body,
     Future<int?> Function(String txId)? declaredSize,
+    Future<Set<String>> Function(String driveId)? keyIdsInUse,
+    Future<Set<String>> Function(
+            String owner, String driveId, Iterable<String> keyIds)?
+        keyIdsNamedOnChain,
+    DateTime Function()? now,
   })  : _page = page,
         _body = body,
-        _declaredSize = declaredSize;
+        _declaredSize = declaredSize,
+        _keyIdsInUse = keyIdsInUse,
+        _keyIdsNamedOnChain = keyIdsNamedOnChain,
+        _now = now ?? DateTime.now;
+
+  /// The key ids [driveId]'s entries, files, folders and this device use
+  /// here. Not enough alone: a device that hasn't synced since a change
+  /// (or a new one) uses none of the new keys yet.
+  final Future<Set<String>> Function(String driveId)? _keyIdsInUse;
+
+  /// Which of the given key ids a drive entry of the drive names on chain:
+  /// a finished change always posts one. A record whose key neither this
+  /// device nor any drive entry uses, mined over [orphanAfter] ago, is an
+  /// orphan: left out.
+  final Future<Set<String>> Function(
+          String owner, String driveId, Iterable<String> keyIds)?
+      _keyIdsNamedOnChain;
+  final DateTime Function() _now;
+
+  /// How long a record's key may go unused before the record is an orphan:
+  /// a change in progress posts its drive entry within minutes of its
+  /// record.
+  ///
+  /// Two devices that changed one password at once leave the loser's record
+  /// behind, its key never written with. Counted, it would make the drive
+  /// read-only and block every later change. Only the owner's wallet posts
+  /// records, so leaving them out gives no one else a say; and the check is
+  /// made on every read, never stored, so a record whose key turns up in use
+  /// counts again.
+  static const orphanAfter = Duration(hours: 1);
+
+  /// The orphans among [listed]: records of keys used neither on this
+  /// device nor by any drive entry on chain, mined over [orphanAfter] ago.
+  /// None when either can't be told (no callbacks, or the chain couldn't be
+  /// asked): not knowing, nothing is left out.
+  Future<Set<String>> _orphanKeyIds(
+      String owner, String driveId, List<TransactionCommonMixin> listed) async {
+    final local = _keyIdsInUse;
+    final onChain = _keyIdsNamedOnChain;
+    if (local == null || onChain == null || listed.isEmpty) return const {};
+    final inUse = await local(driveId);
+    // A key with any record pending or within the hour (a repost of the
+    // same bytes, say) is no orphan, however old its other records.
+    final young = {
+      for (final tx in listed)
+        if (_wellFormed(tx, owner, driveId) case (:final keyId, iv: _))
+          if (!_isOld(_minedAt(tx))) keyId,
+    };
+    final candidates = {
+      for (final tx in listed)
+        if (_wellFormed(tx, owner, driveId) case (:final keyId, iv: _))
+          if (!inUse.contains(keyId) && !young.contains(keyId)) keyId,
+    };
+    if (candidates.isEmpty) return const {};
+    try {
+      final named = await onChain(owner, driveId, candidates);
+      return candidates.difference(named);
+    } catch (e) {
+      logger.w('Could not check which keys $driveId uses; keeping all: $e');
+      return const {};
+    }
+  }
+
+  bool _isOld(DateTime? minedAt) =>
+      minedAt != null && _now().difference(minedAt) > orphanAfter;
+
+  static DateTime? _minedAt(TransactionCommonMixin tx) {
+    final seconds = tx.block?.timestamp;
+    return seconds == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(seconds * 1000, isUtc: true);
+  }
 
   final DriveKeyRecordPageReader _page;
   final Future<Uint8List> Function(String txId) _body;
@@ -113,8 +192,12 @@ class DriveKeyRecordReader {
     String driveId,
   ) async {
     driveId = driveId.toLowerCase();
+    final listed = await _listed(owner, driveId);
+    final orphans = await _orphanKeyIds(owner, driveId, listed);
     final records = <PostedDriveKeyRecord>[];
-    for (final tx in await _listed(owner, driveId)) {
+    for (final tx in listed) {
+      final keyId = _wellFormed(tx, owner, driveId)?.keyId;
+      if (keyId != null && orphans.contains(keyId)) continue;
       final record = await _read(tx, owner, driveId);
       if (record != null) records.add(record);
     }
@@ -127,11 +210,13 @@ class DriveKeyRecordReader {
   /// read.
   Future<Map<String, String>> keyIdsOf(String owner, String driveId) async {
     driveId = driveId.toLowerCase();
+    final listed = await _listed(owner, driveId);
+    final orphans = await _orphanKeyIds(owner, driveId, listed);
     return {
-      for (final tx in await _listed(owner, driveId))
+      for (final tx in listed)
         if (!_junk.contains(tx.id))
           if (_wellFormed(tx, owner, driveId) case (:final keyId, iv: _))
-            tx.id: keyId,
+            if (!orphans.contains(keyId)) tx.id: keyId,
     };
   }
 
@@ -292,7 +377,8 @@ class DriveKeyRecordReader {
       _bodies[tx.id] = data;
     }
     return PostedDriveKeyRecord(
-        tx.id, driveId, SealedDriveKeyRecord(keyId, iv, data));
+        tx.id, driveId, SealedDriveKeyRecord(keyId, iv, data),
+        minedAt: _minedAt(tx));
   }
 }
 

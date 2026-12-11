@@ -397,6 +397,18 @@ abstract class SyncRepository {
     /// session.
     DriveUnlocker? driveUnlocker,
 
+    /// Continues this device's drive password changes in progress
+    /// (DrivePasswordChange.resume). Run before drives are discovered and
+    /// before each sync, so a record that arrived is acted on before a sync
+    /// finds it.
+    Future<void> Function(Wallet wallet, SecretKey? cipherKey)?
+        resumeKeyChanges,
+
+    /// How long a sync waits for those changes to go on; a post still under
+    /// way goes on, and the next pass looks at it again.
+    @visibleForTesting
+    Duration resumeKeyChangesWait = const Duration(seconds: 20),
+
     /// Replaces [_txStatusUpdateTimeout] so a test need not wait thirty seconds.
     @visibleForTesting Duration? statusUpdateTimeout,
 
@@ -413,6 +425,8 @@ abstract class SyncRepository {
       snapshotValidationService: snapshotValidationService,
       userPreferencesRepository: userPreferencesRepository,
       driveStateSyncSource: driveStateSyncSource,
+      resumeKeyChanges: resumeKeyChanges,
+      resumeKeyChangesWait: resumeKeyChangesWait,
       driveUnlocker: driveUnlocker ??
           DriveUnlocker(
             crypto: ArDriveCrypto(),
@@ -533,6 +547,11 @@ class _SyncRepository implements SyncRepository {
 
   /// [DriveDao.rewalksOf] each drive when its sync began.
   final Map<String, int?> _rewalksAtStartByDrive = {};
+
+  /// [DriveDao.rewalksSnapshot] taken before this sync read its drives'
+  /// positions: a key that joins between that read and the drive's walk
+  /// (a password change finishing) still sends the drive back to the start.
+  Map<String, int>? _rewalksBeforeRead;
 
   /// Where a finished sync leaves [driveId]: [height], unless a key joined
   /// its ring during the sync and sent it back to the start. Then 0, so the
@@ -718,7 +737,12 @@ class _SyncRepository implements SyncRepository {
     required DriveUnlocker driveUnlocker,
     required Duration statusUpdateTimeout,
     required Duration statusBatchTimeout,
-  })  : _statusUpdateTimeout = statusUpdateTimeout,
+    Future<void> Function(Wallet wallet, SecretKey? cipherKey)?
+        resumeKeyChanges,
+    required Duration resumeKeyChangesWait,
+  })  : _resumeKeyChanges = resumeKeyChanges,
+        _resumeKeyChangesWait = resumeKeyChangesWait,
+        _statusUpdateTimeout = statusUpdateTimeout,
         _statusBatchTimeout = statusBatchTimeout,
         _driveStateSyncSource = driveStateSyncSource,
         _driveUnlocker = driveUnlocker,
@@ -728,6 +752,38 @@ class _SyncRepository implements SyncRepository {
         _snapshotValidationService = snapshotValidationService,
         _batchProcessor = batchProcessor,
         _userPreferencesRepository = userPreferencesRepository;
+
+  final Future<void> Function(Wallet wallet, SecretKey? cipherKey)?
+      _resumeKeyChanges;
+
+  final Duration _resumeKeyChangesWait;
+
+  /// See [SyncRepository]'s `resumeKeyChanges`. Never stops a sync.
+
+  Future<void> _resumeKeyChangesFor(Wallet? wallet, SecretKey? cipherKey,
+      {SyncCancellationToken? token}) async {
+    final resume = _resumeKeyChanges;
+    if (resume == null || wallet == null || (token?.isCancelled ?? false)) {
+      return;
+    }
+    Future<void> run() async {
+      try {
+        // A sync waits this long at most: a post still under way goes on,
+        // and the next pass looks at it again.
+        await resume(wallet, cipherKey).timeout(_resumeKeyChangesWait);
+      } on TimeoutException {
+        logger.w('A drive password change is still under way; syncing on');
+      } catch (e, stackTrace) {
+        logger.e('Could not continue a drive password change', e, stackTrace);
+      }
+    }
+
+    // Stop releases the sync at once; the change itself goes on.
+    await Future.any([
+      run(),
+      if (token != null) token.whenCancelled,
+    ]);
+  }
 
   @override
   Stream<SyncProgress> syncAllDrives({
@@ -758,6 +814,9 @@ class _SyncRepository implements SyncRepository {
     // before any drive is looked at and before any early return: one kept
     // from an earlier sync, or from Unlock, could miss a newer record.
     _driveUnlocker.refreshKeyRecords();
+    await _resumeKeyChangesFor(wallet, cipherKey, token: token);
+    // Stopped during that wait: the sync ends as stopped, the change goes on.
+    token.checkCancellation();
 
     // Names a snapshot damaged before snapshots were read as UTF-8 - see
     // [DriveDao.repairMisdecodedNames]. Once per device, before anything
@@ -780,6 +839,7 @@ class _SyncRepository implements SyncRepository {
     }
 
     // Sync the contents of each drive attached in the app.
+    _rewalksBeforeRead = _driveDao.rewalksSnapshot();
     var drives = await _driveDao.allDrives().map((d) => d).get();
 
     // Narrowed to the drives asked for. Named for what it does rather
@@ -1564,6 +1624,7 @@ class _SyncRepository implements SyncRepository {
     final syncProgressController = MonotonicProgressSink();
 
     // Get the specific drive
+    _rewalksBeforeRead = _driveDao.rewalksSnapshot();
     final drive = await _driveDao.driveById(driveId: driveId).getSingleOrNull();
     if (drive == null) {
       yield syncProgressController.raise(SyncProgress.emptySyncCompleted());
@@ -2396,6 +2457,7 @@ class _SyncRepository implements SyncRepository {
     void Function(int read, int found)? onDriveRead,
     void Function(int unlocked, int total)? onDriveUnlocked,
   }) async {
+    await _resumeKeyChangesFor(wallet, cipherKey);
     // This syncs in the latest info on drives owned by the user and will be overwritten
     // below when the full sync process is ran.
     //
@@ -2496,7 +2558,7 @@ class _SyncRepository implements SyncRepository {
     // Before the rows are written, so none of them stores these keys.
     for (final entry in openedForSessionOnly.entries) {
       await _driveDao.keepDriveKeyForSession(
-          driveId: entry.key, driveKey: entry.value);
+          driveId: entry.key, driveKey: entry.value, profileKey: cipherKey);
     }
 
     final walletAddress = await wallet.getAddress();
@@ -3033,7 +3095,9 @@ class _SyncRepository implements SyncRepository {
     void Function()? onMetadataFetchProgress,
   }) async* {
     final token = cancellationToken ?? SyncCancellationToken();
-    _rewalksAtStartByDrive[driveId] = _driveDao.rewalksOf(driveId);
+    final before = _rewalksBeforeRead;
+    _rewalksAtStartByDrive[driveId] =
+        before != null ? before[driveId] : _driveDao.rewalksOf(driveId);
 
     /// Variables to count the current drive's progress information
     final drive = await _driveDao.driveById(driveId: driveId).getSingle();

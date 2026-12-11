@@ -187,6 +187,14 @@ class SyncCubit extends Cubit<SyncState> {
   SyncProgress _syncProgress = SyncProgress.initial();
   SyncCancellationToken? _currentSyncToken;
 
+  /// [work], or [SyncCancelledException] as soon as [token] is cancelled:
+  /// Stop releases this sync at once. [work] itself goes on (drive
+  /// discovery is shared, and a password change it continues isn't
+  /// abandoned mid-post).
+  static Future<void> _untilStopped(
+          Future<void> work, SyncCancellationToken? token) =>
+      token == null ? work : token.orStop(work);
+
   /// What the last sync to **examine** each drive reported for it: the
   /// transaction ids it could not read, empty when it read everything.
   ///
@@ -1277,15 +1285,17 @@ class SyncCubit extends Cubit<SyncState> {
         // skipped and the rest sync. A sync the user started may ask the
         // wallet again for drives whose prompt was cancelled earlier; a
         // background one never brings a dismissed prompt back.
-        await _syncRepository.updateUserDrives(
-          wallet: wallet,
-          password: password,
-          cipherKey: profile.user.cipherKey,
-          askWalletAgain: askWalletAgain ??
-              (askWalletAgainFor == null &&
-                  trigger == SyncTrigger.userInitiated),
-          askWalletAgainFor: askWalletAgainFor,
-        );
+        await _untilStopped(
+            _syncRepository.updateUserDrives(
+              wallet: wallet,
+              password: password,
+              cipherKey: profile.user.cipherKey,
+              askWalletAgain: askWalletAgain ??
+                  (askWalletAgainFor == null &&
+                      trigger == SyncTrigger.userInitiated),
+              askWalletAgainFor: askWalletAgainFor,
+            ),
+            _currentSyncToken);
         driveListRead = true;
 
         // Clear status message after discovery completes
@@ -1576,13 +1586,15 @@ class SyncCubit extends Cubit<SyncState> {
         // Load drive keys so private drives can be decrypted. The user asked
         // for this drive, so its wallet prompt may come back if it was
         // cancelled - this drive's only.
-        await _syncRepository.updateUserDrives(
-          wallet: wallet,
-          password: password,
-          cipherKey: cipherKey,
-          askWalletAgainFor:
-              trigger == SyncTrigger.userInitiated ? [driveId] : null,
-        );
+        await _untilStopped(
+            _syncRepository.updateUserDrives(
+              wallet: wallet,
+              password: password,
+              cipherKey: cipherKey,
+              askWalletAgainFor:
+                  trigger == SyncTrigger.userInitiated ? [driveId] : null,
+            ),
+            _currentSyncToken);
       }
 
       _promptToSnapshotBloc.add(const SyncRunning(isRunning: true));

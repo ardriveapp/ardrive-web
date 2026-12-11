@@ -1632,6 +1632,35 @@ class ArweaveService {
     );
   }
 
+  /// Which of [keyIds] a drive entry of [driveId] by [owner] names: the
+  /// keys a finished password change switched the drive to. Throws when
+  /// GraphQL can't answer.
+  Future<Set<String>> driveKeyIdsNamedByEntries(
+    String owner,
+    String driveId,
+    Iterable<String> keyIds,
+  ) async {
+    final named = <String>{};
+    // One key at a time: any entry naming it is enough, and a page full of
+    // another key's entries can't hide it.
+    for (final keyId in keyIds.toSet()) {
+      final data = (await graphQLRetry.execute(DriveEntitiesUnderKeysQuery(
+        variables: DriveEntitiesUnderKeysArguments(
+          ownerAddress: owner,
+          driveId: driveId,
+          keyIds: [keyId],
+        ),
+      )))
+          .data;
+      if (data == null) throw StateError('GraphQL returned no data');
+      if (data.transactions.edges.any((e) => e.node.tags
+          .any((t) => t.name == 'Drive-Key-Id' && t.value == keyId))) {
+        named.add(keyId);
+      }
+    }
+    return named;
+  }
+
   /// The size of [txId]'s data as the network indexed it. Null when the
   /// transaction isn't found; throws when the query fails.
   Future<int?> declaredDataSize(String txId) async {

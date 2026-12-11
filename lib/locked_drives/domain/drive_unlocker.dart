@@ -799,6 +799,20 @@ class DriveUnlocker {
   }
 
   /// The wallet's signature for [driveId], from the session or the wallet.
+  /// The wallet's v2 signature for [driveId], which a drive's newer keys
+  /// are made from: the session's, or asked for now.
+  Future<({Uint8List? signature, DriveUnlockFailure? failure})> v2SignatureFor({
+    required Wallet wallet,
+    required String driveId,
+  }) async =>
+      _signatureFor(
+        wallet: wallet,
+        owner: await wallet.getAddress(),
+        driveId: driveId,
+        type: DriveSignatureType.v2,
+        mayAskWallet: true,
+      );
+
   Future<({Uint8List? signature, DriveUnlockFailure? failure})> _signatureFor({
     required Wallet wallet,
     required String owner,
@@ -1052,6 +1066,10 @@ class DriveUnlocker {
     // lock the drive on every pass.
     final known = (await _driveDao.unopenedKeyRecords(driveId)).keys.toSet();
     final ignored = await _driveDao.ignoredKeyIds(driveId);
+    // This device's own password change, on its way: its record is not a
+    // change made elsewhere, and the drive keeps its key until the change
+    // reads it back (DrivePasswordChange).
+    final ownChange = await _driveDao.keyChangeKeyId(driveId);
     // Set when a key this device holds is found no longer current, with
     // the records that showed it.
     var stale = false;
@@ -1077,6 +1095,7 @@ class DriveUnlocker {
         for (final r in postedKeyIds.entries)
           if (!known.contains(r.key) &&
               !ignored.contains(r.value) &&
+              r.value != ownChange &&
               ring?.byId(r.value) == null)
             r.key,
       ];
@@ -1634,7 +1653,7 @@ class DriveUnlocker {
       await _driveDao.allowRememberingDriveKey(driveId);
     } else {
       await _driveDao.keepDriveKeyForSession(
-          driveId: driveId, driveKey: attempt.key!);
+          driveId: driveId, driveKey: attempt.key!, profileKey: profileKey);
     }
 
     // In memory first: the row write below then stores the whole ring with
