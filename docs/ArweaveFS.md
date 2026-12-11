@@ -307,6 +307,8 @@ data      = AES-256-GCM(key = recordKey, iv = Cipher-IV, plain,
 
 Absent, the file key that opens the metadata opens the data. A writer copies `dataKey` to every later revision of the file until new data is uploaded, and never writes it on a public file.
 
+A Drive State artifact carries both per row, inside its encrypted payload: a row's `Drive-Key-Id` in its `customGQLTags` and a file's `dataKey` in its `customJsonMetadata` (see `docs/DRIVE_STATE_ARTIFACT.md`, "Drive key versions").
+
 Rules for a reader:
 
 - Query the owner's `drive-key` entities. Try the password on **every** one of a drive's entities, not only the latest. One that doesn't open is ignored, as long as another does: an entity nobody can open must not lock a drive.

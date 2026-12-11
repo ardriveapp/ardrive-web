@@ -397,8 +397,8 @@ void main() {
   });
 
   test(
-      'a drive with key versions does not read a drive state artifact, whose '
-      "rows don't say which key each was written with", () async {
+      'a drive with key versions reads drive state artifacts: their rows say '
+      'which key each was written with', () async {
     final discovery = _CountingDiscovery();
     when(() => configService.config).thenReturn(AppConfig(
       allowedDataItemSizeForTurbo: 0,
@@ -427,7 +427,7 @@ void main() {
 
     await db.driveDao.markKeyVersions(driveId);
     await syncToCompletion();
-    expect(discovery.calls, 0);
+    expect(discovery.calls, 1);
   });
 
   test(

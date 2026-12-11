@@ -1,4 +1,5 @@
 import 'package:ardrive_utils/ardrive_utils.dart' show DrivePrivacyTag;
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:cryptography/cryptography.dart' show SecretKey;
 
 /// How one drive's state artifact is protected — the drive key, or nothing at
@@ -58,6 +59,12 @@ sealed class DriveStateProtection {
   static DriveStateProtectionResult forDrive({
     required String privacy,
     required SecretKey? driveKey,
+
+    /// Every key of the drive this device holds, for reading an artifact of
+    /// a drive whose password changed: it is opened with the key its
+    /// `Drive-Key-Id` tag names, and its rows' key ids are checked against
+    /// these. Null reads as the one key, [driveKey].
+    DriveKeyRing? ring,
   }) {
     switch (privacy) {
       case DrivePrivacyTag.private:
@@ -69,7 +76,7 @@ sealed class DriveStateProtection {
           );
         }
         return DriveStateProtectionResult.resolved(
-          DriveStateEncrypted._(driveKey),
+          DriveStateEncrypted._(driveKey, ring: ring),
         );
 
       case DrivePrivacyTag.public:
@@ -110,11 +117,26 @@ sealed class DriveStateProtection {
 /// A private drive's artifact, encrypted under the drive key, or a private
 /// page's catalog, under its catalog key.
 final class DriveStateEncrypted extends DriveStateProtection {
-  const DriveStateEncrypted._(this.driveKey) : super._();
+  const DriveStateEncrypted._(this.driveKey, {this.ring}) : super._();
 
   /// The drive key, or a catalog's key. Never leaves this object, and never
   /// travels in a payload.
   final SecretKey driveKey;
+
+  /// See [DriveStateProtection.forDrive]. Null for a catalog, and for a
+  /// drive read with its one key.
+  final DriveKeyRing? ring;
+
+  /// The protection to open an artifact tagged `Drive-Key-Id: keyId` with
+  /// (null when untagged: the original key), or null when this device holds
+  /// no such key.
+  DriveStateEncrypted? underKey(String? keyId) {
+    final ring = this.ring;
+    if (ring == null) return keyId == null ? this : null;
+    final version = ring.byId(keyId ?? originalDriveKeyId);
+    if (version == null) return null;
+    return DriveStateEncrypted._(version.key, ring: ring);
+  }
 
   @override
   bool get isEncrypted => true;

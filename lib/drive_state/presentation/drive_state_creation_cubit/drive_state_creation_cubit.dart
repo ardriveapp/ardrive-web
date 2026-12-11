@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/blocs/fs_entry_snapshots/models/snapshot_display_item.dart';
 import 'package:ardrive/blocs/upload/upload_cubit.dart' show UploadMethod;
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/drive_state/domain/drive_state_creation_service.dart';
 import 'package:ardrive/drive_state/domain/drive_state_publish_cost.dart';
 import 'package:ardrive/drive_state/domain/drive_state_uploader.dart';
@@ -171,15 +172,40 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
       // decision either: the service reads the drive row and resolves what may
       // be built from the row's own `privacy` column. A caller that decided
       // for itself would be a second place the two could disagree.
-      final driveKey = await _driveDao.getDriveKey(
-        driveId,
-        profile.user.cipherKey,
-      );
+      // The newest key, as every write to the drive uses
+      // (docs/ArweaveFS.md, "Drive key versions"): the artifact is sealed
+      // under it and names it, and its rows name theirs.
+      final DriveWriteKey? writeKey;
+      try {
+        writeKey = await DriveWriteKeys(driveDao: _driveDao).forDrive(
+          driveId,
+          profileKey: profile.user.cipherKey,
+        );
+      } on DriveWriteKeyException catch (e) {
+        // A private drive this device holds no key for (locked), or a drive
+        // detached meanwhile: told as the service would tell them, not as a
+        // failure.
+        if (isClosed) return;
+        logger.i('[drive-state] no write key for $driveId: ${e.message}');
+        emit(e.driveNotAttached
+            ? DriveStateCreationRefused(
+                refusal: DriveStateCreationRefusal.driveNotFound,
+                reason: 'This drive is not in your local database.',
+              )
+            : DriveStateCreationRefused(
+                refusal: DriveStateCreationRefusal.protectionUnavailable,
+                reason: 'This drive is private and its key is not available, '
+                    'so its state cannot be sealed.',
+              ));
+        return;
+      }
       if (isClosed) return;
 
       final result = await _service.prepare(
         driveId: driveId,
-        driveKey: driveKey?.key,
+        driveKey: writeKey?.key,
+        driveKeyId: writeKey?.keyId,
+        rowKeys: writeKey,
         wallet: profile.user.wallet,
         isCancelled: () => isClosed,
       );

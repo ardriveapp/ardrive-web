@@ -890,31 +890,13 @@ class ArweaveService {
   Future<void> _matchDataKey(FileEntity file, DriveKeyRing ring) async {
     final dataKey = file.dataKey;
     if (dataKey == null) return;
-    final List<int> bytes;
-    try {
-      bytes = base64Url.decode(base64Url.normalize(dataKey));
-    } catch (_) {
-      file.dataDriveKeyId = FileEntity.dataKeyUnmatched;
-      return;
-    }
-    for (final k in ring.keys) {
-      final derived =
-          await (await _crypto.deriveFileKey(k.key, file.id!)).extractBytes();
-      if (_sameBytes(derived, bytes)) {
-        file.dataDriveKeyId = k.id;
-        return;
-      }
-    }
-    file.dataDriveKeyId = FileEntity.dataKeyUnmatched;
-  }
-
-  static bool _sameBytes(List<int> a, List<int> b) {
-    if (a.length != b.length) return false;
-    var diff = 0;
-    for (var i = 0; i < a.length; i++) {
-      diff |= a[i] ^ b[i];
-    }
-    return diff == 0;
+    file.dataDriveKeyId = await ringKeyIdOfDataKey(
+          dataKey,
+          fileId: file.id!,
+          ring: ring,
+          crypto: _crypto,
+        ) ??
+        FileEntity.dataKeyUnmatched;
   }
 
   /// Get the metadata of transactions

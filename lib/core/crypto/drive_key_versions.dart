@@ -411,3 +411,27 @@ bool _same(List<int> a, List<int> b) {
   }
   return diff == 0;
 }
+
+/// The id of the key on [ring] whose file key for [fileId] is [dataKey]
+/// (base64url), or null when none is: a `dataKey` read from a file's
+/// metadata, by sync or from a drive state artifact.
+Future<String?> ringKeyIdOfDataKey(
+  String dataKey, {
+  required String fileId,
+  required DriveKeyRing? ring,
+  ArDriveCrypto? crypto,
+}) async {
+  final List<int> bytes;
+  try {
+    bytes = base64Url.decode(base64Url.normalize(dataKey));
+  } on FormatException {
+    return null;
+  }
+  crypto ??= ArDriveCrypto();
+  for (final k in ring?.keys ?? const <DriveKeyVersion>[]) {
+    final derived =
+        await (await crypto.deriveFileKey(k.key, fileId)).extractBytes();
+    if (_same(derived, bytes)) return k.id;
+  }
+  return null;
+}

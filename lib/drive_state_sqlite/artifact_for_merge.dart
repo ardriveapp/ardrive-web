@@ -24,6 +24,7 @@ library;
 
 import 'package:ardrive/drive_state/data/drive_state_export.dart';
 import 'package:ardrive/drive_state/domain/drive_state_format_version.dart';
+import 'package:ardrive/drive_state_sqlite/artifact_key_ids.dart';
 import 'package:ardrive/drive_state_sqlite/drive_state_artifact_schema.dart';
 import 'package:drift/drift.dart';
 
@@ -286,6 +287,8 @@ Future<ArtifactForMerge> readArtifactForMerge(
         customJsonMetadata: r.readNullable<String>('customJsonMetadata'),
         customGQLTags: r.readNullable<String>('customGQLTags'),
         isHidden: _bool(r, 'isHidden'),
+        // Added by readArtifactKeyIds; absent if it didn't run.
+        driveKeyId: r.data['driveKeyId'] as String?,
       ),
   ];
 
@@ -381,11 +384,27 @@ String _value(String column, {String from = ''}) =>
 /// For the revision tables and `licenses`: their keys contain their version,
 /// so the artifact can only add (see the merge's class comment).
 String artifactInsertOrIgnoreSql(String alias, String table) {
-  final columns = artifactCopiedColumns[table]!;
-  return 'INSERT OR IGNORE INTO main.$table (${columns.keys.join(', ')}) '
-      'SELECT ${columns.keys.map(_value).join(', ')} '
+  final columns = [
+    ...artifactCopiedColumns[table]!.keys.map(_value),
+    ..._keyIdColumns(table),
+  ];
+  final names = [
+    ...artifactCopiedColumns[table]!.keys,
+    ..._keyIdColumns(table),
+  ];
+  return 'INSERT OR IGNORE INTO main.$table (${names.join(', ')}) '
+      'SELECT ${columns.join(', ')} '
       'FROM $alias.$table ORDER BY rowid';
 }
+
+/// The key id columns `readArtifactKeyIds` added to [table], if any: which of
+/// the drive's keys each row is under (artifact_key_ids.dart).
+List<String> _keyIdColumns(String table) =>
+    switch (artifactKeyedTables[table]) {
+      null => const [],
+      false => const ['driveKeyId'],
+      true => const ['driveKeyId', 'dataDriveKeyId'],
+    };
 
 /// The condition under which an artifact's file row is written: the local
 /// row, if there is one, is not newer. `a` is the artifact's row.
@@ -398,9 +417,11 @@ const artifactFileWinsSql = 'NOT EXISTS (SELECT 1 FROM main.file_entries l '
 /// `path` is not carried; every reader writes it empty.
 String artifactFileEntriesUpsertSql(String alias) {
   final columns = artifactCopiedColumns['file_entries']!;
-  final names = [...columns.keys, 'path'];
+  final keyIds = _keyIdColumns('file_entries');
+  final names = [...columns.keys, ...keyIds, 'path'];
   final values = [
     ...columns.keys.map((c) => _value(c, from: 'a.')),
+    ...keyIds.map((c) => 'a.$c'),
     "''",
   ];
   final updates = names

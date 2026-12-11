@@ -1,5 +1,7 @@
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/core/crypto/drive_key_versions.dart';
+import 'package:ardrive/drive_state_sqlite/artifact_key_ids.dart'
+    show ArtifactRowKeys;
 import 'package:ardrive/entities/entities.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive_utils/ardrive_utils.dart' show DrivePrivacyTag;
@@ -11,9 +13,13 @@ import 'package:drift/drift.dart' show Value;
 /// losing something: a file whose contents are under a key this device
 /// doesn't hold.
 class DriveWriteKeyException implements Exception {
-  const DriveWriteKeyException(this.message);
+  const DriveWriteKeyException(this.message, {this.driveNotAttached = false});
 
   final String message;
+
+  /// The drive isn't on this device (never attached, or detached since),
+  /// rather than locked.
+  final bool driveNotAttached;
 
   @override
   String toString() => 'DriveWriteKeyException: $message';
@@ -51,7 +57,10 @@ class DriveWriteKeys {
     final attached =
         await _driveDao.attachedDriveKeyRing(driveId, profileKey: profileKey);
     if (attached == null) {
-      throw const DriveWriteKeyException('the drive is not attached');
+      throw const DriveWriteKeyException(
+        'the drive is not attached',
+        driveNotAttached: true,
+      );
     }
     final (:privacy, :ring) = attached;
     if (ring == null) {
@@ -63,7 +72,11 @@ class DriveWriteKeys {
 }
 
 /// A drive's newest key, ready to write with. See [DriveWriteKeys].
-class DriveWriteKey {
+///
+/// Also the keys a drive state artifact's rows may name
+/// ([ArtifactRowKeys]): the export writes each row's key id and `dataKey`
+/// from the ring.
+class DriveWriteKey implements ArtifactRowKeys {
   DriveWriteKey._(this._driveDao, this._crypto, this._driveId, this._ring);
 
   final DriveDao _driveDao;
@@ -79,6 +92,17 @@ class DriveWriteKey {
   /// a drive that never changed writes no tag.
   String? get keyId =>
       _ring.current.id == originalDriveKeyId ? null : _ring.current.id;
+
+  @override
+  bool holds(String keyId) => _ring.byId(keyId) != null;
+
+  @override
+  Future<String?> dataKey(String fileId, String keyId) async {
+    final version = _ring.byId(keyId);
+    if (version == null) return null;
+    final fileKey = await _crypto.deriveFileKey(version.key, fileId);
+    return encodeBytesToBase64(await fileKey.extractBytes());
+  }
 
   /// Marks a drive or folder [entity] as written under this key and returns
   /// the key to encrypt it with.

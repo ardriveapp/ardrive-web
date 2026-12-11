@@ -237,6 +237,24 @@ void main() {
     });
   });
 
+  test(
+      'an artifact of a drive whose password changed names the key it is '
+      'sealed under', () async {
+    const keyId = '33333333-3333-4333-8333-333333333333';
+    final result = await serviceWith(
+      skipStatus: const DriveStateSyncSkipStatus.clean(),
+      codec: _RecordingCodec(),
+    ).prepare(
+      driveId: driveId,
+      driveKey: driveKey,
+      wallet: wallet,
+      driveKeyId: keyId,
+    );
+
+    expect(result.isPrepared, isTrue, reason: result.reason);
+    expect(result.artifact!.entity.driveKeyId, keyId);
+  });
+
   group('the prepared artifact', () {
     late DriveStateCreationResult result;
     late PreparedDriveStateArtifact artifact;
