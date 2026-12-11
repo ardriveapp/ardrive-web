@@ -110,11 +110,19 @@ void main() {
   // The data sizes the network indexed; null for no lookup at all.
   late Map<String, int>? declaredSizes;
 
+  // Key ids a drive entry names on chain; null: the chain can't be asked.
+  Set<String>? namedOnChain = {};
+
   DriveKeyRecordReader reader(
           {Future<Set<String>> Function(String)? keyIdsInUse,
           DateTime Function()? now}) =>
       DriveKeyRecordReader(
         keyIdsInUse: keyIdsInUse,
+        keyIdsNamedOnChain: (owner, driveId, ids) async {
+          final named = namedOnChain;
+          if (named == null) throw Exception('offline');
+          return ids.where(named.contains).toSet();
+        },
         now: now,
         page: (owner, {driveId, required after}) async {
           if (listingFails) throw Exception('offline');
@@ -373,6 +381,7 @@ void main() {
   // behind, its key never used. Counted, it would make the drive read-only
   // and block every later change.
   group('orphans', () {
+    setUp(() => namedOnChain = {});
     // 1700000000 is 2023-11-14 22:13:20 UTC.
     final mined = DateTime.utc(2023, 11, 14, 22, 13, 20);
     DateTime Function() at(Duration after) => () => mined.add(after);
@@ -395,6 +404,32 @@ void main() {
         keyId1
       ]);
       expect((await read.keyIdsOf(owner, driveId)).values, [keyId1]);
+    });
+
+    test(
+        'a finished change counts on a device that uses none of its keys '
+        '(new, or not synced since): its drive entry names the key', () async {
+      posted = [
+        await record(2, keyId2, [original])
+      ];
+      namedOnChain = {keyId2};
+      final read =
+          reader(keyIdsInUse: using({}), now: at(const Duration(days: 30)));
+
+      expect(await read.recordsOf(owner, driveId), hasLength(1));
+      expect((await read.keyIdsOf(owner, driveId)).values, [keyId2]);
+    });
+
+    test('when the chain can\'t be asked, nothing is left out', () async {
+      posted = [
+        await record(2, keyId2, [original])
+      ];
+      namedOnChain = null;
+      final read =
+          reader(keyIdsInUse: using({}), now: at(const Duration(days: 30)));
+
+      expect(await read.recordsOf(owner, driveId), hasLength(1));
+      expect(await read.keyIdsOf(owner, driveId), hasLength(1));
     });
 
     test('within the hour, a change under way elsewhere, it counts', () async {

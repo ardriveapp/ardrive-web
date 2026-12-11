@@ -59,17 +59,29 @@ class DriveKeyRecordReader {
     required Future<Uint8List> Function(String txId) body,
     Future<int?> Function(String txId)? declaredSize,
     Future<Set<String>> Function(String driveId)? keyIdsInUse,
+    Future<Set<String>> Function(
+            String owner, String driveId, Iterable<String> keyIds)?
+        keyIdsNamedOnChain,
     DateTime Function()? now,
   })  : _page = page,
         _body = body,
         _declaredSize = declaredSize,
         _keyIdsInUse = keyIdsInUse,
+        _keyIdsNamedOnChain = keyIdsNamedOnChain,
         _now = now ?? DateTime.now;
 
-  /// The key ids [driveId]'s entries, files, folders and this device use.
-  /// A record whose key none of them uses, mined over [orphanAfter] ago, is
-  /// an orphan: left out.
+  /// The key ids [driveId]'s entries, files, folders and this device use
+  /// here. Not enough alone: a device that hasn't synced since a change
+  /// (or a new one) uses none of the new keys yet.
   final Future<Set<String>> Function(String driveId)? _keyIdsInUse;
+
+  /// Which of the given key ids a drive entry of the drive names on chain:
+  /// a finished change always posts one. A record whose key neither this
+  /// device nor any drive entry uses, mined over [orphanAfter] ago, is an
+  /// orphan: left out.
+  final Future<Set<String>> Function(
+          String owner, String driveId, Iterable<String> keyIds)?
+      _keyIdsNamedOnChain;
   final DateTime Function() _now;
 
   /// How long a record's key may go unused before the record is an orphan:
@@ -84,18 +96,33 @@ class DriveKeyRecordReader {
   /// counts again.
   static const orphanAfter = Duration(hours: 1);
 
-  /// Whether a record of [keyId] mined at [minedAt] is an orphan, given
-  /// [inUse].
-  /// Never without [_keyIdsInUse]: not knowing what is in use, nothing
-  /// is left out.
-  bool _isOrphan(String keyId, DateTime? minedAt, Set<String> inUse) =>
-      _keyIdsInUse != null &&
-      !inUse.contains(keyId) &&
-      minedAt != null &&
-      _now().difference(minedAt) > orphanAfter;
+  /// The orphans among [listed]: records of keys used neither on this
+  /// device nor by any drive entry on chain, mined over [orphanAfter] ago.
+  /// None when either can't be told (no callbacks, or the chain couldn't be
+  /// asked): not knowing, nothing is left out.
+  Future<Set<String>> _orphanKeyIds(
+      String owner, String driveId, List<TransactionCommonMixin> listed) async {
+    final local = _keyIdsInUse;
+    final onChain = _keyIdsNamedOnChain;
+    if (local == null || onChain == null || listed.isEmpty) return const {};
+    final inUse = await local(driveId);
+    final candidates = {
+      for (final tx in listed)
+        if (_wellFormed(tx, owner, driveId) case (:final keyId, iv: _))
+          if (!inUse.contains(keyId) && _isOld(_minedAt(tx))) keyId,
+    };
+    if (candidates.isEmpty) return const {};
+    try {
+      final named = await onChain(owner, driveId, candidates);
+      return candidates.difference(named);
+    } catch (e) {
+      logger.w('Could not check which keys $driveId uses; keeping all: $e');
+      return const {};
+    }
+  }
 
-  Future<Set<String>> _inUse(String driveId) async =>
-      await _keyIdsInUse?.call(driveId) ?? const {};
+  bool _isOld(DateTime? minedAt) =>
+      minedAt != null && _now().difference(minedAt) > orphanAfter;
 
   static DateTime? _minedAt(TransactionCommonMixin tx) {
     final seconds = tx.block?.timestamp;
@@ -159,11 +186,11 @@ class DriveKeyRecordReader {
   ) async {
     driveId = driveId.toLowerCase();
     final listed = await _listed(owner, driveId);
-    final inUse = listed.isEmpty ? const <String>{} : await _inUse(driveId);
+    final orphans = await _orphanKeyIds(owner, driveId, listed);
     final records = <PostedDriveKeyRecord>[];
     for (final tx in listed) {
       final keyId = _wellFormed(tx, owner, driveId)?.keyId;
-      if (keyId != null && _isOrphan(keyId, _minedAt(tx), inUse)) continue;
+      if (keyId != null && orphans.contains(keyId)) continue;
       final record = await _read(tx, owner, driveId);
       if (record != null) records.add(record);
     }
@@ -177,12 +204,12 @@ class DriveKeyRecordReader {
   Future<Map<String, String>> keyIdsOf(String owner, String driveId) async {
     driveId = driveId.toLowerCase();
     final listed = await _listed(owner, driveId);
-    final inUse = listed.isEmpty ? const <String>{} : await _inUse(driveId);
+    final orphans = await _orphanKeyIds(owner, driveId, listed);
     return {
       for (final tx in listed)
         if (!_junk.contains(tx.id))
           if (_wellFormed(tx, owner, driveId) case (:final keyId, iv: _))
-            if (!_isOrphan(keyId, _minedAt(tx), inUse)) tx.id: keyId,
+            if (!orphans.contains(keyId)) tx.id: keyId,
     };
   }
 
