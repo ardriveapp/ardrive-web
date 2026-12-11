@@ -114,6 +114,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
       // nothing.
       _ringsInMemory.remove(driveId);
       _keyChangesInMemory.remove(driveId);
+      _keyChangesMoving.remove(driveId);
     } catch (e) {
       throw _handleError('Error detaching drive', e);
     }
@@ -148,17 +149,22 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
       {bool Function()? onlyIf}) async {
     await _vaultsReady;
     if (!(onlyIf?.call() ?? true)) return;
+    final ring = held.ring;
+    if (ring == null) {
+      _ringsInMemory.remove(driveId);
+    } else {
+      _ringsInMemory[driveId] = ring;
+    }
     final key = held.key;
     if (key == null) {
       await _driveKeyVault.remove(driveId);
     } else {
       await _driveKeyVault.put(driveId, key);
     }
-    final ring = held.ring;
-    if (ring == null) {
+    // Signed out while the vault was written: what went back goes again.
+    if (!(onlyIf?.call() ?? true)) {
       _ringsInMemory.remove(driveId);
-    } else {
-      _ringsInMemory[driveId] = ring;
+      await _driveKeyVault.remove(driveId);
     }
   }
 
@@ -208,6 +214,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     // Once committed, as in [detachDrive].
     _ringsInMemory.remove(driveId);
     _keyChangesInMemory.remove(driveId);
+    _keyChangesMoving.remove(driveId);
   }
 
   // Password changes in progress (drive_key_changes). A drive kept for this
@@ -249,6 +256,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
       if (!await _isAttached(driveId)) {
         if (identical(_keyChangesInMemory[driveId], change)) {
           _keyChangesInMemory.remove(driveId);
+          _keyChangesMoving.remove(driveId);
         }
         return false;
       }
@@ -271,6 +279,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
         return true;
       }
       _keyChangesInMemory.remove(driveId);
+      _keyChangesMoving.remove(driveId);
       await _insertKeyChange(change, box);
       return true;
     });
@@ -305,22 +314,38 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     DriveKeyChangeStep step, {
     String? recordTxId,
     DateTime? postedAt,
-  }) async {
-    final inMemory = _keyChangesInMemory[driveId];
-    if (inMemory != null) {
-      _keyChangesInMemory[driveId] = inMemory.copyWith(
-          step: step, recordTxId: recordTxId, postedAt: postedAt);
-      return true;
-    }
-    final updated = await (update(attachedDatabase.driveKeyChanges)
-          ..where((c) => c.driveId.equals(driveId)))
-        .write(DriveKeyChangesCompanion(
-      step: Value(step.name),
-      recordTxId: recordTxId != null ? Value(recordTxId) : const Value.absent(),
-      postedAt: postedAt != null ? Value(postedAt) : const Value.absent(),
-    ));
-    return updated > 0;
-  }
+  }) =>
+      transaction(() async {
+        // In memory, or being moved there by Forget (staged before its row
+        // is deleted): the copy that will be kept.
+        bool onCopy() {
+          final inMemory = _keyChangesInMemory[driveId];
+          if (inMemory != null) {
+            _keyChangesInMemory[driveId] = inMemory.copyWith(
+                step: step, recordTxId: recordTxId, postedAt: postedAt);
+            return true;
+          }
+          final moving = _keyChangesMoving[driveId];
+          if (moving != null) {
+            _keyChangesMoving[driveId] = moving.copyWith(
+                step: step, recordTxId: recordTxId, postedAt: postedAt);
+            return true;
+          }
+          return false;
+        }
+
+        if (onCopy()) return true;
+        final updated = await (update(attachedDatabase.driveKeyChanges)
+              ..where((c) => c.driveId.equals(driveId)))
+            .write(DriveKeyChangesCompanion(
+          step: Value(step.name),
+          recordTxId:
+              recordTxId != null ? Value(recordTxId) : const Value.absent(),
+          postedAt: postedAt != null ? Value(postedAt) : const Value.absent(),
+        ));
+        // No row: Forget deleted it meanwhile, after staging its copy.
+        return updated > 0 || onCopy();
+      });
 
   /// The changes in progress on this device. One saved on disk that
   /// [profileKey] doesn't open (another device key's, or damaged) is left
@@ -394,6 +419,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     // the next try.
     await _deleteStoredKeyChange(driveId);
     _keyChangesInMemory.remove(driveId);
+    _keyChangesMoving.remove(driveId);
   }
 
   Future<bool> _isAttached(DriveID driveId) async =>
@@ -686,6 +712,9 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
   /// this session; null for none. A sync that began before one must not
   /// write its own position over it.
   int? rewalksOf(DriveID driveId) => _rewalks[driveId];
+
+  /// [rewalksOf] every drive, as it is now.
+  Map<DriveID, int> rewalksSnapshot() => Map.of(_rewalks);
   final _rewalks = <DriveID, int>{};
 
   /// Whether any of [driveId]'s file revisions is stored as
@@ -1015,6 +1044,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     _sessionHeldDriveIds.clear();
     _ringsInMemory.clear();
     _keyChangesInMemory.clear();
+    _keyChangesMoving.clear();
     try {
       await _vaultsReady;
       await _driveKeyVault.clear();
@@ -1054,11 +1084,28 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     // Marked before anything is awaited: a key write already under way
     // looks at this last, just before it writes, and then stores nothing.
     _sessionHeldDriveIds.add(driveId);
+    final session = DriveKeyArgon2id.generation;
     await putDriveKeyInMemory(driveID: driveId, driveKey: driveKey);
-    final moved = await transaction(
-        () => _keepForSession(driveId, profileKey: profileKey));
-    // Once committed: if the row stays, the change stays where it was.
-    if (moved != null) _keyChangesInMemory[driveId] = moved;
+    try {
+      await transaction(() => _keepForSession(driveId, profileKey: profileKey));
+    } catch (_) {
+      _keyChangesMoving.remove(driveId);
+      rethrow;
+    }
+    // Once committed: if the row stays, the change stays where it was. An
+    // account switched or signed out meanwhile gets none of it.
+    _publishMoved(driveId, session);
+  }
+
+  /// Changes read by [_keepForSession] and not yet in memory: a step that
+  /// lands between the commit and [_publishMoved] is kept on this copy.
+  final Map<DriveID, DriveKeyChangeInProgress> _keyChangesMoving = {};
+
+  void _publishMoved(DriveID driveId, int session) {
+    final moved = _keyChangesMoving.remove(driveId);
+    if (moved != null && session == DriveKeyArgon2id.generation) {
+      _keyChangesInMemory[driveId] = moved;
+    }
   }
 
   /// [keepDriveKeyForSession]'s writes, in the caller's transaction. Returns
@@ -1073,7 +1120,11 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
       DriveKeyChangeInProgress? moved;
       if (profileKey != null) {
         moved = await keyChange(driveId, profileKey: profileKey);
-        if (moved != null) await _deleteStoredKeyChange(driveId);
+        if (moved != null) {
+          // Staged before the row goes: a step landing in between finds it.
+          _keyChangesMoving[driveId] = moved;
+          await _deleteStoredKeyChange(driveId);
+        }
       }
       await into(attachedDatabase.forgottenDrives).insert(
         ForgottenDrivesCompanion.insert(driveId: driveId),
@@ -1103,7 +1154,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
   /// drive stays open for this session, from memory, and the next session
   /// starts with it locked. Returns false when nothing was stored.
   Future<bool> forgetDriveKey(DriveID driveId, SecretKey profileKey) async {
-    DriveKeyChangeInProgress? moved;
+    final session = DriveKeyArgon2id.generation;
     // One transaction: the key and the ring that move to memory are the
     // ones whose stored copy is deleted.
     final forgot = await transaction(() async {
@@ -1142,11 +1193,14 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
         driveID: driveId,
         driveKey: DriveKey(SecretKey(current), row.driveKeyGenerated ?? true),
       );
-      moved = await _keepForSession(driveId, profileKey: profileKey);
+      await _keepForSession(driveId, profileKey: profileKey);
       return true;
+    }).catchError((Object e) {
+      _keyChangesMoving.remove(driveId);
+      throw e;
     });
-    final change = moved;
-    if (change != null) _keyChangesInMemory[driveId] = change;
+    // As in [keepDriveKeyForSession]: not into another account's session.
+    _publishMoved(driveId, session);
     return forgot;
   }
 
@@ -1170,6 +1224,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     });
     // Once committed, as in [detachDrive].
     _keyChangesInMemory.remove(driveId);
+    _keyChangesMoving.remove(driveId);
   }
 
   /// "Forget all on this device": [forgetDriveKey] for every drive of

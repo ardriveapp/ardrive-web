@@ -998,6 +998,26 @@ void main() {
       expect(poster.drives, hasLength(1));
     });
 
+    test(
+        'the tie-break holds when this post\'s answer was lost: its record, '
+        'found by its bytes, wins', () async {
+      final drive = await driveWith('old');
+      final theirs = await otherDeviceRecord(drive, 'theirs', 'theirs',
+          keyId: '00000000-0000-4000-8000-000000000001');
+      poster.failNextRecord = true;
+      onPage = () async {
+        if (poster.records.isNotEmpty && !listed.contains(theirs)) {
+          listed.add(theirs);
+        }
+      };
+
+      expect(
+          await change('old', 'new'), {_drive: DriveKeyChangeResult.notPosted});
+      expect(await changer.resume(wallet: wallet, profileKey: deviceKey),
+          {_drive: DriveKeyChangeResult.done});
+      expect(poster.drives, hasLength(1));
+    });
+
     test('a greater one elsewhere wins: this one gives up, nothing written',
         () async {
       final drive = await driveWith('old');

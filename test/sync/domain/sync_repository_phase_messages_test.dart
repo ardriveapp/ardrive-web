@@ -205,6 +205,7 @@ void main() {
   setUp(() {
     mockArweave = MockArweaveService();
     mockDriveDao = MockDriveDao();
+    when(() => mockDriveDao.rewalksSnapshot()).thenReturn({});
     mockConfigService = MockConfigService();
     mockBatchProcessor = MockBatchProcessor();
     mockSnapshotValidation = MockSnapshotValidationService();
