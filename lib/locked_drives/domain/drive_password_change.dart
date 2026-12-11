@@ -635,8 +635,12 @@ class DrivePasswordChange {
           return DriveKeyChangeResult.notPosted;
         }
         final postedNow = _now();
-        await _driveDao.setKeyChangeStep(driveId, DriveKeyChangeStep.posted,
-            recordTxId: txId, postedAt: postedNow);
+        // Gone meanwhile (detached, signed out): nothing left to finish.
+        if (!await _driveDao.setKeyChangeStep(
+            driveId, DriveKeyChangeStep.posted,
+            recordTxId: txId, postedAt: postedNow)) {
+          return DriveKeyChangeResult.unavailable;
+        }
         change = change.copyWith(
           step: DriveKeyChangeStep.posted,
           recordTxId: txId,
