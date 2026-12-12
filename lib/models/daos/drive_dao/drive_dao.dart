@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -219,7 +220,11 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
 
   // Password changes in progress (drive_key_changes). A drive kept for this
   // session only, or a device with no profile key, keeps its change here.
-  final Map<DriveID, DriveKeyChangeInProgress> _keyChangesInMemory = {};
+  late final Map<DriveID, DriveKeyChangeInProgress> _keyChangesInMemory =
+      _NotifyingMap(() => _keyChangesInMemoryMoved.add(null));
+
+  /// Each write to [_keyChangesInMemory]: no table event says so.
+  final _keyChangesInMemoryMoved = StreamController<void>.broadcast();
 
   /// What wraps the new key of a change in progress: bound to the drive and
   /// the key's id, and apart from the bindings of keys on a ring.
@@ -415,20 +420,32 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
               .getSingleOrNull() !=
           null;
 
-  /// Whether any of [ownerAddress]'s drives has a password change saved on
-  /// this device, as it changes: Account and security says one is still
-  /// finishing. A change held only in memory (Remember off) counts too, as
-  /// of each update of the table.
-  Stream<bool> watchHasKeyChange({required String ownerAddress}) {
+  /// Whether any of [ownerAddress]'s drives has a password change on this
+  /// device that [profileKey] opens, as it changes: Account and security
+  /// says one is still finishing. One held only in memory (Remember off)
+  /// counts too. One [profileKey] can't open is left out: nothing can
+  /// finish it, so nothing offers to.
+  Stream<bool> watchHasKeyChange({
+    required String ownerAddress,
+    required SecretKey profileKey,
+  }) {
     final changes = attachedDatabase.driveKeyChanges;
-    final query = select(changes).join([
+    final owned = select(changes).join([
       innerJoin(drives, drives.id.equalsExp(changes.driveId)),
-    ])
-      ..where(drives.ownerAddress.equals(ownerAddress));
-    return query
-        .watch()
-        .map((rows) => rows.isNotEmpty || _keyChangesInMemory.isNotEmpty)
-        .distinct();
+    ]);
+    return Rx.merge<void>([
+      owned.watch(),
+      _keyChangesInMemoryMoved.stream,
+    ]).asyncMap((_) async {
+      final readable = await keyChanges(profileKey: profileKey);
+      if (readable.isEmpty) return false;
+      final ids = {for (final c in readable) c.driveId};
+      final mine = await (select(drives)
+            ..where(
+                (d) => d.id.isIn(ids) & d.ownerAddress.equals(ownerAddress)))
+          .get();
+      return mine.isNotEmpty;
+    }).distinct();
   }
 
   /// Whether [driveId]'s change is saved on disk where [profileKey] opens
@@ -3113,3 +3130,38 @@ typedef _DriveKeysAtOneMoment = ({
   DriveKey? inMemory,
   DriveKeyRing? ringInMemory,
 });
+
+/// A map that calls [onChange] after every write.
+class _NotifyingMap<K, V> extends MapBase<K, V> {
+  _NotifyingMap(this.onChange);
+
+  final void Function() onChange;
+  final _inner = <K, V>{};
+
+  @override
+  V? operator [](Object? key) => _inner[key];
+
+  @override
+  void operator []=(K key, V value) {
+    _inner[key] = value;
+    onChange();
+  }
+
+  @override
+  void clear() {
+    if (_inner.isEmpty) return;
+    _inner.clear();
+    onChange();
+  }
+
+  @override
+  Iterable<K> get keys => _inner.keys;
+
+  @override
+  V? remove(Object? key) {
+    if (!_inner.containsKey(key)) return null;
+    final removed = _inner.remove(key);
+    onChange();
+    return removed;
+  }
+}

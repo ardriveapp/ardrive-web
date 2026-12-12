@@ -788,7 +788,6 @@ class ArDriveAuthImpl implements ArDriveAuth {
     // drive password change) sees the session end and writes nothing after
     // the wipe.
     DriveKeyArgon2id.clearCache();
-    RetiredWrapKeys.clear();
     // Signed Turbo headers belong to the account that signed them.
     if (clearSession) TurboSignatureHeadersManager.clearSession();
 
@@ -797,6 +796,9 @@ class ArDriveAuthImpl implements ArDriveAuth {
     await _userRepository.deleteUser();
     _signOuts++;
     _signInPasswordReplacedFor = null;
+    // Only once the account is gone: a switch that failed above keeps it,
+    // and a write still holding its old key must wrap with the new one.
+    RetiredWrapKeys.clear();
 
     // Past the tables and the profile, a switch (strict) must still save the
     // new account: whatever else fails here is logged and left behind. A

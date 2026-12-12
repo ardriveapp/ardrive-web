@@ -537,6 +537,26 @@ void main() {
         {_drive: false});
   });
 
+  test(
+      'opensLocked reads the records again: a drive changed since they were '
+      'listed opens with its new password', () async {
+    await driveWith('old');
+    expect(await change('old', 'new'), {_drive: DriveKeyChangeResult.done});
+
+    // This device listed the records before that change (as if another
+    // device made it): its listing has none.
+    final onChain = [...listed];
+    listed.clear();
+    reader.refresh();
+    expect(await reader.recordsOf(owner, _drive), isEmpty);
+    listed.addAll(onChain);
+
+    expect(
+        await changer
+            .opensLocked(wallet: wallet, password: 'new', driveIds: [_drive]),
+        {_drive: true});
+  });
+
   test('a post that failed is saved and tried again', () async {
     final drive = await driveWith('old');
     poster

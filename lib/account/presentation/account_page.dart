@@ -546,9 +546,11 @@ class _DrivePasswordRow extends StatefulWidget {
 }
 
 class _DrivePasswordRowState extends State<_DrivePasswordRow> {
-  late final Stream<bool> _finishing = context
-      .read<DriveDao>()
-      .watchHasKeyChange(ownerAddress: widget.ownerAddress);
+  late final Stream<bool> _finishing =
+      context.read<DriveDao>().watchHasKeyChange(
+            ownerAddress: widget.ownerAddress,
+            profileKey: context.read<ArDriveAuth>().currentUser.cipherKey,
+          );
   bool _busy = false;
   bool _notYet = false;
 

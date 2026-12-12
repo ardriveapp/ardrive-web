@@ -8780,6 +8780,8 @@
   "@changeDrivePasswordPartTitle": {"description": "Change drive password: the title when some drives did not change."},
   "changeDrivePasswordSignInStays": "在所有网盘更改之前，你的登录密码保持不变。",
   "@changeDrivePasswordSignInStays": {"description": "Change drive password: an account that signs in with its password: it stays until every drive has changed."},
+  "changeDrivePasswordSignInNotChanged": "你的网盘使用新密码，但无法更改你的登录密码。请使用旧密码登录。",
+  "@changeDrivePasswordSignInNotChanged": {"description": "Change drive password: an account that signs in with its password: every drive changed, but the sign-in password could not be replaced."},
   "changeDrivePasswordChanged": "已更改",
   "@changeDrivePasswordChanged": {"description": "Change drive password: a drive's status: changed."},
   "changeDrivePasswordFinishing": "正在完成",

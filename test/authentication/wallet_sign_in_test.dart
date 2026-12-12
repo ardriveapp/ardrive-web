@@ -1,3 +1,4 @@
+import 'package:cryptography/cryptography.dart';
 import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/arns/data/arns_pending_action_store.dart';
 import 'package:ardrive/arns/data/arns_wallet_store.dart';
@@ -256,6 +257,25 @@ void main() {
       expect(ids, [await other.getAddress()]);
       expect((await db.select(db.drives).get()).map((d) => d.id), ['theirs']);
       verifyNever(() => tabs.announceSignedOut());
+    });
+
+    test(
+        'a failed switch keeps the keys a password change replaced: the '
+        'account stays, and so must they', () async {
+      await savePreviousAccount();
+      final from = SecretKey(List.filled(32, 1));
+      final to = SecretKey(List.filled(32, 2));
+      await RetiredWrapKeys.retire(from, to);
+      addTearDown(RetiredWrapKeys.clear);
+      final broken = await authWith(_FailingHelpers(db));
+
+      await expectLater(
+          broken.loginWithWallet(
+              wallet, ProfileType.json, _wallet(DeviceUnlockMethod.solana)),
+          throwsA(isA<AuthenticationUnknownException>()));
+
+      expect(await (await RetiredWrapKeys.current(from)).extractBytes(),
+          await to.extractBytes());
     });
 
     test('a secure store that throws still ends with the new profile saved',

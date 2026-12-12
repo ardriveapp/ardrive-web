@@ -302,6 +302,23 @@ void main() {
     expect(find.text('OK'), findsOneWidget);
   });
 
+  testWidgets(
+      'every drive changed but the sign-in password could not: says to '
+      'sign in with the old one', (tester) async {
+    when(() => auth.replaceSignInPassword(any())).thenThrow(Exception('x'));
+    await open(tester);
+    await fill(tester);
+    await submit(tester);
+
+    expect(find.text('Password changed'), findsOneWidget);
+    expect(
+        find.text('Your drives use the new password, but your sign-in '
+            "password couldn't be changed. Sign in with the old one."),
+        findsOneWidget);
+    expect(
+        find.text('Sign in with the new password from now on.'), findsNothing);
+  });
+
   testWidgets('a wrong current password is said where it was typed',
       (tester) async {
     await open(tester);

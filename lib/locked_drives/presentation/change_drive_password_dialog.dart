@@ -340,6 +340,8 @@ class _ChangeDrivePasswordDialogState extends State<ChangeDrivePasswordDialog> {
     final lines = <String>[
       if (state.allChanged && state.signInPasswordChanged == true)
         s.changeDrivePasswordSignInWithIt,
+      if (state.allChanged && state.signInPasswordChanged == false)
+        s.changeDrivePasswordSignInNotChanged,
       if (state.allChanged && listed.isNotEmpty) s.changeDrivePasswordLeftAlone,
       if (onlyFinishing && !finishHere)
         cubit.finishesOnItsOwn

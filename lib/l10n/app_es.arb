@@ -8780,6 +8780,8 @@
   "@changeDrivePasswordPartTitle": {"description": "Change drive password: the title when some drives did not change."},
   "changeDrivePasswordSignInStays": "Tu contraseña de inicio de sesión no cambia hasta que se cambien todas las unidades.",
   "@changeDrivePasswordSignInStays": {"description": "Change drive password: an account that signs in with its password: it stays until every drive has changed."},
+  "changeDrivePasswordSignInNotChanged": "Tus unidades usan la nueva contraseña, pero no se pudo cambiar tu contraseña de inicio de sesión. Inicia sesión con la anterior.",
+  "@changeDrivePasswordSignInNotChanged": {"description": "Change drive password: an account that signs in with its password: every drive changed, but the sign-in password could not be replaced."},
   "changeDrivePasswordChanged": "Cambiada",
   "@changeDrivePasswordChanged": {"description": "Change drive password: a drive's status: changed."},
   "changeDrivePasswordFinishing": "Terminando",

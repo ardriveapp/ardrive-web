@@ -326,6 +326,48 @@ void main() {
         ]));
   });
 
+  group('the finishing status', () {
+    Future<List<bool>> watching(Future<void> Function() act) async {
+      final seen = <bool>[];
+      final sub = db.driveDao
+          .watchHasKeyChange(ownerAddress: 'owner', profileKey: profileKey)
+          .listen(seen.add);
+      await pumpEventQueue();
+      await act();
+      await pumpEventQueue();
+      await sub.cancel();
+      return seen;
+    }
+
+    test('follows a change kept in memory only, in and out', () async {
+      await db.driveDao.forgetDriveKey(driveId, profileKey);
+      final seen = await watching(() async {
+        await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
+        await pumpEventQueue();
+        await db.driveDao.deleteKeyChange(driveId);
+      });
+      expect(seen, [false, true, false]);
+    });
+
+    test('leaves out a change this profile key cannot open', () async {
+      await db.driveDao.saveKeyChange(change(), profileKey: otherProfileKey);
+      expect(await db.select(db.driveKeyChanges).get(), hasLength(1));
+
+      expect(await watching(() async {}), [false]);
+    });
+
+    test('counts one it opens, and only for its owner', () async {
+      await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
+      expect(await watching(() async {}), [true]);
+      expect(
+          await db.driveDao
+              .watchHasKeyChange(
+                  ownerAddress: 'someone else', profileKey: profileKey)
+              .first,
+          isFalse);
+    });
+  });
+
   test('done: deleted', () async {
     await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
     await db.driveDao.deleteKeyChange(driveId);

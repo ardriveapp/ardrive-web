@@ -122,6 +122,7 @@ void main() {
         )).thenAnswer((_) => Stream.value(remembered));
     when(() => driveDao.watchHasKeyChange(
           ownerAddress: any(named: 'ownerAddress'),
+          profileKey: any(named: 'profileKey'),
         )).thenAnswer((_) => Stream.value(changeFinishing));
 
     final config = MockConfigService();

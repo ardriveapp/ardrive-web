@@ -278,6 +278,9 @@ class DrivePasswordChange {
     required Iterable<String> driveIds,
   }) async {
     final owner = await wallet.getAddress();
+    // The newest records: another device may have changed a drive to this
+    // password since the listing was read.
+    _records.refresh();
     final opens = <String, bool?>{};
     for (final driveId in driveIds) {
       try {

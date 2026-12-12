@@ -8780,6 +8780,8 @@
   "@changeDrivePasswordPartTitle": {"description": "Change drive password: the title when some drives did not change."},
   "changeDrivePasswordSignInStays": "जब तक हर ड्राइव नहीं बदल जाती, आपका साइन-इन पासवर्ड वही रहेगा।",
   "@changeDrivePasswordSignInStays": {"description": "Change drive password: an account that signs in with its password: it stays until every drive has changed."},
+  "changeDrivePasswordSignInNotChanged": "आपकी ड्राइव नया पासवर्ड इस्तेमाल करती हैं, लेकिन आपका साइन-इन पासवर्ड नहीं बदला जा सका। पुराने पासवर्ड से साइन इन करें।",
+  "@changeDrivePasswordSignInNotChanged": {"description": "Change drive password: an account that signs in with its password: every drive changed, but the sign-in password could not be replaced."},
   "changeDrivePasswordChanged": "बदल गई",
   "@changeDrivePasswordChanged": {"description": "Change drive password: a drive's status: changed."},
   "changeDrivePasswordFinishing": "पूरी हो रही है",
