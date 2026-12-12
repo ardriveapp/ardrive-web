@@ -420,6 +420,19 @@ void main() {
       expect((await read.keyIdsOf(owner, driveId)).values, [keyId2]);
     });
 
+    test('an old record and a pending repost of its key: both count', () async {
+      final sealed = await seal(2, keyId2, [original]);
+      posted = [
+        tx(keyId2, sealed: sealed, minedAt: null),
+        await record(2, keyId2, [original]),
+      ];
+      final read =
+          reader(keyIdsInUse: using({}), now: at(const Duration(days: 30)));
+
+      expect(await read.keyIdsOf(owner, driveId), hasLength(2));
+      expect(await read.recordsOf(owner, driveId), isNotEmpty);
+    });
+
     test('when the chain can\'t be asked, nothing is left out', () async {
       posted = [
         await record(2, keyId2, [original])
