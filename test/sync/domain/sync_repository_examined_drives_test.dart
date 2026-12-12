@@ -56,6 +56,9 @@ class _FakeSelectable<T> extends Fake implements Selectable<T> {
   Future<T?> getSingleOrNull() async => _data.isEmpty ? null : _data.first;
 
   @override
+  Future<T> getSingle() async => _data.single;
+
+  @override
   Selectable<N> map<N>(N Function(T) f) =>
       _FakeSelectable(_data.map(f).toList());
 }
@@ -96,6 +99,7 @@ void main() {
   setUp(() {
     arweave = MockArweaveService();
     driveDao = MockDriveDao();
+    when(() => driveDao.rewalksSnapshot()).thenReturn({});
     configService = MockConfigService();
     wallet = _MockWallet();
 
@@ -331,6 +335,50 @@ void main() {
       );
 
       expect(events.first.examinedDriveIds, {changedDriveId});
+    });
+
+    test(
+        'takes the rewalk count before reading the drive\'s position: a key '
+        'that joins in between still sends it back to the start', () async {
+      final calls = <String>[];
+      when(() => driveDao.rewalksSnapshot()).thenAnswer((_) {
+        calls.add('count');
+        return {};
+      });
+      when(() => driveDao.driveById(driveId: any(named: 'driveId')))
+          .thenAnswer((_) {
+        calls.add('position');
+        return _FakeSelectable([
+          _drive(
+            id: changedDriveId,
+            ownerAddress: ownerAddress,
+            lastBlockHeight: 50000,
+          )
+        ]);
+      });
+
+      await drain(
+        syncRepository.syncSingleDrive(driveId: changedDriveId, wallet: wallet),
+      );
+
+      expect(calls.first, 'count');
+    });
+
+    test('all drives: the rewalk count comes before the positions', () async {
+      when(() => driveDao.allDrives()).thenReturn(_FakeSelectable([
+        _drive(
+          id: changedDriveId,
+          ownerAddress: ownerAddress,
+          lastBlockHeight: 50000,
+        )
+      ]));
+
+      await drain(syncRepository.syncAllDrives(wallet: wallet));
+
+      verifyInOrder([
+        () => driveDao.rewalksSnapshot(),
+        () => driveDao.allDrives(),
+      ]);
     });
 
     test('nobody, when the drive is not in the database', () async {

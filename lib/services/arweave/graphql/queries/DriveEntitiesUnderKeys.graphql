@@ -1,0 +1,21 @@
+query DriveEntitiesUnderKeys(
+  $ownerAddress: String!
+  $driveId: String!
+  $keyIds: [String!]!
+) {
+  transactions(
+    owners: [$ownerAddress]
+    first: 1
+    tags: [
+      { name: "Entity-Type", values: ["drive"] }
+      { name: "Drive-Id", values: [$driveId] }
+      { name: "Drive-Key-Id", values: $keyIds }
+    ]
+  ) {
+    edges {
+      node {
+        ...TransactionCommon
+      }
+    }
+  }
+}

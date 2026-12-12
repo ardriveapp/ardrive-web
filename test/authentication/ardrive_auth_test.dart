@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'dart:async';
 
+import 'package:ardrive/core/crypto/drive_key_argon2id.dart';
 import 'package:ardrive/turbo/utils/get_signature_headers_for_turbo.dart';
 import 'package:ardrive/device_unlock/data/device_tabs.dart';
 import 'package:ardrive/locked_drives/data/sign_in_password_proof_store.dart';
@@ -781,6 +782,26 @@ void main() {
 
         verify(() => mockUserRepository.deleteUser()).called(1);
         verify(() => mockDatabaseHelpers.deleteAllTables()).called(1);
+      });
+
+      test(
+          'ends the session before the tables are emptied, so work for the '
+          'account leaving writes nothing after the wipe', () async {
+        when(() => mockUserRepository.hasUser())
+            .thenThrow(Exception('database closed'));
+        when(() => mockUserRepository.deleteUser()).thenAnswer((_) async {});
+        final before = DriveKeyArgon2id.generation;
+        int? atWipe;
+        when(() => mockDatabaseHelpers.deleteAllTables()).thenAnswer((_) async {
+          atWipe = DriveKeyArgon2id.generation;
+        });
+        when(() => mockDatabaseHelpers.clearSessionMemory())
+            .thenAnswer((_) async {});
+
+        await arDriveAuth.logout();
+
+        expect(atWipe, isNotNull);
+        expect(atWipe, greaterThan(before));
       });
 
       test(

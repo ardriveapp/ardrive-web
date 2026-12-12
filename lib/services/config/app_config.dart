@@ -96,6 +96,14 @@ class AppConfig {
   /// so a stored config written before the key existed leaves it off.
   @JsonKey(defaultValue: false)
   final bool argon2idDriveKeys;
+
+  /// Whether Change drive password is offered (docs/ArweaveFS.md, "Drive
+  /// key versions"). Drives whose password was changed are always read and
+  /// written correctly; this only decides whether this app may change one.
+  /// A code default of off, so a stored config written before the key
+  /// existed leaves it off.
+  @JsonKey(defaultValue: false)
+  final bool driveKeyVersions;
   final int? configVersion;
   final String? solanaRpcUrl;
   final String? solanaCoreProgramId;
@@ -128,6 +136,7 @@ class AppConfig {
     this.uploadThumbnails = true,
     this.compressDeployments = false,
     this.argon2idDriveKeys = false,
+    this.driveKeyVersions = false,
     this.configVersion,
     this.solanaRpcUrl,
     this.solanaCoreProgramId,
@@ -158,6 +167,7 @@ class AppConfig {
     bool? uploadThumbnails,
     bool? compressDeployments,
     bool? argon2idDriveKeys,
+    bool? driveKeyVersions,
     int? configVersion,
     String? solanaRpcUrl,
     String? solanaCoreProgramId,
@@ -196,6 +206,7 @@ class AppConfig {
       uploadThumbnails: uploadThumbnails ?? this.uploadThumbnails,
       compressDeployments: compressDeployments ?? this.compressDeployments,
       argon2idDriveKeys: argon2idDriveKeys ?? this.argon2idDriveKeys,
+      driveKeyVersions: driveKeyVersions ?? this.driveKeyVersions,
       configVersion: configVersion ?? this.configVersion,
       solanaRpcUrl: solanaRpcUrl ?? this.solanaRpcUrl,
       solanaCoreProgramId: solanaCoreProgramId ?? this.solanaCoreProgramId,

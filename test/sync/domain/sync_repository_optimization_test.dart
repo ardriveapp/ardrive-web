@@ -95,6 +95,7 @@ void main() {
   setUp(() {
     mockArweave = MockArweaveService();
     mockDriveDao = MockDriveDao();
+    when(() => mockDriveDao.rewalksSnapshot()).thenReturn({});
     // No drive is marked "not remembered on this device".
     when(() => mockDriveDao.forgottenDriveIds()).thenAnswer((_) async => {});
     mockConfigService = MockConfigService();
