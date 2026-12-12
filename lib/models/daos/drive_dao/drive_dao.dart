@@ -262,8 +262,6 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
       }
       return true;
     }
-    final box = await wrapDriveKey(
-        change.key.bytes, profileKey, keyChangeBinding(driveId, change.key.id));
     return transaction(() async {
       // A sign-out's wipe is a transaction too: it lands before this (and
       // [onlyIf] fails) or after (and deletes it).
@@ -280,6 +278,10 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
       }
       _keyChangesInMemory.remove(driveId);
       _keyChangesMoving.remove(driveId);
+      // Wrapped here, in the transaction that stores it: a sign-in password
+      // change rewraps either before it or after it, never between.
+      final box = await wrapDriveKey(change.key.bytes, profileKey,
+          keyChangeBinding(driveId, change.key.id));
       await _insertKeyChange(change, box);
       return true;
     });
@@ -1561,19 +1563,26 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
           driveKey = await _crypto.deriveDriveKey(
               wallet, driveId, password, DriveSignatureType.v2, null);
         }
-        // A new drive: nothing is stored beside its row yet.
-        insertDriveOp = await _withLoneKey(insertDriveOp, profileKey, driveKey);
         break;
       case DrivePrivacyTag.public:
         // Nothing to do
         break;
     }
 
-    await batch((batch) {
-      batch.insert(drives, insertDriveOp);
-
-      batch.insert(
-        folderEntries,
+    final key = driveKey;
+    await transaction(() async {
+      // A transaction holds the database from its first statement, not
+      // from its start: this one claims it before the key is wrapped.
+      await customSelect('SELECT 1').get();
+      // A new drive: nothing is stored beside its row yet. Wrapped here,
+      // with the database held, so a sign-in password change rewraps either
+      // before it or after it, never between.
+      final row = key == null
+          ? insertDriveOp
+          : await _withLoneKey(insertDriveOp, profileKey, key);
+      await createDriveAfterWrapForTesting?.call();
+      await into(drives).insert(row);
+      await into(folderEntries).insert(
         FolderEntriesCompanion.insert(
           id: rootFolderId,
           driveId: driveId,
@@ -1847,6 +1856,11 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
   /// this device" exactly there.
   @visibleForTesting
   Future<void> Function()? afterKeysWrappedForTesting;
+
+  /// Runs in [createDrive] between wrapping the new drive's key and
+  /// inserting its row.
+  @visibleForTesting
+  Future<void> Function()? createDriveAfterWrapForTesting;
 
   /// [drive] with [driveKey] alone, as a new drive stores it.
   Future<DrivesCompanion> _withLoneKey(

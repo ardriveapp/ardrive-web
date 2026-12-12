@@ -201,6 +201,10 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
   /// The drives a Try again whose cost is being reviewed runs on.
   Set<String>? _retryOnly;
 
+  /// Which review is on screen: counted up each time one opens or is left,
+  /// so a cost read for an earlier one is never shown in a later one.
+  int _review = 0;
+
   /// Whether every drive still finishing has its change saved on disk, so
   /// it finishes on a later sync without this tab: as of the last run.
   bool get finishesOnItsOwn => _finishesOnItsOwn;
@@ -306,7 +310,9 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
     }
     emit(state.copyWith(cost: cost, drives: drives));
     if (cost.summary.isFree) return _run();
-    emit(state.copyWith(step: ChangeDrivePasswordStep.reviewing));
+    _review++;
+    emit(state.copyWith(
+        step: ChangeDrivePasswordStep.reviewing, refreshingCost: false));
   }
 
   /// The ids of [address]'s drives this session can't open.
@@ -346,22 +352,20 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
     if (!(state.cost?.summary.isCovered ?? false)) return;
     final only = _retryOnly;
     _retryOnly = null;
+    _review++;
     await _run(only: only);
   }
 
   /// Reads the cost again: after Add credits, or Try again.
   Future<void> refreshCost() async {
     if (state.step != ChangeDrivePasswordStep.reviewing) return;
-    final only = _retryOnly;
+    final review = _review;
     emit(state.copyWith(refreshingCost: true));
-    final cost = await _readCost(_toWrite(only));
+    final cost = await _readCost(_toWrite(_retryOnly));
     if (isClosed) return;
-    // Left the review meanwhile: this read is for nothing on screen.
-    if (state.step != ChangeDrivePasswordStep.reviewing ||
-        !identical(_retryOnly, only)) {
-      emit(state.copyWith(refreshingCost: false));
-      return;
-    }
+    // Left the review meanwhile: this read is for nothing on screen, and
+    // the review now open, if any, has its own.
+    if (review != _review) return;
     // Not read: the last cost stays, and the review offers Add credits again.
     emit(state.copyWith(cost: cost, refreshingCost: false));
   }
@@ -381,7 +385,9 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
     if (state.step != ChangeDrivePasswordStep.reviewing) return;
     final retrying = _retryOnly != null;
     _retryOnly = null;
+    _review++;
     emit(state.copyWith(
+      refreshingCost: false,
       step: retrying
           ? ChangeDrivePasswordStep.finished
           : ChangeDrivePasswordStep.editing,
@@ -410,7 +416,9 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
     emit(state.copyWith(cost: cost));
     if (cost.summary.isFree) return _run(only: only);
     _retryOnly = only;
-    emit(state.copyWith(step: ChangeDrivePasswordStep.reviewing));
+    _review++;
+    emit(state.copyWith(
+        step: ChangeDrivePasswordStep.reviewing, refreshingCost: false));
   }
 
   Future<ChangeDrivePasswordProblem?> _check(

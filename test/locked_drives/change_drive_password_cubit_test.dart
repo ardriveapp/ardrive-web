@@ -284,6 +284,39 @@ void main() {
   });
 
   test(
+      'a cost read for a review left with Back never shows in the review '
+      'opened after it', () async {
+    costs(_summary(isFree: false, isCovered: false));
+    final cubit = build();
+    await cubit.submit(
+        currentPassword: 'old-password', newPassword: 'new-password');
+
+    // A refresh that answers late, with credits enough.
+    final late = Completer<MetadataWriteCost>();
+    when(() => costReader.read(
+          itemSizes: any(named: 'itemSizes'),
+          wallet: any(named: 'wallet'),
+          walletBalance: any(named: 'walletBalance'),
+        )).thenAnswer((_) => late.future);
+    final refreshing = cubit.refreshCost();
+    cubit.back();
+
+    // The new review reads its own cost: not covered.
+    costs(_summary(isFree: false, isCovered: false));
+    await cubit.submit(
+        currentPassword: 'old-password', newPassword: 'new-password');
+    expect(cubit.state.step, ChangeDrivePasswordStep.reviewing);
+
+    late.complete(MetadataWriteCost(_summary(isFree: false, isCovered: true)));
+    await refreshing;
+
+    expect(cubit.state.cost!.summary.isCovered, isFalse);
+    expect(cubit.state.refreshingCost, isFalse);
+    await cubit.confirm();
+    verifyNoChange();
+  });
+
+  test(
       'a drive that did not change keeps the sign-in password; Try again '
       'runs that drive alone, then changes it', () async {
     results[_b] = DriveKeyChangeResult.notPosted;

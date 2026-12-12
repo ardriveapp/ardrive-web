@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/core/crypto/drive_key_change_state.dart';
 import 'dart:convert';
@@ -5,6 +6,7 @@ import 'dart:convert';
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/device_unlock/domain/device_key.dart';
 import 'package:ardrive/device_unlock/domain/device_unlocker.dart';
+import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:ardrive/entities/profile_types.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:arweave/arweave.dart';
@@ -405,6 +407,42 @@ void main() {
 
       RetiredWrapKeys.clear();
       expect(await _unwrap(db, 'late', newWrap), driveKeyA);
+    });
+
+    test(
+        'a drive made while the password is replaced, its key wrapped just '
+        'before, opens with the new key next session', () async {
+      final oldWrap = await db.profileDao
+          .addProfile('user', _password, wallet, ProfileType.json);
+      Future<SecretKey>? replacing;
+      db.driveDao.createDriveAfterWrapForTesting = () async {
+        // Wrapped with the old key: the replacement starts now, and gets
+        // as far as it can before the row is inserted.
+        // From outside the transaction's zone, as another part of the app
+        // would: started inside it, it would join that transaction.
+        replacing = Zone.root.run(() => db.profileDao.replacePassword(
+            currentPassword: _password, newPassword: newPassword));
+        await Future.any([
+          replacing!.then((_) {}),
+          Future<void>.delayed(const Duration(seconds: 3)),
+        ]);
+      };
+
+      final made = await db.driveDao.createDrive(
+        name: 'made meanwhile',
+        ownerAddress: await wallet.getAddress(),
+        privacy: DrivePrivacyTag.private,
+        wallet: wallet,
+        password: _password,
+        signatureType: null,
+        profileKey: oldWrap,
+      );
+      db.driveDao.createDriveAfterWrapForTesting = null;
+      final newWrap = await replacing!;
+
+      RetiredWrapKeys.clear();
+      expect(await _unwrap(db, made.driveId, newWrap),
+          await made.driveKey!.extractBytes());
     });
 
     test('a replacement refused for a wrong password retires nothing',
