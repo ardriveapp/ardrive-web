@@ -268,6 +268,47 @@ class DrivePasswordChange {
     };
   }
 
+  /// Whether [password] opens each of [driveIds]: drives this device holds
+  /// no key for, which a change can't write. True: it is their password,
+  /// and they must be unlocked before it changes. False: they use another.
+  /// Null when it couldn't be told.
+  Future<Map<String, bool?>> opensLocked({
+    required Wallet wallet,
+    required String password,
+    required Iterable<String> driveIds,
+  }) async {
+    final owner = await wallet.getAddress();
+    final opens = <String, bool?>{};
+    for (final driveId in driveIds) {
+      try {
+        final latest = await _arweave.getLatestDriveTx(driveId, owner);
+        if (latest == null) {
+          opens[driveId] = null;
+          continue;
+        }
+        final data = await _arweave.getEntityDataBytes(latest.id);
+        final tried = await _unlocker.tryPassword(
+          wallet: wallet,
+          driveTx: latest,
+          data: data,
+          password: password,
+        );
+        opens[driveId] = switch (tried.failure) {
+          null => true,
+          DriveUnlockFailure.wrongPassword ||
+          DriveUnlockFailure.passwordChanged ||
+          DriveUnlockFailure.notTried =>
+            false,
+          _ => null,
+        };
+      } catch (e) {
+        logger.w('Could not try the password on $driveId: $e');
+        opens[driveId] = null;
+      }
+    }
+    return opens;
+  }
+
   /// Whether a change of [driveIds] to [newPassword] may start: false when
   /// one of them has a change to another password saved, which must finish
   /// first, or every drive would not end on one password. Null when a saved
@@ -427,9 +468,17 @@ class DrivePasswordChange {
           data: data,
           password: newPassword,
         );
-        return already.failure == null
-            ? DriveKeyChangeResult.done
-            : DriveKeyChangeResult.otherPassword;
+        if (already.failure != null) return DriveKeyChangeResult.otherPassword;
+        // Done only if the new password makes the current key: with keys
+        // held here, a password the drive had before opens it too.
+        final ring = already.ring;
+        if (ring == null) return DriveKeyChangeResult.otherPassword;
+        return switch (await _makesKey(
+            driveId, ring.current, newPassword, wallet, owner)) {
+          true => DriveKeyChangeResult.done,
+          false => DriveKeyChangeResult.otherPassword,
+          null => DriveKeyChangeResult.unavailable,
+        };
       case DriveUnlockFailure.notTried:
         return DriveKeyChangeResult.otherPassword;
       case DriveUnlockFailure.unavailable:

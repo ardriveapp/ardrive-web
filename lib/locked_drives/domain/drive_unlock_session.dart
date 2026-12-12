@@ -230,6 +230,17 @@ class DriveUnlockSession {
   void setNewDrivePassword(String ownerAddress, String password) =>
       _newDrivePassword[ownerAddress] = password;
 
+  final _changedDrivePassword = <String, String>{};
+
+  /// The password [ownerAddress]'s drives were changed to this session, by
+  /// Change drive password: what new private drives are made with, ahead of
+  /// a sign-in password that couldn't be replaced to match.
+  String? changedDrivePassword(String ownerAddress) =>
+      _changedDrivePassword[ownerAddress];
+
+  void setChangedDrivePassword(String ownerAddress, String password) =>
+      _changedDrivePassword[ownerAddress] = password;
+
   final _provenDrivePasswordKeepsKeys = <String, bool>{};
 
   /// The last password that opened one of [ownerAddress]'s drives this
@@ -293,6 +304,7 @@ class DriveUnlockSession {
     _provenPasswordInfo.clear();
     _signInPasswordProven.clear();
     _newDrivePassword.clear();
+    _changedDrivePassword.clear();
     _provenDrivePassword.clear();
     _provenDrivePasswordKeepsKeys.clear();
     _pendingSignInPassword.clear();

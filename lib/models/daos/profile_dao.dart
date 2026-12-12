@@ -669,6 +669,12 @@ class ProfileDao extends DatabaseAccessor<Database> with _$ProfileDaoMixin {
         throw StateError('The profile changed while its password was being '
             'replaced');
       }
+      // Last, in the transaction: a key write waiting on it wraps with the
+      // new key, whatever profile it took before.
+      await RetiredWrapKeys.retire(current.key, driveKeyWrap);
+    }).catchError((Object e) async {
+      await RetiredWrapKeys.restore(current.key);
+      throw e;
     });
 
     return driveKeyWrap;

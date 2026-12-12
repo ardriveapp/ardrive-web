@@ -509,6 +509,34 @@ void main() {
     expect(poster.recordAttempts, attempts);
   });
 
+  test(
+      'an old change asked again after two more is not done: the current '
+      'key is not the asked-for password\'s', () async {
+    await driveWith('p0');
+    expect(await change('p0', 'p1'), {_drive: DriveKeyChangeResult.done});
+    now = now.add(const Duration(minutes: 1));
+    expect(await change('p1', 'p2'), {_drive: DriveKeyChangeResult.done});
+    now = now.add(const Duration(minutes: 1));
+    final current = await currentKeyOnDevice();
+
+    expect(
+        await change('p0', 'p1'), isNot({_drive: DriveKeyChangeResult.done}));
+    expect(await currentKeyOnDevice(), current);
+  });
+
+  test('opensLocked tells the drive\'s password from another', () async {
+    await driveWith('old');
+
+    expect(
+        await changer
+            .opensLocked(wallet: wallet, password: 'old', driveIds: [_drive]),
+        {_drive: true});
+    expect(
+        await changer
+            .opensLocked(wallet: wallet, password: 'other', driveIds: [_drive]),
+        {_drive: false});
+  });
+
   test('a post that failed is saved and tried again', () async {
     final drive = await driveWith('old');
     poster

@@ -351,6 +351,11 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
     final pending = session?.pendingSignInPassword(address);
     if (pending != null) return pending.password;
 
+    // Changed this session: the drives' password now, even if the sign-in
+    // password couldn't be replaced to match.
+    final changed = session?.changedDrivePassword(address);
+    if (changed != null) return changed;
+
     if (drivePassword != null &&
         (profile.user.password.isEmpty ||
             session!.signInPasswordProven(address) == false)) {

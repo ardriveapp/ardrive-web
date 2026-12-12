@@ -147,6 +147,7 @@ class _ChangeDrivePasswordDialogState extends State<ChangeDrivePasswordDialog> {
         s.changeDrivePasswordCostUnavailable,
       ChangeDrivePasswordProblem.earlierChange =>
         s.changeDrivePasswordEarlierChange,
+      ChangeDrivePasswordProblem.unavailable => s.unlockNetworkError,
       _ => null,
     };
     String address;
@@ -268,7 +269,7 @@ class _ChangeDrivePasswordDialogState extends State<ChangeDrivePasswordDialog> {
           context.read<ChangeDrivePasswordCubit>().reviewedDriveCount),
       destinationIsPrivate: true,
       files: const [],
-      summary: state.cost!.summary,
+      summary: state.refreshingCost ? null : state.cost!.summary,
       primaryLabel: s.changeDrivePasswordAction,
       subject: ReviewCostSubject.change,
       onUpload: (_) => cubit.confirm(),

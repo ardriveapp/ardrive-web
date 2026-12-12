@@ -195,6 +195,40 @@ const wanderDeviceUnlockTags = {
   'Action': 'Unlock-Device-V1',
 };
 
+/// The session's drive-key subkeys a sign-in password change replaced, with
+/// what replaced each. A write that took the profile before the change (a
+/// drive being created, say) wraps and opens with the replacement: its row
+/// stays readable after the next sign-in. Forgotten on sign-out.
+class RetiredWrapKeys {
+  RetiredWrapKeys._();
+
+  static final _replacements = <String, SecretKey>{};
+
+  /// [key], or what replaced it.
+  static Future<SecretKey> current(SecretKey key) async {
+    if (_replacements.isEmpty) return key;
+    var at = key;
+    // A chain, never a loop: each replacement is a new key.
+    for (var i = 0; i < 8; i++) {
+      final next = _replacements[base64Encode(await at.extractBytes())];
+      if (next == null) return at;
+      at = next;
+    }
+    return at;
+  }
+
+  /// [from] is replaced by [to]: once every stored key is wrapped under
+  /// [to], in the transaction that did it.
+  static Future<void> retire(SecretKey from, SecretKey to) async =>
+      _replacements[base64Encode(await from.extractBytes())] = to;
+
+  /// Undoes [retire]: the change rolled back.
+  static Future<void> restore(SecretKey from) async =>
+      _replacements.remove(base64Encode(await from.extractBytes()));
+
+  static void clear() => _replacements.clear();
+}
+
 /// Wraps [driveKey] for the row of [driveId]: AES-256-GCM under [wrapKey]
 /// (the session's drive-key subkey), a fresh nonce, and [driveKeyAad]. The
 /// row keeps the ciphertext and MAC in `encryptedKey` and the nonce in
@@ -203,10 +237,10 @@ Future<SecretBox> wrapDriveKey(
   List<int> driveKey,
   SecretKey wrapKey,
   String driveId,
-) =>
+) async =>
     _aesGcm.encrypt(
       driveKey,
-      secretKey: wrapKey,
+      secretKey: await RetiredWrapKeys.current(wrapKey),
       nonce: _aesGcm.newNonce(),
       aad: driveKeyAad(driveId),
     );
@@ -229,10 +263,11 @@ Future<List<int>> unwrapDriveKey({
     nonce: iv,
     mac: Mac(encryptedKey.sublist(encryptedKey.length - _macLength)),
   );
+  final key = await RetiredWrapKeys.current(wrapKey);
   try {
     return await _aesGcm.decrypt(box,
-        secretKey: wrapKey, aad: driveKeyAad(driveId));
+        secretKey: key, aad: driveKeyAad(driveId));
   } on SecretBoxAuthenticationError {
-    return _aesGcm.decrypt(box, secretKey: wrapKey);
+    return _aesGcm.decrypt(box, secretKey: key);
   }
 }

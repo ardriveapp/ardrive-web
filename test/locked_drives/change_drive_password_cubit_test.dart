@@ -67,6 +67,8 @@ void main() {
   late DriveUnlockSession session;
   late bool ownsDatabase;
   late Map<String, DriveKeyChangeResult> results;
+  // Whether the current password opens each locked drive; absent: false.
+  late Map<String, bool?> lockedOpens;
 
   setUpAll(() {
     registerFallbackValue(getTestWallet());
@@ -129,6 +131,7 @@ void main() {
     session = DriveUnlockSession();
     ownsDatabase = true;
     results = {};
+    lockedOpens = {};
 
     await addDrive(_a);
     await addDrive(_b);
@@ -146,6 +149,14 @@ void main() {
           newPassword: any(named: 'newPassword'),
           driveIds: any(named: 'driveIds'),
         )).thenAnswer((_) async => true);
+    when(() => change.opensLocked(
+          wallet: any(named: 'wallet'),
+          password: any(named: 'password'),
+          driveIds: any(named: 'driveIds'),
+        )).thenAnswer((invocation) async => {
+          for (final id in invocation.namedArguments[#driveIds] as List<String>)
+            id: lockedOpens.containsKey(id) ? lockedOpens[id] : false,
+        });
     when(() => change.change(
           wallet: any(named: 'wallet'),
           profileKey: any(named: 'profileKey'),
@@ -249,6 +260,27 @@ void main() {
 
     expect(cubit.state.step, ChangeDrivePasswordStep.reviewing);
     verifyNoChange();
+  });
+
+  test(
+      'after Add credits the cost shows loading, then the fresh one: the '
+      'review can go on', () async {
+    costs(_summary(isFree: false, isCovered: false));
+    final cubit = build();
+    await cubit.submit(
+        currentPassword: 'old-password', newPassword: 'new-password');
+    costs(_summary(isFree: false, isCovered: true));
+    final seen = <bool>[];
+    final sub = cubit.stream.listen((s) => seen.add(s.refreshingCost));
+
+    await cubit.refreshCost();
+    await pumpEventQueue();
+    await sub.cancel();
+
+    expect(seen, [true, false]);
+    expect(cubit.state.cost!.summary.isCovered, isTrue);
+    await cubit.confirm();
+    expect(changedIds(), unorderedEquals([_a, _b]));
   });
 
   test(
@@ -451,16 +483,19 @@ void main() {
   });
 
   test(
-      'a wallet account: its session drive password is checked and '
+      'a wallet account: its current password is checked on the drives, and '
       'replaced; there is no sign-in password', () async {
     when(() => auth.currentUser).thenReturn(_user(password: ''));
     session.setNewDrivePassword(_address, 'old-password');
     final cubit = build();
 
+    // Opens none of them: wrong.
+    results[_a] = results[_b] = DriveKeyChangeResult.otherPassword;
     await cubit.submit(currentPassword: 'typo', newPassword: 'new-password');
     expect(
         cubit.state.problem, ChangeDrivePasswordProblem.wrongCurrentPassword);
 
+    results.clear();
     cubit.edited();
     await cubit.submit(
         currentPassword: 'old-password', newPassword: 'new-password');
@@ -470,8 +505,9 @@ void main() {
     verifyNever(() => auth.replaceSignInPassword(any()));
   });
 
-  test('a locked drive has another password, and is listed, not tried',
-      () async {
+  test(
+      'a locked drive the current password doesn\'t open has another '
+      'password, and is listed', () async {
     session.setLockedDrives(_address, [
       LockedDrive(
         driveId: 'locked',
@@ -488,6 +524,102 @@ void main() {
     expect(cubit.state.results['locked'], DrivePasswordOutcome.otherPassword);
     expect(cubit.state.allChanged, isTrue);
     expect(cubit.state.drives.firstWhere((d) => d.id == 'locked').name, isNull);
+  });
+
+  test(
+      'the sign-in password couldn\'t be replaced: new drives still get the '
+      'password the drives changed to', () async {
+    when(() => auth.replaceSignInPassword(any())).thenThrow(Exception('x'));
+    final cubit = build();
+    await cubit.submit(
+        currentPassword: 'old-password', newPassword: 'new-password');
+
+    expect(cubit.state.signInPasswordChanged, isFalse);
+    expect(session.changedDrivePassword(_address), 'new-password');
+  });
+
+  test(
+      'a locked drive the current password opens must be unlocked first: '
+      'the sign-in password stays', () async {
+    session.setLockedDrives(_address, [
+      LockedDrive(
+        driveId: 'forgotten',
+        ownerAddress: _address,
+        signatureType: DriveSignatureType.v2,
+        lastUpdated: DateTime(2026),
+      ),
+    ]);
+    lockedOpens['forgotten'] = true;
+    final cubit = build();
+    await cubit.submit(
+        currentPassword: 'old-password', newPassword: 'new-password');
+
+    expect(cubit.state.results['forgotten'], DrivePasswordOutcome.needsUnlock);
+    expect(cubit.state.allChanged, isFalse);
+    expect(cubit.state.signInPasswordChanged, isFalse);
+    verifyNever(() => auth.replaceSignInPassword(any()));
+  });
+
+  test('a locked drive that couldn\'t be tried did not change', () async {
+    session.setLockedDrives(_address, [
+      LockedDrive(
+        driveId: 'offline',
+        ownerAddress: _address,
+        signatureType: DriveSignatureType.v2,
+        lastUpdated: DateTime(2026),
+      ),
+    ]);
+    lockedOpens['offline'] = null;
+    final cubit = build();
+    await cubit.submit(
+        currentPassword: 'old-password', newPassword: 'new-password');
+
+    expect(cubit.state.results['offline'], DrivePasswordOutcome.notChanged);
+    verifyNever(() => auth.replaceSignInPassword(any()));
+  });
+
+  test(
+      'a wallet account whose change finished on some drives can finish '
+      'the rest with the old password', () async {
+    when(() => auth.currentUser).thenReturn(_user(password: ''));
+    // As after a change that finished on another drive this session.
+    session.setNewDrivePassword(_address, 'new-password');
+    final cubit = build();
+    await cubit.submit(
+        currentPassword: 'old-password', newPassword: 'new-password');
+
+    expect(cubit.state.problem, isNull);
+    expect(changedIds(), unorderedEquals([_a, _b]));
+  });
+
+  test('saved changes that couldn\'t be checked: back to the form, to retry',
+      () async {
+    when(() => change.savedChangesAllow(
+          wallet: any(named: 'wallet'),
+          profileKey: any(named: 'profileKey'),
+          newPassword: any(named: 'newPassword'),
+          driveIds: any(named: 'driveIds'),
+        )).thenAnswer((_) async => null);
+    final cubit = build();
+    await cubit.submit(
+        currentPassword: 'old-password', newPassword: 'new-password');
+
+    expect(cubit.state.step, ChangeDrivePasswordStep.editing);
+    expect(cubit.state.problem, ChangeDrivePasswordProblem.unavailable);
+    verifyNoChange();
+
+    when(() => change.savedChangesAllow(
+          wallet: any(named: 'wallet'),
+          profileKey: any(named: 'profileKey'),
+          newPassword: any(named: 'newPassword'),
+          driveIds: any(named: 'driveIds'),
+        )).thenThrow(Exception('offline'));
+    cubit.edited();
+    await cubit.submit(
+        currentPassword: 'old-password', newPassword: 'new-password');
+    expect(cubit.state.step, ChangeDrivePasswordStep.editing);
+    expect(cubit.state.problem, ChangeDrivePasswordProblem.unavailable);
+    verifyNoChange();
   });
 
   test(

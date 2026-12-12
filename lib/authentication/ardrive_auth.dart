@@ -788,6 +788,7 @@ class ArDriveAuthImpl implements ArDriveAuth {
     // drive password change) sees the session end and writes nothing after
     // the wipe.
     DriveKeyArgon2id.clearCache();
+    RetiredWrapKeys.clear();
     // Signed Turbo headers belong to the account that signed them.
     if (clearSession) TurboSignatureHeadersManager.clearSession();
 

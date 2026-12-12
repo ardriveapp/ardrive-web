@@ -48,6 +48,9 @@ enum ChangeDrivePasswordProblem {
   /// A change to another new password, saved earlier, hasn't finished:
   /// starting another would leave the drives on two passwords.
   earlierChange,
+
+  /// The drives, or their saved changes, couldn't be checked: try again.
+  unavailable,
 }
 
 /// What a drive's change came to, as the dialog words it.
@@ -94,9 +97,14 @@ class ChangeDrivePasswordState extends Equatable {
     this.drives = const [],
     this.results = const {},
     this.signInPasswordChanged,
+    this.refreshingCost = false,
   });
 
   final ChangeDrivePasswordStep step;
+
+  /// The cost is being read again (after Add credits): the review shows it
+  /// loading, then the fresh one.
+  final bool refreshingCost;
   final ChangeDrivePasswordProblem? problem;
 
   /// What the change costs, once read.
@@ -129,8 +137,10 @@ class ChangeDrivePasswordState extends Equatable {
     List<({String id, String? name})>? drives,
     Map<String, DrivePasswordOutcome>? results,
     bool? Function()? signInPasswordChanged,
+    bool? refreshingCost,
   }) =>
       ChangeDrivePasswordState(
+        refreshingCost: refreshingCost ?? this.refreshingCost,
         step: step ?? this.step,
         problem: problem != null ? problem() : this.problem,
         cost: cost ?? this.cost,
@@ -142,8 +152,15 @@ class ChangeDrivePasswordState extends Equatable {
       );
 
   @override
-  List<Object?> get props =>
-      [step, problem, cost, drives, results, signInPasswordChanged];
+  List<Object?> get props => [
+        step,
+        problem,
+        cost,
+        drives,
+        results,
+        signInPasswordChanged,
+        refreshingCost
+      ];
 }
 
 /// Change drive password: checks the passwords, reads the cost, runs
@@ -227,7 +244,13 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
 
     final user = _auth.currentUser;
     final address = user.walletAddress;
-    final rows = await _driveDao.allDrives().get();
+    final List<Drive> rows;
+    try {
+      rows = await _driveDao.allDrives().get();
+    } catch (e) {
+      logger.w('Could not read the drives to change their password: $e');
+      return _sendBack(ChangeDrivePasswordProblem.unavailable);
+    }
     if (isClosed) return;
     // One entry per drive: a drive this session can't open is listed as
     // locked even when it has a row.
@@ -243,26 +266,37 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
     final toWrite = drives.where((d) => !locked.contains(d.id)).length;
     if (toWrite == 0) {
       // Nothing on Arweave to change: the password new drives get.
-      emit(state.copyWith(drives: drives));
-      await _finish({
-        for (final id in locked) id: DriveKeyChangeResult.otherPassword,
-      });
+      emit(state.copyWith(
+          step: ChangeDrivePasswordStep.changing, drives: drives));
+      final results = await _lockedResults(locked);
+      if (isClosed) return;
+      await _finish(results);
       return;
     }
 
-    // An earlier change to another password finishes first.
-    final allowed = await _change.savedChangesAllow(
-      wallet: user.wallet,
-      profileKey: user.cipherKey,
-      newPassword: newPassword,
-      driveIds: [
-        for (final d in drives)
-          if (!locked.contains(d.id)) d.id
-      ],
-    );
+    // An earlier change to another password finishes first. Not known
+    // either way, nothing starts: a saved change to another password must
+    // never be taken for this one.
+    bool? allowed;
+    try {
+      allowed = await _change.savedChangesAllow(
+        wallet: user.wallet,
+        profileKey: user.cipherKey,
+        newPassword: newPassword,
+        driveIds: [
+          for (final d in drives)
+            if (!locked.contains(d.id)) d.id
+        ],
+      );
+    } catch (e) {
+      logger.w('Could not check the saved password changes: $e');
+    }
     if (isClosed) return;
     if (allowed == false) {
       return _sendBack(ChangeDrivePasswordProblem.earlierChange);
+    }
+    if (allowed == null) {
+      return _sendBack(ChangeDrivePasswordProblem.unavailable);
     }
 
     final cost = await _readCost(toWrite);
@@ -318,8 +352,18 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
   /// Reads the cost again: after Add credits, or Try again.
   Future<void> refreshCost() async {
     if (state.step != ChangeDrivePasswordStep.reviewing) return;
-    final cost = await _readCost(_toWrite(_retryOnly));
-    if (cost != null && !isClosed) emit(state.copyWith(cost: cost));
+    final only = _retryOnly;
+    emit(state.copyWith(refreshingCost: true));
+    final cost = await _readCost(_toWrite(only));
+    if (isClosed) return;
+    // Left the review meanwhile: this read is for nothing on screen.
+    if (state.step != ChangeDrivePasswordStep.reviewing ||
+        !identical(_retryOnly, only)) {
+      emit(state.copyWith(refreshingCost: false));
+      return;
+    }
+    // Not read: the last cost stays, and the review offers Add credits again.
+    emit(state.copyWith(cost: cost, refreshingCost: false));
   }
 
   /// How many of the drives, or of [only], are written: not locked ones.
@@ -383,13 +427,40 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
       if (!await _auth.canReplaceSignInPassword()) {
         return ChangeDrivePasswordProblem.signInAgain;
       }
-    } else {
-      final known = _session.newDrivePassword(user.walletAddress);
-      if (known != null && current != known) {
-        return ChangeDrivePasswordProblem.wrongCurrentPassword;
-      }
     }
+    // A wallet account's current password is checked on the drives
+    // themselves: after a change that finished on some of them, the rest
+    // still need the old one.
     return null;
+  }
+
+  /// What a change comes to on [ids], drives this device holds no key for:
+  /// "Unlock it first" when the current password opens them (they can't be
+  /// written until then, and the sign-in password waits), another password
+  /// when it doesn't, and not changed when that couldn't be told.
+  Future<Map<String, DriveKeyChangeResult>> _lockedResults(
+      Iterable<String> ids) async {
+    final list = ids.toList();
+    if (list.isEmpty) return const {};
+    Map<String, bool?> opens;
+    try {
+      opens = await _change.opensLocked(
+        wallet: _auth.currentUser.wallet,
+        password: _current!,
+        driveIds: list,
+      );
+    } catch (e) {
+      logger.w('Could not try the password on the locked drives: $e');
+      opens = const {};
+    }
+    return {
+      for (final id in list)
+        id: switch (opens[id]) {
+          true => DriveKeyChangeResult.readOnly,
+          false => DriveKeyChangeResult.otherPassword,
+          null => DriveKeyChangeResult.unavailable,
+        },
+    };
   }
 
   void _sendBack(ChangeDrivePasswordProblem problem) {
@@ -412,9 +483,7 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
     Map<String, DriveKeyChangeResult> results;
     try {
       results = {
-        // A drive this session can't open has another password.
-        for (final id in ids)
-          if (locked.contains(id)) id: DriveKeyChangeResult.otherPassword,
+        ...await _lockedResults(ids.where(locked.contains)),
         ...await _change.change(
           wallet: user.wallet,
           profileKey: user.cipherKey,
@@ -440,9 +509,14 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
           e.value == DriveKeyChangeResult.unavailable ||
           e.value == DriveKeyChangeResult.inProgress) {
         // Only one this profile key opens: one it doesn't would never go on.
-        if (await _driveDao.keyChange(e.key, profileKey: user.cipherKey) !=
-            null) {
-          results[e.key] = DriveKeyChangeResult.waiting;
+        // Not read: left as it is, and Try again looks again.
+        try {
+          if (await _driveDao.keyChange(e.key, profileKey: user.cipherKey) !=
+              null) {
+            results[e.key] = DriveKeyChangeResult.waiting;
+          }
+        } catch (err) {
+          logger.w('Could not read the saved change of ${e.key}: $err');
         }
       }
     }
@@ -492,14 +566,21 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
     if (anyChanged || onlyOther) {
       // New private drives are made with it, and discovery tries it.
       _session.setNewDrivePassword(address, password);
+      if (anyChanged) _session.setChangedDrivePassword(address, password);
       _session.rememberProvenDrivePassword(address, password);
     }
 
     _finishesOnItsOwn = true;
     for (final e in outcomes.entries) {
-      if (e.value == DrivePasswordOutcome.finishing &&
-          !await _driveDao.isKeyChangeOnDisk(e.key,
-              profileKey: user.cipherKey)) {
+      if (e.value != DrivePasswordOutcome.finishing) continue;
+      // Not known to be on disk: the sign-in password waits for this tab.
+      try {
+        if (!await _driveDao.isKeyChangeOnDisk(e.key,
+            profileKey: user.cipherKey)) {
+          _finishesOnItsOwn = false;
+        }
+      } catch (err) {
+        logger.w('Could not check where ${e.key}\'s change is saved: $err');
         _finishesOnItsOwn = false;
       }
     }

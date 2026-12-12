@@ -94,7 +94,11 @@ void main() {
   final driveKeyB = List.generate(32, (i) => 255 - i);
 
   setUp(() => db = getTestDb());
-  tearDown(() => db.close());
+  tearDown(() async {
+    // A new session: no key replaced in it yet.
+    RetiredWrapKeys.clear();
+    await db.close();
+  });
 
   group('a new profile', () {
     test('is in the current format, each value with its own nonce', () async {
@@ -389,6 +393,34 @@ void main() {
     });
 
     test(
+        'a drive key written with the old key after the change (a drive '
+        'being made meanwhile) opens with the new one next session', () async {
+      final oldWrap = await db.profileDao
+          .addProfile('user', _password, wallet, ProfileType.json);
+      final newWrap = await db.profileDao.replacePassword(
+          currentPassword: _password, newPassword: newPassword);
+
+      // Took the profile before the change, writes after it.
+      await addWrapped('late', driveKeyA, oldWrap);
+
+      RetiredWrapKeys.clear();
+      expect(await _unwrap(db, 'late', newWrap), driveKeyA);
+    });
+
+    test('a replacement refused for a wrong password retires nothing',
+        () async {
+      final oldWrap = await db.profileDao
+          .addProfile('user', _password, wallet, ProfileType.json);
+      await expectLater(
+          db.profileDao.replacePassword(
+              currentPassword: 'wrong', newPassword: newPassword),
+          throwsA(anything));
+
+      await addWrapped('a', driveKeyA, oldWrap);
+      expect(await _unwrap(db, 'a', oldWrap), driveKeyA);
+    });
+
+    test(
         'two stored drive keys are both rewrapped; one the old key cannot '
         'open is dropped and its drive starts locked', () async {
       final oldWrap = await db.profileDao
@@ -453,6 +485,8 @@ void main() {
 
       expect(await _unwrap(db, 'a', newWrap), driveKeyA);
       expect(await earlier('a', 'original', newWrap), driveKeyB);
+      // The next session: only the new key opens it.
+      RetiredWrapKeys.clear();
       await expectLater(earlier('a', 'original', oldWrap),
           throwsA(isA<SecretBoxAuthenticationError>()));
 
@@ -490,6 +524,8 @@ void main() {
 
       final change = await db.driveDao.keyChange('a', profileKey: newWrap);
       expect(change?.key.bytes, driveKeyB);
+      // The next session: only the new key opens it.
+      RetiredWrapKeys.clear();
       expect(await db.driveDao.keyChanges(profileKey: oldWrap), isEmpty);
     });
 
