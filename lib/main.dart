@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:ardrive/components/signing_out_cover.dart';
+import 'package:ardrive/device_unlock/data/device_tabs.dart';
 import 'package:ardrive/gallery/explorer/gallery_tile_size.dart';
 import 'package:ardrive/gallery/explorer/photo_colour.dart';
 import 'package:ardrive/gallery/data/arweave_gallery_image_fetcher.dart';
@@ -678,9 +679,10 @@ class AppState extends State<App> {
               final auth = _.read<ArDriveAuth>();
               final results = await drivePasswordChange.resume(
                   wallet: wallet, profileKey: cipherKey, mayAskWallet: false);
-              await settlePendingSignInPassword(
+              await finishResumedKeyChanges(
                 session: driveUnlocker.session,
                 auth: auth,
+                tabs: DeviceTabs.instance,
                 ownerAddress: await wallet.getAddress(),
                 results: results,
                 isSaved: (id) => db.driveDao.hasKeyChange(id),

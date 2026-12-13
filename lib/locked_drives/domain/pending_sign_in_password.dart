@@ -1,7 +1,33 @@
 import 'package:ardrive/authentication/ardrive_auth.dart';
+import 'package:ardrive/device_unlock/data/device_tabs.dart';
 import 'package:ardrive/locked_drives/domain/drive_password_change.dart';
 import 'package:ardrive/locked_drives/domain/drive_unlock_session.dart';
 import 'package:ardrive/utils/logger.dart';
+
+/// After password changes continued (a sync's resume, or Finish): the
+/// other tabs hear of the drives that finished, which lock there until the
+/// new password is entered, as when a change finishes at once; then
+/// [settlePendingSignInPassword].
+Future<void> finishResumedKeyChanges({
+  required DriveUnlockSession session,
+  required ArDriveAuth auth,
+  required DeviceTabs tabs,
+  required String ownerAddress,
+  required Map<String, DriveKeyChangeResult> results,
+  required Future<bool> Function(String driveId) isSaved,
+}) async {
+  tabs.announceForgotten([
+    for (final e in results.entries)
+      if (e.value == DriveKeyChangeResult.done) e.key
+  ]);
+  await settlePendingSignInPassword(
+    session: session,
+    auth: auth,
+    ownerAddress: ownerAddress,
+    results: results,
+    isSaved: isSaved,
+  );
+}
 
 /// After password changes continued: crosses off the drives a pending
 /// sign-in password waits on that have now finished, and replaces the
@@ -52,6 +78,16 @@ Future<void> settlePendingSignInPassword({
     return;
   }
 
+  // Checked in the same step as the call, which reads the signed-in user
+  // before it awaits anything: an account that signed in while this
+  // waited keeps its own password.
+  bool sameAccount;
+  try {
+    sameAccount = auth.currentUser.walletAddress == ownerAddress;
+  } catch (_) {
+    sameAccount = false;
+  }
+  if (!sameAccount) return;
   try {
     await auth.replaceSignInPassword(pending.password);
   } catch (e) {

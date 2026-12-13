@@ -422,6 +422,10 @@ void main() {
         // would: started inside it, it would join that transaction.
         replacing = Zone.root.run(() => db.profileDao.replacePassword(
             currentPassword: _password, newPassword: newPassword));
+        // Bounded: this proves the replacement can't get ahead (it waits on
+        // the database this transaction holds), so nothing marks the moment.
+        // Were the row inserted outside the hold, it would finish well
+        // within this and the key below would not open.
         await Future.any([
           replacing!.then((_) {}),
           Future<void>.delayed(const Duration(seconds: 3)),

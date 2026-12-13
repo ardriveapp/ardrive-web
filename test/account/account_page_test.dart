@@ -298,6 +298,7 @@ void main() {
       void resumeGives(DriveKeyChangeResult result) => when(() => change.resume(
             wallet: any(named: 'wallet'),
             profileKey: any(named: 'profileKey'),
+            askedFor: any(named: 'askedFor'),
           )).thenAnswer((_) async => {'drive': result});
 
       testWidgets('waits for the wallet, and Finish asks it', (tester) async {
@@ -308,20 +309,32 @@ void main() {
 
         await tester.tap(find.byKey(const Key('accountDrivePasswordFinish')));
         await tester.pumpAndSettle();
+        // Asked for: a post that failed goes again now.
         verify(() => change.resume(
               wallet: any(named: 'wallet'),
               profileKey: any(named: 'profileKey'),
+              askedFor: true,
             )).called(1);
-        expect(find.text("Couldn't finish yet. Try again in a minute."),
+        expect(
+            find.text(
+                "Couldn't finish yet. Choose Change and enter the same new password."),
             findsNothing);
       });
 
-      testWidgets('not finished yet: says to try again', (tester) async {
+      testWidgets(
+          'not finished yet: Change takes over, to review the cost again',
+          (tester) async {
         resumeGives(DriveKeyChangeResult.waiting);
         await pumpWander(tester);
         await tester.tap(find.byKey(const Key('accountDrivePasswordFinish')));
         await tester.pumpAndSettle();
-        expect(find.text("Couldn't finish yet. Try again in a minute."),
+        expect(
+            find.text("Couldn't finish yet. Choose Change and enter the same "
+                'new password.'),
+            findsOneWidget);
+        expect(
+            find.byKey(const Key('accountDrivePasswordFinish')), findsNothing);
+        expect(find.byKey(const Key('accountDrivePasswordChange')),
             findsOneWidget);
       });
     });

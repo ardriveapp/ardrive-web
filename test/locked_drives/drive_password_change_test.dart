@@ -670,6 +670,25 @@ void main() {
     expect(poster.records, hasLength(1));
   });
 
+  test(
+      'Finish, asked for, posts a failed record again now; a sync would '
+      'wait the hour', () async {
+    await driveWith('old');
+    poster
+      ..failNextRecord = true
+      ..arrives = false;
+    await change('old', 'new');
+    expect(await changer.resume(wallet: wallet, profileKey: deviceKey),
+        {_drive: DriveKeyChangeResult.waiting});
+    expect(poster.records, isEmpty);
+
+    // Posted now; read back on the next pass, as any resume is.
+    await changer.resume(wallet: wallet, profileKey: deviceKey, askedFor: true);
+    expect(poster.records, hasLength(1));
+    expect(await changer.resume(wallet: wallet, profileKey: deviceKey),
+        {_drive: DriveKeyChangeResult.done});
+  });
+
   test('a sync posts a failed record again once the hour is up', () async {
     await driveWith('old');
     poster

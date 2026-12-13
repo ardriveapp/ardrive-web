@@ -263,11 +263,21 @@ Future<List<int>> unwrapDriveKey({
     nonce: iv,
     mac: Mac(encryptedKey.sublist(encryptedKey.length - _macLength)),
   );
-  final key = await RetiredWrapKeys.current(wrapKey);
-  try {
-    return await _aesGcm.decrypt(box,
-        secretKey: key, aad: driveKeyAad(driveId));
-  } on SecretBoxAuthenticationError {
-    return _aesGcm.decrypt(box, secretKey: key);
+  // The replacement first, as a row rewrapped is; then the key given, as a
+  // row read just before a password change rewrapped it still is.
+  final replacement = await RetiredWrapKeys.current(wrapKey);
+  final keys = [replacement, if (!identical(replacement, wrapKey)) wrapKey];
+  for (final key in keys) {
+    try {
+      return await _aesGcm.decrypt(box,
+          secretKey: key, aad: driveKeyAad(driveId));
+    } on SecretBoxAuthenticationError {
+      try {
+        return await _aesGcm.decrypt(box, secretKey: key);
+      } on SecretBoxAuthenticationError {
+        if (identical(key, keys.last)) rethrow;
+      }
+    }
   }
+  throw SecretBoxAuthenticationError();
 }

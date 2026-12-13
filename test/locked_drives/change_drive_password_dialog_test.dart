@@ -181,8 +181,9 @@ void main() {
 
   tearDown(() => db.close());
 
-  Future<void> open(WidgetTester tester) async {
-    await tester.binding.setSurfaceSize(const Size(1000, 1100));
+  Future<void> open(WidgetTester tester,
+      {Size size = const Size(1000, 1100)}) async {
+    await tester.binding.setSurfaceSize(size);
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final cubit = ChangeDrivePasswordCubit(
       change: change,
@@ -229,11 +230,20 @@ void main() {
 
   Future<void> fill(WidgetTester tester,
       {String current = 'old-password'}) async {
-    await tester.enterText(field('changeDrivePasswordCurrent'), current);
-    await tester.enterText(field('newPassword'), _strong);
-    await tester.enterText(field('confirmNewPassword'), _strong);
+    // The form scrolls in a short window, as the test's is.
+    Future<void> type(String key, String text) async {
+      await tester.ensureVisible(field(key));
+      await tester.enterText(field(key), text);
+    }
+
+    await type('changeDrivePasswordCurrent', current);
+    await type('newPassword', _strong);
+    await type('confirmNewPassword', _strong);
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('changeDrivePasswordSaved')));
+    final saved = find.byKey(const Key('changeDrivePasswordSaved'));
+    await tester.ensureVisible(saved);
+    await tester.pumpAndSettle();
+    await tester.tap(saved);
     await tester.pumpAndSettle();
   }
 
@@ -263,8 +273,8 @@ void main() {
     expect(find.text('Confirm password'), findsOneWidget);
     expect(find.text('Suggest a strong password'), findsOneWidget);
     expect(
-        find.text('The new password opens all your files. The old one stops '
-            'working in ArDrive.'),
+        find.text('Every drive the current password opens changes to the new '
+            'one. The old one stops working on those drives.'),
         findsOneWidget);
     expect(
         find.text('This also changes your sign-in password.'), findsOneWidget);
@@ -289,6 +299,18 @@ void main() {
     expect(find.text('This also changes your sign-in password.'), findsNothing);
   });
 
+  testWidgets(
+      'in a short window the form scrolls under Change password, which stays '
+      'in view', (tester) async {
+    await open(tester, size: const Size(1000, 600));
+    expect(tester.getRect(find.text('Change password')).bottom,
+        lessThanOrEqualTo(600));
+    await fill(tester);
+    expect(tester.getRect(find.text('Change password')).bottom,
+        lessThanOrEqualTo(600));
+    expect(changeEnabled(tester), isTrue);
+  });
+
   testWidgets('Change password waits for "I\'ve saved this password"',
       (tester) async {
     await open(tester);
@@ -298,9 +320,30 @@ void main() {
     await tester.pumpAndSettle();
     expect(changeEnabled(tester), isFalse);
 
-    await tester.tap(find.byKey(const Key('changeDrivePasswordSaved')));
+    final saved = find.byKey(const Key('changeDrivePasswordSaved'));
+    await tester.ensureVisible(saved);
+    await tester.pumpAndSettle();
+    await tester.tap(saved);
     await tester.pumpAndSettle();
     expect(changeEnabled(tester), isTrue);
+  });
+
+  testWidgets(
+      'a different new password after "I\'ve saved this password" asks for '
+      'it again; a retyped confirmation does not', (tester) async {
+    await open(tester);
+    await fill(tester);
+    expect(changeEnabled(tester), isTrue);
+
+    await tester.enterText(field('confirmNewPassword'), '${_strong}x');
+    await tester.enterText(field('confirmNewPassword'), _strong);
+    await tester.pumpAndSettle();
+    expect(changeEnabled(tester), isTrue);
+
+    await tester.enterText(field('newPassword'), '${_strong}2');
+    await tester.enterText(field('confirmNewPassword'), '${_strong}2');
+    await tester.pumpAndSettle();
+    expect(changeEnabled(tester), isFalse);
   });
 
   testWidgets('every drive changed: the password, and signing in with it',
@@ -460,7 +503,7 @@ void main() {
 
   testWidgets(
       'a post that failed after the change was saved is finishing, never '
-      '"didn\'t change"', (tester) async {
+      '"didn\'t change", and Try again posts it now', (tester) async {
     results['b'] = DriveKeyChangeResult.notPosted;
     when(() => dao.hasKeyChange('b')).thenAnswer((_) async => true);
     when(() => dao.keyChange('b', profileKey: any(named: 'profileKey')))
@@ -472,6 +515,8 @@ void main() {
     expect(find.text('Almost done'), findsOneWidget);
     expect(find.text('Finishing'), findsOneWidget);
     expect(find.text("Didn't change"), findsNothing);
+    // Nothing is on its way: a sync would wait the hour, Try again doesn't.
+    expect(find.text('Try again'), findsOneWidget);
   });
 
   testWidgets(

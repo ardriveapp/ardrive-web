@@ -336,10 +336,15 @@ class DrivePasswordChange {
   /// each sync, so a record that arrived is acted on before the sync finds
   /// it. Without [mayAskWallet] (a sync nobody started), a browser wallet is
   /// never asked to sign: such a change only checks for its record.
+  ///
+  /// [askedFor]: the person asked (Finish), so a record whose post failed
+  /// is posted again now, as Try again would, rather than after the hour.
+  /// Never one known posted.
   Future<Map<String, DriveKeyChangeResult>> resume({
     required Wallet wallet,
     required SecretKey? profileKey,
     bool mayAskWallet = true,
+    bool askedFor = false,
   }) async {
     if (!_ownsDatabase()) return const {};
     // Before anything is awaited: a sign-out during the read ends it.
@@ -373,6 +378,7 @@ class DrivePasswordChange {
                 // a record not there yet is looked for on a later pass.
                 return _continue(change, wallet, owner, profileKey,
                     mayAskWallet: mayAskWallet,
+                    askedFor: askedFor,
                     readBackWaits: const [],
                     session: session);
               }),
@@ -438,7 +444,7 @@ class DrivePasswordChange {
     if (saved != null) {
       return switch (await _makesKeyOf(saved, newPassword, wallet, owner)) {
         true => await _continue(saved, wallet, owner, profileKey,
-            headers: headers, askedFor: true, session: session),
+            headers: headers, askedFor: true, reviewed: true, session: session),
         false => DriveKeyChangeResult.inProgress,
         null => DriveKeyChangeResult.unavailable,
       };
@@ -610,7 +616,7 @@ class DrivePasswordChange {
       return DriveKeyChangeResult.unavailable;
     }
     return _continue(change, wallet, owner, profileKey,
-        headers: headers, askedFor: true, session: session);
+        headers: headers, askedFor: true, reviewed: true, session: session);
   }
 
   Future<DriveKeyChangeResult> _continue(
@@ -621,6 +627,7 @@ class DrivePasswordChange {
     bool mayAskWallet = true,
     Map<String, String> headers = const {},
     bool askedFor = false,
+    bool reviewed = false,
     List<Duration>? readBackWaits,
     int? session,
   }) async {
@@ -631,11 +638,11 @@ class DrivePasswordChange {
     final startedIn = session ?? DriveKeyArgon2id.generation;
     // Who pays, as the person reviewed it: kept for this change's later
     // posts in this session (a sync resuming it), and used by them.
-    if (askedFor) {
+    if (reviewed) {
       _reviewedPayer[driveId] = (session: startedIn, headers: headers);
-    } else if (_reviewedPayer[driveId] case final reviewed?
-        when reviewed.session == startedIn) {
-      headers = reviewed.headers;
+    } else if (_reviewedPayer[driveId] case final payer?
+        when payer.session == startedIn) {
+      headers = payer.headers;
     }
     void stillSignedIn() {
       if (startedIn != DriveKeyArgon2id.generation) {

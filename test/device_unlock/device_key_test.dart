@@ -135,4 +135,26 @@ void main() {
       throwsA(isA<SecretBoxAuthenticationError>()),
     );
   });
+
+  test(
+      'a row wrapped with a key just retired still opens with it, and one '
+      'wrapped with its replacement opens too', () async {
+    final retired = SecretKey(List.filled(32, 1));
+    final replacement = SecretKey(List.filled(32, 2));
+    final driveKey = List<int>.filled(32, 9);
+    final before = await wrapDriveKey(driveKey, retired, 'drive');
+    await RetiredWrapKeys.retire(retired, replacement);
+    addTearDown(RetiredWrapKeys.clear);
+    final after = await wrapDriveKey(driveKey, retired, 'drive');
+
+    for (final box in [before, after]) {
+      expect(
+          await unwrapDriveKey(
+              encryptedKey: box.concatenation(nonce: false),
+              iv: box.nonce,
+              wrapKey: retired,
+              driveId: 'drive'),
+          driveKey);
+    }
+  });
 }

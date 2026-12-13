@@ -565,12 +565,12 @@ class _DrivePasswordRowState extends State<_DrivePasswordRow> {
     var finished = false;
     try {
       final user = auth.currentUser;
-      final results = await context
-          .read<DrivePasswordChange>()
-          .resume(wallet: user.wallet, profileKey: user.cipherKey);
-      await settlePendingSignInPassword(
+      final results = await context.read<DrivePasswordChange>().resume(
+          wallet: user.wallet, profileKey: user.cipherKey, askedFor: true);
+      await finishResumedKeyChanges(
         session: session,
         auth: auth,
+        tabs: DeviceTabs.instance,
         ownerAddress: user.walletAddress,
         results: results,
         isSaved: dao.hasKeyChange,
@@ -598,6 +598,9 @@ class _DrivePasswordRowState extends State<_DrivePasswordRow> {
       builder: (context, snapshot) {
         final finishing = snapshot.data == true;
         final finishHere = finishing && browserWallet;
+        // A Finish that didn't finish: Change reviews the cost again (who
+        // pays may need choosing again) and goes on with the same change.
+        final offerFinish = finishHere && !_notYet;
         return PageRow(
           key: const Key('accountDrivePasswordRow'),
           title: strings.drivePasswordLabel,
@@ -608,7 +611,7 @@ class _DrivePasswordRowState extends State<_DrivePasswordRow> {
                   : _notYet
                       ? strings.accountDrivePasswordNotFinished
                       : strings.accountDrivePasswordWaitingForWallet,
-          trailing: finishHere
+          trailing: offerFinish
               ? PageRowButton(
                   key: const Key('accountDrivePasswordFinish'),
                   minWidth: accountButtonMinWidth,

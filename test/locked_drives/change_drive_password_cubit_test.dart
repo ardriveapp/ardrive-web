@@ -503,6 +503,49 @@ void main() {
     expect(session.pendingSignInPassword(_address), isNull);
   });
 
+  test('a change a sync finished later locks the drive in the other tabs too',
+      () async {
+    await finishResumedKeyChanges(
+      session: session,
+      auth: auth,
+      tabs: tabs,
+      ownerAddress: _address,
+      results: {
+        _a: DriveKeyChangeResult.done,
+        _b: DriveKeyChangeResult.waiting,
+      },
+      isSaved: (_) async => true,
+    );
+    verify(() => tabs.announceForgotten([_a])).called(1);
+  });
+
+  test(
+      'another account signed in while the settlement looked at the disk: '
+      'its sign-in password stays', () async {
+    session.setPendingSignInPassword(_address,
+        password: 'new-password', driveIds: {_b});
+
+    await settlePendingSignInPassword(
+      session: session,
+      auth: auth,
+      ownerAddress: _address,
+      results: {},
+      isSaved: (_) async {
+        when(() => auth.currentUser).thenReturn(User(
+          password: 'theirs',
+          wallet: getTestWallet(),
+          walletAddress: 'another-address',
+          walletBalance: BigInt.zero,
+          cipherKey: SecretKey(List.filled(32, 4)),
+          profileType: ProfileType.json,
+          errorFetchingIOTokens: false,
+        ));
+        return false;
+      },
+    );
+    verifyNever(() => auth.replaceSignInPassword(any()));
+  });
+
   test('a finishing drive given up drops the pending sign-in password',
       () async {
     session.setPendingSignInPassword(_address,

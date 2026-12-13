@@ -160,6 +160,8 @@ class _ChangeDrivePasswordDialogState extends State<ChangeDrivePasswordDialog> {
     return ArDriveStandardModalNew(
       key: const Key('changeDrivePasswordDialog'),
       title: s.changeDrivePasswordTitle,
+      // Three fields, guidance and a checkbox: a short window scrolls.
+      scrollableContent: true,
       content: SizedBox(
         width: kMediumDialogWidth,
         child: Column(
@@ -206,7 +208,12 @@ class _ChangeDrivePasswordDialogState extends State<ChangeDrivePasswordDialog> {
               enabled: !busy,
               breachCheck: widget.breachCheck,
               onChanged: (valid) => setState(() => _valid = valid),
-              onPasswordChanged: cubit.edited,
+              // A different new password hasn't been saved yet: the
+              // acknowledgement is asked for again.
+              onPasswordChanged: () {
+                setState(() => _saved = false);
+                cubit.edited();
+              },
               onSubmitted: _submit,
             ),
             if (notice != null) ...[
@@ -408,7 +415,12 @@ class _ChangeDrivePasswordDialogState extends State<ChangeDrivePasswordDialog> {
         ),
       ),
       actions: [
-        if (state.canRetry && (!onlyFinishing || finishHere)) ...[
+        // A record that didn't post goes now when asked: nothing is on its
+        // way. One posted is only read back, so that waits.
+        if (state.canRetry &&
+            (!onlyFinishing ||
+                finishHere ||
+                state.postFailed.any(state.results.containsKey))) ...[
           ModalAction.dismiss(
             action: () => Navigator.of(context).pop(),
             title: s.close,

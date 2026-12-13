@@ -99,7 +99,12 @@ class ChangeDrivePasswordState extends Equatable {
     this.signInPasswordChanged,
     this.signInPasswordFailed = false,
     this.refreshingCost = false,
+    this.postFailed = const {},
   });
+
+  /// Finishing drives whose record didn't post: Try again posts it now, where
+  /// a sync would wait the hour. Not one posted and being read back.
+  final Set<String> postFailed;
 
   final ChangeDrivePasswordStep step;
 
@@ -144,8 +149,10 @@ class ChangeDrivePasswordState extends Equatable {
     bool? Function()? signInPasswordChanged,
     bool? signInPasswordFailed,
     bool? refreshingCost,
+    Set<String>? postFailed,
   }) =>
       ChangeDrivePasswordState(
+        postFailed: postFailed ?? this.postFailed,
         refreshingCost: refreshingCost ?? this.refreshingCost,
         step: step ?? this.step,
         problem: problem != null ? problem() : this.problem,
@@ -167,7 +174,8 @@ class ChangeDrivePasswordState extends Equatable {
         results,
         signInPasswordChanged,
         signInPasswordFailed,
-        refreshingCost
+        refreshingCost,
+        postFailed
       ];
 }
 
@@ -520,6 +528,7 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
 
     // A change still saved is on its way: it goes on before each sync, so
     // it is finishing, never "didn't change".
+    final postFailed = <String>{};
     for (final e in results.entries.toList()) {
       if (e.value == DriveKeyChangeResult.notPosted ||
           e.value == DriveKeyChangeResult.unavailable ||
@@ -529,6 +538,9 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
         try {
           if (await _driveDao.keyChange(e.key, profileKey: user.cipherKey) !=
               null) {
+            if (e.value == DriveKeyChangeResult.notPosted) {
+              postFailed.add(e.key);
+            }
             results[e.key] = DriveKeyChangeResult.waiting;
           }
         } catch (err) {
@@ -550,10 +562,13 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
             .every((id) => results[id] == DriveKeyChangeResult.otherPassword)) {
       return _sendBack(ChangeDrivePasswordProblem.wrongCurrentPassword);
     }
-    await _finish(results);
+    await _finish(results, postFailed: postFailed);
   }
 
-  Future<void> _finish(Map<String, DriveKeyChangeResult> results) async {
+  Future<void> _finish(
+    Map<String, DriveKeyChangeResult> results, {
+    Set<String> postFailed = const {},
+  }) async {
     // Closed during the check (Cancel): nothing is changed.
     if (isClosed) return;
     final user = _auth.currentUser;
@@ -670,6 +685,11 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
     emit(state.copyWith(
       step: ChangeDrivePasswordStep.finished,
       results: outcomes,
+      // Those run again this time are replaced by what they did now.
+      postFailed: {
+        ...state.postFailed.where((id) => !results.containsKey(id)),
+        ...postFailed,
+      },
       signInPasswordChanged: () => signInChanged,
       signInPasswordFailed: signInFailed,
     ));
