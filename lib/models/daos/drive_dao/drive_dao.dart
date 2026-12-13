@@ -462,37 +462,39 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     return change != null && !_keyChangesInMemory.containsKey(driveId);
   }
 
-  /// Set while [whileKeyChangesOnDisk] runs: a Forget, or a key kept for
-  /// the session, waits for it before it moves any change to memory.
-  Future<void>? _onDiskHold;
+  /// The last of the calls that move key changes between disk and memory,
+  /// or rely on where they are: each waits for the one before to end.
+  Future<void> _keyChangesPlace = Future.value();
+
+  /// Runs [body] after every earlier [whileKeyChangesOnDisk], Forget and
+  /// session-only keep has ended, and before any later one starts: a
+  /// decision that rests on a change being on disk can't overlap a move.
+  Future<T> _whereKeyChangesStay<T>(Future<T> Function() body) {
+    final previous = _keyChangesPlace;
+    final ended = Completer<void>();
+    _keyChangesPlace = ended.future;
+    return previous.then((_) => body()).whenComplete(ended.complete);
+  }
 
   /// Runs [run] only if the changes of [driveIds] are all on disk where
   /// [profileKey] opens them, and keeps them there until it ends: nothing
-  /// moves one to memory meanwhile (a Forget here, or one another tab
-  /// announces, waits). Null, without running it, if one isn't on disk.
+  /// moves one to memory meanwhile. A Forget (here, or one another tab
+  /// announces) or a session-only keep already under way ends first; one
+  /// that starts later waits. Null, without running it, if one isn't on
+  /// disk.
   Future<T?> whileKeyChangesOnDisk<T>(
     Iterable<DriveID> driveIds, {
     required SecretKey profileKey,
     required Future<T> Function() run,
-  }) async {
-    // Checked and set with no await between: one holder at a time.
-    for (var hold = _onDiskHold; hold != null; hold = _onDiskHold) {
-      await hold;
-    }
-    final released = Completer<void>();
-    _onDiskHold = released.future;
-    try {
-      for (final driveId in driveIds) {
-        if (!await isKeyChangeOnDisk(driveId, profileKey: profileKey)) {
-          return null;
+  }) =>
+      _whereKeyChangesStay(() async {
+        for (final driveId in driveIds) {
+          if (!await isKeyChangeOnDisk(driveId, profileKey: profileKey)) {
+            return null;
+          }
         }
-      }
-      return await run();
-    } finally {
-      _onDiskHold = null;
-      released.complete();
-    }
-  }
+        return await run();
+      });
 
   /// Drops [driveId]'s change: done, given up, or its drive forgotten.
   Future<void> deleteKeyChange(DriveID driveId) async {
@@ -1161,15 +1163,34 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     required DriveID driveId,
     required DriveKey driveKey,
     SecretKey? profileKey,
-  }) async {
-    // Not while a decision rests on changes staying on disk.
-    for (var hold = _onDiskHold; hold != null; hold = _onDiskHold) {
-      await hold;
-    }
-    // Marked before anything else is awaited: a key write already under way
+  }) {
+    // Marked before anything is awaited: a key write already under way
     // looks at this last, just before it writes, and then stores nothing.
     _sessionHeldDriveIds.add(driveId);
+    // The session it was called in: an account switched while it waits
+    // gets none of it.
     final session = DriveKeyArgon2id.generation;
+    return _whereKeyChangesStay(() => _keepDriveKeyForSession(
+        driveId: driveId,
+        driveKey: driveKey,
+        profileKey: profileKey,
+        session: session));
+  }
+
+  /// Runs in [keepDriveKeyForSession] once it holds the key changes where
+  /// they are, before it moves any. For tests only.
+  @visibleForTesting
+  Future<void> Function()? keepForSessionStartedForTesting;
+
+  Future<void> _keepDriveKeyForSession({
+    required DriveID driveId,
+    required DriveKey driveKey,
+    required int session,
+    SecretKey? profileKey,
+  }) async {
+    await keepForSessionStartedForTesting?.call();
+    // Signed out or switched while it waited: not the account it was for.
+    if (session != DriveKeyArgon2id.generation) return;
     await putDriveKeyInMemory(driveID: driveId, driveKey: driveKey);
     try {
       await transaction(() => _keepForSession(driveId, profileKey: profileKey));
@@ -1238,12 +1259,18 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
   /// "Forget on this device": the stored key of [driveId] is deleted. The
   /// drive stays open for this session, from memory, and the next session
   /// starts with it locked. Returns false when nothing was stored.
-  Future<bool> forgetDriveKey(DriveID driveId, SecretKey profileKey) async {
-    // Not while a decision rests on changes staying on disk.
-    for (var hold = _onDiskHold; hold != null; hold = _onDiskHold) {
-      await hold;
-    }
+  Future<bool> forgetDriveKey(DriveID driveId, SecretKey profileKey) {
+    // The session it was called in: an account switched while it waits
+    // gets none of it.
     final session = DriveKeyArgon2id.generation;
+    return _whereKeyChangesStay(
+        () => _forgetDriveKey(driveId, profileKey, session));
+  }
+
+  Future<bool> _forgetDriveKey(
+      DriveID driveId, SecretKey profileKey, int session) async {
+    // Signed out or switched while it waited: not the account it was for.
+    if (session != DriveKeyArgon2id.generation) return false;
     // One transaction: the key and the ring that move to memory are the
     // ones whose stored copy is deleted.
     final forgot = await transaction(() async {

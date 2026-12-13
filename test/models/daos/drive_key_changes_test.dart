@@ -387,6 +387,34 @@ void main() {
           isFalse);
     });
 
+    test(
+        'a session-only keep already under way ends first: the decision then '
+        'finds the change in memory and runs nothing', () async {
+      await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
+      final started = Completer<void>();
+      final release = Completer<void>();
+      db.driveDao.keepForSessionStartedForTesting = () async {
+        started.complete();
+        await release.future;
+      };
+      final keeping = db.driveDao.keepDriveKeyForSession(
+        driveId: driveId,
+        driveKey: DriveKey(SecretKey(List.filled(32, 2)), true),
+        profileKey: profileKey,
+      );
+      await started.future;
+      var ran = false;
+      final deciding = db.driveDao.whileKeyChangesOnDisk([driveId],
+          profileKey: profileKey, run: () async => ran = true);
+      await pumpEventQueue();
+      release.complete();
+
+      await keeping;
+      expect(await deciding, isNull);
+      expect(ran, isFalse);
+      db.driveDao.keepForSessionStartedForTesting = null;
+    });
+
     test('runs nothing when a change is already in memory only', () async {
       await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
       await db.driveDao.forgetDriveKey(driveId, profileKey);
