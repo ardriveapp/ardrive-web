@@ -70,6 +70,8 @@ const _address = 'owner-address';
 const _strong = 'Velvet harbour 47 lanterns drift';
 
 /// Change drive password, from Account and security.
+Future<bool> _runsTrue() async => true;
+
 void main() {
   late Database db;
   late _Dao dao;
@@ -83,6 +85,8 @@ void main() {
     registerFallbackValue(getTestWallet());
     registerFallbackValue(BigInt.zero);
     registerFallbackValue(SecretKey([0]));
+    registerFallbackValue(<String>[]);
+    registerFallbackValue(_runsTrue);
   });
 
   setUp(() async {
@@ -115,6 +119,16 @@ void main() {
     when(() =>
             dao.isKeyChangeOnDisk(any(), profileKey: any(named: 'profileKey')))
         .thenAnswer((_) async => true);
+    // As the DAO does: runs only while every change is on disk.
+    when(() => dao.whileKeyChangesOnDisk<bool>(any(),
+        profileKey: any(named: 'profileKey'),
+        run: any(named: 'run'))).thenAnswer((call) async {
+      final key = call.namedArguments[#profileKey] as SecretKey;
+      for (final id in call.positionalArguments.first as Iterable<String>) {
+        if (!await dao.isKeyChangeOnDisk(id, profileKey: key)) return null;
+      }
+      return (call.namedArguments[#run] as Future<bool> Function())();
+    });
     when(() => auth.currentUser).thenReturn(User(
       password: 'old-password',
       wallet: getTestWallet(),
@@ -401,6 +415,26 @@ void main() {
         find.text("Your sign-in password couldn't be changed. Sign in with "
             'the old one.'),
         findsOneWidget);
+    expect(
+        find.text('Sign in with the new password from now on.'), findsNothing);
+  });
+
+  testWidgets(
+      'a finishing change that left the disk before the sign-in password '
+      'was replaced: the sign-in password waits', (tester) async {
+    results['b'] = DriveKeyChangeResult.waiting;
+    // On disk when first checked; moved to memory (a Forget) by the time
+    // the password would be replaced.
+    var checks = 0;
+    when(() =>
+            dao.isKeyChangeOnDisk(any(), profileKey: any(named: 'profileKey')))
+        .thenAnswer((_) async => checks++ == 0);
+    await open(tester);
+    await fill(tester);
+    await submit(tester);
+
+    expect(find.text('Almost done'), findsOneWidget);
+    verifyNever(() => auth.replaceSignInPassword(any()));
     expect(
         find.text('Sign in with the new password from now on.'), findsNothing);
   });

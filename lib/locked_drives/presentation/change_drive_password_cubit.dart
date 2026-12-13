@@ -620,17 +620,35 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
       // any later sync: the new one is the sign-in password from now on,
       // as it is the moment a password changes anywhere else. Held only in
       // memory, it ends with this tab, so the sign-in password waits.
-      if (allChanged || (onlyFinishing && _finishesOnItsOwn)) {
+      var replace = allChanged || (onlyFinishing && _finishesOnItsOwn);
+      if (replace) {
         _session.clearPendingSignInPassword(address);
         try {
-          await _auth.replaceSignInPassword(password);
-          signInChanged = true;
+          // Only while what's finishing stays on disk: a Forget, here or
+          // announced by another tab, waits until the password is
+          // replaced. Null: one left the disk first, so it ends with this
+          // tab, and the sign-in password waits after all.
+          final replaced = await _driveDao.whileKeyChangesOnDisk(
+            finishing,
+            profileKey: user.cipherKey,
+            run: () async {
+              await _auth.replaceSignInPassword(password);
+              return true;
+            },
+          );
+          if (replaced == true) {
+            signInChanged = true;
+          } else {
+            _finishesOnItsOwn = false;
+            replace = false;
+          }
         } catch (e) {
           logger.w('Could not change the sign-in password: ${e.runtimeType}');
           signInChanged = false;
           signInFailed = true;
         }
-      } else if (onlyFinishing) {
+      }
+      if (!replace && onlyFinishing) {
         // Changed once those finish, on a later sync in this tab.
         _session.setPendingSignInPassword(
           address,
@@ -638,7 +656,7 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
           driveIds: finishing,
         );
         signInChanged = false;
-      } else {
+      } else if (!replace) {
         _session.clearPendingSignInPassword(address);
         signInChanged = false;
       }

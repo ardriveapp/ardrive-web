@@ -54,6 +54,10 @@ class _FakePoster implements DriveKeyChangePoster {
   /// Called as a drive entry is posted, before it is accepted.
   Future<void> Function()? duringDrive;
 
+  /// Called once a drive entry is accepted: it is the drive's newest.
+  Future<void> Function(DriveEntity entity, List<int> key, String txId)?
+      onDrive;
+
   @override
   Future<String> postRecord(
     DriveKeyChangeInProgress change,
@@ -88,7 +92,9 @@ class _FakePoster implements DriveKeyChangePoster {
       throw Exception('offline');
     }
     drives.add((entity: entity, key: await key.extractBytes()));
-    return 'posted-drive-${_count++}';
+    final txId = 'posted-drive-${_count++}';
+    await onDrive?.call(entity, await key.extractBytes(), txId);
+    return txId;
   }
 }
 
@@ -193,6 +199,33 @@ void main() {
     );
     poster = _FakePoster((change, txId) => notYetIndexed.add(
         recordTx(txId, change.key.id, change.record.iv, change.record.data)));
+    // As on Arweave: an entry posted is the drive's newest from then on.
+    poster.onDrive = (entity, key, txId) async {
+      final base = await arweave.getLatestDriveTx(_drive, owner);
+      if (base == null) return;
+      final box = await ArDriveCrypto().encrypt(
+        Uint8List.fromList(utf8.encode(json.encode({
+          'name': entity.name,
+          'rootFolderId': entity.rootFolderId,
+        }))),
+        SecretKey(key),
+      );
+      final entry = FakeDriveTx(
+        id: txId,
+        ownerAddress: owner,
+        tags: {
+          for (final t in base.tags) t.name: t.value,
+          EntityTag.cipherIv: utils.encodeBytesToBase64(box.nonce),
+          if (entity.driveKeyId != null) driveKeyIdTag: entity.driveKeyId!,
+        },
+      );
+      when(() => arweave.getLatestDriveTx(_drive, owner,
+          maxRetries: any(named: 'maxRetries'))).thenAnswer((_) async => entry);
+      when(() => arweave.getEntityDataBytes(entry.id,
+              configuredGatewayOnly: any(named: 'configuredGatewayOnly')))
+          .thenAnswer(
+              (_) async => Uint8List.fromList(box.concatenation(nonce: false)));
+    };
     changer = build();
   });
 
@@ -600,6 +633,19 @@ void main() {
     expect(poster.records, isEmpty);
     expect(poster.drives, isEmpty);
     expect(await currentKeyOnDevice(), theirKey.bytes);
+  });
+
+  test(
+      'another device posted its record to the same password but not its '
+      'entry yet: not done, nothing posted, the old key stays', () async {
+    final drive = await driveWith('old');
+    listed.add(await otherDeviceRecord(drive, 'new', 'theirs'));
+
+    final result = await change('old', 'new');
+    expect(result[_drive], isNot(DriveKeyChangeResult.done));
+    expect(poster.records, isEmpty);
+    expect(poster.drives, isEmpty);
+    expect(await currentKeyOnDevice(), await drive.key.key.extractBytes());
   });
 
   test('a post that failed is saved and tried again', () async {

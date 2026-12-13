@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/core/crypto/drive_key_argon2id.dart';
 import 'package:ardrive/core/crypto/drive_key_change_state.dart';
@@ -324,6 +326,78 @@ void main() {
           '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f',
           '2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a',
         ]));
+  });
+
+  group('held on disk while a decision rests on it', () {
+    test('a Forget waits until it ends, then moves the change to memory',
+        () async {
+      await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
+      final inside = Completer<void>();
+      final release = Completer<void>();
+      final held = db.driveDao.whileKeyChangesOnDisk(
+        [driveId],
+        profileKey: profileKey,
+        run: () async {
+          inside.complete();
+          await release.future;
+          return await db.driveDao
+              .isKeyChangeOnDisk(driveId, profileKey: profileKey);
+        },
+      );
+      await inside.future;
+      final forgetting = db.driveDao.forgetDriveKey(driveId, profileKey);
+      await pumpEventQueue();
+      release.complete();
+
+      expect(await held, isTrue, reason: 'on disk all the while it ran');
+      await forgetting;
+      expect(
+          await db.driveDao.isKeyChangeOnDisk(driveId, profileKey: profileKey),
+          isFalse);
+      expectSame(await db.driveDao.keyChange(driveId, profileKey: profileKey));
+    });
+
+    test('a key kept for this session only waits too', () async {
+      await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
+      final inside = Completer<void>();
+      final release = Completer<void>();
+      final held = db.driveDao.whileKeyChangesOnDisk(
+        [driveId],
+        profileKey: profileKey,
+        run: () async {
+          inside.complete();
+          await release.future;
+          return await db.driveDao
+              .isKeyChangeOnDisk(driveId, profileKey: profileKey);
+        },
+      );
+      await inside.future;
+      final keeping = db.driveDao.keepDriveKeyForSession(
+        driveId: driveId,
+        driveKey: DriveKey(SecretKey(List.filled(32, 2)), true),
+        profileKey: profileKey,
+      );
+      await pumpEventQueue();
+      release.complete();
+
+      expect(await held, isTrue);
+      await keeping;
+      expect(
+          await db.driveDao.isKeyChangeOnDisk(driveId, profileKey: profileKey),
+          isFalse);
+    });
+
+    test('runs nothing when a change is already in memory only', () async {
+      await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
+      await db.driveDao.forgetDriveKey(driveId, profileKey);
+      var ran = false;
+
+      expect(
+          await db.driveDao.whileKeyChangesOnDisk([driveId],
+              profileKey: profileKey, run: () async => ran = true),
+          isNull);
+      expect(ran, isFalse);
+    });
   });
 
   group('the finishing status', () {

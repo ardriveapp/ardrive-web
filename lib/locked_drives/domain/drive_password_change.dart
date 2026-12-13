@@ -478,9 +478,10 @@ class DrivePasswordChange {
         if (ring == null) return DriveKeyChangeResult.otherPassword;
         return switch (await _makesKey(
             driveId, ring.current, newPassword, wallet, owner)) {
-          true => await _adopt(driveId, already, owner, profileKey, session)
-              ? DriveKeyChangeResult.done
-              : DriveKeyChangeResult.unavailable,
+          true =>
+            await _adopt(driveId, driveTx, already, owner, profileKey, session)
+                ? DriveKeyChangeResult.done
+                : DriveKeyChangeResult.unavailable,
           false => DriveKeyChangeResult.otherPassword,
           null => DriveKeyChangeResult.unavailable,
         };
@@ -526,7 +527,8 @@ class DrivePasswordChange {
                     driveId, ring.current, newPassword, wallet, owner) ==
                 true;
         if (!isCurrent) return DriveKeyChangeResult.reusedPassword;
-        return await _adopt(driveId, reused, owner, profileKey, session)
+        return await _adopt(
+                driveId, driveTx, reused, owner, profileKey, session)
             ? DriveKeyChangeResult.done
             : DriveKeyChangeResult.unavailable;
       case DriveUnlockFailure.passwordChanged:
@@ -997,13 +999,26 @@ class DrivePasswordChange {
   /// writes with, as an Unlock makes it, so "done" means every later write
   /// uses the new key. Nothing is posted. False if it couldn't be written,
   /// or the drive or the session went meanwhile.
+  ///
+  /// Also false while [driveTx], the drive's newest entry, is under an
+  /// earlier key: that change isn't finished (the other device has yet to
+  /// post its entry), so this one isn't done either. Try again settles it
+  /// once that entry is posted, or once the record is an orphan.
   Future<bool> _adopt(
     String driveId,
+    TransactionCommonMixin driveTx,
     DriveKeyAttempt opened,
     String owner,
     SecretKey? profileKey,
     int session,
   ) async {
+    final current = opened.ring?.current.id;
+    final entryKeyId =
+        (driveTx.getTag(driveKeyIdTag) ?? originalDriveKeyId).toLowerCase();
+    if (current == null || entryKeyId != current) {
+      logger.i('$driveId: the change to this password is not finished');
+      return false;
+    }
     final key = opened.key!;
     final entity = opened.entity!..ownerAddress = owner;
     bool signedIn() => session == DriveKeyArgon2id.generation;
