@@ -651,7 +651,11 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
               // signed-in user before it awaits anything: a switch while
               // this waited its turn leaves the other account's password
               // alone.
-              if (_auth.currentUser.walletAddress != address) return false;
+              final now = _auth.currentUser;
+              if (now.walletAddress != address) return false;
+              // Replaced on an earlier pass (Try again after finishing):
+              // already the sign-in password, so nothing to replace.
+              if (now.password == password) return true;
               await _auth.replaceSignInPassword(password);
               return true;
             },

@@ -412,6 +412,48 @@ void main() {
   });
 
   test(
+      'Try again that finishes the last drive after the sign-in password '
+      'was replaced keeps it changed, and never replaces it twice', () async {
+    results[_b] = DriveKeyChangeResult.waiting;
+    await db.driveDao.saveKeyChange(
+      DriveKeyChangeInProgress(
+        driveId: _b,
+        key: DriveKeyVersion(
+            '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10', List.filled(32, 5)),
+        record: SealedDriveKeyRecord(
+          '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10',
+          Uint8List.fromList(List.filled(12, 3)),
+          Uint8List.fromList(List.filled(1040, 4)),
+        ),
+        step: DriveKeyChangeStep.saved,
+        createdAt: DateTime.utc(2026, 12, 7),
+      ),
+      profileKey: SecretKey(List.filled(32, 1)),
+    );
+    // As ArDriveAuth: once per session, and the user then has it.
+    var replaced = false;
+    when(() => auth.replaceSignInPassword(any())).thenAnswer((_) async {
+      if (replaced) throw StateError('already replaced this session');
+      replaced = true;
+      final user = _user(password: 'new-password');
+      when(() => auth.currentUser).thenReturn(user);
+      return user;
+    });
+    final cubit = build();
+    await cubit.submit(
+        currentPassword: 'old-password', newPassword: 'new-password');
+    expect(cubit.state.signInPasswordChanged, isTrue);
+
+    results[_b] = DriveKeyChangeResult.done;
+    await cubit.retry();
+
+    expect(cubit.state.results[_b], DrivePasswordOutcome.changed);
+    expect(cubit.state.signInPasswordChanged, isTrue);
+    expect(cubit.state.signInPasswordFailed, isFalse);
+    verify(() => auth.replaceSignInPassword('new-password')).called(1);
+  });
+
+  test(
       'drives still finishing, saved where this profile key does not open '
       'them: they end with the tab, and the sign-in password waits', () async {
     results[_b] = DriveKeyChangeResult.waiting;
