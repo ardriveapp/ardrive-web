@@ -557,6 +557,51 @@ void main() {
         {_drive: true});
   });
 
+  test(
+      'changed to the same password on another device first: done, and '
+      'this device writes with the new key from now on, nothing posted',
+      () async {
+    final drive = await driveWith('old');
+    const keyId = '7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+    // Their record (pending), and their entry under the new key.
+    listed.add(await otherDeviceRecord(drive, 'new', 'theirs', keyId: keyId));
+    final theirKey = await DriveKeyVersions.key(
+      stretched: await kdf.stretch('new', owner),
+      walletSignature: await ArDriveCrypto()
+          .walletSignatureForDrive(wallet, _drive, DriveSignatureType.v2),
+      driveId: _drive,
+      keyId: keyId,
+    );
+    final box = await ArDriveCrypto().encrypt(
+      Uint8List.fromList(utf8.encode(json.encode({
+        'name': 'Drive',
+        'rootFolderId': '11111111-1111-4111-8111-111111111111',
+      }))),
+      SecretKey(theirKey.bytes),
+    );
+    final entry = FakeDriveTx(
+      id: 'their-entry',
+      ownerAddress: owner,
+      tags: {
+        for (final t in drive.tx.tags) t.name: t.value,
+        EntityTag.cipherIv: utils.encodeBytesToBase64(box.nonce),
+        driveKeyIdTag: keyId,
+      },
+    );
+    when(() => arweave.getLatestDriveTx(_drive, owner,
+        maxRetries: any(named: 'maxRetries'))).thenAnswer((_) async => entry);
+    when(() => arweave.getEntityDataBytes(entry.id,
+            configuredGatewayOnly: any(named: 'configuredGatewayOnly')))
+        .thenAnswer(
+            (_) async => Uint8List.fromList(box.concatenation(nonce: false)));
+    expect(await currentKeyOnDevice(), await drive.key.key.extractBytes());
+
+    expect(await change('old', 'new'), {_drive: DriveKeyChangeResult.done});
+    expect(poster.records, isEmpty);
+    expect(poster.drives, isEmpty);
+    expect(await currentKeyOnDevice(), theirKey.bytes);
+  });
+
   test('a post that failed is saved and tried again', () async {
     final drive = await driveWith('old');
     poster

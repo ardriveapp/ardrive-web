@@ -8782,6 +8782,8 @@
   "@changeDrivePasswordSignInStays": {"description": "Change drive password: an account that signs in with its password: it stays until every drive has changed."},
   "changeDrivePasswordSignInNotChanged": "你的网盘使用新密码，但无法更改你的登录密码。请使用旧密码登录。",
   "@changeDrivePasswordSignInNotChanged": {"description": "Change drive password: an account that signs in with its password: every drive changed, but the sign-in password could not be replaced."},
+  "changeDrivePasswordSignInFailed": "无法更改你的登录密码。请使用旧密码登录。",
+  "@changeDrivePasswordSignInFailed": {"description": "Change drive password: an account that signs in with its password: some drives are still finishing, and the sign-in password could not be replaced."},
   "changeDrivePasswordChanged": "已更改",
   "@changeDrivePasswordChanged": {"description": "Change drive password: a drive's status: changed."},
   "changeDrivePasswordFinishing": "正在完成",

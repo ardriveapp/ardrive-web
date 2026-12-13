@@ -8782,6 +8782,8 @@
   "@changeDrivePasswordSignInStays": {"description": "Change drive password: an account that signs in with its password: it stays until every drive has changed."},
   "changeDrivePasswordSignInNotChanged": "आपकी ड्राइव नया पासवर्ड इस्तेमाल करती हैं, लेकिन आपका साइन-इन पासवर्ड नहीं बदला जा सका। पुराने पासवर्ड से साइन इन करें।",
   "@changeDrivePasswordSignInNotChanged": {"description": "Change drive password: an account that signs in with its password: every drive changed, but the sign-in password could not be replaced."},
+  "changeDrivePasswordSignInFailed": "आपका साइन-इन पासवर्ड नहीं बदला जा सका। पुराने पासवर्ड से साइन इन करें।",
+  "@changeDrivePasswordSignInFailed": {"description": "Change drive password: an account that signs in with its password: some drives are still finishing, and the sign-in password could not be replaced."},
   "changeDrivePasswordChanged": "बदल गई",
   "@changeDrivePasswordChanged": {"description": "Change drive password: a drive's status: changed."},
   "changeDrivePasswordFinishing": "पूरी हो रही है",

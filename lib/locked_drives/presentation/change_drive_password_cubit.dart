@@ -97,6 +97,7 @@ class ChangeDrivePasswordState extends Equatable {
     this.drives = const [],
     this.results = const {},
     this.signInPasswordChanged,
+    this.signInPasswordFailed = false,
     this.refreshingCost = false,
   });
 
@@ -120,6 +121,10 @@ class ChangeDrivePasswordState extends Equatable {
   /// too. Null for a wallet account.
   final bool? signInPasswordChanged;
 
+  /// The sign-in password was to change now and couldn't: the old one stays,
+  /// and nothing changes it later.
+  final bool signInPasswordFailed;
+
   /// Whether every drive the password opened changed.
   bool get allChanged => results.values.every((o) =>
       o == DrivePasswordOutcome.changed ||
@@ -137,6 +142,7 @@ class ChangeDrivePasswordState extends Equatable {
     List<({String id, String? name})>? drives,
     Map<String, DrivePasswordOutcome>? results,
     bool? Function()? signInPasswordChanged,
+    bool? signInPasswordFailed,
     bool? refreshingCost,
   }) =>
       ChangeDrivePasswordState(
@@ -149,6 +155,7 @@ class ChangeDrivePasswordState extends Equatable {
         signInPasswordChanged: signInPasswordChanged != null
             ? signInPasswordChanged()
             : this.signInPasswordChanged,
+        signInPasswordFailed: signInPasswordFailed ?? this.signInPasswordFailed,
       );
 
   @override
@@ -159,6 +166,7 @@ class ChangeDrivePasswordState extends Equatable {
         drives,
         results,
         signInPasswordChanged,
+        signInPasswordFailed,
         refreshingCost
       ];
 }
@@ -594,6 +602,7 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
     }
 
     bool? signInChanged;
+    var signInFailed = false;
     if (_signsInWithIt) {
       final finishing = {
         for (final e in outcomes.entries)
@@ -619,6 +628,7 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
         } catch (e) {
           logger.w('Could not change the sign-in password: ${e.runtimeType}');
           signInChanged = false;
+          signInFailed = true;
         }
       } else if (onlyFinishing) {
         // Changed once those finish, on a later sync in this tab.
@@ -638,6 +648,7 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
       step: ChangeDrivePasswordStep.finished,
       results: outcomes,
       signInPasswordChanged: () => signInChanged,
+      signInPasswordFailed: signInFailed,
     ));
   }
 }

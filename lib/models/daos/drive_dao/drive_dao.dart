@@ -455,9 +455,12 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
   Future<bool> isKeyChangeOnDisk(
     DriveID driveId, {
     required SecretKey profileKey,
-  }) async =>
-      !_keyChangesInMemory.containsKey(driveId) &&
-      await keyChange(driveId, profileKey: profileKey) != null;
+  }) async {
+    if (_keyChangesInMemory.containsKey(driveId)) return false;
+    final change = await keyChange(driveId, profileKey: profileKey);
+    // Moved to memory while the row was read (a Forget): not on disk.
+    return change != null && !_keyChangesInMemory.containsKey(driveId);
+  }
 
   /// Drops [driveId]'s change: done, given up, or its drive forgotten.
   Future<void> deleteKeyChange(DriveID driveId) async {

@@ -8782,6 +8782,8 @@
   "@changeDrivePasswordSignInStays": {"description": "Change drive password: an account that signs in with its password: it stays until every drive has changed."},
   "changeDrivePasswordSignInNotChanged": "ドライブは新しいパスワードを使いますが、サインインのパスワードは変更できませんでした。以前のパスワードでサインインしてください。",
   "@changeDrivePasswordSignInNotChanged": {"description": "Change drive password: an account that signs in with its password: every drive changed, but the sign-in password could not be replaced."},
+  "changeDrivePasswordSignInFailed": "サインインのパスワードは変更できませんでした。以前のパスワードでサインインしてください。",
+  "@changeDrivePasswordSignInFailed": {"description": "Change drive password: an account that signs in with its password: some drives are still finishing, and the sign-in password could not be replaced."},
   "changeDrivePasswordChanged": "変更済み",
   "@changeDrivePasswordChanged": {"description": "Change drive password: a drive's status: changed."},
   "changeDrivePasswordFinishing": "完了処理中",

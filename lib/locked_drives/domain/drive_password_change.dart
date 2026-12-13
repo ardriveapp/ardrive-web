@@ -478,7 +478,9 @@ class DrivePasswordChange {
         if (ring == null) return DriveKeyChangeResult.otherPassword;
         return switch (await _makesKey(
             driveId, ring.current, newPassword, wallet, owner)) {
-          true => DriveKeyChangeResult.done,
+          true => await _adopt(driveId, already, owner, profileKey, session)
+              ? DriveKeyChangeResult.done
+              : DriveKeyChangeResult.unavailable,
           false => DriveKeyChangeResult.otherPassword,
           null => DriveKeyChangeResult.unavailable,
         };
@@ -523,9 +525,10 @@ class DrivePasswordChange {
             await _makesKey(
                     driveId, ring.current, newPassword, wallet, owner) ==
                 true;
-        return isCurrent
+        if (!isCurrent) return DriveKeyChangeResult.reusedPassword;
+        return await _adopt(driveId, reused, owner, profileKey, session)
             ? DriveKeyChangeResult.done
-            : DriveKeyChangeResult.reusedPassword;
+            : DriveKeyChangeResult.unavailable;
       case DriveUnlockFailure.passwordChanged:
         return DriveKeyChangeResult.reusedPassword;
       case DriveUnlockFailure.notTried:
@@ -986,6 +989,69 @@ class DrivePasswordChange {
       // Signed out as the keys went into memory: none of them stays.
       await _driveDao.dropDriveKeyFromMemory(driveId);
       rethrow;
+    }
+  }
+
+  /// The drive already uses the new password (another device or a sync
+  /// changed it): what that password [opened] becomes the key this device
+  /// writes with, as an Unlock makes it, so "done" means every later write
+  /// uses the new key. Nothing is posted. False if it couldn't be written,
+  /// or the drive or the session went meanwhile.
+  Future<bool> _adopt(
+    String driveId,
+    DriveKeyAttempt opened,
+    String owner,
+    SecretKey? profileKey,
+    int session,
+  ) async {
+    final key = opened.key!;
+    final entity = opened.entity!..ownerAddress = owner;
+    bool signedIn() => session == DriveKeyArgon2id.generation;
+    ({DriveKey? key, DriveKeyRing? ring})? held;
+    try {
+      final wrote = await _driveDao.transaction(() async {
+        if (!signedIn() ||
+            await _driveDao.driveById(driveId: driveId).getSingleOrNull() ==
+                null) {
+          return false;
+        }
+        held = await _driveDao.driveKeyMemory(driveId);
+        await _driveDao.putDriveKeyInMemory(driveID: driveId, driveKey: key);
+        final ring = opened.ring;
+        if (ring != null) {
+          await _driveDao.putDriveKeyRing(driveId: driveId, ring: ring);
+        }
+        await _driveDao.writeDriveEntity(
+          name: entity.name!,
+          entity: entity,
+          driveKey: key,
+          profileKey: profileKey,
+        );
+        final now =
+            await _driveDao.getDriveKeyRing(driveId, profileKey: profileKey);
+        final keyBytes = await key.key.extractBytes();
+        if (now == null || !_same(now.current.bytes, keyBytes)) {
+          throw StateError('the new key did not become current on this device');
+        }
+        return true;
+      });
+      if (wrote && !signedIn()) {
+        await _driveDao.dropDriveKeyFromMemory(driveId);
+        return false;
+      }
+      return wrote;
+    } catch (e) {
+      logger.w('Could not take up the new key of $driveId: $e');
+      final before = held;
+      if (before == null) {
+        // Failed before anything went into memory.
+      } else if (signedIn()) {
+        await _driveDao.restoreDriveKeyMemory(driveId, before,
+            onlyIf: signedIn);
+      } else {
+        await _driveDao.dropDriveKeyFromMemory(driveId);
+      }
+      return false;
     }
   }
 

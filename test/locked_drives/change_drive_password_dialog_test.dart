@@ -388,6 +388,24 @@ void main() {
   });
 
   testWidgets(
+      'drives still finishing and the sign-in password could not change: '
+      'says to sign in with the old one', (tester) async {
+    results['b'] = DriveKeyChangeResult.waiting;
+    when(() => auth.replaceSignInPassword(any())).thenThrow(Exception('x'));
+    await open(tester);
+    await fill(tester);
+    await submit(tester);
+
+    expect(find.text('Almost done'), findsOneWidget);
+    expect(
+        find.text("Your sign-in password couldn't be changed. Sign in with "
+            'the old one.'),
+        findsOneWidget);
+    expect(
+        find.text('Sign in with the new password from now on.'), findsNothing);
+  });
+
+  testWidgets(
       'drives still finishing in memory only: keep ArDrive open, and the '
       'sign-in password waits', (tester) async {
     when(() =>
