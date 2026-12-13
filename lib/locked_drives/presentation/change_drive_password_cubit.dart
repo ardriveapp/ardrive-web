@@ -632,6 +632,11 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
             finishing,
             profileKey: user.cipherKey,
             run: () async {
+              // Checked in the same step as the call, which reads the
+              // signed-in user before it awaits anything: a switch while
+              // this waited its turn leaves the other account's password
+              // alone.
+              if (_auth.currentUser.walletAddress != address) return false;
               await _auth.replaceSignInPassword(password);
               return true;
             },

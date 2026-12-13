@@ -379,6 +379,14 @@ class DrivePasswordChange {
     };
   }
 
+  /// Each drive's change and who the person chose to pay for it (the
+  /// `x-paid-by` headers of the cost they reviewed), with the session it
+  /// was chosen in: a resume in that session posts with the same headers.
+  /// Memory only: after a reload a resume posts with the signer's own
+  /// credits, and Try again in the change dialog reviews the cost again.
+  final _reviewedPayer =
+      <String, ({int session, Map<String, String> headers})>{};
+
   /// Called in [resume], in a drive's slot before its change is read again.
   @visibleForTesting
   Future<void> Function(String driveId)? debugInResumeSlot;
@@ -621,6 +629,14 @@ class DrivePasswordChange {
     // A sign-out from here on ends this change's work: it never posts or
     // writes with the keys of the account signed out.
     final startedIn = session ?? DriveKeyArgon2id.generation;
+    // Who pays, as the person reviewed it: kept for this change's later
+    // posts in this session (a sync resuming it), and used by them.
+    if (askedFor) {
+      _reviewedPayer[driveId] = (session: startedIn, headers: headers);
+    } else if (_reviewedPayer[driveId] case final reviewed?
+        when reviewed.session == startedIn) {
+      headers = reviewed.headers;
+    }
     void stillSignedIn() {
       if (startedIn != DriveKeyArgon2id.generation) {
         throw const _SignedOut();

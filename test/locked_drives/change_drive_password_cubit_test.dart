@@ -1,3 +1,4 @@
+import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/core/crypto/drive_key_change_state.dart';
 import 'dart:typed_data';
@@ -281,6 +282,45 @@ void main() {
     expect(cubit.state.cost!.summary.isCovered, isTrue);
     await cubit.confirm();
     expect(changedIds(), unorderedEquals([_a, _b]));
+  });
+
+  test(
+      'an account switched while the change waited its turn keeps its own '
+      'sign-in password', () async {
+    // A session-only keep holds the turn.
+    final started = Completer<void>();
+    final release = Completer<void>();
+    db.driveDao.keepForSessionStartedForTesting = () async {
+      started.complete();
+      await release.future;
+    };
+    final keeping = db.driveDao.keepDriveKeyForSession(
+      driveId: 'elsewhere',
+      driveKey: DriveKey(SecretKey(List.filled(32, 3)), true),
+    );
+    await started.future;
+
+    final cubit = build();
+    final submitting = cubit.submit(
+        currentPassword: 'old-password', newPassword: 'new-password');
+    await pumpEventQueue();
+    // Signed in as someone else meanwhile.
+    when(() => auth.currentUser).thenReturn(User(
+      password: 'theirs',
+      wallet: getTestWallet(),
+      walletAddress: 'another-address',
+      walletBalance: BigInt.zero,
+      cipherKey: SecretKey(List.filled(32, 4)),
+      profileType: ProfileType.json,
+      errorFetchingIOTokens: false,
+    ));
+    release.complete();
+    await keeping;
+    await submitting;
+    db.driveDao.keepForSessionStartedForTesting = null;
+
+    verifyNever(() => auth.replaceSignInPassword(any()));
+    expect(cubit.state.signInPasswordChanged, isNot(true));
   });
 
   test(

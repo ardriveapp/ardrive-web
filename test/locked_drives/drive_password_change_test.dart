@@ -716,6 +716,28 @@ void main() {
     expect(poster.drives, hasLength(1));
   });
 
+  test('a sync resuming the change posts with the payer the person reviewed',
+      () async {
+    await driveWith('old');
+    poster.failNextDrive = true;
+    const paid = {'x-paid-by': 'someone-who-shares-credits'};
+
+    expect(
+        await changer.change(
+          wallet: wallet,
+          profileKey: deviceKey,
+          currentPassword: 'old',
+          newPassword: 'new',
+          driveIds: [_drive],
+          headers: paid,
+        ),
+        {_drive: DriveKeyChangeResult.waiting});
+    expect(await changer.resume(wallet: wallet, profileKey: deviceKey),
+        {_drive: DriveKeyChangeResult.done});
+    expect(poster.drives, hasLength(1));
+    expect(poster.headers.last, paid);
+  });
+
   test(
       'a change already saved is continued for the same new password; '
       'another new password waits for it to finish', () async {
