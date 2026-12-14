@@ -99,8 +99,19 @@ Future<void> h(List<int> xs, Stream<int> s) async {
     try { final l = [await for (final y in s) y]; continue; } catch (e) {}
   }
 }
+Future<void> k(Stream<int> s) async {
+  outer:
+  {
+    try { await f(0); break outer; } catch (e) {}
+  }
+}
+Future<void> m(List<int> xs, Stream<int> s) async {
+  for (final x in xs) {
+    try { await for (final y in s) { g(y); } continue; } catch (e) {}
+  }
+}
 ''';
-    expect(_find(source), hasLength(7));
+    expect(_find(source), hasLength(9));
   });
 
   test('the finder leaves the safe shapes alone', () {
