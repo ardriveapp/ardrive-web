@@ -81,8 +81,26 @@ Future<void> d(int x) async {
       try { await f(x); continue again; } catch (e) {}
   }
 }
+Future<void> e(int x) async {
+  switch (x) {
+    case 0:
+      try { await f(x); continue next; } catch (e) {}
+    next:
+    case 1:
+      break;
+  }
+}
+Future<void> g() async {
+  done:
+  try { await f(0); break done; } catch (e) {}
+}
+Future<void> h(List<int> xs, Stream<int> s) async {
+  for (final x in xs) {
+    try { final l = [await for (final y in s) y]; continue; } catch (e) {}
+  }
+}
 ''';
-    expect(_find(source), hasLength(4));
+    expect(_find(source), hasLength(7));
   });
 
   test('the finder leaves the safe shapes alone', () {
@@ -179,7 +197,9 @@ class _TryExitFinder extends RecursiveAstVisitor<void> {
     // holds the statement and awaits.
     AstNode child = exit;
     for (var node = exit.parent; node != null; node = node.parent) {
-      if (identical(node, target) || node is FunctionBody) return;
+      if (node is FunctionBody) return;
+      // Before the target check: `done: try { ...; break done; }` leaves the
+      // very `try` it targets.
       if (node is TryStatement &&
           identical(child, node.body) &&
           _inAsync(node) &&
@@ -187,6 +207,7 @@ class _TryExitFinder extends RecursiveAstVisitor<void> {
         _report(exit);
         return;
       }
+      if (identical(node, target)) return;
       child = node;
     }
   }
@@ -201,10 +222,12 @@ class _TryExitFinder extends RecursiveAstVisitor<void> {
             node.labels.any((l) => l.label.name == label.name)) {
           return node.statement;
         }
-        // `continue case1;` jumps to a labelled case of a switch.
-        if (node is SwitchMember &&
-            node.labels.any((l) => l.label.name == label.name)) {
-          return node.parent;
+        // `continue case1;` jumps to a labelled case of a switch, which may
+        // be any case of it, not only the one the statement is in.
+        if (node is SwitchStatement &&
+            node.members
+                .any((m) => m.labels.any((l) => l.label.name == label.name))) {
+          return node;
         }
         continue;
       }
@@ -244,6 +267,13 @@ class _AwaitFinder extends RecursiveAstVisitor<void> {
   void visitForStatement(ForStatement node) {
     if (node.awaitKeyword != null) found = true;
     super.visitForStatement(node);
+  }
+
+  /// `[await for (final x in stream) x]`: a collection element.
+  @override
+  void visitForElement(ForElement node) {
+    if (node.awaitKeyword != null) found = true;
+    super.visitForElement(node);
   }
 
   @override
