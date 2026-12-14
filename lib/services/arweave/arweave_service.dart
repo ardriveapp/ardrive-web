@@ -2182,6 +2182,12 @@ class ArweaveService {
   /// The newest valid metadata transaction of [driveId] by [driveOwner], or
   /// null when it has none. Its data is read by [getEntityDataBytes].
   ///
+  /// Newest by [_isNewerDriveEntityTx], the order sync applies: the index
+  /// sorts by height only, so inside one block, or among entries not yet
+  /// mined, the first one listed is anyone's. A password change rewrites the
+  /// entry this returns, and the first listed one wrote a drive back under
+  /// the name it had before a rename.
+  ///
   /// The query half of [getLatestDriveEntityWithId], for a reader that has to
   /// tell a wrong key from a failed read - unlocking a drive does - and so
   /// decrypts the bytes itself.
@@ -2190,8 +2196,13 @@ class ArweaveService {
     String driveOwner, {
     int maxRetries = defaultMaxRetries,
   }) async {
+    TransactionCommonMixin? newest;
     String cursor = '';
-    while (true) {
+    final asked = <String>{cursor};
+    // A gateway that ignores `after`, or a block of thousands of renames,
+    // must not hold a password change for ever. Past this, the newest seen.
+    const maxPages = 50;
+    for (var page = 0; page < maxPages; page++) {
       final latestDriveQuery = await graphQLRetry.execute(
         LatestDriveEntityWithIdQuery(
           variables: LatestDriveEntityWithIdArguments(
@@ -2204,30 +2215,36 @@ class ArweaveService {
       );
 
       final queryEdges = latestDriveQuery.data!.transactions.edges;
-      if (queryEdges.isEmpty) {
-        return null;
-      }
-
-      final filteredEdges = queryEdges.where(
-        (element) => doesTagsContainValidArFSVersion(
-          element.node.tags.map((e) => Tag(e.name, e.value)).toList(),
-        ),
-      );
-
-      final hasNextPage =
-          latestDriveQuery.data!.transactions.pageInfo.hasNextPage;
-
-      if (filteredEdges.isEmpty) {
-        if (hasNextPage) {
-          cursor = latestDriveQuery.data!.transactions.edges.last.cursor;
-          continue;
-        } else {
-          return null;
+      for (final edge in queryEdges) {
+        final valid = doesTagsContainValidArFSVersion(
+          edge.node.tags.map((e) => Tag(e.name, e.value)).toList(),
+        );
+        if (!valid) continue;
+        final seen = newest;
+        if (seen == null || _isNewerDriveEntityTx(edge.node, than: seen)) {
+          newest = edge.node;
         }
       }
 
-      return filteredEdges.first.node;
+      if (queryEdges.isEmpty ||
+          !latestDriveQuery.data!.transactions.pageInfo.hasNextPage) {
+        return newest;
+      }
+
+      // Newest first by height: once a page reaches a lower block than the
+      // newest, nothing after it can be newer.
+      final found = newest;
+      if (found != null &&
+          queryEdges.last.node.block?.height != found.block?.height) {
+        return found;
+      }
+
+      cursor = queryEdges.last.cursor;
+      if (!asked.add(cursor)) return newest;
     }
+    logger.w('Stopped reading the entries of drive $driveId after $maxPages '
+        'pages; using the newest of those');
+    return newest;
   }
 
   /// The data of the entity transaction [txId], from the bytes drive
