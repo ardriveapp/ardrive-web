@@ -419,11 +419,15 @@ class DriveUnlocker {
       }
 
       if (storedKey != null) {
+        // Decided inside the `try`, skipped outside it: a `continue` in the
+        // `try` breaks the web build (test/dart2js_try_exit_guard_test.dart).
+        var stored = false;
         try {
-          if (await storedKey(driveId) != null) continue;
+          stored = await storedKey(driveId) != null;
         } catch (_) {
           // Unreadable: resolving the drive says so.
         }
+        if (stored) continue;
       }
 
       if (!await opensWithV2Signature(

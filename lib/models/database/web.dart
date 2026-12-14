@@ -215,11 +215,13 @@ Future<List<String>> deleteLegacyLocalStores({
     if (onOpfs ?? webDatabaseWorker != null) indexedDbName,
   ];
   for (final name in stores) {
+    // No `continue` in the `try`: see test/dart2js_try_exit_guard_test.dart.
     try {
-      if (!await indexedDbExists(name)) continue;
-      await IndexedDbFileSystem.deleteDatabase(name)
-          .timeout(const Duration(seconds: 10));
-      deleted.add(name);
+      if (await indexedDbExists(name)) {
+        await IndexedDbFileSystem.deleteDatabase(name)
+            .timeout(const Duration(seconds: 10));
+        deleted.add(name);
+      }
     } catch (e) {
       logger.w('[web-db] could not delete IndexedDB $name: $e');
       failed++;

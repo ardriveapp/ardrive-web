@@ -543,7 +543,9 @@ class ArweaveService {
     var yielded = 0;
     var page = 0;
 
-    while (true) {
+    // No `break` inside the `try`: see test/dart2js_try_exit_guard_test.dart.
+    var more = true;
+    while (more) {
       try {
         final snapshotEntityHistoryQuery = await graphQLRetry.execute(
           SnapshotEntityHistoryQuery(
@@ -573,14 +575,11 @@ class ArweaveService {
 
         // Guard against empty edges with hasNextPage=true causing infinite loop
         if (edges.isEmpty) {
-          break;
-        }
-
-        cursor = edges.last.cursor;
-
-        if (!snapshotEntityHistoryQuery
-            .data!.transactions.pageInfo.hasNextPage) {
-          break;
+          more = false;
+        } else {
+          cursor = edges.last.cursor;
+          more = snapshotEntityHistoryQuery
+              .data!.transactions.pageInfo.hasNextPage;
         }
       } catch (e) {
         // Note what was already yielded: the caller keeps those, so a failure
@@ -699,7 +698,9 @@ class ArweaveService {
     required String ownerAddress,
   }) async* {
     String? cursor;
-    while (true) {
+    // No `break` inside the `try`: see test/dart2js_try_exit_guard_test.dart.
+    var more = true;
+    while (more) {
       try {
         final queryResult = await graphQLRetry.execute(
           PendingDriveEntitiesQuery(
@@ -721,39 +722,34 @@ class ArweaveService {
 
         // Guard against empty edges with hasNextPage=true causing infinite loop
         if (edges.isEmpty) {
-          break;
+          more = false;
+        } else {
+          // Filter to only include transactions with no block (pending/unmined)
+          final pendingTransactions = edges
+              .where((edge) => edge.node.block == null)
+              .where((edge) => _isSupportedArFSVersion(edge.node))
+              .map((e) => DriveEntityHistoryTransactionModel(
+                    transactionCommonMixin: e.node,
+                    cursor: e.cursor,
+                  ))
+              .toList();
+
+          if (pendingTransactions.isNotEmpty) {
+            logger.d(
+                'Found ${pendingTransactions.length} pending transactions for drive $driveId');
+            yield pendingTransactions;
+          }
+
+          // If we hit a page with mined transactions, we can stop
+          // (since we're sorting HEIGHT_DESC, pending txs appear first)
+          final hasMinedTxs = edges.any((edge) => edge.node.block != null);
+
+          // Done when there are no more pages, or at a page of mined ones.
+          more = hasNextPage && !(hasMinedTxs && pendingTransactions.isEmpty);
+
+          // Advance cursor for next page
+          cursor = edges.last.cursor;
         }
-
-        // Filter to only include transactions with no block (pending/unmined)
-        final pendingTransactions = edges
-            .where((edge) => edge.node.block == null)
-            .where((edge) => _isSupportedArFSVersion(edge.node))
-            .map((e) => DriveEntityHistoryTransactionModel(
-                  transactionCommonMixin: e.node,
-                  cursor: e.cursor,
-                ))
-            .toList();
-
-        if (pendingTransactions.isNotEmpty) {
-          logger.d(
-              'Found ${pendingTransactions.length} pending transactions for drive $driveId');
-          yield pendingTransactions;
-        }
-
-        // If no more pages, we're done
-        if (!hasNextPage) {
-          break;
-        }
-
-        // If we hit a page with mined transactions, we can stop
-        // (since we're sorting HEIGHT_DESC, pending txs appear first)
-        final hasMinedTxs = edges.any((edge) => edge.node.block != null);
-        if (hasMinedTxs && pendingTransactions.isEmpty) {
-          break;
-        }
-
-        // Advance cursor for next page
-        cursor = edges.last.cursor;
       } on PendingTransactionsUnreadException {
         rethrow;
       } catch (e) {
@@ -1068,11 +1064,14 @@ class ArweaveService {
         }
 
         Entity? entity;
-        for (var k = 0; k < keys.length; k++) {
+        // The loop ends on `opened`, never a `break` inside the `try`: see
+        // test/dart2js_try_exit_guard_test.dart.
+        var opened = false;
+        for (var k = 0; !opened && k < keys.length; k++) {
           try {
             entity = await parse(keys[k].$2);
             entity?.driveKeyId = keys[k].$1;
-            break;
+            opened = true;
           } on EntityTransactionParseException catch (e) {
             // Another key may open it; anything else is broken whatever the
             // key. The last key's refusal goes on as before: for CTR, that
@@ -1396,15 +1395,18 @@ class ArweaveService {
     final keys = driveKey == null ? [null] : [driveKey, ...moreDriveKeys];
     for (var i = 0; i < ordered.length; i++) {
       DriveEntity? entity;
-      for (final key in keys) {
+      // The loop ends on `opened`, never a `break` inside the `try`: see
+      // test/dart2js_try_exit_guard_test.dart.
+      var opened = false;
+      for (var k = 0; !opened && k < keys.length; k++) {
         try {
           entity = await DriveEntity.fromTransaction(
             ordered[i],
             _crypto,
             bodies[i]!,
-            key,
+            keys[k],
           );
-          break;
+          opened = true;
         } on EntityTransactionParseException {
           // The next key, if any.
         }

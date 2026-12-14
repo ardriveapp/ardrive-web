@@ -499,42 +499,43 @@ class DataGatewayFallback {
         final response =
             await httpClient.send(request).timeout(_requestTimeout);
 
+        // No `continue` in here: see test/dart2js_try_exit_guard_test.dart.
         if (response.statusCode < 200 || response.statusCode > 208) {
           lastError = _ErrorFromStatus(response.statusCode, txId);
           logger.w('Gateway $gatewayName failed for tx $txId: $lastError');
-          continue;
-        }
+        } else {
+          // The cheapest way to find out, and the one that costs no body at
+          // all: a `206` declares the length of the range it is about to send,
+          // and a `200` that ignored the header declares the whole
+          // transaction.
+          final declared = response.contentLength;
 
-        // The cheapest way to find out, and the one that costs no body at all:
-        // a `206` declares the length of the range it is about to send, and a
-        // `200` that ignored the header declares the whole transaction.
-        final declared = response.contentLength;
+          if (maxBytes != null && declared != null && declared > maxBytes) {
+            logger.d(
+              'Not fetching tx $txId: it declares $declared bytes, over the '
+              '$maxBytes byte cap',
+            );
 
-        if (maxBytes != null && declared != null && declared > maxBytes) {
-          logger.d(
-            'Not fetching tx $txId: it declares $declared bytes, over the '
-            '$maxBytes byte cap',
+            return null;
+          }
+
+          final bytes = await _readAtMost(
+            response.stream.timeout(_requestTimeout),
+            maxBytes,
           );
 
-          return null;
+          if (bytes == null) {
+            logger.d(
+              'Abandoned tx $txId part way through: it sent more than the '
+              '$maxBytes byte cap',
+            );
+          }
+
+          // Either the data, or a transaction that is too big to be what the
+          // caller asked for. Another gateway would answer the same, since it
+          // is the same transaction.
+          return bytes;
         }
-
-        final bytes = await _readAtMost(
-          response.stream.timeout(_requestTimeout),
-          maxBytes,
-        );
-
-        if (bytes == null) {
-          logger.d(
-            'Abandoned tx $txId part way through: it sent more than the '
-            '$maxBytes byte cap',
-          );
-        }
-
-        // Either the data, or a transaction that is too big to be what the
-        // caller asked for. Another gateway would answer the same, since it is
-        // the same transaction.
-        return bytes;
       } catch (e) {
         lastError = e;
         logger.w('Gateway $gatewayName failed for tx $txId: $e');

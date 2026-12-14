@@ -284,32 +284,40 @@ class DrivePasswordChange {
     final opens = <String, bool?>{};
     for (final driveId in driveIds) {
       try {
-        final latest = await _arweave.getLatestDriveTx(driveId, owner);
-        if (latest == null) {
-          opens[driveId] = null;
-          continue;
-        }
-        final data = await _arweave.getEntityDataBytes(latest.id);
-        final tried = await _unlocker.tryPassword(
-          wallet: wallet,
-          driveTx: latest,
-          data: data,
-          password: password,
-        );
-        opens[driveId] = switch (tried.failure) {
-          null => true,
-          DriveUnlockFailure.wrongPassword ||
-          DriveUnlockFailure.passwordChanged ||
-          DriveUnlockFailure.notTried =>
-            false,
-          _ => null,
-        };
+        opens[driveId] = await _opens(wallet, owner, driveId, password);
       } catch (e) {
         logger.w('Could not try the password on $driveId: $e');
         opens[driveId] = null;
       }
     }
     return opens;
+  }
+
+  /// [opensLocked] for one drive. Its own function so that loop needs no
+  /// `continue` inside its `try`: see test/dart2js_try_exit_guard_test.dart.
+  Future<bool?> _opens(
+    Wallet wallet,
+    String owner,
+    String driveId,
+    String password,
+  ) async {
+    final latest = await _arweave.getLatestDriveTx(driveId, owner);
+    if (latest == null) return null;
+    final data = await _arweave.getEntityDataBytes(latest.id);
+    final tried = await _unlocker.tryPassword(
+      wallet: wallet,
+      driveTx: latest,
+      data: data,
+      password: password,
+    );
+    return switch (tried.failure) {
+      null => true,
+      DriveUnlockFailure.wrongPassword ||
+      DriveUnlockFailure.passwordChanged ||
+      DriveUnlockFailure.notTried =>
+        false,
+      _ => null,
+    };
   }
 
   /// Whether a change of [driveIds] to [newPassword] may start: false when
