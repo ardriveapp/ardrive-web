@@ -91,14 +91,16 @@ LazyDatabase openConnection() {
     if (viaWorker != null) {
       webDatabaseWorker = viaWorker.worker;
       logger.i('[web-db] the database is on OPFS, in a worker '
-          '(${isWriter ? 'writer' : 'session copy'})');
+          '(${viaWorker.writes ? 'writer' : 'session copy'})');
       // The store it came from is now a stale copy, with the drive keys of
       // its day: a Forget or a password change never reaches it. It goes
       // now, not once per profile: a session on the IndexedDB path before
       // this start already marked the profile cleared while that store was
       // still the database.
       unawaited(deleteOlderStoresIfPending(
-        ownsOpfsDatabase: isWriter,
+        // Not the lock: a writer whose OPFS database would not open works on
+        // a session copy.
+        ownsOpfsDatabase: viaWorker.writes,
         isPending: _olderStoresPending,
         setPending: _setOlderStoresPending,
         deleteStores: deleteLegacyLocalStores,

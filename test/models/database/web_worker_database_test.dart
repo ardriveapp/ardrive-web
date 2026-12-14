@@ -395,7 +395,8 @@ void main() {
       readMigrationSource: () async => null,
     );
     expect(opened, isNotNull);
-    workers.add(opened!.worker);
+    expect(opened!.writes, isFalse);
+    workers.add(opened.worker);
     final copy = Database(opened.connection);
     databases.add(copy);
     expect(await driveCount(copy), 1);
@@ -403,6 +404,26 @@ void main() {
     await addDrive(copy, 'only-in-the-copy');
     expect(await driveCount(writer), 1,
         reason: 'a session copy never writes to the real database');
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test(
+      'a tab with the writer lock whose OPFS database stays held works on a '
+      'copy, and is not told it writes', () async {
+    final holder = await openWriter(startWorker());
+    await addDrive(holder, 'held');
+
+    final opened = await openThroughWorker(
+      scriptUrl: workerUrl(),
+      name: name,
+      sqlite3Url: sqlite3Url,
+      isWriter: true,
+      readMigrationSource: () async => null,
+    );
+    expect(opened, isNotNull);
+    expect(opened!.writes, isFalse,
+        reason: 'holding the lock is not writing the OPFS database');
+    workers.add(opened.worker);
+    databases.add(Database(opened.connection));
   }, timeout: const Timeout(Duration(minutes: 2)));
 
   test('a copy that is not a sound database is refused, not served', () async {
@@ -436,7 +457,8 @@ void main() {
       readMigrationSource: () async => null,
     );
     expect(opened, isNotNull);
-    workers.add(opened!.worker);
+    expect(opened!.writes, isTrue);
+    workers.add(opened.worker);
     final db = Database(opened.connection);
     await addDrive(db, 'written-after-the-reload');
     await db.close();

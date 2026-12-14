@@ -332,8 +332,15 @@ const _releaseWaits = [
 ///
 /// [onMigrated]: the older store's bytes are now the OPFS database, so the
 /// older store is only a stale copy (docs/WEB_DATABASE.md §4).
-Future<({DatabaseConnection connection, WebDatabaseWorker worker})?>
-    openThroughWorker({
+///
+/// `writes` is true only when this tab writes the OPFS database itself, not
+/// when it holds the writer lock but got a session copy.
+Future<
+    ({
+      DatabaseConnection connection,
+      WebDatabaseWorker worker,
+      bool writes
+    })?> openThroughWorker({
   required String scriptUrl,
   required String name,
   required String sqlite3Url,
@@ -363,8 +370,12 @@ Future<({DatabaseConnection connection, WebDatabaseWorker worker})?>
   }
 }
 
-Future<({DatabaseConnection connection, WebDatabaseWorker worker})?>
-    _openThroughWorker(
+Future<
+    ({
+      DatabaseConnection connection,
+      WebDatabaseWorker worker,
+      bool writes
+    })?> _openThroughWorker(
   WebDatabaseWorker worker, {
   required String name,
   required String sqlite3Url,
@@ -404,7 +415,7 @@ Future<({DatabaseConnection connection, WebDatabaseWorker worker})?>
                 ? 'the older store is not a sound database; starting fresh'
                 : 'no older store; starting fresh');
       }
-      return (connection: await worker.serve(), worker: worker);
+      return (connection: await worker.serve(), worker: worker, writes: true);
     }
     log?.call('the OPFS database did not open: ${opened.failure?.name} '
         '${opened.error ?? ''}');
@@ -430,7 +441,7 @@ Future<({DatabaseConnection connection, WebDatabaseWorker worker})?>
     final opened =
         await worker.openReader(name: name, sqlite3Url: sqlite3Url, seed: copy);
     if (opened.isOpen) {
-      return (connection: await worker.serve(), worker: worker);
+      return (connection: await worker.serve(), worker: worker, writes: false);
     }
     log?.call('the copy of the OPFS database was not sound '
         '(attempt $attempt): ${opened.failure?.name}');
@@ -444,5 +455,5 @@ Future<({DatabaseConnection connection, WebDatabaseWorker worker})?>
     return null;
   }
   log?.call('opened an empty session database');
-  return (connection: await worker.serve(), worker: worker);
+  return (connection: await worker.serve(), worker: worker, writes: false);
 }
