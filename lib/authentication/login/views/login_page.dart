@@ -643,6 +643,7 @@ void handleLoginState(BuildContext context, LoginState loginState) {
     showPasswordOpensNoDrivesDialog(
       context: context,
       loginBloc: context.read<LoginBloc>(),
+      passwordChanged: loginState.passwordChanged,
     );
   } else if (loginState is LoginPasswordFailedWithPrivateDriveNotFound) {
     showErrorDialog(

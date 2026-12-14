@@ -1,8 +1,12 @@
+import 'dart:async';
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
+import 'package:ardrive/core/crypto/drive_key_change_state.dart';
 import 'dart:convert';
 
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/device_unlock/domain/device_key.dart';
 import 'package:ardrive/device_unlock/domain/device_unlocker.dart';
+import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:ardrive/entities/profile_types.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:arweave/arweave.dart';
@@ -92,7 +96,11 @@ void main() {
   final driveKeyB = List.generate(32, (i) => 255 - i);
 
   setUp(() => db = getTestDb());
-  tearDown(() => db.close());
+  tearDown(() async {
+    // A new session: no key replaced in it yet.
+    RetiredWrapKeys.clear();
+    await db.close();
+  });
 
   group('a new profile', () {
     test('is in the current format, each value with its own nonce', () async {
@@ -387,6 +395,74 @@ void main() {
     });
 
     test(
+        'a drive key written with the old key after the change (a drive '
+        'being made meanwhile) opens with the new one next session', () async {
+      final oldWrap = await db.profileDao
+          .addProfile('user', _password, wallet, ProfileType.json);
+      final newWrap = await db.profileDao.replacePassword(
+          currentPassword: _password, newPassword: newPassword);
+
+      // Took the profile before the change, writes after it.
+      await addWrapped('late', driveKeyA, oldWrap);
+
+      RetiredWrapKeys.clear();
+      expect(await _unwrap(db, 'late', newWrap), driveKeyA);
+    });
+
+    test(
+        'a drive made while the password is replaced, its key wrapped just '
+        'before, opens with the new key next session', () async {
+      final oldWrap = await db.profileDao
+          .addProfile('user', _password, wallet, ProfileType.json);
+      Future<SecretKey>? replacing;
+      db.driveDao.createDriveAfterWrapForTesting = () async {
+        // Wrapped with the old key: the replacement starts now, and gets
+        // as far as it can before the row is inserted.
+        // From outside the transaction's zone, as another part of the app
+        // would: started inside it, it would join that transaction.
+        replacing = Zone.root.run(() => db.profileDao.replacePassword(
+            currentPassword: _password, newPassword: newPassword));
+        // Bounded: this proves the replacement can't get ahead (it waits on
+        // the database this transaction holds), so nothing marks the moment.
+        // Were the row inserted outside the hold, it would finish well
+        // within this and the key below would not open.
+        await Future.any([
+          replacing!.then((_) {}),
+          Future<void>.delayed(const Duration(seconds: 3)),
+        ]);
+      };
+
+      final made = await db.driveDao.createDrive(
+        name: 'made meanwhile',
+        ownerAddress: await wallet.getAddress(),
+        privacy: DrivePrivacyTag.private,
+        wallet: wallet,
+        password: _password,
+        signatureType: null,
+        profileKey: oldWrap,
+      );
+      db.driveDao.createDriveAfterWrapForTesting = null;
+      final newWrap = await replacing!;
+
+      RetiredWrapKeys.clear();
+      expect(await _unwrap(db, made.driveId, newWrap),
+          await made.driveKey!.extractBytes());
+    });
+
+    test('a replacement refused for a wrong password retires nothing',
+        () async {
+      final oldWrap = await db.profileDao
+          .addProfile('user', _password, wallet, ProfileType.json);
+      await expectLater(
+          db.profileDao.replacePassword(
+              currentPassword: 'wrong', newPassword: newPassword),
+          throwsA(anything));
+
+      await addWrapped('a', driveKeyA, oldWrap);
+      expect(await _unwrap(db, 'a', oldWrap), driveKeyA);
+    });
+
+    test(
         'two stored drive keys are both rewrapped; one the old key cannot '
         'open is dropped and its drive starts locked', () async {
       final oldWrap = await db.profileDao
@@ -451,6 +527,8 @@ void main() {
 
       expect(await _unwrap(db, 'a', newWrap), driveKeyA);
       expect(await earlier('a', 'original', newWrap), driveKeyB);
+      // The next session: only the new key opens it.
+      RetiredWrapKeys.clear();
       await expectLater(earlier('a', 'original', oldWrap),
           throwsA(isA<SecretBoxAuthenticationError>()));
 
@@ -459,6 +537,38 @@ void main() {
       final torn = await db.driveDao.driveById(driveId: 'torn').getSingle();
       expect(torn.encryptedKey, isNull);
       expect(await db.driveDao.forgottenDriveIds(), {'torn'});
+    });
+
+    test(
+        'a password change saved to finish is rewrapped too, so it still '
+        'finishes under the new password', () async {
+      const keyId = '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10';
+      final oldWrap = await db.profileDao
+          .addProfile('user', _password, wallet, ProfileType.json);
+      await addWrapped('a', driveKeyA, oldWrap);
+      await db.driveDao.saveKeyChange(
+        DriveKeyChangeInProgress(
+          driveId: 'a',
+          key: DriveKeyVersion(keyId, driveKeyB),
+          record: SealedDriveKeyRecord(
+            keyId,
+            Uint8List.fromList(List.filled(12, 3)),
+            Uint8List.fromList(List.filled(1040, 4)),
+          ),
+          step: DriveKeyChangeStep.saved,
+          createdAt: DateTime.utc(2026, 12, 7),
+        ),
+        profileKey: oldWrap,
+      );
+
+      final newWrap = await db.profileDao.replacePassword(
+          currentPassword: _password, newPassword: newPassword);
+
+      final change = await db.driveDao.keyChange('a', profileKey: newWrap);
+      expect(change?.key.bytes, driveKeyB);
+      // The next session: only the new key opens it.
+      RetiredWrapKeys.clear();
+      expect(await db.driveDao.keyChanges(profileKey: oldWrap), isEmpty);
     });
 
     test(

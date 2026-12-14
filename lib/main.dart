@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:ardrive/components/signing_out_cover.dart';
+import 'package:ardrive/device_unlock/data/device_tabs.dart';
 import 'package:ardrive/gallery/explorer/gallery_tile_size.dart';
 import 'package:ardrive/gallery/explorer/photo_colour.dart';
 import 'package:ardrive/gallery/data/arweave_gallery_image_fetcher.dart';
@@ -11,6 +12,7 @@ import 'package:ardrive/components/drive_fingerprint.dart';
 import 'package:ardrive/locked_drives/domain/drive_unlock_session.dart';
 import 'package:ardrive/locked_drives/domain/drive_key_records.dart';
 import 'package:ardrive/locked_drives/domain/drive_password_change.dart';
+import 'package:ardrive/locked_drives/domain/pending_sign_in_password.dart';
 import 'package:ardrive/locked_drives/domain/drive_unlocker.dart';
 import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/authentication/password/new_password.dart';
@@ -671,9 +673,21 @@ class AppState extends State<App> {
             userPreferencesRepository: _.read<UserPreferencesRepository>(),
             driveUnlocker: driveUnlocker,
             // A sync never makes a browser wallet ask: such a change
-            // goes on when the person acts.
-            resumeKeyChanges: (wallet, cipherKey) => drivePasswordChange.resume(
-                wallet: wallet, profileKey: cipherKey, mayAskWallet: false),
+            // goes on when the person acts. Once the last one finishes, a
+            // sign-in password waiting on them takes over.
+            resumeKeyChanges: (wallet, cipherKey) async {
+              final auth = _.read<ArDriveAuth>();
+              final results = await drivePasswordChange.resume(
+                  wallet: wallet, profileKey: cipherKey, mayAskWallet: false);
+              await finishResumedKeyChanges(
+                session: driveUnlocker.session,
+                auth: auth,
+                tabs: DeviceTabs.instance,
+                ownerAddress: await wallet.getAddress(),
+                results: results,
+                isSaved: (id) => db.driveDao.hasKeyChange(id),
+              );
+            },
           ),
         ),
         RepositoryProvider(

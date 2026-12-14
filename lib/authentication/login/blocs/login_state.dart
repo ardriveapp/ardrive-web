@@ -198,7 +198,13 @@ class LoginPasswordFailed extends LoginState {}
 /// tries again ([RetrySignInPassword]) or continues with those drives locked
 /// ([ContinueSignInWithLockedDrives]).
 class LoginPasswordOpensNoDrives extends LoginState {
-  const LoginPasswordOpensNoDrives();
+  const LoginPasswordOpensNoDrives({this.passwordChanged = false});
+
+  /// The password is one the drives had before it was changed.
+  final bool passwordChanged;
+
+  @override
+  List<Object?> get props => [passwordChanged];
 }
 
 /// Back at the password after [LoginPasswordOpensNoDrives], with what was

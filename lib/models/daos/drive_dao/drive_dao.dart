@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -219,11 +220,15 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
 
   // Password changes in progress (drive_key_changes). A drive kept for this
   // session only, or a device with no profile key, keeps its change here.
-  final Map<DriveID, DriveKeyChangeInProgress> _keyChangesInMemory = {};
+  late final Map<DriveID, DriveKeyChangeInProgress> _keyChangesInMemory =
+      _NotifyingMap(() => _keyChangesInMemoryMoved.add(null));
+
+  /// Each write to [_keyChangesInMemory]: no table event says so.
+  final _keyChangesInMemoryMoved = StreamController<void>.broadcast();
 
   /// What wraps the new key of a change in progress: bound to the drive and
   /// the key's id, and apart from the bindings of keys on a ring.
-  static String _keyChangeBinding(DriveID driveId, String keyId) =>
+  static String keyChangeBinding(DriveID driveId, String keyId) =>
       '$driveId/change/$keyId';
 
   /// Saves [change] before anything of it is sent: on disk, its new key
@@ -262,8 +267,6 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
       }
       return true;
     }
-    final box = await wrapDriveKey(change.key.bytes, profileKey,
-        _keyChangeBinding(driveId, change.key.id));
     return transaction(() async {
       // A sign-out's wipe is a transaction too: it lands before this (and
       // [onlyIf] fails) or after (and deletes it).
@@ -280,6 +283,10 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
       }
       _keyChangesInMemory.remove(driveId);
       _keyChangesMoving.remove(driveId);
+      // Wrapped here, in the transaction that stores it: a sign-in password
+      // change rewraps either before it or after it, never between.
+      final box = await wrapDriveKey(change.key.bytes, profileKey,
+          keyChangeBinding(driveId, change.key.id));
       await _insertKeyChange(change, box);
       return true;
     });
@@ -363,7 +370,7 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
           encryptedKey: row.encryptedKey,
           iv: row.keyEncryptionIv,
           wrapKey: profileKey,
-          driveId: _keyChangeBinding(row.driveId, row.keyId),
+          driveId: keyChangeBinding(row.driveId, row.keyId),
         );
       } catch (_) {
         continue;
@@ -412,6 +419,82 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
                 ..where((c) => c.driveId.equals(driveId)))
               .getSingleOrNull() !=
           null;
+
+  /// Whether any of [ownerAddress]'s drives has a password change on this
+  /// device that [profileKey] opens, as it changes: Account and security
+  /// says one is still finishing. One held only in memory (Remember off)
+  /// counts too. One [profileKey] can't open is left out: nothing can
+  /// finish it, so nothing offers to.
+  Stream<bool> watchHasKeyChange({
+    required String ownerAddress,
+    required SecretKey profileKey,
+  }) {
+    final changes = attachedDatabase.driveKeyChanges;
+    final owned = select(changes).join([
+      innerJoin(drives, drives.id.equalsExp(changes.driveId)),
+    ]);
+    return Rx.merge<void>([
+      owned.watch(),
+      _keyChangesInMemoryMoved.stream,
+    ]).asyncMap((_) async {
+      final readable = await keyChanges(profileKey: profileKey);
+      if (readable.isEmpty) return false;
+      final ids = {for (final c in readable) c.driveId};
+      final mine = await (select(drives)
+            ..where(
+                (d) => d.id.isIn(ids) & d.ownerAddress.equals(ownerAddress)))
+          .get();
+      return mine.isNotEmpty;
+    }).distinct();
+  }
+
+  /// Whether [driveId]'s change is saved on disk where [profileKey] opens
+  /// it, so it finishes on a later sync even after this tab closes. One held
+  /// in memory ends with the tab, and one [profileKey] doesn't open never
+  /// finishes.
+  Future<bool> isKeyChangeOnDisk(
+    DriveID driveId, {
+    required SecretKey profileKey,
+  }) async {
+    if (_keyChangesInMemory.containsKey(driveId)) return false;
+    final change = await keyChange(driveId, profileKey: profileKey);
+    // Moved to memory while the row was read (a Forget): not on disk.
+    return change != null && !_keyChangesInMemory.containsKey(driveId);
+  }
+
+  /// The last of the calls that move key changes between disk and memory,
+  /// or rely on where they are: each waits for the one before to end.
+  Future<void> _keyChangesPlace = Future.value();
+
+  /// Runs [body] after every earlier [whileKeyChangesOnDisk], Forget and
+  /// session-only keep has ended, and before any later one starts: a
+  /// decision that rests on a change being on disk can't overlap a move.
+  Future<T> _whereKeyChangesStay<T>(Future<T> Function() body) {
+    final previous = _keyChangesPlace;
+    final ended = Completer<void>();
+    _keyChangesPlace = ended.future;
+    return previous.then((_) => body()).whenComplete(ended.complete);
+  }
+
+  /// Runs [run] only if the changes of [driveIds] are all on disk where
+  /// [profileKey] opens them, and keeps them there until it ends: nothing
+  /// moves one to memory meanwhile. A Forget (here, or one another tab
+  /// announces) or a session-only keep already under way ends first; one
+  /// that starts later waits. Null, without running it, if one isn't on
+  /// disk.
+  Future<T?> whileKeyChangesOnDisk<T>(
+    Iterable<DriveID> driveIds, {
+    required SecretKey profileKey,
+    required Future<T> Function() run,
+  }) =>
+      _whereKeyChangesStay(() async {
+        for (final driveId in driveIds) {
+          if (!await isKeyChangeOnDisk(driveId, profileKey: profileKey)) {
+            return null;
+          }
+        }
+        return await run();
+      });
 
   /// Drops [driveId]'s change: done, given up, or its drive forgotten.
   Future<void> deleteKeyChange(DriveID driveId) async {
@@ -1080,11 +1163,34 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     required DriveID driveId,
     required DriveKey driveKey,
     SecretKey? profileKey,
-  }) async {
+  }) {
     // Marked before anything is awaited: a key write already under way
     // looks at this last, just before it writes, and then stores nothing.
     _sessionHeldDriveIds.add(driveId);
+    // The session it was called in: an account switched while it waits
+    // gets none of it.
     final session = DriveKeyArgon2id.generation;
+    return _whereKeyChangesStay(() => _keepDriveKeyForSession(
+        driveId: driveId,
+        driveKey: driveKey,
+        profileKey: profileKey,
+        session: session));
+  }
+
+  /// Runs in [keepDriveKeyForSession] once it holds the key changes where
+  /// they are, before it moves any. For tests only.
+  @visibleForTesting
+  Future<void> Function()? keepForSessionStartedForTesting;
+
+  Future<void> _keepDriveKeyForSession({
+    required DriveID driveId,
+    required DriveKey driveKey,
+    required int session,
+    SecretKey? profileKey,
+  }) async {
+    await keepForSessionStartedForTesting?.call();
+    // Signed out or switched while it waited: not the account it was for.
+    if (session != DriveKeyArgon2id.generation) return;
     await putDriveKeyInMemory(driveID: driveId, driveKey: driveKey);
     try {
       await transaction(() => _keepForSession(driveId, profileKey: profileKey));
@@ -1153,8 +1259,18 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
   /// "Forget on this device": the stored key of [driveId] is deleted. The
   /// drive stays open for this session, from memory, and the next session
   /// starts with it locked. Returns false when nothing was stored.
-  Future<bool> forgetDriveKey(DriveID driveId, SecretKey profileKey) async {
+  Future<bool> forgetDriveKey(DriveID driveId, SecretKey profileKey) {
+    // The session it was called in: an account switched while it waits
+    // gets none of it.
     final session = DriveKeyArgon2id.generation;
+    return _whereKeyChangesStay(
+        () => _forgetDriveKey(driveId, profileKey, session));
+  }
+
+  Future<bool> _forgetDriveKey(
+      DriveID driveId, SecretKey profileKey, int session) async {
+    // Signed out or switched while it waited: not the account it was for.
+    if (session != DriveKeyArgon2id.generation) return false;
     // One transaction: the key and the ring that move to memory are the
     // ones whose stored copy is deleted.
     final forgot = await transaction(() async {
@@ -1534,19 +1650,26 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
           driveKey = await _crypto.deriveDriveKey(
               wallet, driveId, password, DriveSignatureType.v2, null);
         }
-        // A new drive: nothing is stored beside its row yet.
-        insertDriveOp = await _withLoneKey(insertDriveOp, profileKey, driveKey);
         break;
       case DrivePrivacyTag.public:
         // Nothing to do
         break;
     }
 
-    await batch((batch) {
-      batch.insert(drives, insertDriveOp);
-
-      batch.insert(
-        folderEntries,
+    final key = driveKey;
+    await transaction(() async {
+      // A transaction holds the database from its first statement, not
+      // from its start: this one claims it before the key is wrapped.
+      await customSelect('SELECT 1').get();
+      // A new drive: nothing is stored beside its row yet. Wrapped here,
+      // with the database held, so a sign-in password change rewraps either
+      // before it or after it, never between.
+      final row = key == null
+          ? insertDriveOp
+          : await _withLoneKey(insertDriveOp, profileKey, key);
+      await createDriveAfterWrapForTesting?.call();
+      await into(drives).insert(row);
+      await into(folderEntries).insert(
         FolderEntriesCompanion.insert(
           id: rootFolderId,
           driveId: driveId,
@@ -1820,6 +1943,11 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
   /// this device" exactly there.
   @visibleForTesting
   Future<void> Function()? afterKeysWrappedForTesting;
+
+  /// Runs in [createDrive] between wrapping the new drive's key and
+  /// inserting its row.
+  @visibleForTesting
+  Future<void> Function()? createDriveAfterWrapForTesting;
 
   /// [drive] with [driveKey] alone, as a new drive stores it.
   Future<DrivesCompanion> _withLoneKey(
@@ -3072,3 +3200,38 @@ typedef _DriveKeysAtOneMoment = ({
   DriveKey? inMemory,
   DriveKeyRing? ringInMemory,
 });
+
+/// A map that calls [onChange] after every write.
+class _NotifyingMap<K, V> extends MapBase<K, V> {
+  _NotifyingMap(this.onChange);
+
+  final void Function() onChange;
+  final _inner = <K, V>{};
+
+  @override
+  V? operator [](Object? key) => _inner[key];
+
+  @override
+  void operator []=(K key, V value) {
+    _inner[key] = value;
+    onChange();
+  }
+
+  @override
+  void clear() {
+    if (_inner.isEmpty) return;
+    _inner.clear();
+    onChange();
+  }
+
+  @override
+  Iterable<K> get keys => _inner.keys;
+
+  @override
+  V? remove(Object? key) {
+    if (!_inner.containsKey(key)) return null;
+    final removed = _inner.remove(key);
+    onChange();
+    return removed;
+  }
+}

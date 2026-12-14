@@ -438,18 +438,27 @@ class _ForgetWalletDialogState extends State<ForgetWalletDialog> {
 Future<void> showPasswordOpensNoDrivesDialog({
   required BuildContext context,
   required LoginBloc loginBloc,
+  bool passwordChanged = false,
 }) =>
     showArDriveDialog(
       context,
       barrierDismissible: false,
       useRootNavigator: false,
-      content: PasswordOpensNoDrivesDialog(loginBloc: loginBloc),
+      content: PasswordOpensNoDrivesDialog(
+          loginBloc: loginBloc, passwordChanged: passwordChanged),
     );
 
 class PasswordOpensNoDrivesDialog extends StatefulWidget {
-  const PasswordOpensNoDrivesDialog({super.key, required this.loginBloc});
+  const PasswordOpensNoDrivesDialog({
+    super.key,
+    required this.loginBloc,
+    this.passwordChanged = false,
+  });
 
   final LoginBloc loginBloc;
+
+  /// The drives refused it as their password from before it was changed.
+  final bool passwordChanged;
 
   @override
   State<PasswordOpensNoDrivesDialog> createState() =>
@@ -504,7 +513,10 @@ class _PasswordOpensNoDrivesDialogState
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(strings.passwordOpensNoDrivesBody,
+          Text(
+              widget.passwordChanged
+                  ? strings.passwordOpensNoDrivesChanged
+                  : strings.passwordOpensNoDrivesBody,
               style: typography.paragraphNormal(color: colorTokens.textMid)),
           const SizedBox(height: 24),
           Text(strings.password,

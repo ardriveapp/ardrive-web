@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/core/crypto/drive_key_argon2id.dart';
 import 'package:ardrive/core/crypto/drive_key_change_state.dart';
@@ -105,6 +107,13 @@ void main() {
 
     expect(await db.driveDao.keyChanges(profileKey: otherProfileKey), isEmpty);
     expect(await db.driveDao.hasKeyChange(driveId), isTrue);
+    // Saved, but never going on with this key.
+    expect(
+        await db.driveDao
+            .isKeyChangeOnDisk(driveId, profileKey: otherProfileKey),
+        isFalse);
+    expect(await db.driveDao.isKeyChangeOnDisk(driveId, profileKey: profileKey),
+        isTrue);
   });
 
   test('with no profile key, is kept in memory only', () async {
@@ -113,6 +122,8 @@ void main() {
     expect(await db.select(db.driveKeyChanges).get(), isEmpty);
     expectSame(await db.driveDao.keyChange(driveId));
     expect(await db.driveDao.hasKeyChange(driveId), isTrue);
+    expect(await db.driveDao.isKeyChangeOnDisk(driveId, profileKey: profileKey),
+        isFalse);
   });
 
   test('on a drive kept for this session only, is kept in memory only',
@@ -315,6 +326,148 @@ void main() {
           '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f',
           '2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a',
         ]));
+  });
+
+  group('held on disk while a decision rests on it', () {
+    test('a Forget waits until it ends, then moves the change to memory',
+        () async {
+      await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
+      final inside = Completer<void>();
+      final release = Completer<void>();
+      final held = db.driveDao.whileKeyChangesOnDisk(
+        [driveId],
+        profileKey: profileKey,
+        run: () async {
+          inside.complete();
+          await release.future;
+          return await db.driveDao
+              .isKeyChangeOnDisk(driveId, profileKey: profileKey);
+        },
+      );
+      await inside.future;
+      final forgetting = db.driveDao.forgetDriveKey(driveId, profileKey);
+      await pumpEventQueue();
+      release.complete();
+
+      expect(await held, isTrue, reason: 'on disk all the while it ran');
+      await forgetting;
+      expect(
+          await db.driveDao.isKeyChangeOnDisk(driveId, profileKey: profileKey),
+          isFalse);
+      expectSame(await db.driveDao.keyChange(driveId, profileKey: profileKey));
+    });
+
+    test('a key kept for this session only waits too', () async {
+      await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
+      final inside = Completer<void>();
+      final release = Completer<void>();
+      final held = db.driveDao.whileKeyChangesOnDisk(
+        [driveId],
+        profileKey: profileKey,
+        run: () async {
+          inside.complete();
+          await release.future;
+          return await db.driveDao
+              .isKeyChangeOnDisk(driveId, profileKey: profileKey);
+        },
+      );
+      await inside.future;
+      final keeping = db.driveDao.keepDriveKeyForSession(
+        driveId: driveId,
+        driveKey: DriveKey(SecretKey(List.filled(32, 2)), true),
+        profileKey: profileKey,
+      );
+      await pumpEventQueue();
+      release.complete();
+
+      expect(await held, isTrue);
+      await keeping;
+      expect(
+          await db.driveDao.isKeyChangeOnDisk(driveId, profileKey: profileKey),
+          isFalse);
+    });
+
+    test(
+        'a session-only keep already under way ends first: the decision then '
+        'finds the change in memory and runs nothing', () async {
+      await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
+      final started = Completer<void>();
+      final release = Completer<void>();
+      db.driveDao.keepForSessionStartedForTesting = () async {
+        started.complete();
+        await release.future;
+      };
+      final keeping = db.driveDao.keepDriveKeyForSession(
+        driveId: driveId,
+        driveKey: DriveKey(SecretKey(List.filled(32, 2)), true),
+        profileKey: profileKey,
+      );
+      await started.future;
+      var ran = false;
+      final deciding = db.driveDao.whileKeyChangesOnDisk([driveId],
+          profileKey: profileKey, run: () async => ran = true);
+      await pumpEventQueue();
+      release.complete();
+
+      await keeping;
+      expect(await deciding, isNull);
+      expect(ran, isFalse);
+      db.driveDao.keepForSessionStartedForTesting = null;
+    });
+
+    test('runs nothing when a change is already in memory only', () async {
+      await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
+      await db.driveDao.forgetDriveKey(driveId, profileKey);
+      var ran = false;
+
+      expect(
+          await db.driveDao.whileKeyChangesOnDisk([driveId],
+              profileKey: profileKey, run: () async => ran = true),
+          isNull);
+      expect(ran, isFalse);
+    });
+  });
+
+  group('the finishing status', () {
+    Future<List<bool>> watching(Future<void> Function() act) async {
+      final seen = <bool>[];
+      final sub = db.driveDao
+          .watchHasKeyChange(ownerAddress: 'owner', profileKey: profileKey)
+          .listen(seen.add);
+      await pumpEventQueue();
+      await act();
+      await pumpEventQueue();
+      await sub.cancel();
+      return seen;
+    }
+
+    test('follows a change kept in memory only, in and out', () async {
+      await db.driveDao.forgetDriveKey(driveId, profileKey);
+      final seen = await watching(() async {
+        await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
+        await pumpEventQueue();
+        await db.driveDao.deleteKeyChange(driveId);
+      });
+      expect(seen, [false, true, false]);
+    });
+
+    test('leaves out a change this profile key cannot open', () async {
+      await db.driveDao.saveKeyChange(change(), profileKey: otherProfileKey);
+      expect(await db.select(db.driveKeyChanges).get(), hasLength(1));
+
+      expect(await watching(() async {}), [false]);
+    });
+
+    test('counts one it opens, and only for its owner', () async {
+      await db.driveDao.saveKeyChange(change(), profileKey: profileKey);
+      expect(await watching(() async {}), [true]);
+      expect(
+          await db.driveDao
+              .watchHasKeyChange(
+                  ownerAddress: 'someone else', profileKey: profileKey)
+              .first,
+          isFalse);
+    });
   });
 
   test('done: deleted', () async {

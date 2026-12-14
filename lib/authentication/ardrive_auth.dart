@@ -796,6 +796,9 @@ class ArDriveAuthImpl implements ArDriveAuth {
     await _userRepository.deleteUser();
     _signOuts++;
     _signInPasswordReplacedFor = null;
+    // Only once the account is gone: a switch that failed above keeps it,
+    // and a write still holding its old key must wrap with the new one.
+    RetiredWrapKeys.clear();
 
     // Past the tables and the profile, a switch (strict) must still save the
     // new account: whatever else fails here is logged and left behind. A
@@ -1058,6 +1061,7 @@ class ArDriveAuthImpl implements ArDriveAuth {
 
     final deadline = DateTime.now().add(signInTimeBudget);
     Object? unreadable;
+    var changed = false;
 
     for (var i = 0; i < candidates.length; i++) {
       if (DateTime.now().isAfter(deadline)) {
@@ -1093,9 +1097,11 @@ class ArDriveAuthImpl implements ArDriveAuth {
           return;
         case DriveUnlockFailure.wrongPassword:
         case DriveUnlockFailure.notTried:
+          continue;
         // The password this drive had before its password was changed:
         // it doesn't open the drive.
         case DriveUnlockFailure.passwordChanged:
+          changed = true;
           continue;
         case DriveUnlockFailure.walletDeclined when outOfPrompts:
           // Not the user: the budget (a v1 drive whose own signature isn't
@@ -1121,7 +1127,7 @@ class ArDriveAuthImpl implements ArDriveAuth {
     }
 
     await _markSignInPassword(address, proven: false);
-    throw const PasswordOpensNoDriveException();
+    throw PasswordOpensNoDriveException(passwordChanged: changed);
   }
 
   /// Reorders [candidates], and their [data] and [readErrors] with them, so
@@ -1330,7 +1336,11 @@ class AuthenticationGatewayException implements Exception {
 /// The sign-in password opened none of the private drives it was tried on.
 /// Not a wrong password: sign-in may continue, with those drives locked.
 class PasswordOpensNoDriveException implements UntrackedException {
-  const PasswordOpensNoDriveException();
+  const PasswordOpensNoDriveException({this.passwordChanged = false});
+
+  /// A drive refused it as the password it had before its password was
+  /// changed: the user needs the new one.
+  final bool passwordChanged;
 }
 
 class WrongPasswordException implements UntrackedException {

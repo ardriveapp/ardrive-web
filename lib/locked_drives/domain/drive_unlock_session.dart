@@ -230,6 +230,17 @@ class DriveUnlockSession {
   void setNewDrivePassword(String ownerAddress, String password) =>
       _newDrivePassword[ownerAddress] = password;
 
+  final _changedDrivePassword = <String, String>{};
+
+  /// The password [ownerAddress]'s drives were changed to this session, by
+  /// Change drive password: what new private drives are made with, ahead of
+  /// a sign-in password that couldn't be replaced to match.
+  String? changedDrivePassword(String ownerAddress) =>
+      _changedDrivePassword[ownerAddress];
+
+  void setChangedDrivePassword(String ownerAddress, String password) =>
+      _changedDrivePassword[ownerAddress] = password;
+
   final _provenDrivePasswordKeepsKeys = <String, bool>{};
 
   /// The last password that opened one of [ownerAddress]'s drives this
@@ -255,6 +266,29 @@ class DriveUnlockSession {
     _provenDrivePasswordKeepsKeys[ownerAddress] = keepKeys;
   }
 
+  final _pendingSignInPassword =
+      <String, ({String password, Set<String> driveIds})>{};
+
+  /// A sign-in password that replaces [ownerAddress]'s once [driveIds], the
+  /// drives whose password change is still finishing, have all finished
+  /// (Change drive password, for an account that signs in with its
+  /// password). Kept in memory only: a reload drops it, and the next sign-in
+  /// asks for the password the drives have.
+  ({String password, Set<String> driveIds})? pendingSignInPassword(
+          String ownerAddress) =>
+      _pendingSignInPassword[ownerAddress];
+
+  void setPendingSignInPassword(
+    String ownerAddress, {
+    required String password,
+    required Set<String> driveIds,
+  }) =>
+      _pendingSignInPassword[ownerAddress] =
+          (password: password, driveIds: Set.unmodifiable(driveIds));
+
+  void clearPendingSignInPassword(String ownerAddress) =>
+      _pendingSignInPassword.remove(ownerAddress);
+
   /// The password bytes that last opened [driveId] this session, if any.
   List<int>? provenPasswordInfo(String driveId) => _provenPasswordInfo[driveId];
 
@@ -270,8 +304,10 @@ class DriveUnlockSession {
     _provenPasswordInfo.clear();
     _signInPasswordProven.clear();
     _newDrivePassword.clear();
+    _changedDrivePassword.clear();
     _provenDrivePassword.clear();
     _provenDrivePasswordKeepsKeys.clear();
+    _pendingSignInPassword.clear();
     _unlockedAt.clear();
     _staleKeys.clear();
     _staleEvidence.clear();

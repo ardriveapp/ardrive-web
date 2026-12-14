@@ -805,7 +805,7 @@ class LoginBloc extends Bloc<LoginEvent, LoginState> {
       );
       emit(LoginCloseBlockingDialog());
       emit(LoginSuccess(user));
-    } on PasswordOpensNoDriveException {
+    } on PasswordOpensNoDriveException catch (e) {
       emit(LoginCloseBlockingDialog());
       _pendingSignIn = _PendingSignIn(
         wallet: wallet,
@@ -819,7 +819,7 @@ class LoginBloc extends Bloc<LoginEvent, LoginState> {
         derivedEthWallet: derivedEthWallet,
         ethDeviceWallet: ethWallet,
       );
-      emit(const LoginPasswordOpensNoDrives());
+      emit(LoginPasswordOpensNoDrives(passwordChanged: e.passwordChanged));
     } on DeviceUnlockRefusedException catch (e) {
       emit(LoginCloseBlockingDialog());
       emit(_logInPanel);
@@ -1279,7 +1279,7 @@ class LoginBloc extends Bloc<LoginEvent, LoginState> {
       // Saved on this device from here on: a step after this can fail and
       // reopen the password, and leaving then forgets this account only.
       _savedByThisFlow = user.walletAddress;
-    } on PasswordOpensNoDriveException {
+    } on PasswordOpensNoDriveException catch (e) {
       // Not a wrong password: the user may correct it or continue with
       // those drives locked. Sign-in is never blocked by its drives.
       _pendingSignIn = _PendingSignIn(
@@ -1293,7 +1293,7 @@ class LoginBloc extends Bloc<LoginEvent, LoginState> {
         promptWallet: promptWallet ?? wallet,
         derivedEthWallet: derivedEthWallet,
       );
-      emit(const LoginPasswordOpensNoDrives());
+      emit(LoginPasswordOpensNoDrives(passwordChanged: e.passwordChanged));
       return;
     } catch (_) {
       // login() saves the profile before reading it back, so it can fail

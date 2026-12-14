@@ -69,11 +69,20 @@ enum DriveKeyChangeResult {
 abstract class DriveKeyChangePoster {
   /// Posts [change]'s record, its sealed bytes as they are. Returns the
   /// transaction id.
-  Future<String> postRecord(DriveKeyChangeInProgress change, Wallet wallet);
+  Future<String> postRecord(
+    DriveKeyChangeInProgress change,
+    Wallet wallet, {
+    Map<String, String> headers = const {},
+  });
 
   /// Posts the drive's own [entity], encrypted with [key]. Returns the
   /// transaction id.
-  Future<String> postDrive(DriveEntity entity, SecretKey key, Wallet wallet);
+  Future<String> postDrive(
+    DriveEntity entity,
+    SecretKey key,
+    Wallet wallet, {
+    Map<String, String> headers = const {},
+  });
 }
 
 /// The tags of a `drive-key` record (docs/ArweaveFS.md, "Drive key
@@ -111,8 +120,9 @@ class ArweaveDriveKeyChangePoster implements DriveKeyChangePoster {
   @override
   Future<String> postRecord(
     DriveKeyChangeInProgress change,
-    Wallet wallet,
-  ) async {
+    Wallet wallet, {
+    Map<String, String> headers = const {},
+  }) async {
     // Read-only is checked before a change starts; checked again here,
     // after the last wait before signing.
     final version = (await PackageInfo.fromPlatform()).version;
@@ -122,7 +132,8 @@ class ArweaveDriveKeyChangePoster implements DriveKeyChangePoster {
       item.setOwner(await wallet.getOwner());
       _arweave.refuseReadOnlyDrive(change.driveId);
       await item.sign(ArweaveSigner(wallet));
-      await _turbo.postDataItem(dataItem: item, wallet: wallet);
+      await _turbo.postDataItem(
+          dataItem: item, wallet: wallet, headers: headers);
       return item.id;
     }
     final unsigned = Transaction.withBlobData(data: change.record.data);
@@ -138,12 +149,14 @@ class ArweaveDriveKeyChangePoster implements DriveKeyChangePoster {
   Future<String> postDrive(
     DriveEntity entity,
     SecretKey key,
-    Wallet wallet,
-  ) async {
+    Wallet wallet, {
+    Map<String, String> headers = const {},
+  }) async {
     if (_turbo.useTurboUpload) {
       final item =
           await _arweave.prepareEntityDataItem(entity, wallet, key: key);
-      await _turbo.postDataItem(dataItem: item, wallet: wallet);
+      await _turbo.postDataItem(
+          dataItem: item, wallet: wallet, headers: headers);
       return item.id;
     }
     final tx = await _arweave.prepareEntityTx(entity, wallet, key);
@@ -227,6 +240,7 @@ class DrivePasswordChange {
     required String currentPassword,
     required String newPassword,
     required List<String> driveIds,
+    Map<String, String> headers = const {},
   }) async {
     if (!_ownsDatabase()) {
       return {for (final id in driveIds) id: DriveKeyChangeResult.otherTab};
@@ -247,20 +261,90 @@ class DrivePasswordChange {
             profileKey: profileKey,
             currentPassword: currentPassword,
             newPassword: newPassword,
+            headers: headers,
             session: session,
           ),
         ),
     };
   }
 
+  /// Whether [password] opens each of [driveIds]: drives this device holds
+  /// no key for, which a change can't write. True: it is their password,
+  /// and they must be unlocked before it changes. False: they use another.
+  /// Null when it couldn't be told.
+  Future<Map<String, bool?>> opensLocked({
+    required Wallet wallet,
+    required String password,
+    required Iterable<String> driveIds,
+  }) async {
+    final owner = await wallet.getAddress();
+    // The newest records: another device may have changed a drive to this
+    // password since the listing was read.
+    _records.refresh();
+    final opens = <String, bool?>{};
+    for (final driveId in driveIds) {
+      try {
+        final latest = await _arweave.getLatestDriveTx(driveId, owner);
+        if (latest == null) {
+          opens[driveId] = null;
+          continue;
+        }
+        final data = await _arweave.getEntityDataBytes(latest.id);
+        final tried = await _unlocker.tryPassword(
+          wallet: wallet,
+          driveTx: latest,
+          data: data,
+          password: password,
+        );
+        opens[driveId] = switch (tried.failure) {
+          null => true,
+          DriveUnlockFailure.wrongPassword ||
+          DriveUnlockFailure.passwordChanged ||
+          DriveUnlockFailure.notTried =>
+            false,
+          _ => null,
+        };
+      } catch (e) {
+        logger.w('Could not try the password on $driveId: $e');
+        opens[driveId] = null;
+      }
+    }
+    return opens;
+  }
+
+  /// Whether a change of [driveIds] to [newPassword] may start: false when
+  /// one of them has a change to another password saved, which must finish
+  /// first, or every drive would not end on one password. Null when a saved
+  /// change couldn't be checked.
+  Future<bool?> savedChangesAllow({
+    required Wallet wallet,
+    required SecretKey? profileKey,
+    required String newPassword,
+    required List<String> driveIds,
+  }) async {
+    final owner = await wallet.getAddress();
+    for (final driveId in driveIds) {
+      final saved = await _driveDao.keyChange(driveId, profileKey: profileKey);
+      if (saved == null) continue;
+      final same = await _makesKeyOf(saved, newPassword, wallet, owner);
+      if (same != true) return same;
+    }
+    return true;
+  }
+
   /// Continues every change saved on this device: at sign-in and before
   /// each sync, so a record that arrived is acted on before the sync finds
   /// it. Without [mayAskWallet] (a sync nobody started), a browser wallet is
   /// never asked to sign: such a change only checks for its record.
+  ///
+  /// [askedFor]: the person asked (Finish), so a record whose post failed
+  /// is posted again now, as Try again would, rather than after the hour.
+  /// Never one known posted.
   Future<Map<String, DriveKeyChangeResult>> resume({
     required Wallet wallet,
     required SecretKey? profileKey,
     bool mayAskWallet = true,
+    bool askedFor = false,
   }) async {
     if (!_ownsDatabase()) return const {};
     // Before anything is awaited: a sign-out during the read ends it.
@@ -294,11 +378,20 @@ class DrivePasswordChange {
                 // a record not there yet is looked for on a later pass.
                 return _continue(change, wallet, owner, profileKey,
                     mayAskWallet: mayAskWallet,
+                    askedFor: askedFor,
                     readBackWaits: const [],
                     session: session);
               }),
     };
   }
+
+  /// Each drive's change and who the person chose to pay for it (the
+  /// `x-paid-by` headers of the cost they reviewed), with the session it
+  /// was chosen in: a resume in that session posts with the same headers.
+  /// Memory only: after a reload a resume posts with the signer's own
+  /// credits, and Try again in the change dialog reviews the cost again.
+  final _reviewedPayer =
+      <String, ({int session, Map<String, String> headers})>{};
 
   /// Called in [resume], in a drive's slot before its change is read again.
   @visibleForTesting
@@ -344,14 +437,14 @@ class DrivePasswordChange {
     required SecretKey? profileKey,
     required String currentPassword,
     required String newPassword,
+    required Map<String, String> headers,
     required int session,
   }) async {
     final saved = await _driveDao.keyChange(driveId, profileKey: profileKey);
     if (saved != null) {
-      return switch (
-          await _makesKey(driveId, saved.key, newPassword, wallet, owner)) {
+      return switch (await _makesKeyOf(saved, newPassword, wallet, owner)) {
         true => await _continue(saved, wallet, owner, profileKey,
-            askedFor: true, session: session),
+            headers: headers, askedFor: true, reviewed: true, session: session),
         false => DriveKeyChangeResult.inProgress,
         null => DriveKeyChangeResult.unavailable,
       };
@@ -384,6 +477,28 @@ class DrivePasswordChange {
         break;
       case DriveUnlockFailure.wrongPassword:
       case DriveUnlockFailure.passwordChanged:
+        // Already changed to the new one, as by a sync finishing a change
+        // before Try again: nothing left to do.
+        final already = await _unlocker.tryPassword(
+          wallet: wallet,
+          driveTx: driveTx,
+          data: data,
+          password: newPassword,
+        );
+        if (already.failure != null) return DriveKeyChangeResult.otherPassword;
+        // Done only if the new password makes the current key: with keys
+        // held here, a password the drive had before opens it too.
+        final ring = already.ring;
+        if (ring == null) return DriveKeyChangeResult.otherPassword;
+        return switch (await _makesKey(
+            driveId, ring.current, newPassword, wallet, owner)) {
+          true =>
+            await _adopt(driveId, driveTx, already, owner, profileKey, session)
+                ? DriveKeyChangeResult.done
+                : DriveKeyChangeResult.unavailable,
+          false => DriveKeyChangeResult.otherPassword,
+          null => DriveKeyChangeResult.unavailable,
+        };
       case DriveUnlockFailure.notTried:
         return DriveKeyChangeResult.otherPassword;
       case DriveUnlockFailure.unavailable:
@@ -414,6 +529,22 @@ class DrivePasswordChange {
       case DriveUnlockFailure.wrongPassword:
         break;
       case null:
+        // Opened: by being the drive's password now (done already, as when
+        // a change finished in another tab), or, with keys held on this
+        // device, by opening one of its earlier records (a password it had).
+        final ring = reused.ring;
+        // A drive never changed has one key: the current password's, so the
+        // new one is the same password.
+        final isCurrent = ring != null &&
+            ring.keys.length > 1 &&
+            await _makesKey(
+                    driveId, ring.current, newPassword, wallet, owner) ==
+                true;
+        if (!isCurrent) return DriveKeyChangeResult.reusedPassword;
+        return await _adopt(
+                driveId, driveTx, reused, owner, profileKey, session)
+            ? DriveKeyChangeResult.done
+            : DriveKeyChangeResult.unavailable;
       case DriveUnlockFailure.passwordChanged:
         return DriveKeyChangeResult.reusedPassword;
       case DriveUnlockFailure.notTried:
@@ -485,7 +616,7 @@ class DrivePasswordChange {
       return DriveKeyChangeResult.unavailable;
     }
     return _continue(change, wallet, owner, profileKey,
-        askedFor: true, session: session);
+        headers: headers, askedFor: true, reviewed: true, session: session);
   }
 
   Future<DriveKeyChangeResult> _continue(
@@ -494,7 +625,9 @@ class DrivePasswordChange {
     String owner,
     SecretKey? profileKey, {
     bool mayAskWallet = true,
+    Map<String, String> headers = const {},
     bool askedFor = false,
+    bool reviewed = false,
     List<Duration>? readBackWaits,
     int? session,
   }) async {
@@ -503,6 +636,14 @@ class DrivePasswordChange {
     // A sign-out from here on ends this change's work: it never posts or
     // writes with the keys of the account signed out.
     final startedIn = session ?? DriveKeyArgon2id.generation;
+    // Who pays, as the person reviewed it: kept for this change's later
+    // posts in this session (a sync resuming it), and used by them.
+    if (reviewed) {
+      _reviewedPayer[driveId] = (session: startedIn, headers: headers);
+    } else if (_reviewedPayer[driveId] case final payer?
+        when payer.session == startedIn) {
+      headers = payer.headers;
+    }
     void stillSignedIn() {
       if (startedIn != DriveKeyArgon2id.generation) {
         throw const _SignedOut();
@@ -565,7 +706,7 @@ class DrivePasswordChange {
         final String txId;
         try {
           stillSignedIn();
-          txId = await _poster.postRecord(change, wallet);
+          txId = await _poster.postRecord(change, wallet, headers: headers);
         } on _SignedOut {
           return DriveKeyChangeResult.unavailable;
         } on DriveReadOnlyException {
@@ -619,6 +760,7 @@ class DrivePasswordChange {
         wallet: wallet,
         owner: owner,
         profileKey: profileKey,
+        headers: headers,
         stillSignedIn: stillSignedIn,
       );
     } on _SignedOut {
@@ -713,11 +855,21 @@ class DrivePasswordChange {
     }
   }
 
-  /// Whether [password] makes [expected], a key of [driveId]'s versions.
-  /// Null when that couldn't be worked out.
+  /// Whether [password] makes [change]'s new key: the change it would
+  /// start is the one already saved.
+  Future<bool?> _makesKeyOf(
+    DriveKeyChangeInProgress change,
+    String password,
+    Wallet wallet,
+    String owner,
+  ) =>
+      _makesKey(change.driveId, change.key, password, wallet, owner);
+
+  /// Whether [password] makes [version], a key of [driveId] from a change;
+  /// null when that couldn't be worked out.
   Future<bool?> _makesKey(
     String driveId,
-    DriveKeyVersion expected,
+    DriveKeyVersion version,
     String password,
     Wallet wallet,
     String owner,
@@ -736,9 +888,9 @@ class DrivePasswordChange {
       stretched: stretched,
       walletSignature: signature,
       driveId: driveId,
-      keyId: expected.id,
+      keyId: version.id,
     );
-    return _same(key.bytes, expected.bytes);
+    return _same(key.bytes, version.bytes);
   }
 
   /// The new key becomes the drive's current key, on this device and on
@@ -753,6 +905,7 @@ class DrivePasswordChange {
     required Wallet wallet,
     required String owner,
     required SecretKey? profileKey,
+    required Map<String, String> headers,
     required void Function() stillSignedIn,
   }) async {
     final latest = await _arweave.getLatestDriveTx(driveId, owner);
@@ -788,7 +941,8 @@ class DrivePasswordChange {
         throw const _ChangeGone();
       }
       stillSignedIn();
-      entity.txId = await _poster.postDrive(entity, key.key, wallet);
+      entity.txId =
+          await _poster.postDrive(entity, key.key, wallet, headers: headers);
       entity.ownerAddress = owner;
     }
 
@@ -860,6 +1014,82 @@ class DrivePasswordChange {
       // Signed out as the keys went into memory: none of them stays.
       await _driveDao.dropDriveKeyFromMemory(driveId);
       rethrow;
+    }
+  }
+
+  /// The drive already uses the new password (another device or a sync
+  /// changed it): what that password [opened] becomes the key this device
+  /// writes with, as an Unlock makes it, so "done" means every later write
+  /// uses the new key. Nothing is posted. False if it couldn't be written,
+  /// or the drive or the session went meanwhile.
+  ///
+  /// Also false while [driveTx], the drive's newest entry, is under an
+  /// earlier key: that change isn't finished (the other device has yet to
+  /// post its entry), so this one isn't done either. Try again settles it
+  /// once that entry is posted, or once the record is an orphan.
+  Future<bool> _adopt(
+    String driveId,
+    TransactionCommonMixin driveTx,
+    DriveKeyAttempt opened,
+    String owner,
+    SecretKey? profileKey,
+    int session,
+  ) async {
+    final current = opened.ring?.current.id;
+    final entryKeyId =
+        (driveTx.getTag(driveKeyIdTag) ?? originalDriveKeyId).toLowerCase();
+    if (current == null || entryKeyId != current) {
+      logger.i('$driveId: the change to this password is not finished');
+      return false;
+    }
+    final key = opened.key!;
+    final entity = opened.entity!..ownerAddress = owner;
+    bool signedIn() => session == DriveKeyArgon2id.generation;
+    ({DriveKey? key, DriveKeyRing? ring})? held;
+    try {
+      final wrote = await _driveDao.transaction(() async {
+        if (!signedIn() ||
+            await _driveDao.driveById(driveId: driveId).getSingleOrNull() ==
+                null) {
+          return false;
+        }
+        held = await _driveDao.driveKeyMemory(driveId);
+        await _driveDao.putDriveKeyInMemory(driveID: driveId, driveKey: key);
+        final ring = opened.ring;
+        if (ring != null) {
+          await _driveDao.putDriveKeyRing(driveId: driveId, ring: ring);
+        }
+        await _driveDao.writeDriveEntity(
+          name: entity.name!,
+          entity: entity,
+          driveKey: key,
+          profileKey: profileKey,
+        );
+        final now =
+            await _driveDao.getDriveKeyRing(driveId, profileKey: profileKey);
+        final keyBytes = await key.key.extractBytes();
+        if (now == null || !_same(now.current.bytes, keyBytes)) {
+          throw StateError('the new key did not become current on this device');
+        }
+        return true;
+      });
+      if (wrote && !signedIn()) {
+        await _driveDao.dropDriveKeyFromMemory(driveId);
+        return false;
+      }
+      return wrote;
+    } catch (e) {
+      logger.w('Could not take up the new key of $driveId: $e');
+      final before = held;
+      if (before == null) {
+        // Failed before anything went into memory.
+      } else if (signedIn()) {
+        await _driveDao.restoreDriveKeyMemory(driveId, before,
+            onlyIf: signedIn);
+      } else {
+        await _driveDao.dropDriveKeyFromMemory(driveId);
+      }
+      return false;
     }
   }
 
