@@ -1765,21 +1765,30 @@ class GatewayDownloadSource implements DownloadSource {
         final response =
             await client.send(request).timeout(_rangeRequestTimeout);
 
+        // No `continue` in here: see test/dart2js_try_exit_guard_test.dart.
         if (response.statusCode != 200 && response.statusCode != 206) {
           if (response.statusCode == 404) notFound++;
           lastError = 'HTTP ${response.statusCode} from $origin';
           await _discard(response);
           client.close();
-          continue;
-        }
+        } else {
+          final start = startOffsetFromResponse(
+            offset,
+            response.statusCode,
+            response.headers['content-range'],
+          );
 
-        final start = startOffsetFromResponse(
-          offset,
-          response.statusCode,
-          response.headers['content-range'],
-        );
+          if (start == offset) {
+            return DownloadSourceResponse(
+              stream: response.stream,
+              startOffsetBytes: start,
+              statusCode: response.statusCode,
+              contentEncoding: response.headers['content-encoding'],
+              contentLength: response.contentLength,
+              cancel: client.close,
+            );
+          }
 
-        if (start != offset) {
           // The range was ignored. Do not read the body: a full body is
           // exactly what resuming exists to avoid.
           logger.w(
@@ -1789,17 +1798,7 @@ class GatewayDownloadSource implements DownloadSource {
           sawIgnoredRange = true;
           await _discard(response);
           client.close();
-          continue;
         }
-
-        return DownloadSourceResponse(
-          stream: response.stream,
-          startOffsetBytes: start,
-          statusCode: response.statusCode,
-          contentEncoding: response.headers['content-encoding'],
-          contentLength: response.contentLength,
-          cancel: client.close,
-        );
       } catch (e) {
         lastError = e;
         client.close();
