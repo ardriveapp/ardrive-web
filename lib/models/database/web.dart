@@ -32,6 +32,7 @@ import 'dart:async';
 // ignore: avoid_web_libraries_in_flutter
 import 'dart:js_util' as js_util;
 
+import 'package:ardrive/models/database/older_stores_cleanup.dart';
 import 'package:ardrive/models/database/web_artifact_vfs.dart';
 import 'package:ardrive/models/database/web_worker/web_database_worker.dart';
 import 'package:ardrive/utils/logger.dart';
@@ -76,7 +77,6 @@ LazyDatabase openConnection() {
     final isWriter = await claimWriterLock(_writerLockName);
     webDatabaseIsWriter = isWriter;
 
-    var migrated = false;
     final viaWorker = await openThroughWorker(
       scriptUrl: _workerScript,
       name: _opfsDatabaseName,
@@ -84,7 +84,9 @@ LazyDatabase openConnection() {
       isWriter: isWriter,
       readMigrationSource: readMigrationSource,
       log: (message) => logger.i('[web-db] $message'),
-      onMigrated: () => migrated = true,
+      // Kept until the older stores are gone, so a start that falls back
+      // after moving the database still has them deleted later.
+      onMigrated: () => _setOlderStoresPending(true),
     );
     if (viaWorker != null) {
       webDatabaseWorker = viaWorker.worker;
@@ -95,7 +97,12 @@ LazyDatabase openConnection() {
       // now, not once per profile: a session on the IndexedDB path before
       // this start already marked the profile cleared while that store was
       // still the database.
-      if (migrated) unawaited(_deleteStoresAfterMigration());
+      unawaited(deleteOlderStoresIfPending(
+        ownsOpfsDatabase: isWriter,
+        isPending: _olderStoresPending,
+        setPending: _setOlderStoresPending,
+        deleteStores: deleteLegacyLocalStores,
+      ));
       return viaWorker.connection;
     }
 
@@ -121,12 +128,36 @@ LazyDatabase openConnection() {
   });
 }
 
-Future<void> _deleteStoresAfterMigration() async {
+/// Set when an older store became the OPFS database, until it is deleted.
+const _olderStoresPendingKey = 'ardrive-db-older-stores-pending';
+
+Object? get _localStorage =>
+    js_util.getProperty<Object?>(js_util.globalThis, 'localStorage');
+
+bool _olderStoresPending() {
   try {
-    await deleteLegacyLocalStores();
+    final storage = _localStorage;
+    return storage != null &&
+        js_util.callMethod<Object?>(
+                storage, 'getItem', [_olderStoresPendingKey]) !=
+            null;
+  } catch (_) {
+    return false;
+  }
+}
+
+void _setOlderStoresPending(bool pending) {
+  try {
+    final storage = _localStorage;
+    if (storage == null) return;
+    if (pending) {
+      js_util
+          .callMethod<void>(storage, 'setItem', [_olderStoresPendingKey, '1']);
+    } else {
+      js_util.callMethod<void>(storage, 'removeItem', [_olderStoresPendingKey]);
+    }
   } catch (e) {
-    // Sign-out tries again.
-    logger.w('[web-db] could not delete the store migrated from: $e');
+    logger.w('[web-db] could not note the older stores: $e');
   }
 }
 
