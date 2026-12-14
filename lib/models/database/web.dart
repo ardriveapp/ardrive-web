@@ -76,6 +76,7 @@ LazyDatabase openConnection() {
     final isWriter = await claimWriterLock(_writerLockName);
     webDatabaseIsWriter = isWriter;
 
+    var migrated = false;
     final viaWorker = await openThroughWorker(
       scriptUrl: _workerScript,
       name: _opfsDatabaseName,
@@ -83,11 +84,18 @@ LazyDatabase openConnection() {
       isWriter: isWriter,
       readMigrationSource: readMigrationSource,
       log: (message) => logger.i('[web-db] $message'),
+      onMigrated: () => migrated = true,
     );
     if (viaWorker != null) {
       webDatabaseWorker = viaWorker.worker;
       logger.i('[web-db] the database is on OPFS, in a worker '
           '(${isWriter ? 'writer' : 'session copy'})');
+      // The store it came from is now a stale copy, with the drive keys of
+      // its day: a Forget or a password change never reaches it. It goes
+      // now, not once per profile: a session on the IndexedDB path before
+      // this start already marked the profile cleared while that store was
+      // still the database.
+      if (migrated) unawaited(_deleteStoresAfterMigration());
       return viaWorker.connection;
     }
 
@@ -111,6 +119,15 @@ LazyDatabase openConnection() {
       fileSystem: fs is IndexedDbFileSystem ? fs : null,
     );
   });
+}
+
+Future<void> _deleteStoresAfterMigration() async {
+  try {
+    await deleteLegacyLocalStores();
+  } catch (e) {
+    // Sign-out tries again.
+    logger.w('[web-db] could not delete the store migrated from: $e');
+  }
 }
 
 /// The IndexedDB database the sql.js backend kept every named store in.

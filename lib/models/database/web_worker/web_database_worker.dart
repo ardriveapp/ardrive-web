@@ -329,6 +329,9 @@ const _releaseWaits = [
 /// reads the store an OPFS database is first filled from; if it throws, the
 /// worker is given up and null returned, so the IndexedDB path, which has its
 /// own retries, takes this start.
+///
+/// [onMigrated]: the older store's bytes are now the OPFS database, so the
+/// older store is only a stale copy (docs/WEB_DATABASE.md §4).
 Future<({DatabaseConnection connection, WebDatabaseWorker worker})?>
     openThroughWorker({
   required String scriptUrl,
@@ -337,6 +340,7 @@ Future<({DatabaseConnection connection, WebDatabaseWorker worker})?>
   required bool isWriter,
   required Future<Uint8List?> Function() readMigrationSource,
   void Function(String message)? log,
+  void Function()? onMigrated,
 }) async {
   // Whatever goes wrong here, the IndexedDB path still opens the database:
   // nothing in the worker is allowed to keep the app from starting.
@@ -350,6 +354,7 @@ Future<({DatabaseConnection connection, WebDatabaseWorker worker})?>
       isWriter: isWriter,
       readMigrationSource: readMigrationSource,
       log: log,
+      onMigrated: onMigrated,
     );
   } catch (e) {
     log?.call('the database worker failed: $e');
@@ -366,6 +371,7 @@ Future<({DatabaseConnection connection, WebDatabaseWorker worker})?>
   required bool isWriter,
   required Future<Uint8List?> Function() readMigrationSource,
   void Function(String message)? log,
+  void Function()? onMigrated,
 }) async {
   var opfsHasData = false;
 
@@ -391,6 +397,7 @@ Future<({DatabaseConnection connection, WebDatabaseWorker worker})?>
           return null;
         }
         final result = await worker.migrate(bytes);
+        if (result.migrated) onMigrated?.call();
         log?.call(result.migrated
             ? 'migrated ${bytes!.length} bytes into OPFS'
             : result.rejected
