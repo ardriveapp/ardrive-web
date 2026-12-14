@@ -32,6 +32,7 @@ import 'dart:async';
 // ignore: avoid_web_libraries_in_flutter
 import 'dart:js_util' as js_util;
 
+import 'package:ardrive/models/database/older_stores_cleanup.dart';
 import 'package:ardrive/models/database/web_artifact_vfs.dart';
 import 'package:ardrive/models/database/web_worker/web_database_worker.dart';
 import 'package:ardrive/utils/logger.dart';
@@ -83,11 +84,27 @@ LazyDatabase openConnection() {
       isWriter: isWriter,
       readMigrationSource: readMigrationSource,
       log: (message) => logger.i('[web-db] $message'),
+      // Kept until the older stores are gone, so a start that falls back
+      // after moving the database still has them deleted later.
+      onMigrated: () => _setOlderStoresPending(true),
     );
     if (viaWorker != null) {
       webDatabaseWorker = viaWorker.worker;
       logger.i('[web-db] the database is on OPFS, in a worker '
-          '(${isWriter ? 'writer' : 'session copy'})');
+          '(${viaWorker.writes ? 'writer' : 'session copy'})');
+      // The store it came from is now a stale copy, with the drive keys of
+      // its day: a Forget or a password change never reaches it. It goes
+      // now, not once per profile: a session on the IndexedDB path before
+      // this start already marked the profile cleared while that store was
+      // still the database.
+      unawaited(deleteOlderStoresIfPending(
+        // Not the lock: a writer whose OPFS database would not open works on
+        // a session copy.
+        ownsOpfsDatabase: viaWorker.writes,
+        isPending: _olderStoresPending,
+        setPending: _setOlderStoresPending,
+        deleteStores: deleteLegacyLocalStores,
+      ));
       return viaWorker.connection;
     }
 
@@ -111,6 +128,39 @@ LazyDatabase openConnection() {
       fileSystem: fs is IndexedDbFileSystem ? fs : null,
     );
   });
+}
+
+/// Set when an older store became the OPFS database, until it is deleted.
+const _olderStoresPendingKey = 'ardrive-db-older-stores-pending';
+
+Object? get _localStorage =>
+    js_util.getProperty<Object?>(js_util.globalThis, 'localStorage');
+
+bool _olderStoresPending() {
+  try {
+    final storage = _localStorage;
+    return storage != null &&
+        js_util.callMethod<Object?>(
+                storage, 'getItem', [_olderStoresPendingKey]) !=
+            null;
+  } catch (_) {
+    return false;
+  }
+}
+
+void _setOlderStoresPending(bool pending) {
+  try {
+    final storage = _localStorage;
+    if (storage == null) return;
+    if (pending) {
+      js_util
+          .callMethod<void>(storage, 'setItem', [_olderStoresPendingKey, '1']);
+    } else {
+      js_util.callMethod<void>(storage, 'removeItem', [_olderStoresPendingKey]);
+    }
+  } catch (e) {
+    logger.w('[web-db] could not note the older stores: $e');
+  }
 }
 
 /// The IndexedDB database the sql.js backend kept every named store in.
