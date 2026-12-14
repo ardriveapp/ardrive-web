@@ -74,8 +74,15 @@ Stream<int> c(List<int> xs) async* {
     try { yield 1; break; } finally {}
   }
 }
+Future<void> d(int x) async {
+  switch (x) {
+    again:
+    case 0:
+      try { await f(x); continue again; } catch (e) {}
+  }
+}
 ''';
-    expect(_find(source), hasLength(3));
+    expect(_find(source), hasLength(4));
   });
 
   test('the finder leaves the safe shapes alone', () {
@@ -193,6 +200,11 @@ class _TryExitFinder extends RecursiveAstVisitor<void> {
         if (node is LabeledStatement &&
             node.labels.any((l) => l.label.name == label.name)) {
           return node.statement;
+        }
+        // `continue case1;` jumps to a labelled case of a switch.
+        if (node is SwitchMember &&
+            node.labels.any((l) => l.label.name == label.name)) {
+          return node.parent;
         }
         continue;
       }
