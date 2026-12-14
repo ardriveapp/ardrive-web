@@ -2196,7 +2196,11 @@ class ArweaveService {
   }) async {
     TransactionCommonMixin? newest;
     String cursor = '';
-    while (true) {
+    final asked = <String>{cursor};
+    // A gateway that ignores `after`, or a block of thousands of renames,
+    // must not hold a password change for ever. Past this, the newest seen.
+    const maxPages = 50;
+    for (var page = 0; page < maxPages; page++) {
       final latestDriveQuery = await graphQLRetry.execute(
         LatestDriveEntityWithIdQuery(
           variables: LatestDriveEntityWithIdArguments(
@@ -2234,7 +2238,11 @@ class ArweaveService {
       }
 
       cursor = queryEdges.last.cursor;
+      if (!asked.add(cursor)) return newest;
     }
+    logger.w('Stopped reading the entries of drive $driveId after $maxPages '
+        'pages; using the newest of those');
+    return newest;
   }
 
   /// The data of the entity transaction [txId], from the bytes drive

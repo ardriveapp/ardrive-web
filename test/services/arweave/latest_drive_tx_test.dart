@@ -155,6 +155,35 @@ void main() {
     expect(answers.asked, hasLength(1));
   });
 
+  test('a gateway that answers the same page again is not read for ever',
+      () async {
+    final same = [
+      for (var i = 0; i < 10; i++)
+        _edge('entry-$i', height: 10, unixTime: 1000 + i)
+    ];
+    final answers = _Answers.pages([same, same, same, same, same]);
+    service.graphQLRetry = answers;
+
+    expect((await service.getLatestDriveTx('drive', 'owner'))?.id, 'entry-9');
+    expect(answers.asked, hasLength(2),
+        reason: 'the second page ended on a cursor already asked after');
+  });
+
+  test('a block that never ends stops after a bounded number of pages',
+      () async {
+    final answers = _Answers.pages([
+      for (var p = 0; p < 200; p++)
+        [
+          for (var i = 0; i < 10; i++)
+            _edge('entry-$p-$i', height: 10, unixTime: p * 10 + i)
+        ]
+    ]);
+    service.graphQLRetry = answers;
+
+    expect(await service.getLatestDriveTx('drive', 'owner'), isNotNull);
+    expect(answers.asked.length, lessThanOrEqualTo(50));
+  });
+
   test('no entries is null', () async {
     service.graphQLRetry = _Answers([]);
 
