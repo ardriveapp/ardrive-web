@@ -102,9 +102,8 @@ class SyncProgress extends LinearProgress {
   /// be read from the configured gateway.
   final int skippedEntityCount;
 
-  /// The skipped entities' transaction ids, keyed by drive id. This is the
-  /// only record that anything was dropped — a later pass surfaces these as
-  /// "failed files" in the UI. See `docs/SYNC_SKIPPED_ENTITY_PERSISTENCE.md`.
+  /// The skipped entities' transaction ids, keyed by drive id. The next sync
+  /// reads them again. See `docs/SYNC_SKIPPED_ENTITY_PERSISTENCE.md`.
   final Map<String, List<String>> skippedEntityTxIdsByDrive;
 
   /// The drives this sync opened and read — **not** every drive attached.

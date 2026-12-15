@@ -1,6 +1,14 @@
 # Sync: skipped entities and why they can be lost permanently
 
-Status: design note for a follow-up PR. Nothing here is implemented yet.
+Status: fixed more simply than proposed below. A sync that cannot read one of
+the drive owner's mined entities keeps the drive's saved position just below
+that entity's block, the same way it does for entities written with a drive key
+the device lacks. The next ordinary sync sees the drive as having something new,
+reads that stretch again in order, and picks the entity up. No table, no
+backoff. An entity that can never be read costs that drive a re-read of the
+same stretch on every sync, until a full resync. Another wallet's transactions
+with the drive's tags are dropped anyway and never hold the position. The rest
+of this note is the original analysis.
 
 This note exists because of a bug found while making sync read from a single
 gateway (PE-9203). The bug **predates that change** and is invisible unless you

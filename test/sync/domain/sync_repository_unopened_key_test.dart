@@ -115,6 +115,7 @@ void main() {
       List<String> skipped = const [],
       List<Entity> pendingEntities = const [],
       int? lowestUnopened,
+      int? lowestSkipped,
       Future<void> Function()? duringHistory}) {
     var parses = 0;
     when(() => arweave.getSegmentedTransactionsFromDrive(
@@ -148,7 +149,8 @@ void main() {
           unopenedKeyed: {
             for (final t in pending ? unopenedPending : unopened) t: _keyId
           },
-          lowestUnopenedKeyedHeight: pending ? null : lowestUnopened);
+          lowestUnopenedKeyedHeight: pending ? null : lowestUnopened,
+          lowestSkippedHeight: pending ? null : lowestSkipped);
     });
     when(() => arweave.getPendingTransactionsForDrive(
           any(),
@@ -525,6 +527,68 @@ void main() {
     await syncToCompletion();
 
     expect(await db.driveDao.heldTxs(driveId), {'tx-newer': _keyId});
+  });
+
+  // A read that fails for a moment (a gateway error) must not be read past:
+  // an ordinary sync would then see nothing new in the drive and never try
+  // that item again.
+  group('an item that could not be read', () {
+    test('keeps the position just below it, and the next sync reads it',
+        () async {
+      when(() => arweave.getCurrentBlockHeight()).thenAnswer((_) async => 2000);
+      await insertDrive(lastBlockHeight: 1000);
+      gatewayReturns(historyWithAnOrphan(),
+          skipped: ['tx-1500'], lowestSkipped: 1500);
+
+      await syncToCompletion();
+      expect(await savedPosition(), 1499);
+
+      gatewayReturns([...historyWithAnOrphan(), opened('tx-1500')]);
+      await syncToCompletion();
+      final starts = verify(() => arweave.getSegmentedTransactionsFromDrive(
+            any(),
+            ownerAddress: any(named: 'ownerAddress'),
+            minBlockHeight: captureAny(named: 'minBlockHeight'),
+            maxBlockHeight: any(named: 'maxBlockHeight'),
+            strategy: any(named: 'strategy'),
+          )).captured;
+      expect(starts.last as int, lessThanOrEqualTo(1500));
+      expect(await folderIds(), contains('opened-tx-1500'));
+      expect(await savedPosition(), 2000);
+    });
+
+    test('above the old position: moves up to just below it', () async {
+      await insertDrive(lastBlockHeight: 40);
+      gatewayReturns(historyWithAnOrphan(),
+          skipped: ['tx-60'], lowestSkipped: 60);
+
+      await syncToCompletion();
+
+      expect(await savedPosition(), 59);
+    });
+
+    test('with no block (not mined yet) lets the position move', () async {
+      await insertDrive(lastBlockHeight: 40);
+      gatewayReturns(historyWithAnOrphan(), skipped: ['tx-pending']);
+
+      await syncToCompletion();
+
+      expect(await savedPosition(), 100);
+    });
+
+    test('and an unopened one: the lower of the two wins', () async {
+      when(() => arweave.getCurrentBlockHeight()).thenAnswer((_) async => 2000);
+      await insertDrive(lastBlockHeight: 1000);
+      gatewayReturns(historyWithAnOrphan(),
+          skipped: ['tx-800'],
+          lowestSkipped: 800,
+          unopened: ['tx-900'],
+          lowestUnopened: 900);
+
+      await syncToCompletion();
+
+      expect(await savedPosition(), 799);
+    });
   });
 
   test('a held drive stays held while any of its entities could not be read',
