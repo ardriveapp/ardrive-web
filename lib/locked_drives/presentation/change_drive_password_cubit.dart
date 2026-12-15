@@ -580,7 +580,7 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
         if (e.value == DriveKeyChangeResult.done) e.key
     ];
     // The other tabs lock these until the new password is entered there.
-    if (changed.isNotEmpty) _tabs.announceForgotten(changed);
+    if (changed.isNotEmpty) _tabs.announceKeyChanged(changed);
 
     final outcomes = {
       ...state.results,

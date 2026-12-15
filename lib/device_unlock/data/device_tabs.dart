@@ -21,6 +21,15 @@ class ForgottenInAnotherTab extends DeviceTabsMessage {
   final List<String> driveIds;
 }
 
+/// The password of [driveIds] was changed in another tab. Their keys here
+/// are the old ones: this tab locks them until the new password is entered,
+/// so nothing is written here under a key the change left behind.
+class KeyChangedInAnotherTab extends DeviceTabsMessage {
+  const KeyChangedInAnotherTab(this.driveIds);
+
+  final List<String> driveIds;
+}
+
 /// The other ArDrive tabs in this browser.
 ///
 /// One tab owns the database (the `ardrive-database` Web Lock); the others
@@ -57,6 +66,11 @@ class DeviceTabs {
     implementation.post({'type': 'forgotten', 'driveIds': driveIds});
   }
 
+  void announceKeyChanged(List<String> driveIds) {
+    if (driveIds.isEmpty) return;
+    implementation.post({'type': 'key-changed', 'driveIds': driveIds});
+  }
+
   static DeviceTabsMessage? _decode(Object? data) {
     if (data is! Map) return null;
     switch (data['type']) {
@@ -66,6 +80,13 @@ class DeviceTabs {
         final ids = data['driveIds'];
         if (ids is! List) return null;
         return ForgottenInAnotherTab([
+          for (final id in ids)
+            if (id is String) id,
+        ]);
+      case 'key-changed':
+        final ids = data['driveIds'];
+        if (ids is! List) return null;
+        return KeyChangedInAnotherTab([
           for (final id in ids)
             if (id is String) id,
         ]);

@@ -416,6 +416,13 @@ class ProfileCubit extends Cubit<ProfileState> {
     emit(ProfileLoggingOut());
   }
 
+  final _lockedForChangedKey = StreamController<List<String>>.broadcast();
+
+  /// Drives locked here because their password was changed in another tab,
+  /// once their keys are gone. A sync then shows them as they now are: read
+  /// only with Unlock, until the new password is entered here.
+  Stream<List<String>> get lockedForChangedKey => _lockedForChangedKey.stream;
+
   /// What another ArDrive tab in this browser did. See [DeviceTabs].
   ///
   /// - Signed out: this tab signs out too, and if it owns the database, that
@@ -423,6 +430,8 @@ class ProfileCubit extends Cubit<ProfileState> {
   /// - Forgot drives: their stored keys go here as well. The tab that owns
   ///   the database is the one that matters; a tab on a session copy keeps
   ///   its copy consistent.
+  /// - Changed a drive's password: the drive locks here, signed in or not,
+  ///   until the new password is entered here (its keys here are old ones).
   Future<void> _onOtherTab(DeviceTabsMessage message) async {
     // This tab is already signing out for a Wander switch, which clears the
     // device and tells the other tabs: a message now would only race it.
@@ -446,6 +455,15 @@ class ProfileCubit extends Cubit<ProfileState> {
               await _db.driveDao.forgetStoredDriveKeyUnread(driveId);
             }
           }
+        case KeyChangedInAnotherTab(:final driveIds):
+          logger.i('A drive password was changed in another tab; locking '
+              '${driveIds.length} drive(s) here');
+          for (final driveId in driveIds) {
+            await _db.driveDao.lockDriveForChangedKey(driveId);
+          }
+          if (!_lockedForChangedKey.isClosed) {
+            _lockedForChangedKey.add(List.unmodifiable(driveIds));
+          }
       }
     } catch (e, stackTrace) {
       logger.e('Could not follow another tab', e, stackTrace);
@@ -455,6 +473,7 @@ class ProfileCubit extends Cubit<ProfileState> {
   @override
   Future<void> close() async {
     await _tabsSubscription?.cancel();
+    await _lockedForChangedKey.close();
     await _authSubscription?.cancel();
     _forgetWanderSwitch?.call();
     _forgetOtherWalletHandler?.call();

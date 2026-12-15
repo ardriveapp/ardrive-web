@@ -181,6 +181,34 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     }
   }
 
+  /// [driveId]'s password was changed in another tab: every key of it
+  /// this tab holds is an old one. They go, stored and in memory, so the
+  /// drive is locked here and nothing is written under them; entering the
+  /// new password opens it again. Unlike "Forget on this device", the drive
+  /// is not marked forgotten, and nothing is kept for the session.
+  Future<void> lockDriveForChangedKey(DriveID driveId) async {
+    try {
+      await transaction(() async {
+        await (update(drives)..where((d) => d.id.equals(driveId))).write(
+          const DrivesCompanion(
+            encryptedKey: Value(null),
+            keyEncryptionIv: Value(null),
+            currentKeyId: Value(null),
+          ),
+        );
+        await _deleteStoredEarlierKeys(driveId);
+        await _deleteStoredKeyChange(driveId);
+      });
+      await _vaultsReady;
+      await _driveKeyVault.remove(driveId);
+      _ringsInMemory.remove(driveId);
+      _keyChangesInMemory.remove(driveId);
+      _keyChangesMoving.remove(driveId);
+    } catch (e) {
+      throw _handleError('Error locking a drive whose key changed', e);
+    }
+  }
+
   Future<void> putDriveKeyInMemory({
     required DriveID driveID,
     required DriveKey driveKey,

@@ -576,6 +576,11 @@ class SyncCubit extends Cubit<SyncState> {
     required ActivityTracker activityTracker,
     required SyncRepository syncRepository,
     required UserPreferencesRepository userPreferencesRepository,
+
+    /// Drives locked because their password was changed in another tab
+    /// ([ProfileCubit.lockedForChangedKey]). Each time, a sync shows them as
+    /// they now are: read only, with Unlock.
+    Stream<List<String>>? lockedForChangedKey,
   })  : _profileCubit = profileCubit,
         _activityCubit = activityCubit,
         _promptToSnapshotBloc = promptToSnapshotBloc,
@@ -593,12 +598,31 @@ class SyncCubit extends Cubit<SyncState> {
       return;
     }
 
+    // A password changed in another tab: its drives are locked here, and a
+    // sync shows them as they now are (read only, with Unlock).
+    _lockedForChangedKeySub =
+        lockedForChangedKey?.listen((_) => _syncAfterKeyChange());
+
     // Sync the user's drives on start and periodically.
     createSyncStream();
     restartSyncOnFocus();
     // Sync ArConnect
     createArConnectSyncStream();
     restartArConnectSyncOnFocus();
+  }
+
+  StreamSubscription<List<String>>? _lockedForChangedKeySub;
+
+  /// A sync that began before the drives were locked may have read them with
+  /// the old keys, so one more runs after it.
+  Future<void> _syncAfterKeyChange() async {
+    await waitCurrentSync();
+    if (isClosed) return;
+    await startSync(
+      trigger: SyncTrigger.background,
+      skipTabVisibilityCheck: true,
+      askWalletAgain: false,
+    );
   }
 
   /// Waits for the current sync to finish.
@@ -2098,6 +2122,7 @@ class SyncCubit extends Cubit<SyncState> {
 
     await _syncSub?.cancel();
     await _arconnectSyncSub?.cancel();
+    await _lockedForChangedKeySub?.cancel();
     await _restartOnFocusStreamSubscription?.cancel();
     await _restartArConnectOnFocusStreamSubscription?.cancel();
 

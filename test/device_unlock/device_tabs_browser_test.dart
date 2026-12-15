@@ -65,4 +65,37 @@ void main() {
     expect(
         web.decodeMessageData('{"type":"signed-out"}'), {'type': 'signed-out'});
   });
+
+  test('a password change from another tab arrives with its drive IDs',
+      () async {
+    final tabs = DeviceTabs();
+    final message = tabs.messages.first;
+
+    web.postOn(otherTab, {
+      'type': 'key-changed',
+      'driveIds': ['drive-a', 'drive-b'],
+    });
+
+    final changed = await message.timeout(const Duration(seconds: 5));
+    expect(changed, isA<KeyChangedInAnotherTab>());
+    expect(
+        (changed as KeyChangedInAnotherTab).driveIds, ['drive-a', 'drive-b']);
+  });
+
+  test('a password change this tab announces reaches another tab', () async {
+    final received = Completer<Object?>();
+    web.listenOn(otherTab, (data) {
+      if (!received.isCompleted) received.complete(data);
+    });
+
+    DeviceTabs().announceKeyChanged(['drive-a']);
+
+    expect(
+      await received.future.timeout(const Duration(seconds: 5)),
+      {
+        'type': 'key-changed',
+        'driveIds': ['drive-a'],
+      },
+    );
+  });
 }
