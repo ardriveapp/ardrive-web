@@ -238,6 +238,23 @@ void main() {
         keysOf(newer));
   });
 
+  test(
+      'a drive this tab knew under its original key only is marked changed '
+      'when locked: no sync opens it with that key again', () async {
+    await dao.writeDriveEntity(
+      name: 'drive',
+      entity: entity(driveId),
+      driveKey: DriveKey(original.key, true),
+      profileKey: deviceKey,
+    );
+    expect(await dao.hasKeyVersions(driveId), isFalse);
+
+    await dao.lockDriveForChangedKey(driveId);
+
+    expect(await dao.hasKeyVersions(driveId), isTrue);
+    expect(await dao.getDriveKey(driveId, deviceKey), isNull);
+  });
+
   test('forgetting without the device key deletes the ring unread', () async {
     await remember(driveId, ring);
     await remember(otherId, ring);

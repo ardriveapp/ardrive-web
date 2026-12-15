@@ -198,6 +198,10 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
         );
         await _deleteStoredEarlierKeys(driveId);
         await _deleteStoredKeyChange(driveId);
+        // Known changed from now on: a sync that finds no key records (an
+        // index behind) must not open the drive with its original key
+        // from the old password.
+        await markKeyVersions(driveId);
       });
       await _vaultsReady;
       await _driveKeyVault.remove(driveId);

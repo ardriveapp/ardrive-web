@@ -613,6 +613,9 @@ class SyncCubit extends Cubit<SyncState> {
 
   StreamSubscription<List<String>>? _lockedForChangedKeySub;
 
+  /// Set when [close] begins, before [isClosed] is.
+  bool _closing = false;
+
   /// A sync that began before the drives were locked may have read them with
   /// the old keys, so one more runs after it. One refused (an upload
   /// running, say) is tried again once it can start, as after an unlock.
@@ -620,7 +623,9 @@ class SyncCubit extends Cubit<SyncState> {
     await waitCurrentSync();
     for (var attempt = 0; attempt < attempts; attempt++) {
       if (attempt > 0) await waitUntilSyncCanStart();
-      if (isClosed) return;
+      // From the start of close(): a sync started while it tears down
+      // would have no token left to cancel it.
+      if (_closing || isClosed) return;
       if (await startSync(
         trigger: SyncTrigger.background,
         skipTabVisibilityCheck: true,
@@ -2109,6 +2114,7 @@ class SyncCubit extends Cubit<SyncState> {
   @override
   Future<void> close() async {
     logger.i('Closing SyncCubit instance');
+    _closing = true;
 
     // A timer that fires after a logout would sync the previous wallet's
     // drives into a database that has just been emptied.
