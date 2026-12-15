@@ -43,10 +43,31 @@ class _FirstMetadataArweave extends ArweaveService {
           {int maxRetries = 0}) async =>
       newest;
 
+  /// Drive entries a password change wrote, by the key id they are under.
+  final entriesByKeyId = <String, (TransactionCommonMixin, Uint8List)>{};
+
+  /// The drive's `drive-key` records, newest first.
+  final records = <TransactionCommonMixin>[];
+
   @override
   Future<Uint8List> getEntityDataBytes(String txId,
-          {bool configuredGatewayOnly = false}) async =>
-      data;
+      {bool configuredGatewayOnly = false}) async {
+    for (final (tx, bytes) in entriesByKeyId.values) {
+      if (tx.id == txId) return bytes;
+    }
+    return data;
+  }
+
+  @override
+  Future<({List<TransactionCommonMixin> transactions, String? nextCursor})>
+      driveKeyRecordPage(String owner,
+              {String? driveId, required String after}) async =>
+          (transactions: records, nextCursor: null);
+
+  @override
+  Future<TransactionCommonMixin?> driveEntryUnderKey(
+          String owner, String driveId, String keyId) async =>
+      entriesByKeyId[keyId]?.$1;
 }
 
 /// Telling an old drive link from a wrong key costs requests only for a
@@ -126,6 +147,44 @@ void main() {
       expect(
           await gateway.driveKeyPredatesChange(driveId, key, driveOwner: 'o'),
           isFalse);
+    });
+
+    group('a key from between two changes', () {
+      const keyId = '6f16b3db-a508-4417-a6ba-039f416d6f28';
+      late PrivateDriveFixture between;
+
+      setUp(() async {
+        // Another key for the same drive, as a change makes one.
+        between = await makePrivateDrive(
+            wallet: getTestWallet(),
+            driveId: driveId,
+            passwordInfo: utf8.encode('second password'));
+        gateway.records.add(FakeDriveTx(
+            id: 'record-1',
+            ownerAddress: 'o',
+            tags: {'Entity-Type': 'drive-key', 'Drive-Key-Id': keyId}));
+        gateway.entriesByKeyId[keyId] = (between.tx, between.data);
+      });
+
+      test('it opens the entry its change wrote: yes', () async {
+        expect(
+            await gateway.driveKeyPredatesChange(driveId, between.key.key,
+                driveOwner: 'o'),
+            isTrue);
+      });
+
+      test('the original key still says yes', () async {
+        expect(
+            await gateway.driveKeyPredatesChange(driveId, drive.key.key,
+                driveOwner: 'o'),
+            isTrue);
+      });
+
+      test('an unrelated key opens neither: no', () async {
+        expect(
+            await gateway.driveKeyPredatesChange(driveId, key, driveOwner: 'o'),
+            isFalse);
+      });
     });
 
     test('a later read that finds no drive drops the probe', () async {

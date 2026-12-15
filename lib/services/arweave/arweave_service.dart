@@ -2072,20 +2072,71 @@ class ArweaveService {
       driveOwner ??= await getOwnerForDriveEntityWithId(driveId);
       if (driveOwner == null) return false;
       final first = await getEarliestDriveTx(driveId, driveOwner);
-      if (first == null) return false;
-      await DriveEntity.fromTransaction(
-        first,
-        _crypto,
-        await getEntityDataBytes(first.id),
-        driveKey,
-      );
-      return true;
+      if (first != null && await _opens(first, driveKey)) return true;
+      // A key from between two changes opens none of the drive's first
+      // metadata, only the entry a change wrote under it.
+      for (final keyId in await _laterDriveKeyIds(driveId, driveOwner)) {
+        final entry = await driveEntryUnderKey(driveOwner, driveId, keyId);
+        if (entry != null && await _opens(entry, driveKey)) return true;
+      }
+      return false;
     } catch (e) {
       // Never the key: only that it could not be told.
       logger.i('Could not tell whether a key for drive $driveId is an old one: '
           '${e.runtimeType}');
       return false;
     }
+  }
+
+  Future<bool> _opens(TransactionCommonMixin tx, SecretKey driveKey) async {
+    try {
+      await DriveEntity.fromTransaction(
+          tx, _crypto, await getEntityDataBytes(tx.id), driveKey);
+      return true;
+    } on EntityTransactionParseException {
+      return false;
+    }
+  }
+
+  /// The most key versions [driveKeyPredatesChange] tries.
+  static const predatesChangeMaxKeys = 32;
+
+  /// The key ids [driveId]'s `drive-key` records introduce, newest first,
+  /// at most [predatesChangeMaxKeys]. Throws when GraphQL can't answer.
+  Future<List<String>> _laterDriveKeyIds(String driveId, String owner) async {
+    final ids = <String>[];
+    String? after = '';
+    for (var page = 0; page < 3 && after != null; page++) {
+      final read =
+          await driveKeyRecordPage(owner, driveId: driveId, after: after);
+      for (final tx in read.transactions) {
+        final id = tx.getTag(driveKeyIdTag)?.toLowerCase();
+        if (id != null && !ids.contains(id)) ids.add(id);
+        if (ids.length == predatesChangeMaxKeys) return ids;
+      }
+      after = read.nextCursor;
+    }
+    return ids;
+  }
+
+  /// One drive entry of [driveId] by [owner] written under [keyId]: the
+  /// entry a password change wrote. Null when none is found; throws when
+  /// GraphQL can't answer.
+  Future<TransactionCommonMixin?> driveEntryUnderKey(
+      String owner, String driveId, String keyId) async {
+    final data = (await graphQLRetry.execute(DriveEntitiesUnderKeysQuery(
+      variables: DriveEntitiesUnderKeysArguments(
+        ownerAddress: owner,
+        driveId: driveId,
+        keyIds: [keyId],
+      ),
+    )))
+        .data;
+    if (data == null) throw StateError('GraphQL returned no data');
+    for (final e in data.transactions.edges) {
+      if (e.node.getTag(driveKeyIdTag)?.toLowerCase() == keyId) return e.node;
+    }
+    return null;
   }
 
   /// How many pages [getEarliestDriveTx] reads before giving up: a hundred
