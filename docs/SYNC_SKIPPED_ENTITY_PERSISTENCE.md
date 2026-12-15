@@ -6,7 +6,11 @@ that entity's block, the same way it does for entities written with a drive key
 the device lacks. The next ordinary sync sees the drive as having something new,
 reads that stretch again in order, and picks the entity up. No table, no
 backoff. An entity that can never be read costs that drive a re-read of the
-same stretch on every sync, until a full resync. Another wallet's transactions
+same stretch on every sync, for as long as it stays unreadable (a full resync
+holds the position the same way). A snapshot that covers the block but leaves
+the entity out can still read past it, as before this fix; a drive state
+artifact can't, since none is made after a sync that skipped anything.
+Another wallet's transactions
 with the drive's tags are dropped anyway and never hold the position. The rest
 of this note is the original analysis.
 
