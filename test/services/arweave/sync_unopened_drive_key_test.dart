@@ -186,6 +186,27 @@ void main() {
     expect(history.skippedTxIds, ['unfetched']);
   });
 
+  test('the lowest block of what could not be read is reported', () async {
+    when(() => api.getSandboxedTx(any())).thenThrow(Exception('offline'));
+
+    final history = await parse([
+      folderTx('at-120', height: 120),
+      folderTx('at-80', height: 80),
+    ]);
+
+    expect(history.lowestSkippedHeight, 80);
+  });
+
+  test("another wallet's unreadable transaction holds nothing", () async {
+    when(() => api.getSandboxedTx(any())).thenThrow(Exception('offline'));
+
+    final history =
+        await parse([folderTx('foreign', from: 'someone-else', height: 5)]);
+
+    expect(history.skippedTxIds, ['foreign']);
+    expect(history.lowestSkippedHeight, isNull);
+  });
+
   test("a drive-key record's body is never asked for", () async {
     gatewayReturnsSealedBodies();
 

@@ -940,10 +940,15 @@ class ArweaveService {
     final entityDatas = List<Uint8List>.filled(entityTxs.length, Uint8List(0));
 
     /// Metadata reads that failed outright. These entities are skipped for
-    /// this sync — see the note on [_getEntityData] for why that can be a
-    /// permanent drop, and `docs/SYNC_SKIPPED_ENTITY_PERSISTENCE.md` for the
-    /// planned fix. Surfaced so callers can report them instead of losing them.
+    /// this sync, and the sync keeps the drive's position below the owner's
+    /// ones (see [lowestSkippedHeight]) so the next sync reads them again.
     final skippedTxIds = <String>[];
+
+    /// The lowest block of the owner's [skippedTxIds]. The sync keeps the
+    /// drive's position below it, so the next sync reads them again rather
+    /// than seeing nothing new. Another wallet's are left out: anyone can
+    /// post with a drive's tags, and its entities are dropped below anyway.
+    int? lowestSkippedHeight;
 
     await runPooled(
       concurrency: maxConcurrent,
@@ -980,6 +985,12 @@ class ArweaveService {
 
         if (data == null) {
           skippedTxIds.add(entity.id);
+          final height = entity.block?.height;
+          if (height != null &&
+              entity.owner.address == ownerAddress &&
+              (lowestSkippedHeight == null || height < lowestSkippedHeight!)) {
+            lowestSkippedHeight = height;
+          }
           return;
         }
 
@@ -1156,6 +1167,7 @@ class ArweaveService {
       skippedTxIds: skippedTxIds,
       unopenedKeyed: unopenedKeyed,
       lowestUnopenedKeyedHeight: lowestUnopenedKeyedHeight,
+      lowestSkippedHeight: lowestSkippedHeight,
     );
   }
 
@@ -1176,17 +1188,9 @@ class ArweaveService {
 
   /// Returns the entity's metadata bytes, or `null` if they could not be read.
   ///
-  /// KNOWN ISSUE — a `null` here is a silent, potentially permanent drop, and
-  /// it predates the single-gateway sync change. The caller substitutes empty
-  /// bytes, the entity fails to parse (swallowed at the `on
-  /// EntityTransactionParseException` in
-  /// [createDriveEntityHistoryFromTransactions]) and never reaches
-  /// `blockHistory` — while the drive's watermark advances regardless. Only a
-  /// user-initiated deep sync reliably recovers it.
-  ///
-  /// Full evidence and the planned fix (persist skipped items and retry them
-  /// across syncs) are in `docs/SYNC_SKIPPED_ENTITY_PERSISTENCE.md`. Until
-  /// then the tx ids are at least reported on `SyncProgress` rather than lost.
+  /// A `null` leaves the entity out of this sync. It is reported on
+  /// `SyncProgress`, and the drive's position is kept below it, so the next
+  /// sync reads it again (`docs/SYNC_SKIPPED_ENTITY_PERSISTENCE.md`).
   Future<Uint8List?> _getEntityData({
     required String entityId,
     required String driveId,
@@ -3516,12 +3520,17 @@ class DriveEntityHistory {
   /// The next sync must read from there.
   final int? lowestUnopenedKeyedHeight;
 
+  /// The lowest block of the drive owner's [skippedTxIds], or null when none
+  /// is mined. The next sync must read from there.
+  final int? lowestSkippedHeight;
+
   DriveEntityHistory(
     this.lastBlockHeight,
     this.blockHistory, {
     this.skippedTxIds = const [],
     this.unopenedKeyed = const {},
     this.lowestUnopenedKeyedHeight,
+    this.lowestSkippedHeight,
   });
 }
 

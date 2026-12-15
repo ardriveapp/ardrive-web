@@ -256,9 +256,8 @@ class SyncCubit extends Cubit<SyncState> {
   /// terminal state — so it survives a plain [SyncIdle] completion, which is
   /// the common case when items are skipped but no drive outright fails.
   ///
-  /// This is currently the only record that anything was dropped. A later pass
-  /// renders it as "failed files"; persisting and retrying these across syncs
-  /// is described in `docs/SYNC_SKIPPED_ENTITY_PERSISTENCE.md`.
+  /// The next sync of those drives reads them again: their positions stay
+  /// below them (`docs/SYNC_SKIPPED_ENTITY_PERSISTENCE.md`).
   Map<String, List<String>> get lastSyncSkippedEntityTxIdsByDrive => {
         for (final entry in _skipsByExaminedDrive.entries)
           if (entry.value.isNotEmpty) entry.key: entry.value,
@@ -1905,10 +1904,9 @@ class SyncCubit extends Cubit<SyncState> {
   /// Reads again the items the last sync could not read: a full resync of
   /// the drives they are in, and of no other drive.
   ///
-  /// Full, because the drive's watermark moved past them: an ordinary sync
-  /// starts after them and would not look again (see
-  /// `docs/SYNC_SKIPPED_ENTITY_PERSISTENCE.md`). Returns false when nothing is
-  /// waiting to be read again.
+  /// Full, which also reads again what a drive state file or snapshot gave.
+  /// An ordinary sync reads them too (their drives' positions stay below
+  /// them). Returns false when nothing is waiting to be read again.
   Future<bool> retrySkippedItems() async {
     final driveIds = _drivesWithSkippedItems;
     if (driveIds.isEmpty) return false;

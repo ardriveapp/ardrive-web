@@ -495,10 +495,9 @@ class _SyncRepository implements SyncRepository {
   /// keyed by drive id. Reported on [SyncProgress] so a later pass can surface
   /// "failed files" in the UI.
   ///
-  /// In-memory only — cleared at the start of each sync. Persisting these (so
-  /// they are retried across syncs instead of relying on the 240-block
-  /// look-back) is the follow-up described in
-  /// `docs/SYNC_SKIPPED_ENTITY_PERSISTENCE.md`.
+  /// In-memory only — cleared at the start of each sync. They are not lost:
+  /// the drive's position stays below them ([_lowestSkippedHeightByDrive]), so
+  /// the next sync reads them again.
   final Map<String, Set<String>> _skippedEntityTxIdsByDrive = {};
 
   int get _skippedEntityCount => _skippedEntityTxIdsByDrive.values
@@ -539,6 +538,12 @@ class _SyncRepository implements SyncRepository {
   /// The lowest block of a drive's entities in [_unopenedKeyedTxIdsByDrive],
   /// when any of them is mined.
   final Map<String, int> _lowestUnopenedHeightByDrive = {};
+
+  /// The lowest block of a drive's owner's entities whose metadata this sync
+  /// could not read (a gateway error, usually for a moment). The drive's
+  /// position stays below it like below an unopened one: moved past, the
+  /// next sync would see nothing new and never try them again.
+  final Map<String, int> _lowestSkippedHeightByDrive = {};
 
   /// The transactions holding each drive when its sync began
   /// (drives_held_for_keys), and those of them this sync read and opened:
@@ -594,10 +599,10 @@ class _SyncRepository implements SyncRepository {
   }
 
   /// Moves [driveId]'s stored position to just below the lowest entity of
-  /// [_unopenedKeyedTxIdsByDrive], if it is above that. Never raises it, and
-  /// a drive never synced keeps no position.
-  Future<void> _lowerPositionBelowUnopened(String driveId) async {
-    final lowest = _lowestUnopenedHeightByDrive[driveId];
+  /// [_unopenedKeyedTxIdsByDrive] or [_lowestSkippedHeightByDrive], if it is
+  /// above that. Never raises it, and a drive never synced keeps no position.
+  Future<void> _lowerPositionBelowUnread(String driveId) async {
+    final lowest = _lowestUnreadHeight(driveId);
     if (lowest == null) return;
     // As stored now: an artifact read earlier in the sync may have moved it.
     final saved = (await _driveDao.driveById(driveId: driveId).getSingle())
@@ -610,11 +615,31 @@ class _SyncRepository implements SyncRepository {
     }
   }
 
-  void _recordSkippedEntities(String driveId, List<String> txIds) {
+  /// The lowest block this sync left unread in [driveId]: unopened for a key
+  /// or not read at all. Null when there is none, or none is mined.
+  int? _lowestUnreadHeight(String driveId) {
+    final unopened = _lowestUnopenedHeightByDrive[driveId];
+    final skipped = _lowestSkippedHeightByDrive[driveId];
+    if (unopened == null) return skipped;
+    if (skipped == null) return unopened;
+    return min(unopened, skipped);
+  }
+
+  void _recordSkippedEntities(
+    String driveId,
+    List<String> txIds, {
+    int? lowestHeight,
+  }) {
     if (txIds.isEmpty) return;
     _skippedEntityTxIdsByDrive
         .putIfAbsent(driveId, () => <String>{})
         .addAll(txIds);
+    if (lowestHeight != null) {
+      final known = _lowestSkippedHeightByDrive[driveId];
+      if (known == null || lowestHeight < known) {
+        _lowestSkippedHeightByDrive[driveId] = lowestHeight;
+      }
+    }
   }
 
   /// Number of file and folder revisions this sync actually wrote to the
@@ -705,8 +730,8 @@ class _SyncRepository implements SyncRepository {
     logger.w(
       'Sync skipped $_skippedEntityCount entities across '
       '${_skippedEntityTxIdsByDrive.length} drive(s); their metadata could '
-      'not be read from the configured gateway. '
-      'See docs/SYNC_SKIPPED_ENTITY_PERSISTENCE.md',
+      'not be read from the configured gateway. The next sync reads them '
+      'again.',
     );
     for (final entry in _skippedEntityTxIdsByDrive.entries) {
       logger.w('Drive ${entry.key} skipped tx ids: ${entry.value.join(', ')}');
@@ -806,6 +831,7 @@ class _SyncRepository implements SyncRepository {
     _drivesWalkedToTheEnd.clear();
     _unopenedKeyedTxIdsByDrive.clear();
     _lowestUnopenedHeightByDrive.clear();
+    _lowestSkippedHeightByDrive.clear();
     _openedTxIdsByDrive.clear();
     _heldTxIdsAtStartByDrive.clear();
     _drivesSkippedWithNoKey.clear();
@@ -1605,6 +1631,7 @@ class _SyncRepository implements SyncRepository {
     _drivesWalkedToTheEnd.clear();
     _unopenedKeyedTxIdsByDrive.clear();
     _lowestUnopenedHeightByDrive.clear();
+    _lowestSkippedHeightByDrive.clear();
     _openedTxIdsByDrive.clear();
     _heldTxIdsAtStartByDrive.clear();
     _drivesSkippedWithNoKey.clear();
@@ -3575,7 +3602,7 @@ class _SyncRepository implements SyncRepository {
         logger.w('Drive ${drive.id} has ${unopened.length} entities written '
             'with a drive key this device does not hold; its sync position '
             'is not moved past them');
-        await _lowerPositionBelowUnopened(drive.id);
+        await _lowerPositionBelowUnread(drive.id);
         // After the position: a stop between the two then leaves a lower
         // position and no hold, and the next sync finds them again. The
         // other order could leave a hold above what it holds, for good.
@@ -3603,10 +3630,13 @@ class _SyncRepository implements SyncRepository {
         await _driveDao.setHeldTxs(drive.id, const {});
         _heldTxIdsAtStartByDrive.remove(drive.id);
         if (totalTransactionsReceived > 0) {
+          final walked = _positionAfterSync(drive.id, currentBlockHeight);
+          // Not past what could not be read: the next sync tries it again.
+          final unread = _lowestUnreadHeight(drive.id);
           await _driveDao.writeToDrive(DrivesCompanion(
             id: Value(drive.id),
-            lastBlockHeight:
-                Value(_positionAfterSync(drive.id, currentBlockHeight)),
+            lastBlockHeight: Value(
+                unread == null ? walked : min(walked, max(unread - 1, 0))),
             syncCursor: const Value(null),
           ));
           _drivesWalkedToTheEnd.add(drive.id);
@@ -3876,7 +3906,8 @@ class _SyncRepository implements SyncRepository {
             cancellationToken: cancellationToken,
           );
 
-          _recordSkippedEntities(drive.id, entityHistory.skippedTxIds);
+          _recordSkippedEntities(drive.id, entityHistory.skippedTxIds,
+              lowestHeight: entityHistory.lowestSkippedHeight);
           // Items under a key ID the person chose to ignore hold nothing.
           final unopenedKeyed = {
             for (final tx in entityHistory.unopenedKeyed.entries)
@@ -3894,7 +3925,7 @@ class _SyncRepository implements SyncRepository {
           // to, never replaced; the end of the sync stores the exact set.
           // Kept even if this batch's own write rolls back.
           if (unopenedKeyed.isNotEmpty) {
-            await _lowerPositionBelowUnopened(drive.id);
+            await _lowerPositionBelowUnread(drive.id);
             await _driveDao.addHeldTxs(drive.id, unopenedKeyed);
           }
 
