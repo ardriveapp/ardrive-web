@@ -402,6 +402,18 @@ void main() {
       verifyNever(() => driveDao.forgetDriveKey(any(), any()));
     });
 
+    test('a drive that fails to lock does not leave the others open', () async {
+      when(() => driveDao.lockDriveForChangedKey('drive-a'))
+          .thenThrow(StateError('disk'));
+      final announced = cubit.lockedForChangedKey.first;
+
+      messages.add(const KeyChangedInAnotherTab(['drive-a', 'drive-b']));
+      await pumpEventQueue();
+
+      verify(() => driveDao.lockDriveForChangedKey('drive-b')).called(1);
+      expect(await announced, ['drive-a', 'drive-b']);
+    });
+
     test('signed out here, a password changed there locks the drive too',
         () async {
       messages.add(const KeyChangedInAnotherTab(['drive-a']));

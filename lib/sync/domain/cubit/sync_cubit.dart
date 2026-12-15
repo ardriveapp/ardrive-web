@@ -614,15 +614,24 @@ class SyncCubit extends Cubit<SyncState> {
   StreamSubscription<List<String>>? _lockedForChangedKeySub;
 
   /// A sync that began before the drives were locked may have read them with
-  /// the old keys, so one more runs after it.
-  Future<void> _syncAfterKeyChange() async {
+  /// the old keys, so one more runs after it. One refused (an upload
+  /// running, say) is tried again once it can start, as after an unlock.
+  Future<void> _syncAfterKeyChange({int attempts = 3}) async {
     await waitCurrentSync();
-    if (isClosed) return;
-    await startSync(
-      trigger: SyncTrigger.background,
-      skipTabVisibilityCheck: true,
-      askWalletAgain: false,
-    );
+    for (var attempt = 0; attempt < attempts; attempt++) {
+      if (attempt > 0) await waitUntilSyncCanStart();
+      if (isClosed) return;
+      if (await startSync(
+        trigger: SyncTrigger.background,
+        skipTabVisibilityCheck: true,
+        askWalletAgain: false,
+      )) {
+        return;
+      }
+      if (!lastStartWasRefused) return;
+    }
+    logger.w('The sync after a password change in another tab was refused; '
+        'the next sync shows the drives as they are.');
   }
 
   /// Waits for the current sync to finish.

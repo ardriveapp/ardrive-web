@@ -164,6 +164,30 @@ void main() {
     await locked.close();
   });
 
+  test('an upload running: the sync waits for it to end, then runs', () async {
+    stubSyncAllDrives();
+    final locked = StreamController<List<String>>.broadcast();
+    final cubit = buildCubit(lockedForChangedKey: locked.stream);
+    await settled();
+
+    final activity = StreamController<ActivityState>.broadcast();
+    when(() => activityCubit.state).thenReturn(ActivityInProgress());
+    when(() => activityCubit.stream).thenAnswer((_) => activity.stream);
+
+    locked.add(['changed-elsewhere']);
+    await settled();
+    expect(syncs(), 0, reason: 'a sync ran during the upload');
+
+    when(() => activityCubit.state).thenReturn(ActivityNotRunning());
+    activity.add(ActivityNotRunning());
+    await settled();
+
+    expect(syncs(), 1, reason: 'it gave up instead of waiting');
+    await activity.close();
+    await cubit.close();
+    await locked.close();
+  });
+
   test('nothing locked: no sync of its own', () async {
     stubSyncAllDrives();
     final cubit =

@@ -221,11 +221,21 @@ void main() {
   });
 
   test(
-      'a remembered drive locked for a changed key is remembered again '
-      'once a key is written', () async {
+      'a drive locked for a changed key is not marked forgotten: the new '
+      'key, once entered, is remembered again', () async {
     await remember(driveId, ring);
     await dao.lockDriveForChangedKey(driveId);
     expect(await db.select(db.forgottenDrives).get(), isEmpty);
+
+    final newer = DriveKeyRing.stored(
+        current: DriveKeyVersion(
+            'd8e5f0a3-26d4-4f99-b1a7-a3e2d4c6f805', List.filled(32, 4)),
+        earlier: [original, first, second]);
+    await remember(driveId, newer);
+    await newSession();
+
+    expect(keysOf(await dao.getDriveKeyRing(driveId, profileKey: deviceKey)),
+        keysOf(newer));
   });
 
   test('forgetting without the device key deletes the ring unread', () async {

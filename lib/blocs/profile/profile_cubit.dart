@@ -458,8 +458,15 @@ class ProfileCubit extends Cubit<ProfileState> {
         case KeyChangedInAnotherTab(:final driveIds):
           logger.i('A drive password was changed in another tab; locking '
               '${driveIds.length} drive(s) here');
+          // Each on its own: one that fails must not leave the rest open
+          // under their old keys.
           for (final driveId in driveIds) {
-            await _db.driveDao.lockDriveForChangedKey(driveId);
+            try {
+              await _db.driveDao.lockDriveForChangedKey(driveId);
+            } catch (e, stackTrace) {
+              logger.e('Could not lock a drive whose password changed', e,
+                  stackTrace);
+            }
           }
           if (!_lockedForChangedKey.isClosed) {
             _lockedForChangedKey.add(List.unmodifiable(driveIds));
