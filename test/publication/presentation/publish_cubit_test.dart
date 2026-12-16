@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert' show jsonEncode;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:ardrive/core/crypto/crypto.dart' show ArDriveCrypto, DriveKey;
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/arns/domain/arns_nameable_item.dart' show arnsUrlFor;
 import 'package:ardrive/arns/domain/arns_names.dart';
@@ -19,7 +21,11 @@ import 'package:ardrive/drive_state/domain/drive_state_publish_cost.dart';
 import 'package:ardrive/drive_state/domain/drive_state_sync_skip_status.dart';
 import 'package:ardrive/gallery/explorer/explorer_view_mode.dart';
 import 'package:ardrive/models/models.dart';
-import 'package:ardrive/publication/domain/sealed/seal_codec.dart' show b64u;
+import 'package:ardrive/publication/domain/private_page.dart'
+    show ownerPublicationKey, pageSlots;
+import 'package:ardrive/publication/domain/sealed/seal_codec.dart'
+    show b64u, padSealedBlock;
+import 'package:ardrive/publication/domain/sealed/sealing.dart' show Sealing;
 import 'package:ardrive/publication/data/publication_repository.dart';
 import 'package:ardrive/publication/domain/publication_config.dart';
 import 'package:ardrive/publication/domain/publication_publisher.dart';
@@ -1745,6 +1751,147 @@ void main() {
       await c.review();
       expect(c.state.stage, PublishStage.review, reason: c.state.failure);
       expect(priced.last.defaultViewField, 'gallery');
+      await c.close();
+    });
+
+    test(
+        'a page published before the drive\'s password changed gets a key of '
+        'its own, which the old drive key can not read', () async {
+      const id = 'b0b0b0b0-0000-4000-8000-0000000000c1';
+      final oldKey = List.filled(32, 7);
+      final newKey = DriveKeyVersion(
+          '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10', List.filled(32, 9));
+      when(() => repository.readRelease(any()))
+          .thenAnswer((_) async => release(3));
+      final drive = await privateDrive();
+      await db.driveDao.keepDriveKeyForSession(
+          driveId: drive.id, driveKey: DriveKey(newKey.key, true));
+      await db.driveDao.putDriveKeyRing(
+        driveId: drive.id,
+        ring: DriveKeyRing.stored(
+          current: newKey,
+          earlier: [DriveKeyVersion(originalDriveKeyId, oldKey)],
+        ),
+      );
+      when(() => creation.prepare(
+                driveId: any(named: 'driveId'),
+                driveKey: any(named: 'driveKey'),
+                wallet: any(named: 'wallet'),
+                isCancelled: any(named: 'isCancelled'),
+                pageScope: any(named: 'pageScope'),
+                catalogKey: any(named: 'catalogKey'),
+              ))
+          .thenAnswer((_) async =>
+              DriveStateCreationResult.prepared(PreparedDriveStateArtifact(
+                entity: DriveStateEntity(
+                    id: 'x',
+                    driveId: drive.id,
+                    blockEnd: 1,
+                    dataStart: 0,
+                    dataEnd: 1,
+                    entityCount: 2),
+                driveId: drive.id,
+                driveName: '',
+                entityCount: 2,
+                sizeInBytes: 900,
+              )));
+      final firstKey = Uint8List.fromList(List.filled(32, 4));
+      final settings = <String, dynamic>{
+        'version': 3,
+        'privacy': 'private',
+        'publicationId': id,
+        'driveId': drive.id,
+        'scope': {'type': 'drive'},
+        'owner': 'O' * 43,
+        'title': 'Old title',
+        'sealed': {
+          'path': 'sealed',
+          'txId': 'S' * 43,
+          'cipher': 'AES256-GCM',
+          'iv': b64u(List.filled(12, 1)),
+        },
+        'slots': await pageSlots(
+          publicationKey: firstKey,
+          publicationId: id,
+          driveKey: oldKey,
+          password: 'a long password here!',
+        ),
+        'viewer': {'release': 'v3.1.0', 'manifest': 'V' * 43},
+      };
+      final sealed = await Sealing().sealBlock(
+          firstKey,
+          Uint8List.fromList(List.filled(12, 1)),
+          padSealedBlock({
+            'v': 1,
+            'scope': {'type': 'drive'},
+            'rootFolderId': drive.rootFolderId,
+            'catalog': {
+              'path': 'catalog',
+              'txId': 'C' * 43,
+              'key': b64u(List.filled(32, 2)),
+              'tags': {
+                'Cipher': 'AES256-GCM',
+                'Cipher-IV': b64u(List.filled(12, 6)),
+              },
+            },
+            'files': <String, String>{},
+            'ciphers': <String, Object>{},
+          }),
+          settings);
+      when(() => repository.readData('S' * 43)).thenAnswer((_) async => sealed);
+      when(() => repository.readContent('OLD'))
+          .thenAnswer((_) async => PublishedContent(
+                config: PublicationConfig.parse(jsonEncode(settings)),
+                paths: {'sealed': 'S' * 43},
+                configTxId: 'OLDCFG',
+                configSha256: const [1],
+                manifestSha256: const [2],
+              ));
+      when(() => repository.readTransactionOwner('OLDCFG'))
+          .thenAnswer((_) async => drive.ownerAddress);
+      when(() => repository.bytesAgreeOnSecondGateway(any(), any()))
+          .thenAnswer((_) async => true);
+      final priced = <PublicationJob>[];
+      when(() => publisher.sizeOf(any())).thenAnswer((i) {
+        priced.add(i.positionalArguments.first as PublicationJob);
+        return 5000;
+      });
+      final c = cubit(
+          onDrive: drive,
+          previous: Publication([
+            PublishedVersion(
+              txId: 'OLD',
+              publicationId: id,
+              driveId: drive.id,
+              scope: const PublicationDriveScope(),
+              publishedAt: DateTime.utc(2026, 11, 1),
+            ),
+          ]));
+      await c.load();
+      expect(c.state.stage, PublishStage.look, reason: c.state.blockedReason);
+      expect(c.state.hasNewKey, isTrue);
+      expect(c.state.hadPassword, isTrue);
+      expect(c.state.hasPassword, isFalse);
+
+      await c.review();
+      expect(c.state.stage, PublishStage.review, reason: c.state.failure);
+      final plan = priced.last.privatePage!;
+      expect(priced.last.publicationId, id);
+      expect([for (final s in plan.slots) s['type']], ['owner'],
+          reason: 'the old password opened the old key');
+      expect(plan.publicationKey, isNot(firstKey));
+      final updated = {...settings, 'slots': plan.slots};
+      expect(await ownerPublicationKey(updated, oldKey), isNull);
+      expect(await ownerPublicationKey(updated, newKey.bytes),
+          plan.publicationKey);
+
+      // Pricing again, with a password set this time, keeps the new key.
+      c.back();
+      c.setPassword('correct horse battery staple wobble');
+      await c.review();
+      expect(priced.last.privatePage!.publicationKey, plan.publicationKey);
+      expect([for (final s in priced.last.privatePage!.slots) s['type']],
+          ['owner', 'password']);
       await c.close();
     });
 

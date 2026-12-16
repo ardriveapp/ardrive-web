@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:ardrive/arns/domain/arns_names.dart';
@@ -145,7 +146,8 @@ void main() {
       {Publication? of,
       String? named,
       FileEntry? file,
-      FileKeys? fileKeys}) async {
+      FileKeys? fileKeys,
+      bool settle = true}) async {
     final names = _MockNamesCubit();
     final wallet = _MockWalletCubit();
     final flow = _MockFlowCubit();
@@ -222,7 +224,7 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    settle ? await tester.pumpAndSettle() : await tester.pump();
   }
 
   testWidgets('each earlier version of a private file page gets its own keys',
@@ -532,6 +534,73 @@ void main() {
       await tester.pumpAndSettle();
       expect(launcher.launched.last, contains('/LATEST/'));
       expect(launcher.launched.last, contains(b64u(List.filled(32, 8))));
+    });
+
+    Publication withOlder() => Publication([
+          app.latest,
+          PublishedVersion(
+            txId: 'OLD',
+            publicationId: app.id,
+            driveId: drive.id,
+            scope: const PublicationFolderScope(folderId),
+            publishedAt: DateTime.utc(2026, 11, 1),
+            isApp: true,
+          ),
+        ]);
+
+    testWidgets(
+        'earlier versions shown while the key is still being read get '
+        'their links', (tester) async {
+      final latest = Completer<PublishedApp>();
+      final content = await read();
+      when(() => repository.readAppContent('LATEST'))
+          .thenAnswer((_) => latest.future);
+      when(() => repository.readAppContent('OLD'))
+          .thenAnswer((_) async => content);
+      await pump(tester, of: withOlder(), settle: false);
+
+      await tester.tap(find.textContaining('(1)'));
+      await tester.pump();
+      verifyNever(() => repository.readAppContent('OLD'));
+      latest.complete(content);
+      await tester.pumpAndSettle();
+      expect(find.text('Open'), findsOneWidget);
+    });
+
+    testWidgets('an earlier version no key here opens has no Open',
+        (tester) async {
+      final content = await read();
+      final other = await read(pageKey: 5, driveKey: 6);
+      when(() => repository.readAppContent('LATEST'))
+          .thenAnswer((_) async => content);
+      when(() => repository.readAppContent('OLD'))
+          .thenAnswer((_) async => other);
+      await pump(tester, of: withOlder());
+
+      await tester.tap(find.textContaining('(1)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Open'), findsNothing);
+    });
+
+    testWidgets('an earlier version the gateway failed on is asked for again',
+        (tester) async {
+      final content = await read();
+      var fails = true;
+      when(() => repository.readAppContent('LATEST'))
+          .thenAnswer((_) async => content);
+      when(() => repository.readAppContent('OLD')).thenAnswer(
+          (_) async => fails ? throw Exception('gateway') : content);
+      await pump(tester, of: withOlder());
+
+      await tester.tap(find.textContaining('(1)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Open'), findsNothing);
+      fails = false;
+      await tester.tap(find.textContaining('(1)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('(1)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Open'), findsOneWidget);
     });
 
     testWidgets("a link app's name carries its key, as its permanent link does",

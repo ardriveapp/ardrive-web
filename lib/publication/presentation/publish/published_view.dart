@@ -3,6 +3,7 @@ import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog.dart';
 import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog_cubit.dart';
 import 'package:ardrive/arns/presentation/names/arns_names_cubit.dart';
 import 'package:ardrive/arns/domain/arns_nameable_item.dart';
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/components/qr_code/qr_code_dialog.dart';
 import 'package:ardrive/publication/domain/file_page.dart';
@@ -166,6 +167,7 @@ class _PublishedViewState extends State<PublishedView> {
       _keyChecked = false;
       _content = _readContent();
       _app = _readApp();
+      _earlierPagesAsked = false;
     });
     _checkPage();
   }
@@ -239,6 +241,8 @@ class _PublishedViewState extends State<PublishedView> {
       _locked = locked;
       _keyChecked = true;
     });
+    // Shown while the key was still being read.
+    
   }
 
   Future<void> _checkFile(FileEntry file) async {
@@ -305,22 +309,31 @@ class _PublishedViewState extends State<PublishedView> {
 
   /// [_earlierKeys] of a private drive, folder or app, asked for once its
   /// earlier versions are shown: an update after the drive's password
-  /// changed has another key than the versions before it. A version whose
-  /// settings can't be read gets the latest one's key.
+  /// changed has another key than the versions before it. A version none of
+  /// this device's keys open has no key, never the latest one's, which would
+  /// land its visitor on the unlock screen. One the gateway didn't give is
+  /// asked for again the next time they are shown.
   Future<void> _checkEarlierPages() async {
-    if (_earlierPagesAsked || !_isPrivatePage || _locked) return;
+    if (_earlierPagesAsked || !_isPrivatePage || !_keyChecked || _locked) {
+      return;
+    }
     _earlierPagesAsked = true;
     final repository = context.read<PublicationRepository>();
     final driveDao = context.read<DriveDao>();
     final profile = context.read<ProfileCubit>().state;
-    final latest = _fileKey;
+    DriveKeyRing? ring;
+    try {
+      ring = profile is ProfileLoggedIn
+          ? await driveDao.getDriveKeyRing(widget.drive.id,
+              profileKey: profile.user.cipherKey)
+          : null;
+    } catch (e) {
+      logger.w('[publication] the drive keys could not be read: $e');
+    }
     for (final version in widget.publication.earlier) {
-      var key = latest;
+      if (_earlierKeys[version.txId] != null) continue;
+      String? key;
       try {
-        final ring = profile is ProfileLoggedIn
-            ? await driveDao.getDriveKeyRing(widget.drive.id,
-                profileKey: profile.user.cipherKey)
-            : null;
         final settings = version.isApp
             ? (await repository.readAppContent(version.txId)).settings
             : (await repository.readContent(version.txId))
@@ -333,6 +346,7 @@ class _PublishedViewState extends State<PublishedView> {
           if (found != null) key = b64u(found.key);
         }
       } catch (e) {
+        _earlierPagesAsked = false;
         logger.w('[publication] an earlier page key was not read back: $e');
       }
       if (!mounted) return;
@@ -365,10 +379,11 @@ class _PublishedViewState extends State<PublishedView> {
   }
 
   /// Whether an earlier version's link can be opened: a private file's only
-  /// with its own keys, once found, and so a private page's, unless it opens
-  /// on its password.
+  /// with its own keys, once found, and so a private page's. Without its key,
+  /// one with a password opens on its unlock screen.
   bool _canOpenEarlier(String txId) => _isPrivateFile || _isPrivatePage
-      ? _earlierKeys[txId] != null || (_isPrivatePage && _hasPassword)
+      ? _earlierKeys[txId] != null ||
+          (_hasPassword && (_locked || _earlierKeys.containsKey(txId)))
       : _canOpen;
 
   @override
