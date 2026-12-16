@@ -292,6 +292,10 @@ class DrivePasswordChange {
 
     // Before anything is sent; never once signed out, for the next account.
     var saved = const <String>{};
+    for (final driveId in [...prepared.keys, ...toSend.keys]) {
+      // A sync may send one first: with the payer the person reviewed.
+      _reviewedPayer[driveId] = (session: session, headers: headers);
+    }
     try {
       saved = await _driveDao.saveKeyChanges([...prepared.values],
           profileKey: profileKey,
@@ -308,10 +312,6 @@ class DrivePasswordChange {
     }
 
     if (toSend.isNotEmpty) {
-      for (final driveId in toSend.keys) {
-        // A sync may send one first: with the payer the person reviewed.
-        _reviewedPayer[driveId] = (session: session, headers: headers);
-      }
       try {
         await onSaved?.call({...settled}, {...toSend.keys});
       } catch (e) {

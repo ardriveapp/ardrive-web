@@ -910,6 +910,26 @@ void main() {
   });
 
   test(
+      'a change to the password signed in with still finishing: a third '
+      'password waits, and the change is looked at again', () async {
+    when(() => change.savedChangesAllow(
+              wallet: any(named: 'wallet'),
+              profileKey: any(named: 'profileKey'),
+              newPassword: any(named: 'newPassword'),
+              driveIds: any(named: 'driveIds'),
+            ))
+        .thenAnswer(
+            (i) async => i.namedArguments[#newPassword] == 'old-password');
+    final cubit = build();
+    await cubit.submit(
+        currentPassword: 'old-password', newPassword: 'new-password');
+
+    expect(cubit.state.problem, ChangeDrivePasswordProblem.stillFinishing);
+    expect(followUps, 1);
+    verifyNoChange();
+  });
+
+  test(
       'a read-only drive or one changed elsewhere says what happened, and '
       'Try again is not offered for it', () async {
     results[_a] = DriveKeyChangeResult.readOnly;

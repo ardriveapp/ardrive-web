@@ -149,6 +149,8 @@ class _ChangeDrivePasswordDialogState extends State<ChangeDrivePasswordDialog> {
         s.changeDrivePasswordCostUnavailable,
       ChangeDrivePasswordProblem.earlierChange =>
         s.changeDrivePasswordEarlierChange,
+      ChangeDrivePasswordProblem.stillFinishing =>
+        s.accountDrivePasswordFinishing,
       ChangeDrivePasswordProblem.unavailable => s.unlockNetworkError,
       _ => null,
     };

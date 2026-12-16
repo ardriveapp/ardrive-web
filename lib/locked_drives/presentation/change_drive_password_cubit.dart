@@ -49,6 +49,10 @@ enum ChangeDrivePasswordProblem {
   /// starting another would leave the drives on two passwords.
   earlierChange,
 
+  /// A change to the current password is still finishing on some drives: it
+  /// finishes on its own, and another can start then.
+  stillFinishing,
+
   /// The drives, or their saved changes, couldn't be checked: try again.
   unavailable,
 }
@@ -289,7 +293,11 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
           (id: drive.id, name: drive.name as String?),
       for (final id in locked) (id: id, name: null as String?),
     ];
-    final toWrite = drives.where((d) => !locked.contains(d.id)).length;
+    final toWriteIds = [
+      for (final d in drives)
+        if (!locked.contains(d.id)) d.id
+    ];
+    final toWrite = toWriteIds.length;
     if (toWrite == 0) {
       // Nothing on Arweave to change: the password new drives get.
       emit(state.copyWith(
@@ -309,17 +317,34 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
         wallet: user.wallet,
         profileKey: user.cipherKey,
         newPassword: newPassword,
-        driveIds: [
-          for (final d in drives)
-            if (!locked.contains(d.id)) d.id
-        ],
+        driveIds: toWriteIds,
       );
     } catch (e) {
       logger.w('Could not check the saved password changes: $e');
     }
     if (isClosed) return;
     if (allowed == false) {
-      return _sendBack(ChangeDrivePasswordProblem.earlierChange);
+      // Saved for the password signed in with now: there is nothing to enter
+      // again, only to wait for.
+      var forCurrent = false;
+      if (_signsInWithIt) {
+        try {
+          forCurrent = await _change.savedChangesAllow(
+                wallet: user.wallet,
+                profileKey: user.cipherKey,
+                newPassword: currentPassword,
+                driveIds: toWriteIds,
+              ) ==
+              true;
+        } catch (e) {
+          logger.w('Could not check the saved password changes: $e');
+        }
+        if (isClosed) return;
+      }
+      if (forCurrent) _onFinishing?.call();
+      return _sendBack(forCurrent
+          ? ChangeDrivePasswordProblem.stillFinishing
+          : ChangeDrivePasswordProblem.earlierChange);
     }
     if (allowed == null) {
       return _sendBack(ChangeDrivePasswordProblem.unavailable);
@@ -507,6 +532,7 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
   /// old one signing in to drives that have the new one. Otherwise
   /// [_finish] decides, once the results are in.
   Future<void> _replaceSignInPasswordOnceSaved(
+    String address,
     Map<String, DriveKeyChangeResult> settled,
     Set<String> saved,
   ) async {
@@ -521,7 +547,6 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
         o == DrivePasswordOutcome.otherPassword ||
         o == DrivePasswordOutcome.finishing);
     if (!every) return;
-    final address = _auth.currentUser.walletAddress;
     _session.clearPendingSignInPassword(address);
     await _replaceWhileOnDisk(
       address: address,
@@ -586,7 +611,7 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
           ],
           headers: state.cost?.headers ?? const {},
           onSaved: (settled, saved) => _replaceSignInPasswordOnceSaved(
-              {...lockedResults, ...settled}, saved),
+              user.walletAddress, {...lockedResults, ...settled}, saved),
         ),
       };
     } catch (e, stackTrace) {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ardrive/core/crypto/drive_key_argon2id.dart';
 import 'package:ardrive/locked_drives/domain/drive_key_change_follow_up.dart';
 import 'package:ardrive/locked_drives/domain/drive_password_change.dart';
@@ -62,6 +64,51 @@ void main() {
         ..start()
         ..start();
       expect(async.pendingTimers, hasLength(1));
+    });
+  });
+
+  test('a new change is looked at from the first wait', () {
+    fakeAsync((async) {
+      final followUp = build()..start();
+      async.elapse(const Duration(seconds: 2));
+      expect(looks, 1);
+      // Waiting the second, longer wait.
+      followUp.start();
+      async.elapse(const Duration(seconds: 1));
+      expect(looks, 2);
+      expect(async.pendingTimers, hasLength(1));
+    });
+  });
+
+  test('a sync that saw one leaves the waits as they are', () {
+    fakeAsync((async) {
+      final followUp = build()..start();
+      async.elapse(const Duration(milliseconds: 2500));
+      followUp.saw({'drive': DriveKeyChangeResult.waiting});
+      async.elapse(const Duration(milliseconds: 500));
+      expect(looks, 2);
+    });
+  });
+
+  test('a change made during a look is looked at, though that one was done',
+      () {
+    fakeAsync((async) {
+      final look = Completer<void>();
+      late final DriveKeyChangeFollowUp followUp;
+      followUp = DriveKeyChangeFollowUp(
+        resume: () async {
+          looks++;
+          if (looks == 1) await look.future;
+          return {'drive': DriveKeyChangeResult.done};
+        },
+        waits: const [Duration(seconds: 1), Duration(seconds: 2)],
+      )..start();
+      async.elapse(const Duration(seconds: 1));
+      followUp.start();
+      look.complete();
+      async.elapse(const Duration(seconds: 1));
+      expect(looks, 2);
+      expect(async.pendingTimers, isEmpty);
     });
   });
 

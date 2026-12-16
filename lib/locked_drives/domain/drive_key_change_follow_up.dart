@@ -29,27 +29,43 @@ class DriveKeyChangeFollowUp {
     Duration(minutes: 10),
     Duration(minutes: 20),
     Duration(minutes: 30),
+    // A record whose post failed is posted again once an hour is up: these
+    // read it back.
+    Duration(minutes: 2),
+    Duration(minutes: 10),
   ];
 
   Timer? _timer;
   bool _running = false;
   var _step = 0;
 
+  /// [start] was called during a look: its own timer is set, and the look's
+  /// result no longer says there is nothing left.
+  bool _startedDuringLook = false;
+
   /// The session it was started in: a sign-out ends it.
   int? _session;
 
   /// After changes went on outside this (a sync, the dialog): looks again
-  /// later if any of [results] is still on its way.
+  /// later if any of [results] is still on its way. One already looking
+  /// keeps its waits.
   void saw(Map<String, DriveKeyChangeResult> results) {
-    if (results.values.any(_onItsWay)) start();
+    if (!results.values.any(_onItsWay)) return;
+    if (_session == DriveKeyArgon2id.generation &&
+        (_running || _timer != null)) {
+      return;
+    }
+    start();
   }
 
-  /// Looks again from the first wait, unless it is already looking.
+  /// A change was just made and isn't finished: looks again from the first
+  /// wait, whatever it was waiting for.
   void start() {
     final session = DriveKeyArgon2id.generation;
-    if (_session == session && (_running || _timer != null)) return;
     _session = session;
     _step = 0;
+    // One under way may have listed the changes before this one was saved.
+    _startedDuringLook = _running;
     _schedule(session);
   }
 
@@ -72,6 +88,7 @@ class DriveKeyChangeFollowUp {
     _timer = null;
     if (session != DriveKeyArgon2id.generation) return;
     _running = true;
+    _startedDuringLook = false;
     var again = true;
     try {
       again = (await _resume()).values.any(_onItsWay);
@@ -82,6 +99,6 @@ class DriveKeyChangeFollowUp {
     }
     // Signed out, or started again for another session, meanwhile.
     if (session != DriveKeyArgon2id.generation || session != _session) return;
-    if (again) _schedule(session);
+    if (again && !_startedDuringLook) _schedule(session);
   }
 }
