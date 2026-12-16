@@ -8800,6 +8800,6 @@
   "@publishNewKeyPassword": {"description": "After publishNewKeyNote, when the published version had a password."},
   "publishNewKeyDone": "以前のリンクではこのバージョンを開けません。",
   "@publishNewKeyDone": {"description": "Under the new link once such an update is published."},
-  "publishReviewNewKeyLink": "新しいキーを含む新しいリンク。以前のリンクではこのバージョンを開けません。",
+  "publishReviewNewKeyLink": "新しいキーの新しいリンク。以前のリンクではこのバージョンを開けません。",
   "@publishReviewNewKeyLink": {"description": "The Link line of the review step when an update gives a private page or app a new key."}
 }

@@ -582,6 +582,38 @@ void main() {
       expect(find.text('Open'), findsNothing);
     });
 
+    testWidgets(
+        'an earlier version without a password is not offered for the '
+        'password of the latest', (tester) async {
+      final latest = (await tester
+          .runAsync(() => read(password: 'a long password right here')))!;
+      final old = await read(pageKey: 5, driveKey: 6);
+      when(() => repository.readAppContent('LATEST'))
+          .thenAnswer((_) async => latest);
+      when(() => repository.readAppContent('OLD')).thenAnswer((_) async => old);
+      await pump(tester, of: withOlder());
+
+      await tester.tap(find.textContaining('(1)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Open'), findsNothing);
+    });
+
+    testWidgets(
+        'an earlier version with a password of its own opens on its unlock '
+        'screen', (tester) async {
+      final latest = await read();
+      final old = (await tester.runAsync(() => read(
+          pageKey: 5, driveKey: 6, password: 'a long password right here')))!;
+      when(() => repository.readAppContent('LATEST'))
+          .thenAnswer((_) async => latest);
+      when(() => repository.readAppContent('OLD')).thenAnswer((_) async => old);
+      await pump(tester, of: withOlder());
+
+      await tester.tap(find.textContaining('(1)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Open'), findsOneWidget);
+    });
+
     testWidgets('an earlier version the gateway failed on is asked for again',
         (tester) async {
       final content = await read();
