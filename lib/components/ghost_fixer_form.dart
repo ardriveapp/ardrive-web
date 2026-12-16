@@ -2,6 +2,7 @@ import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/components/folder_picker_body.dart';
 import 'package:ardrive/components/payment_required_notice.dart';
 import 'package:ardrive/blocs/ghost_fixer/ghost_fixer_cubit.dart';
+import 'package:ardrive/locked_drives/presentation/drive_write_failure_message.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
 import 'package:ardrive/services/services.dart';
@@ -162,7 +163,7 @@ class _GhostFixerFormState extends State<GhostFixerForm> {
                         : ArDriveNotice(
                             type: ArDriveNoticeType.error,
                             title: l10n.couldNotRecreateFolderTitle,
-                            message: l10n.actionFailedTryAgain,
+                            message: failure.reason.message(l10n),
                             actionLabel: l10n.tryAgain,
                             onAction: _isFolderNameValid && !busy
                                 ? () => _submit(context)

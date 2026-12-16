@@ -8793,5 +8793,7 @@
   "changeDrivePasswordUsedBefore": "以前用過此密碼",
   "@changeDrivePasswordUsedBefore": {"description": "Change drive password: a drive's status: the new password is one it had before."},
   "changeDrivePasswordNotChanged": "未更改",
-  "@changeDrivePasswordNotChanged": {"description": "Change drive password: a drive's status: nothing changed."}
+  "@changeDrivePasswordNotChanged": {"description": "Change drive password: a drive's status: nothing changed."},
+  "writePasswordChanged": "檔案盤密碼已更改。請解鎖檔案盤，然後重試。",
+  "@writePasswordChanged": {"description": "A write (upload, rename, new folder, hide) was refused: the drive password was changed on another device."}
 }

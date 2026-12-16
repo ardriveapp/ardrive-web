@@ -2481,10 +2481,13 @@ class UploadFailureWidget extends StatelessWidget {
       );
     }
 
-    if (state.error == UploadErrors.driveReadOnly) {
+    if (state.error == UploadErrors.driveReadOnly ||
+        state.error == UploadErrors.drivePasswordChanged) {
       return ArDriveStandardModalNew(
         title: appLocalizationsOf(context).uploadFailed,
-        description: appLocalizationsOf(context).someFilesNeedAnotherPassword,
+        description: state.error == UploadErrors.driveReadOnly
+            ? appLocalizationsOf(context).someFilesNeedAnotherPassword
+            : appLocalizationsOf(context).writePasswordChanged,
         actions: [
           ModalAction(
             action: () => Navigator.of(context).pop(false),

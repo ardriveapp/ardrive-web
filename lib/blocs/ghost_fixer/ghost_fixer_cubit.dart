@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/core/crypto/drive_write_keys.dart';
+import 'package:ardrive/locked_drives/domain/drive_write_failure.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
 import 'package:ardrive/services/services.dart';
@@ -178,7 +179,10 @@ class GhostFixerCubit extends Cubit<GhostFixerState> {
   void onError(Object error, StackTrace stackTrace) {
     // Emitting after close throws, and that throw comes back here.
     if (!isClosed) {
-      emit(GhostFixerFailure(isPaymentError: isTurboPaymentError(error)));
+      emit(GhostFixerFailure(
+        isPaymentError: isTurboPaymentError(error),
+        reason: DriveWriteFailure.of(error),
+      ));
     }
     super.onError(error, stackTrace);
 

@@ -1,6 +1,7 @@
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/entities/entities.dart';
+import 'package:ardrive/locked_drives/domain/drive_write_failure.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/turbo/services/upload_service.dart';
@@ -149,7 +150,10 @@ class FolderCreateCubit extends Cubit<FolderCreateState> {
   void onError(Object error, StackTrace stackTrace) {
     // Emitting after close throws, and that throw comes back here.
     if (!isClosed) {
-      emit(FolderCreateFailure(isPaymentError: isTurboPaymentError(error)));
+      emit(FolderCreateFailure(
+        isPaymentError: isTurboPaymentError(error),
+        reason: DriveWriteFailure.of(error),
+      ));
     }
     super.onError(error, stackTrace);
 

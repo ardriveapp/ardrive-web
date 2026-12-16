@@ -4,6 +4,7 @@ import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/entities/entities.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/locked_drives/domain/drive_write_failure.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
 import 'package:ardrive/services/arconnect/arconnect_prompt.dart';
@@ -100,6 +101,7 @@ class FsEntryMoveBloc extends Bloc<FsEntryMoveEvent, FsEntryMoveState> {
               logger.e('Error moving items', err, stacktrace);
               emit(FsEntryMoveFailure(
                 isPaymentError: err is TurboPaymentRequiredException,
+                reason: DriveWriteFailure.of(err),
               ));
             }
           } else {
@@ -133,6 +135,7 @@ class FsEntryMoveBloc extends Bloc<FsEntryMoveEvent, FsEntryMoveState> {
             logger.e('Error moving items', err, stacktrace);
             emit(FsEntryMoveFailure(
               isPaymentError: err is TurboPaymentRequiredException,
+              reason: DriveWriteFailure.of(err),
             ));
           }
         }

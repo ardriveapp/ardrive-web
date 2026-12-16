@@ -10,6 +10,7 @@ import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/core/upload/metadata_write_cost.dart';
 import 'package:ardrive/entities/entities.dart';
 import 'package:ardrive/entities/profile_types.dart';
+import 'package:ardrive/locked_drives/domain/drive_write_failure.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/turbo/services/upload_service.dart';
 import 'package:ardrive/user/user.dart';
@@ -335,7 +336,9 @@ void main() {
     addTearDown(() => DriveWriteKeys.keyCheck = null);
 
     bloc.add(const ConfirmUploadEvent());
-    await bloc.stream.firstWhere((s) => s is FailureHideState);
+    final failed = await bloc.stream.firstWhere((s) => s is FailureHideState);
+    expect(
+        (failed as FailureHideState).reason, DriveWriteFailure.passwordChanged);
 
     verifyNever(() => turbo.postDataItem(
           dataItem: any(named: 'dataItem'),
@@ -373,7 +376,8 @@ void main() {
         .thenThrow(const DriveReadOnlyException(driveId));
 
     bloc.add(const ConfirmUploadEvent());
-    await bloc.stream.firstWhere((s) => s is FailureHideState);
+    final failed = await bloc.stream.firstWhere((s) => s is FailureHideState);
+    expect((failed as FailureHideState).reason, DriveWriteFailure.readOnly);
 
     verifyNever(() => turbo.postDataItem(
           dataItem: any(named: 'dataItem'),

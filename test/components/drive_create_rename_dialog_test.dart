@@ -7,6 +7,7 @@ import 'package:ardrive/components/drive_rename_form.dart';
 import 'package:ardrive/components/progress_dialog.dart';
 import 'package:ardrive/core/arfs/entities/arfs_entities.dart'
     show DrivePrivacy;
+import 'package:ardrive/locked_drives/domain/drive_write_failure.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter/material.dart';
@@ -278,6 +279,20 @@ void main() {
       expect(button(tester, 'Cancel').isDisabled, isTrue);
       expect(find.byType(ArDriveSpinner), findsWidgets);
       expect(find.byType(ProgressDialog), findsNothing);
+    });
+
+    testWidgets('a password changed elsewhere is what the notice says',
+        (tester) async {
+      await pumpRename(
+        tester,
+        Stream.value(const DriveRenameFailure(
+            reason: DriveWriteFailure.passwordChanged)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('The drive password was changed'),
+          findsOneWidget);
+      expect(find.textContaining('connection'), findsNothing);
     });
 
     testWidgets('a failure is an error notice with Try again, in the dialog',

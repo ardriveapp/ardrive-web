@@ -1537,7 +1537,8 @@ void main() {
 
           await pressUpload(cubit);
 
-          expect(cubit.state, UploadFailure(error: UploadErrors.unknown));
+          expect(cubit.state,
+              UploadFailure(error: UploadErrors.drivePasswordChanged));
           expect(tracker.isUploading, isFalse);
         });
 

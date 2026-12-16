@@ -3,6 +3,7 @@ import 'package:ardrive/components/folder_picker_body.dart';
 import 'package:ardrive/components/payment_required_notice.dart';
 import 'package:ardrive/blocs/hide/global_hide_bloc.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/locked_drives/presentation/drive_write_failure_message.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
 import 'package:ardrive/services/services.dart';
@@ -156,7 +157,7 @@ class _FsEntryMoveFormState extends State<FsEntryMoveForm> {
               : ArDriveNotice(
                   type: ArDriveNoticeType.error,
                   title: l10n.couldNotMoveTitle,
-                  message: l10n.actionFailedTryAgain,
+                  message: failure.reason.message(l10n),
                   actionLabel: l10n.tryAgain,
                   onAction: retry,
                 );

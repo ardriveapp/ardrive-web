@@ -1,6 +1,8 @@
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/components/turbo_payment_required_dialog.dart';
 import 'package:ardrive/blocs/drive_rename/drive_rename_cubit.dart';
+import 'package:ardrive/locked_drives/domain/drive_write_failure.dart';
+import 'package:ardrive/locked_drives/presentation/drive_write_failure_message.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
@@ -64,6 +66,7 @@ class _DriveRenameFormState extends State<DriveRenameForm> {
 
   // The rename failed; the dialog stays open to try again.
   bool _failed = false;
+  DriveWriteFailure _failure = DriveWriteFailure.other;
 
   @override
   void initState() {
@@ -129,7 +132,10 @@ class _DriveRenameFormState extends State<DriveRenameForm> {
               Navigator.pop(context);
               showTurboPaymentRequiredDialog(context);
             } else {
-              setState(() => _failed = true);
+              setState(() {
+                _failed = true;
+                _failure = state.reason;
+              });
             }
           } else if (state is DriveNameAlreadyExists) {
             setState(() {
@@ -182,7 +188,7 @@ class _DriveRenameFormState extends State<DriveRenameForm> {
                   const SizedBox(height: ArDriveSpacing.md),
                   ArDriveNotice(
                     type: ArDriveNoticeType.error,
-                    message: l10n.actionFailedTryAgain,
+                    message: _failure.message(l10n),
                     // Not offered for a name that can't be saved.
                     actionLabel: _nameIsValid(context) ? l10n.tryAgain : null,
                     onAction: _nameIsValid(context)

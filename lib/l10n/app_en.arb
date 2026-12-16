@@ -7170,5 +7170,7 @@
   "changeDrivePasswordUsedBefore": "Had this password before",
   "@changeDrivePasswordUsedBefore": {"description": "Change drive password: a drive's status: the new password is one it had before."},
   "changeDrivePasswordNotChanged": "Didn't change",
-  "@changeDrivePasswordNotChanged": {"description": "Change drive password: a drive's status: nothing changed."}
+  "@changeDrivePasswordNotChanged": {"description": "Change drive password: a drive's status: nothing changed."},
+  "writePasswordChanged": "The drive password was changed. Unlock the drive, then try again.",
+  "@writePasswordChanged": {"description": "A write (upload, rename, new folder, hide) was refused: the drive password was changed on another device."}
 }

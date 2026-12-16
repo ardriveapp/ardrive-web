@@ -8793,5 +8793,7 @@
   "changeDrivePasswordUsedBefore": "पहले यही पासवर्ड था",
   "@changeDrivePasswordUsedBefore": {"description": "Change drive password: a drive's status: the new password is one it had before."},
   "changeDrivePasswordNotChanged": "नहीं बदली",
-  "@changeDrivePasswordNotChanged": {"description": "Change drive password: a drive's status: nothing changed."}
+  "@changeDrivePasswordNotChanged": {"description": "Change drive password: a drive's status: nothing changed."},
+  "writePasswordChanged": "ड्राइव का पासवर्ड बदल गया है। ड्राइव को अनलॉक करें, फिर दोबारा कोशिश करें।",
+  "@writePasswordChanged": {"description": "A write (upload, rename, new folder, hide) was refused: the drive password was changed on another device."}
 }

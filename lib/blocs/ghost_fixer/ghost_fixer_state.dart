@@ -40,10 +40,14 @@ class GhostFixerNameConflict extends GhostFixerState {
 
 class GhostFixerFailure extends GhostFixerState {
   final bool isPaymentError;
-  GhostFixerFailure({this.isPaymentError = false});
+  final DriveWriteFailure reason;
+  GhostFixerFailure({
+    this.isPaymentError = false,
+    this.reason = DriveWriteFailure.other,
+  });
 
   @override
-  List<Object> get props => [isPaymentError];
+  List<Object> get props => [isPaymentError, reason];
 }
 
 class GhostFixerWalletMismatch extends GhostFixerState {}

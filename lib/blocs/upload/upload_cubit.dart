@@ -1208,7 +1208,7 @@ class UploadCubit extends Cubit<UploadState> {
     try {
       if (await _retryHasOldKey(current.failedTasks)) {
         // No files and no controller: there is nothing to retry, only Close.
-        emit(UploadFailure(error: UploadErrors.unknown));
+        emit(UploadFailure(error: UploadErrors.drivePasswordChanged));
         return;
       }
       await controller.retryFailedTasks(
@@ -1489,6 +1489,12 @@ class UploadCubit extends Cubit<UploadState> {
 
     if (isTurboPaymentError(error)) {
       emit(UploadFailure(error: UploadErrors.turboPaymentRequired));
+
+      return;
+    }
+
+    if (error is DriveWriteKeyException && error.passwordChanged) {
+      emit(UploadFailure(error: UploadErrors.drivePasswordChanged));
 
       return;
     }

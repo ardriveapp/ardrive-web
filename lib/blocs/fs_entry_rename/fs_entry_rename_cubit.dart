@@ -1,6 +1,7 @@
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/core/crypto/drive_write_keys.dart';
+import 'package:ardrive/locked_drives/domain/drive_write_failure.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/turbo/services/upload_service.dart';
@@ -242,13 +243,17 @@ class FsEntryRenameCubit extends Cubit<FsEntryRenameState> {
     if (_isRenamingFolder) {
       if (!isClosed) {
         emit(FolderEntryRenameFailure(
-            isPaymentError: error is TurboPaymentRequiredException));
+          isPaymentError: error is TurboPaymentRequiredException,
+          reason: DriveWriteFailure.of(error),
+        ));
       }
       logger.e('Failed to rename folder', error, stackTrace);
     } else {
       if (!isClosed) {
         emit(FileEntryRenameFailure(
-            isPaymentError: error is TurboPaymentRequiredException));
+          isPaymentError: error is TurboPaymentRequiredException,
+          reason: DriveWriteFailure.of(error),
+        ));
       }
       logger.e('Failed to rename file', error, stackTrace);
     }

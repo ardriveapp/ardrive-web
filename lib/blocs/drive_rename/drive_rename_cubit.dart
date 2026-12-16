@@ -1,5 +1,6 @@
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/core/crypto/drive_write_keys.dart';
+import 'package:ardrive/locked_drives/domain/drive_write_failure.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
@@ -131,7 +132,10 @@ class DriveRenameCubit extends Cubit<DriveRenameState> {
   void onError(Object error, StackTrace stackTrace) {
     // Emitting after close throws, and that throw comes back here.
     if (!isClosed) {
-      emit(DriveRenameFailure(isPaymentError: isTurboPaymentError(error)));
+      emit(DriveRenameFailure(
+        isPaymentError: isTurboPaymentError(error),
+        reason: DriveWriteFailure.of(error),
+      ));
     }
 
     super.onError(error, stackTrace);

@@ -9,6 +9,7 @@ import 'package:ardrive/entities/drive_entity.dart';
 import 'package:ardrive/entities/entity.dart';
 import 'package:ardrive/entities/file_entity.dart';
 import 'package:ardrive/entities/folder_entity.dart';
+import 'package:ardrive/locked_drives/domain/drive_write_failure.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/turbo/services/upload_service.dart';
@@ -398,7 +399,10 @@ class HideBloc extends Bloc<HideEvent, HideState> {
         emit(await _withCost(refused));
         return;
       }
-      emit(FailureHideState(hideAction: state.hideAction));
+      emit(FailureHideState(
+        hideAction: state.hideAction,
+        reason: DriveWriteFailure.of(e),
+      ));
     }
   }
 
@@ -494,7 +498,10 @@ class HideBloc extends Bloc<HideEvent, HideState> {
     ErrorEvent event,
     Emitter<HideState> emit,
   ) {
-    emit(FailureHideState(hideAction: event.hideAction));
+    emit(FailureHideState(
+      hideAction: event.hideAction,
+      reason: DriveWriteFailure.of(event.error),
+    ));
   }
 
   @override

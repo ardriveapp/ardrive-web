@@ -14,10 +14,14 @@ class FolderCreateSuccess extends FolderCreateState {}
 
 class FolderCreateFailure extends FolderCreateState {
   final bool isPaymentError;
-  FolderCreateFailure({this.isPaymentError = false});
+  final DriveWriteFailure reason;
+  FolderCreateFailure({
+    this.isPaymentError = false,
+    this.reason = DriveWriteFailure.other,
+  });
 
   @override
-  List<Object> get props => [isPaymentError];
+  List<Object> get props => [isPaymentError, reason];
 }
 
 class FolderCreateWalletMismatch extends FolderCreateState {}
