@@ -3821,7 +3821,7 @@
   "@shareDriveIncludeKeyInLink": {
     "description": "Checkbox that embeds the drive key in the share link instead of handing it over separately"
   },
-  "shareDriveKeyInLinkWarning": "このリンクを持つ人は、後から追加されるファイルを含め、ドライブ内のすべてのファイルを開けます。ドライブキーは変更できません。",
+  "shareDriveKeyInLinkWarning": "このリンクを持つ人は、ドライブ内のすべてのファイルと、ドライブのパスワードを変更するまでに追加されるファイルを開けます。",
   "@shareDriveKeyInLinkWarning": {
     "description": "Warning shown when the sharer chooses to embed the drive key in the link"
   },
@@ -3837,7 +3837,7 @@
   "@shareFolderIncludeKeyInLink": {
     "description": "Checkbox that embeds the drive key in a folder share link. Says drive key because there is no folder key: it is the key of the whole drive"
   },
-  "shareFolderKeyInLinkWarning": "このリンクを持つ人は、このフォルダだけでなく、後から追加されるファイルを含め、'{driveName}'内のすべてを開けます。ドライブキーは変更できません。",
+  "shareFolderKeyInLinkWarning": "このリンクを持つ人は、このフォルダだけでなく、'{driveName}'内のすべてと、ドライブのパスワードを変更するまでに追加されるファイルを開けます。",
   "@shareFolderKeyInLinkWarning": {
     "description": "Warning shown when the sharer chooses to embed the drive key in a folder share link",
     "placeholders": {

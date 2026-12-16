@@ -3208,7 +3208,7 @@
   "@shareDriveIncludeKeyInLink": {
     "description": "Checkbox that embeds the drive key in the share link instead of handing it over separately"
   },
-  "shareDriveKeyInLinkWarning": "Anyone with this link can open every file in the drive, including files added later. A drive key cannot be changed.",
+  "shareDriveKeyInLinkWarning": "Anyone with this link can open every file in the drive, and files added later until you change the drive password.",
   "@shareDriveKeyInLinkWarning": {
     "description": "Warning shown when the sharer chooses to embed the drive key in the link"
   },
@@ -3224,7 +3224,7 @@
   "@shareFolderIncludeKeyInLink": {
     "description": "Checkbox that embeds the drive key in a folder share link. Says drive key because there is no folder key: it is the key of the whole drive"
   },
-  "shareFolderKeyInLinkWarning": "Anyone with this link can open everything in '{driveName}', not just this folder, including files added later. A drive key cannot be changed.",
+  "shareFolderKeyInLinkWarning": "Anyone with this link can open everything in '{driveName}', not just this folder, and files added later until you change the drive password.",
   "@shareFolderKeyInLinkWarning": {
     "description": "Warning shown when the sharer chooses to embed the drive key in a folder share link",
     "placeholders": {

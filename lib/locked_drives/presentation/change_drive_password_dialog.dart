@@ -6,6 +6,7 @@ import 'package:ardrive/components/turbo_credits_funding.dart';
 import 'package:ardrive/components/upload_review_dialog.dart';
 import 'package:ardrive/core/upload/metadata_write_cost.dart';
 import 'package:ardrive/device_unlock/data/device_tabs.dart';
+import 'package:ardrive/locked_drives/domain/drive_key_change_follow_up.dart';
 import 'package:ardrive/locked_drives/domain/drive_password_change.dart';
 import 'package:ardrive/locked_drives/domain/drive_unlock_session.dart';
 import 'package:ardrive/locked_drives/presentation/change_drive_password_cubit.dart';
@@ -37,6 +38,7 @@ Future<void> showChangeDrivePasswordDialog(
     ),
     tabs: DeviceTabs.instance,
     ownsDatabase: () => Database.ownsDatabase,
+    onFinishing: context.read<DriveKeyChangeFollowUp>().start,
   );
   return showArDriveDialogWithBuilder<void>(
     context,
@@ -357,9 +359,7 @@ class _ChangeDrivePasswordDialogState extends State<ChangeDrivePasswordDialog> {
             ? s.changeDrivePasswordFinishingOnItsOwn
             : s.changeDrivePasswordFinishingBody,
       if (finishHere) s.changeDrivePasswordFinishingHere,
-      if (!state.allChanged &&
-          onlyFinishing &&
-          state.signInPasswordChanged == true)
+      if (!state.allChanged && state.signInPasswordChanged == true)
         s.changeDrivePasswordSignInWithIt,
       if (!state.allChanged && !onlyFinishing && anyChanged)
         s.changeDrivePasswordOthersUseIt,

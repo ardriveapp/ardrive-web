@@ -3821,7 +3821,7 @@
   "@shareDriveIncludeKeyInLink": {
     "description": "Checkbox that embeds the drive key in the share link instead of handing it over separately"
   },
-  "shareDriveKeyInLinkWarning": "इस लिंक वाला कोई भी व्यक्ति ड्राइव की हर फ़ाइल खोल सकता है, बाद में जोड़ी गई फ़ाइलें भी। ड्राइव कुंजी बदली नहीं जा सकती।",
+  "shareDriveKeyInLinkWarning": "इस लिंक वाला कोई भी व्यक्ति ड्राइव की हर फ़ाइल खोल सकता है, और ड्राइव पासवर्ड बदलने तक बाद में जोड़ी गई फ़ाइलें भी।",
   "@shareDriveKeyInLinkWarning": {
     "description": "Warning shown when the sharer chooses to embed the drive key in the link"
   },
@@ -3837,7 +3837,7 @@
   "@shareFolderIncludeKeyInLink": {
     "description": "Checkbox that embeds the drive key in a folder share link. Says drive key because there is no folder key: it is the key of the whole drive"
   },
-  "shareFolderKeyInLinkWarning": "इस लिंक वाला कोई भी व्यक्ति सिर्फ़ यह फ़ोल्डर नहीं, '{driveName}' में मौजूद सब कुछ खोल सकता है, बाद में जोड़ी गई फ़ाइलें भी। ड्राइव कुंजी बदली नहीं जा सकती।",
+  "shareFolderKeyInLinkWarning": "इस लिंक वाला कोई भी व्यक्ति सिर्फ़ यह फ़ोल्डर नहीं, '{driveName}' में मौजूद सब कुछ खोल सकता है, और ड्राइव पासवर्ड बदलने तक बाद में जोड़ी गई फ़ाइलें भी।",
   "@shareFolderKeyInLinkWarning": {
     "description": "Warning shown when the sharer chooses to embed the drive key in a folder share link",
     "placeholders": {

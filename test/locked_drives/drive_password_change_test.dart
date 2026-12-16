@@ -124,13 +124,14 @@ void main() {
   setUpAll(() => registerFallbackValue(getTestWallet()));
 
   TransactionCommonMixin recordTx(
-      String txId, String keyId, Uint8List iv, Uint8List body) {
+      String txId, String keyId, Uint8List iv, Uint8List body,
+      {String driveId = _drive}) {
     final tx = FakeDriveTx(
       id: txId,
       ownerAddress: owner,
       tags: {
         EntityTag.entityType: EntityTypeTag.driveKey,
-        EntityTag.driveId: _drive,
+        EntityTag.driveId: driveId,
         driveKeyIdTag: keyId,
         EntityTag.cipher: 'AES256-GCM',
         EntityTag.cipherIv: utils.encodeBytesToBase64(iv),
@@ -197,11 +198,12 @@ void main() {
       argon2id: kdf,
       keyRecords: reader,
     );
-    poster = _FakePoster((change, txId) => notYetIndexed.add(
-        recordTx(txId, change.key.id, change.record.iv, change.record.data)));
+    poster = _FakePoster((change, txId) => notYetIndexed.add(recordTx(
+        txId, change.key.id, change.record.iv, change.record.data,
+        driveId: change.driveId)));
     // As on Arweave: an entry posted is the drive's newest from then on.
     poster.onDrive = (entity, key, txId) async {
-      final base = await arweave.getLatestDriveTx(_drive, owner);
+      final base = await arweave.getLatestDriveTx(entity.id!, owner);
       if (base == null) return;
       final box = await ArDriveCrypto().encrypt(
         Uint8List.fromList(utf8.encode(json.encode({
@@ -219,7 +221,7 @@ void main() {
           if (entity.driveKeyId != null) driveKeyIdTag: entity.driveKeyId!,
         },
       );
-      when(() => arweave.getLatestDriveTx(_drive, owner,
+      when(() => arweave.getLatestDriveTx(entity.id!, owner,
           maxRetries: any(named: 'maxRetries'))).thenAnswer((_) async => entry);
       when(() => arweave.getEntityDataBytes(entry.id,
               configuredGatewayOnly: any(named: 'configuredGatewayOnly')))
@@ -235,13 +237,14 @@ void main() {
   });
 
   /// A drive made with [password], on chain and on this device.
-  Future<PrivateDriveFixture> driveWith(String password) async {
+  Future<PrivateDriveFixture> driveWith(String password,
+      {String id = _drive}) async {
     final drive = await makeArgon2idPrivateDrive(
-        wallet: wallet, driveId: _drive, password: password, kdf: kdf);
-    when(() => arweave.getLatestDriveTx(_drive, owner,
+        wallet: wallet, driveId: id, password: password, kdf: kdf);
+    when(() => arweave.getLatestDriveTx(id, owner,
             maxRetries: any(named: 'maxRetries')))
         .thenAnswer((_) async => drive.tx);
-    when(() => arweave.getEarliestDriveTx(_drive, owner,
+    when(() => arweave.getEarliestDriveTx(id, owner,
             maxRetries: any(named: 'maxRetries')))
         .thenAnswer((_) async => drive.tx);
     when(() => arweave.getEntityDataBytes(drive.tx.id,
@@ -250,7 +253,7 @@ void main() {
     await db.driveDao.writeDriveEntity(
       name: 'Drive',
       entity: DriveEntity(
-        id: _drive,
+        id: id,
         name: 'Drive',
         rootFolderId: '11111111-1111-4111-8111-111111111111',
         privacy: DrivePrivacyTag.private,
@@ -1389,6 +1392,166 @@ void main() {
 
       expect(await change('old', 'new'), {_drive: DriveKeyChangeResult.done});
       expect(await anotherDevice('new'), isA<DriveKeyRecordsOpened>());
+    });
+  });
+
+  group('a change of several drives cut short', () {
+    const second = '7a39b9e0-cc98-42cb-bae0-5888eca78886';
+
+    Future<Map<String, DriveKeyChangeResult>> changeBoth({
+      Future<void> Function(Map<String, DriveKeyChangeResult>, Set<String>)?
+          onSaved,
+    }) =>
+        changer.change(
+          wallet: wallet,
+          profileKey: deviceKey,
+          currentPassword: 'old',
+          newPassword: 'new',
+          driveIds: [_drive, second],
+          onSaved: onSaved,
+        );
+
+    Future<Set<String>> savedIds() async => {
+          for (final c in await db.driveDao.keyChanges(profileKey: deviceKey))
+            c.driveId
+        };
+
+    test('every change is saved before the first is sent', () async {
+      await driveWith('old');
+      await driveWith('old', id: second);
+      Set<String>? savedThen;
+      Set<String>? told;
+      int? sentThen;
+
+      final results = await changeBoth(onSaved: (settled, saved) async {
+        savedThen = await savedIds();
+        told = saved;
+        sentThen = poster.recordAttempts;
+        expect(settled, isEmpty);
+      });
+
+      expect(savedThen, {_drive, second});
+      expect(told, {_drive, second});
+      expect(sentThen, 0);
+      expect(results, {
+        _drive: DriveKeyChangeResult.done,
+        second: DriveKeyChangeResult.done,
+      });
+    });
+
+    test(
+        'closed while the first drive is sent: the next session finishes '
+        'every drive, without either password', () async {
+      await driveWith('old');
+      await driveWith('old', id: second);
+      poster.holdRecord = Completer<void>();
+      unawaited(changeBoth());
+      while (poster.recordAttempts == 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+
+      // The tab is gone: a new one, with what is on disk.
+      poster.holdRecord = null;
+      now = now.add(const Duration(hours: 2));
+      final next = build();
+      for (var pass = 0; pass < 2; pass++) {
+        await next.resume(wallet: wallet, profileKey: deviceKey);
+      }
+
+      expect(await savedIds(), isEmpty);
+      for (final id in [_drive, second]) {
+        final ring =
+            await db.driveDao.getDriveKeyRing(id, profileKey: deviceKey);
+        expect(ring!.keys, hasLength(2), reason: id);
+      }
+      expect({for (final d in poster.drives) d.entity.id}, {_drive, second});
+    });
+
+    test('a refused drive is told, and the other is saved and changed',
+        () async {
+      await driveWith('old');
+      await driveWith('another', id: second);
+      Map<String, DriveKeyChangeResult>? settledThen;
+
+      final results = await changeBoth(onSaved: (settled, saved) async {
+        settledThen = settled;
+        expect(saved, {_drive});
+      });
+
+      expect(settledThen, {second: DriveKeyChangeResult.otherPassword});
+      expect(results, {
+        _drive: DriveKeyChangeResult.done,
+        second: DriveKeyChangeResult.otherPassword,
+      });
+    });
+
+    test('what runs once they are saved failing stops nothing', () async {
+      await driveWith('old');
+      await driveWith('old', id: second);
+      final results =
+          await changeBoth(onSaved: (_, __) async => throw StateError('no'));
+      expect(results.values, everyElement(DriveKeyChangeResult.done));
+    });
+
+    test('a sync that finishes one first: it is done, and sent once', () async {
+      await driveWith('old');
+      await driveWith('old', id: second);
+      final results = await changeBoth(onSaved: (_, __) async {
+        for (var pass = 0; pass < 2; pass++) {
+          await changer.resume(wallet: wallet, profileKey: deviceKey);
+        }
+      });
+      expect(results.values, everyElement(DriveKeyChangeResult.done));
+      expect(poster.recordAttempts, 2);
+    });
+
+    test('a save that fails keeps none of them', () async {
+      await driveWith('old');
+      await driveWith('old', id: second);
+      DriveKeyChangeInProgress changeOf(String id) => DriveKeyChangeInProgress(
+            driveId: id,
+            key: DriveKeyVersion(
+                '9f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b19', List.filled(32, 7)),
+            record: SealedDriveKeyRecord('9f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b19',
+                Uint8List(12), Uint8List(40)),
+            step: DriveKeyChangeStep.saved,
+            createdAt: now,
+          );
+      for (final key in [deviceKey, null]) {
+        // On disk, then in memory: the second drive's write fails.
+        var checks = 0;
+        await expectLater(
+          db.driveDao.saveKeyChanges(
+            [changeOf(_drive), changeOf(second)],
+            profileKey: key,
+            onlyIf: () => ++checks > 3 || (key != null && checks > 1)
+                ? throw StateError('disk full')
+                : true,
+          ),
+          throwsStateError,
+        );
+        expect(await savedIds(), isEmpty);
+      }
+    });
+
+    test('a change saved first by another call is never replaced', () async {
+      await driveWith('old');
+      DriveKeyChangeInProgress changeTo(String keyId) =>
+          DriveKeyChangeInProgress(
+            driveId: _drive,
+            key: DriveKeyVersion(keyId, List.filled(32, 7)),
+            record: SealedDriveKeyRecord(keyId, Uint8List(12), Uint8List(40)),
+            step: DriveKeyChangeStep.saved,
+            createdAt: now,
+          );
+      const first = '9f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b19';
+      await db.driveDao.saveKeyChange(changeTo(first), profileKey: deviceKey);
+      expect(
+          await db.driveDao.saveKeyChanges(
+              [changeTo('8f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b18')],
+              profileKey: deviceKey),
+          isEmpty);
+      expect(await db.driveDao.keyChangeKeyId(_drive), first);
     });
   });
 }

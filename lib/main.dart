@@ -11,6 +11,7 @@ import 'package:ardrive/core/upload/metadata_write_cost.dart';
 import 'package:ardrive/components/drive_fingerprint.dart';
 import 'package:ardrive/locked_drives/domain/drive_unlock_session.dart';
 import 'package:ardrive/locked_drives/domain/drive_key_records.dart';
+import 'package:ardrive/locked_drives/domain/drive_key_change_follow_up.dart';
 import 'package:ardrive/locked_drives/domain/drive_password_change.dart';
 import 'package:ardrive/locked_drives/domain/pending_sign_in_password.dart';
 import 'package:ardrive/locked_drives/domain/drive_unlocker.dart';
@@ -49,6 +50,7 @@ import 'package:ardrive/misc/resources.dart';
 import 'package:ardrive/models/database/database_helpers.dart';
 import 'package:ardrive/pages/database_unavailable/database_unavailable_app.dart';
 import 'package:ardrive/permanence/permanence_cache.dart';
+import 'package:ardrive/services/arconnect/arconnect_wallet.dart';
 import 'package:ardrive/services/authentication/biometric_authentication.dart';
 import 'package:ardrive/services/config/config_fetcher.dart';
 import 'package:ardrive/shared/blocs/banner/app_banner_bloc.dart';
@@ -83,6 +85,7 @@ import 'package:ardrive_uploader/ardrive_uploader.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:ario_sdk/ario_sdk.dart';
 import 'package:arweave/arweave.dart';
+import 'package:cryptography/cryptography.dart' show SecretKey;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -662,6 +665,17 @@ class AppState extends State<App> {
           ),
         ),
         RepositoryProvider(
+          create: (context) => DriveKeyChangeFollowUp(
+            resume: () async {
+              final auth = context.read<ArDriveAuth>();
+              final user = auth.currentUser;
+              // A browser wallet's change goes on when the person acts.
+              if (user.wallet is ArConnectWallet) return const {};
+              return _goOnWithKeyChanges(auth, user.wallet, user.cipherKey);
+            },
+          ),
+        ),
+        RepositoryProvider(
           create: (_) => SyncRepository(
             arweave: arweave,
             configService: configService,
@@ -676,17 +690,11 @@ class AppState extends State<App> {
             // goes on when the person acts. Once the last one finishes, a
             // sign-in password waiting on them takes over.
             resumeKeyChanges: (wallet, cipherKey) async {
-              final auth = _.read<ArDriveAuth>();
-              final results = await drivePasswordChange.resume(
-                  wallet: wallet, profileKey: cipherKey, mayAskWallet: false);
-              await finishResumedKeyChanges(
-                session: driveUnlocker.session,
-                auth: auth,
-                tabs: DeviceTabs.instance,
-                ownerAddress: await wallet.getAddress(),
-                results: results,
-                isSaved: (id) => db.driveDao.hasKeyChange(id),
-              );
+              final followUp = _.read<DriveKeyChangeFollowUp>();
+              final results = await _goOnWithKeyChanges(
+                  _.read<ArDriveAuth>(), wallet, cipherKey);
+              // No later sync comes on its own: looked at again until done.
+              if (wallet is! ArConnectWallet) followUp.saw(results);
             },
           ),
         ),
@@ -806,4 +814,24 @@ class AppState extends State<App> {
           ),
         ),
       ];
+}
+
+/// Goes on with the password changes saved on this device, and settles what
+/// waited on those that finished. Never makes a browser wallet ask.
+Future<Map<String, DriveKeyChangeResult>> _goOnWithKeyChanges(
+  ArDriveAuth auth,
+  Wallet wallet,
+  SecretKey? cipherKey,
+) async {
+  final results = await drivePasswordChange.resume(
+      wallet: wallet, profileKey: cipherKey, mayAskWallet: false);
+  await finishResumedKeyChanges(
+    session: driveUnlocker.session,
+    auth: auth,
+    tabs: DeviceTabs.instance,
+    ownerAddress: await wallet.getAddress(),
+    results: results,
+    isSaved: (id) => db.driveDao.hasKeyChange(id),
+  );
+  return results;
 }

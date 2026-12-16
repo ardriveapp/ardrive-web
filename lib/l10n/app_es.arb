@@ -3821,7 +3821,7 @@
   "@shareDriveIncludeKeyInLink": {
     "description": "Checkbox that embeds the drive key in the share link instead of handing it over separately"
   },
-  "shareDriveKeyInLinkWarning": "Cualquiera que tenga este enlace podrá abrir todos los archivos de la unidad, incluidos los que se añadan más adelante. La clave de una unidad no se puede cambiar.",
+  "shareDriveKeyInLinkWarning": "Cualquiera que tenga este enlace podrá abrir todos los archivos de la unidad, y los que se añadan más adelante hasta que cambies la contraseña de la unidad.",
   "@shareDriveKeyInLinkWarning": {
     "description": "Warning shown when the sharer chooses to embed the drive key in the link"
   },
@@ -3837,7 +3837,7 @@
   "@shareFolderIncludeKeyInLink": {
     "description": "Checkbox that embeds the drive key in a folder share link. Says drive key because there is no folder key: it is the key of the whole drive"
   },
-  "shareFolderKeyInLinkWarning": "Cualquiera que tenga este enlace podrá abrir todo lo que hay en '{driveName}', no solo esta carpeta, incluidos los archivos que se añadan más adelante. La clave de una unidad no se puede cambiar.",
+  "shareFolderKeyInLinkWarning": "Cualquiera que tenga este enlace podrá abrir todo lo que hay en '{driveName}', no solo esta carpeta, y los archivos que se añadan más adelante hasta que cambies la contraseña de la unidad.",
   "@shareFolderKeyInLinkWarning": {
     "description": "Warning shown when the sharer chooses to embed the drive key in a folder share link",
     "placeholders": {

@@ -182,7 +182,8 @@ class ChangeDrivePasswordState extends Equatable {
 /// Change drive password: checks the passwords, reads the cost, runs
 /// [DrivePasswordChange] on every private drive of the account, tells the
 /// other tabs, and for an account that signs in with its password, changes
-/// that last, once every drive has.
+/// that once every drive's change is saved on this device, before any is
+/// sent: a tab closed from then on leaves one password for everything.
 ///
 /// The passwords are held only while the dialog is open, for Try again.
 class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
@@ -194,7 +195,9 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
     required MetadataWriteCostReader costReader,
     required DeviceTabs tabs,
     required bool Function() ownsDatabase,
+    void Function()? onFinishing,
   })  : _change = change,
+        _onFinishing = onFinishing,
         _driveDao = driveDao,
         _session = session,
         _auth = auth,
@@ -210,6 +213,9 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
   final MetadataWriteCostReader _costReader;
   final DeviceTabs _tabs;
   final bool Function() _ownsDatabase;
+
+  /// Called when a run ends with drives still finishing.
+  final void Function()? _onFinishing;
 
   String? _current;
   String? _new;
@@ -495,6 +501,66 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
     ));
   }
 
+  /// Every change is saved and nothing is sent yet: the new password becomes
+  /// the sign-in password now, if every drive is to change and all of it is
+  /// on disk, so closing the tab while the drives change never leaves the
+  /// old one signing in to drives that have the new one. Otherwise
+  /// [_finish] decides, once the results are in.
+  Future<void> _replaceSignInPasswordOnceSaved(
+    Map<String, DriveKeyChangeResult> settled,
+    Set<String> saved,
+  ) async {
+    if (isClosed || !_signsInWithIt) return;
+    final outcomes = {
+      ...state.results,
+      for (final e in settled.entries) e.key: outcomeOf(e.value),
+      for (final id in saved) id: DrivePasswordOutcome.finishing,
+    };
+    final every = outcomes.values.every((o) =>
+        o == DrivePasswordOutcome.changed ||
+        o == DrivePasswordOutcome.otherPassword ||
+        o == DrivePasswordOutcome.finishing);
+    if (!every) return;
+    final address = _auth.currentUser.walletAddress;
+    _session.clearPendingSignInPassword(address);
+    await _replaceWhileOnDisk(
+      address: address,
+      password: _new!,
+      driveIds: {
+        for (final e in outcomes.entries)
+          if (e.value == DrivePasswordOutcome.finishing) e.key
+      },
+    );
+  }
+
+  /// Makes [password] [address]'s sign-in password while the changes of
+  /// [driveIds] stay on disk. True once it is; null when one of them isn't
+  /// on disk, and false when another account signed in meanwhile.
+  ///
+  /// A Forget, here or announced by another tab, waits until the password
+  /// is replaced.
+  Future<bool?> _replaceWhileOnDisk({
+    required String address,
+    required String password,
+    required Set<String> driveIds,
+  }) =>
+      _driveDao.whileKeyChangesOnDisk(
+        driveIds,
+        profileKey: _auth.currentUser.cipherKey,
+        run: () async {
+          // Checked in the same step as the call, which reads the
+          // signed-in user before it awaits anything: a switch while this
+          // waited its turn leaves the other account's password alone.
+          final now = _auth.currentUser;
+          if (now.walletAddress != address) return false;
+          // Replaced already (before the drives were sent, or on an earlier
+          // pass): nothing to replace.
+          if (now.password == password) return true;
+          await _auth.replaceSignInPassword(password);
+          return true;
+        },
+      );
+
   Future<void> _run({Set<String>? only}) async {
     emit(state.copyWith(step: ChangeDrivePasswordStep.changing));
     final user = _auth.currentUser;
@@ -506,8 +572,9 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
 
     Map<String, DriveKeyChangeResult> results;
     try {
+      final lockedResults = await _lockedResults(ids.where(locked.contains));
       results = {
-        ...await _lockedResults(ids.where(locked.contains)),
+        ...lockedResults,
         ...await _change.change(
           wallet: user.wallet,
           profileKey: user.cipherKey,
@@ -518,6 +585,8 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
               if (!locked.contains(id)) id
           ],
           headers: state.cost?.headers ?? const {},
+          onSaved: (settled, saved) => _replaceSignInPasswordOnceSaved(
+              {...lockedResults, ...settled}, saved),
         ),
       };
     } catch (e, stackTrace) {
@@ -618,7 +687,11 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
 
     bool? signInChanged;
     var signInFailed = false;
-    if (_signsInWithIt) {
+    if (user.password == password) {
+      // Replaced once the changes were saved, whatever became of them since.
+      _session.clearPendingSignInPassword(address);
+      signInChanged = true;
+    } else if (_signsInWithIt) {
       final finishing = {
         for (final e in outcomes.entries)
           if (e.value == DrivePasswordOutcome.finishing) e.key
@@ -639,27 +712,10 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
       if (replace) {
         _session.clearPendingSignInPassword(address);
         try {
-          // Only while what's finishing stays on disk: a Forget, here or
-          // announced by another tab, waits until the password is
-          // replaced. Null: one left the disk first, so it ends with this
-          // tab, and the sign-in password waits after all.
-          final replaced = await _driveDao.whileKeyChangesOnDisk(
-            finishing,
-            profileKey: user.cipherKey,
-            run: () async {
-              // Checked in the same step as the call, which reads the
-              // signed-in user before it awaits anything: a switch while
-              // this waited its turn leaves the other account's password
-              // alone.
-              final now = _auth.currentUser;
-              if (now.walletAddress != address) return false;
-              // Replaced on an earlier pass (Try again after finishing):
-              // already the sign-in password, so nothing to replace.
-              if (now.password == password) return true;
-              await _auth.replaceSignInPassword(password);
-              return true;
-            },
-          );
+          // Null: one left the disk first, so it ends with this tab, and
+          // the sign-in password waits after all.
+          final replaced = await _replaceWhileOnDisk(
+              address: address, password: password, driveIds: finishing);
           if (replaced == true) {
             signInChanged = true;
           } else {
@@ -684,6 +740,9 @@ class ChangeDrivePasswordCubit extends Cubit<ChangeDrivePasswordState> {
         _session.clearPendingSignInPassword(address);
         signInChanged = false;
       }
+    }
+    if (outcomes.containsValue(DrivePasswordOutcome.finishing)) {
+      _onFinishing?.call();
     }
     if (isClosed) return;
     emit(state.copyWith(

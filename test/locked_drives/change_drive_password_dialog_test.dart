@@ -171,6 +171,7 @@ void main() {
           newPassword: any(named: 'newPassword'),
           driveIds: any(named: 'driveIds'),
           headers: any(named: 'headers'),
+          onSaved: any(named: 'onSaved'),
         )).thenAnswer((invocation) async {
       final ids = invocation.namedArguments[#driveIds] as List<String>;
       return {
