@@ -307,6 +307,10 @@ class _PublishedViewState extends State<PublishedView> {
 
   bool _earlierPagesAsked = false;
 
+  /// The earlier versions of an app known to have a password of their own:
+  /// one may have been published before the app got one.
+  final Set<String> _earlierWithPassword = {};
+
   /// [_earlierKeys] of a private drive, folder or app, asked for once its
   /// earlier versions are shown: an update after the drive's password
   /// changed has another key than the versions before it. A version none of
@@ -314,9 +318,9 @@ class _PublishedViewState extends State<PublishedView> {
   /// land its visitor on the unlock screen. One the gateway didn't give is
   /// asked for again the next time they are shown.
   Future<void> _checkEarlierPages() async {
-    if (_earlierPagesAsked || !_isPrivatePage || !_keyChecked || _locked) {
-      return;
-    }
+    if (_earlierPagesAsked || !_isPrivatePage || !_keyChecked) return;
+    // Nothing opens a locked page. An app's password is public to read.
+    if (_locked && !_isApp) return;
     _earlierPagesAsked = true;
     final repository = context.read<PublicationRepository>();
     final driveDao = context.read<DriveDao>();
@@ -340,6 +344,12 @@ class _PublishedViewState extends State<PublishedView> {
                 .config
                 .sealed
                 ?.settings;
+        if (version.isApp &&
+            settings != null &&
+            slotsOf(settings, allowApp: true)
+                .any((slot) => slot['type'] == 'password')) {
+          _earlierWithPassword.add(version.txId);
+        }
         if (ring != null && settings != null) {
           final found = await ownerPublicationKeyOnRing(settings, ring,
               allowApp: version.isApp);
@@ -380,10 +390,9 @@ class _PublishedViewState extends State<PublishedView> {
 
   /// Whether an earlier version's link can be opened: a private file's only
   /// with its own keys, once found, and so a private page's. Without its key,
-  /// one with a password opens on its unlock screen.
+  /// one with a password of its own opens on its unlock screen.
   bool _canOpenEarlier(String txId) => _isPrivateFile || _isPrivatePage
-      ? _earlierKeys[txId] != null ||
-          (_hasPassword && (_locked || _earlierKeys.containsKey(txId)))
+      ? _earlierKeys[txId] != null || _earlierWithPassword.contains(txId)
       : _canOpen;
 
   @override
