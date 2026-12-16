@@ -110,19 +110,15 @@ class GhostFixerCubit extends Cubit<GhostFixerState> {
 
       emit(GhostFixerRepairInProgress());
 
+      // Outside the transaction: see DriveWriteKeys.forDrive.
+      final targetDrive =
+          await _driveDao.driveById(driveId: ghostFolder.driveId).getSingle();
+      final writeKey = targetDrive.isPrivate
+          ? await DriveWriteKeys(driveDao: _driveDao)
+              .forDrive(ghostFolder.driveId, profileKey: profile.user.cipherKey)
+          : null;
+
       await _driveDao.transaction(() async {
-        final targetDrive =
-            await _driveDao.driveById(driveId: ghostFolder.driveId).getSingle();
-        final targetFolder = await _driveDao
-            .folderById(folderId: ghostFolder.parentFolderId!)
-            .getSingle();
-
-        final writeKey = targetDrive.isPrivate
-            ? await DriveWriteKeys(driveDao: _driveDao).forDrive(
-                targetFolder.driveId,
-                profileKey: profile.user.cipherKey)
-            : null;
-
         final folder = FolderEntry(
           id: ghostFolder.id,
           driveId: ghostFolder.driveId,

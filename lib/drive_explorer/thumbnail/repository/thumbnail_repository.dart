@@ -318,6 +318,10 @@ class ThumbnailRepository {
       }
     }
 
+    // Before the transaction, not in it: see DriveWriteKeys.forDrive.
+    final metadataWriteKey =
+        drive.isPrivate ? await _writeKeyFor(drive.id, fileEntry.id) : null;
+
     await _driveDao.transaction(() async {
       final thumbnailData = {
         'variants': [
@@ -334,11 +338,8 @@ class ThumbnailRepository {
       final fileEntity = fileEntry.asEntity();
       // The thumbnails are under the contents' key, where readers look for
       // them; the details, like every edit, under the drive's newest key.
-      SecretKey? metadataKey;
-      if (drive.isPrivate) {
-        metadataKey = await (await _writeKeyFor(drive.id, fileEntry.id))
-            .forFileEdit(fileEntity, ids: _keyIdsOf(fileEntry));
-      }
+      final metadataKey = await metadataWriteKey?.forFileEdit(fileEntity,
+          ids: _keyIdsOf(fileEntry));
 
       final fileDataItem = await _arweaveService.prepareEntityDataItem(
         fileEntity,

@@ -61,6 +61,7 @@ import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:rxdart/rxdart.dart';
 
 class AppRouterDelegate extends RouterDelegate<AppRoutePath>
     with ChangeNotifier, PopNavigatorRouterDelegateMixin<AppRoutePath> {
@@ -1051,8 +1052,14 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
                         tabVisibility: TabVisibilitySingleton(),
                         userPreferencesRepository:
                             context.read<UserPreferencesRepository>(),
-                        lockedForChangedKey:
-                            context.read<ProfileCubit>().lockedForChangedKey,
+                        // In another tab, or on another device.
+                        lockedForChangedKey: Rx.merge([
+                          context.read<ProfileCubit>().lockedForChangedKey,
+                          context
+                              .read<DriveUnlocker>()
+                              .changedElsewhere
+                              .map((driveId) => [driveId]),
+                        ]),
                       ),
                     ),
                     BlocProvider(

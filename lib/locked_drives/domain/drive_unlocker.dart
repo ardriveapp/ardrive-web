@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -1095,14 +1096,13 @@ class DriveUnlocker {
         // drive whose password went back.
         return false;
       }
-      final unknown = [
-        for (final r in postedKeyIds.entries)
-          if (!known.contains(r.key) &&
-              !ignored.contains(r.value) &&
-              r.value != ownChange &&
-              ring?.byId(r.value) == null)
-            r.key,
-      ];
+      final unknown = _recordsNotHeld(
+        postedKeyIds,
+        ring,
+        known: known,
+        ignored: ignored,
+        ownChange: ownChange,
+      );
       if (unknown.isNotEmpty) {
         stale = true;
         staleBecause.addAll(unknown);
@@ -1266,6 +1266,107 @@ class DriveUnlocker {
       if (identical(_driveLocks[driveId], done)) _driveLocks.remove(driveId);
     });
     return result;
+  }
+
+  /// The posted records that name a key this device can't account for: a
+  /// password change made elsewhere.
+  ///
+  /// [known] were seen by the last unlock and not opened (another
+  /// password's, or junk), [ignored] the user dismissed, and [ownChange] is
+  /// this device's own change on its way.
+  static List<String> _recordsNotHeld(
+    Map<String, String> postedKeyIds,
+    DriveKeyRing? ring, {
+    required Set<String> known,
+    required Set<String> ignored,
+    required String? ownChange,
+  }) =>
+      [
+        for (final r in postedKeyIds.entries)
+          if (!known.contains(r.key) &&
+              !ignored.contains(r.value) &&
+              r.value != ownChange &&
+              ring?.byId(r.value) == null)
+            r.key,
+      ];
+
+  final _changedElsewhere = StreamController<String>.broadcast();
+
+  /// A drive a write was refused on because its password was changed on
+  /// another device ([keyIsCurrentForWrite]). The new password is asked for.
+  Stream<String> get changedElsewhere => _changedElsewhere.stream;
+
+  /// How long one listing of the records answers for: a write of many items
+  /// asks once for each.
+  static const writeCheckLasts = Duration(seconds: 15);
+
+  /// A write never waits longer than this for the listing.
+  static const writeCheckTimeout = Duration(seconds: 10);
+
+  DateTime? _listedForWriteAt;
+
+  /// Whether the key this device writes [driveId] with is still its newest,
+  /// asked just before a write. A password changed on another device is
+  /// otherwise only seen by the next sync, and until then anyone with the
+  /// old key could read what is written here.
+  ///
+  /// When it isn't, the drive is locked as a sync locks it: its key leaves
+  /// memory and [changedElsewhere] says so. When the records can't be read
+  /// the answer is yes, as for a drive already open in a sync: a gateway
+  /// that is down must not stop anyone writing to their own drive.
+  Future<bool> keyIsCurrentForWrite(
+    String driveId, {
+    required SecretKey? profileKey,
+    Duration timeout = writeCheckTimeout,
+  }) async {
+    final reader = _keyRecords;
+    final row = await _driveDao.driveById(driveId: driveId).getSingleOrNull();
+    if (reader == null ||
+        row == null ||
+        row.privacy == DrivePrivacyTag.public) {
+      return true;
+    }
+    if (_session.keyIsStale(driveId)) {
+      // Its key may still be stored on the row, and is still an old one.
+      _changedElsewhere.add(driveId);
+      return false;
+    }
+
+    final generation = _session.unlockGeneration;
+    final now = DateTime.now();
+    final listedAt = _listedForWriteAt;
+    if (listedAt == null || now.difference(listedAt) > writeCheckLasts) {
+      _listedForWriteAt = now;
+      reader.refresh();
+    }
+    final Map<String, String> posted;
+    try {
+      posted =
+          await reader.keyIdsOf(row.ownerAddress, driveId).timeout(timeout);
+    } catch (e) {
+      logger.w('Could not check the key of $driveId before a write: $e');
+      _listedForWriteAt = null;
+      return true;
+    }
+
+    final isCurrent = await _lockedFor(driveId, () async {
+      // Unlocked while the records were listed: with the newest password.
+      if (_session.unlockedSince(driveId, generation)) return true;
+      final unknown = _recordsNotHeld(
+        posted,
+        await _driveDao.getDriveKeyRing(driveId, profileKey: profileKey),
+        known: (await _driveDao.unopenedKeyRecords(driveId)).keys.toSet(),
+        ignored: await _driveDao.ignoredKeyIds(driveId),
+        ownChange: await _driveDao.keyChangeKeyId(driveId),
+      );
+      if (unknown.isEmpty) return true;
+      logger.i('The password of $driveId was changed on another device');
+      await _driveDao.dropDriveKeyFromMemory(driveId);
+      _session.setKeyStale(driveId, true, evidence: unknown);
+      return false;
+    });
+    if (!isCurrent) _changedElsewhere.add(driveId);
+    return isCurrent;
   }
 
   /// The key ids of [driveId]'s posted records, by transaction id. Empty

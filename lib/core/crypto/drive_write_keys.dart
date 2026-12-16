@@ -13,9 +13,17 @@ import 'package:drift/drift.dart' show Value;
 /// losing something: a file whose contents are under a key this device
 /// doesn't hold.
 class DriveWriteKeyException implements Exception {
-  const DriveWriteKeyException(this.message, {this.driveNotAttached = false});
+  const DriveWriteKeyException(
+    this.message, {
+    this.driveNotAttached = false,
+    this.passwordChanged = false,
+  });
 
   final String message;
+
+  /// The drive's password was changed on another device: the key this one
+  /// holds is an old one, and the new password is asked for.
+  final bool passwordChanged;
 
   /// The drive isn't on this device (never attached, or detached since),
   /// rather than locked.
@@ -24,6 +32,13 @@ class DriveWriteKeyException implements Exception {
   @override
   String toString() => 'DriveWriteKeyException: $message';
 }
+
+/// Whether this device's key for [driveId] is still the drive's newest, asked
+/// before a write. See [DriveWriteKeys.keyCheck].
+typedef DriveWriteKeyCheck = Future<bool> Function(
+  String driveId, {
+  required SecretKey? profileKey,
+});
 
 /// The one place a write to a private drive gets its key
 /// (docs/ArweaveFS.md, "Drive key versions"; design D5): every write uses
@@ -42,7 +57,32 @@ class DriveWriteKeys {
   final DriveDao _driveDao;
   final ArDriveCrypto _crypto;
 
+  /// Asked before every write to a private drive, whoever makes it: the
+  /// app's, set at startup ([DriveUnlocker.keyIsCurrentForWrite]). Null where
+  /// there is none, as in a test.
+  static DriveWriteKeyCheck? keyCheck;
+
+  /// Throws [DriveWriteKeyException] when [driveId]'s password was changed
+  /// on another device: anyone who still has the old key could read what is
+  /// written under it.
+  static Future<void> refuseOldKey(
+    String driveId, {
+    required SecretKey? profileKey,
+  }) async {
+    final isCurrent = await keyCheck?.call(driveId, profileKey: profileKey);
+    if (isCurrent == false) {
+      throw const DriveWriteKeyException(
+        'the drive password was changed on another device',
+        passwordChanged: true,
+      );
+    }
+  }
+
   /// The key new writes to [driveId] use, or null for a public drive.
+  ///
+  /// Asks the network first ([refuseOldKey]) and may lock the drive, so
+  /// never call it inside a database transaction: the lock would be rolled
+  /// back with the refused write.
   ///
   /// Throws [DriveWriteKeyException] for a drive that isn't attached (a key
   /// kept in memory after a detach has lost its ring, so it would write
@@ -54,6 +94,8 @@ class DriveWriteKeys {
     String driveId, {
     required SecretKey? profileKey,
   }) async {
+    await refuseOldKey(driveId, profileKey: profileKey);
+    // Read after the check: an Unlock may have landed meanwhile.
     final attached =
         await _driveDao.attachedDriveKeyRing(driveId, profileKey: profileKey);
     if (attached == null) {

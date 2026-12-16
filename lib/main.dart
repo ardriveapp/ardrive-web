@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/components/signing_out_cover.dart';
 import 'package:ardrive/device_unlock/data/device_tabs.dart';
 import 'package:ardrive/gallery/explorer/gallery_tile_size.dart';
@@ -278,6 +279,7 @@ Future<void> _initializeServices() async {
     session: DriveUnlockSession(),
     keyRecords: driveKeyRecords,
   );
+  DriveWriteKeys.keyCheck = driveUnlocker.keyIsCurrentForWrite;
   // A publication uploads nothing, and a live service would ask Turbo for
   // its limits as soon as it is built.
   _turboUpload = config.useTurboUpload && !PublicationMode.isOn

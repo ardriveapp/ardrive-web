@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/authentication/password/new_password.dart'
     show PasswordStrength, assessNewPassword;
 import 'package:ardrive/core/crypto/drive_key_versions.dart';
@@ -853,6 +854,10 @@ class PublishCubit extends Cubit<PublishState> {
     if (profile is! ProfileLoggedIn) return (PublishBlock.locked, '');
     final DriveKeyRing? ring;
     try {
+      // The owner slot is made from the drive key: an old one would open
+      // the new version to anyone who still has it.
+      await DriveWriteKeys.refuseOldKey(drive.id,
+          profileKey: profile.user.cipherKey);
       ring = await _deps.driveDao
           .getDriveKeyRing(drive.id, profileKey: profile.user.cipherKey);
     } catch (e) {
@@ -1903,6 +1908,20 @@ class PublishCubit extends Cubit<PublishState> {
     emit(state.copyWith(checkingWallet: true));
     try {
       if (await _deps.profileCubit.logoutIfWalletMismatch()) return;
+      // Again, as the review may have been open a while.
+      if (isPrivatePage) {
+        await DriveWriteKeys.refuseOldKey(drive.id,
+            profileKey: profile.user.cipherKey);
+      }
+    } on DriveWriteKeyException catch (e) {
+      logger.w('[publication] not published: $e');
+      if (!isClosed) {
+        emit(const PublishState(
+          stage: PublishStage.blocked,
+          blocked: PublishBlock.locked,
+        ));
+      }
+      return;
     } on ArConnectUnavailableException catch (e) {
       // Wander couldn't be reached and the person chose Cancel. Nothing was
       // published: the review stays, to try again or close.

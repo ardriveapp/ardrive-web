@@ -74,17 +74,17 @@ class FolderCreateCubit extends Cubit<FolderCreateState> {
 
       emit(FolderCreateInProgress());
 
+      // Outside the transaction: see DriveWriteKeys.forDrive.
+      final targetDrive =
+          await _driveDao.driveById(driveId: driveId).getSingle();
+      final writeKey = targetDrive.isPrivate
+          ? await DriveWriteKeys(driveDao: _driveDao)
+              .forDrive(driveId, profileKey: profile.user.cipherKey)
+          : null;
+
       await _driveDao.transaction(() async {
-        final targetDrive =
-            await _driveDao.driveById(driveId: driveId).getSingle();
         final targetFolder =
             await _driveDao.folderById(folderId: parentFolderId).getSingle();
-
-        final writeKey = targetDrive.isPrivate
-            ? await DriveWriteKeys(driveDao: _driveDao).forDrive(
-                targetFolder.driveId,
-                profileKey: profile.user.cipherKey)
-            : null;
 
         final newFolderId = await _driveDao.createFolder(
           driveId: targetFolder.driveId,

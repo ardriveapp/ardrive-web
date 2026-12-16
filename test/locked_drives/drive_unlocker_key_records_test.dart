@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/core/crypto/drive_key_argon2id.dart';
+import 'package:ardrive/core/crypto/drive_key_change_state.dart';
 import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/entities/drive_signature_type.dart';
 import 'package:ardrive/entities/entities.dart';
@@ -1208,6 +1209,137 @@ void main() {
       expect(result.opened, isTrue);
       expect(argon2.calls, 0);
       expect((await db.driveDao.getDriveKeyRing(_drive))!.current.id, _keyId1);
+    });
+  });
+
+  group('before a write', () {
+    late List<String> asked;
+    late StreamSubscription<String> sub;
+
+    setUp(() {
+      asked = [];
+      sub = unlocker.changedElsewhere.listen(asked.add);
+    });
+    tearDown(() => sub.cancel());
+
+    /// The drive unlocked and remembered here with "old".
+    Future<PrivateDriveFixture> attached() async {
+      final created = await createdWith('old');
+      onChain(first: created, latest: created);
+      final result = await unlocker.unlock(
+          wallet: wallet,
+          profileKey: deviceKey,
+          driveId: _drive,
+          password: 'old',
+          tryOthers: false);
+      expect(result.openedDriveIds, [_drive]);
+      return created;
+    }
+
+    Future<bool> check() =>
+        unlocker.keyIsCurrentForWrite(_drive, profileKey: deviceKey);
+
+    test('a drive whose password never changed may be written', () async {
+      await attached();
+
+      expect(await check(), isTrue);
+      expect(asked, isEmpty);
+    });
+
+    test(
+        'a password changed on another device refuses the write, drops the '
+        'key and asks for the new password', () async {
+      final created = await attached();
+      await change('new', _keyId1, [await originalOf(created)]);
+
+      expect(await check(), isFalse);
+      await pumpEventQueue();
+
+      expect(asked, [_drive]);
+      expect(session.keyIsStale(_drive), isTrue);
+      expect(await db.driveDao.getDriveKeyFromMemory(_drive), isNull);
+    });
+
+    test(
+        'and stays refused though the old key is still stored, until the new '
+        'password is entered', () async {
+      final created = await attached();
+      await change('new', _keyId1, [await originalOf(created)]);
+      await check();
+      // The listing says nothing now: what was seen still holds.
+      listingFails = true;
+      expect(await check(), isFalse);
+      listingFails = false;
+
+      final result = await unlocker.unlock(
+          wallet: wallet,
+          profileKey: deviceKey,
+          driveId: _drive,
+          password: 'new',
+          tryOthers: false);
+
+      expect(result.openedDriveIds, [_drive]);
+      expect(await check(), isTrue);
+    });
+
+    test('records that cannot be listed do not stop a write', () async {
+      await attached();
+      listingFails = true;
+
+      expect(await check(), isTrue);
+      expect(session.keyIsStale(_drive), isFalse);
+    });
+
+    test('a listing that never answers does not hold a write', () async {
+      await attached();
+      onListed = () => Completer<void>().future;
+
+      expect(
+          await unlocker.keyIsCurrentForWrite(_drive,
+              profileKey: deviceKey, timeout: const Duration(milliseconds: 50)),
+          isTrue);
+    });
+
+    test('this device\'s own change on its way is not a change elsewhere',
+        () async {
+      final created = await attached();
+      final key = await change('new', _keyId1, [await originalOf(created)]);
+      await db.driveDao.saveKeyChange(
+        DriveKeyChangeInProgress(
+          driveId: _drive,
+          key: key,
+          record: SealedDriveKeyRecord(_keyId1, Uint8List(12), Uint8List(40)),
+          step: DriveKeyChangeStep.saved,
+          createdAt: DateTime(2026),
+        ),
+        profileKey: deviceKey,
+      );
+
+      expect(await check(), isTrue);
+    });
+
+    test('an Unlock that lands while the records are listed wins', () async {
+      final created = await attached();
+      await change('new', _keyId1, [await originalOf(created)]);
+      onListed = () async {
+        onListed = null;
+        session.markUnlocked(_drive);
+      };
+
+      expect(await check(), isTrue);
+      expect(session.keyIsStale(_drive), isFalse);
+    });
+
+    test('many writes at once list the records once', () async {
+      await attached();
+      var listings = 0;
+      onListed = () async => listings++;
+
+      for (var i = 0; i < 5; i++) {
+        await check();
+      }
+
+      expect(listings, 1);
     });
   });
 }

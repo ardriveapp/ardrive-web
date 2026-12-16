@@ -302,76 +302,76 @@ class PinFileBloc extends Bloc<PinFileEvent, PinFileState> {
       pinnedDataOwnerAddress: stateAsPinFileFieldsValid.pinnedDataOwnerAddress,
     );
 
-    await _driveDao.transaction(() async {
-      final writeKey =
-          await DriveWriteKeys(driveDao: _driveDao, crypto: _crypto).forDrive(
-        _driveId,
-        profileKey: profileState.user.cipherKey,
-      );
-      final fileKey = await writeKey?.forNewFile(newFileEntity);
+    // Before the transaction, not in it: see DriveWriteKeys.forDrive.
+    await DriveWriteKeys(driveDao: _driveDao, crypto: _crypto)
+        .forDrive(_driveId, profileKey: profileState.user.cipherKey)
+        .then((writeKey) => _driveDao.transaction(() async {
+              final fileKey = await writeKey?.forNewFile(newFileEntity);
 
-      final isAPublicPin = fileKey == null;
+              final isAPublicPin = fileKey == null;
 
-      if (_turboUploadService.useTurboUpload) {
-        final fileDataItem = await _arweave.prepareEntityDataItem(
-          newFileEntity,
-          wallet,
-          key: fileKey,
-          skipSignature: true,
-        );
+              if (_turboUploadService.useTurboUpload) {
+                final fileDataItem = await _arweave.prepareEntityDataItem(
+                  newFileEntity,
+                  wallet,
+                  key: fileKey,
+                  skipSignature: true,
+                );
 
-        if (isAPublicPin) {
-          fileDataItem.addTag(
-            EntityTag.arFsPin,
-            'true',
-          );
-          fileDataItem.addTag(
-            EntityTag.pinnedDataTx,
-            newFileEntity.dataTxId!,
-          );
-        }
+                if (isAPublicPin) {
+                  fileDataItem.addTag(
+                    EntityTag.arFsPin,
+                    'true',
+                  );
+                  fileDataItem.addTag(
+                    EntityTag.pinnedDataTx,
+                    newFileEntity.dataTxId!,
+                  );
+                }
 
-        await fileDataItem.sign(signer);
+                await fileDataItem.sign(signer);
 
-        await _turboUploadService.postDataItem(
-          dataItem: fileDataItem,
-          wallet: profileState.user.wallet,
-        );
-        newFileEntity.txId = fileDataItem.id;
-      } else {
-        final fileDataItem = await _arweave.prepareEntityTx(
-          newFileEntity,
-          wallet,
-          fileKey,
-          skipSignature: true,
-        );
+                await _turboUploadService.postDataItem(
+                  dataItem: fileDataItem,
+                  wallet: profileState.user.wallet,
+                );
+                newFileEntity.txId = fileDataItem.id;
+              } else {
+                final fileDataItem = await _arweave.prepareEntityTx(
+                  newFileEntity,
+                  wallet,
+                  fileKey,
+                  skipSignature: true,
+                );
 
-        if (isAPublicPin) {
-          fileDataItem.addTag(
-            EntityTag.arFsPin,
-            'true',
-          );
-          fileDataItem.addTag(
-            EntityTag.pinnedDataTx,
-            newFileEntity.dataTxId!,
-          );
-        }
+                if (isAPublicPin) {
+                  fileDataItem.addTag(
+                    EntityTag.arFsPin,
+                    'true',
+                  );
+                  fileDataItem.addTag(
+                    EntityTag.pinnedDataTx,
+                    newFileEntity.dataTxId!,
+                  );
+                }
 
-        await fileDataItem.sign(signer);
+                await fileDataItem.sign(signer);
 
-        await _arweave.postTx(fileDataItem);
-        newFileEntity.txId = fileDataItem.id;
-      }
+                await _arweave.postTx(fileDataItem);
+                newFileEntity.txId = fileDataItem.id;
+              }
 
-      await _driveDao.writeFileEntity(
-        newFileEntity,
-        replaceCustomMetadata: true,
-      );
-      await _driveDao.insertFileRevision(newFileEntity.toRevisionCompanion(
-        // FIXME: this is gonna change when we allow to ovewrite an existing file
-        performedAction: RevisionAction.create,
-      ));
-    }).then((value) {
+              await _driveDao.writeFileEntity(
+                newFileEntity,
+                replaceCustomMetadata: true,
+              );
+              await _driveDao
+                  .insertFileRevision(newFileEntity.toRevisionCompanion(
+                // FIXME: this is gonna change when we allow to ovewrite an existing file
+                performedAction: RevisionAction.create,
+              ));
+            }))
+        .then((value) {
       emit(PinFileSuccess(
         id: state.id,
         name: state.name,
