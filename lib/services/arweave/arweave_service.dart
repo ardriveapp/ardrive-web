@@ -2071,15 +2071,26 @@ class ArweaveService {
     try {
       driveOwner ??= await getOwnerForDriveEntityWithId(driveId);
       if (driveOwner == null) return false;
-      final first = await getEarliestDriveTx(driveId, driveOwner);
-      if (first != null && await _opens(first, driveKey)) return true;
-      // A key from between two changes opens none of the drive's first
-      // metadata, only the entry a change wrote under it.
-      for (final keyId in await _laterDriveKeyIds(driveId, driveOwner)) {
-        final entry = await driveEntryUnderKey(driveOwner, driveId, keyId);
-        if (entry != null && await _opens(entry, driveKey)) return true;
-      }
-      return false;
+      final owner = driveOwner;
+      return await () async {
+        final first = await getEarliestDriveTx(driveId, owner);
+        if (first != null && await _opens(first, driveKey)) return true;
+        // A key from between two changes opens none of the drive's first
+        // metadata, only the entry a change wrote under it. One entry that
+        // can't be read skips that key, not the rest.
+        for (final keyId in await _laterDriveKeyIds(driveId, owner)) {
+          try {
+            final entry = await driveEntryUnderKey(owner, driveId, keyId);
+            if (entry != null && await _opens(entry, driveKey)) return true;
+          } catch (e) {
+            logger.i('Could not read the entry of one key of drive $driveId: '
+                '${e.runtimeType}');
+          }
+        }
+        return false;
+      }()
+          // Only which message to show hangs on this: not for long.
+          .timeout(predatesChangeTimeout);
     } catch (e) {
       // Never the key: only that it could not be told.
       logger.i('Could not tell whether a key for drive $driveId is an old one: '
@@ -2097,6 +2108,9 @@ class ArweaveService {
       return false;
     }
   }
+
+  /// How long [driveKeyPredatesChange] looks before saying it can't tell.
+  static const predatesChangeTimeout = Duration(seconds: 10);
 
   /// The most key versions [driveKeyPredatesChange] tries.
   static const predatesChangeMaxKeys = 32;

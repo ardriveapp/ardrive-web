@@ -64,10 +64,15 @@ class _FirstMetadataArweave extends ArweaveService {
               {String? driveId, required String after}) async =>
           (transactions: records, nextCursor: null);
 
+  /// Key ids whose entry can't be read.
+  final failingKeyIds = <String>{};
+
   @override
   Future<TransactionCommonMixin?> driveEntryUnderKey(
-          String owner, String driveId, String keyId) async =>
-      entriesByKeyId[keyId]?.$1;
+      String owner, String driveId, String keyId) async {
+    if (failingKeyIds.contains(keyId)) throw StateError('gateway');
+    return entriesByKeyId[keyId]?.$1;
+  }
 }
 
 /// Telling an old drive link from a wrong key costs requests only for a
@@ -176,6 +181,30 @@ void main() {
       test('the original key still says yes', () async {
         expect(
             await gateway.driveKeyPredatesChange(driveId, drive.key.key,
+                driveOwner: 'o'),
+            isTrue);
+      });
+
+      test('a key whose record has no entry yet: no', () async {
+        gateway.entriesByKeyId.clear();
+        expect(
+            await gateway.driveKeyPredatesChange(driveId, between.key.key,
+                driveOwner: 'o'),
+            isFalse);
+      });
+
+      test('an earlier key that cannot be read does not hide a later one',
+          () async {
+        const unreadable = '0d7c1e52-9b44-4a7e-8f01-6c2b3a9d5e11';
+        gateway.records.insert(
+            0,
+            FakeDriveTx(id: 'record-0', ownerAddress: 'o', tags: {
+              'Entity-Type': 'drive-key',
+              'Drive-Key-Id': unreadable
+            }));
+        gateway.failingKeyIds.add(unreadable);
+        expect(
+            await gateway.driveKeyPredatesChange(driveId, between.key.key,
                 driveOwner: 'o'),
             isTrue);
       });
