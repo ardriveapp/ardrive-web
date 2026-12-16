@@ -510,7 +510,7 @@ Version 3 stays at 3 for an app: `scope.type` gains `app`. A reader that does no
 
 | Key | What it is |
 |---|---|
-| Publication key | 32 random bytes, made when the publication is first published. Every version of the publication keeps it. It decrypts the sealed block |
+| Publication key | 32 random bytes, made when the publication is first published. Every version of the publication keeps it, except that an update made after the drive's password changed has a new one (below). It decrypts the sealed block |
 | Catalog key | 32 random bytes for one catalog. It is inside the sealed block, never in the clear |
 | File keys | The ArFS file keys of the files in scope, derived from the drive key as usual. They are inside the sealed block |
 
@@ -523,6 +523,8 @@ The publication key reaches a visitor in one of three ways:
 The owner gets it from the owner slot, with the drive key.
 
 Anyone who has the publication key can open every version of the publication. A file keeps its key across revisions, so they can also decrypt any revision of a file that was ever in scope. A writer cannot take access back: every version stays on Arweave and keeps its slots. So a writer must not offer to change or remove a password. It may add a password slot to a later version. A later version carries its slots forward byte for byte; a writer never wraps the key again under a key that was already used.
+
+**After the drive's password changes** (see "Drive key versions"), a drive key from before the change still opens the owner slot of every version made before it, and so gives the publication key. An update must not be sealed under that key: whoever holds the old drive key could read files added after the change. So when the previous version's owner slot does not open with the drive's newest key, a writer makes a new publication key for the update, with an owner slot under the newest drive key and no slot carried forward. The `Publication-Id` stays. A password has to be set again, since the writer does not know it. A link made before does not open the new version, through a name either; it still opens the versions it was made for. Later updates keep the new key until the password changes again. A writer must tell the owner.
 
 #### Encodings
 

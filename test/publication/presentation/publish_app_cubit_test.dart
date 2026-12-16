@@ -16,7 +16,8 @@ import 'package:ardrive/drive_state/domain/drive_state_sync_skip_status.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/publication/data/publication_repository.dart';
 import 'package:ardrive/publication/domain/private_app.dart';
-import 'package:ardrive/publication/domain/private_page.dart' show pageSlots;
+import 'package:ardrive/publication/domain/private_page.dart'
+    show ownerPublicationKey, pageSlots;
 import 'package:ardrive/publication/domain/publication_config.dart';
 import 'package:ardrive/publication/domain/publication_publisher.dart';
 import 'package:ardrive/publication/domain/sealed/seal_codec.dart'
@@ -691,6 +692,50 @@ void main() {
       return c;
     }
 
+    final newerDriveKey = DriveKeyVersion(
+        '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10', List.filled(32, 9));
+
+    /// The drive's newest key is another, and the one the app was made with
+    /// is an earlier key on its ring.
+    Future<void> changeDrivePassword() async {
+      await db.driveDao.keepDriveKeyForSession(
+          driveId: _driveId, driveKey: DriveKey(newerDriveKey.key, true));
+      await db.driveDao.putDriveKeyRing(
+        driveId: _driveId,
+        ring: DriveKeyRing.stored(
+          current: newerDriveKey,
+          earlier: [DriveKeyVersion(originalDriveKeyId, List.filled(32, 7))],
+        ),
+      );
+    }
+
+    /// [settings] with a list sealed under [plan]'s key, as published with
+    /// it (the plan's own has this test's short transaction IDs).
+    Future<Map<String, dynamic>> resealed(
+        Map<String, dynamic> settings, PrivateAppPlan plan) async {
+      final sealed = await Sealing().sealBlock(
+          plan.publicationKey,
+          Uint8List.fromList(List.filled(12, 1)),
+          padSealedBlock({
+            'v': 1,
+            'scope': {'type': 'app', 'folderId': _appFolder},
+            'index': 'index.html',
+            'paths': {
+              'index.html': SealedAppEntry(
+                dataTxId: 'D' * 43,
+                size: 1,
+                type: 'text/html',
+                cipher: 'AES256-GCM',
+                iv: Uint8List.fromList(List.filled(12, 3)),
+                key: Uint8List.fromList(List.filled(32, 5)),
+              ).toJson(),
+            },
+          }),
+          settings);
+      when(() => repository.readData('S' * 43)).thenAnswer((_) async => sealed);
+      return settings;
+    }
+
     test('keys this reader does not define are written forward', () async {
       final (settings, first) = await firstVersion(extraBlockKeys: {
         'future': {'a': 1},
@@ -710,23 +755,11 @@ void main() {
     });
 
     test(
-        'an app published before the drive\'s password changed is updated '
-        'with the earlier key that opens it', () async {
+        'an app published before the drive\'s password changed gets a key of '
+        'its own, which the old drive key can not read', () async {
       final (settings, first) =
           await firstVersion(extraBlockKeys: {'x-note': 'kept'});
-      // The password changed since: the drive's newest key is another, and
-      // the one the app was made with is an earlier key on its ring.
-      final newer = DriveKeyVersion(
-          '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10', List.filled(32, 9));
-      await db.driveDao.keepDriveKeyForSession(
-          driveId: _driveId, driveKey: DriveKey(newer.key, true));
-      await db.driveDao.putDriveKeyRing(
-        driveId: _driveId,
-        ring: DriveKeyRing.stored(
-          current: newer,
-          earlier: [DriveKeyVersion(originalDriveKeyId, List.filled(32, 7))],
-        ),
-      );
+      await changeDrivePassword();
       final priced = capture();
 
       final c = await loadedUpdate(settings);
@@ -738,9 +771,65 @@ void main() {
 
       expect(c.state.stage, PublishStage.review, reason: c.state.failure);
       final second = priced.last.privateApp!;
-      expect(second.publicationKey, first.publicationKey);
       // Its sealed list was read with the key that opened its owner slot.
       expect(second.sealedBlock()['x-note'], 'kept');
+      expect(priced.last.publicationId, _publicationId);
+      expect(c.state.hasNewKey, isTrue);
+      expect(c.state.hadPassword, isFalse);
+      expect(second.publicationKey, isNot(first.publicationKey));
+      final updated = {...settings, 'slots': second.slots};
+      expect(
+          await ownerPublicationKey(updated, List.filled(32, 7),
+              allowApp: true),
+          isNull,
+          reason: 'the old drive key opens no slot of it');
+      expect(
+          await ownerPublicationKey(updated, newerDriveKey.bytes,
+              allowApp: true),
+          second.publicationKey);
+
+      // Pricing again keeps the new key.
+      c.back();
+      await c.review();
+      expect(priced.last.privateApp!.publicationKey, second.publicationKey);
+      await c.close();
+
+      // The update after it has nothing to replace.
+      final next = await loadedUpdate(await resealed(updated, second));
+      expect(next.state.stage, PublishStage.look,
+          reason: next.state.blockedReason);
+      expect(next.state.hasNewKey, isFalse);
+      await next.review();
+      expect(priced.last.privateApp!.publicationKey, second.publicationKey);
+      expect(priced.last.privateApp!.slots, second.slots);
+      await next.close();
+    });
+
+    test(
+        'an app with a password asks for it again after the drive\'s password '
+        'changed', () async {
+      final (settings, first) =
+          await firstVersion(password: 'a long password here!');
+      await changeDrivePassword();
+      final priced = capture();
+
+      final c = await loadedUpdate(settings);
+      expect(c.state.stage, PublishStage.look, reason: c.state.blockedReason);
+      expect(c.state.hasNewKey, isTrue);
+      expect(c.state.hadPassword, isTrue);
+      expect(c.state.hasPassword, isFalse);
+      expect(c.state.appOpens, AppOpensWith.password);
+      expect(c.state.lookIsReady, isFalse, reason: 'no password is set yet');
+      c.setPassword('correct horse battery staple wobble');
+      expect(c.state.lookIsReady, isTrue);
+      expect(c.state.appAddsPassword, isFalse,
+          reason: 'the earlier link does not open this version');
+      await c.review();
+
+      expect(c.state.stage, PublishStage.review, reason: c.state.failure);
+      final second = priced.last.privateApp!;
+      expect([for (final s in second.slots) s['type']], ['owner', 'password']);
+      expect(second.slots, isNot(contains(first.slots.last)));
       await c.close();
     });
 

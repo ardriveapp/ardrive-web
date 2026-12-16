@@ -149,6 +149,8 @@ class PublishState extends Equatable {
     this.isPrivatePage = false,
     this.password = '',
     this.hasPassword = false,
+    this.hasNewKey = false,
+    this.hadPassword = false,
     this.weakPasswordAccepted = false,
     this.imageProcessing = false,
     this.checkingWallet = false,
@@ -200,6 +202,15 @@ class PublishState extends Equatable {
   /// Whether the published private page has a password already, which can't
   /// be changed or removed.
   final bool hasPassword;
+
+  /// An update that gives the page a new key, since its drive's password
+  /// changed after the published version was made: links to earlier versions
+  /// don't open this one, and it starts with no password.
+  final bool hasNewKey;
+
+  /// Whether the version [hasNewKey] replaces had a password, which has to
+  /// be set again: the app doesn't know it.
+  final bool hadPassword;
 
   /// Whether the owner confirmed they want [password] although it is weak.
   /// Typing again asks again.
@@ -324,6 +335,8 @@ class PublishState extends Equatable {
   bool get appAddsPassword =>
       isApp &&
       isUpdate &&
+      // A new key: the earlier link doesn't open this version.
+      !hasNewKey &&
       !hasPassword &&
       appOpens == AppOpensWith.password &&
       password.isNotEmpty;
@@ -371,6 +384,8 @@ class PublishState extends Equatable {
     bool? isPrivatePage,
     String? password,
     bool? hasPassword,
+    bool? hasNewKey,
+    bool? hadPassword,
     bool? weakPasswordAccepted,
     bool? imageProcessing,
     bool? checkingWallet,
@@ -418,6 +433,8 @@ class PublishState extends Equatable {
         isPrivatePage: isPrivatePage ?? this.isPrivatePage,
         password: password ?? this.password,
         hasPassword: hasPassword ?? this.hasPassword,
+        hasNewKey: hasNewKey ?? this.hasNewKey,
+        hadPassword: hadPassword ?? this.hadPassword,
         weakPasswordAccepted: weakPasswordAccepted ?? this.weakPasswordAccepted,
         imageProcessing: imageProcessing ?? this.imageProcessing,
         checkingWallet: checkingWallet ?? this.checkingWallet,
@@ -467,6 +484,8 @@ class PublishState extends Equatable {
         isPrivatePage,
         password,
         hasPassword,
+        hasNewKey,
+        hadPassword,
         weakPasswordAccepted,
         imageProcessing,
         checkingWallet,
