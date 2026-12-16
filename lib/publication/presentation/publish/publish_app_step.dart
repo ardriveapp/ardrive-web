@@ -274,6 +274,7 @@ class PublishAppReview extends StatelessWidget {
 
   String _link(AppLocalizations strings) {
     if (!state.isUpdate) return strings.publishReviewNewLink;
+    if (state.hasNewKey) return strings.publishReviewNewKeyLink;
     final moving = names?.state.moving ?? const <ArNSNameRecord>[];
     if (moving.isEmpty) return strings.publishReviewUpdateLink;
     if (moving.length == 1) {

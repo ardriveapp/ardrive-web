@@ -7176,5 +7176,7 @@
   "publishNewKeyPassword": "It had a password. Set it again to keep one.",
   "@publishNewKeyPassword": {"description": "After publishNewKeyNote, when the published version had a password."},
   "publishNewKeyDone": "Earlier links can’t open this version.",
-  "@publishNewKeyDone": {"description": "Under the new link once such an update is published."}
+  "@publishNewKeyDone": {"description": "Under the new link once such an update is published."},
+  "publishReviewNewKeyLink": "A new link with a new key. Earlier links can’t open this version.",
+  "@publishReviewNewKeyLink": {"description": "The Link line of the review step when an update gives a private page or app a new key."}
 }

@@ -340,7 +340,7 @@ void main() {
         );
 
     Future<void> review(WidgetTester tester, List<ArNSNameRecord> following,
-        {bool isUpdate = true}) async {
+        {bool isUpdate = true, bool hasNewKey = false}) async {
       final names = _MockNameCubit();
       whenListen(
         names,
@@ -366,6 +366,7 @@ void main() {
         title: 'Archive',
         cost: _freeCost,
         isUpdate: isUpdate,
+        hasNewKey: hasNewKey,
       ));
       await tester.pumpWidget(app(BlocProvider<ArNSWalletCubit>.value(
         value: wallet,
@@ -395,6 +396,18 @@ void main() {
             'A new link. maya.ar.io moves to it; the current link keeps working.'),
         findsOneWidget,
       );
+    });
+
+    testWidgets('with a new key, never says earlier links keep working',
+        (tester) async {
+      await review(tester, [record('maya')], hasNewKey: true);
+
+      expect(
+          find.text('A new link with a new key. Earlier links can’t open '
+              'this version.'),
+          findsOneWidget);
+      expect(find.textContaining('keeps working'), findsNothing);
+      expect(find.textContaining('moves here'), findsOneWidget);
     });
 
     // A page that already has a name: one row about it, saying what happens
