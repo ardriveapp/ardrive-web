@@ -54,6 +54,8 @@ class DriveRenameCubit extends Cubit<DriveRenameState> {
   }
 
   Future<void> _submit(String newName, bool proceedIfHasConflicts) async {
+    // The same failure twice would otherwise be one state, and not said again.
+    if (state is DriveRenameFailure) emit(DriveRenameInitial());
     try {
       final profile = _profileCubit.state as ProfileLoggedIn;
 

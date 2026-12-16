@@ -30,7 +30,9 @@ import 'package:ardrive/utils/upload_plan_utils.dart';
 import 'package:ardrive_io/ardrive_io.dart';
 import 'package:ardrive_uploader/ardrive_uploader.dart'
     hide TurboUploadTimeoutException, TurboRateLimitException;
+import 'package:cryptography/cryptography.dart';
 import 'package:equatable/equatable.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:reactive_forms/reactive_forms.dart';
@@ -1158,9 +1160,9 @@ class UploadCubit extends Cubit<UploadState> {
   /// Whether a retry is starting, so a second press does nothing.
   bool _retrying = false;
 
-  /// Set once the drive's password was found changed on another device.
-  /// The failed files are sealed with the key their upload began with, so
-  /// they are not sent again even after an Unlock: a new upload is.
+  /// Set once the drive's password was found changed since the upload began.
+  /// The failed files are sealed with the key it began with, so they are not
+  /// sent again even after an Unlock: a new upload is.
   bool _uploadHasOldKey = false;
 
   Future<bool> _retryHasOldKey(List<UploadTask>? tasks) async {
@@ -1168,16 +1170,29 @@ class UploadCubit extends Cubit<UploadState> {
     // only this tab can finish them.
     if (tasks?.any((t) => t.type == UploadType.d2n) ?? false) return false;
     if (_uploadHasOldKey) return true;
+    final profileKey = _auth.currentUser.cipherKey;
     try {
-      await DriveWriteKeys.refuseOldKey(
-        _driveId,
-        profileKey: _auth.currentUser.cipherKey,
-      );
-      return false;
+      await DriveWriteKeys.refuseOldKey(_driveId, profileKey: profileKey);
     } on DriveWriteKeyException catch (e) {
       logger.w('Not retrying the upload: $e');
       return _uploadHasOldKey = true;
     }
+    // The change may be known here already, from a sync or an Unlock since:
+    // the drive's key is then current, and the files' is not.
+    final filesKey =
+        tasks?.map((t) => t.encryptionKey).whereType<SecretKey>().firstOrNull;
+    if (filesKey == null) return false;
+    final current = await DriveWriteKeys(driveDao: _driveDao)
+        .forDrive(_driveId, profileKey: profileKey);
+    if (current != null &&
+        listEquals(
+          await current.key.extractBytes(),
+          await filesKey.extractBytes(),
+        )) {
+      return false;
+    }
+    logger.w('Not retrying the upload: its files have an earlier drive key');
+    return _uploadHasOldKey = true;
   }
 
   /// Sends the failed files again. It waits for whatever is left of the
@@ -1233,6 +1248,17 @@ class UploadCubit extends Cubit<UploadState> {
         controller: controller,
         lastTryStillFinishing: true,
       ));
+    } catch (e, stackTrace) {
+      // Such as a drive locked since. Nothing was sent: the failed files are
+      // kept, and the form must not be left preparing.
+      logger.e('The retry could not start', e, stackTrace);
+      if (!isClosed) {
+        emit(UploadFailure(
+          error: current.error,
+          failedTasks: current.failedTasks,
+          controller: controller,
+        ));
+      }
     } finally {
       _retrying = false;
     }

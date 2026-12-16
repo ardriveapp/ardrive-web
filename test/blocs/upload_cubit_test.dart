@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/turbo/models/free_upload_status.dart';
 import 'dart:io';
@@ -520,6 +521,93 @@ void main() {
             .having((s) => s.retryRefusedReadOnly, 'refused', isTrue)
             .having((s) => s.controller, 'controller', controller),
       );
+    });
+
+    group('on a private drive', () {
+      final driveKey = SecretKey(List.filled(32, 7));
+
+      FileUploadTask failedFile(SecretKey key) => FileUploadTask(
+            file: tNoConflictingFiles.first.ioFile,
+            metadata: ARFSFileUploadMetadata(
+              size: 1,
+              lastModifiedDate: DateTime(2024),
+              dataContentType: 'text/plain',
+              driveId: tDriveId,
+              parentFolderId: tRootFolderId,
+              name: 'file',
+              id: 'file-id',
+              isPrivate: true,
+            ),
+            type: UploadType.turbo,
+            encryptionKey: key,
+            uploadThumbnail: false,
+          );
+
+      setUp(() async {
+        when(() => controller.retryFailedTasks(any(),
+            mayProceed: any(named: 'mayProceed'))).thenAnswer((_) async {});
+        await (db.update(db.drives)..where((d) => d.id.equals(tDriveId))).write(
+            const DrivesCompanion(privacy: Value(DrivePrivacyTag.private)));
+      });
+
+      tearDown(() async {
+        await db.driveDao.clearSessionMemory();
+        await (db.update(db.drives)..where((d) => d.id.equals(tDriveId))).write(
+            const DrivesCompanion(privacy: Value(DrivePrivacyTag.public)));
+      });
+
+      Future<UploadCubit> retried(UploadTask task) async {
+        final cubit = getUploadCubitInstanceWith([]);
+        addTearDown(cubit.close);
+        cubit.emit(UploadFailure(
+          error: UploadErrors.unknown,
+          failedTasks: [task],
+          controller: controller,
+        ));
+        await cubit.retryUploads();
+        return cubit;
+      }
+
+      void nothingSent() => verifyNever(() => controller.retryFailedTasks(any(),
+          mayProceed: any(named: 'mayProceed')));
+
+      test('files sealed with the current key are sent', () async {
+        await db.driveDao.keepDriveKeyForSession(
+            driveId: tDriveId, driveKey: DriveKey(driveKey, true));
+
+        await retried(failedFile(SecretKey(List.filled(32, 7))));
+
+        verify(() => controller.retryFailedTasks(any(),
+            mayProceed: any(named: 'mayProceed'))).called(1);
+      });
+
+      test(
+          'files sealed with an earlier key are not sent, even once the drive '
+          'is unlocked with the new password', () async {
+        await db.driveDao.keepDriveKeyForSession(
+            driveId: tDriveId, driveKey: DriveKey(driveKey, true));
+
+        final cubit = await retried(failedFile(SecretKey(List.filled(32, 6))));
+
+        expect(cubit.state,
+            UploadFailure(error: UploadErrors.drivePasswordChanged));
+        nothingSent();
+      });
+
+      test('a retry that cannot start goes back to the failure, with its files',
+          () async {
+        // No key is held: the drive is locked.
+        final task = failedFile(driveKey);
+        final cubit = await retried(task);
+
+        expect(
+          cubit.state,
+          isA<UploadFailure>()
+              .having((s) => s.controller, 'controller', controller)
+              .having((s) => s.failedTasks, 'files', [task]),
+        );
+        nothingSent();
+      });
     });
 
     blocTest<UploadCubit, UploadState>(

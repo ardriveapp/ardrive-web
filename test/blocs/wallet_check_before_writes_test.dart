@@ -286,6 +286,7 @@ void main() {
       },
       expect: () => [
         isA<DriveRenameFailure>(),
+        isA<DriveRenameInitial>(),
         isA<DriveNameAlreadyExists>(),
         isA<DriveRenameInitial>(),
       ],
