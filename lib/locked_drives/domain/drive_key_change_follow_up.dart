@@ -36,12 +36,14 @@ class DriveKeyChangeFollowUp {
   ];
 
   Timer? _timer;
-  bool _running = false;
   var _step = 0;
 
-  /// [start] was called during a look: its own timer is set, and the look's
-  /// result no longer says there is nothing left.
-  bool _startedDuringLook = false;
+  /// Counts the calls of [start]: a look from before the last one, still
+  /// under way, no longer sets the timer.
+  var _run = 0;
+
+  /// The [_run] a look is under way for, if any.
+  int? _looking;
 
   /// The session it was started in: a sign-out ends it.
   int? _session;
@@ -52,7 +54,7 @@ class DriveKeyChangeFollowUp {
   void saw(Map<String, DriveKeyChangeResult> results) {
     if (!results.values.any(_onItsWay)) return;
     if (_session == DriveKeyArgon2id.generation &&
-        (_running || _timer != null)) {
+        (_looking == _run || _timer != null)) {
       return;
     }
     start();
@@ -61,12 +63,10 @@ class DriveKeyChangeFollowUp {
   /// A change was just made and isn't finished: looks again from the first
   /// wait, whatever it was waiting for.
   void start() {
-    final session = DriveKeyArgon2id.generation;
-    _session = session;
+    _session = DriveKeyArgon2id.generation;
+    _run++;
     _step = 0;
-    // One under way may have listed the changes before this one was saved.
-    _startedDuringLook = _running;
-    _schedule(session);
+    _schedule();
   }
 
   static bool _onItsWay(DriveKeyChangeResult result) => switch (result) {
@@ -77,28 +77,30 @@ class DriveKeyChangeFollowUp {
         _ => false,
       };
 
-  void _schedule(int session) {
+  void _schedule() {
     _timer?.cancel();
     _timer = null;
     if (_step >= _waits.length) return;
-    _timer = Timer(_waits[_step++], () => _look(session));
+    _timer = Timer(_waits[_step++], _look);
   }
 
-  Future<void> _look(int session) async {
+  bool get _signedOut => _session != DriveKeyArgon2id.generation;
+
+  Future<void> _look() async {
     _timer = null;
-    if (session != DriveKeyArgon2id.generation) return;
-    _running = true;
-    _startedDuringLook = false;
+    if (_signedOut) return;
+    final run = _run;
+    _looking = run;
     var again = true;
     try {
       again = (await _resume()).values.any(_onItsWay);
     } catch (e) {
       logger.w('Could not go on with a password change: ${e.runtimeType}');
     } finally {
-      _running = false;
+      if (_looking == run) _looking = null;
     }
-    // Signed out, or started again for another session, meanwhile.
-    if (session != DriveKeyArgon2id.generation || session != _session) return;
-    if (again && !_startedDuringLook) _schedule(session);
+    // Started again meanwhile: that one has its own timer.
+    if (run != _run || _signedOut) return;
+    if (again) _schedule();
   }
 }

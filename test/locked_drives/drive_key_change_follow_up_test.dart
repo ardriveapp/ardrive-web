@@ -112,6 +112,37 @@ void main() {
     });
   });
 
+  test('a slow look from before a restart leaves the new timer alone', () {
+    fakeAsync((async) {
+      final slow = Completer<void>();
+      final at = <Duration>[];
+      late final DriveKeyChangeFollowUp followUp;
+      followUp = DriveKeyChangeFollowUp(
+        resume: () async {
+          at.add(async.elapsed);
+          if (at.length == 1) await slow.future;
+          return {'drive': DriveKeyChangeResult.waiting};
+        },
+        waits: const [
+          Duration(seconds: 1),
+          Duration(seconds: 2),
+          Duration(seconds: 30),
+        ],
+      )..start();
+      async.elapse(const Duration(seconds: 1));
+      followUp.start();
+      // The restarted look ran, and waits its second wait.
+      async.elapse(const Duration(milliseconds: 1500));
+      slow.complete();
+      async.elapse(const Duration(milliseconds: 1500));
+      expect(at, const [
+        Duration(seconds: 1),
+        Duration(seconds: 2),
+        Duration(seconds: 4),
+      ]);
+    });
+  });
+
   test('a look that fails is tried again', () {
     fakeAsync((async) {
       DriveKeyChangeFollowUp(
