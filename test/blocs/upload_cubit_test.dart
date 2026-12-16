@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/turbo/models/free_upload_status.dart';
 import 'dart:io';
 import 'dart:typed_data';
@@ -1511,6 +1512,33 @@ void main() {
               .thenAnswer((_) async => false);
           await cubit.startUpload(uploadPlanForAr: await plan());
           expect(tracker.isUploading, isTrue, reason: 'upload started');
+        });
+
+        test(
+            'a write key refused as the upload starts fails it, and Upload '
+            'works again: the form is never left on signing', () async {
+          when(() => mockUploadRepository.uploadFiles(
+                    files: any(named: 'files'),
+                    targetDrive: any(named: 'targetDrive'),
+                    conflictingFiles: any(named: 'conflictingFiles'),
+                    licenseStateConfigured:
+                        any(named: 'licenseStateConfigured'),
+                    targetFolder: any(named: 'targetFolder'),
+                    uploadMethod: any(named: 'uploadMethod'),
+                    uploadThumbnail: any(named: 'uploadThumbnail'),
+                    paidBy: any(named: 'paidBy'),
+                    compressTextAndCode: any(named: 'compressTextAndCode'),
+                  ))
+              .thenThrow(const DriveWriteKeyException('changed',
+                  passwordChanged: true));
+          final cubit = getUploadCubitInstanceWith(tNoConflictingFiles,
+              activityTracker: tracker);
+          addTearDown(cubit.close);
+
+          await pressUpload(cubit);
+
+          expect(cubit.state, UploadFailure(error: UploadErrors.unknown));
+          expect(tracker.isUploading, isFalse);
         });
 
         test('refused on a drive that turns read-only just before sending',

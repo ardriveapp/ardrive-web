@@ -44,7 +44,7 @@ import 'package:ardrive/services/arconnect/arconnect_prompt.dart';
 import 'package:ardrive/services/license/license.dart';
 import 'package:ardrive/utils/leave_page_guard/leave_page_guard.dart';
 import 'package:ardrive/utils/logger.dart';
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:drift/drift.dart' show Variable;
 import 'package:equatable/equatable.dart';
@@ -1912,6 +1912,15 @@ class PublishCubit extends Cubit<PublishState> {
       if (isPrivatePage) {
         await DriveWriteKeys.refuseOldKey(drive.id,
             profileKey: profile.user.cipherKey);
+        // Changed and unlocked here meanwhile: the slots hold the old key.
+        final ring = await _deps.driveDao
+            .getDriveKeyRing(drive.id, profileKey: profile.user.cipherKey);
+        if (!listEquals(ring?.current.bytes, _driveKey)) {
+          throw const DriveWriteKeyException(
+            'the drive password changed while the review was open',
+            passwordChanged: true,
+          );
+        }
       }
     } on DriveWriteKeyException catch (e) {
       logger.w('[publication] not published: $e');

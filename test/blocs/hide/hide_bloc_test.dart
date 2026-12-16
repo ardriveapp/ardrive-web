@@ -1,3 +1,4 @@
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/blocs/hide/hide_bloc.dart';
@@ -281,6 +282,68 @@ void main() {
       expect(row.driveKeyId, keyId1);
       expect(row.dataDriveKeyId, originalDriveKeyId);
     });
+
+    test(
+        'a key replaced here while the review was open: the item sealed '
+        'under the one before is not posted', () async {
+      costs(_summary(isCovered: true));
+      bloc.add(const HideFileEvent(driveId: driveId, fileId: privateFileId));
+      await bloc.stream
+          .firstWhere((s) => s is ConfirmingHideState && s.summary != null);
+      await db.driveDao.writeDriveEntity(
+        name: 'drive',
+        entity: DriveEntity(
+          id: driveId,
+          name: 'drive',
+          rootFolderId: rootFolderId,
+          privacy: DrivePrivacyTag.private,
+          authMode: DriveAuthModeTag.password,
+        )..ownerAddress = 'owner',
+        driveKey: DriveKey(SecretKey(List.filled(32, 6)), true),
+        profileKey: (profileCubit.state as ProfileLoggedIn).user.cipherKey,
+      );
+      await db.driveDao.putDriveKeyRing(
+        driveId: driveId,
+        ring: DriveKeyRing.stored(
+          current: DriveKeyVersion(
+              '4f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10', List.filled(32, 6)),
+          earlier: [
+            DriveKeyVersion(originalDriveKeyId, original),
+            DriveKeyVersion(keyId1, key1),
+          ],
+        ),
+        profileKey: (profileCubit.state as ProfileLoggedIn).user.cipherKey,
+      );
+
+      bloc.add(const ConfirmUploadEvent());
+      await bloc.stream.firstWhere((s) => s is FailureHideState);
+
+      verifyNever(() => turbo.postDataItem(
+            dataItem: any(named: 'dataItem'),
+            wallet: any(named: 'wallet'),
+            headers: any(named: 'headers'),
+          ));
+    });
+  });
+
+  test(
+      'a password changed on another device while the review was open: '
+      'Confirm posts nothing and fails', () async {
+    costs(_summary(isCovered: true));
+    await confirming();
+    DriveWriteKeys.keyCheck = (_, {required profileKey}) async => false;
+    addTearDown(() => DriveWriteKeys.keyCheck = null);
+
+    bloc.add(const ConfirmUploadEvent());
+    await bloc.stream.firstWhere((s) => s is FailureHideState);
+
+    verifyNever(() => turbo.postDataItem(
+          dataItem: any(named: 'dataItem'),
+          wallet: any(named: 'wallet'),
+          headers: any(named: 'headers'),
+        ));
+    verifyNoWalletPost();
+    expect(await fileHidden(), isFalse);
   });
 
   test('free: written straight away through Turbo, no review', () async {

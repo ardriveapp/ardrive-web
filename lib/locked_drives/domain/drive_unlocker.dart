@@ -1296,6 +1296,12 @@ class DriveUnlocker {
   /// another device ([keyIsCurrentForWrite]). The new password is asked for.
   Stream<String> get changedElsewhere => _changedElsewhere.stream;
 
+  final _lockedByWrite = StreamController<String>.broadcast();
+
+  /// The first of those for a drive, when its key is dropped: a sync then
+  /// shows it locked. Later refusals need no sync of their own.
+  Stream<String> get lockedByWrite => _lockedByWrite.stream;
+
   /// How long one listing of the records answers for: a write of many items
   /// asks once for each.
   static const writeCheckLasts = Duration(seconds: 15);
@@ -1304,6 +1310,10 @@ class DriveUnlocker {
   static const writeCheckTimeout = Duration(seconds: 10);
 
   DateTime? _listedForWriteAt;
+
+  /// Set while the last listing for a write failed: the writes after it go
+  /// ahead at once rather than each wait for a gateway that isn't answering.
+  bool _listingForWriteFailed = false;
 
   /// Whether the key this device writes [driveId] with is still its newest,
   /// asked just before a write. A password changed on another device is
@@ -1337,7 +1347,10 @@ class DriveUnlocker {
     final listedAt = _listedForWriteAt;
     if (listedAt == null || now.difference(listedAt) > writeCheckLasts) {
       _listedForWriteAt = now;
+      _listingForWriteFailed = false;
       reader.refresh();
+    } else if (_listingForWriteFailed) {
+      return true;
     }
     final Map<String, String> posted;
     try {
@@ -1345,7 +1358,8 @@ class DriveUnlocker {
           await reader.keyIdsOf(row.ownerAddress, driveId).timeout(timeout);
     } catch (e) {
       logger.w('Could not check the key of $driveId before a write: $e');
-      _listedForWriteAt = null;
+      _listedForWriteAt = DateTime.now();
+      _listingForWriteFailed = true;
       return true;
     }
 
@@ -1365,7 +1379,10 @@ class DriveUnlocker {
       _session.setKeyStale(driveId, true, evidence: unknown);
       return false;
     });
-    if (!isCurrent) _changedElsewhere.add(driveId);
+    if (!isCurrent) {
+      _lockedByWrite.add(driveId);
+      _changedElsewhere.add(driveId);
+    }
     return isCurrent;
   }
 

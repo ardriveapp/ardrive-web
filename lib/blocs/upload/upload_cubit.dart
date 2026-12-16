@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/blocs/create_manifest/create_manifest_cubit.dart';
@@ -1135,22 +1136,49 @@ class UploadCubit extends Cubit<UploadState> {
     // And last before anything is signed or sent.
     if (_refusedAsReadOnly()) return;
 
-    if (_isUploadFolders) {
-      await _uploadFolders(
-        licenseStateConfigured: licenseStateConfigured,
-      );
-      return;
+    try {
+      if (_isUploadFolders) {
+        await _uploadFolders(
+          licenseStateConfigured: licenseStateConfigured,
+        );
+      } else {
+        await _uploadFiles(
+          licenseStateConfigured: licenseStateConfigured,
+        );
+      }
+    } catch (e, stackTrace) {
+      // It never started (the drive password was changed on another device,
+      // say): nothing was sent, and the form must not be left on "signing".
+      logger.e('The upload could not start', e, stackTrace);
+      _uploadIsInProgress = false;
+      if (!isClosed) _emitError(e);
     }
-
-    await _uploadFiles(
-      licenseStateConfigured: licenseStateConfigured,
-    );
-
-    return;
   }
 
   /// Whether a retry is starting, so a second press does nothing.
   bool _retrying = false;
+
+  /// Set once the drive's password was found changed on another device.
+  /// The failed files are sealed with the key their upload began with, so
+  /// they are not sent again even after an Unlock: a new upload is.
+  bool _uploadHasOldKey = false;
+
+  Future<bool> _retryHasOldKey(List<UploadTask>? tasks) async {
+    // Paid from the wallet, they are on chain under that key already, and
+    // only this tab can finish them.
+    if (tasks?.any((t) => t.type == UploadType.d2n) ?? false) return false;
+    if (_uploadHasOldKey) return true;
+    try {
+      await DriveWriteKeys.refuseOldKey(
+        _driveId,
+        profileKey: _auth.currentUser.cipherKey,
+      );
+      return false;
+    } on DriveWriteKeyException catch (e) {
+      logger.w('Not retrying the upload: $e');
+      return _uploadHasOldKey = true;
+    }
+  }
 
   /// Sends the failed files again. It waits for whatever is left of the
   /// attempt before to stop, so nothing is sent or paid for twice, and a
@@ -1178,6 +1206,11 @@ class UploadCubit extends Cubit<UploadState> {
     _holdUploadingFlag();
     emit(UploadPreparationInProgress());
     try {
+      if (await _retryHasOldKey(current.failedTasks)) {
+        // No files and no controller: there is nothing to retry, only Close.
+        emit(UploadFailure(error: UploadErrors.unknown));
+        return;
+      }
       await controller.retryFailedTasks(
         _auth.currentUser.wallet,
         // Again once the attempt before has stopped: that wait can be long.

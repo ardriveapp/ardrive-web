@@ -579,7 +579,7 @@ class SyncCubit extends Cubit<SyncState> {
 
     /// Drives locked because their password was changed in another tab
     /// ([ProfileCubit.lockedForChangedKey]) or on another device
-    /// ([DriveUnlocker.changedElsewhere]). Each time, a sync shows them as
+    /// ([DriveUnlocker.lockedByWrite]). Each time, a sync shows them as
     /// they now are: read only, with Unlock.
     Stream<List<String>>? lockedForChangedKey,
   })  : _profileCubit = profileCubit,

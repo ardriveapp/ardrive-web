@@ -1330,6 +1330,39 @@ void main() {
       expect(session.keyIsStale(_drive), isFalse);
     });
 
+    test('only the first refusal asks for a sync, every one for the password',
+        () async {
+      final locked = <String>[];
+      final lockedSub = unlocker.lockedByWrite.listen(locked.add);
+      addTearDown(lockedSub.cancel);
+      final created = await attached();
+      await change('new', _keyId1, [await originalOf(created)]);
+
+      for (var i = 0; i < 3; i++) {
+        expect(await check(), isFalse);
+      }
+      await pumpEventQueue();
+
+      expect(locked, [_drive]);
+      expect(asked, [_drive, _drive, _drive]);
+    });
+
+    test('a listing that failed is not waited for again by the next write',
+        () async {
+      await attached();
+      var listings = 0;
+      onListed = () async {
+        listings++;
+        throw Exception('offline');
+      };
+
+      for (var i = 0; i < 3; i++) {
+        expect(await check(), isTrue);
+      }
+
+      expect(listings, 1);
+    });
+
     test('many writes at once list the records once', () async {
       await attached();
       var listings = 0;

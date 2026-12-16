@@ -1057,7 +1057,7 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
                           context.read<ProfileCubit>().lockedForChangedKey,
                           context
                               .read<DriveUnlocker>()
-                              .changedElsewhere
+                              .lockedByWrite
                               .map((driveId) => [driveId]),
                         ]),
                       ),
