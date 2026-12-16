@@ -188,8 +188,10 @@ void main() {
     expect(cubit.state.signInPasswordChanged, isTrue);
     verify(() => auth.replaceSignInPassword('new-password')).called(1);
     final announced =
-        verify(() => tabs.announceForgotten(captureAny())).captured.single;
+        verify(() => tabs.announceKeyChanged(captureAny())).captured.single;
     expect(announced, unorderedEquals([_a, _b]));
+    // Not "Forget on this device", which leaves the old key open there.
+    verifyNever(() => tabs.announceForgotten(any()));
     expect(session.newDrivePassword(_address), 'new-password');
   });
 
@@ -558,7 +560,7 @@ void main() {
       },
       isSaved: (_) async => true,
     );
-    verify(() => tabs.announceForgotten([_a])).called(1);
+    verify(() => tabs.announceKeyChanged([_a])).called(1);
   });
 
   test(
@@ -620,7 +622,7 @@ void main() {
     expect(cubit.state.problem, isNull);
     expect(cubit.state.results[_a], DrivePasswordOutcome.otherPassword);
     expect(session.newDrivePassword(_address), 'new-password');
-    verifyNever(() => tabs.announceForgotten(any()));
+    verifyNever(() => tabs.announceKeyChanged(any()));
   });
 
   test(
@@ -636,7 +638,7 @@ void main() {
     expect(cubit.state.step, ChangeDrivePasswordStep.editing);
     expect(
         cubit.state.problem, ChangeDrivePasswordProblem.wrongCurrentPassword);
-    verifyNever(() => tabs.announceForgotten(any()));
+    verifyNever(() => tabs.announceKeyChanged(any()));
     verifyNever(() => auth.replaceSignInPassword(any()));
   });
 

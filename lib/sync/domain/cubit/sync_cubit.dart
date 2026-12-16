@@ -576,6 +576,11 @@ class SyncCubit extends Cubit<SyncState> {
     required ActivityTracker activityTracker,
     required SyncRepository syncRepository,
     required UserPreferencesRepository userPreferencesRepository,
+
+    /// Drives locked because their password was changed in another tab
+    /// ([ProfileCubit.lockedForChangedKey]). Each time, a sync shows them as
+    /// they now are: read only, with Unlock.
+    Stream<List<String>>? lockedForChangedKey,
   })  : _profileCubit = profileCubit,
         _activityCubit = activityCubit,
         _promptToSnapshotBloc = promptToSnapshotBloc,
@@ -593,12 +598,45 @@ class SyncCubit extends Cubit<SyncState> {
       return;
     }
 
+    // A password changed in another tab: its drives are locked here, and a
+    // sync shows them as they now are (read only, with Unlock).
+    _lockedForChangedKeySub =
+        lockedForChangedKey?.listen((_) => _syncAfterKeyChange());
+
     // Sync the user's drives on start and periodically.
     createSyncStream();
     restartSyncOnFocus();
     // Sync ArConnect
     createArConnectSyncStream();
     restartArConnectSyncOnFocus();
+  }
+
+  StreamSubscription<List<String>>? _lockedForChangedKeySub;
+
+  /// Set when [close] begins, before [isClosed] is.
+  bool _closing = false;
+
+  /// A sync that began before the drives were locked may have read them with
+  /// the old keys, so one more runs after it. One refused (an upload
+  /// running, say) is tried again once it can start, as after an unlock.
+  Future<void> _syncAfterKeyChange({int attempts = 3}) async {
+    await waitCurrentSync();
+    for (var attempt = 0; attempt < attempts; attempt++) {
+      if (attempt > 0) await waitUntilSyncCanStart();
+      // From the start of close(): a sync started while it tears down
+      // would have no token left to cancel it.
+      if (_closing || isClosed) return;
+      if (await startSync(
+        trigger: SyncTrigger.background,
+        skipTabVisibilityCheck: true,
+        askWalletAgain: false,
+      )) {
+        return;
+      }
+      if (!lastStartWasRefused) return;
+    }
+    logger.w('The sync after a password change in another tab was refused; '
+        'the next sync shows the drives as they are.');
   }
 
   /// Waits for the current sync to finish.
@@ -2076,6 +2114,7 @@ class SyncCubit extends Cubit<SyncState> {
   @override
   Future<void> close() async {
     logger.i('Closing SyncCubit instance');
+    _closing = true;
 
     // A timer that fires after a logout would sync the previous wallet's
     // drives into a database that has just been emptied.
@@ -2098,6 +2137,7 @@ class SyncCubit extends Cubit<SyncState> {
 
     await _syncSub?.cancel();
     await _arconnectSyncSub?.cancel();
+    await _lockedForChangedKeySub?.cancel();
     await _restartOnFocusStreamSubscription?.cancel();
     await _restartArConnectOnFocusStreamSubscription?.cancel();
 

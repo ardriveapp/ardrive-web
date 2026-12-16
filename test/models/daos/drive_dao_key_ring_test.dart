@@ -195,6 +195,66 @@ void main() {
     expect(await dao.getDriveKeyRing(driveId, profileKey: deviceKey), isNull);
   });
 
+  test(
+      'a password changed in another tab locks the drive here: stored and '
+      'in-memory keys go, and it is not marked forgotten', () async {
+    await remember(driveId, ring);
+    await remember(otherId, ring);
+    // Kept for the session too, as "Forget on this device" would leave it.
+    expect(await dao.forgetDriveKey(driveId, deviceKey), isTrue);
+    expect(
+        await dao.getDriveKeyRing(driveId, profileKey: deviceKey), isNotNull);
+
+    await dao.lockDriveForChangedKey(driveId);
+
+    expect(await storedRows(driveId), 0);
+    expect((await dao.driveById(driveId: driveId).getSingle()).encryptedKey,
+        isNull);
+    expect(await dao.getDriveKeyRing(driveId, profileKey: deviceKey), isNull);
+    expect(await dao.getDriveKeyRing(driveId), isNull);
+    expect(await dao.getDriveKeyFromMemory(driveId), isNull);
+    expect(await dao.getDriveKey(driveId, deviceKey), isNull);
+    // The other drive keeps its keys.
+    expect(await storedRows(otherId), 2);
+    expect(keysOf(await dao.getDriveKeyRing(otherId, profileKey: deviceKey)),
+        whole);
+  });
+
+  test(
+      'a drive locked for a changed key is not marked forgotten: the new '
+      'key, once entered, is remembered again', () async {
+    await remember(driveId, ring);
+    await dao.lockDriveForChangedKey(driveId);
+    expect(await db.select(db.forgottenDrives).get(), isEmpty);
+
+    final newer = DriveKeyRing.stored(
+        current: DriveKeyVersion(
+            'd8e5f0a3-26d4-4f99-b1a7-a3e2d4c6f805', List.filled(32, 4)),
+        earlier: [original, first, second]);
+    await remember(driveId, newer);
+    await newSession();
+
+    expect(keysOf(await dao.getDriveKeyRing(driveId, profileKey: deviceKey)),
+        keysOf(newer));
+  });
+
+  test(
+      'a drive this tab knew under its original key only is marked changed '
+      'when locked: no sync opens it with that key again', () async {
+    await dao.writeDriveEntity(
+      name: 'drive',
+      entity: entity(driveId),
+      driveKey: DriveKey(original.key, true),
+      profileKey: deviceKey,
+    );
+    expect(await dao.hasKeyVersions(driveId), isFalse);
+
+    await dao.lockDriveForChangedKey(driveId);
+
+    expect(await dao.hasKeyVersions(driveId), isTrue);
+    expect(await dao.getDriveKey(driveId, deviceKey), isNull);
+  });
+
   test('forgetting without the device key deletes the ring unread', () async {
     await remember(driveId, ring);
     await remember(otherId, ring);

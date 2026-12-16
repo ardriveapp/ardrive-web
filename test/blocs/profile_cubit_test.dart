@@ -314,6 +314,8 @@ void main() {
           .thenAnswer((_) async => true);
       when(() => driveDao.forgetStoredDriveKeyUnread(any()))
           .thenAnswer((_) async {});
+      when(() => driveDao.lockDriveForChangedKey(any()))
+          .thenAnswer((_) async {});
       final db = _MockDatabase();
       when(() => db.driveDao).thenReturn(driveDao);
 
@@ -381,6 +383,44 @@ void main() {
           .called(1);
       verify(() => driveDao.forgetDriveKey('drive-b', user.cipherKey))
           .called(1);
+    });
+
+    test(
+        'a password changed there locks the drive here, never keeping the '
+        'old key for the session', () async {
+      final user = _user(balance: 1);
+      await cubit.unlockDefaultProfile(user, ProfileType.json);
+
+      final announced = cubit.lockedForChangedKey.first;
+      messages.add(const KeyChangedInAnotherTab(['drive-a', 'drive-b']));
+      await pumpEventQueue();
+
+      // Said once the keys are gone, for the sync that shows them locked.
+      expect(await announced, ['drive-a', 'drive-b']);
+      verify(() => driveDao.lockDriveForChangedKey('drive-a')).called(1);
+      verify(() => driveDao.lockDriveForChangedKey('drive-b')).called(1);
+      verifyNever(() => driveDao.forgetDriveKey(any(), any()));
+    });
+
+    test('a drive that fails to lock does not leave the others open', () async {
+      when(() => driveDao.lockDriveForChangedKey('drive-a'))
+          .thenThrow(StateError('disk'));
+      final announced = cubit.lockedForChangedKey.first;
+
+      messages.add(const KeyChangedInAnotherTab(['drive-a', 'drive-b']));
+      await pumpEventQueue();
+
+      verify(() => driveDao.lockDriveForChangedKey('drive-b')).called(1);
+      expect(await announced, ['drive-a', 'drive-b']);
+    });
+
+    test('signed out here, a password changed there locks the drive too',
+        () async {
+      messages.add(const KeyChangedInAnotherTab(['drive-a']));
+      await pumpEventQueue();
+
+      verify(() => driveDao.lockDriveForChangedKey('drive-a')).called(1);
+      verifyNever(() => driveDao.forgetStoredDriveKeyUnread(any()));
     });
 
     test('signed out here, a forgotten drive\'s stored key goes unread',

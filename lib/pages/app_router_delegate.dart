@@ -1051,6 +1051,8 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
                         tabVisibility: TabVisibilitySingleton(),
                         userPreferencesRepository:
                             context.read<UserPreferencesRepository>(),
+                        lockedForChangedKey:
+                            context.read<ProfileCubit>().lockedForChangedKey,
                       ),
                     ),
                     BlocProvider(

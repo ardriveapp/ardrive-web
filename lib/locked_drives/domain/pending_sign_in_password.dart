@@ -16,7 +16,7 @@ Future<void> finishResumedKeyChanges({
   required Map<String, DriveKeyChangeResult> results,
   required Future<bool> Function(String driveId) isSaved,
 }) async {
-  tabs.announceForgotten([
+  tabs.announceKeyChanged([
     for (final e in results.entries)
       if (e.value == DriveKeyChangeResult.done) e.key
   ]);
