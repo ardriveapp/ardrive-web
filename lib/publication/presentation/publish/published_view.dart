@@ -242,7 +242,7 @@ class _PublishedViewState extends State<PublishedView> {
       _keyChecked = true;
     });
     // Shown while the key was still being read.
-    
+    if (_showEarlier) await _checkEarlierPages();
   }
 
   Future<void> _checkFile(FileEntry file) async {
