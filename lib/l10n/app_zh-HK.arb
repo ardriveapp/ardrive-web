@@ -3821,7 +3821,7 @@
   "@shareDriveIncludeKeyInLink": {
     "description": "Checkbox that embeds the drive key in the share link instead of handing it over separately"
   },
-  "shareDriveKeyInLinkWarning": "任何擁有此連結的人都可以開啟檔案盤中的所有檔案，包括之後新增的檔案。檔案盤密鑰無法更改。",
+  "shareDriveKeyInLinkWarning": "任何擁有此連結的人都可以開啟檔案盤中的所有檔案，以及在您更改檔案盤密碼之前新增的檔案。",
   "@shareDriveKeyInLinkWarning": {
     "description": "Warning shown when the sharer chooses to embed the drive key in the link"
   },
@@ -3837,7 +3837,7 @@
   "@shareFolderIncludeKeyInLink": {
     "description": "Checkbox that embeds the drive key in a folder share link. Says drive key because there is no folder key: it is the key of the whole drive"
   },
-  "shareFolderKeyInLinkWarning": "任何擁有此連結的人都可以開啟'{driveName}'中的所有內容，而不僅是此資料夾，包括之後新增的檔案。檔案盤密鑰無法更改。",
+  "shareFolderKeyInLinkWarning": "任何擁有此連結的人都可以開啟'{driveName}'中的所有內容，而不僅是此資料夾，以及在您更改檔案盤密碼之前新增的檔案。",
   "@shareFolderKeyInLinkWarning": {
     "description": "Warning shown when the sharer chooses to embed the drive key in a folder share link",
     "placeholders": {

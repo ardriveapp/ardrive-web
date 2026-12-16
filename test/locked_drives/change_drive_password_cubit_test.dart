@@ -67,6 +67,7 @@ void main() {
   late _Tabs tabs;
   late DriveUnlockSession session;
   late bool ownsDatabase;
+  late int followUps;
   late Map<String, DriveKeyChangeResult> results;
   // Whether the current password opens each locked drive; absent: false.
   late Map<String, bool?> lockedOpens;
@@ -103,6 +104,7 @@ void main() {
         costReader: costReader,
         tabs: tabs,
         ownsDatabase: () => ownsDatabase,
+        onFinishing: () => followUps++,
       );
 
   List<String> changedIds() => verify(() => change.change(
@@ -112,6 +114,7 @@ void main() {
         newPassword: any(named: 'newPassword'),
         driveIds: captureAny(named: 'driveIds'),
         headers: any(named: 'headers'),
+        onSaved: any(named: 'onSaved'),
       )).captured.last as List<String>;
 
   void verifyNoChange() => verifyNever(() => change.change(
@@ -121,6 +124,7 @@ void main() {
         newPassword: any(named: 'newPassword'),
         driveIds: any(named: 'driveIds'),
         headers: any(named: 'headers'),
+        onSaved: any(named: 'onSaved'),
       ));
 
   setUp(() async {
@@ -131,6 +135,7 @@ void main() {
     tabs = _Tabs();
     session = DriveUnlockSession();
     ownsDatabase = true;
+    followUps = 0;
     results = {};
     lockedOpens = {};
 
@@ -165,6 +170,7 @@ void main() {
           newPassword: any(named: 'newPassword'),
           driveIds: any(named: 'driveIds'),
           headers: any(named: 'headers'),
+          onSaved: any(named: 'onSaved'),
         )).thenAnswer((invocation) async {
       final ids = invocation.namedArguments[#driveIds] as List<String>;
       return {
@@ -251,6 +257,7 @@ void main() {
           newPassword: 'new-password',
           driveIds: any(named: 'driveIds'),
           headers: {'x-paid-by': 'sharer'},
+          onSaved: any(named: 'onSaved'),
         )).called(1);
   });
 
@@ -903,6 +910,26 @@ void main() {
   });
 
   test(
+      'a change to the password signed in with still finishing: a third '
+      'password waits, and the change is looked at again', () async {
+    when(() => change.savedChangesAllow(
+              wallet: any(named: 'wallet'),
+              profileKey: any(named: 'profileKey'),
+              newPassword: any(named: 'newPassword'),
+              driveIds: any(named: 'driveIds'),
+            ))
+        .thenAnswer(
+            (i) async => i.namedArguments[#newPassword] == 'old-password');
+    final cubit = build();
+    await cubit.submit(
+        currentPassword: 'old-password', newPassword: 'new-password');
+
+    expect(cubit.state.problem, ChangeDrivePasswordProblem.stillFinishing);
+    expect(followUps, 1);
+    verifyNoChange();
+  });
+
+  test(
       'a read-only drive or one changed elsewhere says what happened, and '
       'Try again is not offered for it', () async {
     results[_a] = DriveKeyChangeResult.readOnly;
@@ -938,5 +965,142 @@ void main() {
           walletBalance: any(named: 'walletBalance'),
         )).captured.single as List<int>;
     expect(sizes, List.filled(4, ChangeDrivePasswordCubit.itemSizeEstimate));
+  });
+
+  group('once every change is saved, before any is sent', () {
+    Future<void> save(String driveId) => db.driveDao.saveKeyChange(
+          DriveKeyChangeInProgress(
+            driveId: driveId,
+            key: DriveKeyVersion(
+                '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10', List.filled(32, 5)),
+            record: SealedDriveKeyRecord(
+              '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10',
+              Uint8List.fromList(List.filled(12, 3)),
+              Uint8List.fromList(List.filled(1040, 4)),
+            ),
+            step: DriveKeyChangeStep.saved,
+            createdAt: DateTime.utc(2026, 12, 7),
+          ),
+          profileKey: SecretKey(List.filled(32, 1)),
+        );
+
+    /// The change saves [saved] (those in [onDisk] for real), settles
+    /// [settled], and calls [sending] where the first drive would be sent.
+    void changing({
+      required Set<String> saved,
+      Set<String>? onDisk,
+      Map<String, DriveKeyChangeResult> settled = const {},
+      required void Function() sending,
+    }) {
+      when(() => change.change(
+            wallet: any(named: 'wallet'),
+            profileKey: any(named: 'profileKey'),
+            currentPassword: any(named: 'currentPassword'),
+            newPassword: any(named: 'newPassword'),
+            driveIds: any(named: 'driveIds'),
+            headers: any(named: 'headers'),
+            onSaved: any(named: 'onSaved'),
+          )).thenAnswer((invocation) async {
+        for (final id in onDisk ?? saved) {
+          await save(id);
+        }
+        final onSaved = invocation.namedArguments[#onSaved] as Future<void>
+            Function(Map<String, DriveKeyChangeResult>, Set<String>);
+        await onSaved(settled, saved);
+        sending();
+        return {
+          for (final id in saved) id: results[id] ?? DriveKeyChangeResult.done,
+          ...settled,
+        };
+      });
+    }
+
+    /// As ArDriveAuth: once per session, and the user then has it.
+    List<String> replacing() {
+      final replaced = <String>[];
+      when(() => auth.replaceSignInPassword(any())).thenAnswer((i) async {
+        if (replaced.isNotEmpty) throw StateError('already replaced');
+        replaced.add(i.positionalArguments.single as String);
+        final user = _user(password: replaced.single);
+        when(() => auth.currentUser).thenReturn(user);
+        return user;
+      });
+      return replaced;
+    }
+
+    test(
+        'the sign-in password changes then, so a tab closed while the drives '
+        'change leaves one password for everything', () async {
+      final replaced = replacing();
+      List<String>? whenSending;
+      changing(saved: {_a, _b}, sending: () => whenSending = [...replaced]);
+      final cubit = build();
+      await cubit.submit(
+          currentPassword: 'old-password', newPassword: 'new-password');
+
+      expect(whenSending, ['new-password']);
+      expect(replaced, ['new-password']);
+      expect(cubit.state.signInPasswordChanged, isTrue);
+      expect(cubit.state.signInPasswordFailed, isFalse);
+    });
+
+    test('not when a drive was refused: it keeps the old password', () async {
+      final replaced = replacing();
+      changing(
+          saved: {_a},
+          settled: {_b: DriveKeyChangeResult.reusedPassword},
+          sending: () {});
+      final cubit = build();
+      await cubit.submit(
+          currentPassword: 'old-password', newPassword: 'new-password');
+
+      expect(replaced, isEmpty);
+      expect(cubit.state.signInPasswordChanged, isFalse);
+    });
+
+    test('not then when a change is held in memory only: it ends with the tab',
+        () async {
+      final replaced = replacing();
+      List<String>? whenSending;
+      changing(
+          saved: {_a, _b},
+          onDisk: {_a},
+          sending: () => whenSending = [...replaced]);
+      final cubit = build();
+      await cubit.submit(
+          currentPassword: 'old-password', newPassword: 'new-password');
+
+      expect(whenSending, isEmpty);
+      // Every drive changed in the end, so then.
+      expect(replaced, ['new-password']);
+    });
+
+    test('a drive changed elsewhere after that: the new one still signs in',
+        () async {
+      final replaced = replacing();
+      results[_b] = DriveKeyChangeResult.superseded;
+      changing(saved: {_a, _b}, sending: () {});
+      final cubit = build();
+      await cubit.submit(
+          currentPassword: 'old-password', newPassword: 'new-password');
+
+      expect(replaced, ['new-password']);
+      expect(cubit.state.allChanged, isFalse);
+      expect(cubit.state.signInPasswordChanged, isTrue);
+      expect(session.pendingSignInPassword(_address), isNull);
+    });
+
+    test('drives still finishing at the end are looked at again later',
+        () async {
+      results[_b] = DriveKeyChangeResult.waiting;
+      await build()
+          .submit(currentPassword: 'old-password', newPassword: 'new-password');
+      expect(followUps, 1);
+
+      results.clear();
+      await build()
+          .submit(currentPassword: 'old-password', newPassword: 'new-password');
+      expect(followUps, 1);
+    });
   });
 }

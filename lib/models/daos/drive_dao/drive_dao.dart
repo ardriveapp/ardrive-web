@@ -324,6 +324,39 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     });
   }
 
+  /// Saves [changes] together ([saveKeyChange]): all of them, or on a failure
+  /// none, so a password change cut short never leaves some drives without
+  /// theirs. Returns the drives whose change was saved. Left out: one
+  /// detached meanwhile, and one another call saved a change for first.
+  Future<Set<DriveID>> saveKeyChanges(
+    List<DriveKeyChangeInProgress> changes, {
+    SecretKey? profileKey,
+    bool Function()? onlyIf,
+  }) async {
+    final saved = <DriveID>{};
+    try {
+      await transaction(() async {
+        for (final change in changes) {
+          final free = await keyChangeKeyId(change.driveId) == null;
+          if (free &&
+              await saveKeyChange(change,
+                  profileKey: profileKey, onlyIf: onlyIf)) {
+            saved.add(change.driveId);
+          }
+        }
+      });
+    } catch (_) {
+      // Memory doesn't roll back with the transaction.
+      for (final change in changes) {
+        if (identical(_keyChangesInMemory[change.driveId], change)) {
+          _keyChangesInMemory.remove(change.driveId);
+        }
+      }
+      rethrow;
+    }
+    return saved;
+  }
+
   Future<void> _insertKeyChange(
       DriveKeyChangeInProgress change, SecretBox box) async {
     final driveId = change.driveId;
