@@ -7170,5 +7170,11 @@
   "changeDrivePasswordUsedBefore": "Had this password before",
   "@changeDrivePasswordUsedBefore": {"description": "Change drive password: a drive's status: the new password is one it had before."},
   "changeDrivePasswordNotChanged": "Didn't change",
-  "@changeDrivePasswordNotChanged": {"description": "Change drive password: a drive's status: nothing changed."}
+  "@changeDrivePasswordNotChanged": {"description": "Change drive password: a drive's status: nothing changed."},
+  "publishNewKeyNote": "The drive password changed, so earlier links can’t open this version. Share the new link after you publish.",
+  "@publishNewKeyNote": {"description": "Notice when updating a private page or app whose drive password changed since it was published: the update gets a key of its own."},
+  "publishNewKeyPassword": "It had a password. Set it again to keep one.",
+  "@publishNewKeyPassword": {"description": "After publishNewKeyNote, when the published version had a password."},
+  "publishNewKeyDone": "Earlier links can’t open this version.",
+  "@publishNewKeyDone": {"description": "Under the new link once such an update is published."}
 }

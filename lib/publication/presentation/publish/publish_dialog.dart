@@ -730,6 +730,7 @@ class PublishDialog extends StatelessWidget {
                       // A password added to an app the link opened: the link
                       // it had still opens it.
                       if (state.appAddsPassword) strings.publishAppEarlierLink,
+                      if (state.hasNewKey) strings.publishNewKeyDone,
                       state.method == UploadMethod.ar
                           ? (state.isApp
                               ? strings.publishDoneAppArNote

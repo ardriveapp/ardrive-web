@@ -8793,5 +8793,11 @@
   "changeDrivePasswordUsedBefore": "以前用過此密碼",
   "@changeDrivePasswordUsedBefore": {"description": "Change drive password: a drive's status: the new password is one it had before."},
   "changeDrivePasswordNotChanged": "未更改",
-  "@changeDrivePasswordNotChanged": {"description": "Change drive password: a drive's status: nothing changed."}
+  "@changeDrivePasswordNotChanged": {"description": "Change drive password: a drive's status: nothing changed."},
+  "publishNewKeyNote": "雲端硬碟密碼已更改，因此之前的連結無法開啟此版本。發佈後請分享新連結。",
+  "@publishNewKeyNote": {"description": "Notice when updating a private page or app whose drive password changed since it was published: the update gets a key of its own."},
+  "publishNewKeyPassword": "之前設有密碼。如需保留密碼，請重新設定。",
+  "@publishNewKeyPassword": {"description": "After publishNewKeyNote, when the published version had a password."},
+  "publishNewKeyDone": "之前的連結無法開啟此版本。",
+  "@publishNewKeyDone": {"description": "Under the new link once such an update is published."}
 }

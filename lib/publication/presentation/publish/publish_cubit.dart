@@ -34,7 +34,7 @@ import 'package:ardrive/publication/domain/private_app_review.dart';
 import 'package:ardrive/publication/domain/private_page.dart';
 import 'package:ardrive/publication/domain/publication_images.dart';
 import 'package:ardrive/publication/domain/sealed/seal_codec.dart'
-    show SealError, b64u, maxSlots, unknownBlockKeys;
+    show SealError, b64u, keyBytes, maxSlots, unknownBlockKeys;
 import 'package:ardrive/publication/domain/sealed/sealing.dart' show Sealing;
 import 'package:ardrive/publication/domain/publication_publisher.dart';
 import 'package:ardrive/publication/domain/publication_scope.dart';
@@ -43,7 +43,7 @@ import 'package:ardrive/services/arconnect/arconnect_prompt.dart';
 import 'package:ardrive/services/license/license.dart';
 import 'package:ardrive/utils/leave_page_guard/leave_page_guard.dart';
 import 'package:ardrive/utils/logger.dart';
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:drift/drift.dart' show Variable;
 import 'package:equatable/equatable.dart';
@@ -289,11 +289,14 @@ class PublishCubit extends Cubit<PublishState> {
           ));
           return;
         }
-        final hasPassword = _previousSlots!.any((s) => s['type'] == 'password');
+        final hadPassword = _previousHadPassword;
         next = next.copyWith(
-          hasPassword: hasPassword,
-          // A password can be added once and never taken away.
-          appOpens: isApp && hasPassword ? AppOpensWith.password : null,
+          hasPassword: hadPassword && !_replacesKey,
+          hasNewKey: _replacesKey,
+          hadPassword: hadPassword && _replacesKey,
+          // A password can be added once and never taken away. With a new
+          // key it has to be set again: Password stays chosen and asks.
+          appOpens: isApp && hadPassword ? AppOpensWith.password : null,
         );
       }
       if (isClosed) return;
@@ -825,8 +828,19 @@ class PublishCubit extends Cubit<PublishState> {
   /// The page's key: new for a first version, the owner slot's for an update.
   Uint8List? _publicationKey;
 
-  /// An update's slots, carried forward as they were.
+  /// An update's slots, carried forward as they were. Null for a first
+  /// version, and for an update that replaces the page's key.
   List<Map<String, Object?>>? _previousSlots;
+
+  /// Whether the version an update starts from has a password slot.
+  bool _previousHadPassword = false;
+
+  /// An update of a page whose owner slot only an earlier drive key opens:
+  /// the drive's password changed since. Whoever has that drive key can take
+  /// the page's key from the slot, and with it every version under that key,
+  /// so this version gets a key and slots of its own (docs/ArweaveFS.md,
+  /// "Private publications", Keys).
+  bool _replacesKey = false;
 
   /// The catalog, its key and the files' keys, made again each time the page
   /// is priced, so a publish carries what the drive holds then.
@@ -867,7 +881,8 @@ class PublishCubit extends Cubit<PublishState> {
   }
 
   /// An update keeps the page's key, which its owner slot gives back to the
-  /// drive key, and its slots.
+  /// drive key, and its slots, unless the drive's password changed since
+  /// ([_replacesKey]).
   Future<(PublishBlock, String)?> _recoverPublicationKey() async {
     final sealed = _previousContent?.config.sealed;
     final app = _previousApp;
@@ -891,8 +906,9 @@ class PublishCubit extends Cubit<PublishState> {
             "drive's key, so it can't be updated here.",
       );
     }
+    final List<Map<String, Object?>> slots;
     try {
-      _previousSlots = slotsOf(settings!, allowApp: allowApp);
+      slots = slotsOf(settings!, allowApp: allowApp);
     } on SealError catch (e) {
       // A password slot a gateway made up: never carried into a new version.
       logger.w('[publication] the previous slots were refused: $e');
@@ -919,7 +935,10 @@ class PublishCubit extends Cubit<PublishState> {
       );
     }
     _carriedKeys = carried;
-    _publicationKey = key;
+    _previousHadPassword = slots.any((s) => s['type'] == 'password');
+    _replacesKey = !listEquals(_ownerDriveKey, _driveKey);
+    _previousSlots = _replacesKey ? null : slots;
+    _publicationKey = _replacesKey ? secureRandomBytes(keyBytes) : key;
     return null;
   }
 
@@ -1284,8 +1303,8 @@ class PublishCubit extends Cubit<PublishState> {
         driveKey: _driveKey!,
         index: index,
         fallback: state.appSinglePage ? index : null,
-        // An update keeps its key and slots, both or neither: a new app gets
-        // a key of its own.
+        // An update keeps its key and slots, both or neither: a new app, and
+        // one that replaces its key, gets a key of its own.
         publicationKey: _previousSlots == null ? _newAppKey : _publicationKey,
         previousSlots: _previousSlots ?? _newAppOwnerSlots,
         password: password.isEmpty ? null : password,
@@ -1305,7 +1324,7 @@ class PublishCubit extends Cubit<PublishState> {
       ));
       return null;
     }
-    if (previous == null) {
+    if (_previousSlots == null) {
       // The owner slot only: a password typed since is made again each time.
       _newAppKey = plan.publicationKey;
       _newAppOwnerSlots = [

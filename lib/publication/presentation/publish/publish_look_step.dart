@@ -127,6 +127,16 @@ class _Form extends StatelessWidget {
           textInputAction: TextInputAction.newline,
           onChanged: cubit.setDescription,
         ),
+        if (state.hasNewKey) ...[
+          const SizedBox(height: 24),
+          ArDriveNotice(
+            type: ArDriveNoticeType.warning,
+            message: [
+              strings.publishNewKeyNote,
+              if (state.hadPassword) strings.publishNewKeyPassword,
+            ].join(' '),
+          ),
+        ],
         if (state.isApp) ...[
           const SizedBox(height: 24),
           const PublishAppSettings(),

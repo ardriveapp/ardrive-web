@@ -97,7 +97,7 @@ class PublishAppSettings extends StatelessWidget {
           ),
           hint(state.appOpens == AppOpensWith.link
               ? strings.publishAppOpenLinkHint
-              : state.isUpdate
+              : state.isUpdate && !state.hasNewKey
                   // The link it was published with still opens it.
                   ? strings.publishAppOpenPasswordUpdateHint
                   : strings.publishAppOpenPasswordHint),

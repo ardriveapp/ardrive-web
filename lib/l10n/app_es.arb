@@ -8793,5 +8793,11 @@
   "changeDrivePasswordUsedBefore": "Ya tuvo esta contraseña",
   "@changeDrivePasswordUsedBefore": {"description": "Change drive password: a drive's status: the new password is one it had before."},
   "changeDrivePasswordNotChanged": "No se cambió",
-  "@changeDrivePasswordNotChanged": {"description": "Change drive password: a drive's status: nothing changed."}
+  "@changeDrivePasswordNotChanged": {"description": "Change drive password: a drive's status: nothing changed."},
+  "publishNewKeyNote": "La contraseña de la unidad cambió, así que los enlaces anteriores no pueden abrir esta versión. Comparte el enlace nuevo después de publicar.",
+  "@publishNewKeyNote": {"description": "Notice when updating a private page or app whose drive password changed since it was published: the update gets a key of its own."},
+  "publishNewKeyPassword": "Tenía contraseña. Vuelve a ponerla si quieres mantener una.",
+  "@publishNewKeyPassword": {"description": "After publishNewKeyNote, when the published version had a password."},
+  "publishNewKeyDone": "Los enlaces anteriores no pueden abrir esta versión.",
+  "@publishNewKeyDone": {"description": "Under the new link once such an update is published."}
 }
