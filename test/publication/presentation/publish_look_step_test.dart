@@ -122,7 +122,7 @@ void main() {
       Future<void> show(PublishState state) async {
         when(() => cubit.state).thenReturn(state);
         await tester.pumpWidget(const SizedBox());
-      await pump(tester, const Size(1200, 2000));
+        await pump(tester, const Size(1200, 2000));
       }
 
       const update = PublishState(

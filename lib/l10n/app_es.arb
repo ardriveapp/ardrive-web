@@ -8799,5 +8799,7 @@
   "publishNewKeyPassword": "Tenía contraseña. Vuelve a ponerla si quieres mantener una.",
   "@publishNewKeyPassword": {"description": "After publishNewKeyNote, when the published version had a password."},
   "publishNewKeyDone": "Los enlaces anteriores no pueden abrir esta versión.",
-  "@publishNewKeyDone": {"description": "Under the new link once such an update is published."}
+  "@publishNewKeyDone": {"description": "Under the new link once such an update is published."},
+  "publishReviewNewKeyLink": "Un enlace nuevo con una clave nueva. Los enlaces anteriores no pueden abrir esta versión.",
+  "@publishReviewNewKeyLink": {"description": "The Link line of the review step when an update gives a private page or app a new key."}
 }
