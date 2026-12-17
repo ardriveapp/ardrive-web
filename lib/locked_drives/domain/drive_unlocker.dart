@@ -1423,6 +1423,8 @@ class DriveUnlocker {
         ignored: (await _driveDao.ignoredKeyIds(driveId)).intersection(stray),
         ownChange: await _driveDao.keyChangeKeyId(driveId),
       );
+      // Signed out during those reads.
+      if (signOuts != _signOuts) return null;
       // This listing may be older than one another check or a sync found
       // the change in while this one waited.
       if (unknown.isEmpty) return !_session.keyIsStale(driveId);
@@ -1462,6 +1464,7 @@ class DriveUnlocker {
     final listed = ignored.intersection(postedKeyIds.toSet());
     if (reader == null || listed.isEmpty) return ignored;
     now ??= DateTime.now();
+    final signOuts = _signOuts;
     // Found still stray a moment ago: a write of many items asks once.
     final last = _foundStray[driveId];
     if (last != null &&
@@ -1475,12 +1478,15 @@ class DriveUnlocker {
           .keyIdsNamedOnChain(owner, driveId, listed)
           .timeout(timeout);
     } catch (e) {
+      if (signOuts != _signOuts) return ignored;
       logger.w('Could not check the ignored keys of $driveId: $e');
       // Not asked again for a while: each item of a large write would
       // otherwise wait on a chain that isn't answering.
       _foundStray[driveId] = (at: now, keyIds: listed);
       return ignored;
     }
+    // Signed out meanwhile: the next session's state is left alone.
+    if (signOuts != _signOuts) return ignored;
     final finished = named.intersection(listed);
     if (finished.isEmpty) {
       _foundStray[driveId] = (at: now, keyIds: listed);

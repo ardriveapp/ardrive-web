@@ -80,6 +80,24 @@ class _PausedDriveDao extends DriveDao {
   }
 }
 
+/// Runs [onRing] when a key ring is read.
+class _RingHookDriveDao extends DriveDao {
+  _RingHookDriveDao(super.db);
+
+  Future<void> Function()? onRing;
+
+  @override
+  Future<DriveKeyRing?> getDriveKeyRing(
+    DriveID driveId, {
+    SecretKey? profileKey,
+  }) async {
+    final hook = onRing;
+    onRing = null;
+    await hook?.call();
+    return super.getDriveKeyRing(driveId, profileKey: profileKey);
+  }
+}
+
 void main() {
   late SignatureCounter signer;
   late Wallet wallet;
@@ -1480,6 +1498,35 @@ void main() {
       expect(asked, [_drive]);
     });
 
+    test('a sign-out while the check reads the key ring changes nothing',
+        () async {
+      final created = await attached();
+      await change('new', _keyId1, [await originalOf(created)]);
+      final dao = _RingHookDriveDao(db);
+      final hooked = DriveUnlocker(
+        crypto: ArDriveCrypto(),
+        arweave: arweave,
+        driveDao: dao,
+        session: session,
+        argon2id: kdf,
+        keyRecords: reader,
+      );
+      final events = <String>[];
+      final subs = [
+        hooked.changedElsewhere.listen(events.add),
+        hooked.lockedByWrite.listen(events.add),
+      ];
+      addTearDown(() => Future.wait(subs.map((s) => s.cancel())));
+      dao.onRing = () async => hooked.clear();
+
+      expect(await hooked.keyIsCurrentForWrite(_drive, profileKey: deviceKey),
+          isFalse);
+      await pumpEventQueue();
+
+      expect(session.keyIsStale(_drive), isFalse);
+      expect(events, isEmpty);
+    });
+
     test('a listing older than a change found meanwhile refuses the write',
         () async {
       await attached();
@@ -1559,6 +1606,34 @@ void main() {
         }
 
         expect(namedAsked, 1);
+      });
+
+      test('a sign-out while the chain is asked leaves nothing behind',
+          () async {
+        await ignoredChange();
+        namedOnChain = {_keyId2};
+        reader = DriveKeyRecordReader(
+          page: (owner, {driveId, required after}) async =>
+              (transactions: posted, nextCursor: null),
+          body: (txId) async => bodies[txId]!,
+          keyIdsNamedOnChain: (owner, driveId, keyIds) async {
+            namedAsked++;
+            unlocker.clear();
+            return keyIds.toSet().intersection(namedOnChain);
+          },
+        );
+        unlocker = DriveUnlocker(
+          crypto: ArDriveCrypto(),
+          arweave: arweave,
+          driveDao: db.driveDao,
+          session: session,
+          argon2id: kdf,
+          keyRecords: reader,
+        );
+
+        expect(await check(), isFalse);
+        expect(await db.driveDao.ignoredKeyIds(_drive), {_keyId2});
+        expect(session.keyIsStale(_drive), isFalse);
       });
 
       test('a write of many items asks the chain once', () async {
