@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:ardrive/arns/domain/arns_names.dart';
@@ -8,6 +9,7 @@ import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/components/qr_code/qr_code_view.dart';
 import 'package:ardrive/core/activity_tracker.dart';
 import 'package:ardrive/core/crypto/crypto.dart' show DriveKey;
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/publication/data/publication_repository.dart';
@@ -30,6 +32,10 @@ import 'package:flutter_gen/gen_l10n/app_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:provider/provider.dart';
+// ignore: depend_on_referenced_packages
+import 'package:url_launcher_platform_interface/link.dart';
+// ignore: depend_on_referenced_packages
+import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
 import '../../test_utils/fake_user.dart';
 import '../../test_utils/mocks.dart';
@@ -70,6 +76,22 @@ class _RevisionKeys extends FileKeys {
     shown.add(r?.metadataTxId);
     if (noKeys.contains(r?.metadataTxId)) return null;
     return (key: SecretKey(List.filled(32, shown.length)), dataKey: null);
+  }
+}
+
+class _RecordingUrlLauncher extends UrlLauncherPlatform {
+  final List<String> launched = [];
+
+  @override
+  LinkDelegate? get linkDelegate => null;
+
+  @override
+  Future<bool> canLaunch(String url) async => true;
+
+  @override
+  Future<bool> launchUrl(String url, LaunchOptions options) async {
+    launched.add(url);
+    return true;
   }
 }
 
@@ -124,7 +146,8 @@ void main() {
       {Publication? of,
       String? named,
       FileEntry? file,
-      FileKeys? fileKeys}) async {
+      FileKeys? fileKeys,
+      bool settle = true}) async {
     final names = _MockNamesCubit();
     final wallet = _MockWalletCubit();
     final flow = _MockFlowCubit();
@@ -201,7 +224,7 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    settle ? await tester.pumpAndSettle() : await tester.pump();
   }
 
   testWidgets('each earlier version of a private file page gets its own keys',
@@ -375,12 +398,16 @@ void main() {
       ),
     ]);
 
-    Future<PublishedApp> read({String? password}) async {
-      final key = List.filled(32, 9);
+    Future<PublishedApp> read({
+      String? password,
+      int pageKey = 9,
+      int driveKey = 0,
+    }) async {
+      final key = List.filled(32, pageKey);
       final slots = await pageSlots(
         publicationKey: Uint8List.fromList(key),
         publicationId: app.id,
-        driveKey: Uint8List(32),
+        driveKey: List.filled(32, driveKey),
         password: password,
       );
       return PublishedApp(
@@ -460,6 +487,153 @@ void main() {
     PublishedLink linkLabelled(WidgetTester tester, String label) =>
         tester.widget<PublishedLink>(find
             .byWidgetPredicate((w) => w is PublishedLink && w.label == label));
+
+    testWidgets(
+        'an earlier version from before the drive\'s password changed opens '
+        'with its own key', (tester) async {
+      final launcher = _RecordingUrlLauncher();
+      final before = UrlLauncherPlatform.instance;
+      UrlLauncherPlatform.instance = launcher;
+      addTearDown(() => UrlLauncherPlatform.instance = before);
+      when(() => driveDao.getDriveKeyRing(any(),
+              profileKey: any(named: 'profileKey')))
+          .thenAnswer((_) async => DriveKeyRing.stored(
+                current: DriveKeyVersion(
+                    '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10', List.filled(32, 4)),
+                earlier: [
+                  DriveKeyVersion(originalDriveKeyId, List.filled(32, 0))
+                ],
+              ));
+      final latest = await read(pageKey: 8, driveKey: 4);
+      final old = await read();
+      when(() => repository.readAppContent('LATEST'))
+          .thenAnswer((_) async => latest);
+      when(() => repository.readAppContent('OLD')).thenAnswer((_) async => old);
+      await pump(tester,
+          of: Publication([
+            app.latest,
+            PublishedVersion(
+              txId: 'OLD',
+              publicationId: app.id,
+              driveId: drive.id,
+              scope: const PublicationFolderScope(folderId),
+              publishedAt: DateTime.utc(2026, 11, 1),
+              isApp: true,
+            ),
+          ]));
+      verifyNever(() => repository.readAppContent('OLD'));
+
+      await tester.tap(find.textContaining('(1)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      expect(launcher.launched.single, contains('/OLD/'));
+      expect(launcher.launched.single, contains(b64u(List.filled(32, 9))));
+
+      await tester.tap(find.text('Open app'));
+      await tester.pumpAndSettle();
+      expect(launcher.launched.last, contains('/LATEST/'));
+      expect(launcher.launched.last, contains(b64u(List.filled(32, 8))));
+    });
+
+    Publication withOlder() => Publication([
+          app.latest,
+          PublishedVersion(
+            txId: 'OLD',
+            publicationId: app.id,
+            driveId: drive.id,
+            scope: const PublicationFolderScope(folderId),
+            publishedAt: DateTime.utc(2026, 11, 1),
+            isApp: true,
+          ),
+        ]);
+
+    testWidgets(
+        'earlier versions shown while the key is still being read get '
+        'their links', (tester) async {
+      final latest = Completer<PublishedApp>();
+      final content = await read();
+      when(() => repository.readAppContent('LATEST'))
+          .thenAnswer((_) => latest.future);
+      when(() => repository.readAppContent('OLD'))
+          .thenAnswer((_) async => content);
+      await pump(tester, of: withOlder(), settle: false);
+
+      await tester.tap(find.textContaining('(1)'));
+      await tester.pump();
+      verifyNever(() => repository.readAppContent('OLD'));
+      latest.complete(content);
+      await tester.pumpAndSettle();
+      expect(find.text('Open'), findsOneWidget);
+    });
+
+    testWidgets('an earlier version no key here opens has no Open',
+        (tester) async {
+      final content = await read();
+      final other = await read(pageKey: 5, driveKey: 6);
+      when(() => repository.readAppContent('LATEST'))
+          .thenAnswer((_) async => content);
+      when(() => repository.readAppContent('OLD'))
+          .thenAnswer((_) async => other);
+      await pump(tester, of: withOlder());
+
+      await tester.tap(find.textContaining('(1)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Open'), findsNothing);
+    });
+
+    testWidgets(
+        'an earlier version without a password is not offered for the '
+        'password of the latest', (tester) async {
+      final latest = (await tester
+          .runAsync(() => read(password: 'a long password right here')))!;
+      final old = await read(pageKey: 5, driveKey: 6);
+      when(() => repository.readAppContent('LATEST'))
+          .thenAnswer((_) async => latest);
+      when(() => repository.readAppContent('OLD')).thenAnswer((_) async => old);
+      await pump(tester, of: withOlder());
+
+      await tester.tap(find.textContaining('(1)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Open'), findsNothing);
+    });
+
+    testWidgets(
+        'an earlier version with a password of its own opens on its unlock '
+        'screen', (tester) async {
+      final latest = await read();
+      final old = (await tester.runAsync(() => read(
+          pageKey: 5, driveKey: 6, password: 'a long password right here')))!;
+      when(() => repository.readAppContent('LATEST'))
+          .thenAnswer((_) async => latest);
+      when(() => repository.readAppContent('OLD')).thenAnswer((_) async => old);
+      await pump(tester, of: withOlder());
+
+      await tester.tap(find.textContaining('(1)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Open'), findsOneWidget);
+    });
+
+    testWidgets('an earlier version the gateway failed on is asked for again',
+        (tester) async {
+      final content = await read();
+      var fails = true;
+      when(() => repository.readAppContent('LATEST'))
+          .thenAnswer((_) async => content);
+      when(() => repository.readAppContent('OLD')).thenAnswer(
+          (_) async => fails ? throw Exception('gateway') : content);
+      await pump(tester, of: withOlder());
+
+      await tester.tap(find.textContaining('(1)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Open'), findsNothing);
+      fails = false;
+      await tester.tap(find.textContaining('(1)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('(1)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Open'), findsOneWidget);
+    });
 
     testWidgets("a link app's name carries its key, as its permanent link does",
         (tester) async {

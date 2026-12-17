@@ -97,7 +97,7 @@ class PublishAppSettings extends StatelessWidget {
           ),
           hint(state.appOpens == AppOpensWith.link
               ? strings.publishAppOpenLinkHint
-              : state.isUpdate
+              : state.isUpdate && !state.hasNewKey
                   // The link it was published with still opens it.
                   ? strings.publishAppOpenPasswordUpdateHint
                   : strings.publishAppOpenPasswordHint),
@@ -274,6 +274,7 @@ class PublishAppReview extends StatelessWidget {
 
   String _link(AppLocalizations strings) {
     if (!state.isUpdate) return strings.publishReviewNewLink;
+    if (state.hasNewKey) return strings.publishReviewNewKeyLink;
     final moving = names?.state.moving ?? const <ArNSNameRecord>[];
     if (moving.isEmpty) return strings.publishReviewUpdateLink;
     if (moving.length == 1) {

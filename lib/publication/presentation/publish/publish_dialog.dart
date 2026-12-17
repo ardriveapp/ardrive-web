@@ -730,6 +730,7 @@ class PublishDialog extends StatelessWidget {
                       // A password added to an app the link opened: the link
                       // it had still opens it.
                       if (state.appAddsPassword) strings.publishAppEarlierLink,
+                      if (state.hasNewKey) strings.publishNewKeyDone,
                       state.method == UploadMethod.ar
                           ? (state.isApp
                               ? strings.publishDoneAppArNote
@@ -951,6 +952,7 @@ class _Review extends StatelessWidget {
   final ArNSFlowNameCubit? names;
 
   String _updateLink(AppLocalizations strings) {
+    if (state.hasNewKey) return strings.publishReviewNewKeyLink;
     final moving = names?.state.moving ?? const <ArNSNameRecord>[];
     if (moving.isEmpty) return strings.publishReviewUpdateLink;
     if (moving.length == 1) {

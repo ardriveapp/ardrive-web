@@ -644,11 +644,19 @@ use) and Dart elsewhere. Decided on 2026-11-17:
   the visitor pastes the key sent separately, or types the page's password if
   it has one. A typed key or password is never written to the address bar.
 - **Access can't be taken back.** Every version stays on Arweave with its
-  slots, and the publication key never changes, so anyone who could open one
-  version can open the later ones. There is no Change password and no way to
+  slots, and the publication key stays the same, so anyone who could open one
+  version can open the later ones. The one exception is below. There is no Change password and no way to
   remove one. A password is set when publishing, or added later in Update.
   Giving files new keys so past visitors lose later revisions needs files
   uploaded again, and gets its own design later.
+- **After a drive password change** the next update gets a new publication key
+  and starts with no password, since the old drive key opens the old one
+  (docs/ArweaveFS.md, "Keys"). The dialog says earlier links can't open this
+  version and, when the page had a password, to set it again (an app that
+  opened with one asks for it). Done says it again under the new link. Earlier
+  links still open the versions they were made for, and *Earlier versions*
+  opens each with its own key. A name keeps its address, but a link to it
+  needs the new key.
 - **What everyone can see:** the title (empty by default, labelled "Visible to
   everyone"; empty shows "Private page"), the description and images the owner
   adds, that the page exists, and its `defaultView` when the owner chose
@@ -670,7 +678,8 @@ use) and Dart elsewhere. Decided on 2026-11-17:
   `publication.json` naming that, then `index.html` and the manifest. The
   manifest's `Publication-Version` is 3. An update keeps the publication key,
   from the owner slot, and carries the slots forward as they were; it adds a
-  password slot only when there is none. The writer leaves `ciphers` empty
+  password slot only when there is none. After a drive password change it
+  makes both anew. The writer leaves `ciphers` empty
   for now, as the viewer looks each file's tags up anyway.
 - **Passwords.** Any password, with a strength indicator and "Suggest one"
   (a six-word passphrase from the sign-up word list). Argon2id runs in a

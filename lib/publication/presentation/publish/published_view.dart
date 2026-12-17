@@ -3,6 +3,7 @@ import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog.dart';
 import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog_cubit.dart';
 import 'package:ardrive/arns/presentation/names/arns_names_cubit.dart';
 import 'package:ardrive/arns/domain/arns_nameable_item.dart';
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/components/qr_code/qr_code_dialog.dart';
 import 'package:ardrive/publication/domain/file_page.dart';
@@ -124,9 +125,11 @@ class _PublishedViewState extends State<PublishedView> {
   /// A private file page's contents key, when it isn't [_fileKey].
   String? _fileDataKey;
 
-  /// The keys of each earlier version of a private file page, by page:
-  /// each shows the revision it was published with, which may be under
-  /// another key. Null when this device can't open it.
+  /// The keys of each earlier version of a private page, by page. A file
+  /// page shows the revision it was published with, which may be under
+  /// another key; a drive, folder or app published before its drive's
+  /// password changed has a key of its own. Null when this device can't
+  /// open it.
   final Map<String, FileLinkKeys?> _earlierKeys = {};
 
   /// A file page made from an earlier version of its file.
@@ -164,6 +167,7 @@ class _PublishedViewState extends State<PublishedView> {
       _keyChecked = false;
       _content = _readContent();
       _app = _readApp();
+      _earlierPagesAsked = false;
     });
     _checkPage();
   }
@@ -237,6 +241,8 @@ class _PublishedViewState extends State<PublishedView> {
       _locked = locked;
       _keyChecked = true;
     });
+    // Shown while the key was still being read.
+    if (_showEarlier) await _checkEarlierPages();
   }
 
   Future<void> _checkFile(FileEntry file) async {
@@ -299,6 +305,66 @@ class _PublishedViewState extends State<PublishedView> {
     }
   }
 
+  bool _earlierPagesAsked = false;
+
+  /// The earlier versions of an app known to have a password of their own:
+  /// one may have been published before the app got one.
+  final Set<String> _earlierWithPassword = {};
+
+  /// [_earlierKeys] of a private drive, folder or app, asked for once its
+  /// earlier versions are shown: an update after the drive's password
+  /// changed has another key than the versions before it. A version none of
+  /// this device's keys open has no key, never the latest one's, which would
+  /// land its visitor on the unlock screen. One the gateway didn't give is
+  /// asked for again the next time they are shown.
+  Future<void> _checkEarlierPages() async {
+    if (_earlierPagesAsked || !_isPrivatePage || !_keyChecked) return;
+    // Nothing opens a locked page. An app's password is public to read.
+    if (_locked && !_isApp) return;
+    _earlierPagesAsked = true;
+    final repository = context.read<PublicationRepository>();
+    final driveDao = context.read<DriveDao>();
+    final profile = context.read<ProfileCubit>().state;
+    DriveKeyRing? ring;
+    try {
+      ring = profile is ProfileLoggedIn
+          ? await driveDao.getDriveKeyRing(widget.drive.id,
+              profileKey: profile.user.cipherKey)
+          : null;
+    } catch (e) {
+      logger.w('[publication] the drive keys could not be read: $e');
+    }
+    for (final version in widget.publication.earlier) {
+      if (_earlierKeys[version.txId] != null) continue;
+      String? key;
+      try {
+        final settings = version.isApp
+            ? (await repository.readAppContent(version.txId)).settings
+            : (await repository.readContent(version.txId))
+                .config
+                .sealed
+                ?.settings;
+        if (version.isApp &&
+            settings != null &&
+            slotsOf(settings, allowApp: true)
+                .any((slot) => slot['type'] == 'password')) {
+          _earlierWithPassword.add(version.txId);
+        }
+        if (ring != null && settings != null) {
+          final found = await ownerPublicationKeyOnRing(settings, ring,
+              allowApp: version.isApp);
+          if (found != null) key = b64u(found.key);
+        }
+      } catch (e) {
+        _earlierPagesAsked = false;
+        logger.w('[publication] an earlier page key was not read back: $e');
+      }
+      if (!mounted) return;
+      setState(() => _earlierKeys[version.txId] =
+          key == null ? null : (key: key, dataKey: null));
+    }
+  }
+
   @override
   void dispose() {
     _names?.close();
@@ -323,9 +389,11 @@ class _PublishedViewState extends State<PublishedView> {
   }
 
   /// Whether an earlier version's link can be opened: a private file's only
-  /// with its own keys, once found.
-  bool _canOpenEarlier(String txId) =>
-      _isPrivateFile ? _earlierKeys[txId] != null : _canOpen;
+  /// with its own keys, once found, and so a private page's. Without its key,
+  /// one with a password of its own opens on its unlock screen.
+  bool _canOpenEarlier(String txId) => _isPrivateFile || _isPrivatePage
+      ? _earlierKeys[txId] != null || _earlierWithPassword.contains(txId)
+      : _canOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -480,7 +548,10 @@ class _PublishedViewState extends State<PublishedView> {
           if (earlier.isNotEmpty) ...[
             const SizedBox(height: ArDriveSpacing.md),
             InkWell(
-              onTap: () => setState(() => _showEarlier = !_showEarlier),
+              onTap: () {
+                setState(() => _showEarlier = !_showEarlier);
+                if (_showEarlier) _checkEarlierPages();
+              },
               child: Padding(
                 padding:
                     const EdgeInsets.symmetric(vertical: ArDriveSpacing.xs),

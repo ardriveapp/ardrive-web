@@ -8797,5 +8797,13 @@
   "changeDrivePasswordUsedBefore": "以前にこのパスワードを使用",
   "@changeDrivePasswordUsedBefore": {"description": "Change drive password: a drive's status: the new password is one it had before."},
   "changeDrivePasswordNotChanged": "変更されませんでした",
-  "@changeDrivePasswordNotChanged": {"description": "Change drive password: a drive's status: nothing changed."}
+  "@changeDrivePasswordNotChanged": {"description": "Change drive password: a drive's status: nothing changed."},
+  "publishNewKeyNote": "ドライブのパスワードが変更されたため、以前のリンクではこのバージョンを開けません。公開後に新しいリンクを共有してください。",
+  "@publishNewKeyNote": {"description": "Notice when updating a private page or app whose drive password changed since it was published: the update gets a key of its own."},
+  "publishNewKeyPassword": "以前はパスワードがありました。引き続き使うには、もう一度設定してください。",
+  "@publishNewKeyPassword": {"description": "After publishNewKeyNote, when the published version had a password."},
+  "publishNewKeyDone": "以前のリンクではこのバージョンを開けません。",
+  "@publishNewKeyDone": {"description": "Under the new link once such an update is published."},
+  "publishReviewNewKeyLink": "新しいキーの新しいリンク。以前のリンクではこのバージョンを開けません。",
+  "@publishReviewNewKeyLink": {"description": "The Link line of the review step when an update gives a private page or app a new key."}
 }

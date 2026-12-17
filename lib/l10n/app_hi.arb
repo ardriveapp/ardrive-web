@@ -8797,5 +8797,13 @@
   "changeDrivePasswordUsedBefore": "पहले यही पासवर्ड था",
   "@changeDrivePasswordUsedBefore": {"description": "Change drive password: a drive's status: the new password is one it had before."},
   "changeDrivePasswordNotChanged": "नहीं बदली",
-  "@changeDrivePasswordNotChanged": {"description": "Change drive password: a drive's status: nothing changed."}
+  "@changeDrivePasswordNotChanged": {"description": "Change drive password: a drive's status: nothing changed."},
+  "publishNewKeyNote": "ड्राइव का पासवर्ड बदल गया है, इसलिए पुराने लिंक यह संस्करण नहीं खोल सकते। प्रकाशित करने के बाद नया लिंक शेयर करें।",
+  "@publishNewKeyNote": {"description": "Notice when updating a private page or app whose drive password changed since it was published: the update gets a key of its own."},
+  "publishNewKeyPassword": "इसका पासवर्ड था। पासवर्ड रखना हो तो उसे फिर से सेट करें।",
+  "@publishNewKeyPassword": {"description": "After publishNewKeyNote, when the published version had a password."},
+  "publishNewKeyDone": "पुराने लिंक यह संस्करण नहीं खोल सकते।",
+  "@publishNewKeyDone": {"description": "Under the new link once such an update is published."},
+  "publishReviewNewKeyLink": "नई कुंजी वाला नया लिंक। पुराने लिंक यह संस्करण नहीं खोल सकते।",
+  "@publishReviewNewKeyLink": {"description": "The Link line of the review step when an update gives a private page or app a new key."}
 }

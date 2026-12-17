@@ -114,6 +114,28 @@ void main() {
     ('on a phone', const Size(390, 844)),
     ('on a wide screen', const Size(1280, 900)),
   ]) {
+    testWidgets(
+        'an update with a new key says earlier links stop, and to set '
+        'the password again', (tester) async {
+      const note = 'The drive password changed, so earlier links can’t open '
+          'this version. Share the new link after you publish.';
+      Future<void> show(PublishState state) async {
+        when(() => cubit.state).thenReturn(state);
+        await tester.pumpWidget(const SizedBox());
+        await pump(tester, const Size(1200, 2000));
+      }
+
+      const update = PublishState(
+          stage: PublishStage.look, isUpdate: true, isPrivatePage: true);
+      await show(update);
+      expect(find.textContaining('The drive password changed'), findsNothing);
+      await show(update.copyWith(hasNewKey: true));
+      expect(find.text(note), findsOneWidget);
+      await show(update.copyWith(hasNewKey: true, hadPassword: true));
+      expect(find.text('$note It had a password. Set it again to keep one.'),
+          findsOneWidget);
+    });
+
     testWidgets('the pictures sit right under the words, $name',
         (tester) async {
       await pump(tester, size);
