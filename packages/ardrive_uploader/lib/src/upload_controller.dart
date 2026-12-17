@@ -41,7 +41,14 @@ abstract class UploadController {
   /// [mayProceed] is asked once that attempt has stopped, and again after
   /// the last wait before anything is sent. When it says no, [RetryRefused] is thrown, nothing is sent and the
   /// failed tasks are kept for a later retry.
-  Future<void> retryFailedTasks(Wallet wallet, {bool Function()? mayProceed});
+  ///
+  /// With [only], just the failed tasks it accepts are sent again; the rest
+  /// are dropped.
+  Future<void> retryFailedTasks(
+    Wallet wallet, {
+    bool Function()? mayProceed,
+    bool Function(UploadTask task)? only,
+  });
 
   /// [stopTimeout] is how long a retry waits for the attempt before it to
   /// stop. See [retryFailedTasks].
@@ -349,18 +356,23 @@ class _UploadController implements UploadController {
   Future<void> retryFailedTasks(
     Wallet wallet, {
     bool Function()? mayProceed,
+    bool Function(UploadTask task)? only,
   }) async {
     // A second press while the first is starting would send everything twice.
     if (_retrying) return;
     _retrying = true;
     try {
-      await _retry(wallet, mayProceed);
+      await _retry(wallet, mayProceed, only);
     } finally {
       _retrying = false;
     }
   }
 
-  Future<void> _retry(Wallet wallet, bool Function()? mayProceed) async {
+  Future<void> _retry(
+    Wallet wallet,
+    bool Function()? mayProceed,
+    bool Function(UploadTask task)? only,
+  ) async {
     // The attempt before must stop first. After Turbo refuses payment, a task
     // may still be bundling or signing; it is still canceled here, so it stops
     // instead of sending, and no more of that attempt's queue is handed out.
@@ -409,6 +421,7 @@ class _UploadController implements UploadController {
 
     /// Add the failed tasks back to the tasks list as not started
     for (var task in _failedTasks.values) {
+      if (only != null && !only(task)) continue;
       if (task is FileUploadTask) {
         addTask(
           task.copyWith(
@@ -989,8 +1002,9 @@ class _AttemptScopedController implements UploadController {
   Future<void> retryFailedTasks(
     Wallet wallet, {
     bool Function()? mayProceed,
+    bool Function(UploadTask task)? only,
   }) =>
-      _controller.retryFailedTasks(wallet, mayProceed: mayProceed);
+      _controller.retryFailedTasks(wallet, mayProceed: mayProceed, only: only);
 }
 
 /// A retry's `mayProceed` said no once the attempt before it had stopped.

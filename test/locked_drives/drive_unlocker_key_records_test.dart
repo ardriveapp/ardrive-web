@@ -104,6 +104,10 @@ void main() {
 
   /// Runs while a listing is read: what lands meanwhile.
   Future<void> Function()? onListed;
+  // The key ids a drive entry names on chain, and whether asking fails.
+  late Set<String> namedOnChain;
+  late bool namedFails;
+  late int namedAsked;
   var txCount = 0;
 
   setUpAll(() => registerFallbackValue(getTestWallet()));
@@ -125,7 +129,15 @@ void main() {
     cutShortBodies = {};
     declaredSizes = {};
     onListed = null;
+    namedOnChain = {};
+    namedFails = false;
+    namedAsked = 0;
     reader = DriveKeyRecordReader(
+      keyIdsNamedOnChain: (owner, driveId, keyIds) async {
+        namedAsked++;
+        if (namedFails) throw Exception('offline');
+        return keyIds.toSet().intersection(namedOnChain);
+      },
       page: (owner, {driveId, required after}) async {
         if (listingFails) throw Exception('offline');
         await onListed?.call();
@@ -1400,6 +1412,159 @@ void main() {
       expect(written, isFalse);
       expect(session.keyIsStale(_drive), isTrue);
       expect(await db.driveDao.getDriveKeyFromMemory(_drive), isNull);
+    });
+
+    test('a listing older than a change found meanwhile refuses the write',
+        () async {
+      await attached();
+      onListed = () async {
+        onListed = null;
+        // Another check, or a sync, found the password changed.
+        session.setKeyStale(_drive, true);
+      };
+
+      expect(await check(), isFalse);
+    });
+
+    group('after Ignore these', () {
+      /// Changed once to "new" and unlocked with it here; then changed to
+      /// "newer" on another device, which this device ignored.
+      Future<PrivateDriveFixture> ignoredChange() async {
+        final drive = await changedOnce();
+        await change('newer', _keyId2, [
+          await originalOf(drive.first),
+          drive.key,
+        ]);
+        await unlocker.unlock(
+            wallet: wallet,
+            profileKey: deviceKey,
+            driveId: _drive,
+            password: 'new',
+            tryOthers: false);
+        expect(await db.driveDao.watchDriveIdsNeedingAnotherPassword().first,
+            {_drive});
+        await db.driveDao.ignoreUnreadKeys(_drive);
+        return drive.latest;
+      }
+
+      // Past the time one check answers for.
+      Future<bool> checkLater() => unlocker.keyIsCurrentForWrite(_drive,
+          profileKey: deviceKey,
+          now: DateTime.now().add(DriveUnlocker.writeCheckLasts * 2));
+
+      test('a change never finished is still ignored', () async {
+        await ignoredChange();
+
+        expect(await check(), isTrue);
+        expect(await db.driveDao.ignoredKeyIds(_drive), {_keyId2});
+      });
+
+      test(
+          'a change finished since is not: the write is refused, the new '
+          'password asked for, and it stays so', () async {
+        await ignoredChange();
+        expect(await check(), isTrue);
+
+        namedOnChain = {_keyId2};
+        expect(await checkLater(), isFalse);
+        await pumpEventQueue();
+
+        expect(asked, [_drive]);
+        expect(session.keyIsStale(_drive), isTrue);
+        expect(await db.driveDao.getDriveKeyFromMemory(_drive), isNull);
+        expect(await db.driveDao.ignoredKeyIds(_drive), isEmpty);
+      });
+
+      test('it is still ignored when the chain cannot be asked', () async {
+        await ignoredChange();
+        namedOnChain = {_keyId2};
+        namedFails = true;
+
+        expect(await check(), isTrue);
+        expect(await db.driveDao.ignoredKeyIds(_drive), {_keyId2});
+      });
+
+      test('a write of many items asks the chain once', () async {
+        await ignoredChange();
+
+        for (var i = 0; i < 3; i++) {
+          expect(await check(), isTrue);
+        }
+
+        expect(namedAsked, 1);
+      });
+
+      test('a sync no longer opens the drive with the old key', () async {
+        final latest = await ignoredChange();
+        namedOnChain = {_keyId2};
+        unlocker.refreshKeyRecords();
+
+        final result = await unlocker.resolveForDiscovery(
+          wallet: wallet,
+          driveTx: latest.tx,
+          data: latest.data,
+          password: 'not it',
+          mayAskWallet: false,
+        );
+
+        expect(result.opened, isFalse);
+        expect(session.keyIsStale(_drive), isTrue);
+        expect(await db.driveDao.ignoredKeyIds(_drive), isEmpty);
+      });
+
+      test('a sync still opens it while the change is unfinished', () async {
+        final latest = await ignoredChange();
+        unlocker.refreshKeyRecords();
+
+        final result = await unlocker.resolveForDiscovery(
+          wallet: wallet,
+          driveTx: latest.tx,
+          data: latest.data,
+          password: 'not it',
+          mayAskWallet: false,
+        );
+
+        expect(result.opened, isTrue);
+        expect(session.keyIsStale(_drive), isFalse);
+      });
+    });
+
+    group('Ignore these is offered', () {
+      /// Read-only here: a change to "newer" that "new" doesn't open.
+      Future<void> readOnly() async {
+        final drive = await changedOnce();
+        await change('newer', _keyId2, [
+          await originalOf(drive.first),
+          drive.key,
+        ]);
+        await unlocker.unlock(
+            wallet: wallet,
+            profileKey: deviceKey,
+            driveId: _drive,
+            password: 'new',
+            tryOthers: false);
+      }
+
+      test('for a change never finished', () async {
+        await readOnly();
+
+        expect(await unlocker.mayIgnore(_drive), isTrue);
+      });
+
+      test('not for a finished change', () async {
+        await readOnly();
+        namedOnChain = {_keyId2};
+
+        expect(await unlocker.mayIgnore(_drive), isFalse);
+      });
+
+      test('when the chain cannot be asked', () async {
+        await readOnly();
+        namedOnChain = {_keyId2};
+        namedFails = true;
+
+        expect(await unlocker.mayIgnore(_drive), isTrue);
+      });
     });
 
     test('only the first refusal asks for a sync, every one for the password',

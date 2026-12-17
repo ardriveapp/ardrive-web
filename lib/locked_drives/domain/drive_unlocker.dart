@@ -255,12 +255,16 @@ class DriveUnlocker {
 
   /// Lists the account's `drive-key` records afresh the next time a drive
   /// needs them: at the start of a sync, and when the user acts.
-  void refreshKeyRecords() => _keyRecords?.refresh();
+  void refreshKeyRecords() {
+    _keyRecords?.refresh();
+    _foundStray.clear();
+  }
 
   /// Sign-out: forgets the session and the account's key-record listing.
   void clear() {
     session.clear();
     _keyRecords?.clear();
+    _foundStray.clear();
   }
 
   /// The most drives one approval signs for. Wander caps a batch at 200 KB
@@ -1071,7 +1075,10 @@ class DriveUnlocker {
     // junk) is known: the drive is already read-only for it, and it must not
     // lock the drive on every pass.
     final known = (await _driveDao.unopenedKeyRecords(driveId)).keys.toSet();
-    final ignored = await _driveDao.ignoredKeyIds(driveId);
+    final ignored = postedKeyIds == null
+        ? await _driveDao.ignoredKeyIds(driveId)
+        : await _ignoredStillStray(
+            await wallet.getAddress(), driveId, postedKeyIds.values);
     // This device's own password change, on its way: its record is not a
     // change made elsewhere, and the drive keeps its key until the change
     // reads it back (DrivePasswordChange).
@@ -1358,6 +1365,7 @@ class DriveUnlocker {
     } else if (_listingForWriteFailed.contains(driveId)) {
       return true;
     }
+    final listing = Stopwatch()..start();
     final Map<String, String> posted;
     try {
       posted =
@@ -1372,17 +1380,27 @@ class DriveUnlocker {
       return false;
     }
 
+    // Outside the lock: it may ask the network.
+    // One budget for both: a write never waits longer than [timeout].
+    final left = timeout - listing.elapsed;
+    final stray = await _ignoredStillStray(
+        row.ownerAddress, driveId, posted.values,
+        timeout: left.isNegative ? Duration.zero : left, now: now);
+
     final isCurrent = await _lockedFor(driveId, () async {
       // The ring as it is now: an Unlock may have landed meanwhile, with or
-      // without the key these records name.
+      // without the key these records name. A key ignored only since the
+      // check above wasn't checked, so it counts.
       final unknown = _recordsNotHeld(
         posted,
         await _driveDao.getDriveKeyRing(driveId, profileKey: profileKey),
         known: (await _driveDao.unopenedKeyRecords(driveId)).keys.toSet(),
-        ignored: await _driveDao.ignoredKeyIds(driveId),
+        ignored: (await _driveDao.ignoredKeyIds(driveId)).intersection(stray),
         ownChange: await _driveDao.keyChangeKeyId(driveId),
       );
-      if (unknown.isEmpty) return true;
+      // This listing may be older than one another check or a sync found
+      // the change in while this one waited.
+      if (unknown.isEmpty) return !_session.keyIsStale(driveId);
       logger.i('The password of $driveId was changed on another device');
       await _driveDao.dropDriveKeyFromMemory(driveId);
       _session.setKeyStale(driveId, true, evidence: unknown);
@@ -1393,6 +1411,80 @@ class DriveUnlocker {
       _changedElsewhere.add(driveId);
     }
     return isCurrent;
+  }
+
+  /// When [_ignoredStillStray] last found [driveId]'s ignored keys named by
+  /// no drive entry, and which keys.
+  final _foundStray = <String, ({DateTime at, Set<String> keyIds})>{};
+
+  /// The key ids ignored on [driveId] (Ignore these) that are still stray.
+  ///
+  /// Ignore these is for a password change that never finished, or junk.
+  /// One of [postedKeyIds] that a drive entry names on chain is a finished
+  /// change: it stops being ignored, from now on, so the new password is
+  /// asked for and nothing is written under the old key. When the chain
+  /// can't answer, within [timeout], the keys stay ignored.
+  Future<Set<String>> _ignoredStillStray(
+    String owner,
+    String driveId,
+    Iterable<String> postedKeyIds, {
+    Duration timeout = writeCheckTimeout,
+    DateTime? now,
+  }) async {
+    final ignored = await _driveDao.ignoredKeyIds(driveId);
+    final reader = _keyRecords;
+    final listed = ignored.intersection(postedKeyIds.toSet());
+    if (reader == null || listed.isEmpty) return ignored;
+    now ??= DateTime.now();
+    // Found still stray a moment ago: a write of many items asks once.
+    final last = _foundStray[driveId];
+    if (last != null &&
+        now.difference(last.at) <= writeCheckLasts &&
+        last.keyIds.containsAll(listed)) {
+      return ignored;
+    }
+    final Set<String> named;
+    try {
+      named = await reader
+          .keyIdsNamedOnChain(owner, driveId, listed)
+          .timeout(timeout);
+    } catch (e) {
+      logger.w('Could not check the ignored keys of $driveId: $e');
+      return ignored;
+    }
+    final finished = named.intersection(listed);
+    if (finished.isEmpty) {
+      _foundStray[driveId] = (at: now, keyIds: listed);
+      return ignored;
+    }
+    _foundStray.remove(driveId);
+    logger.i('An ignored password change of $driveId was finished');
+    await _driveDao.stopIgnoringKeyIds(driveId, finished);
+    return ignored.difference(finished);
+  }
+
+  /// Whether Ignore these may be offered for [driveId]: not when a key its
+  /// unopened records name is a finished password change (a drive entry
+  /// names it). Then only the new password helps. Yes when that can't be
+  /// told: a later check before a write still finds it.
+  Future<bool> mayIgnore(String driveId) async {
+    final reader = _keyRecords;
+    if (reader == null) return true;
+    try {
+      final row = await _driveDao.driveById(driveId: driveId).getSingleOrNull();
+      final keyIds = {
+        ...(await _driveDao.unopenedKeyRecords(driveId)).values,
+        ...(await _driveDao.heldTxs(driveId)).values,
+      };
+      if (row == null || keyIds.isEmpty) return true;
+      final named = await reader
+          .keyIdsNamedOnChain(row.ownerAddress, driveId, keyIds)
+          .timeout(writeCheckTimeout);
+      return named.intersection(keyIds).isEmpty;
+    } catch (e) {
+      logger.w('Could not check whether $driveId may be ignored: $e');
+      return true;
+    }
   }
 
   /// The key ids of [driveId]'s posted records, by transaction id. Empty

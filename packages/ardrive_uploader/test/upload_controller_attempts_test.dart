@@ -342,4 +342,49 @@ void main() {
       expect(done, hasLength(1));
     });
   });
+
+  test('a retry with only sends just the failed tasks it accepts', () async {
+    final dispatcher = MockUploadDispatcher();
+    final controller = UploadController(
+      StreamController<UploadProgress>(),
+      dispatcher,
+      numOfWorkers: 2,
+      maxTasksPerWorker: 1,
+    );
+    controller.onError((_) {});
+    controller.onDone((_) {});
+    controller.onProgressChange((_) {});
+    controller.addTask(makeTask('A'));
+    controller.addTask(makeTask('B'));
+
+    final posted = <String>[];
+    var attempt = 1;
+    when(() => dispatcher.send(
+          task: any(named: 'task'),
+          wallet: any(named: 'wallet'),
+          controller: any(named: 'controller'),
+          verifyCancel: any(named: 'verifyCancel'),
+        )).thenAnswer((inv) async {
+      final t = inv.namedArguments[#task] as UploadTask;
+      if (attempt == 1) {
+        controller.updateProgress(
+            task: t.copyWith(status: UploadStatus.failed));
+        return UploadResult(success: false, error: Exception('failed'));
+      }
+      posted.add(t.id);
+      controller.updateProgress(
+          task: controller.tasks[t.id]!
+              .copyWith(status: UploadStatus.complete, progress: 1));
+      return UploadResult(success: true);
+    });
+
+    controller.sendTasks(MockWallet());
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+
+    attempt = 2;
+    await controller.retryFailedTasks(MockWallet(), only: (t) => t.id == 'A');
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+
+    expect(posted, ['A']);
+  });
 }

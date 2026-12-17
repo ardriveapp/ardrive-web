@@ -128,6 +128,16 @@ class DriveKeyRecordReader {
     }
   }
 
+  /// Which of [keyIds] a drive entry of [driveId] names on chain: keys of a
+  /// finished password change. None when that can't be asked here; throws
+  /// when the chain couldn't answer.
+  Future<Set<String>> keyIdsNamedOnChain(
+      String owner, String driveId, Iterable<String> keyIds) async {
+    final onChain = _keyIdsNamedOnChain;
+    if (onChain == null || keyIds.isEmpty) return const {};
+    return onChain(owner, driveId.toLowerCase(), keyIds);
+  }
+
   bool _isOld(DateTime? minedAt) =>
       minedAt != null && _now().difference(minedAt) > orphanAfter;
 

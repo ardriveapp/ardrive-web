@@ -1165,15 +1165,17 @@ class UploadCubit extends Cubit<UploadState> {
   /// sent again even after an Unlock: a new upload is.
   bool _uploadHasOldKey = false;
 
+  /// Set when a retry sends only the signed transactions of an upload whose
+  /// other files have an old drive key: once those are done, the upload ends
+  /// saying the password was changed, not that it is complete.
+  bool _retryLeftOldKeyFiles = false;
+
+  /// Signed and paid from the wallet, it can be on chain under its key
+  /// already, and only this tab can finish it.
+  static bool _isSignedTransaction(UploadTask task) =>
+      task.type == UploadType.d2n && task.uploadItem is TransactionUploadItem;
+
   Future<bool> _retryHasOldKey(List<UploadTask>? tasks) async {
-    // Signed and paid from the wallet, they can be on chain under that key
-    // already, and only this tab can finish them.
-    if (tasks?.any((t) =>
-            t.type == UploadType.d2n &&
-            t.uploadItem is TransactionUploadItem) ??
-        false) {
-      return false;
-    }
     if (_uploadHasOldKey) return true;
     final profileKey = _auth.currentUser.cipherKey;
     try {
@@ -1226,15 +1228,22 @@ class UploadCubit extends Cubit<UploadState> {
     _holdUploadingFlag();
     emit(UploadPreparationInProgress());
     try {
-      if (await _retryHasOldKey(current.failedTasks)) {
+      final failed = current.failedTasks ?? const <UploadTask>[];
+      final oldKey = await _retryHasOldKey(failed);
+      // Under an old key only signed transactions are finished: the rest
+      // would be new data anyone with the old password could read.
+      final signed = failed.where(_isSignedTransaction).toList();
+      if (oldKey && signed.isEmpty) {
         // No files and no controller: there is nothing to retry, only Close.
         emit(UploadFailure(error: UploadErrors.drivePasswordChanged));
         return;
       }
+      _retryLeftOldKeyFiles = oldKey && signed.length < failed.length;
       await controller.retryFailedTasks(
         _auth.currentUser.wallet,
         // Again once the attempt before has stopped: that wait can be long.
         mayProceed: () => !(_isReadOnly?.call(_driveId) ?? false),
+        only: oldKey ? _isSignedTransaction : null,
       );
     } on RetryRefused {
       logger.w('Not retrying the upload: the drive turned read-only');
@@ -1388,6 +1397,7 @@ class UploadCubit extends Cubit<UploadState> {
     uploadController.onDone(
       (tasks) async {
         if (_uploadCanceled) return;
+        if (_endedWithOldKeyFilesLeft()) return;
         if (_pressedManifests.isNotEmpty) {
           await prepareManifestUpload();
         }
@@ -1453,6 +1463,7 @@ class UploadCubit extends Cubit<UploadState> {
       (tasks) async {
         if (_uploadCanceled) return;
         unawaited(_profileCubit.refreshBalance());
+        if (_endedWithOldKeyFilesLeft()) return;
 
         logger.i(
           'Upload finished with success. Number of tasks: ${tasks.length}',
@@ -1474,6 +1485,16 @@ class UploadCubit extends Cubit<UploadState> {
         ));
       },
     );
+  }
+
+  /// After a retry that finished only the signed transactions
+  /// ([_retryLeftOldKeyFiles]): the other files were not sent, and no
+  /// manifest is updated. Only Close is left.
+  bool _endedWithOldKeyFilesLeft() {
+    if (!_retryLeftOldKeyFiles) return false;
+    _retryLeftOldKeyFiles = false;
+    emit(UploadFailure(error: UploadErrors.drivePasswordChanged));
+    return true;
   }
 
   Future<void> _verifyIfUploadContainsLargeFilesUsingTurbo() async {

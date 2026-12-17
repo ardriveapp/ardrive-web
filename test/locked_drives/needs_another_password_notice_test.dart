@@ -1,4 +1,5 @@
 import 'package:ardrive/core/activity_tracker.dart';
+import 'package:ardrive/locked_drives/domain/drive_unlocker.dart';
 import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/locked_drives/presentation/needs_another_password_notice.dart';
 import 'package:ardrive/models/models.dart';
@@ -8,6 +9,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_gen/gen_l10n/app_localizations.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
 import 'package:provider/provider.dart';
 
 import '../test_utils/utils.dart';
@@ -16,6 +18,8 @@ const _driveId = '6939b9e0-cc98-42cb-bae0-5888eca78885';
 const _banner =
     'Some files need another password. Until then, this drive is read-only.';
 const _keyId = '22222222-2222-4222-8222-222222222222';
+
+class _MockDriveUnlocker extends Mock implements DriveUnlocker {}
 
 /// The banner on a drive with files that need another password, and its
 /// Ignore these.
@@ -33,11 +37,18 @@ void main() {
     await db.close();
   });
 
-  Widget app({required bool dark, required double width}) => ArDriveTheme(
+  Widget app({
+    required bool dark,
+    required double width,
+    DriveUnlocker? unlocker,
+  }) =>
+      ArDriveTheme(
         themeData: dark ? null : lightTheme(),
         child: MultiRepositoryProvider(
           providers: [
             RepositoryProvider<DriveDao>.value(value: db.driveDao),
+            if (unlocker != null)
+              RepositoryProvider<DriveUnlocker>.value(value: unlocker),
             RepositoryProvider<ReadOnlyDrives>.value(value: readOnlyDrives),
             ChangeNotifierProvider<ActivityTracker>(
                 create: (_) => ActivityTracker()),
@@ -112,6 +123,27 @@ void main() {
             lessThanOrEqualTo(width));
       });
     }
+  }
+
+  for (final mayIgnore in [true, false]) {
+    testWidgets(
+        mayIgnore
+            ? 'Ignore these is offered for a change never finished'
+            : 'Ignore these is not offered for a finished change, only Unlock',
+        (tester) async {
+      size(tester, 1280);
+      final unlocker = _MockDriveUnlocker();
+      when(() => unlocker.mayIgnore(_driveId))
+          .thenAnswer((_) async => mayIgnore);
+      await tester.pumpWidget(app(dark: true, width: 1280, unlocker: unlocker));
+      await readOnly(tester);
+
+      expect(find.text(_banner), findsOneWidget);
+      expect(
+          find.text('Ignore these'), mayIgnore ? findsOneWidget : findsNothing);
+      expect(find.text('Unlock'), findsOneWidget);
+      verify(() => unlocker.mayIgnore(_driveId)).called(1);
+    });
   }
 
   testWidgets('Ignore these asks first; Cancel changes nothing',

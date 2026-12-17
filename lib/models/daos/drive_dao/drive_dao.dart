@@ -709,6 +709,13 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
           row.keyId,
       };
 
+  /// Stops ignoring [keyIds] on [driveId]: a drive entry names them, so they
+  /// are a finished password change, not a stray one.
+  Future<void> stopIgnoringKeyIds(DriveID driveId, Set<String> keyIds) =>
+      (delete(attachedDatabase.driveKeyIdsIgnored)
+            ..where((d) => d.driveId.equals(driveId) & d.keyId.isIn(keyIds)))
+          .go();
+
   /// Ignore these: every key ID [driveId] has unopened records or held
   /// items for is ignored from now on, and those records and items are
   /// dropped, so they neither make the drive read-only nor hold its sync.

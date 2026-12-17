@@ -1,3 +1,4 @@
+import 'package:ardrive/locked_drives/domain/drive_unlocker.dart';
 import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/locked_drives/presentation/unlock_drive_dialog.dart';
 import 'package:ardrive/models/models.dart';
@@ -14,8 +15,10 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 /// the wallet. The drive is read-only meanwhile ([ReadOnlyDrives]).
 ///
 /// Unlock asks for the other password; Ignore these, once confirmed, stops
-/// those files counting on this device. Nothing shows for any other drive.
-class NeedsAnotherPasswordNotice extends StatelessWidget {
+/// those files counting on this device. Ignore these isn't offered when the
+/// files are a finished password change (DriveUnlocker.mayIgnore): only the
+/// new password helps then. Nothing shows for any other drive.
+class NeedsAnotherPasswordNotice extends StatefulWidget {
   const NeedsAnotherPasswordNotice({
     super.key,
     required this.driveId,
@@ -26,6 +29,32 @@ class NeedsAnotherPasswordNotice extends StatelessWidget {
   final String driveName;
 
   @override
+  State<NeedsAnotherPasswordNotice> createState() =>
+      _NeedsAnotherPasswordNoticeState();
+}
+
+class _NeedsAnotherPasswordNoticeState
+    extends State<NeedsAnotherPasswordNotice> {
+  /// Asked each time the drive becomes read-only; null while it isn't.
+  Future<bool>? _mayIgnore;
+
+  Future<bool> _askMayIgnore() {
+    final DriveUnlocker unlocker;
+    try {
+      unlocker = context.read<DriveUnlocker>();
+    } on ProviderNotFoundException {
+      return Future.value(true);
+    }
+    return unlocker.mayIgnore(widget.driveId);
+  }
+
+  @override
+  void didUpdateWidget(NeedsAnotherPasswordNotice oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.driveId != widget.driveId) _mayIgnore = null;
+  }
+
+  @override
   Widget build(BuildContext context) {
     final readOnlyDrives = readOnlyDrivesOf(context);
     if (readOnlyDrives == null) return const SizedBox.shrink();
@@ -34,29 +63,41 @@ class NeedsAnotherPasswordNotice extends StatelessWidget {
       stream: readOnlyDrives.driveIds,
       initialData: readOnlyDrives.current,
       builder: (context, snapshot) {
-        if (!(snapshot.data?.contains(driveId) ?? false)) {
+        if (!(snapshot.data?.contains(widget.driveId) ?? false)) {
+          _mayIgnore = null;
           return const SizedBox.shrink();
         }
         final strings = appLocalizationsOf(context);
+        final mayIgnore = _mayIgnore ??= _askMayIgnore();
 
-        return Padding(
-          padding: const EdgeInsets.only(bottom: ArDriveSpacing.md),
-          child: ArDriveNotice(
-            key: const Key('needsAnotherPasswordNotice'),
-            type: ArDriveNoticeType.warning,
-            message: strings.someFilesNeedAnotherPassword,
-            secondaryActionLabel: strings.ignoreThese,
-            onSecondaryAction: () => showIgnoreTheseDialog(
-              context,
-              driveId: driveId,
-            ),
-            actionLabel: strings.unlock,
-            onAction: () => showUnlockDriveDialog(
-              context,
-              driveId: driveId,
-              driveName: driveName,
-            ),
-          ),
+        return FutureBuilder<bool>(
+          future: mayIgnore,
+          builder: (context, offered) {
+            // Not offered until known.
+            final ignoreOffered = offered.data ?? false;
+            return Padding(
+              padding: const EdgeInsets.only(bottom: ArDriveSpacing.md),
+              child: ArDriveNotice(
+                key: const Key('needsAnotherPasswordNotice'),
+                type: ArDriveNoticeType.warning,
+                message: strings.someFilesNeedAnotherPassword,
+                secondaryActionLabel:
+                    ignoreOffered ? strings.ignoreThese : null,
+                onSecondaryAction: ignoreOffered
+                    ? () => showIgnoreTheseDialog(
+                          context,
+                          driveId: widget.driveId,
+                        )
+                    : null,
+                actionLabel: strings.unlock,
+                onAction: () => showUnlockDriveDialog(
+                  context,
+                  driveId: widget.driveId,
+                  driveName: widget.driveName,
+                ),
+              ),
+            );
+          },
         );
       },
     );
