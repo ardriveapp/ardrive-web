@@ -7233,6 +7233,8 @@
   "@unlockWrongPassword": {
     "description": "The password didn't open the drive. Only shown when decryption proves the key wrong."
   },
+  "writePasswordChanged": "ドライブのパスワードが変更されました。ドライブのロックを解除してから、もう一度お試しください。",
+  "@writePasswordChanged": {"description": "A write (upload, rename, new folder, hide) was refused: the drive password was changed on another device."},
   "unlockPasswordChanged": "このドライブのパスワードは変更されました。新しいパスワードを入力してください。",
   "@unlockPasswordChanged": {
     "description": "The drive's password was changed, and the one typed is the password it had before."
@@ -8793,7 +8795,5 @@
   "changeDrivePasswordUsedBefore": "以前にこのパスワードを使用",
   "@changeDrivePasswordUsedBefore": {"description": "Change drive password: a drive's status: the new password is one it had before."},
   "changeDrivePasswordNotChanged": "変更されませんでした",
-  "@changeDrivePasswordNotChanged": {"description": "Change drive password: a drive's status: nothing changed."},
-  "writePasswordChanged": "ドライブのパスワードが変更されました。ドライブのロックを解除してから、もう一度お試しください。",
-  "@writePasswordChanged": {"description": "A write (upload, rename, new folder, hide) was refused: the drive password was changed on another device."}
+  "@changeDrivePasswordNotChanged": {"description": "Change drive password: a drive's status: nothing changed."}
 }

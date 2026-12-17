@@ -7233,6 +7233,8 @@
   "@unlockWrongPassword": {
     "description": "The password didn't open the drive. Only shown when decryption proves the key wrong."
   },
+  "writePasswordChanged": "网盘密码已更改。请解锁网盘，然后重试。",
+  "@writePasswordChanged": {"description": "A write (upload, rename, new folder, hide) was refused: the drive password was changed on another device."},
   "unlockPasswordChanged": "此网盘的密码已更改。请输入新密码。",
   "@unlockPasswordChanged": {
     "description": "The drive's password was changed, and the one typed is the password it had before."
@@ -8793,7 +8795,5 @@
   "changeDrivePasswordUsedBefore": "以前用过此密码",
   "@changeDrivePasswordUsedBefore": {"description": "Change drive password: a drive's status: the new password is one it had before."},
   "changeDrivePasswordNotChanged": "未更改",
-  "@changeDrivePasswordNotChanged": {"description": "Change drive password: a drive's status: nothing changed."},
-  "writePasswordChanged": "网盘密码已更改。请解锁网盘，然后重试。",
-  "@writePasswordChanged": {"description": "A write (upload, rename, new folder, hide) was refused: the drive password was changed on another device."}
+  "@changeDrivePasswordNotChanged": {"description": "Change drive password: a drive's status: nothing changed."}
 }
