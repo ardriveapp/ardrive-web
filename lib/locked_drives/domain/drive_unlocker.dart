@@ -1133,6 +1133,17 @@ class DriveUnlocker {
         if (attempt.opened && !wasStale && _session.keyIsStale(driveId)) {
           return false;
         }
+        // Known changed, from records this listing lacks: an index behind
+        // the one that showed the change. The old key stays out of use
+        // until the new password is entered.
+        if (attempt.opened &&
+            _session.keyIsStale(driveId) &&
+            !(postedKeyIds?.keys.toSet() ?? const <String>{})
+                .containsAll(_session.staleEvidence(driveId))) {
+          result = const DriveKeyAttempt.failed(DriveUnlockFailure.notTried);
+          _session.markSeenLocked(driveId);
+          return true;
+        }
         await writes?.call();
         if (attempt.opened) {
           _session.setKeyStale(driveId, false);

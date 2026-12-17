@@ -46,7 +46,7 @@ abstract class UploadController {
   /// are dropped.
   Future<void> retryFailedTasks(
     Wallet wallet, {
-    bool Function()? mayProceed,
+    FutureOr<bool> Function()? mayProceed,
     bool Function(UploadTask task)? only,
   });
 
@@ -355,7 +355,7 @@ class _UploadController implements UploadController {
   @override
   Future<void> retryFailedTasks(
     Wallet wallet, {
-    bool Function()? mayProceed,
+    FutureOr<bool> Function()? mayProceed,
     bool Function(UploadTask task)? only,
   }) async {
     // A second press while the first is starting would send everything twice.
@@ -370,7 +370,7 @@ class _UploadController implements UploadController {
 
   Future<void> _retry(
     Wallet wallet,
-    bool Function()? mayProceed,
+    FutureOr<bool> Function()? mayProceed,
     bool Function(UploadTask task)? only,
   ) async {
     // The attempt before must stop first. After Turbo refuses payment, a task
@@ -389,7 +389,7 @@ class _UploadController implements UploadController {
     }
 
     // Asked after the wait, which can be long: nothing has changed yet.
-    if (mayProceed != null && !mayProceed()) throw RetryRefused();
+    if (mayProceed != null && !await mayProceed()) throw RetryRefused();
 
     // From here the old attempt, if it is somehow still running, can neither
     // send nor report.
@@ -405,7 +405,7 @@ class _UploadController implements UploadController {
     await _progressSubscription?.cancel();
     // And after the last wait before anything is requeued. The tasks are
     // still the failed ones, and a later retry starts from here.
-    if (mayProceed != null && !mayProceed()) throw RetryRefused();
+    if (mayProceed != null && !await mayProceed()) throw RetryRefused();
     _progressStream.close();
     _progressStream = StreamController.broadcast();
 
@@ -1001,7 +1001,7 @@ class _AttemptScopedController implements UploadController {
   @override
   Future<void> retryFailedTasks(
     Wallet wallet, {
-    bool Function()? mayProceed,
+    FutureOr<bool> Function()? mayProceed,
     bool Function(UploadTask task)? only,
   }) =>
       _controller.retryFailedTasks(wallet, mayProceed: mayProceed, only: only);

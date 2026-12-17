@@ -1414,6 +1414,39 @@ void main() {
       expect(await db.driveDao.getDriveKeyFromMemory(_drive), isNull);
     });
 
+    test(
+        'a sync whose listing lacks the record that showed the change does '
+        'not reopen the drive with the old key', () async {
+      final drive = await changedOnce();
+      await unlocker.unlock(
+          wallet: wallet,
+          profileKey: deviceKey,
+          driveId: _drive,
+          password: 'new',
+          tryOthers: false);
+      final ring =
+          (await db.driveDao.getDriveKeyRing(_drive, profileKey: deviceKey))!;
+      await change('third', _keyId2, ring.keys.toList());
+      expect(await check(), isFalse);
+      // A gateway behind: the new record is missing from its listing.
+      posted.removeAt(0);
+      unlocker.refreshKeyRecords();
+
+      final result = await unlocker.resolveForDiscovery(
+        wallet: wallet,
+        driveTx: drive.latest.tx,
+        data: drive.latest.data,
+        password: 'new',
+        mayAskWallet: false,
+        storedKey: (_) async => DriveKey(drive.key.key, true),
+        storedRing: (_) async => ring,
+      );
+
+      expect(result.opened, isFalse);
+      expect(session.keyIsStale(_drive), isTrue);
+      expect(await db.driveDao.getDriveKeyFromMemory(_drive), isNull);
+    });
+
     test('a listing older than a change found meanwhile refuses the write',
         () async {
       await attached();

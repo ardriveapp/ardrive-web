@@ -1227,25 +1227,41 @@ class UploadCubit extends Cubit<UploadState> {
     // The failure lowered the flag; the retry writes files again.
     _holdUploadingFlag();
     emit(UploadPreparationInProgress());
+    final failed = current.failedTasks ?? const <UploadTask>[];
+    // Under an old key only signed transactions are finished: the rest
+    // would be new data anyone with the old password could read.
+    final signed = failed.where(_isSignedTransaction).toList();
+    var oldKey = false;
+    // Whether the retry may send under the key known now.
+    bool mayRetry() {
+      _retryLeftOldKeyFiles = oldKey && signed.length < failed.length;
+      return !oldKey || signed.isNotEmpty;
+    }
+
     try {
-      final failed = current.failedTasks ?? const <UploadTask>[];
-      final oldKey = await _retryHasOldKey(failed);
-      // Under an old key only signed transactions are finished: the rest
-      // would be new data anyone with the old password could read.
-      final signed = failed.where(_isSignedTransaction).toList();
-      if (oldKey && signed.isEmpty) {
+      oldKey = await _retryHasOldKey(failed);
+      if (!mayRetry()) {
         // No files and no controller: there is nothing to retry, only Close.
         emit(UploadFailure(error: UploadErrors.drivePasswordChanged));
         return;
       }
-      _retryLeftOldKeyFiles = oldKey && signed.length < failed.length;
       await controller.retryFailedTasks(
         _auth.currentUser.wallet,
-        // Again once the attempt before has stopped: that wait can be long.
-        mayProceed: () => !(_isReadOnly?.call(_driveId) ?? false),
-        only: oldKey ? _isSignedTransaction : null,
+        // Again once the attempt before has stopped: that wait can be long,
+        // and the password may have been changed meanwhile.
+        mayProceed: () async {
+          if (_isReadOnly?.call(_driveId) ?? false) return false;
+          if (!oldKey) oldKey = await _retryHasOldKey(failed);
+          return mayRetry();
+        },
+        only: (task) => !oldKey || _isSignedTransaction(task),
       );
     } on RetryRefused {
+      if (oldKey && signed.isEmpty) {
+        logger.w('Not retrying the upload: the drive password was changed');
+        emit(UploadFailure(error: UploadErrors.drivePasswordChanged));
+        return;
+      }
       logger.w('Not retrying the upload: the drive turned read-only');
       emit(UploadFailure(
         error: current.error,
