@@ -144,7 +144,7 @@ class IgnoreTheseDialog extends StatefulWidget {
   /// Asked again on confirm (DriveUnlocker.mayIgnore): a change finished
   /// since the banner offered Ignore these is not ignored, and the dialog
   /// closes.
-  final Future<bool> Function(String driveId)? mayIgnore;
+  final Future<bool> Function(String driveId, {Set<String>? keyIds})? mayIgnore;
 
   @override
   State<IgnoreTheseDialog> createState() => _IgnoreTheseDialogState();
@@ -160,14 +160,17 @@ class _IgnoreTheseDialogState extends State<IgnoreTheseDialog> {
       _failed = false;
     });
     try {
+      // The key ids checked are the ones ignored: any found since stay.
+      final keyIds = await widget.driveDao.unreadKeyIds(widget.driveId);
       final mayIgnore = widget.mayIgnore;
-      if (mayIgnore != null && !await mayIgnore(widget.driveId)) {
+      if (mayIgnore != null &&
+          !await mayIgnore(widget.driveId, keyIds: keyIds)) {
         logger.i('Not ignoring ${widget.driveId}: its password change is '
             'finished');
         if (mounted) Navigator.of(context).pop();
         return;
       }
-      await widget.driveDao.ignoreUnreadKeys(widget.driveId);
+      await widget.driveDao.ignoreUnreadKeys(widget.driveId, only: keyIds);
     } catch (e, stack) {
       logger.e(
           'Could not ignore the unread keys of ${widget.driveId}', e, stack);

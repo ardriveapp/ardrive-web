@@ -28,4 +28,18 @@ void main() {
     await dao.addHeldTxs('drive', {'c': 'key-1'});
     expect(await dao.heldTxs('drive'), {'b': 'key-2'});
   });
+
+  test('with only, key ids found since the check are left as they are',
+      () async {
+    final dao = db.driveDao;
+    await dao.setUnopenedKeyRecords('drive', {'r1': 'key-1', 'r2': 'key-2'});
+    await dao.setHeldTxs('drive', {'a': 'key-1', 'b': 'key-2'});
+
+    await dao.ignoreUnreadKeys('drive', only: {'key-1'});
+
+    expect(await dao.ignoredKeyIds('drive'), {'key-1'});
+    expect(await dao.unopenedKeyRecords('drive'), {'r2': 'key-2'});
+    expect(await dao.heldTxs('drive'), {'b': 'key-2'});
+    expect(await dao.watchDriveIdsNeedingAnotherPassword().first, {'drive'});
+  });
 }

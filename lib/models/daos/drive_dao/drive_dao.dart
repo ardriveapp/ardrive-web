@@ -716,17 +716,27 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
             ..where((d) => d.driveId.equals(driveId) & d.keyId.isIn(keyIds)))
           .go();
 
+  /// The key IDs [driveId]'s unopened records and held items name: what
+  /// Ignore these would ignore.
+  Future<Set<String>> unreadKeyIds(DriveID driveId) async => {
+        for (final r in await (select(attachedDatabase.driveKeyRecordsUnopened)
+              ..where((d) => d.driveId.equals(driveId)))
+            .get())
+          r.keyId,
+        ...(await heldTxs(driveId)).values,
+      };
+
   /// Ignore these: every key ID [driveId] has unopened records or held
   /// items for is ignored from now on, and those records and items are
   /// dropped, so they neither make the drive read-only nor hold its sync.
-  Future<void> ignoreUnreadKeys(DriveID driveId) => transaction(() async {
-        final records = await (select(attachedDatabase.driveKeyRecordsUnopened)
-              ..where((d) => d.driveId.equals(driveId)))
-            .get();
-        final keyIds = {
-          for (final r in records) r.keyId,
-          ...(await heldTxs(driveId)).values,
-        };
+  ///
+  /// With [only], just those of them: a key ID found since they were
+  /// checked is left as it is.
+  Future<void> ignoreUnreadKeys(DriveID driveId, {Set<String>? only}) =>
+      transaction(() async {
+        var keyIds = await unreadKeyIds(driveId);
+        if (only != null) keyIds = keyIds.intersection(only);
+        if (keyIds.isEmpty) return;
         await batch((b) => b.insertAll(
               attachedDatabase.driveKeyIdsIgnored,
               [
@@ -737,10 +747,10 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
               mode: InsertMode.insertOrIgnore,
             ));
         await (delete(attachedDatabase.driveKeyRecordsUnopened)
-              ..where((d) => d.driveId.equals(driveId)))
+              ..where((d) => d.driveId.equals(driveId) & d.keyId.isIn(keyIds)))
             .go();
         await (delete(attachedDatabase.drivesHeldForKeys)
-              ..where((d) => d.driveId.equals(driveId)))
+              ..where((d) => d.driveId.equals(driveId) & d.keyId.isIn(keyIds)))
             .go();
       });
 

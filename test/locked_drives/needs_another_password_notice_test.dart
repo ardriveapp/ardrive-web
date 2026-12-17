@@ -18,6 +18,7 @@ const _driveId = '6939b9e0-cc98-42cb-bae0-5888eca78885';
 const _banner =
     'Some files need another password. Until then, this drive is read-only.';
 const _keyId = '22222222-2222-4222-8222-222222222222';
+const _otherKeyId = '33333333-3333-4333-8333-333333333333';
 
 class _MockDriveUnlocker extends Mock implements DriveUnlocker {}
 
@@ -133,7 +134,7 @@ void main() {
         (tester) async {
       size(tester, 1280);
       final unlocker = _MockDriveUnlocker();
-      when(() => unlocker.mayIgnore(_driveId))
+      when(() => unlocker.mayIgnore(_driveId, keyIds: any(named: 'keyIds')))
           .thenAnswer((_) async => mayIgnore);
       await tester.pumpWidget(app(dark: true, width: 1280, unlocker: unlocker));
       await readOnly(tester);
@@ -142,7 +143,8 @@ void main() {
       expect(
           find.text('Ignore these'), mayIgnore ? findsOneWidget : findsNothing);
       expect(find.text('Unlock'), findsOneWidget);
-      verify(() => unlocker.mayIgnore(_driveId)).called(1);
+      verify(() => unlocker.mayIgnore(_driveId, keyIds: any(named: 'keyIds')))
+          .called(1);
     });
   }
 
@@ -196,7 +198,8 @@ void main() {
     size(tester, 1280);
     final unlocker = _MockDriveUnlocker();
     var finished = false;
-    when(() => unlocker.mayIgnore(_driveId)).thenAnswer((_) async => !finished);
+    when(() => unlocker.mayIgnore(_driveId, keyIds: any(named: 'keyIds')))
+        .thenAnswer((_) async => !finished);
     await tester.pumpWidget(app(dark: true, width: 1280, unlocker: unlocker));
     await readOnly(tester);
 
@@ -213,5 +216,36 @@ void main() {
     expect(find.text('Ignore these'), findsNothing);
     expect(await tester.runAsync(() => db.driveDao.ignoredKeyIds(_driveId)),
         isEmpty);
+  });
+
+  testWidgets(
+      'Ignore ignores only the key ids it checked: one found meanwhile keeps '
+      'the drive read-only', (tester) async {
+    size(tester, 1280);
+    final unlocker = _MockDriveUnlocker();
+    var confirming = false;
+    when(() => unlocker.mayIgnore(_driveId, keyIds: any(named: 'keyIds')))
+        .thenAnswer((_) async {
+      if (confirming) {
+        // A sync finds another record while the check runs.
+        await db.driveDao.setUnopenedKeyRecords(
+            _driveId, {'record-tx': _keyId, 'record-tx-2': _otherKeyId});
+      }
+      return true;
+    });
+    await tester.pumpWidget(app(dark: true, width: 1280, unlocker: unlocker));
+    await readOnly(tester);
+
+    await tester.tap(find.text('Ignore these'));
+    await tester.pumpAndSettle();
+    confirming = true;
+    await tester.tap(find.text('Ignore'));
+    await settle(tester);
+    await tester.pumpAndSettle();
+    await settle(tester);
+
+    expect(await tester.runAsync(() => db.driveDao.ignoredKeyIds(_driveId)),
+        {_keyId});
+    expect(find.text(_banner), findsOneWidget);
   });
 }

@@ -1395,7 +1395,7 @@ class DriveUnlocker {
       logger.w('Could not check the key of $driveId before a write: $e');
       // Signed out meanwhile: nothing of the new session is touched.
       if (signOuts != _signOuts) return false;
-      _listedForWriteAt = DateTime.now();
+      // The drive's own backoff; the listing's age is left as it was.
       _listingForWriteFailed[driveId] = now;
       // Another write or a sync may have found it changed meanwhile.
       if (!_session.keyIsStale(driveId)) return true;
@@ -1502,15 +1502,15 @@ class DriveUnlocker {
   /// unopened records name is a finished password change (a drive entry
   /// names it). Then only the new password helps. Yes when that can't be
   /// told: a later check before a write still finds it.
-  Future<bool> mayIgnore(String driveId) async {
+  ///
+  /// [keyIds] are the ones asked about; by default, every key id the drive's
+  /// unopened records and held items name now ([DriveDao.unreadKeyIds]).
+  Future<bool> mayIgnore(String driveId, {Set<String>? keyIds}) async {
     final reader = _keyRecords;
     if (reader == null) return true;
     try {
       final row = await _driveDao.driveById(driveId: driveId).getSingleOrNull();
-      final keyIds = {
-        ...(await _driveDao.unopenedKeyRecords(driveId)).values,
-        ...(await _driveDao.heldTxs(driveId)).values,
-      };
+      keyIds ??= await _driveDao.unreadKeyIds(driveId);
       if (row == null || keyIds.isEmpty) return true;
       final named = await reader
           .keyIdsNamedOnChain(row.ownerAddress, driveId, keyIds)
