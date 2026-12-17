@@ -1425,7 +1425,7 @@ class DriveUnlocker {
   }
 
   /// When [_ignoredStillStray] last found [driveId]'s ignored keys named by
-  /// no drive entry, and which keys.
+  /// no drive entry, or couldn't ask, and which keys.
   final _foundStray = <String, ({DateTime at, Set<String> keyIds})>{};
 
   /// The key ids ignored on [driveId] (Ignore these) that are still stray.
@@ -1461,6 +1461,9 @@ class DriveUnlocker {
           .timeout(timeout);
     } catch (e) {
       logger.w('Could not check the ignored keys of $driveId: $e');
+      // Not asked again for a while: each item of a large write would
+      // otherwise wait on a chain that isn't answering.
+      _foundStray[driveId] = (at: now, keyIds: listed);
       return ignored;
     }
     final finished = named.intersection(listed);

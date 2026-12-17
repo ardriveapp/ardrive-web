@@ -1958,6 +1958,16 @@ void main() {
           ));
 
           await cubit.retryUploads();
+          // The signed one fails again, alone, and is retried again.
+          cubit.emit(UploadFailure(
+            error: UploadErrors.unknown,
+            failedTasks: [
+              file(TransactionUploadItem(
+                  size: 1, data: _FakeTransactionResult())),
+            ],
+            controller: controller,
+          ));
+          await cubit.retryUploads();
           onDone!([]);
           await Future<void>.delayed(Duration.zero);
 

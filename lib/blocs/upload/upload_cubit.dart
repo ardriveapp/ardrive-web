@@ -1044,8 +1044,9 @@ class UploadCubit extends Cubit<UploadState> {
     // still reading the manifest finds it taken. Every way out below that
     // sends nothing gives it back.
     _uploadIsInProgress = true;
-    // A new run is not a canceled one.
+    // A new run is not a canceled one, and has dropped no files.
     _uploadCanceled = false;
+    _retryLeftOldKeyFiles = false;
     _pressedUploadMethod = _uploadMethod;
     _pressedPaidBy = List.unmodifiable(_paidBy);
     _pressedManifests = List.unmodifiable(_selectedManifestModels);
@@ -1167,7 +1168,8 @@ class UploadCubit extends Cubit<UploadState> {
 
   /// Set when a retry sends only the signed transactions of an upload whose
   /// other files have an old drive key: once those are done, the upload ends
-  /// saying the password was changed, not that it is complete.
+  /// saying the password was changed, not that it is complete. Cleared by a
+  /// new upload.
   bool _retryLeftOldKeyFiles = false;
 
   /// Signed and paid from the wallet, it can be on chain under its key
@@ -1234,8 +1236,13 @@ class UploadCubit extends Cubit<UploadState> {
     var oldKey = false;
     // Whether the retry may send under the key known now.
     bool mayRetry() {
-      _retryLeftOldKeyFiles = oldKey && signed.length < failed.length;
-      return !oldKey || signed.isNotEmpty;
+      final may = !oldKey || signed.isNotEmpty;
+      // Kept for the rest of the upload: a later retry of the signed ones
+      // alone no longer lists the files dropped here.
+      if (may && oldKey && signed.length < failed.length) {
+        _retryLeftOldKeyFiles = true;
+      }
+      return may;
     }
 
     try {

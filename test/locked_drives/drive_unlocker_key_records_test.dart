@@ -1517,6 +1517,17 @@ void main() {
         expect(await db.driveDao.ignoredKeyIds(_drive), {_keyId2});
       });
 
+      test('a write of many items asks a chain that is down once', () async {
+        await ignoredChange();
+        namedFails = true;
+
+        for (var i = 0; i < 3; i++) {
+          expect(await check(), isTrue);
+        }
+
+        expect(namedAsked, 1);
+      });
+
       test('a write of many items asks the chain once', () async {
         await ignoredChange();
 
