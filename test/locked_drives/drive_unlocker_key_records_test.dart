@@ -145,6 +145,8 @@ void main() {
   late Set<String> namedOnChain;
   late bool namedFails;
   late int namedAsked;
+  // Listing pages read.
+  late int pagesRead;
   var txCount = 0;
 
   setUpAll(() => registerFallbackValue(getTestWallet()));
@@ -169,6 +171,7 @@ void main() {
     namedOnChain = {};
     namedFails = false;
     namedAsked = 0;
+    pagesRead = 0;
     reader = DriveKeyRecordReader(
       keyIdsNamedOnChain: (owner, driveId, keyIds) async {
         namedAsked++;
@@ -176,6 +179,7 @@ void main() {
         return keyIds.toSet().intersection(namedOnChain);
       },
       page: (owner, {driveId, required after}) async {
+        pagesRead++;
         if (listingFails) throw Exception('offline');
         await onListed?.call();
         return (transactions: posted, nextCursor: null);
@@ -1593,6 +1597,7 @@ void main() {
       ];
       addTearDown(() => Future.wait(subs.map((s) => s.cancel())));
       dao.onDriveRead = hooked.clear;
+      final pagesBefore = pagesRead;
 
       expect(await hooked.keyIsCurrentForWrite(_drive, profileKey: deviceKey),
           isFalse);
@@ -1600,6 +1605,12 @@ void main() {
 
       expect(session.keyIsStale(_drive), isFalse);
       expect(events, isEmpty);
+      // Nothing was listed for the old session, and the next one lists
+      // afresh.
+      expect(pagesRead, pagesBefore);
+      expect(await hooked.keyIsCurrentForWrite(_drive, profileKey: deviceKey),
+          isFalse);
+      expect(pagesRead, greaterThan(pagesBefore));
     });
 
     test('a listing older than a change found meanwhile refuses the write',
