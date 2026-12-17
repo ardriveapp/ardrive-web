@@ -1361,6 +1361,8 @@ class DriveUnlocker {
     Duration timeout = writeCheckTimeout,
     @visibleForTesting DateTime? now,
   }) async {
+    // Before anything is awaited: a sign-out from here on is seen.
+    final signOuts = _signOuts;
     final reader = _keyRecords;
     final row = await _driveDao.driveById(driveId: driveId).getSingleOrNull();
     if (reader == null ||
@@ -1375,7 +1377,6 @@ class DriveUnlocker {
     }
 
     now ??= DateTime.now();
-    final signOuts = _signOuts;
     // A failure answers for its own drive's window only.
     final failedAt = _listingForWriteFailed[driveId];
     if (failedAt != null && now.difference(failedAt) <= writeCheckLasts) {
@@ -1408,7 +1409,9 @@ class DriveUnlocker {
     final left = timeout - listing.elapsed;
     final stray = await _ignoredStillStray(
         row.ownerAddress, driveId, posted.values,
-        timeout: left.isNegative ? Duration.zero : left, now: now);
+        timeout: left.isNegative ? Duration.zero : left,
+        now: now,
+        signOuts: signOuts);
     if (signOuts != _signOuts) return false;
 
     final isCurrent = await _lockedFor<bool?>(driveId, () async {
@@ -1430,6 +1433,7 @@ class DriveUnlocker {
       if (unknown.isEmpty) return !_session.keyIsStale(driveId);
       logger.i('The password of $driveId was changed on another device');
       await _driveDao.dropDriveKeyFromMemory(driveId);
+      if (signOuts != _signOuts) return null;
       _session.setKeyStale(driveId, true, evidence: unknown);
       return false;
     });
@@ -1458,13 +1462,15 @@ class DriveUnlocker {
     Iterable<String> postedKeyIds, {
     Duration timeout = writeCheckTimeout,
     DateTime? now,
+    int? signOuts,
   }) async {
+    // The caller's count, taken before its first await, or now.
+    final asOf = signOuts ?? _signOuts;
     final ignored = await _driveDao.ignoredKeyIds(driveId);
     final reader = _keyRecords;
     final listed = ignored.intersection(postedKeyIds.toSet());
     if (reader == null || listed.isEmpty) return ignored;
     now ??= DateTime.now();
-    final signOuts = _signOuts;
     // Found still stray a moment ago: a write of many items asks once.
     final last = _foundStray[driveId];
     if (last != null &&
@@ -1478,7 +1484,7 @@ class DriveUnlocker {
           .keyIdsNamedOnChain(owner, driveId, listed)
           .timeout(timeout);
     } catch (e) {
-      if (signOuts != _signOuts) return ignored;
+      if (asOf != _signOuts) return ignored;
       logger.w('Could not check the ignored keys of $driveId: $e');
       // Not asked again for a while: each item of a large write would
       // otherwise wait on a chain that isn't answering.
@@ -1486,7 +1492,7 @@ class DriveUnlocker {
       return ignored;
     }
     // Signed out meanwhile: the next session's state is left alone.
-    if (signOuts != _signOuts) return ignored;
+    if (asOf != _signOuts) return ignored;
     final finished = named.intersection(listed);
     if (finished.isEmpty) {
       _foundStray[driveId] = (at: now, keyIds: listed);

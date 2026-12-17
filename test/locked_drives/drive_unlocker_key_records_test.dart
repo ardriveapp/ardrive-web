@@ -85,6 +85,15 @@ class _RingHookDriveDao extends DriveDao {
   _RingHookDriveDao(super.db);
 
   Future<void> Function()? onRing;
+  Future<void> Function()? onDrop;
+
+  @override
+  Future<void> dropDriveKeyFromMemory(DriveID driveId) async {
+    await super.dropDriveKeyFromMemory(driveId);
+    final hook = onDrop;
+    onDrop = null;
+    await hook?.call();
+  }
 
   @override
   Future<DriveKeyRing?> getDriveKeyRing(
@@ -1518,6 +1527,34 @@ void main() {
       ];
       addTearDown(() => Future.wait(subs.map((s) => s.cancel())));
       dao.onRing = () async => hooked.clear();
+
+      expect(await hooked.keyIsCurrentForWrite(_drive, profileKey: deviceKey),
+          isFalse);
+      await pumpEventQueue();
+
+      expect(session.keyIsStale(_drive), isFalse);
+      expect(events, isEmpty);
+    });
+    test('a sign-out while the check drops the old key marks nothing stale',
+        () async {
+      final created = await attached();
+      await change('new', _keyId1, [await originalOf(created)]);
+      final dao = _RingHookDriveDao(db);
+      final hooked = DriveUnlocker(
+        crypto: ArDriveCrypto(),
+        arweave: arweave,
+        driveDao: dao,
+        session: session,
+        argon2id: kdf,
+        keyRecords: reader,
+      );
+      final events = <String>[];
+      final subs = [
+        hooked.changedElsewhere.listen(events.add),
+        hooked.lockedByWrite.listen(events.add),
+      ];
+      addTearDown(() => Future.wait(subs.map((s) => s.cancel())));
+      dao.onDrop = () async => hooked.clear();
 
       expect(await hooked.keyIsCurrentForWrite(_drive, profileKey: deviceKey),
           isFalse);
