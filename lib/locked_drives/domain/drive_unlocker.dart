@@ -1365,6 +1365,7 @@ class DriveUnlocker {
     final signOuts = _signOuts;
     final reader = _keyRecords;
     final row = await _driveDao.driveById(driveId: driveId).getSingleOrNull();
+    if (signOuts != _signOuts) return false;
     if (reader == null ||
         row == null ||
         row.privacy == DrivePrivacyTag.public) {

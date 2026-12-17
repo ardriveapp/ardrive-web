@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:drift/drift.dart' show Selectable;
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/core/crypto/drive_key_argon2id.dart';
 import 'package:ardrive/core/crypto/drive_key_change_state.dart';
@@ -86,6 +87,15 @@ class _RingHookDriveDao extends DriveDao {
 
   Future<void> Function()? onRing;
   Future<void> Function()? onDrop;
+  void Function()? onDriveRead;
+
+  @override
+  Selectable<Drive> driveById({required String driveId}) {
+    final hook = onDriveRead;
+    onDriveRead = null;
+    hook?.call();
+    return super.driveById(driveId: driveId);
+  }
 
   @override
   Future<void> dropDriveKeyFromMemory(DriveID driveId) async {
@@ -1555,6 +1565,34 @@ void main() {
       ];
       addTearDown(() => Future.wait(subs.map((s) => s.cancel())));
       dao.onDrop = () async => hooked.clear();
+
+      expect(await hooked.keyIsCurrentForWrite(_drive, profileKey: deviceKey),
+          isFalse);
+      await pumpEventQueue();
+
+      expect(session.keyIsStale(_drive), isFalse);
+      expect(events, isEmpty);
+    });
+    test('a sign-out while the check reads the drive leaves nothing behind',
+        () async {
+      final created = await attached();
+      await change('new', _keyId1, [await originalOf(created)]);
+      final dao = _RingHookDriveDao(db);
+      final hooked = DriveUnlocker(
+        crypto: ArDriveCrypto(),
+        arweave: arweave,
+        driveDao: dao,
+        session: session,
+        argon2id: kdf,
+        keyRecords: reader,
+      );
+      final events = <String>[];
+      final subs = [
+        hooked.changedElsewhere.listen(events.add),
+        hooked.lockedByWrite.listen(events.add),
+      ];
+      addTearDown(() => Future.wait(subs.map((s) => s.cancel())));
+      dao.onDriveRead = hooked.clear;
 
       expect(await hooked.keyIsCurrentForWrite(_drive, profileKey: deviceKey),
           isFalse);
