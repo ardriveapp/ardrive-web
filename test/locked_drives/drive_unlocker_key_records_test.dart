@@ -1625,6 +1625,28 @@ void main() {
         expect(await db.driveDao.ignoredKeyIds(_drive), isEmpty);
       });
 
+      test(
+          'a change finished since, after the old password was entered again '
+          'while it was ignored, still refuses the write', () async {
+        await ignoredChange();
+        // Entered again while ignored: its record is stored as unopened.
+        await unlocker.unlock(
+            wallet: wallet,
+            profileKey: deviceKey,
+            driveId: _drive,
+            password: 'new',
+            tryOthers: false);
+        expect(await check(), isTrue);
+
+        namedOnChain = {_keyId2};
+        expect(await checkLater(), isFalse);
+        await pumpEventQueue();
+
+        expect(asked, [_drive]);
+        expect(session.keyIsStale(_drive), isTrue);
+        expect(await db.driveDao.unopenedKeyRecords(_drive), isEmpty);
+      });
+
       test('it is still ignored when the chain cannot be asked', () async {
         await ignoredChange();
         namedOnChain = {_keyId2};

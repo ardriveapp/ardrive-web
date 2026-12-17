@@ -711,10 +711,20 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
 
   /// Stops ignoring [keyIds] on [driveId]: a drive entry names them, so they
   /// are a finished password change, not a stray one.
+  ///
+  /// Their records stored as unopened while ignored are dropped too: kept,
+  /// they would count as known, and a write under the old key would pass.
+  /// Dropped, they are a change made elsewhere, and the new password is
+  /// asked for.
   Future<void> stopIgnoringKeyIds(DriveID driveId, Set<String> keyIds) =>
-      (delete(attachedDatabase.driveKeyIdsIgnored)
-            ..where((d) => d.driveId.equals(driveId) & d.keyId.isIn(keyIds)))
-          .go();
+      transaction(() async {
+        await (delete(attachedDatabase.driveKeyIdsIgnored)
+              ..where((d) => d.driveId.equals(driveId) & d.keyId.isIn(keyIds)))
+            .go();
+        await (delete(attachedDatabase.driveKeyRecordsUnopened)
+              ..where((d) => d.driveId.equals(driveId) & d.keyId.isIn(keyIds)))
+            .go();
+      });
 
   /// The key IDs [driveId]'s unopened records and held items name: what
   /// Ignore these would ignore.
