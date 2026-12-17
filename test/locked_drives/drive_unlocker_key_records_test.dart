@@ -1447,6 +1447,39 @@ void main() {
       expect(await db.driveDao.getDriveKeyFromMemory(_drive), isNull);
     });
 
+    test('a failed listing answers for its own window only', () async {
+      final created = await attached();
+      listingFails = true;
+      expect(await check(), isTrue);
+      listingFails = false;
+      await change('new', _keyId1, [await originalOf(created)]);
+
+      // Within the window the failure still answers; past it, a listing does.
+      expect(await check(), isTrue);
+      expect(
+          await unlocker.keyIsCurrentForWrite(_drive,
+              profileKey: deviceKey,
+              now: DateTime.now().add(DriveUnlocker.writeCheckLasts * 2)),
+          isFalse);
+    });
+
+    test('a check begun before a sign-out leaves nothing for the next session',
+        () async {
+      final created = await attached();
+      onListed = () async {
+        onListed = null;
+        unlocker.clear();
+        throw Exception('offline');
+      };
+      expect(await check(), isFalse);
+
+      await change('new', _keyId1, [await originalOf(created)]);
+      // Listed afresh: the failure before the sign-out isn't remembered.
+      expect(await check(), isFalse);
+      await pumpEventQueue();
+      expect(asked, [_drive]);
+    });
+
     test('a listing older than a change found meanwhile refuses the write',
         () async {
       await attached();

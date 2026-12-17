@@ -84,10 +84,15 @@ class _NeedsAnotherPasswordNoticeState
                 secondaryActionLabel:
                     ignoreOffered ? strings.ignoreThese : null,
                 onSecondaryAction: ignoreOffered
-                    ? () => showIgnoreTheseDialog(
+                    ? () async {
+                        await showIgnoreTheseDialog(
                           context,
                           driveId: widget.driveId,
-                        )
+                        );
+                        // Asked again: the change may have been found
+                        // finished meanwhile.
+                        if (mounted) setState(() => _mayIgnore = null);
+                      }
                     : null,
                 actionLabel: strings.unlock,
                 onAction: () => showUnlockDriveDialog(
@@ -108,24 +113,38 @@ class _NeedsAnotherPasswordNoticeState
 Future<void> showIgnoreTheseDialog(
   BuildContext context, {
   required String driveId,
-}) =>
-    showArDriveDialog(
-      context,
-      content: IgnoreTheseDialog(
-        driveId: driveId,
-        driveDao: context.read<DriveDao>(),
-      ),
-    );
+}) {
+  DriveUnlocker? unlocker;
+  try {
+    unlocker = context.read<DriveUnlocker>();
+  } on ProviderNotFoundException {
+    unlocker = null;
+  }
+  return showArDriveDialog(
+    context,
+    content: IgnoreTheseDialog(
+      driveId: driveId,
+      driveDao: context.read<DriveDao>(),
+      mayIgnore: unlocker?.mayIgnore,
+    ),
+  );
+}
 
 class IgnoreTheseDialog extends StatefulWidget {
   const IgnoreTheseDialog({
     super.key,
     required this.driveId,
     required this.driveDao,
+    this.mayIgnore,
   });
 
   final String driveId;
   final DriveDao driveDao;
+
+  /// Asked again on confirm (DriveUnlocker.mayIgnore): a change finished
+  /// since the banner offered Ignore these is not ignored, and the dialog
+  /// closes.
+  final Future<bool> Function(String driveId)? mayIgnore;
 
   @override
   State<IgnoreTheseDialog> createState() => _IgnoreTheseDialogState();
@@ -141,6 +160,13 @@ class _IgnoreTheseDialogState extends State<IgnoreTheseDialog> {
       _failed = false;
     });
     try {
+      final mayIgnore = widget.mayIgnore;
+      if (mayIgnore != null && !await mayIgnore(widget.driveId)) {
+        logger.i('Not ignoring ${widget.driveId}: its password change is '
+            'finished');
+        if (mounted) Navigator.of(context).pop();
+        return;
+      }
       await widget.driveDao.ignoreUnreadKeys(widget.driveId);
     } catch (e, stack) {
       logger.e(

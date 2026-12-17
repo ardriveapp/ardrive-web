@@ -265,7 +265,13 @@ class DriveUnlocker {
     session.clear();
     _keyRecords?.clear();
     _foundStray.clear();
+    _listedForWriteAt = null;
+    _listingForWriteFailed.clear();
+    _signOuts++;
   }
+
+  /// Counts sign-outs: a write check begun before one changes nothing after.
+  int _signOuts = 0;
 
   /// The most drives one approval signs for. Wander caps a batch at 200 KB
   /// of item data, about 9,000 drives; any past this go drive by drive.
@@ -1335,9 +1341,10 @@ class DriveUnlocker {
 
   DateTime? _listedForWriteAt;
 
-  /// Drives whose last listing for a write failed: the writes after it go
-  /// ahead at once rather than each wait for a gateway that isn't answering.
-  final _listingForWriteFailed = <String>{};
+  /// When each drive's last listing for a write failed: the writes within
+  /// [writeCheckLasts] of it go ahead at once rather than each wait for a
+  /// gateway that isn't answering.
+  final _listingForWriteFailed = <String, DateTime>{};
 
   /// Whether the key this device writes [driveId] with is still its newest,
   /// asked just before a write. A password changed on another device is
@@ -1368,13 +1375,16 @@ class DriveUnlocker {
     }
 
     now ??= DateTime.now();
+    final signOuts = _signOuts;
+    // A failure answers for its own drive's window only.
+    final failedAt = _listingForWriteFailed[driveId];
+    if (failedAt != null && now.difference(failedAt) <= writeCheckLasts) {
+      return true;
+    }
     final listedAt = _listedForWriteAt;
     if (listedAt == null || now.difference(listedAt) > writeCheckLasts) {
       _listedForWriteAt = now;
-      _listingForWriteFailed.clear();
       reader.refresh();
-    } else if (_listingForWriteFailed.contains(driveId)) {
-      return true;
     }
     final listing = Stopwatch()..start();
     final Map<String, String> posted;
@@ -1383,8 +1393,10 @@ class DriveUnlocker {
           await reader.keyIdsOf(row.ownerAddress, driveId).timeout(timeout);
     } catch (e) {
       logger.w('Could not check the key of $driveId before a write: $e');
+      // Signed out meanwhile: nothing of the new session is touched.
+      if (signOuts != _signOuts) return false;
       _listedForWriteAt = DateTime.now();
-      _listingForWriteFailed.add(driveId);
+      _listingForWriteFailed[driveId] = now;
       // Another write or a sync may have found it changed meanwhile.
       if (!_session.keyIsStale(driveId)) return true;
       _changedElsewhere.add(driveId);
@@ -1397,8 +1409,10 @@ class DriveUnlocker {
     final stray = await _ignoredStillStray(
         row.ownerAddress, driveId, posted.values,
         timeout: left.isNegative ? Duration.zero : left, now: now);
+    if (signOuts != _signOuts) return false;
 
-    final isCurrent = await _lockedFor(driveId, () async {
+    final isCurrent = await _lockedFor<bool?>(driveId, () async {
+      if (signOuts != _signOuts) return null;
       // The ring as it is now: an Unlock may have landed meanwhile, with or
       // without the key these records name. A key ignored only since the
       // check above wasn't checked, so it counts.
@@ -1417,6 +1431,7 @@ class DriveUnlocker {
       _session.setKeyStale(driveId, true, evidence: unknown);
       return false;
     });
+    if (isCurrent == null) return false;
     if (!isCurrent) {
       _lockedByWrite.add(driveId);
       _changedElsewhere.add(driveId);

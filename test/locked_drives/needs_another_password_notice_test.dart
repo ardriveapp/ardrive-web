@@ -189,4 +189,29 @@ void main() {
     expect(await tester.runAsync(() => db.driveDao.ignoredKeyIds(_driveId)),
         {_keyId});
   });
+
+  testWidgets(
+      'Ignore on a change found finished since the banner offered it ignores '
+      'nothing, and Ignore these goes', (tester) async {
+    size(tester, 1280);
+    final unlocker = _MockDriveUnlocker();
+    var finished = false;
+    when(() => unlocker.mayIgnore(_driveId)).thenAnswer((_) async => !finished);
+    await tester.pumpWidget(app(dark: true, width: 1280, unlocker: unlocker));
+    await readOnly(tester);
+
+    await tester.tap(find.text('Ignore these'));
+    await tester.pumpAndSettle();
+    finished = true;
+    await tester.tap(find.text('Ignore'));
+    await settle(tester);
+    await tester.pumpAndSettle();
+    await settle(tester);
+
+    expect(find.text('Ignore these files?'), findsNothing);
+    expect(find.text(_banner), findsOneWidget);
+    expect(find.text('Ignore these'), findsNothing);
+    expect(await tester.runAsync(() => db.driveDao.ignoredKeyIds(_driveId)),
+        isEmpty);
+  });
 }

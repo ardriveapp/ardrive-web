@@ -498,6 +498,37 @@ void main() {
     });
 
     test(
+        'a drive that turns read-only during the retry\'s key check: nothing '
+        'sent, the failed files kept', () async {
+      var asked = 0;
+      when(() => controller.retryFailedTasks(any(),
+          mayProceed: any(named: 'mayProceed'),
+          only: any(named: 'only'))).thenAnswer((inv) async {
+        final mayProceed =
+            inv.namedArguments[#mayProceed] as FutureOr<bool> Function()?;
+        if (mayProceed != null && !await mayProceed()) throw RetryRefused();
+      });
+      // Writable when Retry is pressed and as the check starts; read-only
+      // once it is done.
+      final cubit =
+          getUploadCubitInstanceWith([], isReadOnly: (_) => asked++ >= 2);
+      addTearDown(cubit.close);
+      cubit.emit(UploadFailure(
+        error: UploadErrors.turboPaymentRequired,
+        controller: controller,
+      ));
+
+      await cubit.retryUploads();
+
+      expect(
+        cubit.state,
+        isA<UploadFailure>()
+            .having((s) => s.retryRefusedReadOnly, 'refused', isTrue)
+            .having((s) => s.controller, 'controller', controller),
+      );
+    });
+
+    test(
         'a drive that turns read-only while the retry waits for the try '
         'before: nothing sent, the failed files kept', () async {
       var readOnly = false;

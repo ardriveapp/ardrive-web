@@ -1259,6 +1259,8 @@ class UploadCubit extends Cubit<UploadState> {
         mayProceed: () async {
           if (_isReadOnly?.call(_driveId) ?? false) return false;
           if (!oldKey) oldKey = await _retryHasOldKey(failed);
+          // It may have turned read-only during that check.
+          if (_isReadOnly?.call(_driveId) ?? false) return false;
           return mayRetry();
         },
         only: (task) => !oldKey || _isSignedTransaction(task),
@@ -1637,7 +1639,10 @@ class UploadCubit extends Cubit<UploadState> {
       _releaseUploadingFlag();
     }
     if (next is UploadReady) _lastReadyState = next;
-    if (isWalletPaidUploadAtRisk(change.nextState)) {
+    // Held through a retry's checks too: a signed transaction it is about to
+    // finish still needs this tab.
+    if (isWalletPaidUploadAtRisk(change.nextState) ||
+        (_retrying && next is UploadPreparationInProgress)) {
       holdLeavePageGuard(this);
     } else {
       releaseLeavePageGuard(this);
