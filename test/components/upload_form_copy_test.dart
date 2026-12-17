@@ -98,8 +98,7 @@ void main() {
     );
 
     expect(
-      find.text('The drive password was changed. Unlock the drive, then try '
-          'again.'),
+      find.text('The drive password was changed. Start a new upload.'),
       findsOneWidget,
     );
   });

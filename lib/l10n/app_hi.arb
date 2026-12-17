@@ -7233,8 +7233,10 @@
   "@unlockWrongPassword": {
     "description": "The password didn't open the drive. Only shown when decryption proves the key wrong."
   },
+  "uploadPasswordChanged": "ड्राइव का पासवर्ड बदल गया है। नया अपलोड शुरू करें।",
+  "@uploadPasswordChanged": {"description": "An upload, or sending its failed files again, was refused: the drive password was changed on another device. The files are sealed with the old key, so they are uploaded anew."},
   "writePasswordChanged": "ड्राइव का पासवर्ड बदल गया है। ड्राइव को अनलॉक करें, फिर दोबारा कोशिश करें।",
-  "@writePasswordChanged": {"description": "A write (upload, rename, new folder, hide) was refused: the drive password was changed on another device."},
+  "@writePasswordChanged": {"description": "A write (rename, move, new folder, hide) was refused: the drive password was changed on another device."},
   "unlockPasswordChanged": "इस ड्राइव का पासवर्ड बदल दिया गया है। नया पासवर्ड डालें।",
   "@unlockPasswordChanged": {
     "description": "The drive's password was changed, and the one typed is the password it had before."

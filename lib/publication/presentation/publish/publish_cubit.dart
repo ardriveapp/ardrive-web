@@ -1908,8 +1908,11 @@ class PublishCubit extends Cubit<PublishState> {
     emit(state.copyWith(checkingWallet: true));
     try {
       if (await _deps.profileCubit.logoutIfWalletMismatch()) return;
-      // Again, as the review may have been open a while.
-      if (isPrivatePage) {
+      // Again, as the review may have been open a while. Not for a bundle
+      // the wallet has paid for: it is on chain under its key already, and
+      // is finished rather than lost.
+      final paidFor = job.bundlePosted && job.method == state.method;
+      if (isPrivatePage && !paidFor) {
         await DriveWriteKeys.refuseOldKey(drive.id,
             profileKey: profile.user.cipherKey);
         // Changed and unlocked here meanwhile: the slots hold the old key.

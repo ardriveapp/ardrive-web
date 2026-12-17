@@ -1318,7 +1318,26 @@ void main() {
       expect(await check(), isTrue);
     });
 
-    test('an Unlock that lands while the records are listed wins', () async {
+    test('an Unlock that lands meanwhile with the new key lets it through',
+        () async {
+      final created = await attached();
+      await change('new', _keyId1, [await originalOf(created)]);
+      onListed = () async {
+        onListed = null;
+        await unlocker.unlock(
+            wallet: wallet,
+            profileKey: deviceKey,
+            driveId: _drive,
+            password: 'new',
+            tryOthers: false);
+      };
+
+      expect(await check(), isTrue);
+      expect(session.keyIsStale(_drive), isFalse);
+    });
+
+    test('an Unlock that lands meanwhile without the new key does not',
+        () async {
       final created = await attached();
       await change('new', _keyId1, [await originalOf(created)]);
       onListed = () async {
@@ -1326,8 +1345,61 @@ void main() {
         session.markUnlocked(_drive);
       };
 
+      expect(await check(), isFalse);
+      expect(session.keyIsStale(_drive), isTrue);
+    });
+
+    test('a listing that fails after the change was seen refuses the write',
+        () async {
+      await attached();
+      onListed = () async {
+        session.setKeyStale(_drive, true);
+        throw Exception('offline');
+      };
+
+      expect(await check(), isFalse);
+      await pumpEventQueue();
+      expect(asked, [_drive]);
+    });
+
+    test('a sync that began before a write saw the change does not undo it',
+        () async {
+      // Changed before, so the sync's older listing isn't empty.
+      final drive = await changedOnce();
+      await unlocker.unlock(
+          wallet: wallet,
+          profileKey: deviceKey,
+          driveId: _drive,
+          password: 'new',
+          tryOthers: false);
+      final ring =
+          (await db.driveDao.getDriveKeyRing(_drive, profileKey: deviceKey))!;
       expect(await check(), isTrue);
-      expect(session.keyIsStale(_drive), isFalse);
+      await db.driveDao.dropDriveKeyFromMemory(_drive);
+      const later = DriveUnlocker.writeCheckLasts;
+      bool? written;
+
+      await unlocker.resolveForDiscovery(
+        wallet: wallet,
+        driveTx: drive.latest.tx,
+        data: drive.latest.data,
+        password: 'not it',
+        mayAskWallet: false,
+        // Read after the sync listed the records.
+        storedKey: (_) async {
+          if (written == null) {
+            await change('third', _keyId2, ring.keys.toList());
+            written = await unlocker.keyIsCurrentForWrite(_drive,
+                profileKey: deviceKey, now: DateTime.now().add(later * 2));
+          }
+          return DriveKey(drive.key.key, true);
+        },
+        storedRing: (_) async => ring,
+      );
+
+      expect(written, isFalse);
+      expect(session.keyIsStale(_drive), isTrue);
+      expect(await db.driveDao.getDriveKeyFromMemory(_drive), isNull);
     });
 
     test('only the first refusal asks for a sync, every one for the password',

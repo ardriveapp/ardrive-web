@@ -1060,6 +1060,7 @@ class DriveUnlocker {
     // An Unlock that lands while this pass waits on the network wins: its
     // key is the one kept.
     final generation = _session.unlockGeneration;
+    final wasStale = _session.keyIsStale(driveId);
 
     // The ids of the drive's posted key records, when it has any. A key
     // this device holds is the drive's current key only while every one of
@@ -1120,6 +1121,11 @@ class DriveUnlocker {
       var result = attempt;
       final kept = await _lockedFor(driveId, () async {
         if (_session.unlockedSince(driveId, generation)) return false;
+        // A write found the password changed while this pass ran
+        // ([keyIsCurrentForWrite]): what it saw is newer than this pass.
+        if (attempt.opened && !wasStale && _session.keyIsStale(driveId)) {
+          return false;
+        }
         await writes?.call();
         if (attempt.opened) {
           _session.setKeyStale(driveId, false);
@@ -1311,9 +1317,9 @@ class DriveUnlocker {
 
   DateTime? _listedForWriteAt;
 
-  /// Set while the last listing for a write failed: the writes after it go
+  /// Drives whose last listing for a write failed: the writes after it go
   /// ahead at once rather than each wait for a gateway that isn't answering.
-  bool _listingForWriteFailed = false;
+  final _listingForWriteFailed = <String>{};
 
   /// Whether the key this device writes [driveId] with is still its newest,
   /// asked just before a write. A password changed on another device is
@@ -1328,6 +1334,7 @@ class DriveUnlocker {
     String driveId, {
     required SecretKey? profileKey,
     Duration timeout = writeCheckTimeout,
+    @visibleForTesting DateTime? now,
   }) async {
     final reader = _keyRecords;
     final row = await _driveDao.driveById(driveId: driveId).getSingleOrNull();
@@ -1342,14 +1349,13 @@ class DriveUnlocker {
       return false;
     }
 
-    final generation = _session.unlockGeneration;
-    final now = DateTime.now();
+    now ??= DateTime.now();
     final listedAt = _listedForWriteAt;
     if (listedAt == null || now.difference(listedAt) > writeCheckLasts) {
       _listedForWriteAt = now;
-      _listingForWriteFailed = false;
+      _listingForWriteFailed.clear();
       reader.refresh();
-    } else if (_listingForWriteFailed) {
+    } else if (_listingForWriteFailed.contains(driveId)) {
       return true;
     }
     final Map<String, String> posted;
@@ -1359,13 +1365,16 @@ class DriveUnlocker {
     } catch (e) {
       logger.w('Could not check the key of $driveId before a write: $e');
       _listedForWriteAt = DateTime.now();
-      _listingForWriteFailed = true;
-      return true;
+      _listingForWriteFailed.add(driveId);
+      // Another write or a sync may have found it changed meanwhile.
+      if (!_session.keyIsStale(driveId)) return true;
+      _changedElsewhere.add(driveId);
+      return false;
     }
 
     final isCurrent = await _lockedFor(driveId, () async {
-      // Unlocked while the records were listed: with the newest password.
-      if (_session.unlockedSince(driveId, generation)) return true;
+      // The ring as it is now: an Unlock may have landed meanwhile, with or
+      // without the key these records name.
       final unknown = _recordsNotHeld(
         posted,
         await _driveDao.getDriveKeyRing(driveId, profileKey: profileKey),

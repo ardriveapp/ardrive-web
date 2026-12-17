@@ -1166,9 +1166,14 @@ class UploadCubit extends Cubit<UploadState> {
   bool _uploadHasOldKey = false;
 
   Future<bool> _retryHasOldKey(List<UploadTask>? tasks) async {
-    // Paid from the wallet, they are on chain under that key already, and
-    // only this tab can finish them.
-    if (tasks?.any((t) => t.type == UploadType.d2n) ?? false) return false;
+    // Signed and paid from the wallet, they can be on chain under that key
+    // already, and only this tab can finish them.
+    if (tasks?.any((t) =>
+            t.type == UploadType.d2n &&
+            t.uploadItem is TransactionUploadItem) ??
+        false) {
+      return false;
+    }
     if (_uploadHasOldKey) return true;
     final profileKey = _auth.currentUser.cipherKey;
     try {

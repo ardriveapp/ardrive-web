@@ -2487,7 +2487,7 @@ class UploadFailureWidget extends StatelessWidget {
         title: appLocalizationsOf(context).uploadFailed,
         description: state.error == UploadErrors.driveReadOnly
             ? appLocalizationsOf(context).someFilesNeedAnotherPassword
-            : appLocalizationsOf(context).writePasswordChanged,
+            : appLocalizationsOf(context).uploadPasswordChanged,
         actions: [
           ModalAction(
             action: () => Navigator.of(context).pop(false),

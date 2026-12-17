@@ -6,6 +6,7 @@ import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog_cubit.dar
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/blocs/upload/upload_cubit.dart' show UploadMethod;
 import 'package:ardrive/core/crypto/crypto.dart' show DriveKey;
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/core/upload/cost_calculator.dart';
@@ -743,6 +744,36 @@ void main() {
       expect(second.sealedBlock()['x-note'], 'kept');
       await c.close();
     });
+
+    for (final paid in [true, false]) {
+      test(
+          'the drive password changed after a publish failed: '
+          '${paid ? 'a bundle the wallet paid for is finished' : 'one not '
+              'posted is refused'}', () async {
+        addTearDown(() => DriveWriteKeys.keyCheck = null);
+        var attempts = 0;
+        when(() =>
+                publisher.publish(any(), any(), onStep: any(named: 'onStep')))
+            .thenAnswer((i) async {
+          (i.positionalArguments.first as PublicationJob).bundlePosted = paid;
+          attempts++;
+          throw const PublicationFailure(PublicationStep.publication, 'Nope.');
+        });
+        final (settings, _) = await firstVersion();
+        final c = await loadedUpdate(settings);
+        await c.review();
+        await c.publish();
+        expect(c.state.stage, PublishStage.failed, reason: c.state.failure);
+
+        DriveWriteKeys.keyCheck = (_, {required profileKey}) async => false;
+        await c.retry();
+
+        expect(attempts, paid ? 2 : 1);
+        expect(
+            c.state.stage, paid ? PublishStage.failed : PublishStage.blocked);
+        await c.close();
+      });
+    }
 
     test('a list this version can not read refuses the update', () async {
       final (settings, first) = await firstVersion();

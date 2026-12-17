@@ -526,7 +526,13 @@ void main() {
     group('on a private drive', () {
       final driveKey = SecretKey(List.filled(32, 7));
 
-      FileUploadTask failedFile(SecretKey key) => FileUploadTask(
+      FileUploadTask failedFile(
+        SecretKey key, {
+        UploadType type = UploadType.turbo,
+        UploadItem? uploadItem,
+      }) =>
+          FileUploadTask(
+            uploadItem: uploadItem,
             file: tNoConflictingFiles.first.ioFile,
             metadata: ARFSFileUploadMetadata(
               size: 1,
@@ -538,7 +544,7 @@ void main() {
               id: 'file-id',
               isPrivate: true,
             ),
-            type: UploadType.turbo,
+            type: type,
             encryptionKey: key,
             uploadThumbnail: false,
           );
@@ -593,6 +599,28 @@ void main() {
             UploadFailure(error: UploadErrors.drivePasswordChanged));
         nothingSent();
       });
+
+      for (final signed in [true, false]) {
+        test(
+            'paid from the wallet, under an earlier key: '
+            '${signed ? 'a signed one is finished' : 'one never signed is not '
+                'sent'}', () async {
+          await db.driveDao.keepDriveKeyForSession(
+              driveId: tDriveId, driveKey: DriveKey(driveKey, true));
+
+          await retried(failedFile(
+            SecretKey(List.filled(32, 6)),
+            type: UploadType.d2n,
+            uploadItem: signed
+                ? TransactionUploadItem(size: 1, data: _FakeTransactionResult())
+                : null,
+          ));
+
+          if (!signed) return nothingSent();
+          verify(() => controller.retryFailedTasks(any(),
+              mayProceed: any(named: 'mayProceed'))).called(1);
+        });
+      }
 
       test('a retry that cannot start goes back to the failure, with its files',
           () async {
@@ -2312,3 +2340,5 @@ FileEntry _manifestEntry(String name) => FileEntry(
       isHidden: false,
       path: '',
     );
+
+class _FakeTransactionResult extends Fake implements TransactionResult {}
