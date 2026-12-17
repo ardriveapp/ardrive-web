@@ -189,6 +189,13 @@ class PublicationJob {
   final _posted = <String>{};
   Transaction? _bundle;
   bool _bundlePosted = false;
+
+  /// The wallet's bundle is on chain and paid for. Only finishing it, with
+  /// the bytes it was signed with, saves that payment.
+  bool get bundlePosted => _bundlePosted;
+
+  @visibleForTesting
+  set bundlePosted(bool posted) => _bundlePosted = posted;
   bool _bundleDone = false;
   String? _publishedAt;
 

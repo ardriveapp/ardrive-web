@@ -5,6 +5,7 @@ import 'package:ardrive/components/profile_card.dart';
 import 'package:ardrive/components/side_bar.dart';
 import 'package:ardrive/components/sync_failure_test_panel.dart';
 import 'package:ardrive/components/wander_unavailable_dialog.dart';
+import 'package:ardrive/locked_drives/presentation/changed_elsewhere_prompt.dart';
 import 'package:ardrive/publication/domain/publication_mode.dart';
 import 'package:ardrive/publication/presentation/publication_chrome.dart';
 import 'package:ardrive/publication/presentation/publication_loader_page.dart';
@@ -73,7 +74,11 @@ class AppShellState extends State<AppShell> {
   }
 
   @override
-  Widget build(BuildContext context) => BlocBuilder<DrivesCubit, DrivesState>(
+  Widget build(BuildContext context) =>
+      ChangedElsewherePrompt(child: _buildShell(context));
+
+  Widget _buildShell(BuildContext context) =>
+      BlocBuilder<DrivesCubit, DrivesState>(
         builder: (context, drivesState) {
           // The page, and nothing wrapped around it for the sake of a sync.
           //

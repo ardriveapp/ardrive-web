@@ -4,6 +4,7 @@ import 'package:ardrive/blocs/hide/hide_bloc.dart';
 import 'package:ardrive/blocs/hide/hide_event.dart';
 import 'package:ardrive/blocs/hide/hide_state.dart';
 import 'package:ardrive/components/hide_dialog.dart';
+import 'package:ardrive/locked_drives/domain/drive_write_failure.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter/material.dart';
@@ -28,12 +29,13 @@ void main() {
     WidgetTester tester,
     HideAction action, {
     VoidCallback? onRetry,
+    DriveWriteFailure reason = DriveWriteFailure.other,
   }) async {
     final hideBloc = _MockHideBloc();
     whenListen(
       hideBloc,
       const Stream<HideState>.empty(),
-      initialState: FailureHideState(hideAction: action),
+      initialState: FailureHideState(hideAction: action, reason: reason),
     );
     final globalHide = _MockGlobalHideBloc();
     when(() => globalHide.state)
@@ -68,6 +70,25 @@ void main() {
     expect(find.text('Failed to hide file'), findsOneWidget);
     expect(find.byType(ArDriveNotice), findsOneWidget);
     expect(find.textContaining('check your connection'), findsOneWidget);
+  });
+
+  testWidgets('a password changed elsewhere is not called a connection problem',
+      (tester) async {
+    await pump(tester, HideAction.hideFile,
+        reason: DriveWriteFailure.passwordChanged);
+
+    expect(
+        find.textContaining('The drive password was changed. Unlock the drive'),
+        findsOneWidget);
+    expect(find.textContaining('connection'), findsNothing);
+  });
+
+  testWidgets('a read-only drive says it needs another password',
+      (tester) async {
+    await pump(tester, HideAction.hideFile, reason: DriveWriteFailure.readOnly);
+
+    expect(find.textContaining('this drive is read-only'), findsOneWidget);
+    expect(find.textContaining('connection'), findsNothing);
   });
 
   testWidgets('the drive variants are localised titles', (tester) async {

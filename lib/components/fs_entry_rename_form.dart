@@ -1,6 +1,8 @@
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/components/payment_required_notice.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/locked_drives/domain/drive_write_failure.dart';
+import 'package:ardrive/locked_drives/presentation/drive_write_failure_message.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/theme/theme.dart';
@@ -137,6 +139,11 @@ class _FsEntryRenameFormState extends State<FsEntryRenameForm> {
               state is FileEntryRenameInProgress;
           final failure = state is FolderEntryRenameFailure ||
               state is FileEntryRenameFailure;
+          final reason = switch (state) {
+            FolderEntryRenameFailure(:final reason) => reason,
+            FileEntryRenameFailure(:final reason) => reason,
+            _ => DriveWriteFailure.other,
+          };
           final paymentError =
               (state is FolderEntryRenameFailure && state.isPaymentError) ||
                   (state is FileEntryRenameFailure && state.isPaymentError);
@@ -199,7 +206,7 @@ class _FsEntryRenameFormState extends State<FsEntryRenameForm> {
                                 : ArDriveNotice(
                                     type: ArDriveNoticeType.error,
                                     title: l10n.couldNotRenameTitle,
-                                    message: l10n.actionFailedTryAgain,
+                                    message: reason.message(l10n),
                                     actionLabel: l10n.tryAgain,
                                     onAction:
                                         _validForm && !busy ? _submit : null,

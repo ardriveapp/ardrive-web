@@ -3,6 +3,7 @@ import 'package:ardrive/blocs/upload/models/upload_review_summary.dart';
 import 'package:ardrive/blocs/upload/upload_cubit.dart';
 import 'package:ardrive/core/upload/metadata_write_cost.dart';
 import 'package:ardrive/core/upload/cost_calculator.dart';
+import 'package:ardrive/locked_drives/domain/drive_write_failure.dart';
 import 'package:arweave/arweave.dart';
 import 'package:equatable/equatable.dart';
 
@@ -89,7 +90,15 @@ class SuccessHideState extends HideState {
 /// The write failed. Turbo refusing it as not paid for is not a failure:
 /// that goes back to [ConfirmingHideState], with Add credits.
 class FailureHideState extends HideState {
-  const FailureHideState({required super.hideAction});
+  const FailureHideState({
+    required super.hideAction,
+    this.reason = DriveWriteFailure.other,
+  });
+
+  final DriveWriteFailure reason;
+
+  @override
+  List<Object?> get props => [hideAction, reason];
 }
 
 enum HideAction {

@@ -60,13 +60,17 @@ class UnlockDriveCubit extends Cubit<UnlockDriveState> {
     required Future<void> Function(List<String> driveIds) syncDrives,
     String? signInPassword,
     SignInPasswordProofStore? proofStore,
+    bool passwordChanged = false,
   })  : _unlocker = unlocker,
         _signInPassword = signInPassword,
         _proofStore = proofStore,
         _wallet = wallet,
         _profileKey = profileKey,
         _syncDrives = syncDrives,
-        super(const UnlockDriveState());
+        super(UnlockDriveState(
+            status: passwordChanged
+                ? UnlockDriveStatus.passwordChanged
+                : UnlockDriveStatus.idle));
 
   final String driveId;
   final DriveUnlocker _unlocker;

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/blocs/create_manifest/create_manifest_cubit.dart';
@@ -29,7 +30,9 @@ import 'package:ardrive/utils/upload_plan_utils.dart';
 import 'package:ardrive_io/ardrive_io.dart';
 import 'package:ardrive_uploader/ardrive_uploader.dart'
     hide TurboUploadTimeoutException, TurboRateLimitException;
+import 'package:cryptography/cryptography.dart';
 import 'package:equatable/equatable.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:reactive_forms/reactive_forms.dart';
@@ -1041,8 +1044,9 @@ class UploadCubit extends Cubit<UploadState> {
     // still reading the manifest finds it taken. Every way out below that
     // sends nothing gives it back.
     _uploadIsInProgress = true;
-    // A new run is not a canceled one.
+    // A new run is not a canceled one, and has dropped no files.
     _uploadCanceled = false;
+    _retryLeftOldKeyFiles = false;
     _pressedUploadMethod = _uploadMethod;
     _pressedPaidBy = List.unmodifiable(_paidBy);
     _pressedManifests = List.unmodifiable(_selectedManifestModels);
@@ -1135,22 +1139,70 @@ class UploadCubit extends Cubit<UploadState> {
     // And last before anything is signed or sent.
     if (_refusedAsReadOnly()) return;
 
-    if (_isUploadFolders) {
-      await _uploadFolders(
-        licenseStateConfigured: licenseStateConfigured,
-      );
-      return;
+    try {
+      if (_isUploadFolders) {
+        await _uploadFolders(
+          licenseStateConfigured: licenseStateConfigured,
+        );
+      } else {
+        await _uploadFiles(
+          licenseStateConfigured: licenseStateConfigured,
+        );
+      }
+    } catch (e, stackTrace) {
+      // It never started (the drive password was changed on another device,
+      // say): nothing was sent, and the form must not be left on "signing".
+      logger.e('The upload could not start', e, stackTrace);
+      _uploadIsInProgress = false;
+      if (!isClosed) _emitError(e);
     }
-
-    await _uploadFiles(
-      licenseStateConfigured: licenseStateConfigured,
-    );
-
-    return;
   }
 
   /// Whether a retry is starting, so a second press does nothing.
   bool _retrying = false;
+
+  /// Set once the drive's password was found changed since the upload began.
+  /// The failed files are sealed with the key it began with, so they are not
+  /// sent again even after an Unlock: a new upload is.
+  bool _uploadHasOldKey = false;
+
+  /// Set when a retry sends only the signed transactions of an upload whose
+  /// other files have an old drive key: once those are done, the upload ends
+  /// saying the password was changed, not that it is complete. Cleared by a
+  /// new upload.
+  bool _retryLeftOldKeyFiles = false;
+
+  /// Signed and paid from the wallet, it can be on chain under its key
+  /// already, and only this tab can finish it.
+  static bool _isSignedTransaction(UploadTask task) =>
+      task.type == UploadType.d2n && task.uploadItem is TransactionUploadItem;
+
+  Future<bool> _retryHasOldKey(List<UploadTask>? tasks) async {
+    if (_uploadHasOldKey) return true;
+    final profileKey = _auth.currentUser.cipherKey;
+    try {
+      await DriveWriteKeys.refuseOldKey(_driveId, profileKey: profileKey);
+    } on DriveWriteKeyException catch (e) {
+      logger.w('Not retrying the upload: $e');
+      return _uploadHasOldKey = true;
+    }
+    // The change may be known here already, from a sync or an Unlock since:
+    // the drive's key is then current, and the files' is not.
+    final filesKey =
+        tasks?.map((t) => t.encryptionKey).whereType<SecretKey>().firstOrNull;
+    if (filesKey == null) return false;
+    final current = await DriveWriteKeys(driveDao: _driveDao)
+        .forDrive(_driveId, profileKey: profileKey);
+    if (current != null &&
+        listEquals(
+          await current.key.extractBytes(),
+          await filesKey.extractBytes(),
+        )) {
+      return false;
+    }
+    logger.w('Not retrying the upload: its files have an earlier drive key');
+    return _uploadHasOldKey = true;
+  }
 
   /// Sends the failed files again. It waits for whatever is left of the
   /// attempt before to stop, so nothing is sent or paid for twice, and a
@@ -1177,13 +1229,48 @@ class UploadCubit extends Cubit<UploadState> {
     // The failure lowered the flag; the retry writes files again.
     _holdUploadingFlag();
     emit(UploadPreparationInProgress());
+    final failed = current.failedTasks ?? const <UploadTask>[];
+    // Under an old key only signed transactions are finished: the rest
+    // would be new data anyone with the old password could read.
+    final signed = failed.where(_isSignedTransaction).toList();
+    var oldKey = false;
+    // Whether the retry may send under the key known now.
+    bool mayRetry() {
+      final may = !oldKey || signed.isNotEmpty;
+      // Kept for the rest of the upload: a later retry of the signed ones
+      // alone no longer lists the files dropped here.
+      if (may && oldKey && signed.length < failed.length) {
+        _retryLeftOldKeyFiles = true;
+      }
+      return may;
+    }
+
     try {
+      oldKey = await _retryHasOldKey(failed);
+      if (!mayRetry()) {
+        // No files and no controller: there is nothing to retry, only Close.
+        emit(UploadFailure(error: UploadErrors.drivePasswordChanged));
+        return;
+      }
       await controller.retryFailedTasks(
         _auth.currentUser.wallet,
-        // Again once the attempt before has stopped: that wait can be long.
-        mayProceed: () => !(_isReadOnly?.call(_driveId) ?? false),
+        // Again once the attempt before has stopped: that wait can be long,
+        // and the password may have been changed meanwhile.
+        mayProceed: () async {
+          if (_isReadOnly?.call(_driveId) ?? false) return false;
+          if (!oldKey) oldKey = await _retryHasOldKey(failed);
+          // It may have turned read-only during that check.
+          if (_isReadOnly?.call(_driveId) ?? false) return false;
+          return mayRetry();
+        },
+        only: (task) => !oldKey || _isSignedTransaction(task),
       );
     } on RetryRefused {
+      if (oldKey && signed.isEmpty) {
+        logger.w('Not retrying the upload: the drive password was changed');
+        emit(UploadFailure(error: UploadErrors.drivePasswordChanged));
+        return;
+      }
       logger.w('Not retrying the upload: the drive turned read-only');
       emit(UploadFailure(
         error: current.error,
@@ -1200,6 +1287,17 @@ class UploadCubit extends Cubit<UploadState> {
         controller: controller,
         lastTryStillFinishing: true,
       ));
+    } catch (e, stackTrace) {
+      // Such as a drive locked since. Nothing was sent: the failed files are
+      // kept, and the form must not be left preparing.
+      logger.e('The retry could not start', e, stackTrace);
+      if (!isClosed) {
+        emit(UploadFailure(
+          error: current.error,
+          failedTasks: current.failedTasks,
+          controller: controller,
+        ));
+      }
     } finally {
       _retrying = false;
     }
@@ -1324,6 +1422,7 @@ class UploadCubit extends Cubit<UploadState> {
     uploadController.onDone(
       (tasks) async {
         if (_uploadCanceled) return;
+        if (_endedWithOldKeyFilesLeft()) return;
         if (_pressedManifests.isNotEmpty) {
           await prepareManifestUpload();
         }
@@ -1389,6 +1488,7 @@ class UploadCubit extends Cubit<UploadState> {
       (tasks) async {
         if (_uploadCanceled) return;
         unawaited(_profileCubit.refreshBalance());
+        if (_endedWithOldKeyFilesLeft()) return;
 
         logger.i(
           'Upload finished with success. Number of tasks: ${tasks.length}',
@@ -1410,6 +1510,16 @@ class UploadCubit extends Cubit<UploadState> {
         ));
       },
     );
+  }
+
+  /// After a retry that finished only the signed transactions
+  /// ([_retryLeftOldKeyFiles]): the other files were not sent, and no
+  /// manifest is updated. Only Close is left.
+  bool _endedWithOldKeyFilesLeft() {
+    if (!_retryLeftOldKeyFiles) return false;
+    _retryLeftOldKeyFiles = false;
+    emit(UploadFailure(error: UploadErrors.drivePasswordChanged));
+    return true;
   }
 
   Future<void> _verifyIfUploadContainsLargeFilesUsingTurbo() async {
@@ -1456,6 +1566,12 @@ class UploadCubit extends Cubit<UploadState> {
 
     if (isTurboPaymentError(error)) {
       emit(UploadFailure(error: UploadErrors.turboPaymentRequired));
+
+      return;
+    }
+
+    if (error is DriveWriteKeyException && error.passwordChanged) {
+      emit(UploadFailure(error: UploadErrors.drivePasswordChanged));
 
       return;
     }
@@ -1523,7 +1639,10 @@ class UploadCubit extends Cubit<UploadState> {
       _releaseUploadingFlag();
     }
     if (next is UploadReady) _lastReadyState = next;
-    if (isWalletPaidUploadAtRisk(change.nextState)) {
+    // Held through a retry's checks too: a signed transaction it is about to
+    // finish still needs this tab.
+    if (isWalletPaidUploadAtRisk(change.nextState) ||
+        (_retrying && next is UploadPreparationInProgress)) {
       holdLeavePageGuard(this);
     } else {
       releaseLeavePageGuard(this);

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/core/crypto/drive_write_keys.dart';
+import 'package:ardrive/locked_drives/domain/drive_write_failure.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
 import 'package:ardrive/services/services.dart';
@@ -110,19 +111,15 @@ class GhostFixerCubit extends Cubit<GhostFixerState> {
 
       emit(GhostFixerRepairInProgress());
 
+      // Outside the transaction: see DriveWriteKeys.forDrive.
+      final targetDrive =
+          await _driveDao.driveById(driveId: ghostFolder.driveId).getSingle();
+      final writeKey = targetDrive.isPrivate
+          ? await DriveWriteKeys(driveDao: _driveDao)
+              .forDrive(ghostFolder.driveId, profileKey: profile.user.cipherKey)
+          : null;
+
       await _driveDao.transaction(() async {
-        final targetDrive =
-            await _driveDao.driveById(driveId: ghostFolder.driveId).getSingle();
-        final targetFolder = await _driveDao
-            .folderById(folderId: ghostFolder.parentFolderId!)
-            .getSingle();
-
-        final writeKey = targetDrive.isPrivate
-            ? await DriveWriteKeys(driveDao: _driveDao).forDrive(
-                targetFolder.driveId,
-                profileKey: profile.user.cipherKey)
-            : null;
-
         final folder = FolderEntry(
           id: ghostFolder.id,
           driveId: ghostFolder.driveId,
@@ -182,7 +179,10 @@ class GhostFixerCubit extends Cubit<GhostFixerState> {
   void onError(Object error, StackTrace stackTrace) {
     // Emitting after close throws, and that throw comes back here.
     if (!isClosed) {
-      emit(GhostFixerFailure(isPaymentError: isTurboPaymentError(error)));
+      emit(GhostFixerFailure(
+        isPaymentError: isTurboPaymentError(error),
+        reason: DriveWriteFailure.of(error),
+      ));
     }
     super.onError(error, stackTrace);
 

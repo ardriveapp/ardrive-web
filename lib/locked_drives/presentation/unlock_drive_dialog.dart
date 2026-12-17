@@ -26,6 +26,10 @@ Future<void> showUnlockDriveDialog(
   /// another password. A locked drive's name is inside what the password
   /// opens.
   String? driveName,
+
+  /// Says from the start that the drive's password was changed: it was open
+  /// here until a write found that out.
+  bool passwordChanged = false,
 }) {
   final user = context.read<ArDriveAuth>().currentUser;
   final syncCubit = context.read<SyncCubit>();
@@ -41,6 +45,7 @@ Future<void> showUnlockDriveDialog(
         profileKey: user.cipherKey,
         syncDrives: (driveIds) => syncUnlockedDrives(syncCubit, driveIds),
         signInPassword: user.password,
+        passwordChanged: passwordChanged,
       ),
       child: UnlockDriveDialog(
         walletAddress: user.walletAddress,

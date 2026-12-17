@@ -214,4 +214,26 @@ void main() {
             .forDrive('drive', profileKey: profileKey),
         throwsA(isA<DriveWriteKeyException>()));
   });
+
+  group('with the app\'s key check', () {
+    tearDown(() => DriveWriteKeys.keyCheck = null);
+
+    test('an old key writes nothing: refused before the key is read', () async {
+      DriveWriteKeys.keyCheck = (_, {required profileKey}) async => false;
+
+      await expectLater(
+          DriveWriteKeys(driveDao: driveDao)
+              .forDrive('drive', profileKey: profileKey),
+          throwsA(isA<DriveWriteKeyException>()
+              .having((e) => e.passwordChanged, 'passwordChanged', isTrue)));
+      verifyNever(() => driveDao.attachedDriveKeyRing(any(),
+          profileKey: any(named: 'profileKey')));
+    });
+
+    test('the newest key writes as before', () async {
+      DriveWriteKeys.keyCheck = (_, {required profileKey}) async => true;
+
+      expect(await (await writeKey(unchanged)).key.extractBytes(), original);
+    });
+  });
 }

@@ -7233,6 +7233,10 @@
   "@unlockWrongPassword": {
     "description": "The password didn't open the drive. Only shown when decryption proves the key wrong."
   },
+  "uploadPasswordChanged": "网盘密码已更改。请重新开始上传。",
+  "@uploadPasswordChanged": {"description": "An upload, or sending its failed files again, was refused: the drive password was changed on another device. The files are sealed with the old key, so they are uploaded anew."},
+  "writePasswordChanged": "网盘密码已更改。请解锁网盘，然后重试。",
+  "@writePasswordChanged": {"description": "A write (rename, move, new folder, hide) was refused: the drive password was changed on another device."},
   "unlockPasswordChanged": "此网盘的密码已更改。请输入新密码。",
   "@unlockPasswordChanged": {
     "description": "The drive's password was changed, and the one typed is the password it had before."

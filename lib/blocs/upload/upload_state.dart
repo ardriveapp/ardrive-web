@@ -339,6 +339,10 @@ enum UploadErrors {
 
   /// The drive turned read-only before anything was sent.
   driveReadOnly,
+
+  /// The drive's password was changed on another device before anything
+  /// more was sent.
+  drivePasswordChanged,
   unknown,
 }
 

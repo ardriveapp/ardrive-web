@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -254,13 +255,23 @@ class DriveUnlocker {
 
   /// Lists the account's `drive-key` records afresh the next time a drive
   /// needs them: at the start of a sync, and when the user acts.
-  void refreshKeyRecords() => _keyRecords?.refresh();
+  void refreshKeyRecords() {
+    _keyRecords?.refresh();
+    _foundStray.clear();
+  }
 
   /// Sign-out: forgets the session and the account's key-record listing.
   void clear() {
     session.clear();
     _keyRecords?.clear();
+    _foundStray.clear();
+    _listedForWriteAt = null;
+    _listingForWriteFailed.clear();
+    _signOuts++;
   }
+
+  /// Counts sign-outs: a write check begun before one changes nothing after.
+  int _signOuts = 0;
 
   /// The most drives one approval signs for. Wander caps a batch at 200 KB
   /// of item data, about 9,000 drives; any past this go drive by drive.
@@ -1059,6 +1070,7 @@ class DriveUnlocker {
     // An Unlock that lands while this pass waits on the network wins: its
     // key is the one kept.
     final generation = _session.unlockGeneration;
+    final wasStale = _session.keyIsStale(driveId);
 
     // The ids of the drive's posted key records, when it has any. A key
     // this device holds is the drive's current key only while every one of
@@ -1069,7 +1081,10 @@ class DriveUnlocker {
     // junk) is known: the drive is already read-only for it, and it must not
     // lock the drive on every pass.
     final known = (await _driveDao.unopenedKeyRecords(driveId)).keys.toSet();
-    final ignored = await _driveDao.ignoredKeyIds(driveId);
+    final ignored = postedKeyIds == null
+        ? await _driveDao.ignoredKeyIds(driveId)
+        : await _ignoredStillStray(
+            await wallet.getAddress(), driveId, postedKeyIds.values);
     // This device's own password change, on its way: its record is not a
     // change made elsewhere, and the drive keeps its key until the change
     // reads it back (DrivePasswordChange).
@@ -1095,14 +1110,13 @@ class DriveUnlocker {
         // drive whose password went back.
         return false;
       }
-      final unknown = [
-        for (final r in postedKeyIds.entries)
-          if (!known.contains(r.key) &&
-              !ignored.contains(r.value) &&
-              r.value != ownChange &&
-              ring?.byId(r.value) == null)
-            r.key,
-      ];
+      final unknown = _recordsNotHeld(
+        postedKeyIds,
+        ring,
+        known: known,
+        ignored: ignored,
+        ownChange: ownChange,
+      );
       if (unknown.isNotEmpty) {
         stale = true;
         staleBecause.addAll(unknown);
@@ -1120,6 +1134,22 @@ class DriveUnlocker {
       var result = attempt;
       final kept = await _lockedFor(driveId, () async {
         if (_session.unlockedSince(driveId, generation)) return false;
+        // A write found the password changed while this pass ran
+        // ([keyIsCurrentForWrite]): what it saw is newer than this pass.
+        if (attempt.opened && !wasStale && _session.keyIsStale(driveId)) {
+          return false;
+        }
+        // Known changed, from records this listing lacks: an index behind
+        // the one that showed the change. The old key stays out of use
+        // until the new password is entered.
+        if (attempt.opened &&
+            _session.keyIsStale(driveId) &&
+            !(postedKeyIds?.keys.toSet() ?? const <String>{})
+                .containsAll(_session.staleEvidence(driveId))) {
+          result = const DriveKeyAttempt.failed(DriveUnlockFailure.notTried);
+          _session.markSeenLocked(driveId);
+          return true;
+        }
         await writes?.call();
         if (attempt.opened) {
           _session.setKeyStale(driveId, false);
@@ -1266,6 +1296,237 @@ class DriveUnlocker {
       if (identical(_driveLocks[driveId], done)) _driveLocks.remove(driveId);
     });
     return result;
+  }
+
+  /// The posted records that name a key this device can't account for: a
+  /// password change made elsewhere.
+  ///
+  /// [known] were seen by the last unlock and not opened (another
+  /// password's, or junk), [ignored] the user dismissed, and [ownChange] is
+  /// this device's own change on its way.
+  static List<String> _recordsNotHeld(
+    Map<String, String> postedKeyIds,
+    DriveKeyRing? ring, {
+    required Set<String> known,
+    required Set<String> ignored,
+    required String? ownChange,
+  }) =>
+      [
+        for (final r in postedKeyIds.entries)
+          if (!known.contains(r.key) &&
+              !ignored.contains(r.value) &&
+              r.value != ownChange &&
+              ring?.byId(r.value) == null)
+            r.key,
+      ];
+
+  final _changedElsewhere = StreamController<String>.broadcast();
+
+  /// A drive a write was refused on because its password was changed on
+  /// another device ([keyIsCurrentForWrite]). The new password is asked for.
+  Stream<String> get changedElsewhere => _changedElsewhere.stream;
+
+  final _lockedByWrite = StreamController<String>.broadcast();
+
+  /// The first of those for a drive, when its key is dropped: a sync then
+  /// shows it locked. Later refusals need no sync of their own.
+  Stream<String> get lockedByWrite => _lockedByWrite.stream;
+
+  /// How long one listing of the records answers for: a write of many items
+  /// asks once for each.
+  static const writeCheckLasts = Duration(seconds: 15);
+
+  /// A write never waits longer than this for the listing.
+  static const writeCheckTimeout = Duration(seconds: 10);
+
+  DateTime? _listedForWriteAt;
+
+  /// When each drive's last listing for a write failed: the writes within
+  /// [writeCheckLasts] of it go ahead at once rather than each wait for a
+  /// gateway that isn't answering.
+  final _listingForWriteFailed = <String, DateTime>{};
+
+  /// Whether the key this device writes [driveId] with is still its newest,
+  /// asked just before a write. A password changed on another device is
+  /// otherwise only seen by the next sync, and until then anyone with the
+  /// old key could read what is written here.
+  ///
+  /// When it isn't, the drive is locked as a sync locks it: its key leaves
+  /// memory and [changedElsewhere] says so. When the records can't be read
+  /// the answer is yes, as for a drive already open in a sync: a gateway
+  /// that is down must not stop anyone writing to their own drive.
+  Future<bool> keyIsCurrentForWrite(
+    String driveId, {
+    required SecretKey? profileKey,
+    Duration timeout = writeCheckTimeout,
+    @visibleForTesting DateTime? now,
+  }) async {
+    // Before anything is awaited: a sign-out from here on is seen.
+    final signOuts = _signOuts;
+    final reader = _keyRecords;
+    final row = await _driveDao.driveById(driveId: driveId).getSingleOrNull();
+    if (signOuts != _signOuts) return false;
+    if (reader == null ||
+        row == null ||
+        row.privacy == DrivePrivacyTag.public) {
+      return true;
+    }
+    if (_session.keyIsStale(driveId)) {
+      // Its key may still be stored on the row, and is still an old one.
+      _changedElsewhere.add(driveId);
+      return false;
+    }
+
+    now ??= DateTime.now();
+    // A failure answers for its own drive's window only.
+    final failedAt = _listingForWriteFailed[driveId];
+    if (failedAt != null && now.difference(failedAt) <= writeCheckLasts) {
+      return true;
+    }
+    final listedAt = _listedForWriteAt;
+    if (listedAt == null || now.difference(listedAt) > writeCheckLasts) {
+      _listedForWriteAt = now;
+      reader.refresh();
+    }
+    final listing = Stopwatch()..start();
+    final Map<String, String> posted;
+    try {
+      posted =
+          await reader.keyIdsOf(row.ownerAddress, driveId).timeout(timeout);
+    } catch (e) {
+      logger.w('Could not check the key of $driveId before a write: $e');
+      // Signed out meanwhile: nothing of the new session is touched.
+      if (signOuts != _signOuts) return false;
+      // The drive's own backoff; the listing's age is left as it was.
+      _listingForWriteFailed[driveId] = now;
+      // Another write or a sync may have found it changed meanwhile.
+      if (!_session.keyIsStale(driveId)) return true;
+      _changedElsewhere.add(driveId);
+      return false;
+    }
+
+    // Outside the lock: it may ask the network.
+    // One budget for both: a write never waits longer than [timeout].
+    final left = timeout - listing.elapsed;
+    final stray = await _ignoredStillStray(
+        row.ownerAddress, driveId, posted.values,
+        timeout: left.isNegative ? Duration.zero : left,
+        now: now,
+        signOuts: signOuts);
+    if (signOuts != _signOuts) return false;
+
+    final isCurrent = await _lockedFor<bool?>(driveId, () async {
+      if (signOuts != _signOuts) return null;
+      // The ring as it is now: an Unlock may have landed meanwhile, with or
+      // without the key these records name. A key ignored only since the
+      // check above wasn't checked, so it counts.
+      final unknown = _recordsNotHeld(
+        posted,
+        await _driveDao.getDriveKeyRing(driveId, profileKey: profileKey),
+        known: (await _driveDao.unopenedKeyRecords(driveId)).keys.toSet(),
+        ignored: (await _driveDao.ignoredKeyIds(driveId)).intersection(stray),
+        ownChange: await _driveDao.keyChangeKeyId(driveId),
+      );
+      // Signed out during those reads.
+      if (signOuts != _signOuts) return null;
+      // This listing may be older than one another check or a sync found
+      // the change in while this one waited.
+      if (unknown.isEmpty) return !_session.keyIsStale(driveId);
+      logger.i('The password of $driveId was changed on another device');
+      await _driveDao.dropDriveKeyFromMemory(driveId);
+      if (signOuts != _signOuts) return null;
+      _session.setKeyStale(driveId, true, evidence: unknown);
+      return false;
+    });
+    if (isCurrent == null) return false;
+    if (!isCurrent) {
+      _lockedByWrite.add(driveId);
+      _changedElsewhere.add(driveId);
+    }
+    return isCurrent;
+  }
+
+  /// When [_ignoredStillStray] last found [driveId]'s ignored keys named by
+  /// no drive entry, or couldn't ask, and which keys.
+  final _foundStray = <String, ({DateTime at, Set<String> keyIds})>{};
+
+  /// The key ids ignored on [driveId] (Ignore these) that are still stray.
+  ///
+  /// Ignore these is for a password change that never finished, or junk.
+  /// One of [postedKeyIds] that a drive entry names on chain is a finished
+  /// change: it stops being ignored, from now on, so the new password is
+  /// asked for and nothing is written under the old key. When the chain
+  /// can't answer, within [timeout], the keys stay ignored.
+  Future<Set<String>> _ignoredStillStray(
+    String owner,
+    String driveId,
+    Iterable<String> postedKeyIds, {
+    Duration timeout = writeCheckTimeout,
+    DateTime? now,
+    int? signOuts,
+  }) async {
+    // The caller's count, taken before its first await, or now.
+    final asOf = signOuts ?? _signOuts;
+    final ignored = await _driveDao.ignoredKeyIds(driveId);
+    final reader = _keyRecords;
+    final listed = ignored.intersection(postedKeyIds.toSet());
+    if (reader == null || listed.isEmpty) return ignored;
+    now ??= DateTime.now();
+    // Found still stray a moment ago: a write of many items asks once.
+    final last = _foundStray[driveId];
+    if (last != null &&
+        now.difference(last.at) <= writeCheckLasts &&
+        last.keyIds.containsAll(listed)) {
+      return ignored;
+    }
+    final Set<String> named;
+    try {
+      named = await reader
+          .keyIdsNamedOnChain(owner, driveId, listed)
+          .timeout(timeout);
+    } catch (e) {
+      if (asOf != _signOuts) return ignored;
+      logger.w('Could not check the ignored keys of $driveId: $e');
+      // Not asked again for a while: each item of a large write would
+      // otherwise wait on a chain that isn't answering.
+      _foundStray[driveId] = (at: now, keyIds: listed);
+      return ignored;
+    }
+    // Signed out meanwhile: the next session's state is left alone.
+    if (asOf != _signOuts) return ignored;
+    final finished = named.intersection(listed);
+    if (finished.isEmpty) {
+      _foundStray[driveId] = (at: now, keyIds: listed);
+      return ignored;
+    }
+    _foundStray.remove(driveId);
+    logger.i('An ignored password change of $driveId was finished');
+    await _driveDao.stopIgnoringKeyIds(driveId, finished);
+    return ignored.difference(finished);
+  }
+
+  /// Whether Ignore these may be offered for [driveId]: not when a key its
+  /// unopened records name is a finished password change (a drive entry
+  /// names it). Then only the new password helps. Yes when that can't be
+  /// told: a later check before a write still finds it.
+  ///
+  /// [keyIds] are the ones asked about; by default, every key id the drive's
+  /// unopened records and held items name now ([DriveDao.unreadKeyIds]).
+  Future<bool> mayIgnore(String driveId, {Set<String>? keyIds}) async {
+    final reader = _keyRecords;
+    if (reader == null) return true;
+    try {
+      final row = await _driveDao.driveById(driveId: driveId).getSingleOrNull();
+      keyIds ??= await _driveDao.unreadKeyIds(driveId);
+      if (row == null || keyIds.isEmpty) return true;
+      final named = await reader
+          .keyIdsNamedOnChain(row.ownerAddress, driveId, keyIds)
+          .timeout(writeCheckTimeout);
+      return named.intersection(keyIds).isEmpty;
+    } catch (e) {
+      logger.w('Could not check whether $driveId may be ignored: $e');
+      return true;
+    }
   }
 
   /// The key ids of [driveId]'s posted records, by transaction id. Empty

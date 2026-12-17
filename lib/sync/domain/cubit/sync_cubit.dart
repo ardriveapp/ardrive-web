@@ -578,7 +578,8 @@ class SyncCubit extends Cubit<SyncState> {
     required UserPreferencesRepository userPreferencesRepository,
 
     /// Drives locked because their password was changed in another tab
-    /// ([ProfileCubit.lockedForChangedKey]). Each time, a sync shows them as
+    /// ([ProfileCubit.lockedForChangedKey]) or on another device
+    /// ([DriveUnlocker.lockedByWrite]). Each time, a sync shows them as
     /// they now are: read only, with Unlock.
     Stream<List<String>>? lockedForChangedKey,
   })  : _profileCubit = profileCubit,
@@ -635,7 +636,7 @@ class SyncCubit extends Cubit<SyncState> {
       }
       if (!lastStartWasRefused) return;
     }
-    logger.w('The sync after a password change in another tab was refused; '
+    logger.w('The sync after a password change elsewhere was refused; '
         'the next sync shows the drives as they are.');
   }
 

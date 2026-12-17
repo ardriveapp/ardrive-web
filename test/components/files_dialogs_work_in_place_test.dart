@@ -8,6 +8,7 @@ import 'package:ardrive/components/fs_entry_move_form.dart';
 import 'package:ardrive/components/fs_entry_rename_form.dart';
 import 'package:ardrive/components/ghost_fixer_form.dart';
 import 'package:ardrive/components/progress_dialog.dart';
+import 'package:ardrive/locked_drives/domain/drive_write_failure.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/turbo/services/upload_service.dart';
@@ -153,6 +154,21 @@ void main() {
               .widget<ArDriveTextFieldNew>(find.byType(ArDriveTextFieldNew))
               .isEnabled,
           isFalse);
+    });
+
+    testWidgets('a password changed elsewhere is what the notice says',
+        (tester) async {
+      await open(tester);
+
+      states.add(const FileEntryRenameFailure(
+          reason: DriveWriteFailure.passwordChanged));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(find.textContaining('The drive password was changed'),
+          findsOneWidget);
+      expect(find.textContaining('connection'), findsNothing);
+      await tester.pump(const Duration(seconds: 11));
     });
 
     testWidgets('a failure is a notice in the dialog, with Try again',
@@ -342,6 +358,21 @@ void main() {
       expect(find.textContaining('Receipts is already here'), findsOneWidget);
     });
 
+    testWidgets('a password changed elsewhere is what the notice says',
+        (tester) async {
+      await open(tester);
+
+      states
+          .add(FolderCreateFailure(reason: DriveWriteFailure.passwordChanged));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(find.textContaining('The drive password was changed'),
+          findsOneWidget);
+      expect(find.textContaining('connection'), findsNothing);
+      await tester.pump(const Duration(seconds: 11));
+    });
+
     testWidgets('a failure is a notice with Try again', (tester) async {
       await open(tester);
 
@@ -463,6 +494,20 @@ void main() {
 
       await tester.tap(find.text('Try again'));
       verify(() => cubit.submit('Recovered')).called(1);
+    });
+
+    testWidgets('a password changed elsewhere is what the notice says',
+        (tester) async {
+      await open(tester);
+
+      states.add(GhostFixerFailure(reason: DriveWriteFailure.passwordChanged));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(find.textContaining('The drive password was changed'),
+          findsOneWidget);
+      expect(find.textContaining('connection'), findsNothing);
+      await tester.pump(const Duration(seconds: 11));
     });
 
     testWidgets('a failure stays when the folder list updates under it',
@@ -592,6 +637,21 @@ void main() {
       expect(find.text('Photos'), findsOneWidget);
       expect(button(tester, 'Move here').isDisabled, isTrue);
       expect(button(tester, 'Cancel').isDisabled, isTrue);
+    });
+
+    testWidgets('a password changed elsewhere is what the notice says',
+        (tester) async {
+      await open(tester);
+
+      states.add(
+          const FsEntryMoveFailure(reason: DriveWriteFailure.passwordChanged));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(find.textContaining('The drive password was changed'),
+          findsOneWidget);
+      expect(find.textContaining('connection'), findsNothing);
+      await tester.pump(const Duration(seconds: 11));
     });
 
     testWidgets('a failure is a notice in the picker, with Try again',

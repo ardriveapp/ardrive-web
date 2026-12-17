@@ -1,6 +1,7 @@
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/entities/entities.dart';
+import 'package:ardrive/locked_drives/domain/drive_write_failure.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/turbo/services/upload_service.dart';
@@ -74,17 +75,17 @@ class FolderCreateCubit extends Cubit<FolderCreateState> {
 
       emit(FolderCreateInProgress());
 
+      // Outside the transaction: see DriveWriteKeys.forDrive.
+      final targetDrive =
+          await _driveDao.driveById(driveId: driveId).getSingle();
+      final writeKey = targetDrive.isPrivate
+          ? await DriveWriteKeys(driveDao: _driveDao)
+              .forDrive(driveId, profileKey: profile.user.cipherKey)
+          : null;
+
       await _driveDao.transaction(() async {
-        final targetDrive =
-            await _driveDao.driveById(driveId: driveId).getSingle();
         final targetFolder =
             await _driveDao.folderById(folderId: parentFolderId).getSingle();
-
-        final writeKey = targetDrive.isPrivate
-            ? await DriveWriteKeys(driveDao: _driveDao).forDrive(
-                targetFolder.driveId,
-                profileKey: profile.user.cipherKey)
-            : null;
 
         final newFolderId = await _driveDao.createFolder(
           driveId: targetFolder.driveId,
@@ -149,7 +150,10 @@ class FolderCreateCubit extends Cubit<FolderCreateState> {
   void onError(Object error, StackTrace stackTrace) {
     // Emitting after close throws, and that throw comes back here.
     if (!isClosed) {
-      emit(FolderCreateFailure(isPaymentError: isTurboPaymentError(error)));
+      emit(FolderCreateFailure(
+        isPaymentError: isTurboPaymentError(error),
+        reason: DriveWriteFailure.of(error),
+      ));
     }
     super.onError(error, stackTrace);
 

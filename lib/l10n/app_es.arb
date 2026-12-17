@@ -7233,6 +7233,10 @@
   "@unlockWrongPassword": {
     "description": "The password didn't open the drive. Only shown when decryption proves the key wrong."
   },
+  "uploadPasswordChanged": "La contraseña de la unidad ha cambiado. Inicia una nueva subida.",
+  "@uploadPasswordChanged": {"description": "An upload, or sending its failed files again, was refused: the drive password was changed on another device. The files are sealed with the old key, so they are uploaded anew."},
+  "writePasswordChanged": "La contraseña de la unidad ha cambiado. Desbloquea la unidad e inténtalo de nuevo.",
+  "@writePasswordChanged": {"description": "A write (rename, move, new folder, hide) was refused: the drive password was changed on another device."},
   "unlockPasswordChanged": "La contraseña de esta unidad ha cambiado. Introduce la nueva.",
   "@unlockPasswordChanged": {
     "description": "The drive's password was changed, and the one typed is the password it had before."

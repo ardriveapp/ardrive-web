@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/turbo/models/free_upload_status.dart';
 import 'dart:io';
 import 'dart:typed_data';
@@ -445,8 +447,8 @@ void main() {
       'to the review saying so, with Upload still there',
       build: () {
         when(() => controller.retryFailedTasks(any(),
-                mayProceed: any(named: 'mayProceed')))
-            .thenThrow(PreviousAttemptStillRunning());
+            mayProceed: any(named: 'mayProceed'),
+            only: any(named: 'only'))).thenThrow(PreviousAttemptStillRunning());
         return getUploadCubitInstanceWith([]);
       },
       seed: () => UploadFailure(
@@ -468,7 +470,8 @@ void main() {
         'files, so Retry works once it is writable', () async {
       var readOnly = true;
       when(() => controller.retryFailedTasks(any(),
-          mayProceed: any(named: 'mayProceed'))).thenAnswer((_) async {});
+          mayProceed: any(named: 'mayProceed'),
+          only: any(named: 'only'))).thenAnswer((_) async {});
       final cubit = getUploadCubitInstanceWith([], isReadOnly: (_) => readOnly);
       addTearDown(cubit.close);
       cubit.emit(UploadFailure(
@@ -485,12 +488,44 @@ void main() {
             .having((s) => s.controller, 'controller', controller),
       );
       verifyNever(() => controller.retryFailedTasks(any(),
-          mayProceed: any(named: 'mayProceed')));
+          mayProceed: any(named: 'mayProceed'), only: any(named: 'only')));
 
       readOnly = false;
       await cubit.retryUploads();
       verify(() => controller.retryFailedTasks(any(),
-          mayProceed: any(named: 'mayProceed'))).called(1);
+          mayProceed: any(named: 'mayProceed'),
+          only: any(named: 'only'))).called(1);
+    });
+
+    test(
+        'a drive that turns read-only during the retry\'s key check: nothing '
+        'sent, the failed files kept', () async {
+      var asked = 0;
+      when(() => controller.retryFailedTasks(any(),
+          mayProceed: any(named: 'mayProceed'),
+          only: any(named: 'only'))).thenAnswer((inv) async {
+        final mayProceed =
+            inv.namedArguments[#mayProceed] as FutureOr<bool> Function()?;
+        if (mayProceed != null && !await mayProceed()) throw RetryRefused();
+      });
+      // Writable when Retry is pressed and as the check starts; read-only
+      // once it is done.
+      final cubit =
+          getUploadCubitInstanceWith([], isReadOnly: (_) => asked++ >= 2);
+      addTearDown(cubit.close);
+      cubit.emit(UploadFailure(
+        error: UploadErrors.turboPaymentRequired,
+        controller: controller,
+      ));
+
+      await cubit.retryUploads();
+
+      expect(
+        cubit.state,
+        isA<UploadFailure>()
+            .having((s) => s.retryRefusedReadOnly, 'refused', isTrue)
+            .having((s) => s.controller, 'controller', controller),
+      );
     });
 
     test(
@@ -498,11 +533,13 @@ void main() {
         'before: nothing sent, the failed files kept', () async {
       var readOnly = false;
       when(() => controller.retryFailedTasks(any(),
-          mayProceed: any(named: 'mayProceed'))).thenAnswer((inv) async {
+          mayProceed: any(named: 'mayProceed'),
+          only: any(named: 'only'))).thenAnswer((inv) async {
         // The wait for the try before to stop.
         readOnly = true;
-        final mayProceed = inv.namedArguments[#mayProceed] as bool Function()?;
-        if (mayProceed != null && !mayProceed()) throw RetryRefused();
+        final mayProceed =
+            inv.namedArguments[#mayProceed] as FutureOr<bool> Function()?;
+        if (mayProceed != null && !await mayProceed()) throw RetryRefused();
       });
       final cubit = getUploadCubitInstanceWith([], isReadOnly: (_) => readOnly);
       addTearDown(cubit.close);
@@ -521,11 +558,229 @@ void main() {
       );
     });
 
+    group('on a private drive', () {
+      final driveKey = SecretKey(List.filled(32, 7));
+
+      FileUploadTask failedFile(
+        SecretKey key, {
+        UploadType type = UploadType.turbo,
+        UploadItem? uploadItem,
+      }) =>
+          FileUploadTask(
+            uploadItem: uploadItem,
+            file: tNoConflictingFiles.first.ioFile,
+            metadata: ARFSFileUploadMetadata(
+              size: 1,
+              lastModifiedDate: DateTime(2024),
+              dataContentType: 'text/plain',
+              driveId: tDriveId,
+              parentFolderId: tRootFolderId,
+              name: 'file',
+              id: 'file-id',
+              isPrivate: true,
+            ),
+            type: type,
+            encryptionKey: key,
+            uploadThumbnail: false,
+          );
+
+      setUp(() async {
+        when(() => controller.retryFailedTasks(any(),
+            mayProceed: any(named: 'mayProceed'),
+            only: any(named: 'only'))).thenAnswer((_) async {});
+        await (db.update(db.drives)..where((d) => d.id.equals(tDriveId))).write(
+            const DrivesCompanion(privacy: Value(DrivePrivacyTag.private)));
+      });
+
+      tearDown(() async {
+        await db.driveDao.clearSessionMemory();
+        await (db.update(db.drives)..where((d) => d.id.equals(tDriveId))).write(
+            const DrivesCompanion(privacy: Value(DrivePrivacyTag.public)));
+      });
+
+      Future<UploadCubit> retried(UploadTask task) async {
+        final cubit = getUploadCubitInstanceWith([]);
+        addTearDown(cubit.close);
+        cubit.emit(UploadFailure(
+          error: UploadErrors.unknown,
+          failedTasks: [task],
+          controller: controller,
+        ));
+        await cubit.retryUploads();
+        return cubit;
+      }
+
+      void nothingSent() => verifyNever(() => controller.retryFailedTasks(any(),
+          mayProceed: any(named: 'mayProceed'), only: any(named: 'only')));
+
+      test('files sealed with the current key are sent', () async {
+        await db.driveDao.keepDriveKeyForSession(
+            driveId: tDriveId, driveKey: DriveKey(driveKey, true));
+
+        await retried(failedFile(SecretKey(List.filled(32, 7))));
+
+        verify(() => controller.retryFailedTasks(any(),
+            mayProceed: any(named: 'mayProceed'),
+            only: any(named: 'only'))).called(1);
+      });
+
+      test(
+          'files sealed with an earlier key are not sent, even once the drive '
+          'is unlocked with the new password', () async {
+        await db.driveDao.keepDriveKeyForSession(
+            driveId: tDriveId, driveKey: DriveKey(driveKey, true));
+
+        final cubit = await retried(failedFile(SecretKey(List.filled(32, 6))));
+
+        expect(cubit.state,
+            UploadFailure(error: UploadErrors.drivePasswordChanged));
+        nothingSent();
+      });
+
+      for (final signed in [true, false]) {
+        test(
+            'paid from the wallet, under an earlier key: '
+            '${signed ? 'a signed one is finished' : 'one never signed is not '
+                'sent'}', () async {
+          await db.driveDao.keepDriveKeyForSession(
+              driveId: tDriveId, driveKey: DriveKey(driveKey, true));
+
+          await retried(failedFile(
+            SecretKey(List.filled(32, 6)),
+            type: UploadType.d2n,
+            uploadItem: signed
+                ? TransactionUploadItem(size: 1, data: _FakeTransactionResult())
+                : null,
+          ));
+
+          if (!signed) return nothingSent();
+          verify(() => controller.retryFailedTasks(any(),
+              mayProceed: any(named: 'mayProceed'),
+              only: any(named: 'only'))).called(1);
+        });
+      }
+
+      test(
+          'under an earlier key, a signed transaction is finished and the '
+          'files never signed are not sent', () async {
+        await db.driveDao.keepDriveKeyForSession(
+            driveId: tDriveId, driveKey: DriveKey(driveKey, true));
+        final signed = failedFile(
+          SecretKey(List.filled(32, 6)),
+          type: UploadType.d2n,
+          uploadItem:
+              TransactionUploadItem(size: 1, data: _FakeTransactionResult()),
+        );
+        final unsigned =
+            failedFile(SecretKey(List.filled(32, 6)), type: UploadType.d2n);
+        final cubit = getUploadCubitInstanceWith([]);
+        addTearDown(cubit.close);
+        cubit.emit(UploadFailure(
+          error: UploadErrors.unknown,
+          failedTasks: [signed, unsigned],
+          controller: controller,
+        ));
+
+        await cubit.retryUploads();
+
+        final only = verify(() => controller.retryFailedTasks(any(),
+                mayProceed: any(named: 'mayProceed'),
+                only: captureAny(named: 'only'))).captured.single
+            as bool Function(UploadTask)?;
+        expect(only, isNotNull);
+        expect(only!(signed), isTrue);
+        expect(only(unsigned), isFalse);
+      });
+
+      test('under the current key every failed file is sent', () async {
+        await db.driveDao.keepDriveKeyForSession(
+            driveId: tDriveId, driveKey: DriveKey(driveKey, true));
+
+        await retried(failedFile(SecretKey(List.filled(32, 7))));
+
+        final only = verify(() => controller.retryFailedTasks(any(),
+                mayProceed: any(named: 'mayProceed'),
+                only: captureAny(named: 'only'))).captured.single
+            as bool Function(UploadTask);
+        expect(only(failedFile(SecretKey(List.filled(32, 7)))), isTrue);
+      });
+
+      group('a password changed while the attempt before stops', () {
+        /// The retry as the uploader runs it: [mayProceed] is asked once the
+        /// attempt before has stopped, by which time the drive's key is new.
+        Future<({UploadCubit cubit, bool Function(UploadTask)? only})>
+            retriedAcrossChange(List<UploadTask> tasks) async {
+          bool Function(UploadTask)? only;
+          when(() => controller.retryFailedTasks(any(),
+              mayProceed: any(named: 'mayProceed'),
+              only: any(named: 'only'))).thenAnswer((i) async {
+            await db.driveDao.keepDriveKeyForSession(
+                driveId: tDriveId,
+                driveKey: DriveKey(SecretKey(List.filled(32, 8)), true));
+            final mayProceed =
+                i.namedArguments[#mayProceed] as FutureOr<bool> Function();
+            if (!await mayProceed()) throw RetryRefused();
+            only = i.namedArguments[#only] as bool Function(UploadTask);
+          });
+          await db.driveDao.keepDriveKeyForSession(
+              driveId: tDriveId, driveKey: DriveKey(driveKey, true));
+          final cubit = getUploadCubitInstanceWith([]);
+          addTearDown(cubit.close);
+          cubit.emit(UploadFailure(
+            error: UploadErrors.unknown,
+            failedTasks: tasks,
+            controller: controller,
+          ));
+          await cubit.retryUploads();
+          return (cubit: cubit, only: only);
+        }
+
+        test('files never signed are not sent', () async {
+          final r = await retriedAcrossChange(
+              [failedFile(SecretKey(List.filled(32, 7)))]);
+
+          expect(r.only, isNull, reason: 'nothing requeued');
+          expect(r.cubit.state,
+              UploadFailure(error: UploadErrors.drivePasswordChanged));
+        });
+
+        test('a signed transaction is still finished, alone', () async {
+          final signed = failedFile(
+            SecretKey(List.filled(32, 7)),
+            type: UploadType.d2n,
+            uploadItem:
+                TransactionUploadItem(size: 1, data: _FakeTransactionResult()),
+          );
+          final unsigned = failedFile(SecretKey(List.filled(32, 7)));
+
+          final r = await retriedAcrossChange([signed, unsigned]);
+
+          expect(r.only!(signed), isTrue);
+          expect(r.only!(unsigned), isFalse);
+        });
+      });
+
+      test('a retry that cannot start goes back to the failure, with its files',
+          () async {
+        // No key is held: the drive is locked.
+        final task = failedFile(driveKey);
+        final cubit = await retried(task);
+
+        expect(
+          cubit.state,
+          isA<UploadFailure>()
+              .having((s) => s.controller, 'controller', controller)
+              .having((s) => s.failedTasks, 'files', [task]),
+        );
+        nothingSent();
+      });
+    });
+
     blocTest<UploadCubit, UploadState>(
       'a second press while the retry starts is ignored',
       build: () {
         when(() => controller.retryFailedTasks(any(),
-                mayProceed: any(named: 'mayProceed')))
+                mayProceed: any(named: 'mayProceed'), only: any(named: 'only')))
             .thenAnswer(
                 (_) => Future<void>.delayed(const Duration(milliseconds: 50)));
         return getUploadCubitInstanceWith([]);
@@ -536,7 +791,8 @@ void main() {
       ),
       act: (cubit) => Future.wait([cubit.retryUploads(), cubit.retryUploads()]),
       verify: (_) => verify(() => controller.retryFailedTasks(any(),
-          mayProceed: any(named: 'mayProceed'))).called(1),
+          mayProceed: any(named: 'mayProceed'),
+          only: any(named: 'only'))).called(1),
     );
   });
 
@@ -1513,6 +1769,34 @@ void main() {
           expect(tracker.isUploading, isTrue, reason: 'upload started');
         });
 
+        test(
+            'a write key refused as the upload starts fails it, and Upload '
+            'works again: the form is never left on signing', () async {
+          when(() => mockUploadRepository.uploadFiles(
+                    files: any(named: 'files'),
+                    targetDrive: any(named: 'targetDrive'),
+                    conflictingFiles: any(named: 'conflictingFiles'),
+                    licenseStateConfigured:
+                        any(named: 'licenseStateConfigured'),
+                    targetFolder: any(named: 'targetFolder'),
+                    uploadMethod: any(named: 'uploadMethod'),
+                    uploadThumbnail: any(named: 'uploadThumbnail'),
+                    paidBy: any(named: 'paidBy'),
+                    compressTextAndCode: any(named: 'compressTextAndCode'),
+                  ))
+              .thenThrow(const DriveWriteKeyException('changed',
+                  passwordChanged: true));
+          final cubit = getUploadCubitInstanceWith(tNoConflictingFiles,
+              activityTracker: tracker);
+          addTearDown(cubit.close);
+
+          await pressUpload(cubit);
+
+          expect(cubit.state,
+              UploadFailure(error: UploadErrors.drivePasswordChanged));
+          expect(tracker.isUploading, isFalse);
+        });
+
         test('refused on a drive that turns read-only just before sending',
             () async {
           clearInteractions(mockUploadRepository);
@@ -1615,8 +1899,8 @@ void main() {
           final retry = Completer<void>();
           when(() => mockArDriveAuth.currentUser).thenReturn(getFakeUser());
           when(() => controller.retryFailedTasks(any(),
-                  mayProceed: any(named: 'mayProceed')))
-              .thenAnswer((_) => retry.future);
+              mayProceed: any(named: 'mayProceed'),
+              only: any(named: 'only'))).thenAnswer((_) => retry.future);
           final cubit = await startedUpload();
           onError!([]);
           expect(tracker.isUploading, isFalse);
@@ -1633,7 +1917,8 @@ void main() {
             () async {
           when(() => mockArDriveAuth.currentUser).thenReturn(getFakeUser());
           when(() => controller.retryFailedTasks(any(),
-                  mayProceed: any(named: 'mayProceed')))
+                  mayProceed: any(named: 'mayProceed'),
+                  only: any(named: 'only')))
               .thenThrow(PreviousAttemptStillRunning());
           final cubit = await startedUpload();
           onError!([]);
@@ -1645,6 +1930,80 @@ void main() {
           expect(tracker.isUploading, isTrue);
           await cubit.close();
           expect(tracker.isUploading, isFalse, reason: 'dialog closed');
+        });
+
+        test(
+            'a retry that finished only the signed transactions ends saying '
+            'the password was changed', () async {
+          void Function(List<UploadTask>)? onDone;
+          when(() => controller.onDone(any())).thenAnswer((i) {
+            onDone =
+                i.positionalArguments[0] as void Function(List<UploadTask>);
+          });
+          when(() => mockProfileCubit!.refreshBalance())
+              .thenAnswer((_) async {});
+          when(() => mockArDriveAuth.currentUser).thenReturn(getFakeUser());
+          when(() => controller.retryFailedTasks(any(),
+              mayProceed: any(named: 'mayProceed'),
+              only: any(named: 'only'))).thenAnswer((_) async {});
+          final cubit = await startedUpload();
+          addTearDown(cubit.close);
+          // The drive turned out private, its password changed since.
+          await (db.update(db.drives)..where((d) => d.id.equals(tDriveId)))
+              .write(const DrivesCompanion(
+                  privacy: Value(DrivePrivacyTag.private)));
+          addTearDown(() async {
+            await db.driveDao.clearSessionMemory();
+            await (db.update(db.drives)..where((d) => d.id.equals(tDriveId)))
+                .write(const DrivesCompanion(
+                    privacy: Value(DrivePrivacyTag.public)));
+          });
+          await db.driveDao.keepDriveKeyForSession(
+              driveId: tDriveId,
+              driveKey: DriveKey(SecretKey(List.filled(32, 7)), true));
+          UploadTask file(UploadItem? item) => FileUploadTask(
+                uploadItem: item,
+                file: tNoConflictingFiles.first.ioFile,
+                metadata: ARFSFileUploadMetadata(
+                  size: 1,
+                  lastModifiedDate: DateTime(2024),
+                  dataContentType: 'text/plain',
+                  driveId: tDriveId,
+                  parentFolderId: tRootFolderId,
+                  name: 'file',
+                  id: 'file-id',
+                  isPrivate: true,
+                ),
+                type: UploadType.d2n,
+                encryptionKey: SecretKey(List.filled(32, 6)),
+                uploadThumbnail: false,
+              );
+          cubit.emit(UploadFailure(
+            error: UploadErrors.unknown,
+            failedTasks: [
+              file(TransactionUploadItem(
+                  size: 1, data: _FakeTransactionResult())),
+              file(null),
+            ],
+            controller: controller,
+          ));
+
+          await cubit.retryUploads();
+          // The signed one fails again, alone, and is retried again.
+          cubit.emit(UploadFailure(
+            error: UploadErrors.unknown,
+            failedTasks: [
+              file(TransactionUploadItem(
+                  size: 1, data: _FakeTransactionResult())),
+            ],
+            controller: controller,
+          ));
+          await cubit.retryUploads();
+          onDone!([]);
+          await Future<void>.delayed(Duration.zero);
+
+          expect(cubit.state,
+              UploadFailure(error: UploadErrors.drivePasswordChanged));
         });
 
         test('a cubit that never uploaded leaves it alone', () async {
@@ -2195,3 +2554,5 @@ FileEntry _manifestEntry(String name) => FileEntry(
       isHidden: false,
       path: '',
     );
+
+class _FakeTransactionResult extends Fake implements TransactionResult {}

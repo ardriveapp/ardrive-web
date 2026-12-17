@@ -89,6 +89,20 @@ void main() {
         reason: 'nothing was sent or paid for');
   });
 
+  testWidgets('an upload refused for a changed password says what to do',
+      (tester) async {
+    await pump(
+      tester,
+      UploadFailureWidget(
+          state: UploadFailure(error: UploadErrors.drivePasswordChanged)),
+    );
+
+    expect(
+      find.text('The drive password was changed. Start a new upload.'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('a retry refused on a read-only drive says why', (tester) async {
     await pump(
       tester,

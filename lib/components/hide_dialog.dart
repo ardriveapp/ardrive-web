@@ -12,6 +12,7 @@ import 'package:ardrive/components/upload_review_dialog.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
 import 'package:ardrive/theme/theme.dart';
+import 'package:ardrive/locked_drives/presentation/drive_write_failure_message.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
@@ -214,7 +215,7 @@ class HideDialog extends StatelessWidget {
         width: kMediumDialogWidth,
         child: ArDriveNotice(
           type: ArDriveNoticeType.error,
-          message: appLocalizationsOf(context).actionFailedTryAgain,
+          message: state.reason.message(appLocalizationsOf(context)),
         ),
       );
     }

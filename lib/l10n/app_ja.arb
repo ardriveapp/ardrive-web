@@ -7233,6 +7233,10 @@
   "@unlockWrongPassword": {
     "description": "The password didn't open the drive. Only shown when decryption proves the key wrong."
   },
+  "uploadPasswordChanged": "ドライブのパスワードが変更されました。新しくアップロードしてください。",
+  "@uploadPasswordChanged": {"description": "An upload, or sending its failed files again, was refused: the drive password was changed on another device. The files are sealed with the old key, so they are uploaded anew."},
+  "writePasswordChanged": "ドライブのパスワードが変更されました。ドライブのロックを解除してから、もう一度お試しください。",
+  "@writePasswordChanged": {"description": "A write (rename, move, new folder, hide) was refused: the drive password was changed on another device."},
   "unlockPasswordChanged": "このドライブのパスワードは変更されました。新しいパスワードを入力してください。",
   "@unlockPasswordChanged": {
     "description": "The drive's password was changed, and the one typed is the password it had before."

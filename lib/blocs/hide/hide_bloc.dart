@@ -9,6 +9,7 @@ import 'package:ardrive/entities/drive_entity.dart';
 import 'package:ardrive/entities/entity.dart';
 import 'package:ardrive/entities/file_entity.dart';
 import 'package:ardrive/entities/folder_entity.dart';
+import 'package:ardrive/locked_drives/domain/drive_write_failure.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/turbo/services/upload_service.dart';
@@ -354,6 +355,7 @@ class HideBloc extends Bloc<HideEvent, HideState> {
       // Signed when the review opened: the drive may have turned read-only
       // while it was open.
       _arweave.refuseReadOnlyWrite(state.hideEntitySettings.entity);
+      await _refuseOldKey(state.hideEntitySettings, profile);
 
       emit(UploadingHideState(hideAction: state.hideAction));
 
@@ -397,7 +399,33 @@ class HideBloc extends Bloc<HideEvent, HideState> {
         emit(await _withCost(refused));
         return;
       }
-      emit(FailureHideState(hideAction: state.hideAction));
+      emit(FailureHideState(
+        hideAction: state.hideAction,
+        reason: DriveWriteFailure.of(e),
+      ));
+    }
+  }
+
+  /// The item was sealed when the review opened: refused when the drive's
+  /// password has changed since, here or on another device.
+  Future<void> _refuseOldKey(
+    HideEntitySettings settings,
+    ProfileLoggedIn profile,
+  ) async {
+    final entry = settings.entry;
+    final driveId = switch (entry) {
+      Drive(:final id) => id,
+      FolderEntry(:final driveId) => driveId,
+      FileEntry(:final driveId) => driveId,
+      _ => throw StateError('Not an item that can be hidden: $entry'),
+    };
+    final writeKey = await DriveWriteKeys(driveDao: _driveDao, crypto: _crypto)
+        .forDrive(driveId, profileKey: profile.user.cipherKey);
+    if (writeKey != null && writeKey.keyId != settings.entity.driveKeyId) {
+      throw const DriveWriteKeyException(
+        'the drive password changed while the review was open',
+        passwordChanged: true,
+      );
     }
   }
 
@@ -470,7 +498,10 @@ class HideBloc extends Bloc<HideEvent, HideState> {
     ErrorEvent event,
     Emitter<HideState> emit,
   ) {
-    emit(FailureHideState(hideAction: event.hideAction));
+    emit(FailureHideState(
+      hideAction: event.hideAction,
+      reason: DriveWriteFailure.of(event.error),
+    ));
   }
 
   @override

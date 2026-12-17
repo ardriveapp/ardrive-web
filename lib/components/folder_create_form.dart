@@ -1,5 +1,6 @@
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/components/payment_required_notice.dart';
+import 'package:ardrive/locked_drives/presentation/drive_write_failure_message.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/theme/theme.dart';
@@ -170,7 +171,7 @@ class _FolderCreateFormState extends State<FolderCreateForm> {
                           : ArDriveNotice(
                               type: ArDriveNoticeType.error,
                               title: l10n.couldNotCreateFolderTitle,
-                              message: l10n.actionFailedTryAgain,
+                              message: state.reason.message(l10n),
                               actionLabel: l10n.tryAgain,
                               onAction: _isFolderNameValid && !busy
                                   ? () => _submit(
