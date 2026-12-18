@@ -244,6 +244,8 @@ class DataTransactionBundler implements DataBundler<TransactionResult> {
           wallet,
         );
 
+    await verifyDataItemSizes(dataItemList);
+
     final dataBundleTaskEither =
         createDataBundleTaskEither(TaskEither.of(dataItemList));
 
@@ -1074,6 +1076,26 @@ Future<DataItemResult> _getDataItemResult({
 }
 
 @override
+
+/// Counts every item's bytes against the size it declares.
+///
+/// A bundle's header gives each item's size, and a reader finds an item by
+/// adding up the sizes before it. One item longer or shorter than it says
+/// moves every item after it, and those files can't be read. So a bundle is
+/// never made with such an item in it.
+Future<void> verifyDataItemSizes(List<DataItemResult> items) async {
+  for (final item in items) {
+    var size = 0;
+    await for (final chunk in item.streamGenerator()) {
+      size += chunk.length;
+    }
+    if (size != item.dataItemSize) {
+      throw StateError('Data item ${item.id} is $size bytes, '
+          'not the ${item.dataItemSize} it declares');
+    }
+  }
+}
+
 Future<DataItemResult> createDataItemForThumbnail({
   required IOFile file,
   required ThumbnailUploadMetadata metadata,
@@ -1100,7 +1122,8 @@ Future<DataItemResult> createDataItemForThumbnail({
   final taskEither = await createDataItemTaskEither(
     wallet: wallet,
     dataStream: dataGenerator.$1,
-    dataStreamSize: metadata.size,
+    // The bytes it streams: an encrypted thumbnail is longer than the image.
+    dataStreamSize: dataGenerator.$4,
     tags: metadata
         .thumbnailTags()
         .map((e) => createTag(e.name, e.value))

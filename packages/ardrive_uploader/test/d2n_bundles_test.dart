@@ -7,11 +7,14 @@ import 'dart:typed_data';
 
 import 'package:ardrive_io/ardrive_io.dart';
 import 'package:ardrive_uploader/ardrive_uploader.dart';
+import 'package:ardrive_uploader/src/cost_calculator.dart';
 import 'package:ardrive_uploader/src/data_bundler.dart';
 import 'package:ardrive_uploader/src/streamed_upload.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:arweave/arweave.dart';
+import 'package:cryptography/cryptography.dart' hide Cipher;
 import 'package:mocktail/mocktail.dart';
+import 'package:pst/pst.dart';
 import 'package:test/test.dart';
 
 class MockAppInfoServices extends Mock implements AppInfoServices {}
@@ -31,6 +34,16 @@ class MockDataItemResult extends Mock implements DataItemResult {}
 class MockWallet extends Mock implements Wallet {}
 
 class FakeUploadTask extends Fake implements UploadTask {}
+
+class MockCostCalculator extends Mock
+    implements UploadCostEstimateCalculatorForAR {}
+
+class MockPstService extends Mock implements PstService {}
+
+class MockArweave extends Mock implements Arweave {}
+
+class MockMetadataGenerator extends Mock
+    implements ARFSUploadMetadataGenerator {}
 
 class FakeUploadItem extends Fake implements UploadItem {}
 
@@ -450,6 +463,120 @@ void main() {
       await expectLater(first, throwsException);
       await second;
       verify(() => streamedUpload.send(any(), any(), any())).called(1);
+    });
+  });
+
+  /// A reader finds each item of a bundle by adding up the sizes its header
+  /// gives, so every item must be exactly as long as it says.
+  group('the size every item declares', () {
+    late Wallet wallet;
+
+    setUpAll(() async {
+      wallet = await Wallet.generate();
+    });
+
+    Future<int> streamed(DataItemResult item) async {
+      var size = 0;
+      await for (final chunk in item.streamGenerator()) {
+        size += chunk.length;
+      }
+      return size;
+    }
+
+    Future<DataItemResult> thumbnail({SecretKey? key}) async {
+      final image = Uint8List.fromList(List.generate(5000, (i) => i % 251));
+      return createDataItemForThumbnail(
+        file: await IOFile.fromData(
+          image,
+          name: 'thumbnail',
+          lastModifiedDate: DateTime(2026),
+          contentType: 'image/jpeg',
+        ),
+        metadata: ThumbnailUploadMetadata(
+          size: image.length,
+          relatesTo: 'data-tx-id',
+          height: 100,
+          width: 100,
+          name: 'thumbnail',
+          contentType: 'image/jpeg',
+          originalFileId: 'file-id',
+        ),
+        wallet: wallet,
+        encryptionKey: key,
+        fileId: 'file-id',
+      );
+    }
+
+    test('is what an encrypted thumbnail streams, its cipher tag included',
+        () async {
+      final item = await thumbnail(key: SecretKey(List.filled(32, 7)));
+
+      expect(await streamed(item), item.dataItemSize);
+    });
+
+    test('is what a thumbnail streams when it is not encrypted', () async {
+      final item = await thumbnail();
+
+      expect(await streamed(item), item.dataItemSize);
+    });
+
+    DataItemResult item(String id, {required int declares, required int has}) =>
+        DataItemResult(
+          id: id,
+          dataItemSize: declares,
+          dataSize: declares,
+          streamGenerator: () => Stream.fromIterable([
+            Uint8List(has ~/ 2),
+            Uint8List(has - has ~/ 2),
+          ]),
+        );
+
+    test('an item as long as it says passes', () async {
+      await verifyDataItemSizes([
+        item('a', declares: 40, has: 40),
+        item('b', declares: 7, has: 7),
+      ]);
+    });
+
+    test('an item longer than it says is refused', () {
+      expect(
+        verifyDataItemSizes([
+          item('a', declares: 40, has: 40),
+          item('b', declares: 40, has: 56),
+        ]),
+        throwsA(isA<StateError>()),
+      );
+    });
+
+    test('an item shorter than it says is refused', () {
+      expect(
+        verifyDataItemSizes([item('a', declares: 40, has: 24)]),
+        throwsA(isA<StateError>()),
+      );
+    });
+
+    test('no bundle is priced, signed or sent with such an item', () async {
+      final costCalculator = MockCostCalculator();
+      final bundler = DataTransactionBundler(
+        MockMetadataGenerator(),
+        costCalculator,
+        MockPstService(),
+        MockArweave(),
+      );
+
+      await expectLater(
+        bundler.createDataBundleTransaction(
+          wallet: wallet,
+          dataItemFiles: const [],
+          tags: const [],
+          signedDataItemResults: [
+            item('a', declares: 40, has: 40),
+            item('b', declares: 40, has: 56),
+          ],
+        ),
+        throwsA(isA<StateError>()),
+      );
+      verifyZeroInteractions(costCalculator);
     });
   });
 
