@@ -170,7 +170,7 @@ List<ArDriveDropdownItem> driveMenuItems(
       if (!publication && !isOwner && offersPinToMyDrive(context, drive))
         _item(
           strings.pinToMyDrive,
-          ArDriveIcons.pinNoCircle(size: defaultIconSize),
+          ArDriveIcons.pinWithCircle(size: defaultIconSize),
           height: height,
           onClick: () => showPinToMyDriveDialog(
             context,
@@ -395,7 +395,7 @@ List<ArDriveDropdownItem> folderMenuItems(
           offersPinToMyDrive(context, drive))
         _item(
           strings.pinToMyDrive,
-          ArDriveIcons.pinNoCircle(size: defaultIconSize),
+          ArDriveIcons.pinWithCircle(size: defaultIconSize),
           height: height,
           onClick: () => showPinToMyDriveDialog(
             context,
