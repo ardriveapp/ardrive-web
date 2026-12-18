@@ -78,6 +78,10 @@ class PinTreeCubit extends Cubit<PinTreeState> {
   /// opens, and again by "Try again" after a failed read.
   Future<void> start() async {
     if (state is! PinTreeReading && state is! PinTreeReadFailed) return;
+    // Once: a second call while the first reads would read twice.
+    if (_readCancel case final running? when !running.isCancelled) {
+      if (state is PinTreeReading) return;
+    }
     final profile = _profile;
     if (profile == null) return;
     emit(const PinTreeReading());
@@ -108,6 +112,10 @@ class PinTreeCubit extends Cubit<PinTreeState> {
         PinTreeSourceIncomplete(:final unreadCount) => PinTreeReadFailed(
             PinTreeReadFailure.incomplete,
             unreadCount: unreadCount,
+          ),
+        PinTreeSourcePending(:final pendingCount) => PinTreeReadFailed(
+            PinTreeReadFailure.pending,
+            unreadCount: pendingCount,
           ),
         PinTreeSourceUnreachable() =>
           const PinTreeReadFailed(PinTreeReadFailure.unreachable),
@@ -224,6 +232,13 @@ class PinTreeCubit extends Cubit<PinTreeState> {
     final wallet = profile.user.wallet;
     _signingCanceled = false;
 
+    final prepared = review.prepared;
+    // Before anything is awaited: a second tap finds the review gone.
+    emit(PinTreeSigning(
+      review: review,
+      signed: prepared.signed.length,
+      total: prepared.items.length,
+    ));
     try {
       if (review.destination.isPrivate) {
         await DriveWriteKeys.refuseOldKey(
@@ -231,13 +246,6 @@ class PinTreeCubit extends Cubit<PinTreeState> {
           profileKey: profile.user.cipherKey,
         );
       }
-      final prepared = review.prepared;
-      final total = prepared.items.length;
-      emit(PinTreeSigning(
-        review: review,
-        signed: prepared.signed.length,
-        total: total,
-      ));
       var lastShown = 0;
       await _writer.sign(
         prepared,

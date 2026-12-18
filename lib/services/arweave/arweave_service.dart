@@ -2047,6 +2047,52 @@ class ArweaveService {
     }
   }
 
+  /// How many of [ownerAddress]'s files and folders in [driveId] are not in
+  /// a block yet, up to 100.
+  ///
+  /// Sync reads a drive up to the current block, so these are the entities a
+  /// fresh read of someone else's drive can't see yet: what a pinned copy
+  /// would miss. Asked with only a lower block bound, the one shape of the
+  /// query a gateway answers with unmined transactions included (with an
+  /// upper bound, or none, it leaves them out); newest first, so they come
+  /// before the rest.
+  Future<int> countUnminedDriveEntities(
+    String driveId,
+    String ownerAddress,
+  ) async {
+    const query = r'''
+query UnminedDriveEntities($driveId: String!, $owner: String!) {
+  transactions(
+    owners: [$owner]
+    first: 100
+    sort: HEIGHT_DESC
+    tags: [
+      { name: "Drive-Id", values: [$driveId] }
+      { name: "Entity-Type", values: ["file", "folder"] }
+    ]
+    block: { min: 0 }
+  ) {
+    edges { node { id block { height } } }
+  }
+}''';
+    final response = await _httpClient
+        .post(
+          Uri.parse(_graphqlUrl),
+          headers: {'content-type': 'application/json'},
+          body: jsonEncode({
+            'query': query,
+            'variables': {'driveId': driveId, 'owner': ownerAddress},
+          }),
+        )
+        .timeout(const Duration(seconds: 30));
+    if (response.statusCode != 200) {
+      throw StateError('GraphQL answered ${response.statusCode}');
+    }
+    final edges = (jsonDecode(response.body)['data']['transactions']['edges']
+        as List<dynamic>);
+    return edges.where((e) => e['node']['block'] == null).length;
+  }
+
   /// Whether the newest metadata [getLatestDriveEntityWithId] read for a
   /// drive carries a `Drive-Key-Id`: only then has its password changed.
   final _newestDriveTxIsKeyed = <String, bool>{};

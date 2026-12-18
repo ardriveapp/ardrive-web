@@ -13,6 +13,7 @@ import 'package:ardrive/sync/domain/sync_cancellation_token.dart';
 import 'package:ardrive/turbo/services/upload_service.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:arweave/arweave.dart';
+import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
@@ -225,6 +226,7 @@ void main() {
       (const PinTreeSourceNotFound(), PinTreeReadFailure.notFound),
       (const PinTreeSourcePrivate(), PinTreeReadFailure.private),
       (const PinTreeSourceIncomplete(38), PinTreeReadFailure.incomplete),
+      (const PinTreeSourcePending(4), PinTreeReadFailure.pending),
       (PinTreeSourceUnreachable(Exception()), PinTreeReadFailure.unreachable),
     ]) {
       test('$reason', () async {
@@ -242,6 +244,9 @@ void main() {
         expect(failed.reason, reason);
         if (error is PinTreeSourceIncomplete) {
           expect(failed.unreadCount, 38);
+        }
+        if (error is PinTreeSourcePending) {
+          expect(failed.unreadCount, 4);
         }
         verifyNever(() => writer.prepare(
               plan: any(named: 'plan'),
@@ -415,6 +420,37 @@ void main() {
     final failed = c.state as PinTreeWriteFailed;
     expect(failed.reason, DriveWriteFailure.passwordChanged);
     expect(failed.canRetry, isFalse);
+  });
+
+  test('a second tap on confirm signs and posts once', () async {
+    // Private: confirm then awaits the password check before signing.
+    await (db.update(db.drives)..where((d) => d.id.equals('my-drive')))
+        .write(const DrivesCompanion(privacy: Value(DrivePrivacyTag.private)));
+    final c = cubit();
+    await c.start();
+    final bundles = (c.state as PinTreeReview).prepared.bundles;
+
+    await Future.wait([c.confirm(), c.confirm()]);
+
+    expect(c.state, isA<PinTreeDone>());
+    expect(posted, bundles);
+    verify(() => writer.sign(any(), any(),
+        onSigned: any(named: 'onSigned'),
+        isCanceled: any(named: 'isCanceled'))).called(1);
+  });
+
+  test('a second start while reading reads once', () async {
+    final c = cubit();
+
+    await Future.wait([c.start(), c.start()]);
+
+    expect(c.state, isA<PinTreeReview>());
+    verify(() => reader.read(
+          driveId: any(named: 'driveId'),
+          folderId: any(named: 'folderId'),
+          onProgress: any(named: 'onProgress'),
+          cancel: any(named: 'cancel'),
+        )).called(1);
   });
 
   group('cancel', () {

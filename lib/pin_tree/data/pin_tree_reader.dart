@@ -51,6 +51,16 @@ class PinTreeSourceIncomplete extends PinTreeReadException {
   String toString() => 'PinTreeSourceIncomplete($unreadCount unread)';
 }
 
+/// Some of the source's items were written so recently they aren't in a
+/// block yet, and a read can't see them: a copy now would miss them. They
+/// are usually in one within the hour.
+class PinTreeSourcePending extends PinTreeReadException {
+  const PinTreeSourcePending(this.pendingCount);
+  final int pendingCount;
+  @override
+  String toString() => 'PinTreeSourcePending($pendingCount)';
+}
+
 /// The gateway could not be reached, or the read failed some other way.
 class PinTreeSourceUnreachable extends PinTreeReadException {
   const PinTreeSourceUnreachable(this.cause);
@@ -178,6 +188,11 @@ class PinTreeReader {
       logger.w('Pin source: $unread items unread on read $attempt');
     }
     if (unread > 0) throw PinTreeSourceIncomplete(unread);
+
+    // Asked after the read: an item mined while it ran was read.
+    final pending =
+        await arweave.countUnminedDriveEntities(driveId, drive.ownerAddress);
+    if (pending > 0) throw PinTreeSourcePending(pending);
 
     final db = source.db;
     final allFolders = await (db.select(db.folderEntries)

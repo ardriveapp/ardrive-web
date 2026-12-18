@@ -11,6 +11,9 @@ enum PinTreeReadFailure {
   /// Some items couldn't be read, even after reading again (D18).
   incomplete,
 
+  /// Some items were written too recently to read yet: try again later.
+  pending,
+
   /// The gateway couldn't be reached.
   unreachable,
 }
@@ -45,6 +48,7 @@ final class PinTreeReadFailed extends PinTreeState {
   final PinTreeReadFailure reason;
 
   /// For [PinTreeReadFailure.incomplete]: how many items couldn't be read.
+  /// For [PinTreeReadFailure.pending]: how many aren't readable yet.
   final int unreadCount;
 
   @override
