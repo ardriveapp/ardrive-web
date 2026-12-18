@@ -415,6 +415,7 @@ void main() {
       expect(revisions, hasLength(4));
       // Matched to the outer item by arDriveTransactionsAmong.
       expect(revisions.map((r) => r.bundledIn).toSet(), {bundleItem.id});
+      expect(files.map((f) => f.bundledIn).toSet(), {bundleItem.id});
       expect(await db.select(db.folderRevisions).get(), hasLength(2));
     }, timeout: const Timeout(Duration(minutes: 2)));
 
