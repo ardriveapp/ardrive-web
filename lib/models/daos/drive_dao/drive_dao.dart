@@ -2737,6 +2737,11 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
         }
         for (final file in files) {
           await writeFileEntity(file, replaceCustomMetadata: true);
+          // As sync records it: driveHasLicensedFiles reads the entry.
+          if (file.licenseTxId case final licenseTxId?) {
+            await (update(fileEntries)..where((f) => f.id.equals(file.id!)))
+                .write(FileEntriesCompanion(licenseTxId: Value(licenseTxId)));
+          }
           await insertFileRevision(
             file.toRevisionCompanion(performedAction: RevisionAction.create),
           );

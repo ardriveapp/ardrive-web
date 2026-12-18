@@ -288,6 +288,27 @@ void main() {
           () => payments.getFreeAllowance(wallet: any(named: 'wallet')));
     });
 
+    test('one transaction per group, each priced, when grouped', () async {
+      when(() => arweave.getPrice(byteSize: any(named: 'byteSize')))
+          .thenAnswer((_) async => BigInt.from(1000));
+
+      final summary = (await reader.read(
+        itemSizes: const [9999, 9999],
+        arBundles: const [
+          [1800, 2100],
+          [500],
+        ],
+        wallet: wallet,
+        walletBalance: BigInt.from(1999),
+      ))
+          .summary;
+
+      verify(() => arweave.getPrice(byteSize: 32 + 64 * 2 + 3900)).called(1);
+      verify(() => arweave.getPrice(byteSize: 32 + 64 + 500)).called(1);
+      expect(summary.arCost, BigInt.from(2000));
+      expect(summary.isCovered, isFalse);
+    });
+
     test('not covered when the wallet is short', () async {
       when(() => arweave.getPrice(byteSize: any(named: 'byteSize')))
           .thenAnswer((_) async => BigInt.from(1000));

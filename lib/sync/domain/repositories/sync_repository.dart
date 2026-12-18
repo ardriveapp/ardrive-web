@@ -412,6 +412,10 @@ abstract class SyncRepository {
     /// Replaces [_txStatusUpdateTimeout] so a test need not wait thirty seconds.
     @visibleForTesting Duration? statusUpdateTimeout,
 
+    /// False for a sync into a scratch database (reading a drive to pin
+    /// it): the repair, and its once-per-device mark, are for the app's.
+    bool repairMisdecodedNames = true,
+
     /// Replaces [_txConfirmationBatchTimeout], for the same reason.
     @visibleForTesting Duration? statusBatchTimeout,
   }) {
@@ -427,6 +431,7 @@ abstract class SyncRepository {
       driveStateSyncSource: driveStateSyncSource,
       resumeKeyChanges: resumeKeyChanges,
       resumeKeyChangesWait: resumeKeyChangesWait,
+      repairMisdecodedNames: repairMisdecodedNames,
       driveUnlocker: driveUnlocker ??
           DriveUnlocker(
             crypto: ArDriveCrypto(),
@@ -445,6 +450,7 @@ class _SyncRepository implements SyncRepository {
   /// this device, and never again. A failure is logged and tried again on the
   /// next sync: it must never stop one.
   Future<void> _repairMisdecodedNamesOnce() async {
+    if (!_repairMisdecodedNames) return;
     try {
       final store = await LocalKeyValueStore.getInstance();
 
@@ -765,7 +771,9 @@ class _SyncRepository implements SyncRepository {
     Future<void> Function(Wallet wallet, SecretKey? cipherKey)?
         resumeKeyChanges,
     required Duration resumeKeyChangesWait,
-  })  : _resumeKeyChanges = resumeKeyChanges,
+    required bool repairMisdecodedNames,
+  })  : _repairMisdecodedNames = repairMisdecodedNames,
+        _resumeKeyChanges = resumeKeyChanges,
         _resumeKeyChangesWait = resumeKeyChangesWait,
         _statusUpdateTimeout = statusUpdateTimeout,
         _statusBatchTimeout = statusBatchTimeout,
@@ -782,6 +790,8 @@ class _SyncRepository implements SyncRepository {
       _resumeKeyChanges;
 
   final Duration _resumeKeyChangesWait;
+
+  final bool _repairMisdecodedNames;
 
   /// See [SyncRepository]'s `resumeKeyChanges`. Never stops a sync.
 

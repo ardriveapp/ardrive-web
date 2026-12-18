@@ -62,6 +62,7 @@ final class PinTreeReview extends PinTreeState {
     required this.destination,
     required this.cost,
     this.refused = false,
+    this.quote = 0,
   });
 
   final PreparedPinTree prepared;
@@ -73,6 +74,10 @@ final class PinTreeReview extends PinTreeState {
   /// Turbo refused the write as unpaid (402): not free, whatever the
   /// allowance says.
   final bool refused;
+
+  /// Which reading of the cost this is: only the latest one's result is
+  /// shown.
+  final int quote;
 
   String get folderName => prepared.plan.root.name!;
   int get fileCount => prepared.plan.files.length;
@@ -91,7 +96,7 @@ final class PinTreeReview extends PinTreeState {
   bool get canConfirm => cost?.summary.isCovered ?? false;
 
   @override
-  List<Object?> get props => [prepared, destination, cost, refused];
+  List<Object?> get props => [prepared, destination, cost, refused, quote];
 }
 
 /// Signing the copy's items. Canceling is free until the first bundle is
@@ -153,11 +158,20 @@ final class PinTreeWriteFailed extends PinTreeState {
     required this.review,
     required this.posted,
     required this.reason,
+    this.paymentRefused = false,
+    this.rateLimited = false,
   });
 
   final PinTreeReview review;
   final int posted;
   final DriveWriteFailure reason;
+
+  /// Turbo refused a bundle after the first as unpaid: trying again reads
+  /// the cost of the rest first, and goes on only if it's covered.
+  final bool paymentRefused;
+
+  /// Turbo asked for fewer requests: try again in a little while.
+  final bool rateLimited;
 
   int get total => review.prepared.bundles.length;
 
@@ -166,7 +180,8 @@ final class PinTreeWriteFailed extends PinTreeState {
   bool get canRetry => reason == DriveWriteFailure.other;
 
   @override
-  List<Object?> get props => [review, posted, reason];
+  List<Object?> get props =>
+      [review, posted, reason, paymentRefused, rateLimited];
 }
 
 /// Canceled before anything was posted.

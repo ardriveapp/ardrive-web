@@ -69,6 +69,12 @@ class PinTreeCubit extends Cubit<PinTreeState> {
   /// Set by [cancel] while signing; read between items.
   bool _signingCanceled = false;
 
+  /// Set by [cancel] while the first bundle is signed for posting.
+  bool _postCanceled = false;
+
+  /// The latest reading of the cost: [PinTreeReview.quote].
+  int _quotes = 0;
+
   ProfileLoggedIn? get _profile => switch (_profileCubit.state) {
         final ProfileLoggedIn profile => profile,
         _ => null,
@@ -103,7 +109,8 @@ class PinTreeCubit extends Cubit<PinTreeState> {
         },
       );
     } on PinTreeReadException catch (e) {
-      if (isClosed) return;
+      // A read canceled, or replaced by another, says nothing.
+      if (isClosed || cancel.isCancelled || _readCancel != cancel) return;
       emit(switch (e) {
         PinTreeSourceNotFound() =>
           const PinTreeReadFailed(PinTreeReadFailure.notFound),
@@ -122,7 +129,12 @@ class PinTreeCubit extends Cubit<PinTreeState> {
       });
       return;
     }
-    if (source == null || isClosed || state is! PinTreeReading) return;
+    bool ours() =>
+        !isClosed &&
+        !cancel.isCancelled &&
+        _readCancel == cancel &&
+        state is PinTreeReading;
+    if (source == null || !ours()) return;
 
     try {
       final destination = await _destination();
@@ -138,7 +150,7 @@ class PinTreeCubit extends Cubit<PinTreeState> {
         wallet: profile.user.wallet,
         profileKey: profile.user.cipherKey,
       );
-      if (isClosed || state is! PinTreeReading) return;
+      if (!ours()) return;
       final review = PinTreeReview(
         prepared: prepared,
         destination: destination,
@@ -148,7 +160,7 @@ class PinTreeCubit extends Cubit<PinTreeState> {
       await _price(review);
     } catch (e, s) {
       logger.e('Could not prepare a pin', e, s);
-      if (isClosed) return;
+      if (!ours()) return;
       emit(const PinTreeReadFailed(PinTreeReadFailure.unreachable));
     }
   }
@@ -189,6 +201,7 @@ class PinTreeCubit extends Cubit<PinTreeState> {
         destination: review.destination,
         cost: null,
         refused: review.refused,
+        quote: ++_quotes,
       );
       emit(reading);
       await _price(reading);
@@ -198,26 +211,38 @@ class PinTreeCubit extends Cubit<PinTreeState> {
   Future<void> _price(PinTreeReview review) async {
     final profile = _profile;
     if (profile == null) return;
-    MetadataWriteCost cost;
-    try {
-      cost = await _costReader.read(
-        itemSizes: review.prepared.bundleSizes,
-        wallet: profile.user.wallet,
-        walletBalance: profile.user.walletBalance,
-        refusedByTurbo: review.refused,
-      );
-    } catch (e) {
-      logger.e('Could not price a pin', e);
-      cost = MetadataWriteCost(MetadataWriteCostReader.unavailable());
-    }
-    // Only onto the review it was read for.
-    if (isClosed || state != review) return;
+    final cost = await _readCost(review, profile, from: 0);
+    // Only onto the review it was read for, if it's still the latest.
+    if (isClosed || state != review || review.quote != _quotes) return;
     emit(PinTreeReview(
       prepared: review.prepared,
       destination: review.destination,
       cost: cost,
       refused: review.refused,
+      quote: review.quote,
     ));
+  }
+
+  /// The cost of posting [review]'s bundles from [from] on. Never throws:
+  /// unavailable when it can't be read.
+  Future<MetadataWriteCost> _readCost(
+    PinTreeReview review,
+    ProfileLoggedIn profile, {
+    required int from,
+  }) async {
+    final prepared = review.prepared;
+    try {
+      return await _costReader.read(
+        itemSizes: prepared.bundleSizes.sublist(from),
+        arBundles: prepared.itemSizesPerBundle.sublist(from),
+        wallet: profile.user.wallet,
+        walletBalance: profile.user.walletBalance,
+        refusedByTurbo: review.refused || from > 0,
+      );
+    } catch (e) {
+      logger.e('Could not price a pin', e);
+      return MetadataWriteCost(MetadataWriteCostReader.unavailable());
+    }
   }
 
   /// Signs and posts the copy: only when it is free or paid for as the
@@ -231,6 +256,7 @@ class PinTreeCubit extends Cubit<PinTreeState> {
     if (review == null || profile == null) return;
     final wallet = profile.user.wallet;
     _signingCanceled = false;
+    _postCanceled = false;
 
     final prepared = review.prepared;
     // Before anything is awaited: a second tap finds the review gone.
@@ -245,6 +271,11 @@ class PinTreeCubit extends Cubit<PinTreeState> {
           destinationDriveId,
           profileKey: profile.user.cipherKey,
         );
+      }
+      if (isClosed) return;
+      if (_signingCanceled) {
+        emit(const PinTreeCanceled());
+        return;
       }
       var lastShown = 0;
       await _writer.sign(
@@ -271,9 +302,18 @@ class PinTreeCubit extends Cubit<PinTreeState> {
           profileKey: profile.user.cipherKey,
         );
       }
+      if (isClosed) return;
+      if (_signingCanceled) {
+        emit(const PinTreeCanceled());
+        return;
+      }
     } catch (e, s) {
       logger.e('Could not sign a pin', e, s);
       if (isClosed) return;
+      if (_signingCanceled) {
+        emit(const PinTreeCanceled());
+        return;
+      }
       // Nothing posted yet: back to the review, which can be confirmed again
       // and goes on from the items already signed.
       emit(PinTreeWriteFailed(
@@ -284,32 +324,67 @@ class PinTreeCubit extends Cubit<PinTreeState> {
       return;
     }
 
-    await _postFrom(review, 0);
+    await _postFrom(review, 0, headers: review.cost?.headers ?? const {});
   }
 
   /// Posts what's left of a copy whose writing stopped, with the items
-  /// already signed.
+  /// already signed. After a payment refusal, only once the rest is paid
+  /// for.
   Future<void> retry() async {
     if (state case final PinTreeWriteFailed failed when failed.canRetry) {
+      final profile = _profile;
+      if (profile == null) return;
       if (!failed.review.prepared.isSigned) {
         emit(failed.review);
         await confirm();
         return;
       }
-      await _postFrom(failed.review, failed.posted);
+      var headers = failed.review.cost?.headers ?? const <String, String>{};
+      if (failed.paymentRefused) {
+        emit(PinTreeUploading(review: failed.review, posted: failed.posted));
+        final cost =
+            await _readCost(failed.review, profile, from: failed.posted);
+        if (isClosed) return;
+        if (!cost.summary.isCovered) {
+          emit(failed);
+          return;
+        }
+        headers = cost.headers;
+      }
+      await _postFrom(failed.review, failed.posted, headers: headers);
     }
   }
 
-  Future<void> _postFrom(PinTreeReview review, int first) async {
+  /// Posts the bundles from [first] on. Goes on if the cubit is closed
+  /// meanwhile: a copy is not left part written for a closed dialog.
+  Future<void> _postFrom(
+    PinTreeReview review,
+    int first, {
+    required Map<String, String> headers,
+  }) async {
     final profile = _profile;
     if (profile == null) return;
     final bundles = review.prepared.bundles;
     emit(PinTreeUploading(review: review, posted: first));
 
     for (var i = first; i < bundles.length; i++) {
-      final failure = await _postWithRetries(bundles[i], review, profile);
-      if (isClosed) return;
-      if (failure != null) {
+      final failure = await _postWithRetries(
+        bundles[i],
+        review,
+        profile,
+        headers: headers,
+        // Cancel stops the copy only before anything of it is posted.
+        isCanceled: i == 0 ? () => _postCanceled : null,
+      );
+      if (failure is PinTreePostCanceled) {
+        if (!isClosed) emit(const PinTreeCanceled());
+        return;
+      }
+      if (failure is PinTreeNotRecorded) {
+        // Posted, so never posted again; the next sync records it.
+        logger.w('A posted bundle of a pin was not recorded: $failure');
+      } else if (failure != null) {
+        if (isClosed) return;
         if (i == 0 && isTurboPaymentError(failure)) {
           // Not paid for after all, and nothing written yet: the review,
           // with the balance read again.
@@ -318,6 +393,7 @@ class PinTreeCubit extends Cubit<PinTreeState> {
             destination: review.destination,
             cost: null,
             refused: true,
+            quote: ++_quotes,
           );
           emit(refused);
           await _price(refused);
@@ -327,12 +403,15 @@ class PinTreeCubit extends Cubit<PinTreeState> {
           review: review,
           posted: i,
           reason: DriveWriteFailure.of(failure),
+          paymentRefused: isTurboPaymentError(failure),
+          rateLimited: failure is TurboRateLimitException,
         ));
         return;
       }
-      emit(PinTreeUploading(review: review, posted: i + 1));
+      if (!isClosed) emit(PinTreeUploading(review: review, posted: i + 1));
     }
 
+    if (isClosed) return;
     final plan = review.prepared.plan;
     emit(PinTreeDone(
       folderId: plan.root.id!,
@@ -346,13 +425,16 @@ class PinTreeCubit extends Cubit<PinTreeState> {
   Future<Object?> _postWithRetries(
     PinTreeBundle bundle,
     PinTreeReview review,
-    ProfileLoggedIn profile,
-  ) async {
+    ProfileLoggedIn profile, {
+    required Map<String, String> headers,
+    bool Function()? isCanceled,
+  }) async {
     Object? lastError;
     for (var attempt = 1; attempt <= postAttempts; attempt++) {
-      lastError = await _tryPost(bundle, review, profile);
+      lastError = await _tryPost(bundle, review, profile,
+          headers: headers, isCanceled: isCanceled);
       if (lastError == null) return null;
-      if (!_mayPass(lastError) || attempt == postAttempts || isClosed) {
+      if (!_mayPass(lastError) || attempt == postAttempts) {
         return lastError;
       }
       await Future.delayed(retryDelay * (1 << (attempt - 1)));
@@ -365,14 +447,25 @@ class PinTreeCubit extends Cubit<PinTreeState> {
   Future<Object?> _tryPost(
     PinTreeBundle bundle,
     PinTreeReview review,
-    ProfileLoggedIn profile,
-  ) async {
+    ProfileLoggedIn profile, {
+    required Map<String, String> headers,
+    bool Function()? isCanceled,
+  }) async {
     try {
+      // Before each bundle: new metadata must never go out under a key
+      // the drive has moved on from, however long the writing has taken.
+      if (review.destination.isPrivate) {
+        await DriveWriteKeys.refuseOldKey(
+          destinationDriveId,
+          profileKey: profile.user.cipherKey,
+        );
+      }
       await _writer.post(
         bundle,
         wallet: profile.user.wallet,
         destinationDriveId: destinationDriveId,
-        headers: review.cost?.headers ?? const {},
+        headers: headers,
+        isCanceled: isCanceled,
       );
       return null;
     } catch (e, s) {
@@ -385,13 +478,15 @@ class PinTreeCubit extends Cubit<PinTreeState> {
   /// by trying again a second later, and Turbo's rate limit is never tried
   /// again straight away.
   static bool _mayPass(Object error) =>
+      error is! PinTreePostCanceled &&
+      error is! PinTreeNotRecorded &&
       !isTurboPaymentError(error) &&
       error is! TurboRateLimitException &&
       DriveWriteFailure.of(error) == DriveWriteFailure.other;
 
   /// Stops reading, or signing, or closes the review. Nothing is posted
-  /// after it. Does nothing while posting: a copy is not left part written
-  /// on purpose.
+  /// after it. Once the first bundle is out it does nothing: a copy is not
+  /// left part written on purpose.
   void cancel() {
     switch (state) {
       case PinTreeReading():
@@ -403,6 +498,9 @@ class PinTreeCubit extends Cubit<PinTreeState> {
         emit(const PinTreeCanceled());
       case PinTreeWriteFailed(:final posted) when posted == 0:
         emit(const PinTreeCanceled());
+      case PinTreeUploading(:final posted) when posted == 0:
+        // The first bundle may still be waiting on its signature.
+        _postCanceled = true;
       case PinTreeUploading() ||
             PinTreeWriteFailed() ||
             PinTreeDone() ||

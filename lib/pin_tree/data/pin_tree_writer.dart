@@ -53,6 +53,7 @@ class PreparedPinTree {
     required this.plan,
     required this.bundles,
     required this.bundleSizes,
+    required this.itemSizesPerBundle,
   });
 
   final PinTreePlan plan;
@@ -60,6 +61,10 @@ class PreparedPinTree {
 
   /// What each bundle weighs once signed: what Turbo prices.
   final List<int> bundleSizes;
+
+  /// The signed size of each item, bundle by bundle: what a transaction
+  /// direct to the network holds.
+  final List<List<int>> itemSizesPerBundle;
 
   List<DataItem> get items => [for (final b in bundles) ...b.items];
 
@@ -180,6 +185,9 @@ class PinTreeWriter {
         for (final group in groups)
           pinTreeBundleSize([for (final i in group) sizes[i]]),
       ],
+      itemSizesPerBundle: [
+        for (final group in groups) [for (final i in group) sizes[i]],
+      ],
     );
   }
 
@@ -279,38 +287,81 @@ class PinTreeWriter {
   /// bundle is posted whole or not at all, so a failure between bundles
   /// leaves every recorded entity on the network.
   ///
-  /// [headers] are the cost's (`x-paid-by`) for Turbo.
+  /// [headers] are the cost's (`x-paid-by`) for Turbo. [isCanceled] is
+  /// asked last thing before the bundle goes out (signing its outer item
+  /// can wait on Wander's approval); true throws [PinTreePostCanceled].
+  ///
+  /// Once the network has the bundle, a failure to record it throws
+  /// [PinTreeNotRecorded]: it's written, and must not be posted again.
   Future<void> post(
     PinTreeBundle bundle, {
     required Wallet wallet,
     required String destinationDriveId,
     Map<String, String> headers = const {},
+    bool Function()? isCanceled,
   }) async {
     // The last word on read-only, however long signing took.
     _arweave.refuseReadOnlyDrive(destinationDriveId);
     final dataBundle = await DataBundle.fromDataItems(items: bundle.items);
+    final String outerId;
     if (usesTurbo) {
       final item = await _arweave.prepareBundledDataItem(dataBundle, wallet);
       _arweave.refuseReadOnlyDrive(destinationDriveId);
+      if (isCanceled?.call() ?? false) throw const PinTreePostCanceled();
       await _turbo.postDataItem(
         dataItem: item,
         wallet: wallet,
         headers: headers,
       );
+      outerId = item.id;
     } else {
       final tx = await _arweave.prepareDataBundleTx(dataBundle, wallet);
       _arweave.refuseReadOnlyDrive(destinationDriveId);
+      if (isCanceled?.call() ?? false) throw const PinTreePostCanceled();
       await _arweave.postTx(tx);
+      outerId = tx.id;
     }
 
     for (var i = 0; i < bundle.entities.length; i++) {
-      bundle.entities[i].txId = bundle.items[i].id;
+      bundle.entities[i]
+        ..txId = bundle.items[i].id
+        ..bundledIn = outerId;
     }
-    await _driveDao.writeNewEntities(
-      folders: bundle.entities.whereType<FolderEntity>().toList(),
-      files: bundle.entities.whereType<FileEntity>().toList(),
-    );
+    Object? lastError;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      lastError = await _record(bundle);
+      if (lastError == null) return;
+    }
+    throw PinTreeNotRecorded(lastError!);
   }
+
+  /// Null when recorded. Its own function, so the loop above leaves no
+  /// `try` with a `continue` (dart2js).
+  Future<Object?> _record(PinTreeBundle bundle) async {
+    try {
+      await _driveDao.writeNewEntities(
+        folders: bundle.entities.whereType<FolderEntity>().toList(),
+        files: bundle.entities.whereType<FileEntity>().toList(),
+      );
+      return null;
+    } catch (e) {
+      return e;
+    }
+  }
+}
+
+/// The bundle was not posted: the user canceled while it was being signed.
+class PinTreePostCanceled implements Exception {
+  const PinTreePostCanceled();
+}
+
+/// The bundle is on the network, but this device couldn't record it. The
+/// next sync of the drive does.
+class PinTreeNotRecorded implements Exception {
+  const PinTreeNotRecorded(this.cause);
+  final Object cause;
+  @override
+  String toString() => 'PinTreeNotRecorded($cause)';
 }
 
 /// A signature already made, by Wander's batch, applied to an item.

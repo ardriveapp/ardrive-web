@@ -365,7 +365,9 @@ void main() {
 
     test('posts to Turbo with the cost headers and records the entities',
         () async {
-      final bundleItem = DataItem();
+      final bundleItem = DataItem.withBlobData(data: Uint8List(1))
+        ..setOwner(await wallet.getOwner());
+      await bundleItem.sign(ArweaveSigner(wallet));
       when(() => arweave.prepareBundledDataItem(any(), any()))
           .thenAnswer((_) async => bundleItem);
       when(() => turbo.postDataItem(
@@ -411,12 +413,43 @@ void main() {
       expect(plannedFile.txId, bundle.items[plan.folders.length].id);
       final revisions = await db.select(db.fileRevisions).get();
       expect(revisions, hasLength(4));
+      // Matched to the outer item by arDriveTransactionsAmong.
+      expect(revisions.map((r) => r.bundledIn).toSet(), {bundleItem.id});
       expect(await db.select(db.folderRevisions).get(), hasLength(2));
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('cancel before the outer item goes out posts nothing', () async {
+      final bundleItem = DataItem.withBlobData(data: Uint8List(1))
+        ..setOwner(await wallet.getOwner());
+      await bundleItem.sign(ArweaveSigner(wallet));
+      when(() => arweave.prepareBundledDataItem(any(), any()))
+          .thenAnswer((_) async => bundleItem);
+      final writer =
+          PinTreeWriter(arweave: arweave, turbo: turbo, driveDao: db.driveDao);
+      final prepared = await signedTree(writer);
+
+      await expectLater(
+        writer.post(prepared.bundles.single,
+            wallet: wallet,
+            destinationDriveId: 'my-drive',
+            isCanceled: () => true),
+        throwsA(isA<PinTreePostCanceled>()),
+      );
+      verifyNever(() => turbo.postDataItem(
+            dataItem: any(named: 'dataItem'),
+            wallet: any(named: 'wallet'),
+            headers: any(named: 'headers'),
+          ));
+      expect(await db.select(db.fileEntries).get(), isEmpty);
     }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('straight to the network posts one transaction', () async {
       when(() => turbo.useTurboUpload).thenReturn(false);
-      final tx = Transaction();
+      final tx = Transaction.withBlobData(data: Uint8List(1))
+        ..setOwner(await wallet.getOwner())
+        ..setLastTx('YW5jaG9y')
+        ..setReward(BigInt.one);
+      await tx.sign(ArweaveSigner(wallet));
       when(() => arweave.prepareDataBundleTx(any(), any()))
           .thenAnswer((_) async => tx);
       when(() => arweave.postTx(any())).thenAnswer((_) async {});

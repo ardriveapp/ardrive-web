@@ -116,17 +116,25 @@ class PinTreeReader {
     void Function(PinTreeReadProgress progress)? onProgress,
     SyncCancellationToken? cancel,
   }) async {
-    final source = await _openDatabase();
+    SourceDatabase? source;
     try {
-      return await _read(source, driveId, folderId, onProgress, cancel);
+      source = await _openDatabase();
+      final read = await _read(source, driveId, folderId, onProgress, cancel);
+      // A read canceled at its very end still says nothing.
+      return (cancel?.isCancelled ?? false) ? null : read;
     } on PinTreeReadException {
+      if (cancel?.isCancelled ?? false) return null;
       rethrow;
     } catch (e, s) {
       if (cancel?.isCancelled ?? false) return null;
       logger.e('Could not read the source of a pin', e, s);
       throw PinTreeSourceUnreachable(e);
     } finally {
-      await source.close();
+      try {
+        await source?.close();
+      } catch (e) {
+        logger.w('Could not close the source database of a pin: $e');
+      }
     }
   }
 
@@ -157,6 +165,7 @@ class PinTreeReader {
       snapshotValidationService:
           SnapshotValidationService(configService: _configService),
       userPreferencesRepository: _NoPreferences(),
+      repairMisdecodedNames: false,
       driveStateSyncSource: DriveStateSyncSource(
         arweave: arweave,
         discovery:
@@ -209,14 +218,20 @@ class PinTreeReader {
       throw const PinTreeSourceNotFound();
     }
 
-    return PinTreeSource.collect(
+    final tree = PinTreeSource.collect(
       driveId: driveId,
       ownerAddress: drive.ownerAddress,
       rootFolderId: rootFolderId,
       rootName: folderId == null ? drive.name! : rootFolder.name,
+      rootCustomJsonMetadata: rootFolder.customJsonMetadata,
       allFolders: allFolders,
       allFiles: allFiles,
     );
+    // A folder whose metadata was never found stands in for itself, named
+    // by its ID: copying it would make a wrong folder, for good.
+    final ghosts = [rootFolder, ...tree.folders].where((f) => f.isGhost);
+    if (ghosts.isNotEmpty) throw PinTreeSourceIncomplete(ghosts.length);
+    return tree;
   }
 
   /// The drive's `Drive-Privacy`, readable without its key, or null when no

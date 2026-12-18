@@ -22,6 +22,7 @@ class PinTreeSource extends Equatable {
     required this.ownerAddress,
     required this.rootFolderId,
     required this.rootName,
+    this.rootCustomJsonMetadata,
     required this.folders,
     required this.files,
   });
@@ -37,6 +38,9 @@ class PinTreeSource extends Equatable {
   /// The name the copy's top folder takes: the drive's name when the drive
   /// is pinned, otherwise the folder's.
   final String rootName;
+
+  /// The pinned folder's own custom metadata, as stored.
+  final String? rootCustomJsonMetadata;
 
   /// The folders under [rootFolderId], not counting it.
   final List<FolderEntry> folders;
@@ -57,6 +61,7 @@ class PinTreeSource extends Equatable {
     required String ownerAddress,
     required String rootFolderId,
     required String rootName,
+    String? rootCustomJsonMetadata,
     required List<FolderEntry> allFolders,
     required List<FileEntry> allFiles,
   }) {
@@ -91,14 +96,22 @@ class PinTreeSource extends Equatable {
       ownerAddress: ownerAddress,
       rootFolderId: rootFolderId,
       rootName: rootName,
+      rootCustomJsonMetadata: rootCustomJsonMetadata,
       folders: folders,
       files: files,
     );
   }
 
   @override
-  List<Object?> get props =>
-      [driveId, ownerAddress, rootFolderId, rootName, folders, files];
+  List<Object?> get props => [
+        driveId,
+        ownerAddress,
+        rootFolderId,
+        rootName,
+        rootCustomJsonMetadata,
+        folders,
+        files,
+      ];
 }
 
 /// Where the copy goes.
@@ -175,7 +188,10 @@ PinTreePlan planPinTree({
     driveId: destination.driveId,
     parentFolderId: destination.parentFolderId,
     name: rootName,
-  )..customJsonMetadata = provenance(source.rootFolderId);
+  )..customJsonMetadata = {
+      ..._copiedCustom(source.rootCustomJsonMetadata),
+      ...provenance(source.rootFolderId),
+    };
 
   final folders = <FolderEntity>[root];
   for (final folder in source.folders) {

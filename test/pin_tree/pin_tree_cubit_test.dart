@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/blocs/upload/models/upload_review_summary.dart';
 import 'package:ardrive/blocs/upload/upload_cubit.dart' show UploadMethod;
@@ -70,6 +72,9 @@ PreparedPinTree _prepared(PinTreePlan plan) {
     plan: plan,
     bundles: bundles,
     bundleSizes: [for (final _ in bundles) 5000],
+    itemSizesPerBundle: [
+      for (final b in bundles) [for (final _ in b.items) 2400],
+    ],
   );
 }
 
@@ -146,11 +151,13 @@ void main() {
           wallet: any(named: 'wallet'),
           destinationDriveId: any(named: 'destinationDriveId'),
           headers: any(named: 'headers'),
+          isCanceled: any(named: 'isCanceled'),
         )).thenAnswer((call) async {
       posted.add(call.positionalArguments.first as PinTreeBundle);
     });
     when(() => costReader.read(
           itemSizes: any(named: 'itemSizes'),
+          arBundles: any(named: 'arBundles'),
           wallet: any(named: 'wallet'),
           walletBalance: any(named: 'walletBalance'),
           refusedByTurbo: any(named: 'refusedByTurbo'),
@@ -294,6 +301,7 @@ void main() {
   test('a write that is neither free nor paid for is not confirmed', () async {
     when(() => costReader.read(
           itemSizes: any(named: 'itemSizes'),
+          arBundles: any(named: 'arBundles'),
           wallet: any(named: 'wallet'),
           walletBalance: any(named: 'walletBalance'),
           refusedByTurbo: any(named: 'refusedByTurbo'),
@@ -316,6 +324,7 @@ void main() {
     final review = c.state as PinTreeReview;
     verify(() => costReader.read(
           itemSizes: review.prepared.bundleSizes,
+          arBundles: review.prepared.itemSizesPerBundle,
           wallet: any(named: 'wallet'),
           walletBalance: any(named: 'walletBalance'),
           refusedByTurbo: false,
@@ -329,6 +338,7 @@ void main() {
           wallet: any(named: 'wallet'),
           destinationDriveId: any(named: 'destinationDriveId'),
           headers: any(named: 'headers'),
+          isCanceled: any(named: 'isCanceled'),
         )).thenThrow(TurboPaymentRequiredException());
     final c = cubit();
     await c.start();
@@ -340,6 +350,7 @@ void main() {
     expect(review.cost, isNotNull);
     verify(() => costReader.read(
           itemSizes: any(named: 'itemSizes'),
+          arBundles: any(named: 'arBundles'),
           wallet: any(named: 'wallet'),
           walletBalance: any(named: 'walletBalance'),
           refusedByTurbo: true,
@@ -353,6 +364,7 @@ void main() {
           wallet: any(named: 'wallet'),
           destinationDriveId: any(named: 'destinationDriveId'),
           headers: any(named: 'headers'),
+          isCanceled: any(named: 'isCanceled'),
         )).thenAnswer((call) async {
       final bundle = call.positionalArguments.first as PinTreeBundle;
       // The second bundle fails every try of the first round.
@@ -383,6 +395,163 @@ void main() {
         isCanceled: any(named: 'isCanceled'))).called(1);
   });
 
+  void whenPost(Future<void> Function(Invocation call) answer) =>
+      when(() => writer.post(
+            any(),
+            wallet: any(named: 'wallet'),
+            destinationDriveId: any(named: 'destinationDriveId'),
+            headers: any(named: 'headers'),
+            isCanceled: any(named: 'isCanceled'),
+          )).thenAnswer(answer);
+
+  test('cancel while the first bundle is signed for posting posts nothing',
+      () async {
+    late PinTreeCubit c;
+    whenPost((call) async {
+      // Wander still waiting on the outer item's approval: the user cancels.
+      c.cancel();
+      final isCanceled = call.namedArguments[#isCanceled] as bool Function()?;
+      if (isCanceled?.call() ?? false) throw const PinTreePostCanceled();
+      posted.add(call.positionalArguments.first as PinTreeBundle);
+    });
+    c = cubit();
+    await c.start();
+
+    await c.confirm();
+
+    expect(c.state, isA<PinTreeCanceled>());
+    expect(posted, isEmpty);
+  });
+
+  test('cancel after the first bundle is out does nothing', () async {
+    late PinTreeCubit c;
+    whenPost((call) async {
+      if (posted.length == 1) c.cancel();
+      final isCanceled = call.namedArguments[#isCanceled] as bool Function()?;
+      if (isCanceled?.call() ?? false) throw const PinTreePostCanceled();
+      posted.add(call.positionalArguments.first as PinTreeBundle);
+    });
+    c = cubit();
+    await c.start();
+    final bundles = (c.state as PinTreeReview).prepared.bundles;
+
+    await c.confirm();
+
+    expect(c.state, isA<PinTreeDone>());
+    expect(posted, bundles);
+  });
+
+  test('a bundle posted but not recorded is not posted again', () async {
+    var calls = 0;
+    whenPost((call) async {
+      calls++;
+      posted.add(call.positionalArguments.first as PinTreeBundle);
+      if (posted.length == 1) throw PinTreeNotRecorded(Exception('disk'));
+    });
+    final c = cubit();
+    await c.start();
+    final bundles = (c.state as PinTreeReview).prepared.bundles;
+
+    await c.confirm();
+
+    expect(c.state, isA<PinTreeDone>());
+    expect(calls, bundles.length);
+  });
+
+  test('Turbo refusing a later bundle as unpaid prices the rest first',
+      () async {
+    whenPost((call) async {
+      if (posted.length == 1) throw TurboPaymentRequiredException();
+      posted.add(call.positionalArguments.first as PinTreeBundle);
+    });
+    final c = cubit();
+    await c.start();
+    final review = c.state as PinTreeReview;
+
+    await c.confirm();
+
+    final failed = c.state as PinTreeWriteFailed;
+    expect(failed.paymentRefused, isTrue);
+    expect(failed.canRetry, isTrue);
+    expect(failed.posted, 1);
+
+    // Still not covered: nothing is posted.
+    when(() => costReader.read(
+          itemSizes: any(named: 'itemSizes'),
+          arBundles: any(named: 'arBundles'),
+          wallet: any(named: 'wallet'),
+          walletBalance: any(named: 'walletBalance'),
+          refusedByTurbo: any(named: 'refusedByTurbo'),
+        )).thenAnswer((_) async => _cost(covered: false));
+    await c.retry();
+    expect(c.state, failed);
+    expect(posted, hasLength(1));
+
+    // Covered now: the rest goes, priced from the second bundle on.
+    when(() => costReader.read(
+          itemSizes: any(named: 'itemSizes'),
+          arBundles: any(named: 'arBundles'),
+          wallet: any(named: 'wallet'),
+          walletBalance: any(named: 'walletBalance'),
+          refusedByTurbo: any(named: 'refusedByTurbo'),
+        )).thenAnswer((_) async => _cost(covered: true));
+    whenPost((call) async {
+      posted.add(call.positionalArguments.first as PinTreeBundle);
+    });
+    await c.retry();
+    expect(c.state, isA<PinTreeDone>());
+    expect(posted, review.prepared.bundles);
+    verify(() => costReader.read(
+          itemSizes: review.prepared.bundleSizes.sublist(1),
+          arBundles: review.prepared.itemSizesPerBundle.sublist(1),
+          wallet: any(named: 'wallet'),
+          walletBalance: any(named: 'walletBalance'),
+          refusedByTurbo: true,
+        )).called(2);
+  });
+
+  test('only the latest reading of the cost is shown', () async {
+    final c = cubit();
+    await c.start();
+    final first = Completer<MetadataWriteCost>();
+    final second = Completer<MetadataWriteCost>();
+    final answers = [first, second];
+    when(() => costReader.read(
+          itemSizes: any(named: 'itemSizes'),
+          arBundles: any(named: 'arBundles'),
+          wallet: any(named: 'wallet'),
+          walletBalance: any(named: 'walletBalance'),
+          refusedByTurbo: any(named: 'refusedByTurbo'),
+        )).thenAnswer((_) => answers.removeAt(0).future);
+
+    final older = c.refreshCost();
+    final newer = c.refreshCost();
+    first.complete(_cost(covered: true));
+    await older;
+    expect((c.state as PinTreeReview).cost, isNull);
+    second.complete(_cost(covered: false));
+    await newer;
+    expect((c.state as PinTreeReview).canConfirm, isFalse);
+    expect((c.state as PinTreeReview).cost, isNotNull);
+  });
+
+  test('a read canceled before it fails stays canceled', () async {
+    final failing = Completer<PinTreeSource?>();
+    when(() => reader.read(
+          driveId: any(named: 'driveId'),
+          folderId: any(named: 'folderId'),
+          onProgress: any(named: 'onProgress'),
+          cancel: any(named: 'cancel'),
+        )).thenAnswer((_) => failing.future);
+    final c = cubit();
+    final started = c.start();
+    c.cancel();
+    failing.completeError(const PinTreeSourcePrivate());
+    await started;
+
+    expect(c.state, isA<PinTreeCanceled>());
+  });
+
   test('a rate limit is not tried again straight away', () async {
     var tries = 0;
     when(() => writer.post(
@@ -390,6 +559,7 @@ void main() {
           wallet: any(named: 'wallet'),
           destinationDriveId: any(named: 'destinationDriveId'),
           headers: any(named: 'headers'),
+          isCanceled: any(named: 'isCanceled'),
         )).thenAnswer((_) async {
       tries++;
       throw TurboRateLimitException();

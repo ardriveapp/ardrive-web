@@ -44,12 +44,16 @@ class _Config extends Mock implements ConfigService {}
 class _Prefs extends Mock implements UserPreferencesRepository {}
 
 /// Pins on mainnet with the e2e test wallet, then reads the copies back from
-/// the network the way any reader does. Writes only free-size bundles to
+/// the network the way any reader does. Writes free-size bundles to
 /// Turbo, into new drives named `pin-e2e …` in the test wallet.
 ///
 ///   set -a; . ~/.config/ardrive-e2e/env; set +a
 ///   flutter test test/pin_tree/pin_tree_e2e_test.dart --run-skipped \
-///     --tags=e2e [--dart-define=PIN_E2E_BIG_SOURCE=<public drive id>]
+///     --tags=e2e [--dart-define=PIN_E2E_BIG_SOURCE=<public drive id>] \
+///     [--dart-define=PIN_E2E_ALLOW_CREDITS=true]
+///
+/// Stops before signing anything that isn't free, unless credits are
+/// allowed: the test wallet's free allowance can run out.
 ///
 /// Prints the drive IDs it made, to open in the app. Never prints the
 /// keyfile's path or the password.
@@ -71,6 +75,7 @@ void main() {
   final keyfile = Platform.environment['ARDRIVE_E2E_KEYFILE'] ?? '';
   final password = Platform.environment['ARDRIVE_E2E_PASSWORD'] ?? '';
   const bigSource = String.fromEnvironment('PIN_E2E_BIG_SOURCE');
+  const allowCredits = bool.fromEnvironment('PIN_E2E_ALLOW_CREDITS');
 
   test('pin a drive and a folder into public and private drives', () async {
     final wallet = Wallet.fromJwk(
@@ -274,6 +279,12 @@ void main() {
           'folders, ${review.prepared.bundles.length} bundles, free '
           '${review.cost?.summary.isFree}, covered ${review.canConfirm} '
           '(${sw.elapsedMilliseconds} ms)');
+      // Spending credits needs a person's go-ahead: PIN_E2E_ALLOW_CREDITS.
+      if (!allowCredits && !(review.cost?.summary.isFree ?? false)) {
+        await cubit.close();
+        fail('not free (the free allowance may be used up); set '
+            '--dart-define=PIN_E2E_ALLOW_CREDITS=true to pay in credits');
+      }
       await cubit.confirm();
       // ignore: avoid_print
       print('pinned: ${cubit.state} (${sw.elapsedMilliseconds} ms)');
