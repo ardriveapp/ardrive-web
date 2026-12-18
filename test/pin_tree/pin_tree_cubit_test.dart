@@ -33,7 +33,11 @@ class _FakeBundle extends Fake implements PinTreeBundle {}
 
 class _FakePrepared extends Fake implements PreparedPinTree {}
 
-MetadataWriteCost _cost({required bool covered}) => MetadataWriteCost(
+MetadataWriteCost _cost({
+  required bool covered,
+  List<String> paidBy = const [],
+}) =>
+    MetadataWriteCost(
       UploadReviewSummary(
         method: UploadMethod.turbo,
         isFree: covered,
@@ -47,6 +51,7 @@ MetadataWriteCost _cost({required bool covered}) => MetadataWriteCost(
         usdCost: null,
         arCost: BigInt.zero,
       ),
+      paidBy: paidBy,
     );
 
 /// A source of [files] files.
@@ -508,6 +513,56 @@ void main() {
           walletBalance: any(named: 'walletBalance'),
           refusedByTurbo: true,
         )).called(2);
+  });
+
+  test('a retry after a fresh quote keeps that quote\'s headers', () async {
+    final sent = <Map<String, String>>[];
+    var call = 0;
+    whenPost((inv) async {
+      sent.add(inv.namedArguments[#headers] as Map<String, String>);
+      call++;
+      // Bundle 2 refused as unpaid, then a transient failure on every try.
+      if (call == 2) throw TurboPaymentRequiredException();
+      if (call >= 3 && call < 3 + PinTreeCubit.postAttempts) {
+        throw Exception('gateway down');
+      }
+      posted.add(inv.positionalArguments.first as PinTreeBundle);
+    });
+    final c = cubit();
+    await c.start();
+    await c.confirm();
+    expect((c.state as PinTreeWriteFailed).paymentRefused, isTrue);
+
+    when(() => costReader.read(
+          itemSizes: any(named: 'itemSizes'),
+          arBundles: any(named: 'arBundles'),
+          wallet: any(named: 'wallet'),
+          walletBalance: any(named: 'walletBalance'),
+          refusedByTurbo: any(named: 'refusedByTurbo'),
+        )).thenAnswer((_) async => _cost(covered: true, paidBy: ['friend']));
+    await c.retry();
+    final failed = c.state as PinTreeWriteFailed;
+    expect(failed.paymentRefused, isFalse);
+
+    await c.retry();
+    expect(c.state, isA<PinTreeDone>());
+    expect(sent.last, failed.headers);
+    expect(sent.last, isNot(sent.first));
+  });
+
+  test('cancel during the first bundle\'s key check settles as canceled',
+      () async {
+    late PinTreeCubit c;
+    whenPost((_) async {
+      c.cancel();
+      throw Exception('key check failed after the cancel');
+    });
+    c = cubit();
+    await c.start();
+
+    await c.confirm();
+
+    expect(c.state, isA<PinTreeCanceled>());
   });
 
   test('only the latest reading of the cost is shown', () async {

@@ -77,6 +77,12 @@ void main() {
   const bigSource = String.fromEnvironment('PIN_E2E_BIG_SOURCE');
   const allowCredits = bool.fromEnvironment('PIN_E2E_ALLOW_CREDITS');
 
+  const verify = String.fromEnvironment('PIN_E2E_VERIFY');
+  if (verify.isNotEmpty) {
+    if (keyfile.isNotEmpty) verifyOnly(verify, password, keyfile);
+    return;
+  }
+
   test('pin a drive and a folder into public and private drives', () async {
     final wallet = Wallet.fromJwk(
         jsonDecode(File(keyfile).readAsStringSync()) as Map<String, dynamic>);
@@ -375,6 +381,102 @@ void main() {
           ? 'load ~/.config/ardrive-e2e/env first'
           : false,
       timeout: const Timeout(Duration(minutes: 60)));
+}
+
+/// Reads back drives an earlier run wrote, writing nothing: for when the
+/// copies weren't mined before that run ended.
+///
+///   --dart-define=PIN_E2E_VERIFY=<source>,<public>,<private>[,<big source>]
+void verifyOnly(String ids, String password, String keyfile) {
+  test('read back the copies of an earlier run', () async {
+    final [sourceId, publicId, privateId, ...rest] = ids.split(',');
+    final wallet = Wallet.fromJwk(
+        jsonDecode(File(keyfile).readAsStringSync()) as Map<String, dynamic>);
+    final config = AppConfig.fromJson(
+        jsonDecode(File('assets/config/prod.json').readAsStringSync())
+            as Map<String, dynamic>);
+    final configService = _Config();
+    when(() => configService.config).thenReturn(config);
+    final db = getTestDb();
+    final arweave = ArweaveService(
+      Arweave(api: ArweaveApi(gatewayUrl: Uri.parse('https://ardrive.net'))),
+      ArDriveCrypto(),
+      db.driveDao,
+      configService,
+    );
+    final reader =
+        PinTreeReader(arweave: arweave, configService: configService);
+    final source = (await reader.read(driveId: sourceId))!;
+
+    final publicCopy = await _readBack(
+      configService: configService,
+      arweave: arweave,
+      driveId: publicId,
+      wallet: wallet,
+      password: password,
+      expectFiles: 3,
+    );
+    final top = publicCopy.folders.firstWhere((f) =>
+        jsonDecode(f.customJsonMetadata ?? '{}')[pinnedFromEntityIdKey] ==
+        source.rootFolderId);
+    expect(top.name, source.rootName);
+    expect(
+        publicCopy.folders.map((f) => f.name), containsAll(['Albums', '2024']));
+    expect(publicCopy.folders.map((f) => f.name), isNot(contains('Hidden')));
+    expect(publicCopy.files, hasLength(source.files.length));
+    for (final file in publicCopy.files) {
+      final original = source.files.firstWhere((s) =>
+          s.id == jsonDecode(file.customJsonMetadata!)[pinnedFromEntityIdKey]);
+      expect(file.name, original.name);
+      expect(file.dataTxId, original.dataTxId);
+      expect(file.pinnedDataOwnerAddress, original.pinnedDataOwnerAddress);
+      expect(
+          jsonDecode(file.customJsonMetadata!)[pinnedFromDriveIdKey], sourceId);
+    }
+    final year = publicCopy.folders.firstWhere((f) => f.name == '2024');
+    expect(jsonDecode(year.customJsonMetadata!)['e2eNote'], 'kept');
+
+    final driveKey = await ArDriveCrypto().deriveDriveKey(
+        wallet, privateId, password, DriveSignatureType.v2, null);
+    final privateCopy = await _readBack(
+      configService: configService,
+      arweave: arweave,
+      driveId: privateId,
+      wallet: wallet,
+      password: password,
+      driveKey: driveKey.key,
+      expectFiles: rest.isEmpty ? 2 : 2 + 2692,
+    );
+    final albums = privateCopy.folders.firstWhere((f) => f.name == 'Albums');
+    final yearCopy =
+        privateCopy.folders.firstWhere((f) => f.parentFolderId == albums.id);
+    final inYear =
+        privateCopy.files.where((f) => f.parentFolderId == yearCopy.id);
+    expect(inYear, hasLength(2));
+    for (final f in inYear) {
+      expect(f.pinnedDataOwnerAddress, isNotNull);
+      expect(f.thumbnail, isNull);
+    }
+    if (rest.isNotEmpty) {
+      final big = (await reader.read(driveId: rest.first))!;
+      final bigTop = privateCopy.folders.firstWhere((f) =>
+          jsonDecode(f.customJsonMetadata ?? '{}')[pinnedFromEntityIdKey] ==
+          big.rootFolderId);
+      // Every file and folder of the source, under the copy's top folder.
+      final under = <String>{bigTop.id};
+      var grew = true;
+      while (grew) {
+        grew = false;
+        for (final f in privateCopy.folders) {
+          if (under.contains(f.parentFolderId) && under.add(f.id)) grew = true;
+        }
+      }
+      expect(under.length - 1, big.folders.length);
+      expect(privateCopy.files.where((f) => under.contains(f.parentFolderId)),
+          hasLength(big.files.length));
+    }
+    await db.close();
+  }, timeout: const Timeout(Duration(minutes: 60)));
 }
 
 String _uuid() => const Uuid().v4();

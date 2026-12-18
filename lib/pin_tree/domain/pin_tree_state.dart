@@ -160,6 +160,7 @@ final class PinTreeWriteFailed extends PinTreeState {
     required this.reason,
     this.paymentRefused = false,
     this.rateLimited = false,
+    this.headers = const {},
   });
 
   final PinTreeReview review;
@@ -173,6 +174,10 @@ final class PinTreeWriteFailed extends PinTreeState {
   /// Turbo asked for fewer requests: try again in a little while.
   final bool rateLimited;
 
+  /// The payment headers the failed post was sent with: from the latest
+  /// quote, which a retry uses again.
+  final Map<String, String> headers;
+
   int get total => review.prepared.bundles.length;
 
   /// A password changed elsewhere or a read-only drive is not fixed by
@@ -181,7 +186,7 @@ final class PinTreeWriteFailed extends PinTreeState {
 
   @override
   List<Object?> get props =>
-      [review, posted, reason, paymentRefused, rateLimited];
+      [review, posted, reason, paymentRefused, rateLimited, headers];
 }
 
 /// Canceled before anything was posted.

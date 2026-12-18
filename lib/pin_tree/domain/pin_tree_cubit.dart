@@ -320,6 +320,7 @@ class PinTreeCubit extends Cubit<PinTreeState> {
         review: review,
         posted: 0,
         reason: DriveWriteFailure.of(e),
+        headers: review.cost?.headers ?? const {},
       ));
       return;
     }
@@ -339,7 +340,7 @@ class PinTreeCubit extends Cubit<PinTreeState> {
         await confirm();
         return;
       }
-      var headers = failed.review.cost?.headers ?? const <String, String>{};
+      var headers = failed.headers;
       if (failed.paymentRefused) {
         emit(PinTreeUploading(review: failed.review, posted: failed.posted));
         final cost =
@@ -376,7 +377,10 @@ class PinTreeCubit extends Cubit<PinTreeState> {
         // Cancel stops the copy only before anything of it is posted.
         isCanceled: i == 0 ? () => _postCanceled : null,
       );
-      if (failure is PinTreePostCanceled) {
+      // Nothing posted and the user canceled: canceled, whatever stopped
+      // the first bundle (a key check that failed after the cancel too).
+      if (failure is PinTreePostCanceled ||
+          (failure != null && i == 0 && _postCanceled)) {
         if (!isClosed) emit(const PinTreeCanceled());
         return;
       }
@@ -405,6 +409,7 @@ class PinTreeCubit extends Cubit<PinTreeState> {
           reason: DriveWriteFailure.of(failure),
           paymentRefused: isTurboPaymentError(failure),
           rateLimited: failure is TurboRateLimitException,
+          headers: headers,
         ));
         return;
       }
