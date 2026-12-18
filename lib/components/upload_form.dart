@@ -2625,6 +2625,7 @@ class UploadFailureWidget extends StatelessWidget {
     List<UploadTask> tasks,
     bool isWalletPaid,
   ) {
+    final failedItems = [for (final task in tasks) ...?task.content];
     return ConstrainedBox(
       constraints: const BoxConstraints(
           maxHeight: 256 * 1.5, minWidth: kLargeDialogWidth),
@@ -2660,74 +2661,70 @@ class UploadFailureWidget extends StatelessWidget {
               child: ArDriveScrollBar(
                 child: ListView.builder(
                   shrinkWrap: true,
-                  itemCount: tasks.length,
+                  // Every file of every failed task: a task paid from the
+                  // wallet holds a whole bundle of them.
+                  itemCount: failedItems.length,
                   itemBuilder: (BuildContext context, int index) {
-                    final task = tasks[index];
-
-                    if (task.content != null) {
-                      for (var file in task.content!) {
-                        return ListTile(
-                          leading: file is ARFSFileUploadMetadata
+                    final file = failedItems[index];
+                    return ListTile(
+                      leading: file is ARFSFileUploadMetadata
+                          ? getIconForContentType(
+                              file.dataContentType,
+                              size: 16,
+                            )
+                          : file is ARFSFolderUploadMetatadata
                               ? getIconForContentType(
-                                  file.dataContentType,
+                                  'folder',
                                   size: 16,
                                 )
-                              : file is ARFSFolderUploadMetatadata
-                                  ? getIconForContentType(
-                                      'folder',
-                                      size: 16,
-                                    )
-                                  : null,
-                          contentPadding: EdgeInsets.zero,
-                          title: Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            mainAxisSize: MainAxisSize.max,
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Flexible(
-                                flex: 1,
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      file.name,
-                                      style: ArDriveTypographyNew.of(context)
-                                          .paragraphNormal(
-                                        color: ArDriveTheme.of(context)
-                                            .themeData
-                                            .colorTokens
-                                            .textHigh,
-                                        fontWeight: ArFontWeight.semiBold,
-                                      ),
-                                    ),
-                                    AnimatedSwitcher(
-                                      duration: const Duration(seconds: 1),
-                                      child: Column(
-                                        children: [
-                                          if (file is ARFSFileUploadMetadata)
-                                            Text(
-                                              filesize(file.size),
-                                              style: ArDriveTypographyNew.of(
-                                                      context)
-                                                  .paragraphSmall(
-                                                color: ArDriveTheme.of(context)
-                                                    .themeData
-                                                    .colorTokens
-                                                    .textLow,
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
+                              : null,
+                      contentPadding: EdgeInsets.zero,
+                      title: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.max,
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Flexible(
+                            flex: 1,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  file.name,
+                                  style: ArDriveTypographyNew.of(context)
+                                      .paragraphNormal(
+                                    color: ArDriveTheme.of(context)
+                                        .themeData
+                                        .colorTokens
+                                        .textHigh,
+                                    fontWeight: ArFontWeight.semiBold,
+                                  ),
                                 ),
-                              ),
-                            ],
+                                AnimatedSwitcher(
+                                  duration: const Duration(seconds: 1),
+                                  child: Column(
+                                    children: [
+                                      if (file is ARFSFileUploadMetadata)
+                                        Text(
+                                          filesize(file.size),
+                                          style:
+                                              ArDriveTypographyNew.of(context)
+                                                  .paragraphSmall(
+                                            color: ArDriveTheme.of(context)
+                                                .themeData
+                                                .colorTokens
+                                                .textLow,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                        );
-                      }
-                    }
-                    return const SizedBox();
+                        ],
+                      ),
+                    );
                   },
                 ),
               ),

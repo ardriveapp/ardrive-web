@@ -2,6 +2,7 @@ import 'package:ardrive/blocs/upload/upload_cubit.dart';
 import 'package:ardrive/core/activity_tracker.dart';
 import 'package:ardrive/components/upload_form.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
+import 'package:ardrive_io/ardrive_io.dart';
 import 'package:ardrive_uploader/ardrive_uploader.dart';
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter/material.dart';
@@ -15,6 +16,8 @@ import 'package:provider/provider.dart';
 class _MockUploadCubit extends MockCubit<UploadState> implements UploadCubit {}
 
 class _MockUploadController extends Mock implements UploadController {}
+
+class _FakeIOFile extends Fake implements IOFile {}
 
 /// What the upload dialogs say about money and about canceling.
 void main() {
@@ -70,6 +73,48 @@ void main() {
     );
     expect(find.textContaining('were not'), findsNothing,
         reason: 'no claim the dialog cannot back');
+  });
+
+  // Paid from the wallet, one failed task is a whole bundle of files, and
+  // every one of them is unfinished: the list names them all.
+  testWidgets('a failed upload lists every file of every failed task',
+      (tester) async {
+    ARFSFileUploadMetadata metadata(String name) => ARFSFileUploadMetadata(
+          name: name,
+          size: 1,
+          lastModifiedDate: DateTime(2026),
+          dataContentType: 'text/plain',
+          driveId: 'drive-id',
+          parentFolderId: 'folder-id',
+          isPrivate: false,
+          id: 'id-$name',
+          licenseDefinitionTxId: null,
+          licenseAdditionalTags: null,
+          assignedName: null,
+          paidBy: const [],
+        );
+    FileBundleUploadTask bundle(List<String> names) => FileBundleUploadTask(
+          files: [for (final name in names) (_FakeIOFile(), metadata(name))],
+          uploadThumbnails: false,
+          status: UploadStatus.failed,
+        );
+
+    await pump(
+      tester,
+      UploadFailureWidget(
+        state: UploadFailure(
+          error: UploadErrors.unknown,
+          failedTasks: [
+            bundle(['one.bin', 'two.bin']),
+            bundle(['three.bin']),
+          ],
+        ),
+      ),
+    );
+
+    for (final name in ['one.bin', 'two.bin', 'three.bin']) {
+      expect(find.text(name), findsOneWidget, reason: name);
+    }
   });
 
   testWidgets('an upload refused on a read-only drive says why',
