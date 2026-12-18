@@ -52,10 +52,11 @@ Old entities stay valid. Readers must accept entities tagged `ArFS: 0.10` to `Ar
 | 0.16 | The `Drive-Key-Derivation` tag on Drive entities and the `argon2id-v1` drive key (see Drive privacy). |
 | 0.17 | Drive key versions: the Drive Key entity, the `Drive-Key-Id` tag and the optional `dataKey` field in File metadata JSON (see Drive key versions). |
 
-Three additions are not tied to a version bump. They were written under `ArFS: 0.15`:
+Four additions are not tied to a version bump. They were written under `ArFS: 0.15`:
 
 - Drive State and Publication entities (Drive State from August 2026, Publication from October 2026 in the ArDrive web repository).
 - The optional `dataContentEncoding` field in File metadata JSON (`"gzip"` when the stored data is gzip; November 2026 in the ArDrive web repository), the metadata side of the `Content-Encoding: gzip` data tag of a public file, and, for a private file, the only signal that its data is gzip (see File). A reader that does not know it ignores it, and for a private file that means it hands over the gzip bytes: see File.
+- The optional `pinnedFromDriveId` and `pinnedFromEntityId` fields in File and Folder metadata JSON (provenance of a pin or a pinned tree; December 2026 in the ArDrive web repository). See Pins.
 - The optional `assignedNames` field in File metadata JSON, a list of ArNS names that point at the file. It is a hint: a reader checks a name against ArNS before showing it. It dates from September 2024, under `ArFS: 0.14`.
 
 These dates and fields come from the history of the ArDrive web code. The ArFS version number was bumped there at the commits that added the hide flag (0.14, December 2023) and the signature type (0.15, April 2025). The 0.13 bump (August 2023) came with the pin feature. This repository does not hold the original 0.13 and 0.14 specification texts, so the exact boundary of the earlier versions is taken from the code.
@@ -225,6 +226,37 @@ A private file MAY be stored gzipped. The writer compresses the plaintext, then 
 ArDrive writes a private file this way only for the upload review's **Compress text and code** option on a private drive, only for files at most 8 MiB, and only when the gzip is smaller. The ArDrive writer and readers are built in that order, because **a reader that does not know the field decrypts the data and saves the gzip bytes under the file's original name**, and nothing in the data warns it: the data carries no tag. Readers outside the ArDrive web app (ardrive-desktop, ardrive-core-js and the CLI) are not changed yet. See `docs/DEPLOYMENT_COMPRESSION.md`. *Decided 2026-11-30: whether the option is offered on a private drive, and that it is off until the uploader turns it on, is easy to change; the rule above is the format.*
 
 For a public file, a reader that acts on the field should cross-check it against the response header, the data item's tag or the gzip magic bytes (`1f 8b`), and not trust the JSON alone.
+
+### Pins
+
+A **pin** is a File entity whose `dataTxId` names data its writer did not upload, usually data owned by another address. It costs only the metadata transaction: the data is already on Arweave.
+
+```Pin metadata (fields added to File metadata JSON)
+{
+    "pinnedDataOwner?": "<address that owns the data transaction>",
+    "pinnedFromDriveId?": "<drive uuid of the entity this was copied from>",
+    "pinnedFromEntityId?": "<file or folder uuid of the entity this was copied from>"
+}
+```
+
+- `pinnedDataOwner` (0.13) is the owner of the data transaction. A pin of a pin names the owner of the data, not the owner of the pin it was copied from. **A writer always writes it on a pin**: it is how a reader tells a pin from an ordinary file, and in a private drive a pin without it would be read as encrypted data and fail to open.
+- **Pinned data is always public data.** A reader fetches a pin's data as a public file's, never decrypts it, even when the pin sits in a private drive. Only the pin's metadata is encrypted there, so its name and folder are private but the data is not, and anyone who knows `dataTxId` can read it. A pin never carries `dataKey`, and a writer never pins data that is encrypted: ArDrive refuses a private source when it resolves a pin.
+- A **public** pin's metadata transaction also carries two tags, so the pin can be found by GraphQL without reading its JSON. A private pin's metadata transaction does not carry them: they would reveal which data the private drive holds.
+
+```Public pin tags
+ArFS-Pin: true
+Pinned-Data-Tx: <dataTxId>
+```
+
+#### Pinned trees
+
+A writer may **pin a tree**: copy a public drive or folder into a drive of its own. It writes one Folder entity for each source folder and one pin for each source file, all with new IDs, signed by the writer, in a new folder under a folder the user picks (the source drive's root folder becomes a folder named after the drive). Each copied file is a pin, with the public pin tags when the destination drive is public. Nothing is shared with the source: the copy is an ordinary set of entities every reader already understands, and a later change to the source does not reach it.
+
+A copied entity keeps the source's `name`, structure, `size`, `lastModifiedDate`, `dataContentType`, `dataContentEncoding`, thumbnail, `licenseTxId` (by reference) and custom metadata, and takes `pinnedDataOwner` from the source: the source's own `pinnedDataOwner` when the source is itself a pin, otherwise the owner of the source's data transaction. ArDrive does not copy hidden entities, and does not copy the source's ArNS names (`assignedNames`), Snapshot, Drive State or Publication entities.
+
+Copied files and folders, and single pins made from a file ID, carry two optional **provenance** fields in their metadata JSON: `pinnedFromDriveId` and `pinnedFromEntityId`, the drive and entity ID of what was copied. A pin made from a bare transaction ID has neither. They name the entity that was read, so a copy of a copy names the copy, and replace any provenance the source carried. They are written as custom metadata, so a later revision (rename, move, hide) keeps them. They are a hint for "where did this come from" and a later "update from source", never proof: anyone can write any value, and a reader that relies on one reads the source entity and compares.
+
+**A writer never pins part of a tree.** If reading the source left any entity unread after retries, it stops before it signs anything and says how many could not be read. A partial copy would look complete.
 
 ## Snapshot
 
