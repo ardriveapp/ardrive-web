@@ -185,6 +185,8 @@ void main() {
         ),
         [
           'Share drive',
+          // Someone else's public drive, signed in.
+          'Pin to my drive',
           '|',
           'Download',
           'Export contents',
@@ -265,7 +267,7 @@ void main() {
     );
   });
 
-  testWidgets('a folder you do not own: open, share, download, info',
+  testWidgets('a folder you do not own: open, share, pin, download, info',
       (tester) async {
     expect(
       await labels(
@@ -278,7 +280,16 @@ void main() {
           onMoreInfo: () {},
         ),
       ),
-      ['Open', '|', 'Share folder', '|', 'Download', '|', 'More info'],
+      [
+        'Open',
+        '|',
+        'Share folder',
+        'Pin to my drive',
+        '|',
+        'Download',
+        '|',
+        'More info',
+      ],
     );
   });
 

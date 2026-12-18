@@ -338,7 +338,7 @@ void main() {
         ),
       );
 
-      for (final action in ['New folder', 'New note', 'New file pin']) {
+      for (final action in ['New folder', 'New note', 'New pin']) {
         expect(tile(tester, action).isDisabled, isFalse, reason: action);
       }
     });
@@ -350,7 +350,7 @@ void main() {
 
       expect(find.text('New folder'), findsNothing);
       expect(find.text('New note'), findsNothing);
-      expect(find.text('New file pin'), findsNothing);
+      expect(find.text('New pin'), findsNothing);
     });
 
     /// Uploading there leads to its sync first, so it is offered.
@@ -430,14 +430,14 @@ void main() {
         'Upload folder',
         'New folder',
         'New note',
-        'New file pin',
+        'New pin',
       ]) {
         expect(tile(tester, action).isDisabled, isTrue, reason: action);
       }
     });
 
     /// Pinning a file never needed a balance, and still does not.
-    testWidgets('offers New File Pin to a wallet that cannot pay',
+    testWidgets('offers New pin to a wallet that cannot pay',
         (tester) async {
       when(() => profileCubit.state).thenReturn(
         ProfileLoggedIn(user: fakeUserJson, useTurbo: false),
@@ -450,7 +450,7 @@ void main() {
       );
 
       expect(tile(tester, 'New folder').isDisabled, isTrue);
-      expect(tile(tester, 'New file pin').isDisabled, isFalse);
+      expect(tile(tester, 'New pin').isDisabled, isFalse);
     });
   });
 
@@ -466,7 +466,7 @@ void main() {
         openDriveId: 'photos',
       );
 
-      for (final action in ['New folder', 'New note', 'New file pin']) {
+      for (final action in ['New folder', 'New note', 'New pin']) {
         expect(tile(tester, action).isDisabled, isTrue, reason: action);
       }
       expect(
@@ -511,7 +511,7 @@ void main() {
 
       expect(tile(tester, 'Upload files').isDisabled, isFalse);
       expect(tile(tester, 'Upload folder').isDisabled, isFalse);
-      for (final action in ['New folder', 'New note', 'New file pin']) {
+      for (final action in ['New folder', 'New note', 'New pin']) {
         expect(find.text(action), findsNothing, reason: action);
       }
     });
@@ -613,7 +613,7 @@ void main() {
 
     expect(glyphOf('Import from deployment'), isNot(glyphOf('New deployment')));
 
-    const edgeToEdge = ['New deployment', 'New file pin'];
+    const edgeToEdge = ['New deployment', 'New pin'];
     final names = [
       for (final t in tester.widgetList<ArDriveDropdownItemTile>(
           find.byType(ArDriveDropdownItemTile)))

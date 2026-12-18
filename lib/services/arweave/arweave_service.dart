@@ -2047,6 +2047,57 @@ class ArweaveService {
     }
   }
 
+  /// What the ArFS entity of ID [id] is, in one request: a drive, a folder
+  /// or a file, with the drive it's in, its owner, and whether it's private.
+  /// Null when no entity has that ID.
+  ///
+  /// Asks for the newest metadata of each kind by its ID tag. `Drive-Id`,
+  /// `Cipher` and `Drive-Privacy` are tags, readable without a key, so a
+  /// private entity is found and said to be one.
+  Future<ArFsIdLookup?> lookUpArFsId(String id) async {
+    String part(String alias, String tag, String type) => '  $alias: '
+        'transactions(first: 1, sort: HEIGHT_DESC, tags: ['
+        '{ name: "$tag", values: [\$id] }, '
+        '{ name: "${EntityTag.entityType}", values: ["$type"] }]) '
+        '{ edges { node { id owner { address } tags { name value } } } }';
+    final query = 'query ArFsId(\$id: String!) {\n'
+        '${part('drive', EntityTag.driveId, EntityTypeTag.drive)}\n'
+        '${part('folder', EntityTag.folderId, EntityTypeTag.folder)}\n'
+        '${part('file', EntityTag.fileId, EntityTypeTag.file)}\n}';
+    final response = await _httpClient
+        .post(
+          Uri.parse(_graphqlUrl),
+          headers: {'content-type': 'application/json'},
+          body: jsonEncode({
+            'query': query,
+            'variables': {'id': id},
+          }),
+        )
+        .timeout(const Duration(seconds: 30));
+    if (response.statusCode != 200) {
+      throw StateError('GraphQL answered ${response.statusCode}');
+    }
+    final data = jsonDecode(response.body)['data'] as Map<String, dynamic>;
+    for (final kind in ArFsIdKind.values) {
+      final edges = data[kind.name]['edges'] as List<dynamic>;
+      if (edges.isEmpty) continue;
+      final node = edges.first['node'] as Map<String, dynamic>;
+      final tags = {
+        for (final t in node['tags'] as List<dynamic>)
+          t['name'] as String: t['value'] as String,
+      };
+      return ArFsIdLookup(
+        kind: kind,
+        driveId: tags[EntityTag.driveId] ?? id,
+        ownerAddress: node['owner']['address'] as String,
+        isPrivate: kind == ArFsIdKind.drive
+            ? tags[EntityTag.drivePrivacy] == DrivePrivacyTag.private
+            : tags.containsKey(EntityTag.cipher),
+      );
+    }
+    return null;
+  }
+
   /// How many of [ownerAddress]'s files and folders in [driveId] are not in
   /// a block yet, up to 100.
   ///
@@ -3693,4 +3744,23 @@ class TransactionNotFound implements Exception {
   final String txId;
 
   TransactionNotFound(this.txId);
+}
+
+/// What [ArweaveService.lookUpArFsId] found an ID to be.
+enum ArFsIdKind { drive, folder, file }
+
+class ArFsIdLookup {
+  const ArFsIdLookup({
+    required this.kind,
+    required this.driveId,
+    required this.ownerAddress,
+    required this.isPrivate,
+  });
+
+  final ArFsIdKind kind;
+
+  /// The drive the entity is in: the ID itself for a drive.
+  final String driveId;
+  final String ownerAddress;
+  final bool isPrivate;
 }
