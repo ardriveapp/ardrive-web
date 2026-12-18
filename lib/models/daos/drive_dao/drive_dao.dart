@@ -2715,6 +2715,34 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
     });
   }
 
+  /// Records new [folders] and [files] that have just been written to the
+  /// network, with their first revisions, in one transaction: a pinned tree
+  /// (docs/ArweaveFS.md, "Pinned trees"), one bundle at a time.
+  ///
+  /// A folder's row keeps its custom metadata, which [createFolder] drops: a
+  /// copy's provenance is in it.
+  Future<void> writeNewEntities({
+    required List<FolderEntity> folders,
+    required List<FileEntity> files,
+  }) =>
+      db.transaction(() async {
+        for (final folder in folders) {
+          final revision = folder.toRevisionCompanion(
+            performedAction: RevisionAction.create,
+          );
+          await into(folderEntries).insertOnConflictUpdate(
+            revision.toEntryCompanion(),
+          );
+          await insertFolderRevision(revision);
+        }
+        for (final file in files) {
+          await writeFileEntity(file, replaceCustomMetadata: true);
+          await insertFileRevision(
+            file.toRevisionCompanion(performedAction: RevisionAction.create),
+          );
+        }
+      });
+
   /// Inserts the specified file revision and its associated metadata and data transactions.
   Future<void> insertFileRevision(FileRevisionsCompanion revision) async {
     await db.transaction(() async {

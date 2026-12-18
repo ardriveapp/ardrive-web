@@ -1,0 +1,484 @@
+import 'package:ardrive/blocs/profile/profile_cubit.dart';
+import 'package:ardrive/blocs/upload/models/upload_review_summary.dart';
+import 'package:ardrive/blocs/upload/upload_cubit.dart' show UploadMethod;
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
+import 'package:ardrive/core/upload/metadata_write_cost.dart';
+import 'package:ardrive/locked_drives/domain/drive_write_failure.dart';
+import 'package:ardrive/models/models.dart';
+import 'package:ardrive/pin_tree/data/pin_tree_reader.dart';
+import 'package:ardrive/pin_tree/data/pin_tree_writer.dart';
+import 'package:ardrive/pin_tree/domain/pin_tree_cubit.dart';
+import 'package:ardrive/pin_tree/domain/pin_tree_plan.dart';
+import 'package:ardrive/sync/domain/sync_cancellation_token.dart';
+import 'package:ardrive/turbo/services/upload_service.dart';
+import 'package:ardrive_utils/ardrive_utils.dart';
+import 'package:arweave/arweave.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
+
+import '../test_utils/fake_user.dart';
+import '../test_utils/utils.dart';
+import 'pin_tree_fixtures.dart';
+
+class _MockReader extends Mock implements PinTreeReader {}
+
+class _MockWriter extends Mock implements PinTreeWriter {}
+
+class _MockCostReader extends Mock implements MetadataWriteCostReader {}
+
+class _FakeBundle extends Fake implements PinTreeBundle {}
+
+class _FakePrepared extends Fake implements PreparedPinTree {}
+
+MetadataWriteCost _cost({required bool covered}) => MetadataWriteCost(
+      UploadReviewSummary(
+        method: UploadMethod.turbo,
+        isFree: covered,
+        priceUnavailable: false,
+        isCovered: covered,
+        overFreeAllowance: !covered,
+        offersPaymentChoice: false,
+        usesLegacySelector: false,
+        creditsCost: BigInt.zero,
+        creditsBalance: BigInt.zero,
+        usdCost: null,
+        arCost: BigInt.zero,
+      ),
+    );
+
+/// A source of [files] files.
+PinTreeSource _source(int files) => PinTreeSource.collect(
+      driveId: sourceDriveId,
+      ownerAddress: sourceOwner,
+      rootFolderId: sourceRoot,
+      rootName: 'Holiday photos',
+      allFolders: [sourceFolder(sourceRoot, null)],
+      allFiles: [for (var i = 0; i < files; i++) sourceFile('f$i', sourceRoot)],
+    );
+
+/// [plan] as items in bundles of two, signed by nothing.
+PreparedPinTree _prepared(PinTreePlan plan) {
+  final entities = plan.entities;
+  final items = [for (final _ in entities) DataItem()];
+  final bundles = <PinTreeBundle>[];
+  for (var i = 0; i < entities.length; i += 2) {
+    final end = i + 2 > entities.length ? entities.length : i + 2;
+    bundles.add(PinTreeBundle(entities.sublist(i, end), items.sublist(i, end)));
+  }
+  return PreparedPinTree(
+    plan: plan,
+    bundles: bundles,
+    bundleSizes: [for (final _ in bundles) 5000],
+  );
+}
+
+void main() {
+  registerFallbackValue(_FakeBundle());
+  registerFallbackValue(_FakePrepared());
+  registerFallbackValue(getTestWallet());
+  registerFallbackValue(BigInt.zero);
+  registerFallbackValue(SyncCancellationToken());
+  registerFallbackValue(PinTreeBundle(const [], const []));
+  registerFallbackValue(PinTreePlan(folders: const [], files: const []));
+  registerFallbackValue(const PinTreeDestination(
+      driveId: '', parentFolderId: '', isPrivate: false));
+
+  late Database db;
+  late _MockReader reader;
+  late _MockWriter writer;
+  late _MockCostReader costReader;
+  late MockProfileCubit profile;
+  late List<PinTreeBundle> posted;
+
+  setUp(() async {
+    db = getTestDb();
+    await db.into(db.drives).insert(DrivesCompanion.insert(
+          id: 'my-drive',
+          rootFolderId: 'my-root',
+          ownerAddress: 'me',
+          name: 'Mine',
+          privacy: DrivePrivacyTag.public,
+        ));
+    await db.driveDao.createFolder(
+      driveId: 'my-drive',
+      folderId: 'my-root',
+      folderName: 'Mine',
+    );
+    reader = _MockReader();
+    writer = _MockWriter();
+    costReader = _MockCostReader();
+    profile = MockProfileCubit();
+    posted = [];
+    when(() => profile.state)
+        .thenReturn(ProfileLoggedIn(user: fakeUserJson, useTurbo: true));
+    when(() => reader.read(
+          driveId: any(named: 'driveId'),
+          folderId: any(named: 'folderId'),
+          onProgress: any(named: 'onProgress'),
+          cancel: any(named: 'cancel'),
+        )).thenAnswer((call) async {
+      final onProgress = call.namedArguments[#onProgress] as void Function(
+          PinTreeReadProgress)?;
+      onProgress?.call(
+          const PinTreeReadProgress(itemsRead: 1, itemsTotal: 3, attempt: 1));
+      return _source(5);
+    });
+    when(() => writer.prepare(
+              plan: any(named: 'plan'),
+              destination: any(named: 'destination'),
+              wallet: any(named: 'wallet'),
+              profileKey: any(named: 'profileKey'),
+            ))
+        .thenAnswer((call) async =>
+            _prepared(call.namedArguments[#plan] as PinTreePlan));
+    when(() => writer.sign(
+          any(),
+          any(),
+          onSigned: any(named: 'onSigned'),
+          isCanceled: any(named: 'isCanceled'),
+        )).thenAnswer((call) async {
+      final prepared = call.positionalArguments.first as PreparedPinTree;
+      prepared.signed.addAll(prepared.items);
+    });
+    when(() => writer.post(
+          any(),
+          wallet: any(named: 'wallet'),
+          destinationDriveId: any(named: 'destinationDriveId'),
+          headers: any(named: 'headers'),
+        )).thenAnswer((call) async {
+      posted.add(call.positionalArguments.first as PinTreeBundle);
+    });
+    when(() => costReader.read(
+          itemSizes: any(named: 'itemSizes'),
+          wallet: any(named: 'wallet'),
+          walletBalance: any(named: 'walletBalance'),
+          refusedByTurbo: any(named: 'refusedByTurbo'),
+        )).thenAnswer((_) async => _cost(covered: true));
+  });
+
+  tearDown(() => db.close());
+
+  PinTreeCubit cubit({String? folderId}) => PinTreeCubit(
+        sourceDriveId: sourceDriveId,
+        sourceFolderId: folderId,
+        destinationDriveId: 'my-drive',
+        destinationFolderId: 'my-root',
+        reader: reader,
+        writer: writer,
+        costReader: costReader,
+        driveDao: db.driveDao,
+        profileCubit: profile,
+        retryDelay: Duration.zero,
+      );
+
+  test('reads, prices, signs and posts every bundle', () async {
+    final c = cubit();
+    final states = <PinTreeState>[];
+    final sub = c.stream.listen(states.add);
+
+    await c.start();
+    final review = c.state as PinTreeReview;
+    expect(review.folderName, 'Holiday photos');
+    expect(review.fileCount, 5);
+    expect(review.folderCount, 0);
+    expect(review.dataSize, 5000);
+    expect(review.isLarge, isFalse);
+    expect(review.canConfirm, isTrue);
+
+    await c.confirm();
+    await Future<void>.delayed(Duration.zero);
+    await sub.cancel();
+
+    final done = c.state as PinTreeDone;
+    expect(done.folderName, 'Holiday photos');
+    expect(done.fileCount, 5);
+    expect(posted, review.prepared.bundles);
+    expect(states.whereType<PinTreeReading>().last.itemsRead, 1);
+    expect(states.whereType<PinTreeSigning>(), isNotEmpty);
+    expect(
+      states.whereType<PinTreeUploading>().map((s) => s.posted).toList(),
+      [0, 1, 2, 3],
+    );
+  });
+
+  test('pins a folder under its own name, numbered when taken', () async {
+    await db.driveDao.createFolder(
+      driveId: 'my-drive',
+      parentFolderId: 'my-root',
+      folderName: 'Holiday photos',
+    );
+    final c = cubit(folderId: 'some-folder');
+
+    await c.start();
+
+    expect((c.state as PinTreeReview).folderName, 'Holiday photos (2)');
+    verify(() => reader.read(
+          driveId: sourceDriveId,
+          folderId: 'some-folder',
+          onProgress: any(named: 'onProgress'),
+          cancel: any(named: 'cancel'),
+        )).called(1);
+  });
+
+  group('a read that fails stops before anything is signed', () {
+    for (final (error, reason) in [
+      (const PinTreeSourceNotFound(), PinTreeReadFailure.notFound),
+      (const PinTreeSourcePrivate(), PinTreeReadFailure.private),
+      (const PinTreeSourceIncomplete(38), PinTreeReadFailure.incomplete),
+      (PinTreeSourceUnreachable(Exception()), PinTreeReadFailure.unreachable),
+    ]) {
+      test('$reason', () async {
+        when(() => reader.read(
+              driveId: any(named: 'driveId'),
+              folderId: any(named: 'folderId'),
+              onProgress: any(named: 'onProgress'),
+              cancel: any(named: 'cancel'),
+            )).thenThrow(error);
+        final c = cubit();
+
+        await c.start();
+
+        final failed = c.state as PinTreeReadFailed;
+        expect(failed.reason, reason);
+        if (error is PinTreeSourceIncomplete) {
+          expect(failed.unreadCount, 38);
+        }
+        verifyNever(() => writer.prepare(
+              plan: any(named: 'plan'),
+              destination: any(named: 'destination'),
+              wallet: any(named: 'wallet'),
+              profileKey: any(named: 'profileKey'),
+            ));
+      });
+    }
+
+    test('and Try again reads again', () async {
+      var calls = 0;
+      when(() => reader.read(
+            driveId: any(named: 'driveId'),
+            folderId: any(named: 'folderId'),
+            onProgress: any(named: 'onProgress'),
+            cancel: any(named: 'cancel'),
+          )).thenAnswer((_) async {
+        if (calls++ == 0) throw const PinTreeSourceIncomplete(3);
+        return _source(1);
+      });
+      final c = cubit();
+
+      await c.start();
+      expect(c.state, isA<PinTreeReadFailed>());
+      await c.start();
+      expect(c.state, isA<PinTreeReview>());
+    });
+  });
+
+  test('more than 1,000 files is a large tree', () async {
+    when(() => reader.read(
+          driveId: any(named: 'driveId'),
+          folderId: any(named: 'folderId'),
+          onProgress: any(named: 'onProgress'),
+          cancel: any(named: 'cancel'),
+        )).thenAnswer((_) async => _source(1001));
+    final c = cubit();
+
+    await c.start();
+
+    expect((c.state as PinTreeReview).isLarge, isTrue);
+  });
+
+  test('a write that is neither free nor paid for is not confirmed', () async {
+    when(() => costReader.read(
+          itemSizes: any(named: 'itemSizes'),
+          wallet: any(named: 'wallet'),
+          walletBalance: any(named: 'walletBalance'),
+          refusedByTurbo: any(named: 'refusedByTurbo'),
+        )).thenAnswer((_) async => _cost(covered: false));
+    final c = cubit();
+    await c.start();
+
+    await c.confirm();
+
+    expect(c.state, isA<PinTreeReview>());
+    verifyNever(() => writer.sign(any(), any(),
+        onSigned: any(named: 'onSigned'),
+        isCanceled: any(named: 'isCanceled')));
+  });
+
+  test('the cost is read for the bundles, signed size', () async {
+    final c = cubit();
+    await c.start();
+
+    final review = c.state as PinTreeReview;
+    verify(() => costReader.read(
+          itemSizes: review.prepared.bundleSizes,
+          wallet: any(named: 'wallet'),
+          walletBalance: any(named: 'walletBalance'),
+          refusedByTurbo: false,
+        )).called(1);
+  });
+
+  test('Turbo refusing the first bundle as unpaid goes back to the review',
+      () async {
+    when(() => writer.post(
+          any(),
+          wallet: any(named: 'wallet'),
+          destinationDriveId: any(named: 'destinationDriveId'),
+          headers: any(named: 'headers'),
+        )).thenThrow(TurboPaymentRequiredException());
+    final c = cubit();
+    await c.start();
+
+    await c.confirm();
+
+    final review = c.state as PinTreeReview;
+    expect(review.refused, isTrue);
+    expect(review.cost, isNotNull);
+    verify(() => costReader.read(
+          itemSizes: any(named: 'itemSizes'),
+          wallet: any(named: 'wallet'),
+          walletBalance: any(named: 'walletBalance'),
+          refusedByTurbo: true,
+        )).called(1);
+  });
+
+  test('a bundle that fails is tried again, then the rest can be', () async {
+    var failures = 0;
+    when(() => writer.post(
+          any(),
+          wallet: any(named: 'wallet'),
+          destinationDriveId: any(named: 'destinationDriveId'),
+          headers: any(named: 'headers'),
+        )).thenAnswer((call) async {
+      final bundle = call.positionalArguments.first as PinTreeBundle;
+      // The second bundle fails every try of the first round.
+      if (posted.length == 1 && failures < PinTreeCubit.postAttempts) {
+        failures++;
+        throw Exception('gateway down');
+      }
+      posted.add(bundle);
+    });
+    final c = cubit();
+    await c.start();
+    final bundles = (c.state as PinTreeReview).prepared.bundles;
+
+    await c.confirm();
+
+    final failed = c.state as PinTreeWriteFailed;
+    expect(failed.posted, 1);
+    expect(failed.canRetry, isTrue);
+    expect(failures, PinTreeCubit.postAttempts);
+
+    await c.retry();
+
+    expect(c.state, isA<PinTreeDone>());
+    expect(posted, bundles);
+    // Signed once: the retry posts the items already signed.
+    verify(() => writer.sign(any(), any(),
+        onSigned: any(named: 'onSigned'),
+        isCanceled: any(named: 'isCanceled'))).called(1);
+  });
+
+  test('a rate limit is not tried again straight away', () async {
+    var tries = 0;
+    when(() => writer.post(
+          any(),
+          wallet: any(named: 'wallet'),
+          destinationDriveId: any(named: 'destinationDriveId'),
+          headers: any(named: 'headers'),
+        )).thenAnswer((_) async {
+      tries++;
+      throw TurboRateLimitException();
+    });
+    final c = cubit();
+    await c.start();
+
+    await c.confirm();
+
+    expect(tries, 1);
+    expect(c.state, isA<PinTreeWriteFailed>());
+  });
+
+  test('a password changed elsewhere is not tried again', () async {
+    when(() => writer.post(
+              any(),
+              wallet: any(named: 'wallet'),
+              destinationDriveId: any(named: 'destinationDriveId'),
+              headers: any(named: 'headers'),
+            ))
+        .thenThrow(
+            const DriveWriteKeyException('changed', passwordChanged: true));
+    final c = cubit();
+    await c.start();
+
+    await c.confirm();
+
+    final failed = c.state as PinTreeWriteFailed;
+    expect(failed.reason, DriveWriteFailure.passwordChanged);
+    expect(failed.canRetry, isFalse);
+  });
+
+  group('cancel', () {
+    test('while reading stops the read', () async {
+      SyncCancellationToken? token;
+      when(() => reader.read(
+            driveId: any(named: 'driveId'),
+            folderId: any(named: 'folderId'),
+            onProgress: any(named: 'onProgress'),
+            cancel: any(named: 'cancel'),
+          )).thenAnswer((call) async {
+        token = call.namedArguments[#cancel] as SyncCancellationToken;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        return null;
+      });
+      final c = cubit();
+
+      final started = c.start();
+      await Future<void>.delayed(Duration.zero);
+      c.cancel();
+      await started;
+
+      expect(token!.isCancelled, isTrue);
+      expect(c.state, isA<PinTreeCanceled>());
+    });
+
+    test('while signing posts nothing', () async {
+      late PinTreeCubit c;
+      when(() => writer.sign(
+            any(),
+            any(),
+            onSigned: any(named: 'onSigned'),
+            isCanceled: any(named: 'isCanceled'),
+          )).thenAnswer((call) async {
+        c.cancel();
+        final isCanceled = call.namedArguments[#isCanceled] as bool Function();
+        expect(isCanceled(), isTrue);
+      });
+      c = cubit();
+      await c.start();
+
+      await c.confirm();
+
+      expect(c.state, isA<PinTreeCanceled>());
+      expect(posted, isEmpty);
+    });
+
+    test('while posting does nothing', () async {
+      late PinTreeCubit c;
+      when(() => writer.post(
+            any(),
+            wallet: any(named: 'wallet'),
+            destinationDriveId: any(named: 'destinationDriveId'),
+            headers: any(named: 'headers'),
+          )).thenAnswer((call) async {
+        c.cancel();
+        posted.add(call.positionalArguments.first as PinTreeBundle);
+      });
+      c = cubit();
+      await c.start();
+
+      await c.confirm();
+
+      expect(c.state, isA<PinTreeDone>());
+    });
+  });
+}

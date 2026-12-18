@@ -1,0 +1,174 @@
+part of 'pin_tree_cubit.dart';
+
+/// Why reading the source stopped.
+enum PinTreeReadFailure {
+  /// No public drive or folder with this ID.
+  notFound,
+
+  /// The drive is private: only public sources are pinned (D3).
+  private,
+
+  /// Some items couldn't be read, even after reading again (D18).
+  incomplete,
+
+  /// The gateway couldn't be reached.
+  unreachable,
+}
+
+sealed class PinTreeState extends Equatable {
+  const PinTreeState();
+}
+
+/// Reading the source into a database of its own.
+final class PinTreeReading extends PinTreeState {
+  const PinTreeReading({
+    this.itemsRead = 0,
+    this.itemsTotal = 0,
+    this.attempt = 1,
+  });
+
+  /// Items read so far, and about how many there are (0: not known yet).
+  final int itemsRead;
+  final int itemsTotal;
+
+  /// More than 1 while reading again what couldn't be read the first time.
+  final int attempt;
+
+  @override
+  List<Object?> get props => [itemsRead, itemsTotal, attempt];
+}
+
+/// The source couldn't be read. Nothing was signed or paid for.
+final class PinTreeReadFailed extends PinTreeState {
+  const PinTreeReadFailed(this.reason, {this.unreadCount = 0});
+
+  final PinTreeReadFailure reason;
+
+  /// For [PinTreeReadFailure.incomplete]: how many items couldn't be read.
+  final int unreadCount;
+
+  @override
+  List<Object?> get props => [reason, unreadCount];
+}
+
+/// The source is read and its copy priced: waiting for the user to confirm.
+final class PinTreeReview extends PinTreeState {
+  const PinTreeReview({
+    required this.prepared,
+    required this.destination,
+    required this.cost,
+    this.refused = false,
+  });
+
+  final PreparedPinTree prepared;
+  final PinTreeDestination destination;
+
+  /// Null while it's read (again).
+  final MetadataWriteCost? cost;
+
+  /// Turbo refused the write as unpaid (402): not free, whatever the
+  /// allowance says.
+  final bool refused;
+
+  String get folderName => prepared.plan.root.name!;
+  int get fileCount => prepared.plan.files.length;
+
+  /// Not counting the new top folder.
+  int get folderCount => prepared.plan.folders.length - 1;
+
+  /// The bytes of data the copy points at, none of them uploaded again.
+  int get dataSize =>
+      prepared.plan.files.fold(0, (sum, f) => sum + (f.size ?? 0));
+
+  /// Above [PinTreeCubit.largeTreeFileCount] files the user confirms the
+  /// count (D16).
+  bool get isLarge => fileCount > PinTreeCubit.largeTreeFileCount;
+
+  bool get canConfirm => cost?.summary.isCovered ?? false;
+
+  @override
+  List<Object?> get props => [prepared, destination, cost, refused];
+}
+
+/// Signing the copy's items. Canceling is free until the first bundle is
+/// posted.
+final class PinTreeSigning extends PinTreeState {
+  const PinTreeSigning({
+    required this.review,
+    required this.signed,
+    required this.total,
+  });
+
+  final PinTreeReview review;
+  final int signed;
+  final int total;
+
+  @override
+  List<Object?> get props => [review, signed, total];
+}
+
+/// Posting the bundles. Not cancelable: a copy is never left part written
+/// on purpose (D18).
+final class PinTreeUploading extends PinTreeState {
+  const PinTreeUploading({
+    required this.review,
+    required this.posted,
+  });
+
+  final PinTreeReview review;
+
+  /// Bundles posted and recorded so far.
+  final int posted;
+
+  int get total => review.prepared.bundles.length;
+
+  @override
+  List<Object?> get props => [review, posted];
+}
+
+/// The copy is in the drive.
+final class PinTreeDone extends PinTreeState {
+  const PinTreeDone({
+    required this.folderId,
+    required this.folderName,
+    required this.fileCount,
+  });
+
+  final String folderId;
+  final String folderName;
+  final int fileCount;
+
+  @override
+  List<Object?> get props => [folderId, folderName, fileCount];
+}
+
+/// Writing stopped. When [posted] is more than 0, part of the copy is in the
+/// drive, and [PinTreeCubit.retry] posts the rest with the same signed items.
+final class PinTreeWriteFailed extends PinTreeState {
+  const PinTreeWriteFailed({
+    required this.review,
+    required this.posted,
+    required this.reason,
+  });
+
+  final PinTreeReview review;
+  final int posted;
+  final DriveWriteFailure reason;
+
+  int get total => review.prepared.bundles.length;
+
+  /// A password changed elsewhere or a read-only drive is not fixed by
+  /// trying again.
+  bool get canRetry => reason == DriveWriteFailure.other;
+
+  @override
+  List<Object?> get props => [review, posted, reason];
+}
+
+/// Canceled before anything was posted.
+final class PinTreeCanceled extends PinTreeState {
+  const PinTreeCanceled();
+
+  @override
+  List<Object?> get props => const [];
+}
