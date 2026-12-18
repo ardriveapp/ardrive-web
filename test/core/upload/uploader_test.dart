@@ -7,6 +7,7 @@ import 'package:ardrive/blocs/upload/upload_handles/handles.dart';
 import 'package:ardrive/core/upload/cost_calculator.dart';
 import 'package:ardrive/core/upload/uploader.dart';
 import 'package:ardrive/turbo/models/turbo_free_allowance.dart';
+import 'package:ardrive/entities/file_entity.dart';
 import 'package:ardrive/entities/profile_types.dart';
 import 'package:ardrive/models/database/database.dart';
 import 'package:ardrive/services/config/selected_gateway.dart';
@@ -277,6 +278,9 @@ void main() {
       when(() => uploadCostEstimateCalculatorForAR.calculateCost(
               totalSize: any(named: 'totalSize')))
           .thenAnswer((_) async => mockUploadCostEstimateAR);
+      registerFallbackValue(<int>[]);
+      when(() => uploadCostEstimateCalculatorForAR.calculateCostOfTransactions(
+          any())).thenAnswer((_) async => mockUploadCostEstimateAR);
       when(() => turboUploadCostCalculator.calculateCost(
               totalSize: any(named: 'totalSize')))
           .thenAnswer((_) async => mockUploadCostEstimateTurbo);
@@ -298,6 +302,10 @@ void main() {
           mockFile,
           mockFile2,
         ]);
+        when(() => mockFile.entity)
+            .thenReturn(FileEntity(dataContentType: 'text/plain'));
+        when(() => mockFile2.entity)
+            .thenReturn(FileEntity(dataContentType: 'text/plain'));
 
         when(() => uploadPlan.bundleUploadHandles).thenReturn([mockBundle]);
 
@@ -808,6 +816,10 @@ void main() {
           when(() => uploadPlan.bundleUploadHandles).thenReturn([mockBundle]);
 
           when(() => mockFile.size).thenReturn(501);
+          when(() => mockFile.entity)
+              .thenReturn(FileEntity(dataContentType: 'text/plain'));
+          when(() => mockFile2.entity)
+              .thenReturn(FileEntity(dataContentType: 'text/plain'));
 
           // limit of 500
           when(() => mockBundle.computeBundleSize())
@@ -894,6 +906,59 @@ void main() {
 
           expect(result.defaultPaymentMethod, equals(UploadMethod.ar));
           expect(result.isFreeUploadPossibleUsingTurbo, isFalse);
+        });
+
+        test(
+            'prices each transaction paid from the wallet on its own, never '
+            'their total as one', () async {
+          final other = MockBundleUploadHandle();
+          when(() => other.fileDataItemUploadHandles).thenReturn([]);
+          when(() => other.computeBundleSize()).thenAnswer((_) async => 400);
+          when(() => mockBundle.computeBundleSize())
+              .thenAnswer((_) async => 300);
+          when(() => uploadPlan.bundleUploadHandles)
+              .thenReturn([mockBundle, other]);
+          when(() => uploadPlan.fileV2UploadHandles).thenReturn({});
+          clearInteractions(uploadCostEstimateCalculatorForAR);
+
+          final result =
+              await uploadPaymentEvaluator.getUploadPaymentInfoForUploadPlans(
+            uploadPlanForAR: uploadPlan,
+            uploadPlanForTurbo: uploadPlan,
+          );
+
+          final priced = verify(() => uploadCostEstimateCalculatorForAR
+              .calculateCostOfTransactions(captureAny())).captured.single;
+          expect(priced, [300, 400]);
+          verifyNever(() => uploadCostEstimateCalculatorForAR.calculateCost(
+              totalSize: any(named: 'totalSize')));
+          expect(result.arCostEstimate, mockUploadCostEstimateAR);
+        });
+
+        test(
+            'has no wallet price when any transaction cannot be priced, '
+            'never a total missing one', () async {
+          when(() => mockBundle.computeBundleSize())
+              .thenAnswer((_) async => 300);
+          when(() => uploadPlan.bundleUploadHandles).thenReturn([mockBundle]);
+          when(() => uploadPlan.fileV2UploadHandles).thenReturn({});
+          when(() => uploadCostEstimateCalculatorForAR
+                  .calculateCostOfTransactions(any()))
+              .thenThrow(Exception('gateway down'));
+
+          try {
+            final result =
+                await uploadPaymentEvaluator.getUploadPaymentInfoForUploadPlans(
+              uploadPlanForAR: uploadPlan,
+              uploadPlanForTurbo: uploadPlan,
+            );
+
+            expect(result.arCostEstimate.totalCost, BigInt.zero);
+          } finally {
+            when(() => uploadCostEstimateCalculatorForAR
+                    .calculateCostOfTransactions(any()))
+                .thenAnswer((_) async => mockUploadCostEstimateAR);
+          }
         });
 
         test('returns the expected UploadPaymentInfo', () async {

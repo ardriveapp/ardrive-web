@@ -5,6 +5,8 @@ import 'package:ardrive/blocs/upload/upload_handles/upload_handle.dart';
 import 'package:ardrive/turbo/services/upload_service.dart';
 import 'package:ardrive/utils/bundles/next_fit_bundle_packer.dart';
 import 'package:ardrive/utils/logger.dart';
+import 'package:ardrive_uploader/ardrive_uploader.dart'
+    show groupFilesIntoD2nBundles;
 
 import '../upload_handles/file_data_item_upload_handle.dart';
 import '../upload_handles/file_v2_upload_handle.dart';
@@ -62,17 +64,33 @@ class UploadPlan {
         'Creating bundle handles from data item handles with a max number of files of $maxDataItemCount');
     final int maxBundleSize = getBundleSizeLimit(useTurbo);
 
-    final folderItems = await NextFitBundlePacker<UploadHandle>(
-      maxBundleSize: maxBundleSize,
-      maxDataItemCount: maxDataItemCount,
-    ).packItems([...folderDataItemUploadHandles.values]);
+    final List<List<UploadHandle>> folderItems;
+    final List<List<UploadHandle>> fileItems;
 
-    final fileItems = await NextFitBundlePacker<UploadHandle>(
-      maxBundleSize: maxBundleSize,
-      maxDataItemCount: maxDataItemCount,
-    ).packItems([
-      ...fileDataItemUploadHandles.values,
-    ]);
+    if (useTurbo) {
+      folderItems = await NextFitBundlePacker<UploadHandle>(
+        maxBundleSize: maxBundleSize,
+        maxDataItemCount: maxDataItemCount,
+      ).packItems([...folderDataItemUploadHandles.values]);
+
+      fileItems = await NextFitBundlePacker<UploadHandle>(
+        maxBundleSize: maxBundleSize,
+        maxDataItemCount: maxDataItemCount,
+      ).packItems([
+        ...fileDataItemUploadHandles.values,
+      ]);
+    } else {
+      // Paid from the wallet, the bundles the uploader sends: every new
+      // folder in one, then the files grouped as it groups them.
+      folderItems = [
+        if (folderDataItemUploadHandles.isNotEmpty)
+          [...folderDataItemUploadHandles.values],
+      ];
+      fileItems = groupFilesIntoD2nBundles<UploadHandle>(
+        fileDataItemUploadHandles.values,
+        (file) => file.size,
+      );
+    }
 
     final bundleItems = [...folderItems, ...fileItems];
 

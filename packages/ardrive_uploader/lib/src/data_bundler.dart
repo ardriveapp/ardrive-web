@@ -36,6 +36,30 @@ abstract class DataBundler<T> {
     List<Tag>? customBundleTags,
     SecretKey? driveKey,
   });
+
+  /// One bundle of the prepared files, each whole: its metadata, its data and
+  /// its thumbnails, as [fileBundleItems] gives them.
+  Future<T> createDataBundleForFiles({
+    required List<UploadFilePreparation> files,
+    required Wallet wallet,
+    List<Tag>? customBundleTags,
+  });
+}
+
+/// Everything of a prepared file that goes into a bundle, signed: its
+/// metadata, its data, then its thumbnails. A file is never bundled in part,
+/// so a file without its metadata or data is refused.
+List<DataItemResult> fileBundleItems(UploadFilePreparation file) {
+  final metadata = file.metadataSignedDataItemResult;
+  final data = file.dataSignedDataItemResult;
+  if (metadata == null || data == null) {
+    throw StateError('A file is bundled with its metadata and its data');
+  }
+  return [
+    metadata,
+    data,
+    for (final thumbnail in file.thumbnails) thumbnail.dataItem,
+  ];
 }
 
 class DataTransactionBundler implements DataBundler<TransactionResult> {
@@ -174,6 +198,31 @@ class DataTransactionBundler implements DataBundler<TransactionResult> {
     ];
   }
 
+  @override
+  Future<TransactionResult> createDataBundleForFiles({
+    required List<UploadFilePreparation> files,
+    required Wallet wallet,
+    List<Tag>? customBundleTags,
+  }) async {
+    if (files.isEmpty) {
+      throw ArgumentError('A bundle has at least one file');
+    }
+
+    final items = [for (final file in files) ...fileBundleItems(file)];
+
+    await AppInfoServices().loadAppInfo();
+
+    return createDataBundleTransaction(
+      // Only counted: every item is already signed.
+      dataItemFiles: const [],
+      signedDataItemResults: items,
+      wallet: wallet,
+      tags: getBundleTags(AppInfoServices(), customBundleTags)
+          .map((e) => createTag(e.name, e.value))
+          .toList(),
+    );
+  }
+
   Future<TransactionResult> createDataBundleTransaction({
     required final Wallet wallet,
     required final List<DataItemFile> dataItemFiles,
@@ -255,6 +304,16 @@ class BDIDataBundler implements DataBundler<DataItemResult> {
   final ARFSUploadMetadataGenerator metadataGenerator;
 
   BDIDataBundler(this.metadataGenerator);
+
+  /// Turbo takes each file as its own data items, never several in one.
+  @override
+  Future<DataItemResult> createDataBundleForFiles({
+    required List<UploadFilePreparation> files,
+    required Wallet wallet,
+    List<Tag>? customBundleTags,
+  }) {
+    throw UnsupportedError('Files are bundled together only for the network');
+  }
 
   @override
   Future<DataItemResult> createDataBundle({

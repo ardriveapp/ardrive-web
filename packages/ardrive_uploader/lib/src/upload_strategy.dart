@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ardrive_io/ardrive_io.dart';
 import 'package:ardrive_uploader/ardrive_uploader.dart';
 import 'package:ardrive_uploader/src/data_bundler.dart';
 import 'package:ardrive_uploader/src/streamed_upload.dart';
@@ -7,6 +8,7 @@ import 'package:ardrive_uploader/src/utils/data_bundler_utils.dart';
 import 'package:ardrive_uploader/src/utils/logger.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:arweave/arweave.dart';
+import 'package:cryptography/cryptography.dart';
 
 abstract class UploadFileStrategy {
   Future<void> upload({
@@ -352,6 +354,173 @@ class UploadFileUsingBundleStrategy extends UploadFileStrategy {
         task: task.copyWith(
           status: UploadStatus.complete,
         ),
+      );
+    }
+
+    return result;
+  }
+}
+
+/// Prepares one file of a bundle: see [prepareDataItems].
+typedef PrepareFileForBundle = Future<UploadFilePreparation> Function({
+  required IOFile file,
+  required ARFSFileUploadMetadata metadata,
+  required Wallet wallet,
+  SecretKey? driveKey,
+  bool addThumbnail,
+});
+
+Future<UploadFilePreparation> _prepareFileForBundle({
+  required IOFile file,
+  required ARFSFileUploadMetadata metadata,
+  required Wallet wallet,
+  SecretKey? driveKey,
+  bool addThumbnail = true,
+}) =>
+    prepareDataItems(
+      file: file,
+      metadata: metadata,
+      wallet: wallet,
+      driveKey: driveKey,
+      addThumbnail: addThumbnail,
+    );
+
+/// Sends a [FileBundleUploadTask]: its files, each whole, in one transaction
+/// paid from the wallet.
+///
+/// The files are prepared and signed, then bundled into a transaction, which
+/// the task keeps as its upload item. A retry sends that same transaction
+/// again: its header may already be on the network and paid for, so nothing
+/// is signed again and the files are never regrouped.
+///
+/// One bundle is prepared at a time, however many are sent at once: a
+/// private file is encrypted whole in memory, up to [d2nBundleFileBytes].
+class UploadFileBundleStrategy {
+  UploadFileBundleStrategy({
+    required DataBundler dataBundler,
+    required StreamedUploadFactory streamedUploadFactory,
+    PrepareFileForBundle prepareFile = _prepareFileForBundle,
+  })  : _dataBundler = dataBundler,
+        _streamedUploadFactory = streamedUploadFactory,
+        _prepareFile = prepareFile;
+
+  final DataBundler _dataBundler;
+  final StreamedUploadFactory _streamedUploadFactory;
+  final PrepareFileForBundle _prepareFile;
+
+  /// The bundle being prepared, which the next one waits for.
+  Future<void> _preparing = Future.value();
+
+  Future<void> upload({
+    required FileBundleUploadTask task,
+    required Wallet wallet,
+    required UploadController controller,
+    required bool Function() verifyCancel,
+  }) async {
+    final signed = task.uploadItem is TransactionUploadItem
+        ? task
+        : await _onePreparationAtATime(
+            () => _bundle(task, wallet, controller, verifyCancel),
+          );
+
+    if (verifyCancel()) {
+      throw UploadCanceledException('Upload canceled');
+    }
+
+    final result = await _send(signed, wallet, controller);
+
+    if (!result.success) {
+      // Only ever this transaction; see UploadFileUsingBundleStrategy.
+      throw BundleUploadException(
+        message: 'Failed to upload the bundle '
+            '${(signed.uploadItem as TransactionUploadItem).data.id}',
+        error: result.error,
+      );
+    }
+  }
+
+  Future<T> _onePreparationAtATime<T>(Future<T> Function() prepare) {
+    final result = _preparing.then((_) => prepare());
+    _preparing = result.then((_) {}, onError: (_) {});
+    return result;
+  }
+
+  /// [task] with its files prepared and bundled into a signed transaction.
+  Future<FileBundleUploadTask> _bundle(
+    FileBundleUploadTask task,
+    Wallet wallet,
+    UploadController controller,
+    bool Function() verifyCancel,
+  ) async {
+    controller.updateProgress(
+      task: task.copyWith(status: UploadStatus.creatingMetadata),
+    );
+
+    final files = <UploadFilePreparation>[];
+    for (final (file, metadata) in task.files) {
+      if (verifyCancel()) {
+        throw UploadCanceledException('Upload canceled');
+      }
+      files.add(await _prepareFile(
+        file: file,
+        metadata: metadata,
+        wallet: wallet,
+        driveKey: task.encryptionKey,
+        addThumbnail: task.uploadThumbnails &&
+            supportedImageTypesForThumbnails.contains(file.contentType),
+      ));
+    }
+
+    if (verifyCancel()) {
+      throw UploadCanceledException('Upload canceled');
+    }
+
+    controller.updateProgress(
+      task: task.copyWith(status: UploadStatus.creatingBundle),
+    );
+
+    final bundle = await _dataBundler.createDataBundleForFiles(
+      files: files,
+      wallet: wallet,
+      customBundleTags: customBundleTags(UploadType.d2n),
+    );
+
+    if (bundle is! TransactionResult) {
+      throw StateError('A bundle of files is a network transaction');
+    }
+
+    return task.copyWith(
+      uploadItem: TransactionUploadItem(size: bundle.dataSize, data: bundle),
+    );
+  }
+
+  /// Sends [task]'s transaction, and marks the task complete when it lands.
+  Future<StreamedUploadResult> _send(
+    FileBundleUploadTask task,
+    Wallet wallet,
+    UploadController controller,
+  ) async {
+    final streamedUpload = await _streamedUploadFactory.fromUploadType(task);
+
+    task = task.copyWith(
+      status: UploadStatus.inProgress,
+      cancelToken: UploadTaskCancelToken(
+        cancel: () => streamedUpload.cancel(task.uploadItem!),
+      ),
+    );
+
+    // The task keeps its transaction before any of it is sent, so a retry
+    // sends this one again.
+    controller.updateProgress(task: task);
+
+    final result =
+        await streamedUpload.send(task.uploadItem!, wallet, (progress) {
+      controller.updateProgress(task: task.copyWith(progress: progress));
+    });
+
+    if (result.success) {
+      controller.updateProgress(
+        task: task.copyWith(status: UploadStatus.complete),
       );
     }
 
