@@ -565,6 +565,42 @@ void main() {
     expect(c.state, isA<PinTreeCanceled>());
   });
 
+  test('a retryable failure after cancel is not tried again', () async {
+    late PinTreeCubit c;
+    var calls = 0;
+    whenPost((_) async {
+      calls++;
+      c.cancel();
+      throw Exception('gateway down');
+    });
+    c = cubit();
+    await c.start();
+
+    await c.confirm();
+
+    expect(c.state, isA<PinTreeCanceled>());
+    expect(calls, 1);
+  });
+
+  test('a first bundle posted but not recorded goes on after cancel', () async {
+    late PinTreeCubit c;
+    whenPost((call) async {
+      posted.add(call.positionalArguments.first as PinTreeBundle);
+      if (posted.length == 1) {
+        c.cancel();
+        throw PinTreeNotRecorded(Exception('disk'));
+      }
+    });
+    c = cubit();
+    await c.start();
+    final bundles = (c.state as PinTreeReview).prepared.bundles;
+
+    await c.confirm();
+
+    expect(c.state, isA<PinTreeDone>());
+    expect(posted, bundles);
+  });
+
   test('only the latest reading of the cost is shown', () async {
     final c = cubit();
     await c.start();

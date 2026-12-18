@@ -379,8 +379,12 @@ class PinTreeCubit extends Cubit<PinTreeState> {
       );
       // Nothing posted and the user canceled: canceled, whatever stopped
       // the first bundle (a key check that failed after the cancel too).
+      // A bundle posted but not recorded is out: the copy goes on.
       if (failure is PinTreePostCanceled ||
-          (failure != null && i == 0 && _postCanceled)) {
+          (failure != null &&
+              failure is! PinTreeNotRecorded &&
+              i == 0 &&
+              _postCanceled)) {
         if (!isClosed) emit(const PinTreeCanceled());
         return;
       }
@@ -439,7 +443,10 @@ class PinTreeCubit extends Cubit<PinTreeState> {
       lastError = await _tryPost(bundle, review, profile,
           headers: headers, isCanceled: isCanceled);
       if (lastError == null) return null;
-      if (!_mayPass(lastError) || attempt == postAttempts) {
+      // Canceled while nothing is out: no second try.
+      if (!_mayPass(lastError) ||
+          attempt == postAttempts ||
+          (isCanceled?.call() ?? false)) {
         return lastError;
       }
       await Future.delayed(retryDelay * (1 << (attempt - 1)));
