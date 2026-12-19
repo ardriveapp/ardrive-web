@@ -277,11 +277,13 @@ class _PinTreeDialogState extends State<PinTreeDialog> {
   Widget _writeFailed(PinTreeWriteFailed state) {
     final l10n = appLocalizationsOf(context);
     final cubit = context.read<PinTreeCubit>();
-    final message = state.paymentRefused
-        ? l10n.pinTreePaymentRefused
-        : state.rateLimited
-            ? l10n.pinTreeRateLimited
-            : state.reason.message(l10n);
+    final message = state.walletChanged
+        ? l10n.pinTreeWalletChanged
+        : state.paymentRefused
+            ? l10n.pinTreePaymentRefused
+            : state.rateLimited
+                ? l10n.pinTreeRateLimited
+                : state.reason.message(l10n);
     return ArDriveStandardModalNew(
       title: l10n.pinTreeStopped,
       content: _body([

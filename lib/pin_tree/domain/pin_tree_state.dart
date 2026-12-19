@@ -165,6 +165,7 @@ final class PinTreeWriteFailed extends PinTreeState {
     required this.reason,
     this.paymentRefused = false,
     this.rateLimited = false,
+    this.walletChanged = false,
     this.headers = const {},
   });
 
@@ -179,6 +180,10 @@ final class PinTreeWriteFailed extends PinTreeState {
   /// Turbo asked for fewer requests: try again in a little while.
   final bool rateLimited;
 
+  /// Signed out, or another wallet signed in, after part of the copy was
+  /// posted: the rest is never posted under that session.
+  final bool walletChanged;
+
   /// The payment headers the failed post was sent with: from the latest
   /// quote, which a retry uses again.
   final Map<String, String> headers;
@@ -187,11 +192,18 @@ final class PinTreeWriteFailed extends PinTreeState {
 
   /// A password changed elsewhere or a read-only drive is not fixed by
   /// trying again.
-  bool get canRetry => reason == DriveWriteFailure.other;
+  bool get canRetry => reason == DriveWriteFailure.other && !walletChanged;
 
   @override
-  List<Object?> get props =>
-      [review, posted, reason, paymentRefused, rateLimited, headers];
+  List<Object?> get props => [
+        review,
+        posted,
+        reason,
+        paymentRefused,
+        rateLimited,
+        walletChanged,
+        headers
+      ];
 }
 
 /// Canceled before anything was posted.

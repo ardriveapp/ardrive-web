@@ -8883,5 +8883,6 @@
   "pinTreePinHere": "固定到这里",
   "@pinTreePinHere": {"description": "The folder picker's button: pins into the folder in view."},
   "pinTreePartsSavedOnly": "已保存 {posted}/{total} 部分。",
-  "pinTreeAfterSync": "下次同步后会显示在你的云端硬盘中。"
+  "pinTreeAfterSync": "下次同步后会显示在你的云端硬盘中。",
+  "pinTreeWalletChanged": "你已退出登录或切换了钱包，因此固定已停止。"
 }

@@ -350,7 +350,9 @@ class PinTreeCubit extends Cubit<PinTreeState> {
     if (state case final PinTreeWriteFailed failed when failed.canRetry) {
       final profile = _profile;
       if (profile == null) {
-        emit(const PinTreeCanceled());
+        emit(failed.posted == 0
+            ? const PinTreeCanceled()
+            : _walletChanged(failed.review, failed.posted));
         return;
       }
       if (!failed.review.prepared.isSigned) {
@@ -374,6 +376,14 @@ class PinTreeCubit extends Cubit<PinTreeState> {
     }
   }
 
+  PinTreeWriteFailed _walletChanged(PinTreeReview review, int posted) =>
+      PinTreeWriteFailed(
+        review: review,
+        posted: posted,
+        reason: DriveWriteFailure.other,
+        walletChanged: true,
+      );
+
   /// Posts the bundles from [first] on. Goes on if the cubit is closed
   /// meanwhile: a copy is not left part written for a closed dialog.
   Future<void> _postFrom(
@@ -390,8 +400,11 @@ class PinTreeCubit extends Cubit<PinTreeState> {
     for (var i = first; i < bundles.length; i++) {
       // Signed out, or another wallet signed in, while it ran: nothing more
       // is posted under that session.
+      // Part posted: said, so the user knows part of it is out.
       if (_profile == null) {
-        if (!isClosed) emit(const PinTreeCanceled());
+        if (!isClosed) {
+          emit(i == 0 ? const PinTreeCanceled() : _walletChanged(review, i));
+        }
         return;
       }
       final failure = await _postWithRetries(

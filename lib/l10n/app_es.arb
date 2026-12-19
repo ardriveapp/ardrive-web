@@ -8883,5 +8883,6 @@
   "pinTreePinHere": "Fijar aquí",
   "@pinTreePinHere": {"description": "The folder picker's button: pins into the folder in view."},
   "pinTreePartsSavedOnly": "Se guardaron {posted} de {total} partes.",
-  "pinTreeAfterSync": "Aparecerá en tu unidad tras la próxima sincronización."
+  "pinTreeAfterSync": "Aparecerá en tu unidad tras la próxima sincronización.",
+  "pinTreeWalletChanged": "Cerraste sesión o cambiaste de billetera, así que el anclaje se detuvo."
 }

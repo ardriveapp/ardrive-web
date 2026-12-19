@@ -7262,5 +7262,7 @@
   "pinTreePartsSavedOnly": "{posted} of {total} parts are saved.",
   "@pinTreePartsSavedOnly": {"description": "Parts saved when the copy cannot be finished from here.", "placeholders": {"posted": {"type": "int"}, "total": {"type": "int"}}},
   "pinTreeAfterSync": "It shows in your drive after the next sync.",
-  "@pinTreeAfterSync": {"description": "Done, but this device could not record the copy yet."}
+  "@pinTreeAfterSync": {"description": "Done, but this device could not record the copy yet."},
+  "pinTreeWalletChanged": "You signed out or switched wallets, so pinning stopped.",
+  "@pinTreeWalletChanged": {"description": "Pinning stopped after part of the copy was saved, because the user signed out or another wallet signed in."}
 }

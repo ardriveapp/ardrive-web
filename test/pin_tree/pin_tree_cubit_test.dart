@@ -441,7 +441,11 @@ void main() {
     ));
     await c.retry();
 
-    expect(c.state, isA<PinTreeCanceled>());
+    // Part of it is out: said, and not offered again.
+    final failed = c.state as PinTreeWriteFailed;
+    expect(failed.walletChanged, isTrue);
+    expect(failed.posted, 1);
+    expect(failed.canRetry, isFalse);
     expect(posted, hasLength(1));
   });
 
@@ -454,6 +458,24 @@ void main() {
             beforeSubmit: any(named: 'beforeSubmit'),
             isCanceled: any(named: 'isCanceled'),
           )).thenAnswer(answer);
+
+  test('signing out mid-copy says how much was saved', () async {
+    whenPost((call) async {
+      posted.add(call.positionalArguments.first as PinTreeBundle);
+      if (posted.length == 1) {
+        when(() => profile.state).thenReturn(ProfileLoggingOut());
+      }
+    });
+
+    final c = cubit();
+    await c.start();
+    await c.confirm();
+
+    final failed = c.state as PinTreeWriteFailed;
+    expect(failed.walletChanged, isTrue);
+    expect(failed.posted, 1);
+    expect(posted, hasLength(1));
+  });
 
   test('cancel while the first bundle is signed for posting posts nothing',
       () async {
