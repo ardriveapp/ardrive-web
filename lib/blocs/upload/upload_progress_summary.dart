@@ -13,6 +13,8 @@ class UploadProgressSummary {
     required this.totalSize,
     required this.totalUploaded,
     required this.progress,
+    required this.numberOfPreparedFiles,
+    required this.isPreparing,
   });
 
   factory UploadProgressSummary.from(UploadProgress uploadProgress) {
@@ -22,9 +24,16 @@ class UploadProgressSummary {
     var numberOfUploadedFiles = 0;
     var totalSize = 0;
     var totalUploaded = 0;
+    var numberOfPreparedFiles = 0;
+    var bundleBeingPrepared = false;
 
     for (final task in tasks) {
       final uploaded = isUploaded(task);
+
+      if (task is FileBundleUploadTask) {
+        numberOfPreparedFiles += preparedFiles(task);
+        bundleBeingPrepared |= isBeingPrepared(task);
+      }
 
       final files = task.content?.whereType<ARFSFileUploadMetadata>() ??
           const <ARFSFileUploadMetadata>[];
@@ -65,6 +74,10 @@ class UploadProgressSummary {
       totalSize: totalSize,
       totalUploaded: totalUploaded,
       progress: progress,
+      numberOfPreparedFiles: numberOfPreparedFiles,
+      // Once any data is on its way, the percentage says more.
+      isPreparing:
+          bundleBeingPrepared && totalUploaded == 0 && completeTasks == 0,
     );
   }
 
@@ -73,6 +86,26 @@ class UploadProgressSummary {
   static bool isUploaded(UploadTask task) =>
       task.status == UploadStatus.complete ||
       task.status == UploadStatus.assigningUndername;
+
+  /// Whether [task]'s files are being signed and bundled.
+  static bool isBeingPrepared(FileBundleUploadTask task) =>
+      task.status == UploadStatus.creatingMetadata ||
+      task.status == UploadStatus.creatingBundle;
+
+  /// How many of [task]'s files are signed: the count while they are, all
+  /// of them once the bundle is being made or has its transaction, and none
+  /// otherwise (not started, or stopped before it was signed).
+  static int preparedFiles(FileBundleUploadTask task) {
+    if (task.status == UploadStatus.creatingMetadata) {
+      return task.preparedFiles;
+    }
+
+    if (task.status == UploadStatus.creatingBundle || task.uploadItem != null) {
+      return task.files.length;
+    }
+
+    return 0;
+  }
 
   /// How much of [file] is sent, at the file's own size.
   static int uploadedBytes(ARFSFileUploadMetadata file, UploadTask task) {
@@ -89,6 +122,13 @@ class UploadProgressSummary {
   /// The files' own sizes, in bytes.
   final int totalSize;
   final int totalUploaded;
+
+  /// Files of wallet-paid bundles that are signed, ready to send.
+  final int numberOfPreparedFiles;
+
+  /// Whether files are still being signed and nothing is sent yet. Signing a
+  /// large bundle takes a while, and the percentage does not move during it.
+  final bool isPreparing;
 
   /// From 0 to 1. It is 1 only when every task's data is sent.
   final double progress;

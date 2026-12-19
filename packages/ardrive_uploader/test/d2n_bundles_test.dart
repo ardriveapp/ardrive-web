@@ -409,6 +409,48 @@ void main() {
       verifyNever(() => streamedUpload.send(any(), any(), any()));
     });
 
+    test('counts each file as it is signed, before bundling', () async {
+      final transaction = await _transaction('bundle-tx');
+      when(whenBundled()).thenAnswer((_) async {
+        // All signed by the time the bundle is made.
+        expect(updates.last.preparedFiles, 3);
+        expect(updates.last.status, UploadStatus.creatingBundle);
+        return transaction;
+      });
+
+      await upload(strategy(), await task(['a', 'b', 'c']));
+
+      final whilePreparing = updates
+          .where((t) => t.status == UploadStatus.creatingMetadata)
+          .map((t) => t.preparedFiles);
+      expect(whilePreparing, [0, 1, 2, 3]);
+    });
+
+    test('a cancel while preparing counts nothing after it', () async {
+      var canceled = false;
+      final cancelAfterFirst = UploadFileBundleStrategy(
+        dataBundler: bundler,
+        streamedUploadFactory: streamedUploadFactory,
+        prepareFile: ({
+          required file,
+          required metadata,
+          required wallet,
+          driveKey,
+          bool addThumbnail = true,
+        }) async {
+          canceled = true;
+          return prepare(file: file, metadata: metadata, wallet: wallet);
+        },
+      );
+
+      await expectLater(
+        upload(cancelAfterFirst, await task(['a', 'b']),
+            verifyCancel: () => canceled),
+        throwsA(isA<UploadCanceledException>()),
+      );
+      expect(updates.map((t) => t.preparedFiles), [0]);
+    });
+
     test('prepares one bundle at a time', () async {
       var preparing = 0;
       var mostAtOnce = 0;

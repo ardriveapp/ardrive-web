@@ -166,6 +166,53 @@ void main() {
     );
   });
 
+  testWidgets('signing a wallet bundle shows how many files are ready',
+      (tester) async {
+    ARFSFileUploadMetadata file(String name) => ARFSFileUploadMetadata(
+          size: 100,
+          lastModifiedDate: DateTime.utc(2026, 12, 1),
+          dataContentType: 'application/octet-stream',
+          driveId: 'drive',
+          parentFolderId: 'folder',
+          name: name,
+          id: name,
+          isPrivate: false,
+        );
+    final bundle = FileBundleUploadTask(
+      id: 'bundle',
+      files: [
+        for (final name in ['a.bin', 'b.bin', 'c.bin'])
+          (_FakeIOFile(), file(name)),
+      ],
+      uploadThumbnails: false,
+      status: UploadStatus.creatingMetadata,
+      preparedFiles: 2,
+    );
+    final state = UploadInProgress(
+      progress: UploadProgress(
+        progressInPercentage: 0,
+        totalSize: 300,
+        tasks: {bundle.id: bundle},
+        totalUploaded: 0,
+        numberOfItems: 3,
+        numberOfUploadedItems: 0,
+        hasUploadInProgress: false,
+      ),
+      totalProgress: 0,
+      controller: _MockUploadController(),
+      uploadMethod: UploadMethod.ar,
+    );
+    when(() => cubit.state).thenReturn(state);
+    await pump(
+      tester,
+      UploadInProgressWidget(state: state, onChangeCancelWarning: (_) {}),
+    );
+
+    expect(find.text('Preparing 2 of 3 files'), findsOneWidget);
+    expect(find.text('Preparation done'), findsNWidgets(2));
+    expect(find.text('Preparing'), findsOneWidget);
+  });
+
   testWidgets('canceling asks a real question, and keeping is the primary',
       (tester) async {
     final state = UploadInProgress(

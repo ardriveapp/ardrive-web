@@ -452,9 +452,11 @@ class UploadFileBundleStrategy {
     UploadController controller,
     bool Function() verifyCancel,
   ) async {
-    controller.updateProgress(
-      task: task.copyWith(status: UploadStatus.creatingMetadata),
+    task = task.copyWith(
+      status: UploadStatus.creatingMetadata,
+      preparedFiles: 0,
     );
+    controller.updateProgress(task: task);
 
     final files = <UploadFilePreparation>[];
     for (final (file, metadata) in task.files) {
@@ -469,15 +471,22 @@ class UploadFileBundleStrategy {
         addThumbnail: task.uploadThumbnails &&
             supportedImageTypesForThumbnails.contains(file.contentType),
       ));
+
+      if (verifyCancel()) {
+        throw UploadCanceledException('Upload canceled');
+      }
+
+      // Each file is signed on its own, so the count moves as they are.
+      task = task.copyWith(preparedFiles: files.length);
+      controller.updateProgress(task: task);
     }
 
     if (verifyCancel()) {
       throw UploadCanceledException('Upload canceled');
     }
 
-    controller.updateProgress(
-      task: task.copyWith(status: UploadStatus.creatingBundle),
-    );
+    task = task.copyWith(status: UploadStatus.creatingBundle);
+    controller.updateProgress(task: task);
 
     final bundle = await _dataBundler.createDataBundleForFiles(
       files: files,

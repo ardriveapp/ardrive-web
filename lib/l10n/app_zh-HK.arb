@@ -5683,6 +5683,7 @@
   "@uploadStatusPaused": {
     "description": "Upload status of a file."
   },
+  "preparingNOfMFiles": "正在準備檔案：{prepared}/{total}",
   "uploadStatusPreparing": "準備中",
   "@uploadStatusPreparing": {
     "description": "Upload status of a file."

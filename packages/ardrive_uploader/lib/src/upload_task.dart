@@ -132,9 +132,14 @@ class FileBundleUploadTask extends UploadTask<ARFSUploadMetadata> {
   @override
   final Object? error;
 
+  /// How many of [files] are signed and ready to bundle. Signing takes a
+  /// moment per file, so this is what moves while the bundle is prepared.
+  final int preparedFiles;
+
   FileBundleUploadTask({
     required this.files,
     required this.uploadThumbnails,
+    this.preparedFiles = 0,
     this.uploadItem,
     this.isProgressAvailable = true,
     this.status = UploadStatus.notStarted,
@@ -162,10 +167,12 @@ class FileBundleUploadTask extends UploadTask<ARFSUploadMetadata> {
     UploadTaskCancelToken? cancelToken,
     UploadType? type,
     Object? error,
+    int? preparedFiles,
   }) {
     return FileBundleUploadTask(
       files: files,
       uploadThumbnails: uploadThumbnails,
+      preparedFiles: preparedFiles ?? this.preparedFiles,
       cancelToken: cancelToken ?? this.cancelToken,
       uploadItem: uploadItem ?? this.uploadItem,
       id: id ?? this.id,

@@ -5092,6 +5092,8 @@
   "@uploadStatusInProgress": {"description": "Upload status of a file."},
   "uploadStatusPaused": "Paused",
   "@uploadStatusPaused": {"description": "Upload status of a file."},
+  "preparingNOfMFiles": "Preparing {prepared} of {total} files",
+  "@preparingNOfMFiles": {"description": "Upload progress title while wallet-paid files are signed, before any is sent.", "placeholders": {"prepared": {"type": "int", "example": "37"}, "total": {"type": "int", "example": "125"}}},
   "uploadStatusPreparing": "Preparing",
   "@uploadStatusPreparing": {"description": "Upload status of a file."},
   "uploadStatusEncrypting": "Encrypting",

@@ -2896,8 +2896,12 @@ class UploadInProgressWidget extends StatelessWidget {
           ),
       ],
       width: kLargeDialogWidth,
-      title:
-          '${appLocalizationsOf(context).uploadingNFiles(summary.numberOfFiles)} ${summary.percent}%',
+      title: summary.isPreparing
+          ? appLocalizationsOf(context).preparingNOfMFiles(
+              summary.numberOfPreparedFiles,
+              summary.numberOfFiles,
+            )
+          : '${appLocalizationsOf(context).uploadingNFiles(summary.numberOfFiles)} ${summary.percent}%',
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -2987,6 +2991,13 @@ class UploadInProgressWidget extends StatelessWidget {
                             .uploadProgressNotAvailable;
                       }
 
+                      // A file of a bundle that is signed and waits for the
+                      // rest to be.
+                      bool isSigned(int index) =>
+                          task is FileBundleUploadTask &&
+                          task.status == UploadStatus.creatingMetadata &&
+                          index < task.preparedFiles;
+
                       // Each file at its own size, as on the confirm step. A
                       // folder has no size to show.
                       String? progressTextFor(ARFSUploadMetadata file) {
@@ -3007,7 +3018,7 @@ class UploadInProgressWidget extends StatelessWidget {
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           if (task.content != null)
-                            for (var file in task.content!)
+                            for (final (index, file) in task.content!.indexed)
                               ListTile(
                                 leading: file is ARFSFileUploadMetadata
                                     ? getIconForContentType(
@@ -3049,7 +3060,11 @@ class UploadInProgressWidget extends StatelessWidget {
                                                   children: [
                                                     Flexible(
                                                       child: Text(
-                                                        status,
+                                                        isSigned(index)
+                                                            ? appLocalizationsOf(
+                                                                    context)
+                                                                .uploadStatusPreparationDone
+                                                            : status,
                                                         style: typography
                                                             .paragraphNormal(
                                                           fontWeight:
@@ -3092,11 +3107,14 @@ class UploadInProgressWidget extends StatelessWidget {
                                               progress: task.progress,
                                             ),
                                           ],
-                                          if (!task.isProgressAvailable ||
-                                              task.status ==
-                                                  UploadStatus.creatingBundle ||
-                                              task.status ==
-                                                  UploadStatus.creatingMetadata)
+                                          if (!isSigned(index) &&
+                                              (!task.isProgressAvailable ||
+                                                  task.status ==
+                                                      UploadStatus
+                                                          .creatingBundle ||
+                                                  task.status ==
+                                                      UploadStatus
+                                                          .creatingMetadata))
                                             Flexible(
                                               flex: 2,
                                               child: SizedBox(
