@@ -150,11 +150,13 @@ lib/
 └── utils/                 # Helpers including dependency_injection_utils.dart
 ```
 
-Not all features live under `blocs/`. Newer, self-contained features are top-level
-directories under `lib/` that bundle their own bloc + repository + UI — e.g. `arns/`
-(data/domain/presentation), `sync/`, `turbo/`, `download/`, `sharing/`, `search/`,
-`manifest/`, `drive_explorer/`, `gar/`, `user/`. Follow the layout of the
-nearest comparable feature rather than defaulting to `blocs/`.
+Not all features live under `blocs/`. Most newer features are top-level directories
+under `lib/` (`ls lib/`) that bundle their own bloc + repository + UI, e.g. `arns/`
+(data/domain/presentation), `sync/`, `drive_state/`, `locked_drives/`, `publication/`.
+Model a new feature on the nearest comparable one. Two pairs of names to keep apart:
+`lib/manifest/` and `lib/manifests/` are both live, and the login UI (`LoginBloc`,
+landing, tiles, modals) is in `lib/authentication/login/`, while
+`lib/services/authentication/` holds only the biometrics pieces.
 
 Note: `lib/l10n/` holds the ARB translation files; `lib/l11n/` is unrelated to
 localization despite the name — it holds validation message helpers.
@@ -178,23 +180,9 @@ localization despite the name — it holds validation message helpers.
 
 Note: The `ario_sdk` package requires separate code generation - `scr setup` handles this automatically.
 
-UI is built from `ardrive_ui` (`ArDriveButtonNew`, `ArDriveStandardModalNew`,
-`ArDriveTypographyNew`, `colorTokens`, plus `ArDriveLink`, `ArDriveNotice`, `ArDriveEmptyState`,
-`ArDriveSpinner`, `ArDriveBottomSheet`, `ArDriveCopyField`, `ArDriveSpacing`/`ArDriveRadius`).
-The `New` suffix is historical: the older components it replaced are deleted.
-`test/design_system_guard_test.dart` fails on a literal or Material colour, or a raw
-spinner or progress bar, outside `ardrive_ui`'s style files, except where its lists give a reason.
-`packages/ardrive_ui/README.md` says which piece to use where, including the three button sizes.
-Don't draw a one-off version of something the design system has; if it falls short, fix it there.
-Menus are `ArDriveDropdown`, `ArDriveSubmenu`, `ArDriveMenuAnchor`, `ArDriveChoiceMenu` or
-`ArDriveSelectField`, not Material's, reactive_forms' or flutter_portal's (clicks miss them
-with the accessibility tree on, and the guard test fails on them). They build in the
-navigator's overlay, so their content can't read a page's own providers; see the README's
-Menus section.
-
 ### Database (Drift ORM)
 
-- Main database: `lib/models/database/database.dart` (currently `schemaVersion => 33`)
+- Main database: `lib/models/database/database.dart` (its `schemaVersion` is the current version)
 - Table definitions: `lib/models/tables/*.drift`
 - DAOs: `DriveDao`, `ProfileDao`, `ARNSDao`
 - Drift codegen options live in `build.yaml` (`named_parameters: true`); the same file
@@ -284,9 +272,21 @@ The app supports multiple languages via ARB files in `lib/l10n/`: English, Spani
 
 ### Design System
 
-UI is built from `packages/ardrive_ui`; its README says which components and
-tokens to use. The
-cross-platform standard behind it, in values, is published at
+UI is built from `ardrive_ui` (`ArDriveButtonNew`, `ArDriveStandardModalNew`,
+`ArDriveTypographyNew`, `colorTokens`, plus `ArDriveLink`, `ArDriveNotice`, `ArDriveEmptyState`,
+`ArDriveSpinner`, `ArDriveBottomSheet`, `ArDriveCopyField`, `ArDriveSpacing`/`ArDriveRadius`).
+The `New` suffix is historical: the older components it replaced are deleted.
+`test/design_system_guard_test.dart` fails on a literal or Material colour, or a raw
+spinner or progress bar, outside `ardrive_ui`'s style files, except where its lists give a reason.
+`packages/ardrive_ui/README.md` says which piece to use where, including the three button sizes.
+Don't draw a one-off version of something the design system has; if it falls short, fix it there.
+Menus are `ArDriveDropdown`, `ArDriveSubmenu`, `ArDriveMenuAnchor`, `ArDriveChoiceMenu` or
+`ArDriveSelectField`, not Material's, reactive_forms' or flutter_portal's (clicks miss them
+with the accessibility tree on, and the guard test fails on them). They build in the
+navigator's overlay, so their content can't read a page's own providers; see the README's
+Menus section.
+
+The cross-platform standard behind `ardrive_ui`, in values, is published at
 `https://ardrive.io/brand-kit/design-system.md` from the public-site repo, with
 a machine summary at `https://ardrive.io/brand-kit/agents.json`. A change to a
 token, the type scale or a component's look updates both.
@@ -335,7 +335,31 @@ injecting failures when testing recovery paths.
 - Unit tests use `mocktail` for mocking
 - BLoC tests use `bloc_test` package
 - Test utilities in `test/test_utils/` (fake data generators, mock users, custom matchers, mocked dependencies, fake implementations)
-- `scr test` runs `flutter test` on the main app plus discovers and runs tests in `packages/*/test` directories, also running `flutter analyze` on each package
+- `scr test` (`scripts/run_tests.sh`) runs `flutter test` on the app, then `flutter analyze` and
+  the tests of every `packages/*` with a `test/` directory, `TEST_JOBS` at a time (default 3).
+  `SKIP_APP=1` runs the packages only; `bash tool/ci_test_shard.sh INDEX TOTAL` runs one CI shard.
+
+### Guard tests
+
+Some rules are enforced by tests that scan `lib/` and keep a ratchet: existing exceptions are
+listed with counts that may only go down, each with its reason. When one fails, follow the rule
+rather than adding an exception; when you remove an exception, lower its count.
+
+- `test/state_machine_guard_test.dart`: the state-machine rules above.
+- `test/design_system_guard_test.dart`: colours, spinners and menus come from `ardrive_ui`.
+- `test/core/crypto/drive_write_keys_guard_test.dart`: every write to a private drive takes its
+  key from `DriveWriteKeys` (`lib/core/crypto/drive_write_keys.dart`), which picks the newest
+  drive key, tags the write with `Drive-Key-Id` and keeps the file's `dataKey`. A writer that
+  calls `DriveDao.getDriveKey` itself writes neither, and after a password change can leave a
+  file's contents unreadable.
+- `test/core/crypto/file_keys_guard_test.dart`: every read of a private file's data takes its
+  key from `FileKeys` (`lib/core/crypto/file_keys.dart`). A private page (version 3) carries
+  file keys without a drive key, so a reader that derives a file key itself fails to open its
+  files, or opens more than the page shares.
+- `test/dart2js_try_exit_guard_test.dart`: in async code, leave a `try` that awaits by falling
+  out of it or returning. dart2js miscompiles a `continue` or `break` out of such a `try`: later
+  errors land in its old `catch`. VM tests and `flutter test --platform chrome` pass anyway, so
+  only the web build is wrong.
 
 ### End-user testing in the browser
 `docs/WEB_E2E_TESTING.md` covers testing a real web build in headless Chromium, logged in with the
@@ -350,7 +374,7 @@ only in `~/.config/ardrive-e2e/env`. Never commit, print or upload them, or any 
 password.
 
 ### CI Pipeline
-CI (`.github/workflows/test.yml`) generates code once (`generate`), then runs `flutter analyze`, the app's tests in four shards (`tool/ci_test_shard.sh`), the packages' tests (`SKIP_APP=1 scripts/run_tests.sh`) and `bash tool/browser_tests.sh` in parallel. The final `test-and-lint` job is green only when all of them are. Locally, `scr test` and `bash tool/browser_tests.sh` cover the same ground. A new push to a PR cancels the run for the push before it, and a closed PR's Firebase preview is deleted (`pr-closed.yaml`).
+CI (`.github/workflows/test.yml`) generates code once (`generate`), then runs `flutter analyze`, the app's tests in four shards (`tool/ci_test_shard.sh`), the packages' tests (`SKIP_APP=1 scripts/run_tests.sh`), `bash tool/browser_tests.sh`, and the Node tests of `tool/publication` and `tool/private_app` (`node --test`) in parallel. The final `test-and-lint` job is green only when all of them are. Locally, `scr test`, `bash tool/browser_tests.sh` and those `node --test` runs cover the same ground (the exact commands are in the workflow). A new push to a PR cancels the run for the push before it, and a closed PR's Firebase preview is deleted (`pr-closed.yaml`).
 
 The deploy workflows build the web app with `--dart2js-optimization=O2`, which minifies: a class's name in a release build is not its source name, so never compare `runtimeType.toString()` or a default `toString()` against a string. `docs/WEB_LOAD_TIME.md` covers that and the start-up path (what may run before the first frame, the sign-in panel drawn before the database answers).
 
@@ -360,7 +384,7 @@ The deploy workflows build the web app with `--dart2js-optimization=O2`, which m
 
 ## Design Documents
 
-The `docs/` directory contains internal design documents, including `ArweaveFS.md` (the ArFS file system protocol specification — entity types, transaction tags, privacy model) and implementation plans for sync and upload improvements. Consult these before making changes to sync, ArFS entities, or transaction handling. `docs/BROWSER_WALLET_IDENTITIES.md` holds the Ethereum and Solana sign-in derivations; it is an ArDrive client convention, not part of ArFS.
+The `docs/` directory contains internal design documents, including `ArweaveFS.md` (the ArFS file system protocol specification — entity types, transaction tags, privacy model) and implementation plans for sync and upload improvements. Consult these before making changes to sync, ArFS entities, or transaction handling. Private-drive keys are versioned (ArFS 0.17: the Drive Key entity, the `Drive-Key-Id` tag, the optional `dataKey` in File metadata), which is how a drive password changes; read the "Drive key versions" section of `docs/ArweaveFS.md` before touching private-drive crypto, password change or locked drives. `docs/BROWSER_WALLET_IDENTITIES.md` holds the Ethereum and Solana sign-in derivations; it is an ArDrive client convention, not part of ArFS.
 
 The drive state artifact (a published SQLite file of a drive's parsed state, imported in bulk instead of replaying history; additive to snapshots) is specified in `docs/DRIVE_STATE_ARTIFACT.md`, with bound decisions in `docs/drive-state/DECISIONS.md`, cross-repo status in `docs/drive-state/DELIVERY_PLAN.md`, and the SQLite-format proposal and measurements in `docs/drive-state/SQLITE_ARTIFACT.md`. Users see the word "snapshot" for both the old JSON snapshots and drive state artifacts.
 
@@ -400,6 +424,9 @@ ArNS names (naming deployments, public files and publications; the Names page; r
   `tool/warm_arweave_manifest.sh <manifest-id>`, which also fails on a gateway sending gzip
   bytes without the header. A new upload can 404 on a gateway other than
   turbo-gateway.com for a while after it lands: that's propagation, not a broken deploy.
+- `scr deploy-to-arweave` (`deploy/`) is an older manual upload that nothing in CI calls: it
+  pushes `build/web` and moves an ArNS name with whatever wallet the shell supplies. Releases
+  go through `production.yaml`.
 
 ## Working alongside other agents
 
