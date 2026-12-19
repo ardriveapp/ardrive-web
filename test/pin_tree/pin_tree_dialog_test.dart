@@ -59,7 +59,7 @@ void main() {
   });
 
   Future<void> pump(WidgetTester tester, PinTreeState state,
-      {bool isFolder = false}) async {
+      {bool isFolder = false, VoidCallback? onBack}) async {
     whenListen(cubit, const Stream<PinTreeState>.empty(), initialState: state);
     await tester.pumpWidget(
       ArDriveTheme(
@@ -79,6 +79,7 @@ void main() {
                 destinationName: 'Mine',
                 isFolder: isFolder,
                 onOpen: (id) => opened = id,
+                onBack: onBack,
               ),
             ),
           ),
@@ -125,10 +126,20 @@ void main() {
     expect(find.text('Try again'), findsNothing);
   });
 
+  testWidgets('a failed read goes back to the ID when it can', (tester) async {
+    var back = 0;
+    await pump(tester, const PinTreeReadFailed(PinTreeReadFailure.notFound),
+        onBack: () => back++);
+
+    expect(find.text('Close'), findsNothing);
+    await tester.tap(find.text('Back'));
+    expect(back, 1);
+  });
+
   testWidgets('signing shows how far along, and can be canceled',
       (tester) async {
-    await pump(tester,
-        PinTreeSigning(review: _review(), signed: 25, total: 100));
+    await pump(
+        tester, PinTreeSigning(review: _review(), signed: 25, total: 100));
 
     expect(find.text('Pinning Holiday photos'), findsOneWidget);
     expect(find.text('Signing 25 of 100'), findsOneWidget);

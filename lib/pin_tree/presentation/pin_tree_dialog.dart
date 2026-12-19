@@ -23,6 +23,7 @@ class PinTreeDialog extends StatefulWidget {
     required this.destinationName,
     required this.isFolder,
     this.onOpen,
+    this.onBack,
   });
 
   final String destinationName;
@@ -30,6 +31,10 @@ class PinTreeDialog extends StatefulWidget {
   /// A folder is pinned, not a whole drive: what the reading step says.
   final bool isFolder;
   final void Function(String folderId)? onOpen;
+
+  /// When reading fails, goes back to where the source was chosen instead
+  /// of closing: New pin keeps the ID typed in.
+  final VoidCallback? onBack;
 
   @override
   State<PinTreeDialog> createState() => _PinTreeDialogState();
@@ -125,7 +130,7 @@ class _PinTreeDialogState extends State<PinTreeDialog> {
         ],
       ]),
       actions: [
-        ModalAction(action: cubit.cancel, title: l10n.cancel),
+        ModalAction.dismiss(action: cubit.cancel, title: l10n.cancel),
       ],
     );
   }
@@ -147,7 +152,10 @@ class _PinTreeDialogState extends State<PinTreeDialog> {
       title: l10n.pinTreeCantPin,
       content: _body([_text(message)]),
       actions: [
-        ModalAction(action: _close, title: l10n.close),
+        if (widget.onBack case final onBack?)
+          ModalAction.dismiss(action: onBack, title: l10n.back)
+        else
+          ModalAction.close(action: _close, title: l10n.close),
         if (canRetry) ModalAction(action: cubit.start, title: l10n.tryAgain),
       ],
     );
@@ -183,10 +191,8 @@ class _PinTreeDialogState extends State<PinTreeDialog> {
       primaryEnabled: !state.isLarge || _largeConfirmed,
       subject: ReviewCostSubject.change,
       onUpload: (_) => cubit.confirm(),
-      onCancel: () {
-        cubit.cancel();
-        _close();
-      },
+      // Canceling emits PinTreeCanceled, and the listener closes.
+      onCancel: cubit.cancel,
       funding: TurboCreditsFunding(context, onRefresh: cubit.refreshCost),
       leading: [
         figure(l10n.pinTreeNewFolder, state.folderName),
@@ -227,7 +233,7 @@ class _PinTreeDialogState extends State<PinTreeDialog> {
         _text(line, low: true),
       ]),
       actions: [
-        ModalAction(
+        ModalAction.dismiss(
           action: context.read<PinTreeCubit>().cancel,
           title: l10n.cancel,
           isEnable: canCancel,
@@ -245,7 +251,7 @@ class _PinTreeDialogState extends State<PinTreeDialog> {
         _text(l10n.pinTreeDone(state.folderName, state.fileCount)),
       ]),
       actions: [
-        ModalAction(action: _close, title: l10n.close),
+        ModalAction.close(action: _close, title: l10n.close),
         if (onOpen != null)
           ModalAction(
             action: () {
@@ -277,7 +283,7 @@ class _PinTreeDialogState extends State<PinTreeDialog> {
       ]),
       actions: [
         // Part written: closing leaves it so; Try again finishes it.
-        ModalAction(
+        ModalAction.dismiss(
           action: state.posted == 0 ? cubit.cancel : _close,
           title: l10n.close,
         ),

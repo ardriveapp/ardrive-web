@@ -128,7 +128,11 @@ class _NewPinDialogState extends State<NewPinDialog> {
     });
     final target =
         await PinTargetResolver(context.read<ArweaveService>()).resolve(input);
-    if (!mounted || _controller.text.trim().isEmpty) return;
+    if (!mounted) return;
+    if (_controller.text.trim().isEmpty) {
+      setState(() => _lookingUp = false);
+      return;
+    }
     final l10n = appLocalizationsOf(context);
     setState(() {
       _lookingUp = false;
@@ -167,6 +171,7 @@ class _NewPinDialogState extends State<NewPinDialog> {
             destinationName: destination.name,
             isFolder: target.folderId != null,
             onOpen: widget.onOpen,
+            onBack: () => setState(() => _target = null),
           ),
         );
       default:
