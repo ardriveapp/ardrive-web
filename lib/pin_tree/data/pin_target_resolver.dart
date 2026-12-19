@@ -59,6 +59,12 @@ class PinTargetResolver {
           return const PinTargetUnreachable();
         }
         if (found == null) return const PinTargetNotFound();
+        // A folder link names its drive: the folder must be that drive's,
+        // never one another drive reuses the ID for.
+        if (input case PinFolder(:final driveId)
+            when found.kind != ArFsIdKind.folder || found.driveId != driveId) {
+          return const PinTargetNotFound();
+        }
         if (found.isPrivate) return const PinTargetPrivate();
         return switch (found.kind) {
           ArFsIdKind.drive => PinTreeTarget(driveId: found.driveId),

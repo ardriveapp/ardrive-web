@@ -148,9 +148,10 @@ void main() {
   });
 
   testWidgets('saving shows the part in hand', (tester) async {
+    // One part saved: the second is in hand.
     await pump(tester, PinTreeUploading(review: _review(), posted: 1));
 
-    expect(find.text('Saving part 1 of 2'), findsOneWidget);
+    expect(find.text('Saving part 2 of 2'), findsOneWidget);
   });
 
   testWidgets('done opens the new folder', (tester) async {
@@ -196,5 +197,49 @@ void main() {
 
     expect(find.textContaining('password was changed'), findsOneWidget);
     expect(find.text('Try again'), findsNothing);
+  });
+
+  testWidgets('parts saved with no way to finish here ask for no retry',
+      (tester) async {
+    await pump(
+        tester,
+        PinTreeWriteFailed(
+          review: _review(),
+          posted: 1,
+          reason: DriveWriteFailure.passwordChanged,
+        ));
+
+    expect(find.text('1 of 2 parts are saved.'), findsOneWidget);
+    expect(find.textContaining('Try again to finish'), findsNothing);
+  });
+
+  testWidgets('a later part refused as unpaid offers to add credits',
+      (tester) async {
+    await pump(
+        tester,
+        PinTreeWriteFailed(
+          review: _review(),
+          posted: 1,
+          reason: DriveWriteFailure.other,
+          paymentRefused: true,
+        ));
+
+    expect(find.text('Add credits'), findsOneWidget);
+    expect(find.text('Try again'), findsOneWidget);
+  });
+
+  testWidgets('a copy this device could not record has no folder to open',
+      (tester) async {
+    await pump(
+        tester,
+        const PinTreeDone(
+          folderId: 'copy',
+          folderName: 'Holiday photos',
+          fileCount: 5,
+          recorded: false,
+        ));
+
+    expect(find.textContaining('after the next sync'), findsOneWidget);
+    expect(find.text('Open folder'), findsNothing);
   });
 }

@@ -7258,5 +7258,9 @@
   "pinTreeChooseFolder": "Pin {name} to",
   "@pinTreeChooseFolder": {"description": "Title of the folder picker for Pin to my drive.", "placeholders": {"name": {"type": "String"}}},
   "pinTreePinHere": "Pin here",
-  "@pinTreePinHere": {"description": "The folder picker's button: pins into the folder in view."}
+  "@pinTreePinHere": {"description": "The folder picker's button: pins into the folder in view."},
+  "pinTreePartsSavedOnly": "{posted} of {total} parts are saved.",
+  "@pinTreePartsSavedOnly": {"description": "Parts saved when the copy cannot be finished from here.", "placeholders": {"posted": {"type": "int"}, "total": {"type": "int"}}},
+  "pinTreeAfterSync": "It shows in your drive after the next sync.",
+  "@pinTreeAfterSync": {"description": "Done, but this device could not record the copy yet."}
 }

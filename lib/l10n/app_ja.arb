@@ -8881,5 +8881,7 @@
   "pinTreeChooseFolder": "{name} のピン留め先",
   "@pinTreeChooseFolder": {"description": "Title of the folder picker for Pin to my drive."},
   "pinTreePinHere": "ここにピン留め",
-  "@pinTreePinHere": {"description": "The folder picker's button: pins into the folder in view."}
+  "@pinTreePinHere": {"description": "The folder picker's button: pins into the folder in view."},
+  "pinTreePartsSavedOnly": "{total} 個中 {posted} 個を保存済みです。",
+  "pinTreeAfterSync": "次回の同期後にドライブに表示されます。"
 }

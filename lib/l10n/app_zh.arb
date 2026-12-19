@@ -8881,5 +8881,7 @@
   "pinTreeChooseFolder": "将 {name} 固定到",
   "@pinTreeChooseFolder": {"description": "Title of the folder picker for Pin to my drive."},
   "pinTreePinHere": "固定到这里",
-  "@pinTreePinHere": {"description": "The folder picker's button: pins into the folder in view."}
+  "@pinTreePinHere": {"description": "The folder picker's button: pins into the folder in view."},
+  "pinTreePartsSavedOnly": "已保存 {posted}/{total} 部分。",
+  "pinTreeAfterSync": "下次同步后会显示在你的云端硬盘中。"
 }

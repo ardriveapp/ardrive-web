@@ -385,6 +385,7 @@ class PinTreeCubit extends Cubit<PinTreeState> {
     if (profile == null) return;
     final bundles = review.prepared.bundles;
     emit(PinTreeUploading(review: review, posted: first));
+    var recorded = true;
 
     for (var i = first; i < bundles.length; i++) {
       // Signed out, or another wallet signed in, while it ran: nothing more
@@ -413,6 +414,7 @@ class PinTreeCubit extends Cubit<PinTreeState> {
         return;
       }
       if (failure is PinTreeNotRecorded) {
+        recorded = false;
         // Posted, so never posted again; the next sync records it.
         logger.w('A posted bundle of a pin was not recorded: $failure');
       } else if (failure != null) {
@@ -450,6 +452,7 @@ class PinTreeCubit extends Cubit<PinTreeState> {
       folderId: plan.root.id!,
       folderName: plan.root.name!,
       fileCount: plan.files.length,
+      recorded: recorded,
     ));
   }
 
@@ -464,6 +467,10 @@ class PinTreeCubit extends Cubit<PinTreeState> {
   }) async {
     Object? lastError;
     for (var attempt = 1; attempt <= postAttempts; attempt++) {
+      // Canceled while waiting to try again: no key check, no signature.
+      if (attempt > 1 && (isCanceled?.call() ?? false)) {
+        return const PinTreePostCanceled();
+      }
       lastError = await _tryPost(bundle, review, profile,
           headers: headers, isCanceled: isCanceled);
       if (lastError == null) return null;
@@ -501,6 +508,14 @@ class PinTreeCubit extends Cubit<PinTreeState> {
         wallet: profile.user.wallet,
         destinationDriveId: destinationDriveId,
         headers: headers,
+        // Again once the bundle is signed, which can wait on Wander: the
+        // password may have changed on another device meanwhile.
+        beforeSubmit: review.destination.isPrivate
+            ? () => DriveWriteKeys.refuseOldKey(
+                  destinationDriveId,
+                  profileKey: profile.user.cipherKey,
+                )
+            : null,
         isCanceled: isCanceled,
       );
       return null;

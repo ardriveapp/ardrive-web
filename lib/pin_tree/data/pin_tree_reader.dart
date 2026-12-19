@@ -117,25 +117,28 @@ class PinTreeReader {
     SyncCancellationToken? cancel,
   }) async {
     SourceDatabase? source;
+    PinTreeSource? read;
+    Object? failure;
+    StackTrace? failureStack;
     try {
       source = await _openDatabase();
-      final read = await _read(source, driveId, folderId, onProgress, cancel);
-      // A read canceled at its very end still says nothing.
-      return (cancel?.isCancelled ?? false) ? null : read;
-    } on PinTreeReadException {
-      if (cancel?.isCancelled ?? false) return null;
-      rethrow;
+      read = await _read(source, driveId, folderId, onProgress, cancel);
     } catch (e, s) {
-      if (cancel?.isCancelled ?? false) return null;
-      logger.e('Could not read the source of a pin', e, s);
-      throw PinTreeSourceUnreachable(e);
-    } finally {
-      try {
-        await source?.close();
-      } catch (e) {
-        logger.w('Could not close the source database of a pin: $e');
-      }
+      failure = e;
+      failureStack = s;
     }
+    try {
+      await source?.close();
+    } catch (e) {
+      logger.w('Could not close the source database of a pin: $e');
+    }
+    // Decided after closing: a read canceled at any point, its cleanup
+    // included, says nothing.
+    if (cancel?.isCancelled ?? false) return null;
+    if (failure == null) return read;
+    if (failure is PinTreeReadException) throw failure;
+    logger.e('Could not read the source of a pin', failure, failureStack);
+    throw PinTreeSourceUnreachable(failure);
   }
 
   Future<PinTreeSource?> _read(
@@ -174,6 +177,9 @@ class PinTreeReader {
       ),
     );
 
+    // The read's lower edge: an item mined above it may have been pending
+    // when sync passed, and so not read.
+    final readFrom = await arweave.getCurrentBlockHeight();
     var unread = 0;
     for (var attempt = 1; attempt <= maxAttempts; attempt++) {
       SyncProgress? last;
@@ -198,9 +204,13 @@ class PinTreeReader {
     }
     if (unread > 0) throw PinTreeSourceIncomplete(unread);
 
-    // Asked after the read: an item mined while it ran was read.
-    final pending =
-        await arweave.countUnminedDriveEntities(driveId, drive.ownerAddress);
+    // Asked after the read: anything still pending, or mined since the read
+    // began, may be missing from it. A later try reads it.
+    final pending = await arweave.countUnminedDriveEntities(
+      driveId,
+      drive.ownerAddress,
+      minedAbove: readFrom,
+    );
     if (pending > 0) throw PinTreeSourcePending(pending);
 
     final db = source.db;

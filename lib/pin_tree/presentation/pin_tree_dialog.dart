@@ -2,11 +2,14 @@
 /// source, the review, signing and saving, then done.
 library;
 
+import 'dart:math';
+
 import 'package:ardrive/components/turbo_credits_funding.dart';
 import 'package:ardrive/components/upload_review_dialog.dart';
 import 'package:ardrive/locked_drives/presentation/drive_write_failure_message.dart';
 import 'package:ardrive/pin_tree/domain/pin_tree_cubit.dart';
 import 'package:ardrive/theme/theme.dart';
+import 'package:ardrive/turbo/topup/views/topup_modal.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/filesize.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
@@ -71,8 +74,10 @@ class _PinTreeDialogState extends State<PinTreeDialog> {
           ),
         PinTreeUploading() => _progress(
             state.review,
+            // The part in hand: the one after those saved.
             appLocalizationsOf(context).pinTreeSaving(
-                state.posted, state.review.prepared.bundles.length),
+                min(state.posted + 1, state.review.prepared.bundles.length),
+                state.review.prepared.bundles.length),
             state.posted / state.review.prepared.bundles.length,
             // Only until the first part is out: a copy is never left part
             // written on purpose.
@@ -249,10 +254,15 @@ class _PinTreeDialogState extends State<PinTreeDialog> {
       title: l10n.pinTreeDoneTitle,
       content: _body([
         _text(l10n.pinTreeDone(state.folderName, state.fileCount)),
+        if (!state.recorded) ...[
+          const SizedBox(height: ArDriveSpacing.xs),
+          _text(l10n.pinTreeAfterSync, low: true),
+        ],
       ]),
       actions: [
         ModalAction.close(action: _close, title: l10n.close),
-        if (onOpen != null)
+        // Not recorded here: there is no folder to open until a sync.
+        if (onOpen != null && state.recorded)
           ModalAction(
             action: () {
               _close();
@@ -278,7 +288,12 @@ class _PinTreeDialogState extends State<PinTreeDialog> {
         _text(message),
         if (state.posted > 0) ...[
           const SizedBox(height: ArDriveSpacing.xs),
-          _text(l10n.pinTreePartsSaved(state.posted, state.total), low: true),
+          _text(
+            state.canRetry
+                ? l10n.pinTreePartsSaved(state.posted, state.total)
+                : l10n.pinTreePartsSavedOnly(state.posted, state.total),
+            low: true,
+          ),
         ],
       ]),
       actions: [
@@ -287,6 +302,13 @@ class _PinTreeDialogState extends State<PinTreeDialog> {
           action: state.posted == 0 ? cubit.cancel : _close,
           title: l10n.close,
         ),
+        // Credits bought here keep the dialog, and what's left of the copy,
+        // open: once they land, the rest is posted.
+        if (state.paymentRefused)
+          ModalAction.dismiss(
+            action: () => showTurboTopupModal(context, onSuccess: cubit.retry),
+            title: l10n.addCredits,
+          ),
         if (state.canRetry)
           ModalAction(action: cubit.retry, title: l10n.tryAgain),
       ],

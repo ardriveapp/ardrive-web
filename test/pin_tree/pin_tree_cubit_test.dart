@@ -159,6 +159,7 @@ void main() {
           wallet: any(named: 'wallet'),
           destinationDriveId: any(named: 'destinationDriveId'),
           headers: any(named: 'headers'),
+          beforeSubmit: any(named: 'beforeSubmit'),
           isCanceled: any(named: 'isCanceled'),
         )).thenAnswer((call) async {
       posted.add(call.positionalArguments.first as PinTreeBundle);
@@ -346,6 +347,7 @@ void main() {
           wallet: any(named: 'wallet'),
           destinationDriveId: any(named: 'destinationDriveId'),
           headers: any(named: 'headers'),
+          beforeSubmit: any(named: 'beforeSubmit'),
           isCanceled: any(named: 'isCanceled'),
         )).thenThrow(TurboPaymentRequiredException());
     final c = cubit();
@@ -372,6 +374,7 @@ void main() {
           wallet: any(named: 'wallet'),
           destinationDriveId: any(named: 'destinationDriveId'),
           headers: any(named: 'headers'),
+          beforeSubmit: any(named: 'beforeSubmit'),
           isCanceled: any(named: 'isCanceled'),
         )).thenAnswer((call) async {
       final bundle = call.positionalArguments.first as PinTreeBundle;
@@ -410,6 +413,7 @@ void main() {
           wallet: any(named: 'wallet'),
           destinationDriveId: any(named: 'destinationDriveId'),
           headers: any(named: 'headers'),
+          beforeSubmit: any(named: 'beforeSubmit'),
           isCanceled: any(named: 'isCanceled'),
         )).thenAnswer((call) async {
       if (posted.length == 1 && failures < PinTreeCubit.postAttempts) {
@@ -447,6 +451,7 @@ void main() {
             wallet: any(named: 'wallet'),
             destinationDriveId: any(named: 'destinationDriveId'),
             headers: any(named: 'headers'),
+            beforeSubmit: any(named: 'beforeSubmit'),
             isCanceled: any(named: 'isCanceled'),
           )).thenAnswer(answer);
 
@@ -502,6 +507,8 @@ void main() {
 
     expect(c.state, isA<PinTreeDone>());
     expect(calls, bundles.length);
+    // Not recorded here: no folder to open until the drive syncs.
+    expect((c.state as PinTreeDone).recorded, isFalse);
   });
 
   test('Turbo refusing a later bundle as unpaid prices the rest first',
@@ -691,6 +698,7 @@ void main() {
           wallet: any(named: 'wallet'),
           destinationDriveId: any(named: 'destinationDriveId'),
           headers: any(named: 'headers'),
+          beforeSubmit: any(named: 'beforeSubmit'),
           isCanceled: any(named: 'isCanceled'),
         )).thenAnswer((_) async {
       tries++;
@@ -711,6 +719,8 @@ void main() {
               wallet: any(named: 'wallet'),
               destinationDriveId: any(named: 'destinationDriveId'),
               headers: any(named: 'headers'),
+              beforeSubmit: any(named: 'beforeSubmit'),
+              isCanceled: any(named: 'isCanceled'),
             ))
         .thenThrow(
             const DriveWriteKeyException('changed', passwordChanged: true));
@@ -802,21 +812,28 @@ void main() {
 
     test('while posting does nothing', () async {
       late PinTreeCubit c;
+      var canceledWhilePosting = false;
       when(() => writer.post(
             any(),
             wallet: any(named: 'wallet'),
             destinationDriveId: any(named: 'destinationDriveId'),
             headers: any(named: 'headers'),
+            beforeSubmit: any(named: 'beforeSubmit'),
+            isCanceled: any(named: 'isCanceled'),
           )).thenAnswer((call) async {
         c.cancel();
+        canceledWhilePosting = true;
         posted.add(call.positionalArguments.first as PinTreeBundle);
       });
       c = cubit();
       await c.start();
+      final bundles = (c.state as PinTreeReview).prepared.bundles;
 
       await c.confirm();
 
+      expect(canceledWhilePosting, isTrue);
       expect(c.state, isA<PinTreeDone>());
+      expect(posted, bundles);
     });
   });
 }

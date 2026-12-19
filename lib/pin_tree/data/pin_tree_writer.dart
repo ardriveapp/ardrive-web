@@ -287,9 +287,11 @@ class PinTreeWriter {
   /// bundle is posted whole or not at all, so a failure between bundles
   /// leaves every recorded entity on the network.
   ///
-  /// [headers] are the cost's (`x-paid-by`) for Turbo. [isCanceled] is
-  /// asked last thing before the bundle goes out (signing its outer item
-  /// can wait on Wander's approval); true throws [PinTreePostCanceled].
+  /// [headers] are the cost's (`x-paid-by`) for Turbo. [beforeSubmit] runs
+  /// once the outer item is signed, just before the bundle goes out: signing
+  /// can wait on Wander's approval, and a check made before it (a drive's
+  /// key) may no longer hold. [isCanceled] is asked last of all; true throws
+  /// [PinTreePostCanceled].
   ///
   /// Once the network has the bundle, a failure to record it throws
   /// [PinTreeNotRecorded]: it's written, and must not be posted again.
@@ -298,6 +300,7 @@ class PinTreeWriter {
     required Wallet wallet,
     required String destinationDriveId,
     Map<String, String> headers = const {},
+    Future<void> Function()? beforeSubmit,
     bool Function()? isCanceled,
   }) async {
     // The last word on read-only, however long signing took.
@@ -306,6 +309,7 @@ class PinTreeWriter {
     final String outerId;
     if (usesTurbo) {
       final item = await _arweave.prepareBundledDataItem(dataBundle, wallet);
+      await beforeSubmit?.call();
       _arweave.refuseReadOnlyDrive(destinationDriveId);
       if (isCanceled?.call() ?? false) throw const PinTreePostCanceled();
       await _turbo.postDataItem(
@@ -316,6 +320,7 @@ class PinTreeWriter {
       outerId = item.id;
     } else {
       final tx = await _arweave.prepareDataBundleTx(dataBundle, wallet);
+      await beforeSubmit?.call();
       _arweave.refuseReadOnlyDrive(destinationDriveId);
       if (isCanceled?.call() ?? false) throw const PinTreePostCanceled();
       await _arweave.postTx(tx);

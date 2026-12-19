@@ -2051,12 +2051,14 @@ class ArweaveService {
   /// or a file, with the drive it's in, its owner, and whether it's private.
   /// Null when no entity has that ID.
   ///
-  /// Asks for the newest metadata of each kind by its ID tag. `Drive-Id`,
-  /// `Cipher` and `Drive-Privacy` are tags, readable without a key, so a
-  /// private entity is found and said to be one.
+  /// Asks for the first metadata of each kind by its ID tag: the first
+  /// writer of an ID owns it in ArFS, and anyone can post later metadata
+  /// that reuses the ID in a drive of their own. `Drive-Id`, `Cipher` and
+  /// `Drive-Privacy` are tags, readable without a key, so a private entity
+  /// is found and said to be one.
   Future<ArFsIdLookup?> lookUpArFsId(String id) async {
     String part(String alias, String tag, String type) => '  $alias: '
-        'transactions(first: 1, sort: HEIGHT_DESC, tags: ['
+        'transactions(first: 1, sort: HEIGHT_ASC, tags: ['
         '{ name: "$tag", values: [\$id] }, '
         '{ name: "${EntityTag.entityType}", values: ["$type"] }]) '
         '{ edges { node { id owner { address } tags { name value } } } }';
@@ -2106,11 +2108,13 @@ class ArweaveService {
   /// would miss. Asked with only a lower block bound, the one shape of the
   /// query a gateway answers with unmined transactions included (with an
   /// upper bound, or none, it leaves them out); newest first, so they come
-  /// before the rest.
+  /// before the rest. With [minedAbove], entities mined above that height
+  /// count too.
   Future<int> countUnminedDriveEntities(
     String driveId,
-    String ownerAddress,
-  ) async {
+    String ownerAddress, {
+    int? minedAbove,
+  }) async {
     const query = r'''
 query UnminedDriveEntities($driveId: String!, $owner: String!) {
   transactions(
@@ -2141,7 +2145,11 @@ query UnminedDriveEntities($driveId: String!, $owner: String!) {
     }
     final edges = (jsonDecode(response.body)['data']['transactions']['edges']
         as List<dynamic>);
-    return edges.where((e) => e['node']['block'] == null).length;
+    return edges.where((e) {
+      final block = e['node']['block'];
+      if (block == null) return true;
+      return minedAbove != null && (block['height'] as int) > minedAbove;
+    }).length;
   }
 
   /// Whether the newest metadata [getLatestDriveEntityWithId] read for a

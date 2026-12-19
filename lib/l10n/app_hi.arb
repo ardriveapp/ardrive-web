@@ -8881,5 +8881,7 @@
   "pinTreeChooseFolder": "{name} को यहाँ पिन करें",
   "@pinTreeChooseFolder": {"description": "Title of the folder picker for Pin to my drive."},
   "pinTreePinHere": "यहाँ पिन करें",
-  "@pinTreePinHere": {"description": "The folder picker's button: pins into the folder in view."}
+  "@pinTreePinHere": {"description": "The folder picker's button: pins into the folder in view."},
+  "pinTreePartsSavedOnly": "{total} में से {posted} भाग सहेजे गए हैं।",
+  "pinTreeAfterSync": "अगले सिंक के बाद यह आपकी ड्राइव में दिखेगा।"
 }

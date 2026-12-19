@@ -141,14 +141,19 @@ final class PinTreeDone extends PinTreeState {
     required this.folderId,
     required this.folderName,
     required this.fileCount,
+    this.recorded = true,
   });
 
   final String folderId;
   final String folderName;
   final int fileCount;
 
+  /// False when part of the copy is on the network but this device couldn't
+  /// record it: the drive shows it after its next sync, not now.
+  final bool recorded;
+
   @override
-  List<Object?> get props => [folderId, folderName, fileCount];
+  List<Object?> get props => [folderId, folderName, fileCount, recorded];
 }
 
 /// Writing stopped. When [posted] is more than 0, part of the copy is in the

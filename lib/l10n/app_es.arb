@@ -8881,5 +8881,7 @@
   "pinTreeChooseFolder": "Fijar {name} en",
   "@pinTreeChooseFolder": {"description": "Title of the folder picker for Pin to my drive."},
   "pinTreePinHere": "Fijar aquí",
-  "@pinTreePinHere": {"description": "The folder picker's button: pins into the folder in view."}
+  "@pinTreePinHere": {"description": "The folder picker's button: pins into the folder in view."},
+  "pinTreePartsSavedOnly": "Se guardaron {posted} de {total} partes.",
+  "pinTreeAfterSync": "Aparecerá en tu unidad tras la próxima sincronización."
 }

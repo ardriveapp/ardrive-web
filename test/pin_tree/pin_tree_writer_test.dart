@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/core/upload/metadata_write_cost.dart';
 import 'package:ardrive/models/models.dart';
@@ -435,6 +436,34 @@ void main() {
             destinationDriveId: 'my-drive',
             isCanceled: () => true),
         throwsA(isA<PinTreePostCanceled>()),
+      );
+      verifyNever(() => turbo.postDataItem(
+            dataItem: any(named: 'dataItem'),
+            wallet: any(named: 'wallet'),
+            headers: any(named: 'headers'),
+          ));
+      expect(await db.select(db.fileEntries).get(), isEmpty);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('a check that fails once the outer item is signed posts nothing',
+        () async {
+      final bundleItem = DataItem.withBlobData(data: Uint8List(1))
+        ..setOwner(await wallet.getOwner());
+      await bundleItem.sign(ArweaveSigner(wallet));
+      when(() => arweave.prepareBundledDataItem(any(), any()))
+          .thenAnswer((_) async => bundleItem);
+      final writer =
+          PinTreeWriter(arweave: arweave, turbo: turbo, driveDao: db.driveDao);
+      final prepared = await signedTree(writer);
+
+      await expectLater(
+        writer.post(prepared.bundles.single,
+            wallet: wallet,
+            destinationDriveId: 'my-drive',
+            beforeSubmit: () async => throw const DriveWriteKeyException(
+                'changed',
+                passwordChanged: true)),
+        throwsA(isA<DriveWriteKeyException>()),
       );
       verifyNever(() => turbo.postDataItem(
             dataItem: any(named: 'dataItem'),
