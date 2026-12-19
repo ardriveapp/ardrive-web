@@ -1122,6 +1122,15 @@ void main() {
           onStep: any(named: 'onStep'))).captured.single as PublicationJob;
       expect(job.defaultView, ExplorerViewMode.list);
       expect(job.defaultViewField, isNull);
+
+      final third = cubit();
+      await third.load();
+      third.setDefaultView(ExplorerViewMode.columns);
+      await third.review();
+      await third.publish();
+      job = verify(() => publisher.publish(captureAny(), any(),
+          onStep: any(named: 'onStep'))).captured.single as PublicationJob;
+      expect(job.defaultViewField, 'columns');
     });
 
     test('an update starts from the published page, not from the rule',

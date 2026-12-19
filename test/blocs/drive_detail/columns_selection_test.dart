@@ -67,18 +67,6 @@ void main() {
     );
   }
 
-  DriveDetailCubit buildCubit(String driveId) => DriveDetailCubit(
-        driveId: driveId,
-        profileCubit: profileCubit,
-        driveDao: driveDao,
-        configService: configService,
-        activityTracker: activityTracker,
-        auth: auth,
-        breadcrumbBuilder: breadcrumbBuilder,
-        syncCubit: syncCubit,
-        driveRepository: driveRepository,
-      );
-
   Future<DriveDetailLoadSuccess> loaded(DriveDetailCubit cubit) async {
     for (var i = 0; i < 50; i++) {
       final state = cubit.state;

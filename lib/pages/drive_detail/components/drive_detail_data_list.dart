@@ -155,11 +155,37 @@ class _CollapsingHeader {
   final Widget bareHeader;
 }
 
-/// Whether the explorer shows [state]'s drive as columns. A published page
-/// does not offer them (its views are the list and the gallery), and a phone
-/// never gets here: its layout draws the list.
+/// Whether the explorer shows [state]'s drive as columns. A phone never gets
+/// here: its layout draws the list.
 bool _showsColumns(DriveDetailLoadSuccess state) =>
-    state.viewMode == ExplorerViewMode.columns && !PublicationMode.isOn;
+    state.viewMode == ExplorerViewMode.columns;
+
+/// [columns] under a publication root's header, when there is one. The
+/// columns scroll on their own, so the header does not scroll with them; it
+/// sits above, with the view switch, as it does for the gallery.
+Widget _columnsBelowHeader(
+  BuildContext context,
+  Widget columns,
+  _CollapsingHeader? header,
+  ExplorerViewMode mode,
+) {
+  if (header == null) return columns;
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      header.bareHeader,
+      Align(
+        alignment: AlignmentDirectional.centerEnd,
+        child: ExplorerViewSwitch(
+          mode: mode,
+          onChanged: (mode) =>
+              context.read<DriveDetailCubit>().setViewMode(mode),
+        ),
+      ),
+      Expanded(child: columns),
+    ],
+  );
+}
 
 /// The drive as Finder's columns: one for each folder from the root to the
 /// current one, the deepest being the folder the rest of the explorer is
@@ -194,7 +220,14 @@ Widget _buildDataList(
   Widget emptyState, {
   _CollapsingHeader? collapsingHeader,
 }) {
-  if (_showsColumns(state)) return _buildColumns(context, state);
+  if (_showsColumns(state)) {
+    return _columnsBelowHeader(
+      context,
+      _buildColumns(context, state),
+      collapsingHeader,
+      state.viewMode,
+    );
+  }
   return _buildDataListContent(
     context,
     state.currentFolderContents,
@@ -388,8 +421,6 @@ Widget _buildDataListContent(
                   alignment: AlignmentDirectional.centerEnd,
                   child: ExplorerViewSwitch(
                     mode: viewMode,
-                    // Only a published page's root has this header.
-                    offersColumns: false,
                     onChanged: (mode) =>
                         context.read<DriveDetailCubit>().setViewMode(mode),
                   ),
@@ -623,3 +654,14 @@ Widget buildPublicationRootForTest(
       rowsPerPage: 25,
       collapsingHeader: parts.wide(),
     );
+
+/// A publication root in columns, for tests: [columns] under the header
+/// [parts] builds as the page does.
+@visibleForTesting
+Widget buildPublicationColumnsForTest(
+  BuildContext context, {
+  required Widget columns,
+  required PublicationRootHeader parts,
+}) =>
+    _columnsBelowHeader(
+        context, columns, parts.wide(), ExplorerViewMode.columns);

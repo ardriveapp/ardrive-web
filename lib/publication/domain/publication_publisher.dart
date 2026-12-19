@@ -172,9 +172,10 @@ class PublicationJob {
   /// the gallery: absent reads as the list.
   final ExplorerViewMode defaultView;
 
-  /// `publication.json`'s `defaultView`: set for the gallery, null otherwise.
+  /// `publication.json`'s `defaultView`: set for the gallery and columns, null
+  /// for the list.
   String? get defaultViewField =>
-      defaultView == ExplorerViewMode.gallery ? defaultView.name : null;
+      defaultView == ExplorerViewMode.list ? null : defaultView.name;
   final PublicationLabels labels;
   final UploadMethod method;
 

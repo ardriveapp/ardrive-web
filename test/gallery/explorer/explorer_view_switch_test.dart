@@ -97,17 +97,6 @@ void main() {
       handle.dispose();
     });
 
-    testWidgets('a published page can leave Columns out', (tester) async {
-      await tester.pumpWidget(_host(ExplorerViewSwitch(
-        mode: ExplorerViewMode.list,
-        offersColumns: false,
-        onChanged: (_) {},
-      )));
-      expect(find.byIcon(ArDriveIcons.columns().icon), findsNothing);
-      expect(find.byIcon(ArDriveIcons.listView().icon), findsOneWidget);
-      expect(find.byIcon(ArDriveIcons.galleryGrid().icon), findsOneWidget);
-    });
-
     testWidgets('Tab reaches it; Enter and Space switch; arrows move on',
         (tester) async {
       ExplorerViewMode? picked;

@@ -206,16 +206,20 @@ void main() {
     expect((await loaded(photos)).viewMode, ExplorerViewMode.list);
   });
 
-  test('a published page ignores columns saved for its drive', () async {
+  test('a visitor of a published page can have columns, remembered per drive',
+      () async {
     await insertDrive('work');
-    final store = await LocalKeyValueStore.getInstance();
-    await ExplorerViewModeStore(store).write('work', ExplorerViewMode.columns);
-
     PublicationMode.debugSet('publication.json');
     addTearDown(() => PublicationMode.debugSet(null));
+
     final cubit = buildCubit('work');
     addTearDown(cubit.close);
-    expect((await loaded(cubit)).viewMode, isNot(ExplorerViewMode.columns));
+    await loaded(cubit);
+    await cubit.setViewMode(ExplorerViewMode.columns);
+
+    final again = buildCubit('work');
+    addTearDown(again.close);
+    expect((await loaded(again)).viewMode, ExplorerViewMode.columns);
   });
 
   test('choosing the list again forgets the choice', () async {

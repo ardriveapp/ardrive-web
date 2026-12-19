@@ -16,16 +16,11 @@ class ExplorerViewSwitch extends StatelessWidget {
     required this.mode,
     required this.onChanged,
     this.compact = false,
-    this.offersColumns = true,
   });
 
   final ExplorerViewMode mode;
   final ValueChanged<ExplorerViewMode> onChanged;
   final bool compact;
-
-  /// Whether the Columns segment is there. Off where the view is not offered,
-  /// such as a published page.
-  final bool offersColumns;
 
   @override
   Widget build(BuildContext context) {
@@ -60,12 +55,11 @@ class ExplorerViewSwitch extends StatelessWidget {
           icon: ArDriveIcons.galleryGrid().icon,
           label: l10n.explorerViewGallery,
         ),
-        if (offersColumns)
-          ArDriveIconSegment(
-            value: ExplorerViewMode.columns,
-            icon: ArDriveIcons.columns().icon,
-            label: l10n.explorerViewColumns,
-          ),
+        ArDriveIconSegment(
+          value: ExplorerViewMode.columns,
+          icon: ArDriveIcons.columns().icon,
+          label: l10n.explorerViewColumns,
+        ),
       ],
     );
   }

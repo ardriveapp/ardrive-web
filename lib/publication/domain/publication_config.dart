@@ -718,13 +718,15 @@ String _relativePath(Map<String, dynamic> json, String key, {String? where}) {
   return value;
 }
 
-/// `defaultView`: the gallery only for the exact value `gallery`. Absent,
-/// `list` and anything a newer writer might put there read as the list, so a
-/// page is never refused for it.
+/// `defaultView`: the gallery or columns only for the exact values `gallery`
+/// and `columns`. Absent, `list` and anything a newer writer might put there
+/// read as the list, so a page is never refused for it.
 ExplorerViewMode _defaultView(Map<String, dynamic> json) =>
-    json['defaultView'] == ExplorerViewMode.gallery.name
-        ? ExplorerViewMode.gallery
-        : ExplorerViewMode.list;
+    switch (json['defaultView']) {
+      'gallery' => ExplorerViewMode.gallery,
+      'columns' => ExplorerViewMode.columns,
+      _ => ExplorerViewMode.list,
+    };
 
 DateTime? _optionalDate(Map<String, dynamic> json, String key) {
   final value = _optionalString(json, key);

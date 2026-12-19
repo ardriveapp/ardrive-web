@@ -306,6 +306,14 @@ void main() {
       );
     });
 
+    test('columns opens as columns', () {
+      expect(
+        PublicationConfig.fromJson(_publicJson()..['defaultView'] = 'columns')
+            .defaultView,
+        ExplorerViewMode.columns,
+      );
+    });
+
     test('a value this viewer does not know is a list, never a refusal', () {
       for (final value in ['carousel', 'Gallery', '', 7, null, true, {}]) {
         expect(

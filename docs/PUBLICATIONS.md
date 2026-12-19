@@ -178,12 +178,13 @@ the one ArDrive hands out.
   publisher counted, for the owner's published view; `license` covers
   everything in the publication and is shown in its byline (a UDL adds its
   terms as `params`); `keywords` are also `Keyword` tags on the manifest.
-- `defaultView` is optional: `gallery` or `list`, the view the page opens in
-  (the photo gallery or the table). Absent, `list` and any value a reader
-  does not know are the list, so every page published before the field
+- `defaultView` is optional: `gallery`, `columns` or `list`, the view the page
+  opens in (the photo gallery, Finder-style columns or the table; columns are
+  for desktop and tablet, a phone shows the table). Absent, `list` and any
+  value a reader does not know are the list, so every page published before the field
   existed opens as it always did, and a page is never refused for it. A
   visitor can switch, and the view they pick is kept per drive on their
-  device and wins over this one. Writers write it only for `gallery`. It is
+  device and wins over this one. Writers write it only for `gallery` and `columns`. It is
   additive: `version` stays 1 (2 for a file page, 3 for a private page), as
   for every optional field, because a reader ignores keys it does not know.
   It is a setting, not a name: a private page carries it in its clear
@@ -524,7 +525,7 @@ On a wide screen the form scrolls on its own and the previews stay in view.
 | Cover | Upload or From this drive | At least 1600 × 400; cropped to 4:1 from the middle; JPEG aiming under 100 KiB |
 | Social card | Upload or From this drive | At least 1200 × 630. Until the owner picks one, the card is drawn from the other fields: the cover (or a background tinted from the icon's colour), the icon, title, description, an exact "N files", and ArDrive's mark; Remove goes back to it |
 | License | menu: none, the Creative Commons licences, UDL (with its terms form) | Optional. For everything in the publication; shown in its byline, linked to its definition |
-| Visitors see | List / Gallery | The view the page opens in (`defaultView`). Starts as Gallery when the folder the page opens on is mostly photos and videos (at least 5 items, at least four in five of them images or videos; a subfolder is an item that is not media), otherwise List; a private page always starts as List. An update starts from the published page's own value, not from the rule. Not offered for a file. Visitors can still switch |
+| Visitors see | List / Gallery / Columns | The view the page opens in (`defaultView`). Starts as Gallery when the folder the page opens on is mostly photos and videos (at least 5 items, at least four in five of them images or videos; a subfolder is an item that is not media), otherwise List; a private page always starts as List. An update starts from the published page's own value, not from the rule. Not offered for a file. Visitors can still switch |
 
 Pictures are decoded by the browser (PNG, JPEG, WebP, GIF, up to 20 MB) and
 cropped to the middle. A picture smaller than it is shown says "This image is

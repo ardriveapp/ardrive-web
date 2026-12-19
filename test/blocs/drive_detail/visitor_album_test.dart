@@ -594,6 +594,17 @@ void main() {
       expect((await loaded(cubit)).viewMode, ExplorerViewMode.gallery);
     });
 
+    test('opens in columns when its owner chose them', () async {
+      await insertDrive('page');
+      await addFiles('page', 6, 'application/pdf');
+
+      final cubit =
+          buildCubit('page', publicationDefaultView: ExplorerViewMode.columns);
+      addTearDown(cubit.close);
+
+      expect((await loaded(cubit)).viewMode, ExplorerViewMode.columns);
+    });
+
     test('a private page opens as a gallery when its owner chose one',
         () async {
       await insertDrive('page', privacy: DrivePrivacyTag.private);
