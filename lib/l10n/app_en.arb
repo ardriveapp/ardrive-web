@@ -5545,7 +5545,7 @@
   "@arnsLeaseHasEnded": {"description": "Tooltip on the nav's renewal dot for a name whose lease has ended and is in its grace period."},
   "arnsEndsInDays": "{days, plural, =0{Ends today} =1{Ends in 1 day} other{Ends in {days} days}}",
   "@arnsEndsInDays": {"description": "Names table, under the Lease ends heading: the lease ends soon.", "placeholders": {"days": {"type": "int"}}},
-  "landingWelcome": "Welcome to ArDrive",
+  "landingWelcome": "Welcome",
   "@landingWelcome": {"description": "Title of the sign-in panel."},
   "landingTagline": "The cloud drive that doesn't forget.",
   "@landingTagline": {"description": "Line under the sign-in title."},

@@ -6,6 +6,7 @@ import 'package:ardrive/core/activity_tracker.dart';
 import 'package:ardrive/authentication/login/views/creating_account_view.dart';
 import 'package:ardrive/authentication/login/views/enter_recovery_phrase_view.dart';
 import 'package:ardrive/authentication/login/views/landing_view.dart';
+import 'package:ardrive/components/ardrive_wordmark.dart';
 import 'package:ardrive/authentication/login/views/log_in_view.dart';
 import 'package:ardrive/authentication/login/views/login_page.dart';
 import 'package:ardrive/authentication/login/views/modals/enter_your_password_modal.dart';
@@ -123,6 +124,16 @@ void main() {
 
   List<LoginEvent> added() =>
       verify(() => loginBloc.add(captureAny())).captured.cast<LoginEvent>();
+
+  /// The wordmark says the name, so the greeting does not repeat it.
+  testWidgets('the landing shows the wordmark and says Welcome',
+      (tester) async {
+    await pump(tester, const LandingView());
+
+    expect(find.byType(ArDriveWordmark), findsOneWidget);
+    expect(find.text('Welcome'), findsOneWidget);
+    expect(find.textContaining('Welcome to'), findsNothing);
+  });
 
   /// The version is in Help, not under "Open a drive without logging in".
   testWidgets('the landing says no version', (tester) async {
