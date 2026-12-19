@@ -1,8 +1,8 @@
 // Pinning a drive or folder: New pin and Pin to my drive, cases T-01 to T-06
 // of the 3.0 plan. See docs/WEB_E2E_TESTING.md, "Pinning".
 //
-//   PIN_DEST=<drive id> PIN_SOURCE=<drive id> PIN_FOREIGN=<drive id> \
-//     node pin_tree.js
+//   PIN_DEST=<drive id> PIN_DEST_NAME=<its name> PIN_SOURCE=<drive id> \
+//     PIN_FOREIGN=<drive id> node pin_tree.js
 //
 // Needs launch.js running with the test wallet and login.js done (same
 // E2E_DIR and CDP_PORT as this).
@@ -101,9 +101,9 @@ const WRITE = process.env.PIN_WRITE !== '0';
     hits[hits.length - 1].click();
     return true;
   }, text);
-  // The first node whose label starts with [text]: a picker row, whose
-  // label also carries Public or Private.
-  const activateStarting = async (text) => page.evaluate((wanted) => {
+  // The one picker row named exactly [text], whose label may add its
+  // Public or Private. None, or more than one, is false.
+  const activateRow = async (text) => page.evaluate((wanted) => {
     const all = [];
     const walk = (root) => root.querySelectorAll('*').forEach((e) => {
       if (e.tagName === 'FLT-SEMANTICS') all.push(e);
@@ -111,9 +111,11 @@ const WRITE = process.env.PIN_WRITE !== '0';
     });
     walk(document);
     const label = (e) => (e.getAttribute('aria-label') || e.innerText || '').trim().replace(/\s+/g, ' ');
-    const hits = all.filter((e) => label(e).startsWith(wanted));
-    if (!hits.length) return false;
-    hits[hits.length - 1].click();
+    const rowNamed = (l) => l === wanted
+      || ['Public', 'Private'].some((p) => l === `${wanted} ${p}`);
+    const hits = all.filter((e) => rowNamed(label(e)));
+    if (hits.length !== 1) return false;
+    hits[0].click();
     return true;
   }, text);
   const press = async (text) => check(`press ${text}`, await activate(text));
@@ -211,7 +213,7 @@ const WRITE = process.env.PIN_WRITE !== '0';
   // root is then the folder Pin here uses. A drive not synced on this
   // device shows Sync first.
   await check(`open ${DEST_NAME} in the picker`,
-    await activateStarting(DEST_NAME));
+    await activateRow(DEST_NAME));
   const pinHere = async () => (await labels()).find((n) => n.label === 'Pin here' && !n.disabled);
   if (!(await until(pinHere, 10000))) {
     await press('Sync');

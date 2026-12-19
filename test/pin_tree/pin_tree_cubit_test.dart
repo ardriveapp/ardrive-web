@@ -620,6 +620,23 @@ void main() {
     await expectLater(beforeSubmit!(), throwsA(isA<Exception>()));
   });
 
+  test('a wallet change while the cost is read shows no review', () async {
+    when(() => costReader.read(
+          itemSizes: any(named: 'itemSizes'),
+          arBundles: any(named: 'arBundles'),
+          wallet: any(named: 'wallet'),
+          walletBalance: any(named: 'walletBalance'),
+          refusedByTurbo: any(named: 'refusedByTurbo'),
+        )).thenAnswer((_) async {
+      when(() => profile.state).thenReturn(ProfileLoggingOut());
+      return _cost(covered: true);
+    });
+    final c = cubit();
+    await c.start();
+
+    expect(c.state, isA<PinTreeCanceled>());
+  });
+
   test('no one signed in when the dialog opens: canceled', () async {
     when(() => profile.state).thenReturn(ProfileLoggingOut());
     final c = cubit();

@@ -232,6 +232,11 @@ class PinTreeCubit extends Cubit<PinTreeState> {
     final cost = await _readCost(review, profile, from: 0);
     // Only onto the review it was read for, if it's still the latest.
     if (isClosed || state != review || review.quote != _quotes) return;
+    // The wallet changed while the cost was read: not that wallet's review.
+    if (_profile == null) {
+      emit(const PinTreeCanceled());
+      return;
+    }
     emit(PinTreeReview(
       prepared: review.prepared,
       destination: review.destination,
