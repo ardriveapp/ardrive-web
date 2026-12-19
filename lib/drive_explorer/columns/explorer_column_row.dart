@@ -87,7 +87,6 @@ class _ExplorerColumnRowState extends State<ExplorerColumnRow> {
 
     final isFolder = item is FolderDataTableItem;
     final showMenu = _hover || chosen || _menuOpen;
-    final parts = splitNameForMiddle(item.name);
     final nameStyle = typography.paragraphNormal(
       color: tokens.textHigh,
       fontWeight:
@@ -102,34 +101,28 @@ class _ExplorerColumnRowState extends State<ExplorerColumnRow> {
           child: ArDriveTooltip(
             message: item.name,
             child: LayoutBuilder(
-              builder: (context, constraints) => Row(
-                children: [
-                  Flexible(
-                    child: Text(
-                      parts.head,
-                      style: nameStyle,
+              builder: (context, constraints) {
+                final scaler = MediaQuery.textScalerOf(context);
+                double measure(String text) => (TextPainter(
+                      text: TextSpan(text: text, style: nameStyle),
+                      textDirection: Directionality.of(context),
+                      textScaler: scaler,
                       maxLines: 1,
-                      softWrap: false,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                    )..layout())
+                        .width;
+                return Text(
+                  fitNameMiddle(
+                    item.name,
+                    isFile: item is FileDataTableItem,
+                    maxWidth: constraints.maxWidth,
+                    measure: measure,
                   ),
-                  // The end of the name is kept whole, up to most of the
-                  // row: a narrow column cuts it too rather than overflow.
-                  if (parts.tail.isNotEmpty)
-                    ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: constraints.maxWidth * 0.6,
-                      ),
-                      child: Text(
-                        parts.tail,
-                        style: nameStyle,
-                        maxLines: 1,
-                        softWrap: false,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                ],
-              ),
+                  style: nameStyle,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.clip,
+                );
+              },
             ),
           ),
         ),

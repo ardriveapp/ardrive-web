@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:characters/characters.dart';
+
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
 import 'package:ardrive/utils/key_value_store.dart';
@@ -77,17 +79,56 @@ Set<String> strongIdsFor({
   return ids;
 }
 
-/// A name split for middle truncation: [head] is cut with an ellipsis when
-/// the row is narrow, [tail] is always shown, so `alfama-sunrise…-02.jpg`
-/// still says which photo it is. A short name is all [head].
-({String head, String tail}) splitNameForMiddle(String name) {
-  if (name.length <= 22) return (head: name, tail: '');
-  final withExtension = RegExp(r'^(.*?)(.{0,10}\.[^.]+)$').firstMatch(name);
-  if (withExtension != null && withExtension.group(1)!.isNotEmpty) {
-    return (head: withExtension.group(1)!, tail: withExtension.group(2)!);
+/// The end a file name keeps whole: its extension, when it has a real one,
+/// which is a dot and one to five letters or digits at the very end. Folders
+/// have none, and `Music.x_logo` is not an extension.
+String realExtensionOf(String name, {required bool isFile}) {
+  if (!isFile) return '';
+  final match = RegExp(r'\.[A-Za-z0-9]{1,5}$').firstMatch(name);
+  // A dot at the very start is a hidden file's name, not an extension.
+  return match == null || match.start == 0 ? '' : match.group(0)!;
+}
+
+/// [name] cut in one place, in the middle, to fit [maxWidth] as [measure]
+/// draws it: whole when it fits, otherwise as much of its start and its end
+/// as fit around a single `…`, the end always carrying a real extension. It
+/// is never cut inside a grapheme (an emoji stays one piece).
+///
+/// The `…` is part of the returned string rather than left to the engine's
+/// text overflow, which does not fall back to another font for it: the app's
+/// font has no `…`, and the engine's own one drew as a gap.
+String fitNameMiddle(
+  String name, {
+  required bool isFile,
+  required double maxWidth,
+  required double Function(String) measure,
+}) {
+  if (measure(name) <= maxWidth) return name;
+  final pieces = name.characters.toList();
+  final extension = realExtensionOf(name, isFile: isFile);
+  final extensionCount = extension.characters.length;
+  final stemCount = pieces.length - extensionCount;
+
+  String build(int kept) {
+    final tailBody = kept ~/ 3;
+    final headCount = kept - tailBody;
+    return '${pieces.take(headCount).join()}…'
+        '${pieces.sublist(stemCount - tailBody, stemCount).join()}$extension';
   }
-  final cut = name.length - 8;
-  return (head: name.substring(0, cut), tail: name.substring(cut));
+
+  // The most that can be kept and still be a cut at all.
+  var low = 0;
+  var high = stemCount - 1;
+  if (high < 0) return '…$extension';
+  while (low < high) {
+    final mid = (low + high + 1) ~/ 2;
+    if (measure(build(mid)) <= maxWidth) {
+      low = mid;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return build(low);
 }
 
 /// Type to select: letters typed close together make one search, a pause

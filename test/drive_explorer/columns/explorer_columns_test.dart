@@ -378,15 +378,34 @@ void main() {
       expect(find.text('empty1'), findsOneWidget);
     });
 
-    columnsTest('a long name is cut in the middle and keeps its end',
+    columnsTest(
+        'a long name is cut once, with a real ellipsis, and keeps its end',
         (tester) async {
-      await tester.runAsync(() => (db.update(db.fileEntries)
-            ..where((t) => t.id.equals('root0')))
-          .write(const FileEntriesCompanion(
-              name: Value('alfama-sunrise-over-the-rooftops-02.jpg'))));
+      await tester.runAsync(() async {
+        await (db.update(db.fileEntries)..where((t) => t.id.equals('root0')))
+            .write(const FileEntriesCompanion(
+                name: Value('A Quiet Moment_MattJohnsonMusic.x_VIDEO.mp4')));
+        await (db.update(db.folderEntries)..where((t) => t.id.equals('empty0')))
+            .write(const FolderEntriesCompanion(
+                name: Value(
+                    '1986 ALBUM\u{1F3B5}A Quiet Moment_MattJohnsonMusic.x \u{1F3B5}')));
+      });
       await show(tester, app());
-      expect(find.text('ooftops-02.jpg'), findsOneWidget);
-      expect(find.text('alfama-sunrise-over-the-r'), findsOneWidget);
+
+      String shownOf(String end) => tester
+          .widgetList<Text>(find.byType(Text))
+          .map((t) => t.data ?? '')
+          .firstWhere((t) => t.contains('…') && t.endsWith(end));
+
+      final file = shownOf('.mp4');
+      expect(file.split('…'), hasLength(2));
+      expect(file.endsWith('.mp4'), isTrue);
+
+      // The dot inside a folder's name is not an extension: one cut, and the
+      // end of the name, emoji whole, is what is kept.
+      final folder = shownOf('\u{1F3B5}');
+      expect(folder.split('…'), hasLength(2));
+      expect(folder.endsWith('\u{1F3B5}'), isTrue);
     });
 
     columnsTest('the path row is quiet and the chosen row is strong',

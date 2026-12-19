@@ -1,5 +1,6 @@
 import 'package:ardrive/drive_explorer/columns/columns_logic.dart';
 import 'package:ardrive/utils/key_value_store.dart';
+import 'package:characters/characters.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../gallery/explorer/gallery_test_items.dart';
@@ -64,26 +65,83 @@ void main() {
   });
 
   group('names cut in the middle', () {
-    test('a short name is left whole', () {
-      final parts = splitNameForMiddle('readme.txt');
-      expect(parts.head, 'readme.txt');
-      expect(parts.tail, '');
+    // Every character is 10 wide, so a width is a count.
+    double ten(String text) => text.characters.length * 10.0;
+
+    String fit(String name, int characters, {bool isFile = true}) =>
+        fitNameMiddle(name,
+            isFile: isFile, maxWidth: characters * 10.0, measure: ten);
+
+    const folder =
+        '1986 ALBUM\u{1F3B5}A Quiet Moment_MattJohnsonMusic.x \u{1F3B5}';
+    const logo = '01. ARKIVE - MattJohnsonMusic.x_logo \u{1F3B5}';
+    const video = 'A Quiet Moment_MattJohnsonMusic.x_VIDEO.mp4';
+    const pdf = 'A Quiet Moment of a very long title ER [pdf:a].pdf';
+
+    test('a name that fits is left whole', () {
+      expect(fit('readme.txt', 20), 'readme.txt');
+      expect(fit(video, video.length), video);
     });
 
-    test('a long name keeps its extension and the end of its stem', () {
-      final parts =
-          splitNameForMiddle('alfama-sunrise-over-the-rooftops-02.jpg');
-      expect(parts.tail, 'ooftops-02.jpg');
-      expect(parts.head, 'alfama-sunrise-over-the-r');
-      expect(
-          parts.head + parts.tail, 'alfama-sunrise-over-the-rooftops-02.jpg');
+    test('a real extension is one to five letters or digits at the end', () {
+      expect(realExtensionOf(video, isFile: true), '.mp4');
+      expect(realExtensionOf(pdf, isFile: true), '.pdf');
+      expect(realExtensionOf('a.tar.gz', isFile: true), '.gz');
+      // Not extensions: more than five, a trailing emoji, a folder's dot, a
+      // hidden file's name.
+      expect(realExtensionOf('Music.x_logo', isFile: true), '');
+      expect(realExtensionOf(logo, isFile: true), '');
+      expect(realExtensionOf('v1.2 final', isFile: false), '');
+      expect(realExtensionOf('Music.x', isFile: false), '');
+      expect(realExtensionOf('.gitignore', isFile: true), '');
+      expect(realExtensionOf('archive.abcdef', isFile: true), '');
     });
 
-    test('a long name with no extension keeps its last characters', () {
-      final parts = splitNameForMiddle('a-folder-with-a-very-long-name-indeed');
-      expect(parts.tail, 'e-indeed');
-      expect(parts.tail.length, 8);
-      expect(parts.head + parts.tail, 'a-folder-with-a-very-long-name-indeed');
+    test('a file keeps its extension whole and is cut in one place', () {
+      final shown = fit(video, 20);
+      expect(shown.endsWith('.mp4'), isTrue);
+      expect(shown.split('…'), hasLength(2));
+      expect(shown.characters.length, lessThanOrEqualTo(20));
+      expect(shown.startsWith('A Quiet'), isTrue);
+
+      final inPdf = fit(pdf, 24);
+      expect(inPdf.endsWith('.pdf'), isTrue);
+      expect(inPdf.split('…'), hasLength(2));
+    });
+
+    test('a dot inside the name is not an extension', () {
+      final shown = fit(folder, 24, isFile: false);
+      expect(shown.split('…'), hasLength(2));
+      expect(shown.startsWith('1986 ALBUM'), isTrue);
+      // The end of the name is kept, not a mid-name fragment.
+      expect(shown.endsWith('.x \u{1F3B5}'), isTrue);
+      expect(shown.characters.length, lessThanOrEqualTo(24));
+
+      final inLogo = fit(logo, 20);
+      expect(inLogo.split('…'), hasLength(2));
+      expect(inLogo.endsWith('logo \u{1F3B5}'), isTrue);
+    });
+
+    test('an emoji is never cut in two', () {
+      for (var width = 4; width < folder.characters.length; width++) {
+        final shown = fit(folder, width, isFile: false);
+        for (final unit in shown.runes) {
+          expect(unit, isNot(inInclusiveRange(0xD800, 0xDFFF)));
+        }
+        expect(shown.characters.length, lessThanOrEqualTo(width),
+            reason: 'at $width');
+        expect(shown.split('…').length, lessThanOrEqualTo(2));
+      }
+    });
+
+    test('a wider row keeps more of the name', () {
+      expect(fit(video, 30).characters.length,
+          greaterThan(fit(video, 20).characters.length));
+    });
+
+    test('when nothing fits it is still the ellipsis and the extension', () {
+      expect(fit(video, 1), '….mp4');
+      expect(fit(folder, 1, isFile: false), '…');
     });
   });
 
