@@ -130,6 +130,20 @@ class _ExplorerColumnsState extends State<ExplorerColumns> {
       _anchor = null;
       _loadWidths();
     }
+    // A choice made elsewhere - the panel's next and previous, a search - is
+    // where the keys go on from.
+    final chosenNow = {for (final i in _chosen) i.id};
+    final chosenBefore = {
+      for (final i in old.multiSelected.isNotEmpty
+          ? old.multiSelected
+          : [if (old.selectedItem != null) old.selectedItem!])
+        i.id,
+    };
+    if (chosenNow.isNotEmpty &&
+        !chosenNow.contains(_cursorId) &&
+        chosenNow.difference(chosenBefore).isNotEmpty) {
+      _cursorId = null;
+    }
     _initial.retainAll(widget.folderIds);
     _visibleByFolder.removeWhere((id, _) => !widget.folderIds.contains(id));
     if (_focusColumn != null && _focusColumn! >= widget.folderIds.length) {
@@ -187,11 +201,19 @@ class _ExplorerColumnsState extends State<ExplorerColumns> {
   /// what is chosen there, else the folder that opened the next column.
   String? _cursorIn(int c) {
     final folderId = widget.folderIds[c];
+    // The row the keys last moved to stands until the state catches up with
+    // it: a key pressed before it has would otherwise act on the old choice,
+    // and the ring would sit a step behind the tint.
+    final visible = _visibleByFolder[folderId];
+    if (_cursorId != null &&
+        visible != null &&
+        visible.any((r) => r.id == _cursorId)) {
+      return _cursorId;
+    }
     final here = [
       for (final item in _chosen)
         if (parentFolderOf(item) == folderId) item.id,
     ];
-    if (_cursorId != null && here.contains(_cursorId)) return _cursorId;
     if (here.isNotEmpty) return here.last;
     return c < widget.folderIds.length - 1 ? widget.folderIds[c + 1] : null;
   }
@@ -297,7 +319,12 @@ class _ExplorerColumnsState extends State<ExplorerColumns> {
     if (one != null) unawaited(_chooseOne(c, one, openDetails: openDetails));
   }
 
-  /// Chooses one item. A folder opens its column; a file makes its own
+  /// Chooses one item. `openFolder` is not awaited: it holds the folder's
+  /// subscription and only returns when that ends, so waiting for it kept the
+  /// choice from ever being made. Its start is synchronous - it drops the old
+  /// choice before its first await - so the choice made right after stands.
+  ///
+  /// A folder opens its column; a file makes its own
   /// folder the current one, then shows in the details panel when asked, or
   /// when the panel is open already and follows.
   Future<void> _chooseOne(
@@ -313,11 +340,11 @@ class _ExplorerColumnsState extends State<ExplorerColumns> {
         state is DriveDetailLoadSuccess && state.showSelectedItemDetails;
 
     if (item is FolderDataTableItem) {
-      if (item.id != inView) await cubit.openFolder(folderId: item.id);
+      if (item.id != inView) unawaited(cubit.openFolder(folderId: item.id));
       await cubit.selectDataItem(item, openDetails: panelOpen);
     } else {
       final folderId = widget.folderIds[c];
-      if (folderId != inView) await cubit.openFolder(folderId: folderId);
+      if (folderId != inView) unawaited(cubit.openFolder(folderId: folderId));
       await cubit.selectDataItem(item, openDetails: openDetails || panelOpen);
     }
   }

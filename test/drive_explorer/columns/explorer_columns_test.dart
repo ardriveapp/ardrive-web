@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:ardrive/authentication/ardrive_auth.dart';
@@ -150,13 +151,20 @@ void main() {
     when(() => cubit.state).thenAnswer((_) => stateFor(ids.value));
     when(() => cubit.selectedItems).thenAnswer((_) => multi.value);
     when(() => cubit.selectedItem).thenAnswer((_) => selected.value);
+    // As the real cubit does: dropping the choice is immediate, the folder
+    // in view changes with the database's next answer, and the future does not
+    // complete while the folder is open - it holds the folder's subscription.
     when(() => cubit.openFolder(folderId: any(named: 'folderId')))
-        .thenAnswer((invocation) async {
+        .thenAnswer((invocation) {
       final id = invocation.namedArguments[#folderId] as String;
-      final at = ids.value.indexOf(id);
-      ids.value = at >= 0 ? ids.value.sublist(0, at + 1) : [...ids.value, id];
       selected.value = null;
       panelOpen = false;
+      Timer(const Duration(milliseconds: 1), () {
+        // Every folder of the fixture but the root sits directly in it.
+        final at = ids.value.indexOf(id);
+        ids.value = at >= 0 ? ids.value.sublist(0, at + 1) : ['root', id];
+      });
+      return Completer<void>().future;
     });
     when(() => cubit.selectDataItem(any(),
             openDetails: any(named: 'openDetails'),
@@ -255,7 +263,7 @@ void main() {
     for (var i = 0; i < 3; i++) {
       await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 30)));
-      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 5));
     }
   }
 
@@ -404,6 +412,19 @@ void main() {
           )).called(1);
     });
 
+    columnsTest(
+        'one press on a file of an earlier column closes the later ones and '
+        'chooses it, with the panel', (tester) async {
+      await show(tester, app());
+      await mouse(tester, rowOf('root1'));
+      await settle(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(ids.value, ['root']);
+      expect(selected.value?.id, 'root1');
+      expect(panelOpen, isTrue);
+      expect(toneOf(tester, 'root1'), ColumnRowTone.chosen);
+    });
+
     columnsTest('a file in an earlier column first makes its folder current',
         (tester) async {
       await show(tester, app());
@@ -514,6 +535,58 @@ void main() {
   });
 
   group('keys', () {
+    columnsTest(
+        'ring and choice stay on one row while keys open and close folders',
+        (tester) async {
+      ids.value = ['root'];
+      await show(tester, app());
+      await mouse(tester, rowOf('root0'));
+      await settle(tester);
+
+      bool ringed(String name) =>
+          tester.widget<ExplorerColumnRow>(rowOf(name)).ringed;
+
+      // Up from the first file lands on the folder `nested`, which opens.
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(ids.value, ['root', 'nested']);
+      expect(selected.value?.id, 'nested');
+      expect(toneOf(tester, 'nested'), ColumnRowTone.chosen);
+      expect(ringed('nested'), isTrue);
+      expect(ringed('root0'), isFalse);
+
+      // Up again: the folder above, whose column replaces the last.
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(ids.value, ['root', 'empty1']);
+      expect(selected.value?.id, 'empty1');
+      expect(toneOf(tester, 'empty1'), ColumnRowTone.chosen);
+      expect(ringed('empty1'), isTrue);
+      expect(ringed('nested'), isFalse);
+
+      // And Down goes back one row, not two or none.
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(selected.value?.id, 'nested');
+      expect(ringed('nested'), isTrue);
+      expect(toneOf(tester, 'nested'), ColumnRowTone.chosen);
+    });
+
+    columnsTest('keys pressed before the state answers each act once',
+        (tester) async {
+      ids.value = ['root'];
+      await show(tester, app());
+      await mouse(tester, rowOf('root2'));
+      await settle(tester);
+      // Two presses with no frame between: the second goes on from the first.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowUp);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowUp);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowUp);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowUp);
+      await settle(tester);
+      expect(selected.value?.id, 'root0');
+    });
+
     columnsTest('down and up move the choice in the column', (tester) async {
       ids.value = ['root'];
       await show(tester, app());
