@@ -240,6 +240,12 @@ void main() {
 
     expect(find.text('Cancel this upload?'), findsOneWidget);
     expect(find.text('Warning'), findsNothing);
+    // Paid from the wallet: what is already sending is paid for in full.
+    expect(
+      find.text("Files already sending are paid for in full. If you cancel, "
+          "they won't upload and the AR isn't refunded. Cancel anyway?"),
+      findsOneWidget,
+    );
 
     ArDriveButtonNew button(String label) => tester.widget<ArDriveButtonNew>(
           find.ancestor(

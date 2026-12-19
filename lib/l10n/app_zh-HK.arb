@@ -5651,7 +5651,7 @@
   "@uploadCompleteCannotCancel": {
     "description": "Body when the upload finished while the cancel warning was open."
   },
-  "cancelUploadMayStillCharge": "取消此上載仍可能向你的錢包扣費。仍要取消嗎？",
+  "cancelUploadMayStillCharge": "正在傳送的檔案已全數付款。如取消，這些檔案不會上載，AR 亦不會退還。仍要取消嗎？",
   "@cancelUploadMayStillCharge": {
     "description": "Warning before canceling an upload in progress that is paid in AR from the wallet."
   },
