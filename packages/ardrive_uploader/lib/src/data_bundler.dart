@@ -36,6 +36,30 @@ abstract class DataBundler<T> {
     List<Tag>? customBundleTags,
     SecretKey? driveKey,
   });
+
+  /// One bundle of the prepared files, each whole: its metadata, its data and
+  /// its thumbnails, as [fileBundleItems] gives them.
+  Future<T> createDataBundleForFiles({
+    required List<UploadFilePreparation> files,
+    required Wallet wallet,
+    List<Tag>? customBundleTags,
+  });
+}
+
+/// Everything of a prepared file that goes into a bundle, signed: its
+/// metadata, its data, then its thumbnails. A file is never bundled in part,
+/// so a file without its metadata or data is refused.
+List<DataItemResult> fileBundleItems(UploadFilePreparation file) {
+  final metadata = file.metadataSignedDataItemResult;
+  final data = file.dataSignedDataItemResult;
+  if (metadata == null || data == null) {
+    throw StateError('A file is bundled with its metadata and its data');
+  }
+  return [
+    metadata,
+    data,
+    for (final thumbnail in file.thumbnails) thumbnail.dataItem,
+  ];
 }
 
 class DataTransactionBundler implements DataBundler<TransactionResult> {
@@ -174,6 +198,31 @@ class DataTransactionBundler implements DataBundler<TransactionResult> {
     ];
   }
 
+  @override
+  Future<TransactionResult> createDataBundleForFiles({
+    required List<UploadFilePreparation> files,
+    required Wallet wallet,
+    List<Tag>? customBundleTags,
+  }) async {
+    if (files.isEmpty) {
+      throw ArgumentError('A bundle has at least one file');
+    }
+
+    final items = [for (final file in files) ...fileBundleItems(file)];
+
+    await AppInfoServices().loadAppInfo();
+
+    return createDataBundleTransaction(
+      // Only counted: every item is already signed.
+      dataItemFiles: const [],
+      signedDataItemResults: items,
+      wallet: wallet,
+      tags: getBundleTags(AppInfoServices(), customBundleTags)
+          .map((e) => createTag(e.name, e.value))
+          .toList(),
+    );
+  }
+
   Future<TransactionResult> createDataBundleTransaction({
     required final Wallet wallet,
     required final List<DataItemFile> dataItemFiles,
@@ -195,6 +244,8 @@ class DataTransactionBundler implements DataBundler<TransactionResult> {
           wallet,
         );
 
+    await verifyDataItemSizes(dataItemList);
+
     final dataBundleTaskEither =
         createDataBundleTaskEither(TaskEither.of(dataItemList));
 
@@ -204,13 +255,12 @@ class DataTransactionBundler implements DataBundler<TransactionResult> {
         throw l;
       },
       (r) async {
-        int size = 0;
+        // The header gives each item its declared size, and every item was
+        // just read and found to be that size, so this is the bundle's real
+        // length without reading it all again.
+        final size = r.dataBundleStreamSize;
 
-        await for (var chunk in r.stream()) {
-          size += chunk.length;
-        }
-
-        print('Size of the bundled data item: $size bytes');
+        logger.d('Size of the bundled data item: $size bytes');
 
         final uploadCost = await costCalculator.calculateCost(totalSize: size);
 
@@ -255,6 +305,16 @@ class BDIDataBundler implements DataBundler<DataItemResult> {
   final ARFSUploadMetadataGenerator metadataGenerator;
 
   BDIDataBundler(this.metadataGenerator);
+
+  /// Turbo takes each file as its own data items, never several in one.
+  @override
+  Future<DataItemResult> createDataBundleForFiles({
+    required List<UploadFilePreparation> files,
+    required Wallet wallet,
+    List<Tag>? customBundleTags,
+  }) {
+    throw UnsupportedError('Files are bundled together only for the network');
+  }
 
   @override
   Future<DataItemResult> createDataBundle({
@@ -1015,6 +1075,26 @@ Future<DataItemResult> _getDataItemResult({
 }
 
 @override
+
+/// Counts every item's bytes against the size it declares.
+///
+/// A bundle's header gives each item's size, and a reader finds an item by
+/// adding up the sizes before it. One item longer or shorter than it says
+/// moves every item after it, and those files can't be read. So a bundle is
+/// never made with such an item in it.
+Future<void> verifyDataItemSizes(List<DataItemResult> items) async {
+  for (final item in items) {
+    var size = 0;
+    await for (final chunk in item.streamGenerator()) {
+      size += chunk.length;
+    }
+    if (size != item.dataItemSize) {
+      throw StateError('Data item ${item.id} is $size bytes, '
+          'not the ${item.dataItemSize} it declares');
+    }
+  }
+}
+
 Future<DataItemResult> createDataItemForThumbnail({
   required IOFile file,
   required ThumbnailUploadMetadata metadata,
@@ -1041,7 +1121,8 @@ Future<DataItemResult> createDataItemForThumbnail({
   final taskEither = await createDataItemTaskEither(
     wallet: wallet,
     dataStream: dataGenerator.$1,
-    dataStreamSize: metadata.size,
+    // The bytes it streams: an encrypted thumbnail is longer than the image.
+    dataStreamSize: dataGenerator.$4,
     tags: metadata
         .thumbnailTags()
         .map((e) => createTag(e.name, e.value))

@@ -20,6 +20,8 @@ import 'package:ardrive/utils/filesize.dart';
 import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive/utils/size_utils.dart';
 import 'package:ardrive/utils/upload_plan_utils.dart';
+import 'package:ardrive_uploader/ardrive_uploader.dart'
+    show d2nThumbnailAllowance;
 import 'package:arweave/arweave.dart';
 import 'package:tuple/tuple.dart';
 
@@ -458,12 +460,11 @@ class UploadPaymentEvaluator {
         canUseTurbo: _canUseTurbo,
         onFailure: () => turboUnreachable = true,
       ),
-      sizeUtils.getSizeOfAllBundles(uploadPlanForAR.bundleUploadHandles),
-      sizeUtils.getSizeOfAllV2Files(uploadPlanForAR.fileV2UploadHandles),
+      d2nTransactionSizes(uploadPlanForAR),
     ]);
     turboBalance = parallelResults[0] as TurboBalanceInterface;
-    final arBundleSizes = parallelResults[1] as int;
-    final arFileSizes = parallelResults[2] as int;
+    final arTransactionSizes = parallelResults[1] as List<int>;
+    final arSize = arTransactionSizes.fold(0, (sum, size) => sum + size);
 
     bool isUploadEligibleToTurbo =
         uploadPlanForTurbo.fileV2UploadHandles.isEmpty &&
@@ -476,9 +477,11 @@ class UploadPaymentEvaluator {
     // Calculate AR and Turbo costs in parallel — they're independent.
     final arCostFuture = () async {
       try {
-        return await _uploadCostEstimateCalculatorForAR.calculateCost(
-          totalSize: arBundleSizes + arFileSizes,
-        );
+        // Each transaction on its own, as each is paid for. A price that
+        // cannot be read leaves the whole estimate at zero, which the wallet
+        // cannot pay: never a total that is missing a transaction.
+        return await _uploadCostEstimateCalculatorForAR
+            .calculateCostOfTransactions(arTransactionSizes);
       } catch (e) {
         logger.e('Failed to get AR cost estimate, falling back to zero', e);
         return UploadCostEstimate.zero();
@@ -559,7 +562,7 @@ class UploadPaymentEvaluator {
     if (uploadMethod == UploadMethod.turbo) {
       totalSize = turboBundleSizes;
     } else if (uploadMethod == UploadMethod.ar) {
-      totalSize = arBundleSizes + arFileSizes;
+      totalSize = arSize;
     }
 
     logger.d('Upload payment info prepared with method: $uploadMethod, '
@@ -670,6 +673,30 @@ class UploadPreparation {
     required this.uploadPlansPreparation,
     required this.uploadPaymentInfo,
   });
+}
+
+/// The size of each network transaction an upload paid from the wallet
+/// sends, as [plan] has them: each bundle, with what the quote allows for its
+/// images' thumbnails (see [d2nThumbnailAllowance]), then each file too large
+/// to bundle, as its data and its metadata.
+Future<List<int>> d2nTransactionSizes(UploadPlan plan) async => [
+      for (final bundle in plan.bundleUploadHandles)
+        await bundle.computeBundleSize() +
+            [
+              for (final file in bundle.fileDataItemUploadHandles)
+                _thumbnailBytes(file.entity.dataContentType),
+            ].fold(0, (sum, bytes) => sum + bytes),
+      for (final file in plan.fileV2UploadHandles.values) ...[
+        file.getFileDataSize(),
+        file.getMetadataJSONSize(),
+      ],
+    ];
+
+/// The bytes a file's thumbnails add to its bundle: their data, and an entry
+/// in the bundle's header for each of the two.
+int _thumbnailBytes(String? contentType) {
+  final allowance = d2nThumbnailAllowance(contentType);
+  return allowance == 0 ? 0 : allowance + 2 * 64;
 }
 
 class UploadPaymentInfo {

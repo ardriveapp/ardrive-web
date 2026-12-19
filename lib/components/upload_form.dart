@@ -2625,6 +2625,7 @@ class UploadFailureWidget extends StatelessWidget {
     List<UploadTask> tasks,
     bool isWalletPaid,
   ) {
+    final failedItems = [for (final task in tasks) ...?task.content];
     return ConstrainedBox(
       constraints: const BoxConstraints(
           maxHeight: 256 * 1.5, minWidth: kLargeDialogWidth),
@@ -2660,74 +2661,70 @@ class UploadFailureWidget extends StatelessWidget {
               child: ArDriveScrollBar(
                 child: ListView.builder(
                   shrinkWrap: true,
-                  itemCount: tasks.length,
+                  // Every file of every failed task: a task paid from the
+                  // wallet holds a whole bundle of them.
+                  itemCount: failedItems.length,
                   itemBuilder: (BuildContext context, int index) {
-                    final task = tasks[index];
-
-                    if (task.content != null) {
-                      for (var file in task.content!) {
-                        return ListTile(
-                          leading: file is ARFSFileUploadMetadata
+                    final file = failedItems[index];
+                    return ListTile(
+                      leading: file is ARFSFileUploadMetadata
+                          ? getIconForContentType(
+                              file.dataContentType,
+                              size: 16,
+                            )
+                          : file is ARFSFolderUploadMetatadata
                               ? getIconForContentType(
-                                  file.dataContentType,
+                                  'folder',
                                   size: 16,
                                 )
-                              : file is ARFSFolderUploadMetatadata
-                                  ? getIconForContentType(
-                                      'folder',
-                                      size: 16,
-                                    )
-                                  : null,
-                          contentPadding: EdgeInsets.zero,
-                          title: Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            mainAxisSize: MainAxisSize.max,
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Flexible(
-                                flex: 1,
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      file.name,
-                                      style: ArDriveTypographyNew.of(context)
-                                          .paragraphNormal(
-                                        color: ArDriveTheme.of(context)
-                                            .themeData
-                                            .colorTokens
-                                            .textHigh,
-                                        fontWeight: ArFontWeight.semiBold,
-                                      ),
-                                    ),
-                                    AnimatedSwitcher(
-                                      duration: const Duration(seconds: 1),
-                                      child: Column(
-                                        children: [
-                                          if (file is ARFSFileUploadMetadata)
-                                            Text(
-                                              filesize(file.size),
-                                              style: ArDriveTypographyNew.of(
-                                                      context)
-                                                  .paragraphSmall(
-                                                color: ArDriveTheme.of(context)
-                                                    .themeData
-                                                    .colorTokens
-                                                    .textLow,
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
+                              : null,
+                      contentPadding: EdgeInsets.zero,
+                      title: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.max,
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Flexible(
+                            flex: 1,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  file.name,
+                                  style: ArDriveTypographyNew.of(context)
+                                      .paragraphNormal(
+                                    color: ArDriveTheme.of(context)
+                                        .themeData
+                                        .colorTokens
+                                        .textHigh,
+                                    fontWeight: ArFontWeight.semiBold,
+                                  ),
                                 ),
-                              ),
-                            ],
+                                AnimatedSwitcher(
+                                  duration: const Duration(seconds: 1),
+                                  child: Column(
+                                    children: [
+                                      if (file is ARFSFileUploadMetadata)
+                                        Text(
+                                          filesize(file.size),
+                                          style:
+                                              ArDriveTypographyNew.of(context)
+                                                  .paragraphSmall(
+                                            color: ArDriveTheme.of(context)
+                                                .themeData
+                                                .colorTokens
+                                                .textLow,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                        );
-                      }
-                    }
-                    return const SizedBox();
+                        ],
+                      ),
+                    );
                   },
                 ),
               ),
@@ -2899,8 +2896,12 @@ class UploadInProgressWidget extends StatelessWidget {
           ),
       ],
       width: kLargeDialogWidth,
-      title:
-          '${appLocalizationsOf(context).uploadingNFiles(summary.numberOfFiles)} ${summary.percent}%',
+      title: summary.isPreparing
+          ? appLocalizationsOf(context).preparingNOfMFiles(
+              summary.numberOfPreparedFiles,
+              summary.numberOfFiles,
+            )
+          : '${appLocalizationsOf(context).uploadingNFiles(summary.numberOfFiles)} ${summary.percent}%',
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -2990,6 +2991,16 @@ class UploadInProgressWidget extends StatelessWidget {
                             .uploadProgressNotAvailable;
                       }
 
+                      // A file of a bundle that is signed and waits for the
+                      // rest to be.
+                      // Signed rows stay done while the bundle is built
+                      // from them.
+                      bool isSigned(int index) =>
+                          task is FileBundleUploadTask &&
+                          (task.status == UploadStatus.creatingBundle ||
+                              (task.status == UploadStatus.creatingMetadata &&
+                                  index < task.preparedFiles));
+
                       // Each file at its own size, as on the confirm step. A
                       // folder has no size to show.
                       String? progressTextFor(ARFSUploadMetadata file) {
@@ -3010,7 +3021,7 @@ class UploadInProgressWidget extends StatelessWidget {
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           if (task.content != null)
-                            for (var file in task.content!)
+                            for (final (index, file) in task.content!.indexed)
                               ListTile(
                                 leading: file is ARFSFileUploadMetadata
                                     ? getIconForContentType(
@@ -3052,7 +3063,11 @@ class UploadInProgressWidget extends StatelessWidget {
                                                   children: [
                                                     Flexible(
                                                       child: Text(
-                                                        status,
+                                                        isSigned(index)
+                                                            ? appLocalizationsOf(
+                                                                    context)
+                                                                .uploadStatusPreparationDone
+                                                            : status,
                                                         style: typography
                                                             .paragraphNormal(
                                                           fontWeight:
@@ -3095,11 +3110,14 @@ class UploadInProgressWidget extends StatelessWidget {
                                               progress: task.progress,
                                             ),
                                           ],
-                                          if (!task.isProgressAvailable ||
-                                              task.status ==
-                                                  UploadStatus.creatingBundle ||
-                                              task.status ==
-                                                  UploadStatus.creatingMetadata)
+                                          if (!isSigned(index) &&
+                                              (!task.isProgressAvailable ||
+                                                  task.status ==
+                                                      UploadStatus
+                                                          .creatingBundle ||
+                                                  task.status ==
+                                                      UploadStatus
+                                                          .creatingMetadata))
                                             Flexible(
                                               flex: 2,
                                               child: SizedBox(

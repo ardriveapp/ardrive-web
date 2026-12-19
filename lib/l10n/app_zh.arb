@@ -5651,7 +5651,7 @@
   "@uploadCompleteCannotCancel": {
     "description": "Body when the upload finished while the cancel warning was open."
   },
-  "cancelUploadMayStillCharge": "取消此上传仍可能向你的钱包扣费。仍要取消吗？",
+  "cancelUploadMayStillCharge": "正在发送的文件可能已全额支付。如果取消，这些文件不会上传，AR 也不会退还。仍要取消吗？",
   "@cancelUploadMayStillCharge": {
     "description": "Warning before canceling an upload in progress that is paid in AR from the wallet."
   },
@@ -5683,6 +5683,7 @@
   "@uploadStatusPaused": {
     "description": "Upload status of a file."
   },
+  "preparingNOfMFiles": "正在准备文件：{prepared}/{total}",
   "uploadStatusPreparing": "准备中",
   "@uploadStatusPreparing": {
     "description": "Upload status of a file."

@@ -95,6 +95,96 @@ class FileUploadTask extends UploadTask {
   }
 }
 
+/// Files paid from the wallet that go to the network in one transaction, each
+/// whole: its metadata, its data and its thumbnails. They land together or
+/// not at all. See [groupFilesIntoD2nBundles].
+class FileBundleUploadTask extends UploadTask<ARFSUploadMetadata> {
+  /// The files, each with the metadata it is uploaded under.
+  final List<(IOFile, ARFSFileUploadMetadata)> files;
+
+  /// Whether the files that are images get thumbnails.
+  final bool uploadThumbnails;
+
+  @override
+  final UploadItem? uploadItem;
+
+  @override
+  List<ARFSUploadMetadata>? get content => [for (final f in files) f.$2];
+
+  @override
+  final double progress;
+
+  @override
+  final String id;
+
+  @override
+  bool isProgressAvailable = true;
+
+  @override
+  UploadTaskCancelToken? cancelToken;
+
+  @override
+  final UploadType type = UploadType.d2n;
+
+  @override
+  final SecretKey? encryptionKey;
+
+  @override
+  final Object? error;
+
+  /// How many of [files] are signed and ready to bundle. Signing takes a
+  /// moment per file, so this is what moves while the bundle is prepared.
+  final int preparedFiles;
+
+  FileBundleUploadTask({
+    required this.files,
+    required this.uploadThumbnails,
+    this.preparedFiles = 0,
+    this.uploadItem,
+    this.isProgressAvailable = true,
+    this.status = UploadStatus.notStarted,
+    this.encryptionKey,
+    this.progress = 0,
+    this.cancelToken,
+    String? id,
+    this.error,
+  }) : id = id ?? const Uuid().v4();
+
+  @override
+  UploadStatus status;
+
+  /// [content] and [type] are fixed: they follow from the files, which are
+  /// always sent to the network as one bundle.
+  @override
+  FileBundleUploadTask copyWith({
+    UploadItem? uploadItem,
+    double? progress,
+    bool? isProgressAvailable,
+    UploadStatus? status,
+    String? id,
+    List<ARFSUploadMetadata>? content,
+    SecretKey? encryptionKey,
+    UploadTaskCancelToken? cancelToken,
+    UploadType? type,
+    Object? error,
+    int? preparedFiles,
+  }) {
+    return FileBundleUploadTask(
+      files: files,
+      uploadThumbnails: uploadThumbnails,
+      preparedFiles: preparedFiles ?? this.preparedFiles,
+      cancelToken: cancelToken ?? this.cancelToken,
+      uploadItem: uploadItem ?? this.uploadItem,
+      id: id ?? this.id,
+      progress: progress ?? this.progress,
+      isProgressAvailable: isProgressAvailable ?? this.isProgressAvailable,
+      status: status ?? this.status,
+      encryptionKey: encryptionKey ?? this.encryptionKey,
+      error: error ?? this.error,
+    );
+  }
+}
+
 abstract class UploadTask<T> {
   abstract final String id;
   abstract final UploadItem? uploadItem;

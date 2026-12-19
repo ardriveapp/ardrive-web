@@ -5651,7 +5651,7 @@
   "@uploadCompleteCannotCancel": {
     "description": "Body when the upload finished while the cancel warning was open."
   },
-  "cancelUploadMayStillCharge": "Cancelar esta carga aún puede generar un cobro en tu monedero. ¿Cancelarla de todos modos?",
+  "cancelUploadMayStillCharge": "Es posible que los archivos que ya se están enviando estén pagados por completo. Si cancelas, no se subirán y el AR no se reembolsa. ¿Cancelar de todos modos?",
   "@cancelUploadMayStillCharge": {
     "description": "Warning before canceling an upload in progress that is paid in AR from the wallet."
   },
@@ -5683,6 +5683,7 @@
   "@uploadStatusPaused": {
     "description": "Upload status of a file."
   },
+  "preparingNOfMFiles": "Preparando {prepared} de {total} archivos",
   "uploadStatusPreparing": "Preparando",
   "@uploadStatusPreparing": {
     "description": "Upload status of a file."

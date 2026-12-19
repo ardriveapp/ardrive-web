@@ -19,14 +19,20 @@ class UploadDispatcher {
   /// it without data and charge for a second one.
   final Map<String, UploadFilePreparation> _d2nPreparations = {};
 
+  /// Sends files paid from the wallet, bundled together. Needed only for a
+  /// [FileBundleUploadTask].
+  final UploadFileBundleStrategy? _uploadFileBundleStrategy;
+
   UploadDispatcher({
     required UploadFileStrategy uploadStrategy,
     required DataBundler dataBundler,
     required UploadFolderStructureStrategy uploadFolderStrategy,
     required UploadThumbnailStrategy uploadThumbnailStrategy,
+    UploadFileBundleStrategy? uploadFileBundleStrategy,
   })  : _uploadFolderStrategy = uploadFolderStrategy,
         _uploadThumbnailStrategy = uploadThumbnailStrategy,
-        _uploadFileStrategy = uploadStrategy;
+        _uploadFileStrategy = uploadStrategy,
+        _uploadFileBundleStrategy = uploadFileBundleStrategy;
 
   Future<UploadResult> send({
     required UploadTask task,
@@ -140,6 +146,17 @@ class UploadDispatcher {
         controller.updateProgress(
           task: updatedTask.copyWith(
               status: UploadStatus.complete, content: [updatedTask.metadata]),
+        );
+      } else if (task is FileBundleUploadTask) {
+        final strategy = _uploadFileBundleStrategy;
+        if (strategy == null) {
+          throw StateError('No strategy to send a bundle of files');
+        }
+        await strategy.upload(
+          task: task,
+          wallet: wallet,
+          controller: controller,
+          verifyCancel: verifyCancel,
         );
       } else if (task is FolderUploadTask) {
         await _uploadFolderStrategy.upload(

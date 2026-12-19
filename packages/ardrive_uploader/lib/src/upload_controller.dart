@@ -281,7 +281,7 @@ class _UploadController implements UploadController {
     if (task.content != null) {
       _numberOfItems += task.content!.length;
 
-      if (task is FileUploadTask) {
+      if (task is FileUploadTask || task is FileBundleUploadTask) {
         for (var content in task.content!) {
           final fileMetadata = content as ARFSFileUploadMetadata;
           _totalSize += fileMetadata.size;
@@ -438,6 +438,15 @@ class _UploadController implements UploadController {
             progress: 0,
             cancelToken: null,
             folders: task.folders,
+          ),
+        );
+      } else if (task is FileBundleUploadTask) {
+        // With the transaction it was signed into, which is sent again.
+        addTask(
+          task.copyWith(
+            status: UploadStatus.notStarted,
+            progress: 0,
+            cancelToken: null,
           ),
         );
       }
@@ -649,6 +658,10 @@ class _UploadController implements UploadController {
     if (existingTask?.uploadItem == null && uploadItem != null) {
       if (task is FileUploadTask) {
         _totalSize -= await task.file.length;
+      } else if (task is FileBundleUploadTask) {
+        for (final (file, _) in task.files) {
+          _totalSize -= await file.length;
+        }
       }
       _totalSize += uploadItem.size;
     }

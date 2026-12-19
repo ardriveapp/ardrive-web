@@ -5651,7 +5651,7 @@
   "@uploadCompleteCannotCancel": {
     "description": "Body when the upload finished while the cancel warning was open."
   },
-  "cancelUploadMayStillCharge": "इस अपलोड को रद्द करने पर भी आपके वॉलेट से शुल्क लग सकता है। फिर भी रद्द करें?",
+  "cancelUploadMayStillCharge": "जो फ़ाइलें भेजी जा रही हैं, उनका पूरा भुगतान हो चुका हो सकता है। रद्द करने पर वे अपलोड नहीं होंगी और AR वापस नहीं मिलेगा। फिर भी रद्द करें?",
   "@cancelUploadMayStillCharge": {
     "description": "Warning before canceling an upload in progress that is paid in AR from the wallet."
   },
@@ -5683,6 +5683,7 @@
   "@uploadStatusPaused": {
     "description": "Upload status of a file."
   },
+  "preparingNOfMFiles": "फ़ाइलें तैयार हो रही हैं: {total} में से {prepared}",
   "uploadStatusPreparing": "तैयारी हो रही है",
   "@uploadStatusPreparing": {
     "description": "Upload status of a file."

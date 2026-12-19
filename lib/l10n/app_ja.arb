@@ -5651,7 +5651,7 @@
   "@uploadCompleteCannotCancel": {
     "description": "Body when the upload finished while the cancel warning was open."
   },
-  "cancelUploadMayStillCharge": "このアップロードをキャンセルしても、ウォレットに請求される場合があります。それでもキャンセルしますか？",
+  "cancelUploadMayStillCharge": "送信中のファイルは、すでに全額支払い済みの場合があります。キャンセルするとアップロードされず、ARは返金されません。それでもキャンセルしますか？",
   "@cancelUploadMayStillCharge": {
     "description": "Warning before canceling an upload in progress that is paid in AR from the wallet."
   },
@@ -5683,6 +5683,7 @@
   "@uploadStatusPaused": {
     "description": "Upload status of a file."
   },
+  "preparingNOfMFiles": "ファイルを準備中: {prepared} / {total}",
   "uploadStatusPreparing": "準備中",
   "@uploadStatusPreparing": {
     "description": "Upload status of a file."
