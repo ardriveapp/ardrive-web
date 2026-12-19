@@ -2993,10 +2993,13 @@ class UploadInProgressWidget extends StatelessWidget {
 
                       // A file of a bundle that is signed and waits for the
                       // rest to be.
+                      // Signed rows stay done while the bundle is built
+                      // from them.
                       bool isSigned(int index) =>
                           task is FileBundleUploadTask &&
-                          task.status == UploadStatus.creatingMetadata &&
-                          index < task.preparedFiles;
+                          (task.status == UploadStatus.creatingBundle ||
+                              (task.status == UploadStatus.creatingMetadata &&
+                                  index < task.preparedFiles));
 
                       // Each file at its own size, as on the confirm step. A
                       // folder has no size to show.
