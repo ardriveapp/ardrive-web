@@ -13,6 +13,7 @@ import 'package:ardrive_uploader/src/streamed_upload.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:arweave/arweave.dart';
 import 'package:cryptography/cryptography.dart' hide Cipher;
+import 'package:fpdart/fpdart.dart' show TaskEither;
 import 'package:mocktail/mocktail.dart';
 import 'package:pst/pst.dart';
 import 'package:test/test.dart';
@@ -595,6 +596,52 @@ void main() {
         verifyDataItemSizes([item('a', declares: 40, has: 24)]),
         throwsA(isA<StateError>()),
       );
+    });
+
+    test('the bundle is priced at the length it streams', () async {
+      final costCalculator = MockCostCalculator();
+      final priced = <int>[];
+      when(() =>
+              costCalculator.calculateCost(totalSize: any(named: 'totalSize')))
+          .thenAnswer((invocation) {
+        priced.add(invocation.namedArguments[#totalSize] as int);
+        // Stops here: what is priced is what this test is about.
+        throw StateError('priced');
+      });
+      final bundler = DataTransactionBundler(
+        MockMetadataGenerator(),
+        costCalculator,
+        MockPstService(),
+        MockArweave(),
+      );
+      final items = [
+        item('Ox6ANnxTuOtTD6tnA4jfWrpf4nj5-zh6gAqrmLXRvT8',
+            declares: 1612, has: 1612),
+        item('qrKdhpoxS31UPIUh1tmb8b8v8huDc-ppl8i4meL7ROE',
+            declares: 166272, has: 166272),
+        item('wf4EAPATZTRT1hgWHuX1CgDeCnM9dlUlqEXuvbu7wlY',
+            declares: 0, has: 0),
+      ];
+
+      await expectLater(
+        bundler.createDataBundleTransaction(
+          wallet: wallet,
+          dataItemFiles: const [],
+          tags: const [],
+          signedDataItemResults: items,
+        ),
+        throwsA(isA<StateError>()),
+      );
+
+      final bundle =
+          (await createDataBundleTaskEither(TaskEither.of(items)).run())
+              .getOrElse((e) => throw e);
+      var streamed = 0;
+      await for (final chunk in bundle.stream()) {
+        streamed += chunk.length;
+      }
+      expect(priced, [streamed]);
+      expect(streamed, 32 + 3 * 64 + 1612 + 166272);
     });
 
     test('no bundle is priced, signed or sent with such an item', () async {

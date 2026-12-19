@@ -255,13 +255,12 @@ class DataTransactionBundler implements DataBundler<TransactionResult> {
         throw l;
       },
       (r) async {
-        int size = 0;
+        // The header gives each item its declared size, and every item was
+        // just read and found to be that size, so this is the bundle's real
+        // length without reading it all again.
+        final size = r.dataBundleStreamSize;
 
-        await for (var chunk in r.stream()) {
-          size += chunk.length;
-        }
-
-        print('Size of the bundled data item: $size bytes');
+        logger.d('Size of the bundled data item: $size bytes');
 
         final uploadCost = await costCalculator.calculateCost(totalSize: size);
 
