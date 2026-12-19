@@ -137,8 +137,22 @@ const WRITE = process.env.PIN_WRITE !== '0';
       if ((await labels()).length > 0) return;
     }
   };
-  // The field has focus when the dialog opens, and after an error.
+  // Continue, pressed through the tree, keeps the focus, so the field is
+  // clicked first. It is in a dialog, not a menu, so a mouse click lands.
   const typeId = async (text) => {
+    const field = await page.evaluate(() => {
+      const inputs = [];
+      const walk = (root) => root.querySelectorAll('*').forEach((e) => {
+        if (e.tagName === 'INPUT') inputs.push(e);
+        if (e.shadowRoot) walk(e.shadowRoot);
+      });
+      walk(document);
+      const shown = inputs.map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0);
+      const r = shown[shown.length - 1];
+      return r && { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    });
+    if (field) await page.mouse.click(field.x, field.y);
+    await wait(300);
     await page.keyboard.press('Control+A');
     await page.keyboard.press('Backspace');
     await page.keyboard.insertText(text);
@@ -200,10 +214,23 @@ const WRITE = process.env.PIN_WRITE !== '0';
 
   // T-06: Pin to my drive on another wallet's public drive.
   await openDrive(FOREIGN);
-  await check('the other drive opens', await until(async () =>
-    (await has('Drive actions')) || (await has('Share drive')), 60000));
-  // The drive's menu: the kebab beside its name.
-  const opened = await activate('Drive actions') || await activate('More');
+  await check('the other drive opens', await until(() => has('Show menu'), 60000));
+  // The drive's menu: the kebab beside its name, the topmost Show menu (each
+  // row has one too).
+  const opened = await page.evaluate(() => {
+    const all = [];
+    const walk = (root) => root.querySelectorAll('*').forEach((e) => {
+      if (e.tagName === 'FLT-SEMANTICS') all.push(e);
+      if (e.shadowRoot) walk(e.shadowRoot);
+    });
+    walk(document);
+    const top = all
+      .filter((e) => (e.getAttribute('aria-label') || e.innerText || '').trim() === 'Show menu')
+      .sort((a, b) => a.getBoundingClientRect().y - b.getBoundingClientRect().y)[0];
+    if (!top) return false;
+    top.click();
+    return true;
+  });
   await check('the drive menu opens', opened && await until(() => has('Pin to my drive')));
   await shot('06-drive-menu');
   await press('Pin to my drive');
