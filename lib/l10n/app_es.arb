@@ -8620,6 +8620,7 @@
   "explorerViewColumns": "Columnas",
   "explorerColumnsEmpty": "Carpeta vacía",
   "explorerColumnsLabel": "Carpetas en columnas",
+  "explorerColumnPosition": "{name}, columna {position} de {total}",
   "explorerColumnsResizeHint": "Arrastra para cambiar el tamaño. Haz doble clic para ajustar.",
   "galleryItemCount": "{count, plural, one{1 elemento} other{{count} elementos}}",
   "galleryCouldNotLoad": "No se pudo cargar",

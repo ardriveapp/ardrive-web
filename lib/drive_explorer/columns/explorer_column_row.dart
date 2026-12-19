@@ -195,6 +195,7 @@ class _ExplorerColumnRowState extends State<ExplorerColumnRow> {
                   child: Semantics(
                     label: item.name,
                     selected: chosen,
+                    focused: widget.ringed,
                     button: true,
                     child: ExcludeSemantics(
                       child: Padding(

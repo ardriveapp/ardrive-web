@@ -23,6 +23,8 @@ class ExplorerColumn extends StatefulWidget {
   const ExplorerColumn({
     super.key,
     required this.folderId,
+    required this.position,
+    required this.total,
     required this.drive,
     required this.isOwner,
     required this.hideHidden,
@@ -43,6 +45,11 @@ class ExplorerColumn extends StatefulWidget {
   });
 
   final String folderId;
+
+  /// Which column this is, from 1, and how many there are: said to a screen
+  /// reader with the folder's name.
+  final int position;
+  final int total;
   final Drive drive;
   final bool isOwner;
 
@@ -277,7 +284,11 @@ class _ExplorerColumnState extends State<ExplorerColumn>
       onExit: (_) => setState(() => _hover = false),
       child: Semantics(
         container: true,
-        label: _contents?.folder.name,
+        label: appLocalizationsOf(context).explorerColumnPosition(
+          _contents?.folder.name ?? '',
+          widget.position,
+          widget.total,
+        ),
         child: AnimatedBuilder(
           animation: _in,
           builder: (context, child) => Opacity(

@@ -8620,6 +8620,7 @@
   "explorerViewColumns": "कॉलम",
   "explorerColumnsEmpty": "खाली फ़ोल्डर",
   "explorerColumnsLabel": "कॉलम में फ़ोल्डर",
+  "explorerColumnPosition": "{name}, कॉलम {position} / {total}",
   "explorerColumnsResizeHint": "आकार बदलने के लिए खींचें। फ़िट करने के लिए डबल-क्लिक करें।",
   "galleryItemCount": "{count, plural, one{1 आइटम} other{{count} आइटम}}",
   "galleryCouldNotLoad": "लोड नहीं हो सका",

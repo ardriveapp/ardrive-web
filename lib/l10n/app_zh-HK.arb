@@ -8620,6 +8620,7 @@
   "explorerViewColumns": "分欄",
   "explorerColumnsEmpty": "空資料夾",
   "explorerColumnsLabel": "分欄中的資料夾",
+  "explorerColumnPosition": "{name}，第 {position} 欄，共 {total} 欄",
   "explorerColumnsResizeHint": "拖曳調整大小，雙擊自動符合。",
   "galleryItemCount": "{count, plural, other{{count} 項}}",
   "galleryCouldNotLoad": "無法載入",

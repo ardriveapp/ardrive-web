@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/semantics.dart';
 
 import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/blocs/blocs.dart';
@@ -32,6 +33,23 @@ class _MockSyncCubit extends MockCubit<SyncState> implements SyncCubit {}
 
 class _MockGlobalHideBloc extends MockBloc<GlobalHideEvent, GlobalHideState>
     implements GlobalHideBloc {}
+
+/// The columns, with a field after them when a test needs somewhere for Tab
+/// to go.
+class _Beside extends StatelessWidget {
+  const _Beside({required this.withField, required this.child});
+
+  final bool withField;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => withField
+      ? Column(children: [
+          Expanded(child: child),
+          const SizedBox(width: 200, child: TextField()),
+        ])
+      : child;
+}
 
 class _MemoryStore implements KeyValueStore {
   final values = <String, String>{};
@@ -190,6 +208,7 @@ void main() {
     bool hide = false,
     bool lock = false,
     bool arriving = false,
+    bool withField = false,
   }) =>
       ArDriveTheme(
         themeData: lightTheme(),
@@ -214,23 +233,26 @@ void main() {
                 ],
                 child: Portal(
                   child: Scaffold(
-                    body: ValueListenableBuilder(
-                      valueListenable: ids,
-                      builder: (context, path, _) => ValueListenableBuilder(
-                        valueListenable: selected,
-                        builder: (context, one, _) => ValueListenableBuilder(
-                          valueListenable: multi,
-                          builder: (context, many, _) => ExplorerColumns(
-                            drive: drive,
-                            folderIds: path,
-                            isOwner: true,
-                            selectedItem: one,
-                            multiSelected: many,
-                            hideHidden: hide,
-                            lockMultiSelect: lock,
-                            stillArriving: arriving,
-                            store: store,
-                            now: () => testNow,
+                    body: _Beside(
+                      withField: withField,
+                      child: ValueListenableBuilder(
+                        valueListenable: ids,
+                        builder: (context, path, _) => ValueListenableBuilder(
+                          valueListenable: selected,
+                          builder: (context, one, _) => ValueListenableBuilder(
+                            valueListenable: multi,
+                            builder: (context, many, _) => ExplorerColumns(
+                              drive: drive,
+                              folderIds: path,
+                              isOwner: true,
+                              selectedItem: one,
+                              multiSelected: many,
+                              hideHidden: hide,
+                              lockMultiSelect: lock,
+                              stillArriving: arriving,
+                              store: store,
+                              now: () => testNow,
+                            ),
                           ),
                         ),
                       ),
@@ -841,6 +863,76 @@ void main() {
           of: find.byKey(const ValueKey('column-nested')),
           matching: find.byType(Scrollable));
       expect(tester.state<ScrollableState>(again).position.pixels, before);
+    });
+  });
+
+  group('keyboard and screen readers', () {
+    columnsTest('each column is announced with its folder and its position',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      await show(tester, app());
+      expect(find.bySemanticsLabel('fake-drive-name, column 1 of 2'),
+          findsOneWidget);
+      expect(find.bySemanticsLabel('nested, column 2 of 2'), findsOneWidget);
+
+      // Another column opens: the positions follow.
+      ids.value = ['root', 'nested', 'empty0'];
+      await settle(tester);
+      await settle(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.bySemanticsLabel('fake-drive-name, column 1 of 3'),
+          findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('^empty0, column 3 of 3')),
+          findsOneWidget);
+      handle.dispose();
+    });
+
+    columnsTest('a row says whether it is chosen and where the ring is',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      ids.value = ['root'];
+      await show(tester, app());
+      await mouse(tester, rowOf('root1'));
+      await settle(tester);
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      final node = tester.getSemantics(find.bySemanticsLabel('root2').first);
+      expect(node.hasFlag(SemanticsFlag.isSelected), isTrue);
+      expect(node.hasFlag(SemanticsFlag.isFocused), isTrue);
+      final other = tester.getSemantics(find.bySemanticsLabel('root0').first);
+      expect(other.hasFlag(SemanticsFlag.isSelected), isFalse);
+      handle.dispose();
+    });
+
+    columnsTest('the columns are one tab stop', (tester) async {
+      await show(tester, app(withField: true));
+      final before = FocusManager.instance.primaryFocus;
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      final first = FocusManager.instance.primaryFocus;
+      expect(first, isNot(before));
+      final inside = find.descendant(
+          of: find.byType(ExplorerColumns), matching: find.byType(Focus));
+      expect(
+        inside.evaluate().any((e) => (e.widget as Focus).focusNode == first),
+        isTrue,
+      );
+
+      // Rows and columns are no stops of their own. What follows is the menu
+      // button of the chosen row, which the design system makes a stop for
+      // everything with a menu; one more Tab is out.
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      final second = FocusManager.instance.primaryFocus;
+      final stillIn =
+          inside.evaluate().any((e) => (e.widget as Focus).focusNode == second);
+      if (stillIn) expect(second!.debugLabel, 'menu button');
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      final third = FocusManager.instance.primaryFocus;
+      expect(
+        inside.evaluate().any((e) => (e.widget as Focus).focusNode == third),
+        isFalse,
+      );
     });
   });
 

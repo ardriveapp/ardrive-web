@@ -533,6 +533,8 @@ class _ExplorerColumnsState extends State<ExplorerColumns> {
                     ExplorerColumn(
                       key: ValueKey('column-${ids[c]}'),
                       folderId: ids[c],
+                      position: c + 1,
+                      total: ids.length,
                       drive: widget.drive,
                       isOwner: widget.isOwner,
                       hideHidden: widget.hideHidden,
