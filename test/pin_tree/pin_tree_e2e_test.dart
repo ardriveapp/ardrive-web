@@ -321,9 +321,11 @@ void main() {
         dest: privateDest);
     expect(folderPin, isA<PinTreeDone>());
     // 4. Optionally, a big third-party drive into the private drive.
+    var bigFiles = 0;
     if (bigSource.isNotEmpty) {
       final big = await pinInto(sourceDrive: bigSource, dest: privateDest);
       expect(big, isA<PinTreeDone>());
+      bigFiles = (big as PinTreeDone).fileCount;
     }
 
     // 5. Read the copies back from the network into fresh databases.
@@ -360,8 +362,10 @@ void main() {
       wallet: wallet,
       password: password,
       driveKey: privateDest.driveKey,
-      expectFiles: bigSource.isEmpty ? 2 : 2600,
+      // The Albums copy's two files, and every file of the big source.
+      expectFiles: 2 + bigFiles,
     );
+    expect(privateCopy.files, hasLength(2 + bigFiles));
     final albumsCopy = privateCopy.folders.firstWhere((f) =>
         f.parentFolderId == privateDest.rootFolderId && f.name == 'Albums');
     final yearCopy = privateCopy.folders
