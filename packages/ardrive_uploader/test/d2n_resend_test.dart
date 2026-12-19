@@ -1,6 +1,7 @@
 @TestOn('vm')
 library;
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -196,16 +197,25 @@ void main() {
     late int headerPosts;
     late int chunkPosts;
     late Arweave arweave;
+    // Holds the request to this path open: completes the first completer
+    // when it arrives, answers once the second is completed.
+    late Map<String, (Completer<void>, Completer<void>)> holds;
 
     setUp(() async {
       headerStatus = 200;
       headerPosts = 0;
       chunkPosts = 0;
+      holds = {};
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((request) async {
         final path = request.uri.path;
         final response = request.response;
         await request.drain<void>();
+        final hold = holds[path.endsWith('/status') ? '/status' : path];
+        if (hold != null) {
+          hold.$1.complete();
+          await hold.$2.future;
+        }
         if (path.endsWith('/status')) {
           response.statusCode = statusCode;
         } else if (path == '/tx') {
@@ -254,6 +264,34 @@ void main() {
 
         expect(result.success, isTrue);
         expect((headerPosts, chunkPosts), (0, 1));
+      });
+    }
+
+    for (final (path, moment) in [
+      ('/status', 'the network is asked about it'),
+      ('/tx', 'its header is posted'),
+    ]) {
+      test('a cancel while $moment sends no chunk', () async {
+        statusCode = 404;
+        final arrived = Completer<void>();
+        final answer = Completer<void>();
+        holds[path] = (arrived, answer);
+        final transaction = await _transaction('tx-id');
+        final item = TransactionUploadItem(
+            size: transaction.dataSize, data: transaction);
+        final upload = D2NStreamedUpload(getArweave: () => arweave);
+
+        final sending = upload.send(item, MockWallet(), null).then(
+              (result) => result.success,
+              onError: (_) => false,
+            );
+        await arrived.future;
+        await upload.cancel(item);
+        answer.complete();
+
+        expect(await sending, isFalse);
+        expect(chunkPosts, 0);
+        if (path == '/status') expect(headerPosts, 0);
       });
     }
 

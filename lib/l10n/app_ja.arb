@@ -5651,7 +5651,7 @@
   "@uploadCompleteCannotCancel": {
     "description": "Body when the upload finished while the cancel warning was open."
   },
-  "cancelUploadMayStillCharge": "送信中のファイルはすでに全額支払い済みです。キャンセルするとアップロードされず、ARは返金されません。それでもキャンセルしますか？",
+  "cancelUploadMayStillCharge": "送信中のファイルは、すでに全額支払い済みの場合があります。キャンセルするとアップロードされず、ARは返金されません。それでもキャンセルしますか？",
   "@cancelUploadMayStillCharge": {
     "description": "Warning before canceling an upload in progress that is paid in AR from the wallet."
   },

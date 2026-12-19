@@ -75,9 +75,12 @@ class UploadProgressSummary {
       totalUploaded: totalUploaded,
       progress: progress,
       numberOfPreparedFiles: numberOfPreparedFiles,
-      // Once any data is on its way, the percentage says more.
-      isPreparing:
-          bundleBeingPrepared && totalUploaded == 0 && completeTasks == 0,
+      // Once any data is on its way, the percentage says more. New folders
+      // are made before the files are signed, so a finished folder task
+      // does not count.
+      isPreparing: bundleBeingPrepared &&
+          totalUploaded == 0 &&
+          !tasks.any((t) => t is! FolderUploadTask && isUploaded(t)),
     );
   }
 

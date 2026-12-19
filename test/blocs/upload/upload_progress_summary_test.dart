@@ -124,6 +124,27 @@ void main() {
       expect(summary.numberOfPreparedFiles, 0);
     });
 
+    test('new folders, already made, do not stop it', () {
+      final summary = UploadProgressSummary.from(_progress([
+        _folderTask(),
+        _bundleTask('one', [a, b],
+            status: UploadStatus.creatingMetadata, preparedFiles: 1),
+      ]));
+
+      expect(summary.isPreparing, isTrue);
+      expect(summary.numberOfPreparedFiles, 1);
+    });
+
+    test('stops once a bundle is sent', () {
+      final summary = UploadProgressSummary.from(_progress([
+        _bundleTask('one', [a], status: UploadStatus.complete, signed: true),
+        _bundleTask('two', [c, d],
+            status: UploadStatus.creatingMetadata, preparedFiles: 1),
+      ]));
+
+      expect(summary.isPreparing, isFalse);
+    });
+
     test('stops once any data is on its way', () {
       final summary = UploadProgressSummary.from(_progress([
         _bundleTask('one', [a, b],
