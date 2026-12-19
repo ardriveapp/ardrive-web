@@ -121,15 +121,6 @@ class _ExplorerColumnsState extends State<ExplorerColumns> {
   @override
   void didUpdateWidget(ExplorerColumns old) {
     super.didUpdateWidget(old);
-    if (old.drive.id != widget.drive.id) {
-      _widths.clear();
-      _offsets.clear();
-      _visibleByFolder.clear();
-      _focusColumn = null;
-      _cursorId = null;
-      _anchor = null;
-      _loadWidths();
-    }
     // A choice made elsewhere - the panel's next and previous, a search - is
     // where the keys go on from.
     final chosenNow = {for (final i in _chosen) i.id};
@@ -355,6 +346,10 @@ class _ExplorerColumnsState extends State<ExplorerColumns> {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
+    // Only the columns' own focus: a key on a row's menu button is the
+    // button's, so Enter opens the menu.
+
+    if (!node.hasPrimaryFocus) return KeyEventResult.ignored;
     final keyboard = HardwareKeyboard.instance;
     _viaKeyboard = true;
     final command = keyboard.isControlPressed || keyboard.isMetaPressed;
@@ -439,7 +434,8 @@ class _ExplorerColumnsState extends State<ExplorerColumns> {
         [for (final r in rows) r.name],
         widget.now(),
       );
-      if (index != null) pick(index, GalleryClickKind.plain);
+      if (index == null) return KeyEventResult.ignored;
+      pick(index, GalleryClickKind.plain);
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;

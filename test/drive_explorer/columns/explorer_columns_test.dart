@@ -5,16 +5,20 @@ import 'package:flutter/semantics.dart';
 import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/blocs/hide/global_hide_bloc.dart';
+import 'package:ardrive/core/activity_tracker.dart';
 import 'package:ardrive/drive_explorer/columns/columns_logic.dart';
 import 'package:ardrive/drive_explorer/columns/explorer_column_row.dart';
 import 'package:ardrive/drive_explorer/columns/explorer_columns.dart';
 import 'package:ardrive/models/models.dart';
+import 'package:ardrive/pages/drive_detail/drive_detail_page.dart'
+    show buildColumnsForTest;
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
+import 'package:ardrive/publication/domain/publication_mode.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 import 'package:ardrive/utils/key_value_store.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:bloc_test/bloc_test.dart';
-import 'package:drift/drift.dart' show OrderingMode, Value;
+import 'package:drift/drift.dart' show InsertMode, OrderingMode, Value;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -25,9 +29,12 @@ import 'package:flutter_portal/flutter_portal.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../gallery/explorer/gallery_test_items.dart';
 import '../../test_utils/utils.dart';
+
+class _MockActivityTracker extends Mock implements ActivityTracker {}
 
 class _MockSyncCubit extends MockCubit<SyncState> implements SyncCubit {}
 
@@ -882,6 +889,150 @@ void main() {
           of: find.byKey(const ValueKey('column-nested')),
           matching: find.byType(Scrollable));
       expect(tester.state<ScrollableState>(again).position.pixels, before);
+    });
+  });
+
+  group('a published page', () {
+    setUp(() => PublicationMode.debugSet('publication.json'));
+    tearDown(() => PublicationMode.debugSet(null));
+
+    columnsTest('shows only what the page shows, and never offers to reveal',
+        (tester) async {
+      await tester.runAsync(() async {
+        await (db.update(db.fileEntries)..where((t) => t.id.equals('root0')))
+            .write(const FileEntriesCompanion(isHidden: Value(true)));
+        await (db.update(db.folderEntries)..where((t) => t.id.equals('empty0')))
+            .write(const FolderEntriesCompanion(isHidden: Value(true)));
+        await (db.update(db.folderEntries)..where((t) => t.id.equals('empty1')))
+            .write(const FolderEntriesCompanion(isGhost: Value(true)));
+        await db.into(db.networkTransactions).insert(
+              NetworkTransactionsCompanion.insert(
+                id: 'root1Meta',
+                status: const Value(TransactionStatus.pending),
+              ),
+              mode: InsertMode.insertOrReplace,
+            );
+      });
+      ids.value = ['root'];
+      await show(tester, app());
+
+      expect(find.text('root0'), findsNothing);
+      expect(find.text('empty0'), findsNothing);
+      expect(find.text('empty1'), findsNothing);
+      expect(find.text('root1'), findsNothing);
+      // What is left of the folder is still there.
+      expect(find.text('nested'), findsOneWidget);
+      expect(find.text('root2'), findsOneWidget);
+    });
+
+    columnsTest('a folder with only hidden things is empty, not revealable',
+        (tester) async {
+      await tester.runAsync(() => (db.update(db.fileEntries)
+            ..where((t) => t.parentFolderId.equals('nested')))
+          .write(const FileEntriesCompanion(isHidden: Value(true))));
+      await show(tester, app(hide: true));
+      expect(find.text('Show hidden items'), findsNothing);
+      expect(find.text('Empty folder'), findsOneWidget);
+    });
+
+    columnsTest(
+        'a folder page starts at its own folder: nothing above or beside it',
+        (tester) async {
+      when(() => cubit.publicationScopeRootFolderId).thenReturn('nested');
+      Provider.debugCheckInvalidValueType = null;
+      SharedPreferences.setMockInitialValues({});
+      late Widget columns;
+      final tracker = _MockActivityTracker();
+      when(() => tracker.isMultiSelectEnabled).thenReturn(true);
+      await tester.pumpWidget(ArDriveTheme(
+        themeData: lightTheme(),
+        child: MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          supportedLocales: const [Locale('en', '')],
+          home: Provider<ArDriveAuth>.value(
+            value: auth,
+            child: Provider<DriveDao>.value(
+              value: db.driveDao,
+              child: MultiBlocProvider(
+                providers: [
+                  BlocProvider<ProfileCubit>.value(value: profileCubit),
+                  BlocProvider<DriveDetailCubit>.value(value: cubit),
+                  BlocProvider<SyncCubit>.value(value: syncCubit),
+                  BlocProvider<GlobalHideBloc>.value(value: hideBloc),
+                ],
+                child: Provider<ActivityTracker>.value(
+                  value: tracker,
+                  child: Portal(
+                    child: Scaffold(
+                      body: Builder(builder: (context) {
+                        columns = buildColumnsForTest(
+                            context, stateFor(['root', 'nested']));
+                        return columns;
+                      }),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ));
+      await settle(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('nested0'), findsOneWidget);
+      // The drive's root, and so its other folders and files, never show.
+      for (final name in ['empty0', 'empty1', 'root0', 'root1', 'root2']) {
+        expect(find.text(name), findsNothing);
+      }
+      expect(find.byType(ExplorerColumnRow).evaluate().length, greaterThan(0));
+      // And going out from the first column goes nowhere.
+      await mouse(tester, rowOf('nested0'));
+      await key(tester, LogicalKeyboardKey.arrowLeft);
+      expect(find.text('root0'), findsNothing);
+      expect(find.text('nested0'), findsOneWidget);
+    });
+  });
+
+  group('a column that cannot be read', () {
+    columnsTest('whose folder is gone says so, instead of waiting forever',
+        (tester) async {
+      ids.value = ['root', 'missing-folder'];
+      await show(tester, app());
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Could not load'), findsOneWidget);
+    });
+  });
+
+  group('keys on a row\'s menu', () {
+    columnsTest('are left to the menu, and a name that matches nothing too',
+        (tester) async {
+      ids.value = ['root'];
+      await show(tester, app());
+      await mouse(tester, rowOf('root1'));
+      await settle(tester);
+
+      // A key with nothing to find is not swallowed.
+      final handled = await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+      expect(handled, isFalse);
+
+      // With the focus on the menu button, an arrow key is not the columns'.
+      for (var i = 0; i < 3; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        if (FocusManager.instance.primaryFocus?.debugLabel == 'menu button') {
+          break;
+        }
+      }
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'menu button');
+      final before = selected.value?.id;
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(selected.value?.id, before);
     });
   });
 

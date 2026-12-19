@@ -1520,7 +1520,6 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
   /// failed or were still pending when the snapshot was made. Filtered here,
   /// where the folder becomes items, so the table, its counts, image
   /// navigation and selection all see the same list.
-  @visibleForTesting
   static bool isShownInPublication(ArDriveDataTableItem item) {
     if (item.isHidden) return false;
     if (item is FolderDataTableItem && item.isGhostFolder) return false;

@@ -103,13 +103,18 @@ class _ExplorerColumnRowState extends State<ExplorerColumnRow> {
             child: LayoutBuilder(
               builder: (context, constraints) {
                 final scaler = MediaQuery.textScalerOf(context);
-                double measure(String text) => (TextPainter(
-                      text: TextSpan(text: text, style: nameStyle),
-                      textDirection: Directionality.of(context),
-                      textScaler: scaler,
-                      maxLines: 1,
-                    )..layout())
-                        .width;
+                double measure(String text) {
+                  final painter = TextPainter(
+                    text: TextSpan(text: text, style: nameStyle),
+                    textDirection: Directionality.of(context),
+                    textScaler: scaler,
+                    maxLines: 1,
+                  )..layout();
+                  final width = painter.width;
+                  painter.dispose();
+                  return width;
+                }
+
                 return Text(
                   fitNameMiddle(
                     item.name,

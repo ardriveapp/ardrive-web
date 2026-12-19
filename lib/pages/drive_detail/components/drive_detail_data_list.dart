@@ -191,8 +191,11 @@ Widget _columnsBelowHeader(
 /// current one, the deepest being the folder the rest of the explorer is
 /// about.
 Widget _buildColumns(BuildContext context, DriveDetailLoadSuccess state) {
+  // A published folder's columns start at the folder it was published at,
+  // never above it: the same root the breadcrumbs are built from.
   final folderIds = columnFolderIds(
-    rootId: state.currentDrive.rootFolderId,
+    rootId: context.read<DriveDetailCubit>().publicationScopeRootFolderId ??
+        state.currentDrive.rootFolderId,
     currentId: state.folderInView.folder.id,
     pathIds: [for (final segment in state.pathSegments) segment.targetId],
   );
@@ -665,3 +668,9 @@ Widget buildPublicationColumnsForTest(
 }) =>
     _columnsBelowHeader(
         context, columns, parts.wide(), ExplorerViewMode.columns);
+
+/// The columns of [state], for tests.
+@visibleForTesting
+Widget buildColumnsForTest(
+        BuildContext context, DriveDetailLoadSuccess state) =>
+    _buildColumns(context, state);

@@ -6,6 +6,7 @@ import 'package:ardrive/drive_explorer/columns/explorer_column_row.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/components/item_menus.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
+import 'package:ardrive/publication/domain/publication_mode.dart';
 import 'package:ardrive/pages/drive_detail/models/drive_table_columns.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/logger.dart';
@@ -99,6 +100,11 @@ class _ExplorerColumnState extends State<ExplorerColumn>
   List<ArDriveDataTableItem> _items = const [];
   bool _failed = false;
 
+  /// The folder is not in the database: deleted or moved away by a sync, or
+  /// not read yet. Its contents stream never answers for one.
+  bool _gone = false;
+  StreamSubscription<FolderEntry?>? _existence;
+
   late final ScrollController _scroll;
   late final AnimationController _in;
   Timer? _skeletonTimer;
@@ -152,10 +158,20 @@ class _ExplorerColumnState extends State<ExplorerColumn>
 
   void _subscribe() {
     _subscription?.cancel();
+    _existence?.cancel();
     _contents = null;
     _items = const [];
     _failed = false;
+    _gone = false;
     final dao = context.read<DriveDao>();
+    _existence = dao
+        .folderById(folderId: widget.folderId)
+        .watchSingleOrNull()
+        .listen((folder) {
+      if (mounted && _gone != (folder == null)) {
+        setState(() => _gone = folder == null);
+      }
+    });
     _subscription = dao
         .watchFolderContents(widget.drive.id, folderId: widget.folderId)
         .listen(
@@ -164,7 +180,7 @@ class _ExplorerColumnState extends State<ExplorerColumn>
         _skeletonTimer?.cancel();
         setState(() {
           _contents = contents;
-          _items = columnItemsFrom(contents, isOwner: widget.isOwner);
+          _items = _shown(contents);
           _failed = false;
         });
       },
@@ -175,13 +191,22 @@ class _ExplorerColumnState extends State<ExplorerColumn>
     );
   }
 
+  /// What this folder holds, as the explorer would show it: on a published
+  /// page only what the page shows, by the very rule the list uses.
+  List<ArDriveDataTableItem> _shown(FolderWithContents contents) {
+    final items = columnItemsFrom(contents, isOwner: widget.isOwner);
+    return PublicationMode.isOn
+        ? items.where(DriveDetailCubit.isShownInPublication).toList()
+        : items;
+  }
+
   @override
   void didUpdateWidget(ExplorerColumn old) {
     super.didUpdateWidget(old);
     if (old.folderId != widget.folderId || old.drive.id != widget.drive.id) {
       _subscribe();
     } else if (old.isOwner != widget.isOwner && _contents != null) {
-      _items = columnItemsFrom(_contents!, isOwner: widget.isOwner);
+      _items = _shown(_contents!);
     }
     if (old.revealId != widget.revealId) _revealed = false;
   }
@@ -189,6 +214,7 @@ class _ExplorerColumnState extends State<ExplorerColumn>
   @override
   void dispose() {
     _subscription?.cancel();
+    _existence?.cancel();
     _skeletonTimer?.cancel();
     _in.dispose();
     _scroll.dispose();
@@ -253,7 +279,10 @@ class _ExplorerColumnState extends State<ExplorerColumn>
   /// column, as double-clicking the edge does in Finder.
   double _fitWidth(BuildContext context) {
     final typography = ArDriveTypographyNew.of(context);
-    final style = typography.paragraphNormal(fontWeight: ArFontWeight.semiBold);
+    // The rows' own style, direction and text scale.
+    final style = typography.paragraphNormal(fontWeight: ArFontWeight.book);
+    final direction = Directionality.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
     var widest = 0.0;
     // A folder of tens of thousands is measured by its first rows: this is
     // done by a double-click, and has to stay quick.
@@ -261,7 +290,8 @@ class _ExplorerColumnState extends State<ExplorerColumn>
     for (final item in names) {
       final painter = TextPainter(
         text: TextSpan(text: item.name, style: style),
-        textDirection: TextDirection.ltr,
+        textDirection: direction,
+        textScaler: scaler,
         maxLines: 1,
       )..layout();
       if (painter.width > widest) widest = painter.width;
@@ -331,7 +361,16 @@ class _ExplorerColumnState extends State<ExplorerColumn>
     final typography = ArDriveTypographyNew.of(context);
     final l10n = appLocalizationsOf(context);
 
-    if (_failed) return const SizedBox.shrink();
+    // A message, not a blank: the column could not be read, or its folder is
+    // gone. Not while the drive is still being read, when it may yet appear.
+    if (_failed || (_gone && !widget.stillArriving)) {
+      return Center(
+        child: Text(
+          l10n.galleryCouldNotLoad,
+          style: typography.paragraphNormal(color: tokens.textLow),
+        ),
+      );
+    }
 
     if (_contents == null) {
       return _showSkeleton
@@ -343,7 +382,9 @@ class _ExplorerColumnState extends State<ExplorerColumn>
       // Reading the drive is still going on: this may not be empty yet, and
       // saying so would be a claim.
       if (widget.stillArriving) return const SizedBox.shrink();
-      final allHidden = _items.isNotEmpty;
+      // Never on a published page: what is hidden there is not the visitor's
+      // to reveal.
+      final allHidden = _items.isNotEmpty && !PublicationMode.isOn;
       return Center(
         child: allHidden
             ? TextButton(
