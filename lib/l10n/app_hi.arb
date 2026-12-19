@@ -6747,7 +6747,7 @@
       }
     }
   },
-  "landingWelcome": "ArDrive में आपका स्वागत है",
+  "landingWelcome": "आपका स्वागत है",
   "@landingWelcome": {
     "description": "Title of the sign-in panel."
   },

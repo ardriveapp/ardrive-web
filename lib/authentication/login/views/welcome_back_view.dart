@@ -1,3 +1,4 @@
+import 'package:ardrive/components/ardrive_wordmark.dart';
 import 'package:ardrive/components/account_avatar.dart';
 import 'package:ardrive/utils/truncate_string.dart';
 import 'package:ardrive/user/name/presentation/bloc/profile_name_bloc.dart';
@@ -8,7 +9,6 @@ import 'package:ardrive/authentication/login/blocs/login_bloc.dart';
 import 'package:ardrive/authentication/login/views/modals/enter_your_password_modal.dart';
 import 'package:ardrive/authentication/login/views/wallet_wait_view.dart';
 import 'package:ardrive/device_unlock/domain/device_key.dart';
-import 'package:ardrive/misc/resources.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/show_general_dialog.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
@@ -150,12 +150,7 @@ class _WelcomeBackViewState extends State<WelcomeBackView> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Center(
-                  child: ArDriveImage(
-                    image: AssetImage(Resources.images.brand.logo1),
-                    height: 50,
-                  ),
-                ),
+                const Center(child: ArDriveWordmark()),
                 const SizedBox(height: ArDriveSpacing.lg),
                 Text(
                   s.welcomeBackTitle,
@@ -288,12 +283,7 @@ class _SavedByNewerVersion extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Center(
-          child: ArDriveImage(
-            image: AssetImage(Resources.images.brand.logo1),
-            height: 50,
-          ),
-        ),
+        const Center(child: ArDriveWordmark()),
         const SizedBox(height: ArDriveSpacing.lg),
         Text(
           s.welcomeBackTitle,
@@ -417,12 +407,7 @@ class _WalletUnlock extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Center(
-          child: ArDriveImage(
-            image: AssetImage(Resources.images.brand.logo1),
-            height: 50,
-          ),
-        ),
+        const Center(child: ArDriveWordmark()),
         const SizedBox(height: ArDriveSpacing.lg),
         Text(
           s.welcomeBackTitle,

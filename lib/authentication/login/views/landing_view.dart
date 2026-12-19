@@ -1,3 +1,4 @@
+import 'package:ardrive/components/ardrive_wordmark.dart';
 import 'package:ardrive/authentication/components/lined_text_divider.dart';
 import 'package:ardrive/authentication/login/blocs/login_bloc.dart';
 import 'package:ardrive/authentication/login/views/modals/open_drive_modal.dart';
@@ -6,7 +7,6 @@ import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-import '../../../misc/resources.dart';
 import '../../components/login_card.dart';
 
 class LandingView extends StatefulWidget {
@@ -38,10 +38,7 @@ class _LandingViewState extends State<LandingView> {
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              ArDriveImage(
-                image: AssetImage(Resources.images.brand.logo1),
-                height: 50,
-              ),
+              const Center(child: ArDriveWordmark()),
               heightSpacing(),
               Align(
                 alignment: Alignment.topCenter,

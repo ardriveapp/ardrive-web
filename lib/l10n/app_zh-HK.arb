@@ -6747,7 +6747,7 @@
       }
     }
   },
-  "landingWelcome": "歡迎使用 ArDrive",
+  "landingWelcome": "歡迎",
   "@landingWelcome": {
     "description": "Title of the sign-in panel."
   },

@@ -6747,7 +6747,7 @@
       }
     }
   },
-  "landingWelcome": "Te damos la bienvenida a ArDrive",
+  "landingWelcome": "Te damos la bienvenida",
   "@landingWelcome": {
     "description": "Title of the sign-in panel."
   },

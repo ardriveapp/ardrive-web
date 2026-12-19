@@ -1,3 +1,4 @@
+import 'package:ardrive/components/ardrive_wordmark.dart';
 import 'dart:math';
 
 import 'package:ardrive/blocs/blocs.dart';
@@ -125,25 +126,12 @@ class SharedFileFrame extends StatelessWidget {
   }
 
   Widget _buildTrustStrip(BuildContext context) {
-    final theme = ArDriveTheme.of(context).themeData;
-
-    return Column(
+    return const Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         // The wordmark says the same thing as the line under it, so a screen
         // reader is told it once rather than twice.
-        ExcludeSemantics(
-          child: ArDriveImage(
-            image: AssetImage(
-              // TODO: replace with ArDriveTheme .isLight method
-              theme.name == 'light'
-                  ? Resources.images.brand.blackLogo2
-                  : Resources.images.brand.whiteLogo2,
-            ),
-            height: 55,
-            fit: BoxFit.contain,
-          ),
-        ),
+        ArDriveWordmark(height: 55, semanticLabel: null),
       ],
     );
   }

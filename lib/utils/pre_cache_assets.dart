@@ -8,15 +8,18 @@ import 'package:flutter/services.dart';
 import 'package:flutter_svg/svg.dart';
 
 /// What the sign-in page shows on its first paint and loads itself: the
-/// panel's logo. The bento waits until the panel is usable (`_Bento` in
+/// panel's wordmark, for either theme (the theme is not known yet). The bento waits until the panel is usable (`_Bento` in
 /// login_page.dart) and loads its own pictures then.
 @visibleForTesting
-List<String> firstLoginImages() => [Resources.images.brand.logo1];
+List<String> firstLoginImages() => [
+      Resources.images.brand.blackLogo2,
+      Resources.images.brand.whiteLogo2,
+    ];
 
 /// Starts loading [firstLoginImages] before the app's first frame, and
-/// returns at once: started from `main`, while the config loads, the logo is
+/// returns at once: started from `main`, while the config loads, the wordmark is
 /// decoded by the time the panel paints. Into the image cache, under the key
-/// `Image.asset` makes (the asset has one resolution).
+/// `Image.asset` makes (each file has one resolution).
 ///
 /// Nothing heavier: an SVG parsed here (flutter_svg parses on the main thread
 /// on the web) held a throttled phone's start back by seconds, and pictures

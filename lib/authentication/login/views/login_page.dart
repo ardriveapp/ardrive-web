@@ -1,3 +1,4 @@
+import 'package:ardrive/components/ardrive_wordmark.dart';
 import 'dart:math' as math;
 
 import 'package:ardrive/authentication/ardrive_auth.dart';
@@ -16,7 +17,6 @@ import 'package:ardrive/components/wallet_switch_dialog.dart';
 import 'package:ardrive/utils/show_general_dialog.dart';
 import 'package:ardrive/components/settings_popover.dart';
 import 'package:ardrive/core/download_service.dart';
-import 'package:ardrive/misc/resources.dart';
 import 'package:ardrive/services/arconnect/arconnect.dart';
 import 'package:ardrive/services/arweave/arweave_service.dart';
 import 'package:ardrive/services/authentication/biometric_authentication.dart';
@@ -931,19 +931,16 @@ class CheckingForAccountPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
+    return const SizedBox(
       width: 381,
       child: LoginCard(
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            ArDriveImage(
-              image: AssetImage(Resources.images.brand.logo1),
-              height: 50,
-            ),
+            ArDriveWordmark(),
             // No spinner: one would redraw the page on every frame while
             // the database opens (see _LoginPageState.build).
-            const SizedBox(height: 96),
+            SizedBox(height: 96),
           ],
         ),
       ),
