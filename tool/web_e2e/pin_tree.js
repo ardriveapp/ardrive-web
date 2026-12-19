@@ -9,6 +9,7 @@
 //
 //   PIN_DEST     a public test drive of the signed-in wallet: the copy goes
 //                into its root
+//   PIN_DEST_NAME   that drive's name, as the drive picker lists it
 //   PIN_SOURCE   a small public drive (a few files) to copy; the wallet's own
 //                is fine
 //   PIN_FOREIGN  another wallet's public drive, for Pin to my drive. Its
@@ -28,13 +29,14 @@ const crypto = require('crypto');
 const { E2E_DIR, CDP_PORT, APP_URL, ensureDirs, mainPage } = require('./config');
 
 const DEST = process.env.PIN_DEST;
+const DEST_NAME = process.env.PIN_DEST_NAME;
 const SOURCE = process.env.PIN_SOURCE;
 const FOREIGN = process.env.PIN_FOREIGN;
 const WRITE = process.env.PIN_WRITE !== '0';
 
 (async () => {
-  if (!DEST || !SOURCE || !FOREIGN) {
-    console.log('Set PIN_DEST, PIN_SOURCE and PIN_FOREIGN (drive IDs).');
+  if (!DEST || !DEST_NAME || !SOURCE || !FOREIGN) {
+    console.log('Set PIN_DEST, PIN_DEST_NAME, PIN_SOURCE and PIN_FOREIGN.');
     process.exit(2);
   }
   ensureDirs();
@@ -95,6 +97,21 @@ const WRITE = process.env.PIN_WRITE !== '0';
     walk(document);
     const label = (e) => (e.getAttribute('aria-label') || e.innerText || '').trim().replace(/\s+/g, ' ');
     const hits = all.filter((e) => label(e) === wanted);
+    if (!hits.length) return false;
+    hits[hits.length - 1].click();
+    return true;
+  }, text);
+  // The first node whose label starts with [text]: a picker row, whose
+  // label also carries Public or Private.
+  const activateStarting = async (text) => page.evaluate((wanted) => {
+    const all = [];
+    const walk = (root) => root.querySelectorAll('*').forEach((e) => {
+      if (e.tagName === 'FLT-SEMANTICS') all.push(e);
+      if (e.shadowRoot) walk(e.shadowRoot);
+    });
+    walk(document);
+    const label = (e) => (e.getAttribute('aria-label') || e.innerText || '').trim().replace(/\s+/g, ' ');
+    const hits = all.filter((e) => label(e).startsWith(wanted));
     if (!hits.length) return false;
     hits[hits.length - 1].click();
     return true;
@@ -181,20 +198,24 @@ const WRITE = process.env.PIN_WRITE !== '0';
 
   // T-06: Pin to my drive on another wallet's public drive.
   await openDrive(FOREIGN);
-  await check('the other drive opens', await until(() => has('Drive actions')
-    || has('Share drive'), 60000) || true);
+  await check('the other drive opens', await until(async () =>
+    (await has('Drive actions')) || (await has('Share drive')), 60000));
   // The drive's menu: the kebab beside its name.
   const opened = await activate('Drive actions') || await activate('More');
   await check('the drive menu opens', opened && await until(() => has('Pin to my drive')));
   await shot('06-drive-menu');
   await press('Pin to my drive');
-  await check('the drive picker', await until(() => has('Your drives'), 30000));
+  await check('the drive picker', await until(() => has(DEST_NAME), 30000));
   await shot('07-picker');
-  // The first drive whose Pin here is enabled: one already synced here.
+  // The picker opens on the drive list: open the destination drive, whose
+  // root is then the folder Pin here uses. A drive not synced on this
+  // device shows Sync first.
+  await check(`open ${DEST_NAME} in the picker`,
+    await activateStarting(DEST_NAME));
   const pinHere = async () => (await labels()).find((n) => n.label === 'Pin here' && !n.disabled);
-  if (!(await pinHere())) {
+  if (!(await until(pinHere, 10000))) {
     await press('Sync');
-    await check('a drive syncs for the picker', await until(pinHere, 120000));
+    await check('the drive syncs for the picker', await until(pinHere, 120000));
   }
   await press('Pin here');
   await check('the review of a pin to my drive', await until(() => has('Review pin'), 300000));

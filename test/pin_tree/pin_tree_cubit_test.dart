@@ -533,6 +533,101 @@ void main() {
     expect((c.state as PinTreeDone).recorded, isFalse);
   });
 
+  test('not recorded, then a failure, then Try again: still not recorded',
+      () async {
+    var failures = 0;
+    whenPost((call) async {
+      final bundle = call.positionalArguments.first as PinTreeBundle;
+      if (posted.length == 1 && failures < PinTreeCubit.postAttempts) {
+        failures++;
+        throw Exception('gateway down');
+      }
+      posted.add(bundle);
+      if (posted.length == 1) throw PinTreeNotRecorded(Exception('disk'));
+    });
+    final c = cubit();
+    await c.start();
+    await c.confirm();
+    final failed = c.state as PinTreeWriteFailed;
+    expect(failed.recorded, isFalse);
+
+    await c.retry();
+
+    expect((c.state as PinTreeDone).recorded, isFalse);
+  });
+
+  test('a wallet change while signing posts nothing', () async {
+    when(() => writer.sign(
+          any(),
+          any(),
+          onSigned: any(named: 'onSigned'),
+          isCanceled: any(named: 'isCanceled'),
+        )).thenAnswer((call) async {
+      final prepared = call.positionalArguments.first as PreparedPinTree;
+      prepared.signed.addAll(prepared.items);
+      when(() => profile.state).thenReturn(ProfileLoggingOut());
+    });
+    final c = cubit();
+    await c.start();
+    await c.confirm();
+
+    expect(c.state, isA<PinTreeCanceled>());
+    expect(posted, isEmpty);
+  });
+
+  test('a wallet change before a bundle is tried again posts no more',
+      () async {
+    whenPost((call) async {
+      if (posted.length == 1) {
+        // Fails once; the wallet signs out before the next try.
+        when(() => profile.state).thenReturn(ProfileLoggingOut());
+        throw Exception('gateway down');
+      }
+      posted.add(call.positionalArguments.first as PinTreeBundle);
+    });
+    final c = cubit();
+    await c.start();
+    await c.confirm();
+
+    final failed = c.state as PinTreeWriteFailed;
+    expect(failed.walletChanged, isTrue);
+    expect(failed.posted, 1);
+    expect(posted, hasLength(1));
+    verify(() => writer.post(
+          any(),
+          wallet: any(named: 'wallet'),
+          destinationDriveId: any(named: 'destinationDriveId'),
+          headers: any(named: 'headers'),
+          beforeSubmit: any(named: 'beforeSubmit'),
+          isCanceled: any(named: 'isCanceled'),
+        )).called(2);
+  });
+
+  test('beforeSubmit refuses once the wallet changed, public copies too',
+      () async {
+    Future<void> Function()? beforeSubmit;
+    whenPost((call) async {
+      beforeSubmit ??=
+          call.namedArguments[#beforeSubmit] as Future<void> Function()?;
+      posted.add(call.positionalArguments.first as PinTreeBundle);
+    });
+    final c = cubit();
+    await c.start();
+    await c.confirm();
+    expect(beforeSubmit, isNotNull);
+
+    when(() => profile.state).thenReturn(ProfileLoggingOut());
+    await expectLater(beforeSubmit!(), throwsA(isA<Exception>()));
+  });
+
+  test('no one signed in when the dialog opens: canceled', () async {
+    when(() => profile.state).thenReturn(ProfileLoggingOut());
+    final c = cubit();
+    await c.start();
+
+    expect(c.state, isA<PinTreeCanceled>());
+  });
+
   test('Turbo refusing a later bundle as unpaid prices the rest first',
       () async {
     whenPost((call) async {

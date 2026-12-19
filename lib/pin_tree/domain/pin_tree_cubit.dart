@@ -100,7 +100,10 @@ class PinTreeCubit extends Cubit<PinTreeState> {
       if (state is PinTreeReading) return;
     }
     final profile = _profile;
-    if (profile == null) return;
+    if (profile == null) {
+      emit(const PinTreeCanceled());
+      return;
+    }
     emit(const PinTreeReading());
 
     final cancel = _readCancel = SyncCancellationToken();
@@ -221,7 +224,11 @@ class PinTreeCubit extends Cubit<PinTreeState> {
 
   Future<void> _price(PinTreeReview review) async {
     final profile = _profile;
-    if (profile == null) return;
+    if (profile == null) {
+      // Nothing posted while there's a review to price.
+      if (!isClosed) emit(const PinTreeCanceled());
+      return;
+    }
     final cost = await _readCost(review, profile, from: 0);
     // Only onto the review it was read for, if it's still the latest.
     if (isClosed || state != review || review.quote != _quotes) return;
@@ -366,14 +373,29 @@ class PinTreeCubit extends Cubit<PinTreeState> {
         final cost =
             await _readCost(failed.review, profile, from: failed.posted);
         if (isClosed) return;
+        if (_profile == null) {
+          emit(_walletChanged(failed.review, failed.posted));
+          return;
+        }
         if (!cost.summary.isCovered) {
           emit(failed);
           return;
         }
         headers = cost.headers;
       }
-      await _postFrom(failed.review, failed.posted, headers: headers);
+      await _postFrom(
+        failed.review,
+        failed.posted,
+        headers: headers,
+        recorded: failed.recorded,
+      );
     }
+  }
+
+  /// Throws when the wallet that reviewed the copy is no longer the one
+  /// signed in.
+  void _checkWallet() {
+    if (_profile == null) throw const _WalletChanged();
   }
 
   PinTreeWriteFailed _walletChanged(PinTreeReview review, int posted) =>
@@ -390,12 +412,20 @@ class PinTreeCubit extends Cubit<PinTreeState> {
     PinTreeReview review,
     int first, {
     required Map<String, String> headers,
+    bool recorded = true,
   }) async {
     final profile = _profile;
-    if (profile == null) return;
+    if (profile == null) {
+      // Signed out, or another wallet signed in, while signing or pricing.
+      if (!isClosed) {
+        emit(first == 0
+            ? const PinTreeCanceled()
+            : _walletChanged(review, first));
+      }
+      return;
+    }
     final bundles = review.prepared.bundles;
     emit(PinTreeUploading(review: review, posted: first));
-    var recorded = true;
 
     for (var i = first; i < bundles.length; i++) {
       // Signed out, or another wallet signed in, while it ran: nothing more
@@ -426,6 +456,12 @@ class PinTreeCubit extends Cubit<PinTreeState> {
         if (!isClosed) emit(const PinTreeCanceled());
         return;
       }
+      if (failure is _WalletChanged) {
+        if (!isClosed) {
+          emit(i == 0 ? const PinTreeCanceled() : _walletChanged(review, i));
+        }
+        return;
+      }
       if (failure is PinTreeNotRecorded) {
         recorded = false;
         // Posted, so never posted again; the next sync records it.
@@ -452,6 +488,7 @@ class PinTreeCubit extends Cubit<PinTreeState> {
           reason: DriveWriteFailure.of(failure),
           paymentRefused: isTurboPaymentError(failure),
           rateLimited: failure is TurboRateLimitException,
+          recorded: recorded,
           headers: headers,
         ));
         return;
@@ -508,6 +545,8 @@ class PinTreeCubit extends Cubit<PinTreeState> {
     bool Function()? isCanceled,
   }) async {
     try {
+      // Before each attempt: never under another wallet's session.
+      _checkWallet();
       // Before each bundle: new metadata must never go out under a key
       // the drive has moved on from, however long the writing has taken.
       if (review.destination.isPrivate) {
@@ -522,13 +561,17 @@ class PinTreeCubit extends Cubit<PinTreeState> {
         destinationDriveId: destinationDriveId,
         headers: headers,
         // Again once the bundle is signed, which can wait on Wander: the
-        // password may have changed on another device meanwhile.
-        beforeSubmit: review.destination.isPrivate
-            ? () => DriveWriteKeys.refuseOldKey(
-                  destinationDriveId,
-                  profileKey: profile.user.cipherKey,
-                )
-            : null,
+        // wallet may have signed out, or the password changed on another
+        // device, meanwhile.
+        beforeSubmit: () async {
+          _checkWallet();
+          if (review.destination.isPrivate) {
+            await DriveWriteKeys.refuseOldKey(
+              destinationDriveId,
+              profileKey: profile.user.cipherKey,
+            );
+          }
+        },
         isCanceled: isCanceled,
       );
       return null;
@@ -543,6 +586,7 @@ class PinTreeCubit extends Cubit<PinTreeState> {
   /// again straight away.
   static bool _mayPass(Object error) =>
       error is! PinTreePostCanceled &&
+      error is! _WalletChanged &&
       error is! PinTreeNotRecorded &&
       !isTurboPaymentError(error) &&
       error is! TurboRateLimitException &&
@@ -579,4 +623,9 @@ class PinTreeCubit extends Cubit<PinTreeState> {
     _signingCanceled = true;
     return super.close();
   }
+}
+
+/// The wallet that reviewed a copy signed out, or another signed in.
+class _WalletChanged implements Exception {
+  const _WalletChanged();
 }

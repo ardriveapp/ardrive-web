@@ -335,8 +335,10 @@ void main() {
       driveId: publicDest.driveId,
       wallet: wallet,
       password: password,
-      expectFiles: 2,
+      // pin0, pin2 and pin3: the source's visible files.
+      expectFiles: 3,
     );
+    expect(publicCopy.files, hasLength(3));
     final copyRoot = publicCopy.folders
         .firstWhere((f) => f.parentFolderId == publicDest.rootFolderId);
     expect(copyRoot.name, 'pin-e2e source $stamp');

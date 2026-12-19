@@ -166,6 +166,7 @@ final class PinTreeWriteFailed extends PinTreeState {
     this.paymentRefused = false,
     this.rateLimited = false,
     this.walletChanged = false,
+    this.recorded = true,
     this.headers = const {},
   });
 
@@ -183,6 +184,10 @@ final class PinTreeWriteFailed extends PinTreeState {
   /// Signed out, or another wallet signed in, after part of the copy was
   /// posted: the rest is never posted under that session.
   final bool walletChanged;
+
+  /// False once a posted bundle was not recorded on this device: carried
+  /// to [PinTreeDone] when trying again finishes the copy.
+  final bool recorded;
 
   /// The payment headers the failed post was sent with: from the latest
   /// quote, which a retry uses again.
@@ -202,6 +207,7 @@ final class PinTreeWriteFailed extends PinTreeState {
         paymentRefused,
         rateLimited,
         walletChanged,
+        recorded,
         headers
       ];
 }
