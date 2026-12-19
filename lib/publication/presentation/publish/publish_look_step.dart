@@ -203,9 +203,8 @@ class _Form extends StatelessWidget {
 }
 
 /// "Visitors see: List / Gallery / Columns": the view the page opens in. It
-/// starts at
-/// the gallery for a folder that is mostly photos and videos; visitors can
-/// still switch, and their choice is kept on their device.
+/// starts at the gallery for a folder that is mostly photos and videos;
+/// visitors can still switch, and their choice is kept on their device.
 class _VisitorsSee extends StatelessWidget {
   const _VisitorsSee();
 

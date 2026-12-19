@@ -991,13 +991,18 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
                                 driveName: driveDetailState.currentDrive.name,
                               ),
                               // A folder with nothing in it is still a column
-                              // when it has others beside it.
+                              // when it has others beside it: anywhere below
+                              // the first column, which is a published
+                              // folder's own root on its page.
                               if (hasFiles ||
                                   hasSubfolders ||
                                   (_showsColumns(driveDetailState) &&
                                       driveDetailState.folderInView.folder.id !=
-                                          driveDetailState
-                                              .currentDrive.rootFolderId))
+                                          (context
+                                                  .read<DriveDetailCubit>()
+                                                  .publicationScopeRootFolderId ??
+                                              driveDetailState
+                                                  .currentDrive.rootFolderId)))
                                 Expanded(
                                   child: Row(
                                     crossAxisAlignment:
