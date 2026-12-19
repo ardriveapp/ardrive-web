@@ -468,10 +468,17 @@ class ArDriveIcons {
         color: color,
       );
 
-  /// A table's columns: the chooser for which columns a table shows. The
-  /// icon font has no columns glyph, and a bare plus read as "add an item".
+  /// Columns side by side: the view that shows folders as Finder's columns.
   static ArDriveIcon columns({double? size, Color? color}) => ArDriveIcon(
         icon: Icons.view_column_outlined,
+        size: size,
+        color: color,
+      );
+
+  /// Sliders: the chooser for which columns a table shows. Not [columns],
+  /// which is the columns view next to it; a bare plus read as "add an item".
+  static ArDriveIcon tableColumns({double? size, Color? color}) => ArDriveIcon(
+        icon: Icons.tune,
         size: size,
         color: color,
       );
