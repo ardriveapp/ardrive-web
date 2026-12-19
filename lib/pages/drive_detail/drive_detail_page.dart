@@ -62,6 +62,8 @@ import 'package:ardrive/utils/file_type_label.dart';
 import 'package:ardrive/utils/format_date.dart';
 import 'package:ardrive/utils/filesize.dart';
 import 'package:ardrive/utils/logger.dart';
+import 'package:ardrive/drive_explorer/columns/columns_logic.dart';
+import 'package:ardrive/drive_explorer/columns/explorer_columns.dart';
 import 'package:ardrive/gallery/explorer/explorer_view_mode.dart';
 import 'package:ardrive/gallery/explorer/explorer_view_switch.dart';
 import 'package:ardrive/gallery/thumbnails/make_thumbnails_notice.dart';
@@ -989,7 +991,14 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
                                 driveId: driveDetailState.currentDrive.id,
                                 driveName: driveDetailState.currentDrive.name,
                               ),
-                              if (hasFiles || hasSubfolders)
+                              // A folder with nothing in it is still a column
+                              // when it has others beside it.
+                              if (hasFiles ||
+                                  hasSubfolders ||
+                                  (_showsColumns(driveDetailState) &&
+                                      driveDetailState.folderInView.folder.id !=
+                                          driveDetailState
+                                              .currentDrive.rootFolderId))
                                 Expanded(
                                   child: Row(
                                     crossAxisAlignment:

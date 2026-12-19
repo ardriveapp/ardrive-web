@@ -155,12 +155,46 @@ class _CollapsingHeader {
   final Widget bareHeader;
 }
 
+/// Whether the explorer shows [state]'s drive as columns. A published page
+/// does not offer them (its views are the list and the gallery), and a phone
+/// never gets here: its layout draws the list.
+bool _showsColumns(DriveDetailLoadSuccess state) =>
+    state.viewMode == ExplorerViewMode.columns && !PublicationMode.isOn;
+
+/// The drive as Finder's columns: one for each folder from the root to the
+/// current one, the deepest being the folder the rest of the explorer is
+/// about.
+Widget _buildColumns(BuildContext context, DriveDetailLoadSuccess state) {
+  final folderIds = columnFolderIds(
+    rootId: state.currentDrive.rootFolderId,
+    currentId: state.folderInView.folder.id,
+    pathIds: [for (final segment in state.pathSegments) segment.targetId],
+  );
+  return BlocBuilder<GlobalHideBloc, GlobalHideState>(
+    builder: (context, hideState) => SyncingDriveNotice(
+      driveId: state.currentDrive.id,
+      child: ExplorerColumns(
+        key: ValueKey('columns-${state.currentDrive.id}'),
+        drive: state.currentDrive,
+        folderIds: folderIds,
+        isOwner: state.hasWritePermissions,
+        selectedItem: state.selectedItem,
+        multiSelected: context.read<DriveDetailCubit>().selectedItems,
+        hideHidden: hideState is HiddingItems,
+        lockMultiSelect: _multiSelectLocked(context, state.currentDrive.id),
+        stillArriving: state.contentsStillArriving,
+      ),
+    ),
+  );
+}
+
 Widget _buildDataList(
   BuildContext context,
   DriveDetailLoadSuccess state,
   Widget emptyState, {
   _CollapsingHeader? collapsingHeader,
 }) {
+  if (_showsColumns(state)) return _buildColumns(context, state);
   return _buildDataListContent(
     context,
     state.currentFolderContents,
@@ -354,7 +388,8 @@ Widget _buildDataListContent(
                   alignment: AlignmentDirectional.centerEnd,
                   child: ExplorerViewSwitch(
                     mode: viewMode,
-                    offersColumns: !PublicationMode.isOn,
+                    // Only a published page's root has this header.
+                    offersColumns: false,
                     onChanged: (mode) =>
                         context.read<DriveDetailCubit>().setViewMode(mode),
                   ),
