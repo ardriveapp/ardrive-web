@@ -89,6 +89,45 @@ void main() {
     await tester.pump();
   }
 
+  testWidgets('canceled as it opens (no one signed in) closes', (tester) async {
+    whenListen(cubit, const Stream<PinTreeState>.empty(),
+        initialState: const PinTreeCanceled());
+    await tester.pumpWidget(
+      ArDriveTheme(
+        themeData: lightTheme(),
+        child: MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          supportedLocales: const [Locale('en', '')],
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => BlocProvider<PinTreeCubit>.value(
+                  value: cubit,
+                  child: PinTreeDialog(
+                    destinationName: 'Mine',
+                    isFolder: false,
+                    onOpen: (id) => opened = id,
+                  ),
+                ),
+              )),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(PinTreeDialog), findsNothing);
+    expect(find.text('open'), findsOneWidget);
+  });
+
   testWidgets('starts the read, and counts it when the total is known',
       (tester) async {
     await pump(tester,

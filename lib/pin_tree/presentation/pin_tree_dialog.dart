@@ -50,7 +50,13 @@ class _PinTreeDialogState extends State<PinTreeDialog> {
   @override
   void initState() {
     super.initState();
-    context.read<PinTreeCubit>().start();
+    final cubit = context.read<PinTreeCubit>()..start();
+    // No one signed in: canceled before the listener below is attached.
+    if (cubit.state is PinTreeCanceled) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _close();
+      });
+    }
   }
 
   void _close() => Navigator.of(context).pop();
