@@ -471,6 +471,25 @@ real extensions before a release: a new MetaMask account shows the
 *ArDrive account* message once, and no password; an existing one asks its
 password once on a device, then only approvals.
 
+**Pinning.** New pin and Pin to my drive (cases T-01 to T-06 of the 3.0
+plan), with the test wallet logged in as usual:
+
+```bash
+PIN_DEST=<a public test drive of the wallet> \
+PIN_SOURCE=<a small public drive, a few files> \
+PIN_FOREIGN=<another wallet's public drive> \
+  node pin_tree.js
+```
+
+It checks: New pin replaces New file pin; text that is no ID and an
+unknown ID each say so under the field; a drive link is read and reviewed
+(files, folders, data); Pin, then Pinned, then Open folder; and on the other
+wallet's drive, Pin to my drive opens the drive picker and, from a synced
+drive, the review, which it cancels. The one write is the copy of
+`PIN_SOURCE`, a few small metadata items under the guard's limit; with
+`PIN_WRITE=0` it cancels that review too and writes nothing. Screenshots are
+`$E2E_DIR/shots/pin-*.png`.
+
 ## What to test
 
 Don't try to test everything. There are three kinds of run:
