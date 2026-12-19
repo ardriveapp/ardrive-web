@@ -9,7 +9,7 @@ import 'package:ardrive/utils/key_value_store.dart';
 /// What a column's width may be, and starts as.
 const double kColumnMinWidth = 160;
 const double kColumnMaxWidth = 480;
-const double kColumnDefaultWidth = 220;
+const double kColumnDefaultWidth = 260;
 
 /// The height of a row, which is what lets a column scroll to a row without
 /// measuring anything.
