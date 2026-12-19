@@ -7,7 +7,7 @@ import 'package:ardrive/publication/presentation/publish_to_web.dart'
     show offersPublishToWeb;
 import 'package:ardrive/components/components.dart';
 import 'package:ardrive/components/create_snapshot_dialog.dart';
-import 'package:ardrive/components/pin_file_dialog.dart';
+import 'package:ardrive/pin_tree/presentation/new_pin_dialog.dart';
 import 'package:ardrive/core/arfs/repository/file_repository.dart';
 import 'package:ardrive/core/arfs/repository/folder_repository.dart';
 import 'package:ardrive/core/arfs/use_cases/bulk_import_files.dart';
@@ -562,14 +562,16 @@ class NewButton extends StatelessWidget {
         icon: ArDriveIcons.edit(size: defaultIconSize),
       ),
       ArDriveNewButtonItem(
-        name: appLocalizations.newFilePin,
+        name: appLocalizations.newPin,
         icon: ArDriveIcons.pinWithCircle(
           size: defaultIconSize,
         ).copyWith(glyphSize: _edgeToEdgeGlyphSize),
         // The pin dialog reads the loaded drive straight off the cubit, so it
         // only ever runs once the drive is open. Not gated on the balance, as
         // it never was.
-        onClick: () => whenRead(() => showPinFileDialog(context: context)),
+        // Takes a drive, folder or file ID or a link; a file goes on to the
+        // file pin form.
+        onClick: () => whenRead(() => showNewPinDialog(context: context)),
         isDisabled: pinIsDisabled,
       ),
     ];

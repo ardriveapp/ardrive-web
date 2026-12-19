@@ -38,3 +38,30 @@ Future<ArtifactSink> createArtifactSink(String label) =>
 /// A place to put received bytes so they can be attached.
 Future<ArtifactSource> createArtifactSource(String label, List<int> bytes) =>
     impl.createArtifactSource(label, bytes);
+
+/// Where received artifacts go so one database can attach them: the app's
+/// database ([ArtifactPlace.appDatabase]), or another one that brings its own.
+class ArtifactPlace {
+  /// The app's database: [artifactSinkSupported] and [createArtifactSource].
+  const ArtifactPlace.appDatabase()
+      : _supported = null,
+        _createSource = null;
+
+  /// A database with a place of its own.
+  const ArtifactPlace.custom({
+    required Future<ArtifactSource> Function(String label, List<int> bytes)
+        createSource,
+  })  : _supported = true,
+        _createSource = createSource;
+
+  final bool? _supported;
+  final Future<ArtifactSource> Function(String label, List<int> bytes)?
+      _createSource;
+
+  /// Whether an artifact can be attached here at all.
+  bool get supported => _supported ?? artifactSinkSupported;
+
+  /// Puts [bytes] where the database can attach them.
+  Future<ArtifactSource> createSource(String label, List<int> bytes) =>
+      (_createSource ?? createArtifactSource)(label, bytes);
+}

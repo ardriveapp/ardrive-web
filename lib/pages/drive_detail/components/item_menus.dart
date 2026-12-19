@@ -25,6 +25,7 @@ import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/size_constants.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:ardrive/gallery/thumbnails/make_thumbnails_dialog.dart';
+import 'package:ardrive/pin_tree/presentation/pin_to_my_drive_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -165,6 +166,17 @@ List<ArDriveDropdownItem> driveMenuItems(
           ArDriveIcons.share(size: defaultIconSize),
           height: height,
           onClick: () => promptToShareDrive(context: context, drive: drive),
+        ),
+      if (!publication && !isOwner && offersPinToMyDrive(context, drive))
+        _item(
+          strings.pinToMyDrive,
+          ArDriveIcons.pinWithCircle(size: defaultIconSize),
+          height: height,
+          onClick: () => showPinToMyDriveDialog(
+            context,
+            driveId: drive.id,
+            name: drive.name,
+          ),
         ),
       if (isSynced && offersPublishToWeb(context, drive))
         ArDriveDropdownItem(
@@ -374,6 +386,22 @@ List<ArDriveDropdownItem> folderMenuItems(
             drive: drive,
             folderId: folder.id,
             folderName: folder.name,
+          ),
+        ),
+      if (drive != null &&
+          !publication &&
+          !isOwner &&
+          !folder.isGhostFolder &&
+          offersPinToMyDrive(context, drive))
+        _item(
+          strings.pinToMyDrive,
+          ArDriveIcons.pinWithCircle(size: defaultIconSize),
+          height: height,
+          onClick: () => showPinToMyDriveDialog(
+            context,
+            driveId: drive.id,
+            folderId: folder.id,
+            name: folder.name,
           ),
         ),
       if (drive != null &&

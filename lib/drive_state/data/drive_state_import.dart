@@ -335,10 +335,20 @@ class DriveStateImporter {
   /// its own.
   static int _attachments = 0;
 
+  /// Where a received artifact is put so the database can attach it.
+  ///
+  /// The app's database by default. A database of its own (a source drive
+  /// read for a pin, `lib/pin_tree/`) passes its own place: on the web the
+  /// default puts the artifact beside the app's database, in its worker or
+  /// on its filesystem, where another database can't attach it.
+  final ArtifactPlace _place;
+
   DriveStateImporter(
     this._driveDao, {
     DriveStateEnvelopeCodec? codec,
-  }) : _codec = codec ?? DriveStateEnvelopeCodec();
+    ArtifactPlace? place,
+  })  : _codec = codec ?? DriveStateEnvelopeCodec(),
+        _place = place ?? const ArtifactPlace.appDatabase();
 
   /// Whether [candidate] is the artifact this drive last imported, and the
   /// drive is still synced through its `Block-End`.
@@ -619,7 +629,7 @@ class DriveStateImporter {
     //    (`artifact_for_merge.dart`). The drive row and the folders still come
     //    into Dart, because the guards below — identity, coverage, ghost
     //    folders, cycle detection, newer-row-wins — are decided there.
-    if (!artifactSinkSupported) {
+    if (!_place.supported) {
       return const DriveStateImportResult.rejected(
         DriveStateOutcome.integrityFailed,
         'this platform cannot open a drive state artifact yet',
@@ -630,7 +640,7 @@ class DriveStateImporter {
     // imports attaching the same name collide: the second fails with
     // "database is already in use" and its drive falls back to a full sync.
     final alias = 'artifact_${_attachments++}';
-    final source = await createArtifactSource(driveId, opened.plaintext!);
+    final source = await _place.createSource(driveId, opened.plaintext!);
     try {
       final ArtifactForMerge artifact;
       try {

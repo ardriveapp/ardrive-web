@@ -89,11 +89,18 @@ class MetadataWriteCostReader {
     required List<int> itemSizes,
     required Wallet wallet,
     required BigInt walletBalance,
+
+    /// Written direct to the network, items go in one transaction per
+    /// group here, each priced on its own; without it, all in one.
+    List<List<int>>? arBundles,
     bool refusedByTurbo = false,
   }) async =>
       usesTurbo
           ? await _readTurbo(itemSizes, wallet, refusedByTurbo)
-          : MetadataWriteCost(await _readAr(itemSizes, walletBalance));
+          : MetadataWriteCost(await _readAr(
+              arBundles ?? [itemSizes],
+              walletBalance,
+            ));
 
   Future<MetadataWriteCost> _readTurbo(
     List<int> itemSizes,
@@ -172,12 +179,19 @@ class MetadataWriteCostReader {
   }
 
   Future<UploadReviewSummary> _readAr(
-    List<int> itemSizes,
+    List<List<int>> bundles,
     BigInt walletBalance,
   ) async {
-    final size = bundleSize(itemSizes);
+    final sizes = [for (final b in bundles) bundleSize(b)];
+    final size = sizes.fold<int>(0, (a, b) => a + b);
     final winston = await _orNull(
-      () => _arweave.getPrice(byteSize: size),
+      () async {
+        var sum = BigInt.zero;
+        for (final s in sizes) {
+          sum += await _arweave.getPrice(byteSize: s);
+        }
+        return sum;
+      },
       'AR price',
     );
     if (winston == null) return unavailable(method: UploadMethod.ar);

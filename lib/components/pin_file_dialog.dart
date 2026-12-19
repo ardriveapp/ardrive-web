@@ -18,43 +18,55 @@ import 'package:http/http.dart';
 Future<void> showPinFileDialog({
   required BuildContext context,
 }) {
-  final arweave = context.read<ArweaveService>();
-  final driveDao = context.read<DriveDao>();
-  final turboService = context.read<TurboUploadService>();
-  final profileCubit = context.read<ProfileCubit>();
-  final driveDetailCubit = context.read<DriveDetailCubit>();
-  final ConfigService configService = context.read<ConfigService>();
-
-  final stateAsLoggedIn = driveDetailCubit.state as DriveDetailLoadSuccess;
-  final currentDrive = stateAsLoggedIn.currentDrive;
-  final currentFolder = stateAsLoggedIn.folderInView;
+  final stateAsLoggedIn =
+      context.read<DriveDetailCubit>().state as DriveDetailLoadSuccess;
+  final content = pinFileDialogContent(
+    context,
+    driveId: stateAsLoggedIn.currentDrive.id,
+    parentFolderId: stateAsLoggedIn.folderInView.folder.id,
+  );
 
   return showModalDialog(
     context,
     () => showArDriveDialog(
       context,
       barrierDismissible: false,
-      content: BlocProvider(
-        create: (context) {
-          final FileIdResolver fileIdResolver = NetworkFileIdResolver(
-            arweave: arweave,
-            httpClient: Client(),
-            configService: configService,
-          );
-          return PinFileBloc(
-            fileIdResolver: fileIdResolver,
-            arweave: arweave,
-            driveDao: driveDao,
-            turboUploadService: turboService,
-            profileCubit: profileCubit,
-            driveID: currentDrive.id,
-            parentFolderId: currentFolder.folder.id,
-            crypto: ArDriveCrypto(),
-          );
-        },
-        child: const PinFileDialog(),
-      ),
+      content: content,
     ),
+  );
+}
+
+/// The file pin form with its bloc, pinning into [parentFolderId]: in its
+/// own dialog, or in New pin's once the ID turns out to be a file's.
+/// [initialId] fills the ID field and looks it up.
+Widget pinFileDialogContent(
+  BuildContext context, {
+  required String driveId,
+  required String parentFolderId,
+  String? initialId,
+}) {
+  final arweave = context.read<ArweaveService>();
+  final driveDao = context.read<DriveDao>();
+  final turboService = context.read<TurboUploadService>();
+  final profileCubit = context.read<ProfileCubit>();
+  final ConfigService configService = context.read<ConfigService>();
+
+  return BlocProvider(
+    create: (context) => PinFileBloc(
+      fileIdResolver: NetworkFileIdResolver(
+        arweave: arweave,
+        httpClient: Client(),
+        configService: configService,
+      ),
+      arweave: arweave,
+      driveDao: driveDao,
+      turboUploadService: turboService,
+      profileCubit: profileCubit,
+      driveID: driveId,
+      parentFolderId: parentFolderId,
+      crypto: ArDriveCrypto(),
+    ),
+    child: PinFileDialog(initialId: initialId),
   );
 }
 
@@ -95,7 +107,13 @@ int insertedLength(String before, String after) {
 }
 
 class PinFileDialog extends StatefulWidget {
-  const PinFileDialog({super.key});
+  const PinFileDialog({super.key, this.initialId, this.title});
+
+  /// Given already, by New pin: looked up straight away.
+  final String? initialId;
+
+  /// In place of "New file pin".
+  final String? title;
 
   @override
   State<PinFileDialog> createState() => _PinFileDialogState();
@@ -103,6 +121,7 @@ class PinFileDialog extends StatefulWidget {
 
 class _PinFileDialogState extends State<PinFileDialog> {
   final _idFocusNode = FocusNode();
+  late final _idController = TextEditingController(text: widget.initialId);
 
   /// Whether the reader is done with the ID: they pasted it, or left the
   /// field. From then on an invalid ID is said to be one, until the field is
@@ -132,6 +151,13 @@ class _PinFileDialogState extends State<PinFileDialog> {
   @override
   void initState() {
     super.initState();
+    final initialId = widget.initialId;
+    if (initialId != null && initialId.isNotEmpty) {
+      // Given whole, as a paste is.
+      _idSettled = true;
+      _lastId = initialId;
+      context.read<PinFileBloc>().add(FieldsChanged(id: initialId, name: ''));
+    }
     _idFocusNode.addListener(() {
       if (!_idFocusNode.hasFocus && _lastId.isNotEmpty && !_lookupRunning) {
         setState(() => _idSettled = true);
@@ -146,6 +172,7 @@ class _PinFileDialogState extends State<PinFileDialog> {
   @override
   void dispose() {
     _idFocusNode.dispose();
+    _idController.dispose();
     super.dispose();
   }
 
@@ -174,7 +201,7 @@ class _PinFileDialogState extends State<PinFileDialog> {
         final failure = _createFailure;
 
         return ArDriveStandardModalNew(
-          title: appLocalizationsOf(context).newFilePin,
+          title: widget.title ?? appLocalizationsOf(context).newFilePin,
           content: SizedBox(
             width: kMediumDialogWidth,
             child: Column(
@@ -188,6 +215,7 @@ class _PinFileDialogState extends State<PinFileDialog> {
                   errorMessage: idValidationError,
                   showErrorMessage: idValidationError != null,
                   focusNode: _idFocusNode,
+                  controller: _idController,
                   onChanged: (value) {
                     _clearCreateFailure();
                     if (value.isEmpty) {
