@@ -1393,8 +1393,14 @@ class DriveDetailCubit extends Cubit<DriveDetailState> {
           } else {
             final columnsVisibility = await getTableColumnVisibility();
             _rowsPerPage = await _storedRowsPerPage();
-            final saved =
+            final storedView =
                 await ExplorerViewModeStore(await _store()).readSaved(driveId);
+            // A published page offers no columns, so one saved for the drive
+            // does not carry over: the page's own default applies.
+            final saved =
+                PublicationMode.isOn && storedView == ExplorerViewMode.columns
+                    ? null
+                    : storedView;
             // With no saved choice, a publication opens in the view its owner
             // chose, and a public drive opened without signing in follows its
             // folder; anything else is the list. A saved choice always wins.

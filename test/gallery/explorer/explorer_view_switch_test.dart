@@ -72,6 +72,42 @@ void main() {
       handle.dispose();
     });
 
+    testWidgets('a third button, Columns, is named for readers',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      ExplorerViewMode? picked;
+      await tester.pumpWidget(_host(ExplorerViewSwitch(
+        mode: ExplorerViewMode.columns,
+        onChanged: (m) => picked = m,
+      )));
+      expect(find.byIcon(ArDriveIcons.columns().icon), findsOneWidget);
+      final columns = tester.getSemantics(find.bySemanticsLabel('Columns'));
+      expect(columns.hasFlag(SemanticsFlag.isSelected), isTrue);
+      expect(
+          tester
+              .getSemantics(find.bySemanticsLabel('List'))
+              .hasFlag(SemanticsFlag.isSelected),
+          isFalse);
+
+      await tester.tap(find.byIcon(ArDriveIcons.listView().icon));
+      expect(picked, ExplorerViewMode.list);
+      picked = null;
+      await tester.tap(find.byIcon(ArDriveIcons.columns().icon));
+      expect(picked, ExplorerViewMode.columns);
+      handle.dispose();
+    });
+
+    testWidgets('a published page can leave Columns out', (tester) async {
+      await tester.pumpWidget(_host(ExplorerViewSwitch(
+        mode: ExplorerViewMode.list,
+        offersColumns: false,
+        onChanged: (_) {},
+      )));
+      expect(find.byIcon(ArDriveIcons.columns().icon), findsNothing);
+      expect(find.byIcon(ArDriveIcons.listView().icon), findsOneWidget);
+      expect(find.byIcon(ArDriveIcons.galleryGrid().icon), findsOneWidget);
+    });
+
     testWidgets('Tab reaches it; Enter and Space switch; arrows move on',
         (tester) async {
       ExplorerViewMode? picked;
@@ -121,6 +157,20 @@ void main() {
       await tester
           .tap(find.byKey(const ValueKey('explorer-view-switch-compact')));
       expect(picked, ExplorerViewMode.list);
+    });
+
+    testWidgets('on a phone a drive saved as columns is a list to leave',
+        (tester) async {
+      ExplorerViewMode? picked;
+      await tester.pumpWidget(_host(ExplorerViewSwitch(
+        compact: true,
+        mode: ExplorerViewMode.columns,
+        onChanged: (m) => picked = m,
+      )));
+      // What is on screen is the list, so the button offers the gallery.
+      await tester
+          .tap(find.byKey(const ValueKey('explorer-view-switch-compact')));
+      expect(picked, ExplorerViewMode.gallery);
     });
   });
 

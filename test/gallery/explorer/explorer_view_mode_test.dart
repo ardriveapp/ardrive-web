@@ -59,4 +59,18 @@ void main() {
     await store.write('d1', ExplorerViewMode.gallery);
     expect(await store.read('d1'), ExplorerViewMode.list);
   });
+
+  test('columns are saved per drive like the gallery', () async {
+    final store = ExplorerViewModeStore(_MemoryStore());
+    await store.write('work', ExplorerViewMode.columns);
+    expect(await store.read('work'), ExplorerViewMode.columns);
+    expect(await store.readSaved('work'), ExplorerViewMode.columns);
+    expect(await store.read('photos'), ExplorerViewMode.list);
+  });
+
+  test('a phone draws columns as the list and leaves the others alone', () {
+    expect(ExplorerViewMode.columns.onPhone, ExplorerViewMode.list);
+    expect(ExplorerViewMode.list.onPhone, ExplorerViewMode.list);
+    expect(ExplorerViewMode.gallery.onPhone, ExplorerViewMode.gallery);
+  });
 }

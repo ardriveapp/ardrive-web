@@ -1,7 +1,18 @@
 import 'package:ardrive/utils/key_value_store.dart';
 
-/// How a folder's contents are shown: the table, or the photo gallery.
-enum ExplorerViewMode { list, gallery }
+/// How a folder's contents are shown: the table, the photo gallery, or
+/// Finder-style columns.
+///
+/// [columns] is for a wide screen only. A phone has no room for three
+/// columns, so it shows a drive saved as columns as the list (see
+/// [ExplorerViewModeX.onPhone]).
+enum ExplorerViewMode { list, gallery, columns }
+
+extension ExplorerViewModeX on ExplorerViewMode {
+  /// The view a phone draws for this mode: columns do not fit, so the list.
+  ExplorerViewMode get onPhone =>
+      this == ExplorerViewMode.columns ? ExplorerViewMode.list : this;
+}
 
 /// Remembers the view per drive, on this device.
 ///

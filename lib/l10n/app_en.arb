@@ -6857,6 +6857,22 @@
   "@explorerViewGallery": {
     "description": "Label of the folder view switch: the photo gallery."
   },
+  "explorerViewColumns": "Columns",
+  "@explorerViewColumns": {
+    "description": "Label of the folder view switch: Finder-style columns, each folder opening in a new column to the right."
+  },
+  "explorerColumnsEmpty": "Empty folder",
+  "@explorerColumnsEmpty": {
+    "description": "Centered in a column of the columns view when its folder has nothing in it."
+  },
+  "explorerColumnsLabel": "Folders in columns",
+  "@explorerColumnsLabel": {
+    "description": "Screen reader name of the columns view as a whole."
+  },
+  "explorerColumnsResizeHint": "Drag to resize. Double-click to fit.",
+  "@explorerColumnsResizeHint": {
+    "description": "Tooltip on the edge between two columns of the columns view."
+  },
   "galleryItemCount": "{count, plural, one{1 item} other{{count} items}}",
   "@galleryItemCount": {
     "description": "How many items a month holds, under the gallery's month header.",

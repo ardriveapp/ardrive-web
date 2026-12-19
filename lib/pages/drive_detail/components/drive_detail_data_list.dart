@@ -354,6 +354,7 @@ Widget _buildDataListContent(
                   alignment: AlignmentDirectional.centerEnd,
                   child: ExplorerViewSwitch(
                     mode: viewMode,
+                    offersColumns: !PublicationMode.isOn,
                     onChanged: (mode) =>
                         context.read<DriveDetailCubit>().setViewMode(mode),
                   ),

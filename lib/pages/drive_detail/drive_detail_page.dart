@@ -932,6 +932,7 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
                                       // owner or visitor.
                                       ExplorerViewSwitch(
                                         mode: driveDetailState.viewMode,
+                                        offersColumns: !PublicationMode.isOn,
                                         onChanged: (mode) => context
                                             .read<DriveDetailCubit>()
                                             .setViewMode(mode),
@@ -2111,6 +2112,8 @@ class PublicationRootHeader {
         alignment: AlignmentDirectional.centerEnd,
         child: ExplorerViewSwitch(
           compact: compact,
+          // A published page offers the list and the gallery only.
+          offersColumns: false,
           mode: mode,
           onChanged: (mode) =>
               context.read<DriveDetailCubit>().setViewMode(mode),
