@@ -75,10 +75,21 @@ class PinTreeCubit extends Cubit<PinTreeState> {
   /// The latest reading of the cost: [PinTreeReview.quote].
   int _quotes = 0;
 
-  ProfileLoggedIn? get _profile => switch (_profileCubit.state) {
-        final ProfileLoggedIn profile => profile,
-        _ => null,
-      };
+  /// The wallet this copy belongs to: the first one signed in while it
+  /// ran. Everything it signs, prices and posts is that wallet's.
+  String? _walletAddress;
+
+  /// The signed-in profile, or null when there is none or it is another
+  /// wallet's: a copy reviewed for one wallet is never written under
+  /// another's session.
+  ProfileLoggedIn? get _profile {
+    if (_profileCubit.state case final ProfileLoggedIn profile) {
+      final address = profile.user.walletAddress;
+      _walletAddress ??= address;
+      return address == _walletAddress ? profile : null;
+    }
+    return null;
+  }
 
   /// Reads the source and prices the copy. Called once, when the dialog
   /// opens, and again by "Try again" after a failed read.
@@ -252,8 +263,12 @@ class PinTreeCubit extends Cubit<PinTreeState> {
       final PinTreeReview r when r.canConfirm => r,
       _ => null,
     };
+    if (review == null) return;
     final profile = _profile;
-    if (review == null || profile == null) return;
+    if (profile == null) {
+      emit(const PinTreeCanceled());
+      return;
+    }
     final wallet = profile.user.wallet;
     _signingCanceled = false;
     _postCanceled = false;
@@ -334,7 +349,10 @@ class PinTreeCubit extends Cubit<PinTreeState> {
   Future<void> retry() async {
     if (state case final PinTreeWriteFailed failed when failed.canRetry) {
       final profile = _profile;
-      if (profile == null) return;
+      if (profile == null) {
+        emit(const PinTreeCanceled());
+        return;
+      }
       if (!failed.review.prepared.isSigned) {
         emit(failed.review);
         await confirm();
@@ -369,6 +387,12 @@ class PinTreeCubit extends Cubit<PinTreeState> {
     emit(PinTreeUploading(review: review, posted: first));
 
     for (var i = first; i < bundles.length; i++) {
+      // Signed out, or another wallet signed in, while it ran: nothing more
+      // is posted under that session.
+      if (_profile == null) {
+        if (!isClosed) emit(const PinTreeCanceled());
+        return;
+      }
       final failure = await _postWithRetries(
         bundles[i],
         review,

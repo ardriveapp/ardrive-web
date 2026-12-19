@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/blocs/upload/models/upload_review_summary.dart';
+import 'package:ardrive/entities/profile_types.dart';
 import 'package:ardrive/blocs/upload/upload_cubit.dart' show UploadMethod;
 import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/core/upload/metadata_write_cost.dart';
@@ -13,8 +14,10 @@ import 'package:ardrive/pin_tree/domain/pin_tree_cubit.dart';
 import 'package:ardrive/pin_tree/domain/pin_tree_plan.dart';
 import 'package:ardrive/sync/domain/sync_cancellation_token.dart';
 import 'package:ardrive/turbo/services/upload_service.dart';
+import 'package:ardrive/user/user.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:arweave/arweave.dart';
+import 'package:cryptography/cryptography.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -398,6 +401,44 @@ void main() {
     verify(() => writer.sign(any(), any(),
         onSigned: any(named: 'onSigned'),
         isCanceled: any(named: 'isCanceled'))).called(1);
+  });
+
+  test('another wallet signed in posts nothing more of the copy', () async {
+    var failures = 0;
+    when(() => writer.post(
+          any(),
+          wallet: any(named: 'wallet'),
+          destinationDriveId: any(named: 'destinationDriveId'),
+          headers: any(named: 'headers'),
+          isCanceled: any(named: 'isCanceled'),
+        )).thenAnswer((call) async {
+      if (posted.length == 1 && failures < PinTreeCubit.postAttempts) {
+        failures++;
+        throw Exception('gateway down');
+      }
+      posted.add(call.positionalArguments.first as PinTreeBundle);
+    });
+    final c = cubit();
+    await c.start();
+    await c.confirm();
+    expect(c.state, isA<PinTreeWriteFailed>());
+
+    when(() => profile.state).thenReturn(ProfileLoggedIn(
+      user: User(
+        password: 'password',
+        wallet: getTestWallet(),
+        walletAddress: 'another-address',
+        walletBalance: BigInt.zero,
+        cipherKey: SecretKey([4, 5, 6]),
+        profileType: ProfileType.json,
+        errorFetchingIOTokens: false,
+      ),
+      useTurbo: true,
+    ));
+    await c.retry();
+
+    expect(c.state, isA<PinTreeCanceled>());
+    expect(posted, hasLength(1));
   });
 
   void whenPost(Future<void> Function(Invocation call) answer) =>
