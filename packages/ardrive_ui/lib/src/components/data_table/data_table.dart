@@ -948,15 +948,16 @@ class _ArDriveDataTableState<T extends IndexedItem>
                           ),
                         ),
                     ],
-                    // A columns glyph, named: a bare plus with no
-                    // tooltip read as "add an item".
+                    // Sliders, named: a bare plus with no tooltip read as
+                    // "add an item", and the columns glyph is the columns
+                    // view beside it.
                     child: Semantics(
                       button: true,
                       label: widget.columnsText,
                       excludeSemantics: true,
                       child: ArDriveTooltip(
                         message: widget.columnsText,
-                        child: ArDriveIcons.columns(),
+                        child: ArDriveIcons.tableColumns(),
                       ),
                     ),
                   ),

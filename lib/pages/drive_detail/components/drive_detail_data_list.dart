@@ -155,12 +155,82 @@ class _CollapsingHeader {
   final Widget bareHeader;
 }
 
+/// Whether the explorer shows [state]'s drive as columns. A phone never gets
+/// here: its layout draws the list.
+bool _showsColumns(DriveDetailLoadSuccess state) =>
+    state.viewMode == ExplorerViewMode.columns;
+
+/// [columns] under a publication root's header, when there is one. The
+/// columns scroll on their own, so the header does not scroll with them; it
+/// sits above, with the view switch, as it does for the gallery.
+Widget _columnsBelowHeader(
+  BuildContext context,
+  Widget columns,
+  _CollapsingHeader? header,
+  ExplorerViewMode mode,
+) {
+  if (header == null) return columns;
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      header.bareHeader,
+      Align(
+        alignment: AlignmentDirectional.centerEnd,
+        child: ExplorerViewSwitch(
+          mode: mode,
+          onChanged: (mode) =>
+              context.read<DriveDetailCubit>().setViewMode(mode),
+        ),
+      ),
+      Expanded(child: columns),
+    ],
+  );
+}
+
+/// The drive as Finder's columns: one for each folder from the root to the
+/// current one, the deepest being the folder the rest of the explorer is
+/// about.
+Widget _buildColumns(BuildContext context, DriveDetailLoadSuccess state) {
+  // A published folder's columns start at the folder it was published at,
+  // never above it: the same root the breadcrumbs are built from.
+  final folderIds = columnFolderIds(
+    rootId: context.read<DriveDetailCubit>().publicationScopeRootFolderId ??
+        state.currentDrive.rootFolderId,
+    currentId: state.folderInView.folder.id,
+    pathIds: [for (final segment in state.pathSegments) segment.targetId],
+  );
+  return BlocBuilder<GlobalHideBloc, GlobalHideState>(
+    builder: (context, hideState) => SyncingDriveNotice(
+      driveId: state.currentDrive.id,
+      child: ExplorerColumns(
+        key: ValueKey('columns-${state.currentDrive.id}'),
+        drive: state.currentDrive,
+        folderIds: folderIds,
+        isOwner: state.hasWritePermissions,
+        selectedItem: state.selectedItem,
+        multiSelected: context.read<DriveDetailCubit>().selectedItems,
+        hideHidden: hideState is HiddingItems,
+        lockMultiSelect: _multiSelectLocked(context, state.currentDrive.id),
+        stillArriving: state.contentsStillArriving,
+      ),
+    ),
+  );
+}
+
 Widget _buildDataList(
   BuildContext context,
   DriveDetailLoadSuccess state,
   Widget emptyState, {
   _CollapsingHeader? collapsingHeader,
 }) {
+  if (_showsColumns(state)) {
+    return _columnsBelowHeader(
+      context,
+      _buildColumns(context, state),
+      collapsingHeader,
+      state.viewMode,
+    );
+  }
   return _buildDataListContent(
     context,
     state.currentFolderContents,
@@ -587,3 +657,20 @@ Widget buildPublicationRootForTest(
       rowsPerPage: 25,
       collapsingHeader: parts.wide(),
     );
+
+/// A publication root in columns, for tests: [columns] under the header
+/// [parts] builds as the page does.
+@visibleForTesting
+Widget buildPublicationColumnsForTest(
+  BuildContext context, {
+  required Widget columns,
+  required PublicationRootHeader parts,
+}) =>
+    _columnsBelowHeader(
+        context, columns, parts.wide(), ExplorerViewMode.columns);
+
+/// The columns of [state], for tests.
+@visibleForTesting
+Widget buildColumnsForTest(
+        BuildContext context, DriveDetailLoadSuccess state) =>
+    _buildColumns(context, state);

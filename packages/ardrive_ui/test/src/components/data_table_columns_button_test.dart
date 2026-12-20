@@ -48,10 +48,11 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('is a columns icon, not a plus', (tester) async {
+  testWidgets('is sliders, not a plus or the columns view', (tester) async {
     await pump(tester);
 
-    expect(find.byIcon(Icons.view_column_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.tune), findsOneWidget);
+    expect(find.byIcon(Icons.view_column_outlined), findsNothing);
     expect(find.byIcon(ArDriveIcons.plus().icon), findsNothing);
   });
 
@@ -124,7 +125,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byIcon(Icons.view_column_outlined));
+    await tester.tap(find.byIcon(Icons.tune));
     await tester.pumpAndSettle();
 
     expect(find.text('Show hidden items'), findsOneWidget);

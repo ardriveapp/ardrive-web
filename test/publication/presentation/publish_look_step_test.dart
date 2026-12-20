@@ -169,6 +169,14 @@ void main() {
     await tester.pump();
     await tester.tap(list);
     verify(() => cubit.setDefaultView(ExplorerViewMode.list)).called(1);
+
+    final columns = find.descendant(
+        of: find.byKey(const ValueKey('publish-default-view')),
+        matching: find.byIcon(ArDriveIcons.columns().icon));
+    await tester.ensureVisible(columns);
+    await tester.pump();
+    await tester.tap(columns);
+    verify(() => cubit.setDefaultView(ExplorerViewMode.columns)).called(1);
   });
 
   testWidgets('a private page says a gallery choice is visible to everyone',

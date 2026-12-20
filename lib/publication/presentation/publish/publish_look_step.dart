@@ -202,9 +202,9 @@ class _Form extends StatelessWidget {
   }
 }
 
-/// "Visitors see: List / Gallery": the view the page opens in. It starts at
-/// the gallery for a folder that is mostly photos and videos; visitors can
-/// still switch, and their choice is kept on their device.
+/// "Visitors see: List / Gallery / Columns": the view the page opens in. It
+/// starts at the gallery for a folder that is mostly photos and videos;
+/// visitors can still switch, and their choice is kept on their device.
 class _VisitorsSee extends StatelessWidget {
   const _VisitorsSee();
 
@@ -245,6 +245,11 @@ class _VisitorsSee extends StatelessWidget {
                     value: ExplorerViewMode.gallery,
                     icon: ArDriveIcons.galleryGrid().icon,
                     label: strings.explorerViewGallery,
+                  ),
+                  ArDriveIconSegment(
+                    value: ExplorerViewMode.columns,
+                    icon: ArDriveIcons.columns().icon,
+                    label: strings.explorerViewColumns,
                   ),
                 ],
               ),

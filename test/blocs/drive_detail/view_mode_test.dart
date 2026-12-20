@@ -8,6 +8,7 @@ import 'package:ardrive/core/arfs/repository/drive_repository.dart';
 import 'package:ardrive/entities/profile_types.dart';
 import 'package:ardrive/gallery/explorer/explorer_view_mode.dart';
 import 'package:ardrive/models/models.dart';
+import 'package:ardrive/publication/domain/publication_mode.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 import 'package:ardrive/user/user.dart';
 import 'package:ardrive/utils/local_key_value_store.dart';
@@ -183,6 +184,42 @@ void main() {
     final work = buildCubit('work');
     addTearDown(work.close);
     expect((await loaded(work)).viewMode, ExplorerViewMode.list);
+  });
+
+  test('columns are remembered per drive like the gallery', () async {
+    await insertDrive('work');
+    await insertDrive('photos');
+
+    final work = buildCubit('work');
+    addTearDown(work.close);
+    await loaded(work);
+    await work.setViewMode(ExplorerViewMode.columns);
+    expect((work.state as DriveDetailLoadSuccess).viewMode,
+        ExplorerViewMode.columns);
+
+    final again = buildCubit('work');
+    addTearDown(again.close);
+    expect((await loaded(again)).viewMode, ExplorerViewMode.columns);
+
+    final photos = buildCubit('photos');
+    addTearDown(photos.close);
+    expect((await loaded(photos)).viewMode, ExplorerViewMode.list);
+  });
+
+  test('a visitor of a published page can have columns, remembered per drive',
+      () async {
+    await insertDrive('work');
+    PublicationMode.debugSet('publication.json');
+    addTearDown(() => PublicationMode.debugSet(null));
+
+    final cubit = buildCubit('work');
+    addTearDown(cubit.close);
+    await loaded(cubit);
+    await cubit.setViewMode(ExplorerViewMode.columns);
+
+    final again = buildCubit('work');
+    addTearDown(again.close);
+    expect((await loaded(again)).viewMode, ExplorerViewMode.columns);
   });
 
   test('choosing the list again forgets the choice', () async {

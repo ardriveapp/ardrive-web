@@ -91,6 +91,14 @@ void main() {
       expect(json.decode(text)['version'], 1);
     });
 
+    test('columns is written and read back', () {
+      final text = build(defaultView: 'columns');
+
+      expect(json.decode(text)['defaultView'], 'columns');
+      expect(
+          PublicationConfig.parse(text).defaultView, ExplorerViewMode.columns);
+    });
+
     test('is left out when not set, so the page opens as a list', () {
       final text = build();
 

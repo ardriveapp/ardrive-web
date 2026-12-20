@@ -219,6 +219,24 @@ void main() {
     expect(find.byType(ExplorerViewSwitch), findsOneWidget);
   });
 
+  testWidgets('columns open under the header, with the switch', (tester) async {
+    await host(
+      tester,
+      (context) => buildPublicationColumnsForTest(
+        context,
+        columns: const SizedBox(key: ValueKey('columns')),
+        parts: parts(context, ExplorerViewMode.columns),
+      ),
+    );
+
+    expect(find.byType(PublicationHeader), findsOneWidget);
+    expect(find.byKey(const ValueKey('columns')), findsOneWidget);
+    expect(find.byIcon(ArDriveIcons.columns().icon), findsOneWidget);
+
+    await tester.tap(find.byIcon(ArDriveIcons.listView().icon));
+    verify(() => cubit.setViewMode(ExplorerViewMode.list)).called(1);
+  });
+
   testWidgets('the switch goes back to the list', (tester) async {
     await pumpWide(tester, ExplorerViewMode.gallery);
 
