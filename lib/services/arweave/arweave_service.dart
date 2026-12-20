@@ -118,6 +118,9 @@ class ArweaveService {
 
   /// The GraphQL endpoint [_gql] asks.
   late String _graphqlUrl;
+
+  /// The GraphQL endpoint this service queries.
+  String get graphqlUrl => _graphqlUrl;
   late DataGatewayFallback _gatewayFallback;
   DataGatewayFallback get gatewayFallback => _gatewayFallback;
 

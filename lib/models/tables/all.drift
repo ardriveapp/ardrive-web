@@ -7,3 +7,4 @@ import 'folder_revisions.drift';
 import 'profiles.drift';
 import 'network_transactions.drift';
 import 'licenses.drift';
+import 'item_locations.drift';

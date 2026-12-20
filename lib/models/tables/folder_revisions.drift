@@ -21,6 +21,10 @@ CREATE TABLE folder_revisions (
 
     isHidden BOOLEAN NOT NULL DEFAULT FALSE,
 
+    -- The bundle the folder's metadata sits in, from GraphQL
+    -- (docs/drive-state/ITEM_LOCATIONS.md).
+    bundledIn TEXT,
+
     PRIMARY KEY (folderId, driveId, dateCreated),
     FOREIGN KEY (metadataTxId) REFERENCES network_transactions(id)
 );

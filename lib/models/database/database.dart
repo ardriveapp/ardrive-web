@@ -54,7 +54,7 @@ class Database extends _$Database {
   }
 
   @override
-  int get schemaVersion => 36;
+  int get schemaVersion => 37;
   @override
   MigrationStrategy get migration => MigrationStrategy(
         // Both run in one transaction, which also stamps the new version, so
@@ -356,6 +356,18 @@ class Database extends _$Database {
                 'recordTxId TEXT, postedAt INTEGER, step TEXT NOT NULL, '
                 'createdAt INTEGER NOT NULL)',
               );
+            }
+
+            if (from < 37) {
+              logger.d('Migrating schema from v36 to v37');
+
+              // Where every item lives on Arweave, and the bundle a folder's
+              // metadata sits in (docs/drive-state/ITEM_LOCATIONS.md). Filled
+              // by sync (folders) and the locating pass; empty to begin with.
+              await _addColumn(m, folderEntries, folderEntries.bundledIn);
+              await _addColumn(m, folderRevisions, folderRevisions.bundledIn);
+              // Drift's CREATE TABLE IF NOT EXISTS, as a fresh database has it.
+              await m.createTable(itemLocations);
             }
 
             await _stampSchemaVersion();
