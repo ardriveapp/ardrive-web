@@ -249,7 +249,7 @@ void main() {
         tags: {
           'Drive-Id': _drive,
           'Entity-Type': 'drive-state',
-          'State-Version': '0.2',
+          'State-Version': '0.3',
           'Entity-Count': '3',
           'Unix-Time': '${DateTime.now().millisecondsSinceEpoch ~/ 1000 + 60}',
         },
@@ -671,7 +671,7 @@ void main() {
         tags: const {
           'Drive-Id': _drive,
           'Entity-Type': 'drive-state',
-          'State-Version': '0.2',
+          'State-Version': '0.3',
           'Unix-Time': '1000',
         },
       ),

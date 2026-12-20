@@ -258,14 +258,20 @@ void main() {
   });
 
   group('a public drive export', () {
-    test('lands its rows and does not advance the watermark', () async {
+    test(
+        'gives only its item locations, unverified, and leaves the rows to '
+        'sync', () async {
       await seedDrive(privacy: DrivePrivacyTag.public);
       final file = await detect(publicExport) as DriveExportFile;
 
       final result = await importFile(file, publicProtection());
 
       expect(result.isImported, isTrue, reason: '$result');
-      expect(await fileRows(), 5, reason: 'the rows are there at once');
+      // A row only the file had would never be removed by a sync.
+      expect(await fileRows(), 0);
+      final locations = await db.select(db.itemLocations).get();
+      expect(locations, isNotEmpty);
+      expect(locations.every((l) => !l.verified), isTrue);
       final drive = await theDrive();
       expect(drive.lastBlockHeight ?? 0, 0);
       expect(drive.importedArtifactTxId, isNull);

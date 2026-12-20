@@ -397,10 +397,15 @@ String exportItemLocationsSql(String artifactAlias) =>
 /// verified and the incoming record is not: an unchecked claim never
 /// replaces a checked one. Otherwise the incoming record wins, which fills
 /// a `weaveOffset` the reader did not have yet.
-String importItemLocationsSql(String artifactAlias) =>
+///
+/// [unverified] records every incoming record as unverified, for records from
+/// a file nothing authenticates: they stay hints, and never replace a
+/// verified record.
+String importItemLocationsSql(String artifactAlias,
+        {bool unverified = false}) =>
     'INSERT INTO main.item_locations '
     '(${artifactItemLocationColumns.join(', ')}) '
-    'SELECT ${artifactItemLocationColumns.join(', ')} '
+    'SELECT ${artifactItemLocationColumns.map((c) => unverified && c == 'verified' ? '0' : c).join(', ')} '
     'FROM $artifactAlias.item_locations WHERE true '
     'ON CONFLICT(id) DO UPDATE SET '
     'bundledIn = excluded.bundledIn, rootTxId = excluded.rootTxId, '

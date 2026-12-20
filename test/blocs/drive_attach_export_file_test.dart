@@ -128,8 +128,9 @@ void main() {
           .thenAnswer((_) async => entity(privacy: DrivePrivacyTag.public));
     });
 
-    test('attaches the drive with its rows, and its first sync starts from 0',
-        () async {
+    test(
+        'attaches the drive with its locations only; its first sync reads '
+        'every row from 0', () async {
       final file = await detectImportFile(
         publicExport,
         driveDao: db.driveDao,
@@ -138,7 +139,8 @@ void main() {
       final states = await submit(cubitFor(file));
 
       expect(states, [isA<DriveAttachInProgress>(), isA<DriveAttachSuccess>()]);
-      expect(await fileRows(), 5);
+      expect(await fileRows(), 0);
+      expect(await db.select(db.itemLocations).get(), isNotEmpty);
       final drive = (await theDrive())!;
       expect(drive.lastBlockHeight ?? 0, 0);
       expect(drive.importedArtifactTxId, isNull);

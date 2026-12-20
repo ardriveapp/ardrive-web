@@ -57,7 +57,8 @@ class ExportDriveReady extends ExportDriveState {
   final String mimeType;
   final int itemsNotLocated;
   @override
-  List<Object?> get props => [fileName, bytes.length, itemsNotLocated];
+  List<Object?> get props =>
+      [fileName, mimeType, bytes.length, itemsNotLocated];
 }
 
 /// Couldn't make it. [reason] is a sentence for the person, when there is

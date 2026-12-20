@@ -24,9 +24,11 @@ void main() {
       ),
     );
 
-    final value = tester.getSize(find.ancestor(
-        of: find.byKey(const ValueKey('value')),
-        matching: find.byType(Align)).first);
+    final value = tester.getSize(find
+        .ancestor(
+            of: find.byKey(const ValueKey('value')),
+            matching: find.byType(Align))
+        .first);
     // A fixed three fifths was 180.
     expect(value.width, greaterThan(220));
   });
@@ -41,8 +43,8 @@ void main() {
       ),
     );
 
-    final label = tester.getSize(
-        find.text('A label much longer than any panel has room for'));
+    final label = tester
+        .getSize(find.text('A label much longer than any panel has room for'));
     expect(label.width, lessThanOrEqualTo(120));
   });
 }

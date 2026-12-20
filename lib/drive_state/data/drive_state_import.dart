@@ -401,9 +401,10 @@ class DriveStateImporter {
   ///
   /// [advancesWatermark] is true for everything that came from Arweave. A
   /// file the user brought (`ITEM_LOCATIONS.md` §6, Import) is authenticated
-  /// only when it is sealed, so an unsealed one passes false: its rows land,
-  /// and the drive's sync watermark and artifact record stay as they were, so
-  /// the drive's first sync reads its whole history from Arweave.
+  /// only when it is sealed, so an unsealed one passes false: only its item
+  /// locations land, as unverified hints, and the drive's rows, sync
+  /// watermark and artifact record stay as they were, so the drive's first
+  /// sync reads its whole history from Arweave.
   Future<DriveStateImportResult> import({
     required DriveStateArtifactCandidate candidate,
     required Uint8List body,
@@ -1112,6 +1113,32 @@ class DriveStateImporter {
           DriveStateOutcome.integrityFailed,
           'the folder graph this payload would leave behind contains a cycle: '
           '${cycle.join(' -> ')}',
+        );
+      }
+
+      // A file nothing authenticates (a public drive export) gives only its
+      // item locations, as unverified hints. Its rows are left to sync, which
+      // reads the drive's history from Arweave: a row taken from the file
+      // could be one Arweave never had, and sync only ever adds.
+      if (!advancesWatermark) {
+        await _driveDao.customUpdate(
+          importItemLocationsSql(alias, unverified: true),
+          updates: {_driveDao.attachedDatabase.itemLocations},
+          updateKind: UpdateKind.insert,
+        );
+        return DriveStateImportResult.imported(
+          DriveStateImportStats(
+            foldersWritten: 0,
+            foldersMaterialised: 0,
+            filesWritten: 0,
+            revisionsWritten: 0,
+            licensesWritten: 0,
+            transactionsWritten: 0,
+            rowsKeptLocallyNewer: 0,
+            watermark: localWatermark,
+            parseDuration: parseDuration,
+            mergeDuration: stopwatch.elapsed,
+          ),
         );
       }
 

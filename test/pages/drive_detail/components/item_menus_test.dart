@@ -117,7 +117,7 @@ void main() {
           'Share drive',
           '|',
           'Download',
-          'Export contents',
+          'Export drive',
           '|',
           'Rename drive',
           'Create snapshot',
@@ -133,7 +133,7 @@ void main() {
     });
 
     // #18: Export read as a second Download, with the same arrow.
-    testWidgets('Export contents has its own icon, not Download\'s',
+    testWidgets('Export drive has its own icon, not Download\'s',
         (tester) async {
       late List<ArDriveDropdownItem> items;
       await tester.pumpWidget(
@@ -165,8 +165,8 @@ void main() {
               .icon as ArDriveIcon)
           .icon;
 
-      expect(iconOf('Export contents'), isNot(iconOf('Download')));
-      expect(iconOf('Export contents'), ArDriveIcons.table().icon);
+      expect(iconOf('Export drive'), isNot(iconOf('Download')));
+      expect(iconOf('Export drive'), ArDriveIcons.table().icon);
     });
 
     testWidgets('shared with you: no owner actions, Detach last',
@@ -189,7 +189,7 @@ void main() {
           'Pin to my drive',
           '|',
           'Download',
-          'Export contents',
+          'Export drive',
           '|',
           'Sync this drive',
           'Full resync this drive',

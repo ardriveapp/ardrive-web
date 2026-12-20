@@ -185,11 +185,13 @@ client makes them any more; existing ones are still read as they are.
   deployment does now.
   - *A private export* is authenticated by its cipher, so sync goes on from
     the export's `Block-End`.
-  - *A public export* can't be checked, so the drive opens from it at once
-    but its first sync reads the whole history from Arweave rather than
-    starting after the export. The device's copy then always ends up as
-    Arweave has it, and Create snapshot never publishes an edited file's
-    contents. Nothing about this is shown.
+  - *A public export* can't be checked, so only its item locations are
+    taken, as unverified hints (they never replace a verified record), and
+    the drive's rows come from its first sync, which reads the whole history
+    from Arweave. A row only the file had would never be removed by a sync,
+    so none is taken. The device's copy is exactly Arweave's, and Create
+    snapshot never publishes an edited file's contents. Nothing about this
+    is shown.
 - **No client makes classic JSON snapshots.** Create snapshot always makes a
   drive export.
 
