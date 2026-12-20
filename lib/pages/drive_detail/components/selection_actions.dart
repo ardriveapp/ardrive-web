@@ -61,6 +61,7 @@ Future<void> moveSelection(BuildContext context, {required String driveId}) =>
       context,
       driveId: driveId,
       selectedItems: context.read<DriveDetailCubit>().selectedItems,
+      endsSelection: true,
     );
 
 /// Opens the license dialog for the chosen items.

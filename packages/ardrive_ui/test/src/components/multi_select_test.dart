@@ -196,6 +196,7 @@ void main() {
       WidgetTester tester, {
       bool locked = false,
       void Function(_Row row)? onRowOpen,
+      List<_Row> rows = const [_Row(0, 'one'), _Row(1, 'two')],
     }) async {
       selections = [];
       tester.view.physicalSize = const Size(1200, 900);
@@ -207,7 +208,7 @@ void main() {
           home: Scaffold(
             body: ArDriveDataTable<_Row>(
               columns: [TableColumn('Name', 1, index: 0)],
-              rows: const [_Row(0, 'one'), _Row(1, 'two')],
+              rows: rows,
               // In a tooltip, as the explorer's names are.
               buildRow: (row) => TableRowWidget([
                 ArDriveTooltip(message: row.id, child: Text(row.id)),
@@ -279,6 +280,25 @@ void main() {
       await pointer.moveTo(const Offset(1, 1));
       await tester.pumpAndSettle();
     }
+
+    testWidgets('a ticked row that leaves the list leaves the selection',
+        (tester) async {
+      await pumpTable(tester);
+      final pointer = await mouse(tester);
+      await chooseRow(tester, 'one', pointer);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      // Once one is ticked every box shows: tick the second by its box.
+      await pointer
+          .down(tester.getCenter(find.byType(ArDriveMultiSelectBox).at(2)));
+      await pointer.up();
+      await tester.pumpAndSettle();
+      expect(selections.last, [0, 1]);
+
+      // 'one' was moved or hidden from its own menu.
+      await pumpTable(tester, rows: const [_Row(1, 'two')]);
+      expect(selections.last, [1]);
+    });
 
     testWidgets(
         "Space ticks the chosen row's box, twice unticks, and the "
