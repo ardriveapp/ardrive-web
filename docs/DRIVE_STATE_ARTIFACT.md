@@ -734,7 +734,7 @@ any other table may be empty (§6.1).
 | `file_revisions` | every file revision, not only the newest (D2) |
 | `licenses` | licence rows for the files carried |
 | `transaction_statuses` | the transactions those rows reference that the producer had not confirmed, with the status it held (D15) |
-| `item_locations` | from `0.3`: where each item those rows reference lives on Arweave: its bundle, root transaction and offsets (D20, `docs/drive-state/ITEM_LOCATIONS.md`). The folder tables gain `bundledIn` in `0.3` too |
+| `item_locations` | from `0.3`: where each item those rows reference lives on Arweave: its bundle, root transaction and offsets (D21, `docs/drive-state/ITEM_LOCATIONS.md`). The folder tables gain `bundledIn` in `0.3` too |
 
 **Two tables are deliberately absent, and a reader must not expect them.**
 `network_transactions` is **derived on import**, not carried: it is four

@@ -1,7 +1,7 @@
 # Item locations
 
 Status: **approved design, building for 3.0** (Phil, 2026-12-19). Decision
-D20 in `DECISIONS.md`. Design page with the decisions:
+D21 in `DECISIONS.md`. Design page with the decisions:
 https://claude.ai/artifact/FMP8YG1koH88BA9cHP9jwG
 
 Every item a drive is made of records where it lives on Arweave: the bundle it
