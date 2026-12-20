@@ -1,4 +1,10 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
 import 'package:ardrive/blocs/bulk_import/bulk_import_bloc.dart';
+import 'package:ardrive/drive_state/data/drive_export_file.dart';
+import 'package:ardrive/models/models.dart';
 import 'package:ardrive/blocs/bulk_import/bulk_import_event.dart';
 import 'package:ardrive/blocs/bulk_import/bulk_import_state.dart';
 import 'package:ardrive/core/activity_tracker.dart';
@@ -14,18 +20,33 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:provider/provider.dart';
 
+import '../test_utils/utils.dart';
+
 class _MockBulkImportBloc extends MockBloc<BulkImportEvent, BulkImportState>
     implements BulkImportBloc {}
 
 class _FakeEvent extends Fake implements BulkImportEvent {}
 
+const _driveId = '6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b';
+
 /// Importing files from a deployment: conflicts, failure and a cancelled
 /// import are states of the one dialog, not dialogs on top of it.
 void main() {
   late _MockBulkImportBloc bloc;
+  late Database db;
+  DriveExportFile? exported;
+  String? attachedId;
+  Uint8List? chosen;
 
   setUpAll(() => registerFallbackValue(_FakeEvent()));
-  setUp(() => bloc = _MockBulkImportBloc());
+  setUp(() {
+    bloc = _MockBulkImportBloc();
+    db = getTestDb();
+    exported = null;
+    attachedId = null;
+    chosen = null;
+  });
+  tearDown(() => db.close());
 
   /// Opens the modal the way the New menu does, so a second dialog on top
   /// would be a second route.
@@ -34,6 +55,7 @@ void main() {
     BulkImportState state, {
     Size size = const Size(1200, 900),
     bool settle = true,
+    bool hasTarget = true,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -45,27 +67,33 @@ void main() {
     );
 
     await tester.pumpWidget(
-      ChangeNotifierProvider(
-        create: (_) => ActivityTracker(),
-        child: ArDriveTheme(
-          themeData: lightTheme(),
-          child: MaterialApp(
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: Builder(
-              builder: (context) => TextButton(
-                onPressed: () => showAnimatedDialog(
-                  context,
-                  barrierDismissible: false,
-                  content: BlocProvider<BulkImportBloc>.value(
-                    value: bloc,
-                    child: const BulkImportModal(
-                      driveId: 'drive-id',
-                      parentFolderId: 'folder-id',
+      RepositoryProvider<DriveDao>.value(
+        value: db.driveDao,
+        child: ChangeNotifierProvider(
+          create: (_) => ActivityTracker(),
+          child: ArDriveTheme(
+            themeData: lightTheme(),
+            child: MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () => showAnimatedDialog(
+                    context,
+                    barrierDismissible: false,
+                    content: BlocProvider<BulkImportBloc>.value(
+                      value: bloc,
+                      child: BulkImportModal(
+                        driveId: hasTarget ? 'drive-id' : null,
+                        parentFolderId: hasTarget ? 'folder-id' : null,
+                        onDriveExport: (file) => exported = file,
+                        onDriveId: (id) => attachedId = id,
+                        pickFile: () async => chosen,
+                      ),
                     ),
                   ),
+                  child: const Text('open'),
                 ),
-                child: const Text('open'),
               ),
             ),
           ),
@@ -149,8 +177,8 @@ void main() {
     expect(find.text("That deployment couldn't be found."), findsOneWidget,
         reason: 'worded by the dialog, not the bloc');
     expect(find.text('The deployment was not found.'), findsNothing);
-    expect(find.text('Import from deployment'), findsOneWidget);
-    expect(buttons(tester), ['Cancel', 'Import']);
+    expect(find.text('Import'), findsWidgets);
+    expect(buttons(tester), ['Choose file', 'Cancel', 'Import']);
     expect(find.text('OK'), findsNothing);
   });
 
@@ -230,7 +258,8 @@ void main() {
 
     expect(find.textContaining(RegExp('manifest', caseSensitive: false)),
         findsNothing);
-    expect(find.text('Deployment ID'), findsOneWidget);
+    expect(find.text('Deployment or drive ID'), findsOneWidget);
+    expect(find.text('Choose file'), findsOneWidget);
   });
 
   testWidgets('the review scrolls inside the dialog on a short window',
@@ -280,5 +309,131 @@ void main() {
         tester.widgetList<ArDriveButtonNew>(find.byType(ArDriveButtonNew)).last;
     expect(last.isDisabled, isTrue);
     verify(() => bloc.add(any())).called(1);
+  });
+
+  /// Chooses [bytes] the way the button does, and lets the real file and
+  /// database work behind it finish.
+  Future<void> choose(WidgetTester tester, Uint8List bytes) async {
+    chosen = bytes;
+    final button = tester
+        .widget<ArDriveButtonNew>(find.byKey(const Key('importChooseFile')));
+    // Started in real time, so the file and database work behind it runs.
+    await tester.runAsync(() async {
+      button.onPressed!();
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+    });
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+  }
+
+  group('a file', () {
+    final publicExport =
+        File('test/fixtures/drive_state/public-raw.bin').readAsBytesSync();
+
+    testWidgets('a drive export closes this and hands the file to Attach',
+        (tester) async {
+      await open(tester, const BulkImportInitial());
+
+      await choose(tester, publicExport);
+      await tester.pumpAndSettle();
+
+      expect(exported, isNotNull);
+      expect(exported!.driveId, _driveId);
+      expect(exported!.isPrivate, isFalse);
+      expect(find.byType(ArDriveStandardModalNew), findsNothing);
+      verifyNever(() => bloc.add(any()));
+    });
+
+    testWidgets('a manifest goes to the bloc, with a source that is no txid',
+        (tester) async {
+      await open(tester, const BulkImportInitial());
+
+      await choose(
+        tester,
+        Uint8List.fromList(utf8.encode(jsonEncode({
+          'manifest': 'arweave/paths',
+          'version': '0.2.0',
+          'paths': {
+            'a.txt': {'id': 'a' * 43},
+          },
+        }))),
+      );
+
+      final event = verify(() => bloc.add(captureAny())).captured.single
+          as StartManifestFileBulkImport;
+      expect(event.driveId, 'drive-id');
+      expect(event.parentFolderId, 'folder-id');
+      expect(event.manifest.paths.keys, ['a.txt']);
+      expect(event.source, startsWith('file:'));
+      expect(exported, isNull);
+    });
+
+    testWidgets('something else is said plainly, with a way to choose again',
+        (tester) async {
+      await open(tester, const BulkImportInitial());
+
+      await choose(tester, Uint8List.fromList(List.filled(64, 7)));
+
+      expect(find.byType(ArDriveNotice), findsOneWidget);
+      expect(
+        find.text(
+            "This file can't be imported. Choose a drive export or a deployment file."),
+        findsOneWidget,
+      );
+      // Not a dead end: the dialog stays, and the notice offers the picker.
+      expect(find.byType(ArDriveStandardModalNew), findsOneWidget);
+      expect(
+          find.widgetWithText(ArDriveButtonNew, 'Choose file'), findsWidgets);
+      verifyNever(() => bloc.add(any()));
+      expect(exported, isNull);
+    });
+
+    testWidgets('an empty file is said the same way', (tester) async {
+      await open(tester, const BulkImportInitial());
+
+      await choose(tester, Uint8List(0));
+
+      expect(find.byType(ArDriveNotice), findsOneWidget);
+      expect(find.byType(ArDriveStandardModalNew), findsOneWidget);
+    });
+
+    testWidgets('a manifest with no public drive to add to says what to do',
+        (tester) async {
+      await open(tester, const BulkImportInitial(), hasTarget: false);
+
+      await choose(
+        tester,
+        Uint8List.fromList(utf8.encode(jsonEncode({
+          'manifest': 'arweave/paths',
+          'version': '0.2.0',
+          'paths': {
+            'a.txt': {'id': 'a' * 43},
+          },
+        }))),
+      );
+
+      expect(
+        find.text(
+            'Open a public drive you can add files to, then import the deployment.'),
+        findsOneWidget,
+      );
+      verifyNever(() => bloc.add(any()));
+    });
+
+    testWidgets('a drive ID in the box goes to Attach, not to the bloc',
+        (tester) async {
+      await open(tester, const BulkImportInitial());
+      await tester.enterText(find.byType(TextField).first, _driveId);
+
+      tester
+          .widget<ArDriveButtonNew>(
+              find.widgetWithText(ArDriveButtonNew, 'Import'))
+          .onPressed!();
+      await tester.pumpAndSettle();
+
+      expect(attachedId, _driveId);
+      expect(find.byType(ArDriveStandardModalNew), findsNothing);
+      verifyNever(() => bloc.add(any()));
+    });
   });
 }

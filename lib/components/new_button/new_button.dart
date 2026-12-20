@@ -363,11 +363,6 @@ class NewButton extends StatelessWidget {
             name: appLocalizations.newSnapshot,
             icon: ArDriveIcons.iconCreateSnapshot(size: defaultIconSize),
           ),
-          if (driveDetailState.currentDrive.privacy == 'public')
-            _getImportFromManifestItem(
-              context,
-              !driveDetailState.hasWritePermissions || !canUpload,
-            ),
         ]
       ];
     }
@@ -617,6 +612,7 @@ class NewButton extends StatelessWidget {
           name: appLocalizations.attachDrive,
           icon: ArDriveIcons.iconAttachDrive(size: defaultIconSize),
         ),
+        _getImportItem(context),
         if (_getAdvancedItems(context).isNotEmpty)
           const ArDriveNewButtonDivider(),
       ];
@@ -672,6 +668,7 @@ class NewButton extends StatelessWidget {
           name: appLocalizations.attachDrive,
           icon: ArDriveIcons.iconAttachDrive(size: defaultIconSize),
         ),
+        _getImportItem(context),
         // Advanced holds only what needs the drive's contents now that
         // attaching one sits with the drive actions, so with no drive open it
         // is empty and this row is simply absent.
@@ -701,12 +698,26 @@ class NewButton extends StatelessWidget {
     }
   }
 
-  ArDriveNewButtonItem _getImportFromManifestItem(
-    BuildContext context,
-    bool isDisabled,
-  ) {
+  /// The one Import: a file or an ID, worked out from what it is. Never
+  /// greyed: a drive export or a drive ID attaches a drive from anywhere. A
+  /// manifest imports into the open folder, so it has a target only when a
+  /// public drive that can be added to is open.
+  ArDriveNewButtonItem _getImportItem(BuildContext context) {
     return ArDriveNewButtonItem(
       onClick: () {
+        final detail = context.read<DriveDetailCubit>().state;
+        final profile = context.read<ProfileCubit>().state;
+        final canUpload = profile is ProfileLoggedIn &&
+            profile.canUpload(minimumWalletBalance: BigInt.from(10000000));
+        final hasTarget = detail is DriveDetailLoadSuccess &&
+            drive != null &&
+            currentFolder != null &&
+            detail.currentDrive.privacy == 'public' &&
+            detail.hasWritePermissions &&
+            canUpload;
+        final driveId = hasTarget ? drive!.id : null;
+        final folderId = hasTarget ? currentFolder!.folder.id : null;
+
         showArDriveDialog(
           context,
           barrierDismissible: false,
@@ -725,14 +736,21 @@ class NewButton extends StatelessWidget {
                     DownloadService(context.read<ArweaveService>()),
                   )),
               child: BulkImportModal(
-                driveId: drive!.id,
-                parentFolderId: currentFolder!.folder.id,
+                driveId: driveId,
+                parentFolderId: folderId,
+                // This menu's context outlives the dialog, as it does for
+                // Attach drive in the same menu.
+                onDriveExport: (file) => attachDrive(
+                  context: context,
+                  driveId: file.driveId,
+                  exportFile: file,
+                ),
+                onDriveId: (id) => attachDrive(context: context, driveId: id),
               ),
             ),
           ),
         );
       },
-      isDisabled: isDisabled,
       name: appLocalizationsOf(context).importFromDeployment,
       icon: ArDriveIcons.download(size: defaultIconSize),
     );

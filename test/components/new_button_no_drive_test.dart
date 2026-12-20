@@ -437,8 +437,7 @@ void main() {
     });
 
     /// Pinning a file never needed a balance, and still does not.
-    testWidgets('offers New pin to a wallet that cannot pay',
-        (tester) async {
+    testWidgets('offers New pin to a wallet that cannot pay', (tester) async {
       when(() => profileCubit.state).thenReturn(
         ProfileLoggedIn(user: fakeUserJson, useTurbo: false),
       );
@@ -541,9 +540,10 @@ void main() {
     expect(readingTooltip(), findsNothing);
   });
 
-  /// It sat at the top of the plus menu and inside Advanced, so a public
-  /// drive listed it twice. Advanced is where the sidebar menu keeps it.
-  testWidgets('the plus menu lists Import from deployment only under Advanced',
+  /// One Import, beside Attach drive: it attaches a drive from a file as well
+  /// as importing a deployment, so it is not an Advanced, public-drive-only
+  /// item, and a public drive must not list it twice.
+  testWidgets('the plus menu lists Import once, outside Advanced',
       (tester) async {
     final website = _drive(
       ownerAddress: fakeUserJson.walletAddress,
@@ -568,12 +568,12 @@ void main() {
     );
 
     expect(find.text('Advanced'), findsOneWidget);
-    expect(find.text('Import from deployment'), findsNothing);
+    expect(find.text('Import'), findsOneWidget);
   });
 
   /// The deployment and file pin glyphs fill their font box, so at the menu's
   /// 20 px they drew about 20 px across while the rest drew 14 to 17. And
-  /// Import from deployment (was Import from manifest) wore the deployment icon.
+  /// Import (was Import from manifest) wore the deployment icon.
   testWidgets(
       'the New menu draws its icons at one size, and import has its own icon',
       (tester) async {
@@ -611,7 +611,7 @@ void main() {
             find.descendant(of: iconOf(name), matching: find.byType(Icon)))
         .size!;
 
-    expect(glyphOf('Import from deployment'), isNot(glyphOf('New deployment')));
+    expect(glyphOf('Import'), isNot(glyphOf('New deployment')));
 
     const edgeToEdge = ['New deployment', 'New pin'];
     final names = [
@@ -619,8 +619,7 @@ void main() {
           find.byType(ArDriveDropdownItemTile)))
         if (t.name != 'Advanced' && t.icon != null) t.name,
     ];
-    expect(names,
-        containsAll([...edgeToEdge, 'Import from deployment', 'New folder']));
+    expect(names, containsAll([...edgeToEdge, 'Import', 'New folder']));
 
     final labelLefts = <double>{};
     for (final name in names) {

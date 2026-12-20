@@ -3,6 +3,7 @@ import 'package:ardrive/blocs/activity/activity_cubit.dart';
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/core/crypto/drive_key_versions.dart';
+import 'package:ardrive/drive_state/data/drive_export_file.dart';
 import 'package:ardrive/entities/drive_entity.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/user_interaction_wrapper.dart';
@@ -25,6 +26,10 @@ Future<void> attachDrive({
   String? driveName,
   DriveKey? driveKey,
   DriveKeyRing? driveKeyRing,
+
+  /// A drive export file Import opened this with: the drive opens with its
+  /// rows, then syncs.
+  DriveExportFile? exportFile,
 }) {
   final profileState = context.read<ProfileCubit>().state;
   final profileKey =
@@ -40,6 +45,7 @@ Future<void> attachDrive({
           initialDriveName: driveName,
           initialDriveKey: driveKey,
           initialDriveKeyRing: driveKeyRing,
+          exportFile: exportFile,
           arweave: context.read<ArweaveService>(),
           driveDao: context.read<DriveDao>(),
           syncBloc: context.read<SyncCubit>(),
@@ -70,7 +76,15 @@ class DriveAttachForm extends StatefulWidget {
 }
 
 /// What the last attempt or lookup found, said in the dialog.
-enum _AttachProblem { none, notFound, invalidKey, keyFromBeforeChange, failed }
+enum _AttachProblem {
+  none,
+  notFound,
+  invalidKey,
+  keyFromBeforeChange,
+  failed,
+  fileCannotOpen,
+  fileUnusable,
+}
 
 class _DriveAttachFormState extends State<DriveAttachForm> {
   bool _isFormValid = false;
@@ -147,6 +161,11 @@ class _DriveAttachFormState extends State<DriveAttachForm> {
           setState(() => _problem = _AttachProblem.invalidKey);
         } else if (state is DriveAttachDriveNotFound) {
           setState(() => _problem = _AttachProblem.notFound);
+        } else if (state is DriveAttachExportRefused) {
+          setState(() => _problem =
+              state.problem == DriveAttachExportProblem.cannotOpen
+                  ? _AttachProblem.fileCannotOpen
+                  : _AttachProblem.fileUnusable);
         } else if (state is DriveAttachFailure) {
           setState(() => _problem = _AttachProblem.failed);
         } else if (state is DriveAttachInProgress) {
@@ -268,6 +287,8 @@ class _DriveAttachFormState extends State<DriveAttachForm> {
                     _AttachProblem.invalidKey => l10n.attachDriveInvalidKey,
                     _AttachProblem.keyFromBeforeChange =>
                       l10n.driveLinkFromBeforePasswordChange,
+                    _AttachProblem.fileCannotOpen => l10n.importFileCannotOpen,
+                    _AttachProblem.fileUnusable => l10n.importFileUnusable,
                     _ => l10n.actionFailedTryAgain,
                   },
                   actionLabel:
