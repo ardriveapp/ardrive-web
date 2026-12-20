@@ -1,4 +1,11 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:ardrive/blocs/bulk_import/bulk_import_bloc.dart';
+import 'package:ardrive/drive_state/data/drive_export_file.dart';
+import 'package:ardrive/models/models.dart';
+import 'package:ardrive_io/ardrive_io.dart';
+import 'package:cryptography/cryptography.dart' show Sha256;
 import 'package:ardrive/turbo/topup/views/topup_modal.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/blocs/bulk_import/bulk_import_event.dart';
@@ -12,15 +19,37 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_gen/gen_l10n/app_localizations.dart';
 
-/// Modal for importing files from a manifest.
+/// The one Import: it takes a file or an ID and works out what it is.
+///
+///  * a **manifest** (a file, or a transaction ID) lists its files for review
+///    and imports them into [parentFolderId];
+///  * a **drive export** file, or a drive ID, closes this and hands over to
+///    Attach drive, with the file's rows when there is one.
+///
+/// [driveId] and [parentFolderId] are null when no public drive that can be
+/// added to is open: a manifest then says so, the rest still works.
 class BulkImportModal extends StatelessWidget {
-  final String driveId;
-  final String parentFolderId;
+  final String? driveId;
+  final String? parentFolderId;
+
+  /// Opens the drive a drive export file is of. Called once this is closed.
+  final void Function(DriveExportFile file) onDriveExport;
+
+  /// Opens the drive a drive ID names. Called once this is closed.
+  final void Function(String driveId) onDriveId;
+
+  /// Stands in for the file picker in a test: the chosen file's bytes, or
+  /// null for none.
+  @visibleForTesting
+  final Future<Uint8List?> Function()? pickFile;
 
   const BulkImportModal({
     super.key,
     required this.driveId,
     required this.parentFolderId,
+    required this.onDriveExport,
+    required this.onDriveId,
+    this.pickFile,
   });
 
   @override
@@ -28,17 +57,26 @@ class BulkImportModal extends StatelessWidget {
     return _BulkImportModalContent(
       driveId: driveId,
       parentFolderId: parentFolderId,
+      onDriveExport: onDriveExport,
+      onDriveId: onDriveId,
+      pickFile: pickFile,
     );
   }
 }
 
 class _BulkImportModalContent extends StatefulWidget {
-  final String driveId;
-  final String parentFolderId;
+  final String? driveId;
+  final String? parentFolderId;
+  final void Function(DriveExportFile file) onDriveExport;
+  final void Function(String driveId) onDriveId;
+  final Future<Uint8List?> Function()? pickFile;
 
   const _BulkImportModalContent({
     required this.driveId,
     required this.parentFolderId,
+    required this.onDriveExport,
+    required this.onDriveId,
+    required this.pickFile,
   });
 
   @override
@@ -54,6 +92,9 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
   /// field is held and a second press does nothing.
   bool _pressed = false;
 
+  /// What was wrong with the last file or ID, said in the dialog.
+  _ImportProblem? _problem;
+
   @override
   void dispose() {
     _manifestTxIdController.dispose();
@@ -65,12 +106,120 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
     if (value == null || value.isEmpty) {
       return l10n.importIdRequired;
     }
-    // Arweave transaction IDs are 43 characters long and base64url encoded
-    if (!isArweaveTransactionID(value)) {
+    // A deployment is a transaction (43 base64url characters); a drive is a
+    // UUID.
+    if (!isArweaveTransactionID(value) && !_driveIdPattern.hasMatch(value)) {
       return l10n.importIdInvalid;
     }
 
     return null;
+  }
+
+  static final _driveIdPattern = RegExp(
+    r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-'
+    r'[0-9a-fA-F]{12}$',
+  );
+
+  Future<Uint8List?> _pickFromDisk() async {
+    try {
+      final file = await ArDriveIO().pickFile(
+        allowedExtensions: const ['sqlite', 'json'],
+        fileSource: FileSource.fileSystem,
+      );
+      return await file.readAsBytes();
+    } catch (_) {
+      // Closed without choosing.
+      return null;
+    }
+  }
+
+  /// Picks a file, works out what it is and acts on it. The bloc takes a
+  /// manifest; a drive export leaves for Attach drive.
+  Future<void> _chooseFile() async {
+    if (_pressed) return;
+    setState(() {
+      _pressed = true;
+      _problem = null;
+    });
+
+    var handedToBloc = false;
+    try {
+      final bytes = await (widget.pickFile ?? _pickFromDisk)();
+      if (!mounted || bytes == null) return;
+
+      final file = await detectImportFile(
+        bytes,
+        driveDao: context.read<DriveDao>(),
+      );
+      if (!mounted) return;
+
+      switch (file) {
+        case DriveExportFile():
+          Navigator.pop(context);
+          widget.onDriveExport(file);
+        case ManifestImportFile():
+          final driveId = widget.driveId;
+          final parentFolderId = widget.parentFolderId;
+          if (driveId == null || parentFolderId == null) {
+            setState(() => _problem = _ImportProblem.needsPublicDrive);
+            return;
+          }
+          final hash = await Sha256().hash(bytes);
+          if (!mounted) return;
+          handedToBloc = true;
+          context.read<BulkImportBloc>().add(
+                StartManifestFileBulkImport(
+                  manifest: file.manifest,
+                  // Stands where a transaction id does. The `file:` prefix
+                  // keeps it from reading as one.
+                  source: 'file:'
+                      '${base64Url.encode(hash.bytes).replaceAll('=', '')}',
+                  driveId: driveId,
+                  parentFolderId: parentFolderId,
+                ),
+              );
+        case UnsupportedImportFile():
+          setState(() => _problem = switch (file.reason) {
+                UnsupportedImportReason.corrupt => _ImportProblem.corrupt,
+                UnsupportedImportReason.newerVersion =>
+                  _ImportProblem.newerVersion,
+                _ => _ImportProblem.notSupported,
+              });
+      }
+    } finally {
+      if (mounted && !handedToBloc) setState(() => _pressed = false);
+    }
+  }
+
+  void _submitId() {
+    if (_pressed) return;
+    if (!_formKey.currentState!.validate()) return;
+    final id = _manifestTxIdController.text.trim();
+
+    if (_driveIdPattern.hasMatch(id)) {
+      Navigator.pop(context);
+      widget.onDriveId(id);
+      return;
+    }
+
+    final driveId = widget.driveId;
+    final parentFolderId = widget.parentFolderId;
+    if (driveId == null || parentFolderId == null) {
+      setState(() => _problem = _ImportProblem.needsPublicDrive);
+      return;
+    }
+
+    setState(() {
+      _pressed = true;
+      _problem = null;
+    });
+    context.read<BulkImportBloc>().add(
+          StartManifestBulkImport(
+            manifestTxId: id,
+            driveId: driveId,
+            parentFolderId: parentFolderId,
+          ),
+        );
   }
 
   @override
@@ -157,8 +306,8 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
                   context.read<BulkImportBloc>().add(
                         ReplaceConflictingFiles(
                           manifestTxId: state.manifestTxId,
-                          driveId: widget.driveId,
-                          parentFolderId: widget.parentFolderId,
+                          driveId: widget.driveId!,
+                          parentFolderId: widget.parentFolderId!,
                         ),
                       );
                 },
@@ -197,8 +346,8 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
                   context.read<BulkImportBloc>().add(
                         ConfirmManifestBulkImport(
                           manifestTxId: state.manifestTxId,
-                          driveId: widget.driveId,
-                          parentFolderId: widget.parentFolderId,
+                          driveId: widget.driveId!,
+                          parentFolderId: widget.parentFolderId!,
                           files: state.files,
                         ),
                       );
@@ -227,6 +376,29 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (_problem != null && state is! BulkImportError) ...[
+                  ArDriveNotice(
+                    type: ArDriveNoticeType.error,
+                    message: switch (_problem!) {
+                      _ImportProblem.notSupported =>
+                        l10n.importFileNotSupported,
+                      _ImportProblem.corrupt => l10n.importFileCorrupt,
+                      _ImportProblem.newerVersion =>
+                        l10n.importFileNewerVersion,
+                      _ImportProblem.needsPublicDrive =>
+                        l10n.importNeedsPublicDrive,
+                    },
+                    actionLabel: _problem == _ImportProblem.needsPublicDrive
+                        ? null
+                        : l10n.importChooseFile,
+                    onAction: _problem == _ImportProblem.needsPublicDrive
+                        ? null
+                        : _chooseFile,
+                    onDismiss: () => setState(() => _problem = null),
+                    dismissLabel: l10n.close,
+                  ),
+                  const SizedBox(height: ArDriveSpacing.md),
+                ],
                 if (state is BulkImportError) ...[
                   ArDriveNotice(
                     type: ArDriveNoticeType.error,
@@ -295,6 +467,16 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
                         ),
                       ),
                       const SizedBox(height: ArDriveSpacing.md),
+                      ArDriveButtonNew(
+                        key: const Key('importChooseFile'),
+                        text: l10n.importChooseFile,
+                        typography: typography,
+                        variant: ButtonVariant.secondary,
+                        maxWidth: double.infinity,
+                        isDisabled: isBusy,
+                        onPressed: _chooseFile,
+                      ),
+                      const SizedBox(height: ArDriveSpacing.md),
                       ArDriveTextFieldNew(
                         controller: _manifestTxIdController,
                         isEnabled: !isBusy,
@@ -325,19 +507,7 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
               ),
             ModalAction(
               isLoading: isBusy,
-              action: () {
-                if (_pressed) return;
-                if (_formKey.currentState!.validate()) {
-                  setState(() => _pressed = true);
-                  context.read<BulkImportBloc>().add(
-                        StartManifestBulkImport(
-                          manifestTxId: _manifestTxIdController.text,
-                          driveId: widget.driveId,
-                          parentFolderId: widget.parentFolderId,
-                        ),
-                      );
-                }
-              },
+              action: _submitId,
               title: l10n.importAction,
             ),
           ],
@@ -346,6 +516,9 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
     );
   }
 }
+
+/// What was wrong with the file or ID, or what a manifest needs.
+enum _ImportProblem { notSupported, corrupt, newerVersion, needsPublicDrive }
 
 /// What an import failure says, in the user's language. The bloc's own
 /// sentence is English, for the log.

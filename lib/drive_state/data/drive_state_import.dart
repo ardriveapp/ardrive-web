@@ -398,11 +398,18 @@ class DriveStateImporter {
   /// cipher/privacy cross-check the tag checks below run.
   ///
   /// Never throws.
+  ///
+  /// [advancesWatermark] is true for everything that came from Arweave. A
+  /// file the user brought (`ITEM_LOCATIONS.md` §6, Import) is authenticated
+  /// only when it is sealed, so an unsealed one passes false: its rows land,
+  /// and the drive's sync watermark and artifact record stay as they were, so
+  /// the drive's first sync reads its whole history from Arweave.
   Future<DriveStateImportResult> import({
     required DriveStateArtifactCandidate candidate,
     required Uint8List body,
     required DriveStateProtection protection,
     required String expectedOwnerAddress,
+    bool advancesWatermark = true,
   }) async {
     try {
       return await _import(
@@ -410,6 +417,7 @@ class DriveStateImporter {
         body: body,
         protection: protection,
         expectedOwnerAddress: expectedOwnerAddress,
+        advancesWatermark: advancesWatermark,
       );
     } catch (e) {
       // The outer net. Everything below reports rather than throws, so
@@ -428,6 +436,7 @@ class DriveStateImporter {
     required Uint8List body,
     required DriveStateProtection protection,
     required String expectedOwnerAddress,
+    required bool advancesWatermark,
   }) async {
     final stopwatch = Stopwatch()..start();
 
@@ -716,6 +725,7 @@ class DriveStateImporter {
           blockEnd: blockEnd,
           protection: protection,
           expectedOwnerAddress: expectedOwnerAddress,
+          advancesWatermark: advancesWatermark,
           stopwatch: stopwatch,
         );
       } finally {
@@ -745,6 +755,7 @@ class DriveStateImporter {
     required int blockEnd,
     required DriveStateProtection protection,
     required String expectedOwnerAddress,
+    required bool advancesWatermark,
     required Stopwatch stopwatch,
   }) async {
     // 5. Version agreement. Step 2 read the `State-Version` tag; this is the
@@ -826,6 +837,7 @@ class DriveStateImporter {
       // transaction was labelled with.
       blockStart: coverage.blockStart,
       blockEnd: coverage.blockEnd,
+      advancesWatermark: advancesWatermark,
       parseDuration: parseDuration,
       stopwatch: stopwatch..reset(),
     );
@@ -906,6 +918,7 @@ class DriveStateImporter {
     required String driveId,
     required int blockStart,
     required int blockEnd,
+    required bool advancesWatermark,
     required Duration parseDuration,
     required Stopwatch stopwatch,
   }) {
@@ -1180,18 +1193,23 @@ class DriveStateImporter {
       // so in practice this is always `blockEnd`; it is checked because a
       // future producer's incremental artifact would otherwise move the
       // watermark over a range nobody synced.
-      final watermark =
-          blockStart <= localWatermark ? blockEnd : localWatermark;
+      final watermark = advancesWatermark && blockStart <= localWatermark
+          ? blockEnd
+          : localWatermark;
 
-      await (_driveDao.update(drives)..where((d) => d.id.equals(driveId)))
-          .write(
-        _driveCompanion(
-          artifact.drive,
-          watermark: watermark,
-          artifactTxId: artifactTxId,
-          overwriteMetadata: overwriteDriveMetadata,
-        ),
+      final driveUpdate = _driveCompanion(
+        artifact.drive,
+        watermark: watermark,
+        artifactTxId: artifactTxId,
+        overwriteMetadata: overwriteDriveMetadata,
+        advancesWatermark: advancesWatermark,
       );
+      // Nothing to write when the import neither advances the watermark nor
+      // takes the artifact's drive row; an update with no columns is not SQL.
+      if (driveUpdate.toColumns(false).isNotEmpty) {
+        await (_driveDao.update(drives)..where((d) => d.id.equals(driveId)))
+            .write(driveUpdate);
+      }
 
       return DriveStateImportResult.imported(
         DriveStateImportStats(
@@ -1323,13 +1341,20 @@ DrivesCompanion _driveCompanion(
   required int watermark,
   required String artifactTxId,
   required bool overwriteMetadata,
+  required bool advancesWatermark,
 }) {
   // Recorded in the same transaction as the rows, so the record can never
   // claim an import whose rows did not land. See [hasAlreadyImported].
-  final watermarkOnly = DrivesCompanion(
-    lastBlockHeight: Value(watermark),
-    importedArtifactTxId: Value(artifactTxId),
-  );
+  //
+  // An import that may not advance the watermark writes neither column: the
+  // drive keeps the sync position it had (none, for a drive just attached),
+  // and no artifact is recorded as imported.
+  final watermarkOnly = advancesWatermark
+      ? DrivesCompanion(
+          lastBlockHeight: Value(watermark),
+          importedArtifactTxId: Value(artifactTxId),
+        )
+      : const DrivesCompanion();
 
   if (!overwriteMetadata) return watermarkOnly;
 
