@@ -32,7 +32,8 @@ void main() {
     driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
   });
 
-  test('building the fixtures again gives what is checked in', () async {
+  test('building the fixtures again gives what is checked in',
+      timeout: const Timeout(Duration(minutes: 3)), () async {
     final built = await buildGoldenFixtures();
 
     if (write) {
@@ -121,6 +122,73 @@ void main() {
           ]..sort((a, b) => (a['id'] as String).compareTo(b['id'] as String));
           expect(imported[table], rows, reason: table);
         }
+      });
+    }
+  });
+
+  group('the importer lands what 0.3 adds', () {
+    for (final name in ['public-gzip', 'private-gzip']) {
+      test('$name: item locations and folder bundles', () async {
+        final sidecar = _checkedIn()[name]!;
+        final body = File('$fixturesPath/${sidecar['body']}').readAsBytesSync();
+        final expected = sidecar['expected']['tables'] as Map<String, dynamic>;
+        final landed = <String, List<Map<String, Object?>>>{};
+
+        final result = await _importChecked(
+          sidecar,
+          body,
+          afterImport: (db) async {
+            for (final (table, order, columns) in [
+              (
+                'item_locations',
+                'id',
+                'id, bundledIn, rootTxId, rootOffset, size, weaveOffset, '
+                    'CAST(verified AS INTEGER) AS verified',
+              ),
+              ('folder_entries', 'id', 'id, bundledIn'),
+              ('folder_revisions', 'metadataTxId', 'metadataTxId, bundledIn'),
+            ]) {
+              landed[table] = [
+                for (final row in await db
+                    .customSelect('SELECT $columns FROM $table ORDER BY $order')
+                    .get())
+                  Map<String, Object?>.from(row.data),
+              ];
+            }
+          },
+        );
+        expect(result.outcome.name, 'used', reason: result.detail);
+
+        List<Map<String, Object?>> carried(String table, List<String> keys) {
+          final rows = [
+            for (final row in expected[table] as List)
+              {for (final k in keys) k: (row as Map)[k]},
+          ]..sort((a, b) =>
+              (a[keys.first] as String).compareTo(b[keys.first] as String));
+          return rows;
+        }
+
+        expect(
+          landed['item_locations'],
+          carried('item_locations', [
+            'id',
+            'bundledIn',
+            'rootTxId',
+            'rootOffset',
+            'size',
+            'weaveOffset',
+            'verified',
+          ]),
+        );
+        expect(landed['item_locations'], hasLength(6));
+        expect(landed['folder_entries'],
+            carried('folder_entries', ['id', 'bundledIn']));
+        expect(landed['folder_revisions'],
+            carried('folder_revisions', ['metadataTxId', 'bundledIn']));
+        expect(
+          landed['folder_entries']!.where((r) => r['bundledIn'] != null),
+          isNotEmpty,
+        );
       });
     }
   });

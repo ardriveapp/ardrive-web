@@ -903,6 +903,7 @@ List<GeneratedColumn> _exportedFolderEntryColumns(FolderEntries t) => [
       t.customJsonMetadata,
       t.customGQLTags,
       t.isHidden,
+      t.bundledIn,
     ];
 
 List<GeneratedColumn> _exportedFileEntryColumns(FileEntries t) => [
@@ -973,6 +974,7 @@ List<GeneratedColumn> _exportedFolderRevisionColumns(FolderRevisions t) => [
       t.customJsonMetadata,
       t.customGQLTags,
       t.isHidden,
+      t.bundledIn,
     ];
 
 /// `file_revisions` in full.
@@ -1144,6 +1146,9 @@ class ExportedFolderEntry extends Equatable {
   final String? customGQLTags;
   final bool isHidden;
 
+  /// The bundle the folder's metadata sits in, when sync found it.
+  final String? bundledIn;
+
   /// Which of the drive's keys the folder's metadata is under, taken out of
   /// an artifact's `customGQLTags` on import (artifact_key_ids.dart). Not
   /// part of the JSON form, which never carries it.
@@ -1161,6 +1166,7 @@ class ExportedFolderEntry extends Equatable {
     required this.customJsonMetadata,
     required this.customGQLTags,
     required this.isHidden,
+    this.bundledIn,
     this.driveKeyId,
   });
 
@@ -1177,6 +1183,7 @@ class ExportedFolderEntry extends Equatable {
         customJsonMetadata: row.read(t.customJsonMetadata),
         customGQLTags: row.read(t.customGQLTags),
         isHidden: row.read(t.isHidden)!,
+        bundledIn: row.read(t.bundledIn),
       );
 
   Map<String, dynamic> toJson() => {
@@ -1191,6 +1198,7 @@ class ExportedFolderEntry extends Equatable {
         'customJsonMetadata': customJsonMetadata,
         'customGQLTags': customGQLTags,
         'isHidden': isHidden,
+        'bundledIn': bundledIn,
       };
 
   factory ExportedFolderEntry.fromJson(Map<String, dynamic> json) =>
@@ -1206,6 +1214,7 @@ class ExportedFolderEntry extends Equatable {
         customJsonMetadata: _optional(json, 'customJsonMetadata'),
         customGQLTags: _optional(json, 'customGQLTags'),
         isHidden: _required(json, 'isHidden'),
+        bundledIn: _optional(json, 'bundledIn'),
       );
 
   @override
@@ -1221,6 +1230,7 @@ class ExportedFolderEntry extends Equatable {
         customJsonMetadata,
         customGQLTags,
         isHidden,
+        bundledIn,
         driveKeyId,
       ];
 }
@@ -1485,6 +1495,7 @@ class ExportedFolderRevision extends Equatable {
   final String? customJsonMetadata;
   final String? customGQLTags;
   final bool isHidden;
+  final String? bundledIn;
 
   const ExportedFolderRevision({
     required this.folderId,
@@ -1497,6 +1508,7 @@ class ExportedFolderRevision extends Equatable {
     required this.customJsonMetadata,
     required this.customGQLTags,
     required this.isHidden,
+    this.bundledIn,
   });
 
   factory ExportedFolderRevision._fromRow(TypedResult row, FolderRevisions t) =>
@@ -1511,6 +1523,7 @@ class ExportedFolderRevision extends Equatable {
         customJsonMetadata: row.read(t.customJsonMetadata),
         customGQLTags: row.read(t.customGQLTags),
         isHidden: row.read(t.isHidden)!,
+        bundledIn: row.read(t.bundledIn),
       );
 
   Map<String, dynamic> toJson() => {
@@ -1524,6 +1537,7 @@ class ExportedFolderRevision extends Equatable {
         'customJsonMetadata': customJsonMetadata,
         'customGQLTags': customGQLTags,
         'isHidden': isHidden,
+        'bundledIn': bundledIn,
       };
 
   factory ExportedFolderRevision.fromJson(Map<String, dynamic> json) =>
@@ -1538,6 +1552,7 @@ class ExportedFolderRevision extends Equatable {
         customJsonMetadata: _optional(json, 'customJsonMetadata'),
         customGQLTags: _optional(json, 'customGQLTags'),
         isHidden: _required(json, 'isHidden'),
+        bundledIn: _optional(json, 'bundledIn'),
       );
 
   @override
@@ -1552,6 +1567,7 @@ class ExportedFolderRevision extends Equatable {
         customJsonMetadata,
         customGQLTags,
         isHidden,
+        bundledIn,
       ];
 }
 

@@ -379,6 +379,20 @@ Future<List<GoldenFixture>> buildGoldenFixtures() async {
     retag: {EntityTag.stateVersion: '0.1'},
   );
   await add(
+    'state-version-previous-minor',
+    'State-Version 0.2, the format before item locations.',
+    from: publicGood,
+    retag: {EntityTag.stateVersion: '0.2'},
+  );
+  await add(
+    'artifact-previous-minor',
+    'A whole 0.2 artifact, tag and meta.version: refused by the exact-minor '
+        'rule, and the drive syncs the normal way.',
+    from: publicGood,
+    retag: {EntityTag.stateVersion: '0.2'},
+    edit: ["UPDATE meta SET version = '0.2'"],
+  );
+  await add(
     'state-version-next-major',
     'State-Version 1.0, a major this reader does not implement.',
     from: publicGood,
@@ -502,19 +516,19 @@ Future<List<GoldenFixture>> buildGoldenFixtures() async {
   );
   await add(
     'extra-table',
-    'A tenth table.',
+    'An eleventh table.',
     from: publicGood,
     edit: ['CREATE TABLE notes (body TEXT)'],
   );
   await add(
     'view',
-    'A view beside the nine tables.',
+    'A view beside the ten tables.',
     from: publicGood,
     edit: ['CREATE VIEW names AS SELECT name FROM file_entries'],
   );
   await add(
     'trigger',
-    'A trigger beside the nine tables.',
+    'A trigger beside the ten tables.',
     from: publicGood,
     edit: [
       'CREATE TRIGGER t AFTER INSERT ON meta BEGIN SELECT 1; END',
@@ -522,7 +536,7 @@ Future<List<GoldenFixture>> buildGoldenFixtures() async {
   );
   await add(
     'index',
-    'An index beside the nine tables.',
+    'An index beside the ten tables.',
     from: publicGood,
     edit: ['CREATE INDEX file_names ON file_entries(name)'],
   );
@@ -579,6 +593,69 @@ Future<List<GoldenFixture>> buildGoldenFixtures() async {
       'INSERT INTO file_entries SELECT * FROM file_entries WHERE rowid = 1',
       'UPDATE meta SET entityCount = entityCount + 1',
     ],
+  );
+  await add(
+    'location-for-unlisted-item',
+    'A record for an item no row of the artifact references.',
+    from: publicGood,
+    edit: [
+      'INSERT INTO item_locations VALUES '
+          "('UnreferencedItemId0000000000000000000000000', NULL, "
+          "'UnreferencedRootTxId0000000000000000000000', 0, 10, NULL, 1)",
+    ],
+  );
+  await add(
+    'location-size-zero',
+    'A record whose size is 0.',
+    from: publicGood,
+    edit: ['UPDATE item_locations SET size = 0 WHERE rowid = 1'],
+  );
+  await add(
+    'location-root-offset-negative',
+    'A record whose rootOffset is below 0.',
+    from: publicGood,
+    edit: ['UPDATE item_locations SET rootOffset = -1 WHERE rowid = 1'],
+  );
+  await add(
+    'location-weave-offset-negative',
+    'A record whose weaveOffset is present and below 0.',
+    from: publicGood,
+    edit: [
+      'UPDATE item_locations SET weaveOffset = -1 WHERE rowid = '
+          '(SELECT rowid FROM item_locations '
+          'WHERE weaveOffset IS NOT NULL LIMIT 1)',
+    ],
+  );
+  await add(
+    'location-verified-two',
+    'A record whose verified is 2, not 0 or 1.',
+    from: publicGood,
+    edit: ['UPDATE item_locations SET verified = 2 WHERE rowid = 1'],
+  );
+  await add(
+    'location-text-in-integer-column',
+    "A record's rootOffset is the text 'zero'.",
+    from: publicGood,
+    edit: ["UPDATE item_locations SET rootOffset = 'zero' WHERE rowid = 1"],
+  );
+  await add(
+    'location-above-2-53',
+    'A record whose size is 2^53, past what every client holds exactly.',
+    from: publicGood,
+    edit: ['UPDATE item_locations SET size = 9007199254740992 WHERE rowid = 1'],
+  );
+  // A blob, because a TEXT column turns a number into text on its own.
+  await add(
+    'folder-revision-bundled-in-blob',
+    "A folder revision's bundledIn is a blob.",
+    from: publicGood,
+    edit: ["UPDATE folder_revisions SET bundledIn = X'00' WHERE rowid = 1"],
+  );
+  await add(
+    'folder-bundled-in-blob',
+    "A folder's bundledIn is a blob.",
+    from: publicGood,
+    edit: ["UPDATE folder_entries SET bundledIn = X'00' WHERE rowid = 1"],
   );
   await add(
     'file-from-another-drive',
@@ -923,6 +1000,22 @@ Future<void> _seedDrive(
         [id, status, date, date],
       );
 
+  // One record in `item_locations`, as the locating pass writes it.
+  Future<void> location(
+    String id, {
+    String? bundledIn,
+    required String root,
+    int rootOffset = 0,
+    int size = 4096,
+    int? weaveOffset,
+    bool verified = true,
+  }) =>
+      sql(
+        'INSERT INTO item_locations (id, bundledIn, rootTxId, rootOffset, '
+        'size, weaveOffset, verified) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [id, bundledIn, root, rootOffset, size, weaveOffset, verified ? 1 : 0],
+      );
+
   await sql(
     'INSERT INTO drives (id, rootFolderId, ownerAddress, name, privacy, '
     'encryptedKey, keyEncryptionIv, driveKeyGenerated, syncCursor, '
@@ -980,14 +1073,16 @@ Future<void> _seedDrive(
     List<({String name, String action, int date})> revisions, {
     bool hidden = false,
   }) async {
+    // The hidden folder has none: sync leaves it null until it knows.
+    final bundledIn = hidden ? null : _txId();
     for (final r in revisions) {
       final txId = _txId();
       await tx(txId, 'confirmed', r.date);
       await sql(
         'INSERT INTO folder_revisions (folderId, driveId, name, '
         'parentFolderId, metadataTxId, dateCreated, action, '
-        'customJsonMetadata, customGQLTags, isHidden) '
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'customJsonMetadata, customGQLTags, isHidden, bundledIn) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [
           id,
           fixtureDriveId,
@@ -999,6 +1094,7 @@ Future<void> _seedDrive(
           hidden ? '{"why":"old"}' : null,
           hidden ? '[{"name":"Fixture-Tag","value":"folder"}]' : null,
           hidden && r.action == 'hide' ? 1 : 0,
+          bundledIn,
         ],
       );
     }
@@ -1006,7 +1102,7 @@ Future<void> _seedDrive(
     await sql(
       'INSERT INTO folder_entries (id, driveId, name, parentFolderId, path, '
       'dateCreated, lastUpdated, isGhost, customJsonMetadata, customGQLTags, '
-      'isHidden) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)',
+      'isHidden, bundledIn) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)',
       [
         id,
         fixtureDriveId,
@@ -1018,6 +1114,7 @@ Future<void> _seedDrive(
         hidden ? '{"why":"old"}' : null,
         hidden ? '[{"name":"Fixture-Tag","value":"folder"}]' : null,
         hidden ? 1 : 0,
+        bundledIn,
       ],
     );
   }
@@ -1074,11 +1171,14 @@ Future<void> _seedDrive(
     String? customTags,
     bool hidden = false,
     int size = 1024,
+    bool located = false,
   }) async {
     await tx(dataTxId, dataStatus, revisions.first.date);
     final bundledIn = _txId();
+    String? lastMetadataTxId;
     for (final r in revisions) {
       final txId = _txId();
+      lastMetadataTxId = txId;
       await tx(txId, 'confirmed', r.date);
       await sql(
         'INSERT INTO file_revisions (fileId, driveId, name, parentFolderId, '
@@ -1111,6 +1211,26 @@ Future<void> _seedDrive(
           originalOwner,
           importSource,
         ],
+      );
+    }
+    if (located) {
+      // The file's metadata sits in its bundle; its data in a bundle of its
+      // own, which an unbundled item (the failed upload) has not.
+      final root = _txId();
+      await location(
+        lastMetadataTxId!,
+        bundledIn: bundledIn,
+        root: root,
+        rootOffset: 160,
+        size: 700,
+        weaveOffset: 392294521858332,
+      );
+      await location(
+        dataTxId,
+        bundledIn: bundledIn,
+        root: root,
+        rootOffset: 860,
+        size: size + 1100,
       );
     }
     final last = revisions.last;
@@ -1150,6 +1270,17 @@ Future<void> _seedDrive(
   // Moved and renamed: three revisions.
   final reportData = _txId();
   final reportLicence = _txId();
+  final reportThumbnail = _txId();
+  // A thumbnail has no row of its own: only its record says where it is.
+  await location(
+    reportThumbnail,
+    root: _txId(),
+    size: 2300,
+    verified: false,
+  );
+  await location(reportLicence, root: _txId(), rootOffset: 0, size: 900);
+  // An item of another drive of the producer: never exported.
+  await location(_txId(), root: _txId(), rootOffset: 5000, size: 1234);
   await file(
     '2b3c4d5e-0001-4000-8000-0000000e9077',
     [
@@ -1174,7 +1305,8 @@ Future<void> _seedDrive(
     ],
     dataTxId: reportData,
     licenseTxId: reportLicence,
-    thumbnail: '{"variants":[{"name":"thumbnail","txId":"${_txId()}",'
+    located: true,
+    thumbnail: '{"variants":[{"name":"thumbnail","txId":"$reportThumbnail",'
         '"size":2048,"width":256,"height":256}]}',
     assignedNames: '{"assignedNames":["report_fixtures"]}',
     customJson: '{"department":"finance"}',
@@ -1207,6 +1339,7 @@ Future<void> _seedDrive(
       ),
     ],
     dataTxId: _txId(),
+    located: true,
     pinnedOwner: 'PinnedDataOwnerAddress00000000000000000000',
     fallbackTxId: _txId(),
     originalOwner: 'OriginalOwnerAddress0000000000000000000000',

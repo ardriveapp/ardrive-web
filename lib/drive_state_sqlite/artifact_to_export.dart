@@ -87,6 +87,7 @@ Future<DriveStateExport> readArtifactAsExport(
           customJsonMetadata: r.readNullable<String>('customJsonMetadata'),
           customGQLTags: r.readNullable<String>('customGQLTags'),
           isHidden: _bool(r, 'isHidden'),
+          bundledIn: r.readNullable<String>('bundledIn'),
         ),
     ],
     files: [
@@ -147,6 +148,7 @@ Future<DriveStateExport> readArtifactAsExport(
           customJsonMetadata: r.readNullable<String>('customJsonMetadata'),
           customGQLTags: r.readNullable<String>('customGQLTags'),
           isHidden: _bool(r, 'isHidden'),
+          bundledIn: r.readNullable<String>('bundledIn'),
         ),
     ],
     fileRevisions: [
