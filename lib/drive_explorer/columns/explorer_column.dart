@@ -280,7 +280,7 @@ class _ExplorerColumnState extends State<ExplorerColumn>
   double _fitWidth(BuildContext context) {
     final typography = ArDriveTypographyNew.of(context);
     // The rows' own style, direction and text scale.
-    final style = typography.paragraphNormal(fontWeight: ArFontWeight.book);
+    final style = typography.paragraphNormal(fontWeight: ArFontWeight.semiBold);
     final direction = Directionality.of(context);
     final scaler = MediaQuery.textScalerOf(context);
     var widest = 0.0;
@@ -314,11 +314,15 @@ class _ExplorerColumnState extends State<ExplorerColumn>
       onExit: (_) => setState(() => _hover = false),
       child: Semantics(
         container: true,
-        label: appLocalizationsOf(context).explorerColumnPosition(
-          _contents?.folder.name ?? '',
-          widget.position,
-          widget.total,
-        ),
+        // Named once its folder has loaded: ", column 2 of 3" with no name
+        // said less than nothing.
+        label: _contents == null
+            ? null
+            : appLocalizationsOf(context).explorerColumnPosition(
+                _contents!.folder.name,
+                widget.position,
+                widget.total,
+              ),
         child: AnimatedBuilder(
           animation: _in,
           builder: (context, child) => Opacity(

@@ -89,8 +89,9 @@ class _ExplorerColumnRowState extends State<ExplorerColumnRow> {
     final showMenu = _hover || chosen || _menuOpen;
     final nameStyle = typography.paragraphNormal(
       color: tokens.textHigh,
-      fontWeight:
-          chosen && widget.ringed ? ArFontWeight.semiBold : ArFontWeight.book,
+      // Bold for the choice in the column being worked in, however it was
+      // chosen; a path row in an earlier column stays book.
+      fontWeight: chosen ? ArFontWeight.semiBold : ArFontWeight.book,
     );
 
     final content = Row(

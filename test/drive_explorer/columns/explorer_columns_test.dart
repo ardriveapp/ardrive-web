@@ -428,6 +428,22 @@ void main() {
       expect(toneOf(tester, 'nested0'), ColumnRowTone.chosen);
       expect(toneOf(tester, 'nested'), ColumnRowTone.path);
     });
+
+    columnsTest('a name chosen by mouse is bold, the path row is not',
+        (tester) async {
+      await show(tester, app());
+      await mouse(tester, rowOf('nested0'));
+      await settle(tester);
+
+      FontWeight? weightOf(String id) => tester
+          .widgetList<Text>(
+              find.descendant(of: rowOf(id), matching: find.byType(Text)))
+          .first
+          .style
+          ?.fontWeight;
+      expect(weightOf('nested0'), ArFontWeight.semiBold.weight);
+      expect(weightOf('nested'), ArFontWeight.book.weight);
+    });
   });
 
   group('clicking', () {
