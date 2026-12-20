@@ -237,7 +237,6 @@ Widget _buildDataList(
     state.folderInView.folder,
     state.selectedItem,
     state.currentDrive,
-    isMultiselecting: state.multiselect,
     columnVisibility: state.columnVisibility,
     driveHasLicensedFiles: state.driveHasLicensedFiles,
     viewMode: state.viewMode,
@@ -254,7 +253,6 @@ Widget _buildDataListContent(
   FolderEntry folder,
   ArDriveDataTableItem? selectedItem,
   Drive drive, {
-  required bool isMultiselecting,
   required Map<int, bool> columnVisibility,
   bool driveHasLicensedFiles = false,
   ExplorerViewMode viewMode = ExplorerViewMode.list,
@@ -540,12 +538,14 @@ Widget _buildDataListContent(
               context.read<DriveDetailCubit>().forceDisableMultiselect,
           columns: columns,
           trailingWidth: DriveExplorerItemTileTrailing.widthFor,
-          trailing: (file) => isMultiselecting
-              ? const SizedBox.shrink()
-              : DriveExplorerItemTileTrailing(
-                  drive: drive,
-                  item: file,
-                ),
+          // Every row keeps its menu while rows are ticked, as in Google
+          // Drive: More info on a ticked row was otherwise out of reach. The
+          // menu acts on its own row; the ticked rows' actions stay in the
+          // bar above the list.
+          trailing: (file) => DriveExplorerItemTileTrailing(
+            drive: drive,
+            item: file,
+          ),
           leading: (file) => DriveExplorerItemTileLeading(
             item: file,
           ),
@@ -650,7 +650,6 @@ Widget buildPublicationRootForTest(
       folder,
       null,
       drive,
-      isMultiselecting: false,
       columnVisibility: const {},
       viewMode: viewMode,
       emptyState: const SizedBox(),
@@ -668,6 +667,12 @@ Widget buildPublicationColumnsForTest(
 }) =>
     _columnsBelowHeader(
         context, columns, parts.wide(), ExplorerViewMode.columns);
+
+/// The list of [state] as the explorer builds it, for tests.
+@visibleForTesting
+Widget buildDataListForTest(
+        BuildContext context, DriveDetailLoadSuccess state) =>
+    _buildDataList(context, state, const SizedBox());
 
 /// The columns of [state], for tests.
 @visibleForTesting
