@@ -8895,5 +8895,8 @@
   "pinTreeAfterSync": "次回の同期後にドライブに表示されます。",
   "pinTreeWalletChanged": "サインアウトしたかウォレットを切り替えたため、ピン留めを停止しました。",
   "snapshotNothingYetTitle": "スナップショットにするものがまだありません",
-  "snapshotNothingYetBody": "このドライブにファイルを追加してから、スナップショットを作成してください。"
+  "snapshotNothingYetBody": "このドライブにファイルを追加してから、スナップショットを作成してください。",
+  "snapshotLocatingBody": "スナップショットに含めるため、各アイテムの保存場所を確認しています。",
+  "snapshotLocatingProgress": "{total} 個中 {done} 個のバンドル",
+  "snapshotItemsNotLocated": "{count, plural, other{{count} 件のアイテムはまだネットワーク上にないため、このスナップショットにはその保存場所が含まれません。}}"
 }

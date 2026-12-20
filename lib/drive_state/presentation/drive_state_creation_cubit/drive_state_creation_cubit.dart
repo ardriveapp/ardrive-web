@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ardrive/item_locations/domain/item_locations_service.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/blocs/fs_entry_snapshots/models/snapshot_display_item.dart';
 import 'package:ardrive/blocs/upload/upload_cubit.dart' show UploadMethod;
@@ -59,6 +60,10 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
   final ProfileCubit _profileCubit;
   final DriveDao _driveDao;
 
+  /// Finds where the drive's items are stored before the export, so the
+  /// snapshot carries them (D21). Null skips it.
+  final ItemLocationsService? _itemLocations;
+
   /// How long to wait after a top-up before re-reading the Turbo balance.
   ///
   /// The payment backend credits asynchronously, so reading immediately shows
@@ -84,6 +89,7 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
     required DriveStatePublishCostEstimator costEstimator,
     required ProfileCubit profileCubit,
     required DriveDao driveDao,
+    ItemLocationsService? itemLocations,
     this.turboBalanceRefreshDelay = const Duration(seconds: 2),
     this.onPublished,
     this.syncDrive,
@@ -99,6 +105,7 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
         _costEstimator = costEstimator,
         _profileCubit = profileCubit,
         _driveDao = driveDao,
+        _itemLocations = itemLocations,
         super(DriveStateCreationInitial());
 
   /// Set only by [continueAnyway]: how many unread items the user was told
@@ -221,6 +228,10 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
       }
       if (isClosed) return;
 
+      final itemsNotLocated = await _locateItems();
+      if (isClosed) return;
+      emit(DriveStateCreationPreparing());
+
       final result = await _service.prepare(
         driveId: driveId,
         driveKey: writeKey?.key,
@@ -304,6 +315,7 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
         artifact: artifact,
         cost: cost,
         method: cost.defaultMethod,
+        itemsNotLocated: itemsNotLocated,
       ));
     } catch (e, stackTrace) {
       if (isClosed) return;
@@ -313,6 +325,30 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
         'The snapshot could not be prepared. Try again.',
         kind: DriveStateCreationFailureKind.prepareFailed,
       ));
+    }
+  }
+
+  /// Locates the drive's items that have no location yet, with progress.
+  /// Never stops the snapshot: whatever can't be placed is counted and
+  /// left out (spec section 1, "a missing record is never an error").
+  Future<int> _locateItems() async {
+    final service = _itemLocations;
+    if (service == null) return 0;
+    emit(DriveStateCreationLocating());
+    try {
+      final result = await service.locateDrive(
+        driveId,
+        onProgress: (done, total) {
+          if (!isClosed) {
+            emit(DriveStateCreationLocating(done: done, total: total));
+          }
+        },
+        isCanceled: () => isClosed,
+      );
+      return result.missing;
+    } catch (e, stackTrace) {
+      logger.e('[drive-state] locating items failed', e, stackTrace);
+      return 0;
     }
   }
 

@@ -8895,5 +8895,8 @@
   "pinTreeAfterSync": "下次同步後會在你的雲端硬碟中顯示。",
   "pinTreeWalletChanged": "你已登出或切換了錢包，因此固定已停止。",
   "snapshotNothingYetTitle": "仲未有可以建立快照嘅內容",
-  "snapshotNothingYetBody": "請先向呢個檔案盤加入檔案，然後建立快照。"
+  "snapshotNothingYetBody": "請先向呢個檔案盤加入檔案，然後建立快照。",
+  "snapshotLocatingBody": "正在查找每個項目的儲存位置，以便寫入快照。",
+  "snapshotLocatingProgress": "{done} / {total} 個捆綁包",
+  "snapshotItemsNotLocated": "{count, plural, other{{count} 個項目仲未上鏈，所以呢個快照唔包括佢哋嘅位置。}}"
 }

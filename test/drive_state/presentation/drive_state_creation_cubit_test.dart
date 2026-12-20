@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:ardrive/item_locations/domain/item_locations_service.dart';
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/core/upload/cost_calculator.dart';
 import 'package:ardrive/drive_state/domain/drive_state_creation_service.dart';
@@ -143,9 +144,11 @@ void main() {
     void Function()? onPublished,
     DriveStateSyncDrive? syncDrive,
     bool Function()? isReadOnly,
+    ItemLocationsService? itemLocations,
   }) =>
       DriveStateCreationCubit(
         driveId: driveId,
+        itemLocations: itemLocations,
         syncDrive: syncDrive,
         isReadOnly: isReadOnly,
         service: DriveStateCreationService(
@@ -331,6 +334,56 @@ void main() {
       expect(state.canSync, isTrue);
       await cubit.close();
     });
+  });
+
+  group('locating items first', () {
+    late _MockItemLocations locations;
+    setUp(() => locations = _MockItemLocations());
+
+    blocTest<DriveStateCreationCubit, DriveStateCreationState>(
+      'shows progress, then the review counts what was not located',
+      build: () {
+        when(() => locations.locateDrive(driveId,
+            onProgress: any(named: 'onProgress'),
+            isCanceled: any(named: 'isCanceled'))).thenAnswer((call) async {
+          final onProgress =
+              call.namedArguments[#onProgress] as void Function(int, int);
+          onProgress(1, 2);
+          onProgress(2, 2);
+          return const ItemLocationsProgress(located: 5, missing: 3);
+        });
+        return cubitWith(itemLocations: locations);
+      },
+      act: (cubit) => cubit.prepare(),
+      expect: () => [
+        isA<DriveStateCreationPreparing>(),
+        isA<DriveStateCreationLocating>().having((s) => s.total, 'total', 0),
+        isA<DriveStateCreationLocating>().having((s) => s.done, 'done', 1),
+        isA<DriveStateCreationLocating>().having((s) => s.done, 'done', 2),
+        isA<DriveStateCreationPreparing>(),
+        isA<DriveStateCreationReady>()
+            .having((s) => s.itemsNotLocated, 'itemsNotLocated', 3),
+      ],
+    );
+
+    blocTest<DriveStateCreationCubit, DriveStateCreationState>(
+      'a locating failure never stops the snapshot',
+      build: () {
+        when(() => locations.locateDrive(driveId,
+                onProgress: any(named: 'onProgress'),
+                isCanceled: any(named: 'isCanceled')))
+            .thenThrow(Exception('gateway down'));
+        return cubitWith(itemLocations: locations);
+      },
+      act: (cubit) => cubit.prepare(),
+      expect: () => [
+        isA<DriveStateCreationPreparing>(),
+        isA<DriveStateCreationLocating>(),
+        isA<DriveStateCreationPreparing>(),
+        isA<DriveStateCreationReady>()
+            .having((s) => s.itemsNotLocated, 'itemsNotLocated', 0),
+      ],
+    );
   });
 
   group('prepare', () {
@@ -1188,3 +1241,5 @@ PreparedDriveStateArtifact _anyArtifact() => PreparedDriveStateArtifact(
       entityCount: 1,
       sizeInBytes: 1,
     );
+
+class _MockItemLocations extends Mock implements ItemLocationsService {}

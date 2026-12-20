@@ -8895,5 +8895,8 @@
   "pinTreeAfterSync": "Aparecerá en tu unidad tras la próxima sincronización.",
   "pinTreeWalletChanged": "Cerraste sesión o cambiaste de billetera, así que el anclaje se detuvo.",
   "snapshotNothingYetTitle": "Aún no hay nada para la instantánea",
-  "snapshotNothingYetBody": "Añade archivos a esta unidad y luego crea una instantánea."
+  "snapshotNothingYetBody": "Añade archivos a esta unidad y luego crea una instantánea.",
+  "snapshotLocatingBody": "Buscando dónde está guardado cada elemento para incluirlo en la instantánea.",
+  "snapshotLocatingProgress": "{done} de {total} paquetes",
+  "snapshotItemsNotLocated": "{count, plural, =1{1 elemento aún no está en la red, así que esta instantánea no incluye su ubicación.} other{{count} elementos aún no están en la red, así que esta instantánea no incluye sus ubicaciones.}}"
 }

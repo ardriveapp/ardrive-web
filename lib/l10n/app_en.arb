@@ -7301,5 +7301,11 @@
   "snapshotNothingYetTitle": "Nothing to snapshot yet",
   "@snapshotNothingYetTitle": {"description": "Title when Create snapshot is chosen on a drive with no files yet"},
   "snapshotNothingYetBody": "Add files to this drive, then create a snapshot.",
-  "@snapshotNothingYetBody": {"description": "Body when Create snapshot is chosen on a drive with no files yet"}
+  "@snapshotNothingYetBody": {"description": "Body when Create snapshot is chosen on a drive with no files yet"},
+  "snapshotLocatingBody": "Finding where each item is stored, so the snapshot can say.",
+  "snapshotLocatingProgress": "{done} of {total} bundles",
+  "snapshotItemsNotLocated": "{count, plural, =1{1 item isn't on the network yet, so this snapshot goes without its location.} other{{count} items aren't on the network yet, so this snapshot goes without their locations.}}",
+  "@snapshotLocatingBody": {"description": "Create snapshot: while finding where the drive's items are stored on Arweave"},
+  "@snapshotLocatingProgress": {"description": "Progress while locating items", "placeholders": {"done": {"type": "int"}, "total": {"type": "int"}}},
+  "@snapshotItemsNotLocated": {"description": "Create snapshot review: items whose storage location is not known yet", "placeholders": {"count": {"type": "int"}}}
 }
