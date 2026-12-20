@@ -8893,5 +8893,7 @@
   "@pinTreePinHere": {"description": "The folder picker's button: pins into the folder in view."},
   "pinTreePartsSavedOnly": "{total} 個中 {posted} 個を保存済みです。",
   "pinTreeAfterSync": "次回の同期後にドライブに表示されます。",
-  "pinTreeWalletChanged": "サインアウトしたかウォレットを切り替えたため、ピン留めを停止しました。"
+  "pinTreeWalletChanged": "サインアウトしたかウォレットを切り替えたため、ピン留めを停止しました。",
+  "snapshotNothingYetTitle": "スナップショットにするものがまだありません",
+  "snapshotNothingYetBody": "このドライブにファイルを追加してから、スナップショットを作成してください。"
 }

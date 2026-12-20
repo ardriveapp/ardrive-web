@@ -8893,5 +8893,7 @@
   "@pinTreePinHere": {"description": "The folder picker's button: pins into the folder in view."},
   "pinTreePartsSavedOnly": "已保存 {posted}/{total} 部分。",
   "pinTreeAfterSync": "下次同步后会显示在你的云端硬盘中。",
-  "pinTreeWalletChanged": "你已退出登录或切换了钱包，因此固定已停止。"
+  "pinTreeWalletChanged": "你已退出登录或切换了钱包，因此固定已停止。",
+  "snapshotNothingYetTitle": "还没有可以快照的内容",
+  "snapshotNothingYetBody": "请先向此网盘添加文件，然后创建快照。"
 }

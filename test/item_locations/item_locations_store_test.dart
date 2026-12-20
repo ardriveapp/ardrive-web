@@ -47,6 +47,7 @@ void main() {
           dataTxId: 'f1d',
           action: 'create',
           bundledIn: const Value('B3'),
+          licenseTxId: const Value('lic'),
           thumbnail: const Value(
               '{"variants":[{"name":"thumbnail","txId":"t1","size":1,'
               '"width":1,"height":1},{"name":"x","txId":"t2","size":1,'
@@ -75,6 +76,7 @@ void main() {
       'fm': 'B2',
       'f1m': 'B3',
       'f1d': null,
+      'lic': null,
       't1': null,
       't2': null,
     });
@@ -96,7 +98,7 @@ void main() {
     expect(held.keys.toSet(), {'f1m', 'f1d'});
     expect(held['f1d']!.rootOffset, 3);
     expect((await store.unlocatedItemsOf('d')).keys.toSet(),
-        {'dm', 'fm', 't1', 't2'});
+        {'dm', 'fm', 'lic', 't1', 't2'});
   });
 
   test('thumbnail JSON that does not parse gives no IDs', () {

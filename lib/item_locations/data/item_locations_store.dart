@@ -59,6 +59,10 @@ class ItemLocationsStore {
       'UNION ALL SELECT metadataTxId, bundledIn FROM file_revisions '
       'WHERE driveId = ?1 '
       'UNION ALL SELECT dataTxId, NULL FROM file_revisions WHERE driveId = ?1 '
+      // A licence ID travels on the revision too (core-js writes no
+      // licenses rows).
+      'UNION ALL SELECT licenseTxId, NULL FROM file_revisions '
+      'WHERE driveId = ?1 '
       'UNION ALL SELECT licenseTxId, bundledIn FROM licenses '
       'WHERE driveId = ?1',
       variables: [Variable.withString(driveId)],

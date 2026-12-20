@@ -85,7 +85,7 @@ class DriveStateCreationReady extends DriveStateCreationState {
   ///
   /// A free upload is a Turbo billing outcome, not a third transport, so it
   /// goes over Turbo whatever the selector last said — the same rule
-  /// `CreateSnapshotCubit._useTurboUpload` applies, and the reason the modal
+  /// the former `CreateSnapshotCubit._useTurboUpload` applies, and the reason the modal
   /// hides the selector entirely when the upload is free.
   UploadMethod get effectiveMethod => cost.isFree ? UploadMethod.turbo : method;
 

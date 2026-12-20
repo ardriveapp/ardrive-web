@@ -8893,5 +8893,7 @@
   "@pinTreePinHere": {"description": "The folder picker's button: pins into the folder in view."},
   "pinTreePartsSavedOnly": "{total} में से {posted} भाग सहेजे गए हैं।",
   "pinTreeAfterSync": "अगले सिंक के बाद यह आपकी ड्राइव में दिखेगा।",
-  "pinTreeWalletChanged": "आपने साइन आउट किया या वॉलेट बदला, इसलिए पिन करना रुक गया।"
+  "pinTreeWalletChanged": "आपने साइन आउट किया या वॉलेट बदला, इसलिए पिन करना रुक गया।",
+  "snapshotNothingYetTitle": "स्नैपशॉट के लिए अभी कुछ नहीं है",
+  "snapshotNothingYetBody": "इस ड्राइव में फ़ाइलें जोड़ें, फिर स्नैपशॉट बनाएं।"
 }

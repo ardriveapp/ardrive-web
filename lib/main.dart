@@ -1,5 +1,9 @@
 import 'dart:async';
 
+import 'package:ardrive/item_locations/data/item_locations_store.dart';
+import 'package:ardrive/item_locations/data/item_locator.dart';
+import 'package:ardrive/item_locations/domain/item_locations_service.dart';
+import 'package:http/http.dart' as http;
 import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/components/signing_out_cover.dart';
 import 'package:ardrive/device_unlock/data/device_tabs.dart';
@@ -607,6 +611,22 @@ class AppState extends State<App> {
             create: (context) => context.read<Database>().profileDao),
         RepositoryProvider<DriveDao>(
             create: (context) => context.read<Database>().driveDao),
+        RepositoryProvider<ItemLocationsService>(
+          create: (context) {
+            final client = http.Client();
+            return ItemLocationsService(
+              store: ItemLocationsStore(context.read<Database>()),
+              // Read at each pass, so a gateway changed in settings is used.
+              locator: () => ItemLocator(
+                client: client,
+                gateway: Uri.parse(
+                    configService.config.arweaveGatewayForDataRequest.url),
+                graphql: Uri.parse(context.read<ArweaveService>().graphqlUrl),
+                concurrency: 2,
+              ),
+            );
+          },
+        ),
         RepositoryProvider<FileKeys>(
             create: (context) => FileKeys(
                   driveDao: context.read<DriveDao>(),

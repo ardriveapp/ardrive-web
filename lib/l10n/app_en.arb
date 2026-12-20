@@ -7297,5 +7297,9 @@
   "pinTreeAfterSync": "It shows in your drive after the next sync.",
   "@pinTreeAfterSync": {"description": "Done, but this device could not record the copy yet."},
   "pinTreeWalletChanged": "You signed out or switched wallets, so pinning stopped.",
-  "@pinTreeWalletChanged": {"description": "Pinning stopped after part of the copy was saved, because the user signed out or another wallet signed in."}
+  "@pinTreeWalletChanged": {"description": "Pinning stopped after part of the copy was saved, because the user signed out or another wallet signed in."},
+  "snapshotNothingYetTitle": "Nothing to snapshot yet",
+  "@snapshotNothingYetTitle": {"description": "Title when Create snapshot is chosen on a drive with no files yet"},
+  "snapshotNothingYetBody": "Add files to this drive, then create a snapshot.",
+  "@snapshotNothingYetBody": {"description": "Body when Create snapshot is chosen on a drive with no files yet"}
 }

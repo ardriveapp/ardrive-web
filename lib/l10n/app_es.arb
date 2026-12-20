@@ -8893,5 +8893,7 @@
   "@pinTreePinHere": {"description": "The folder picker's button: pins into the folder in view."},
   "pinTreePartsSavedOnly": "Se guardaron {posted} de {total} partes.",
   "pinTreeAfterSync": "Aparecerá en tu unidad tras la próxima sincronización.",
-  "pinTreeWalletChanged": "Cerraste sesión o cambiaste de billetera, así que el anclaje se detuvo."
+  "pinTreeWalletChanged": "Cerraste sesión o cambiaste de billetera, así que el anclaje se detuvo.",
+  "snapshotNothingYetTitle": "Aún no hay nada para la instantánea",
+  "snapshotNothingYetBody": "Añade archivos a esta unidad y luego crea una instantánea."
 }
