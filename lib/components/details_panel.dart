@@ -1503,10 +1503,11 @@ class DetailsSizeFigure extends StatelessWidget {
             return width;
           }
 
-          final fits = widthOf(size, sizeStyle) +
-                  gap +
-                  widthOf(contents, contentsStyle) <=
-              constraints.maxWidth;
+          final fits = constraints.hasBoundedWidth &&
+              widthOf(size, sizeStyle) +
+                      gap +
+                      widthOf(contents, contentsStyle) <=
+                  constraints.maxWidth;
 
           final sizeText = Text(size, style: sizeStyle);
           final contentsText = Text(contents, style: contentsStyle);

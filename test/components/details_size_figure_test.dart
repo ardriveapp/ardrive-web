@@ -59,8 +59,10 @@ void main() {
           moreOrLessEquals(tester.getRect(figure).right, epsilon: 0.5));
       expect(tester.getRect(contents).left,
           greaterThan(tester.getRect(size).right));
-      // The same baseline: the bottoms of both lines' glyph boxes are close,
-      // where top-aligned they would differ by most of the size's height.
+      // On the size's baseline, not its top: the smaller line starts lower.
+      expect(tester.getRect(contents).top,
+          greaterThan(tester.getRect(size).top + 4));
+      // And ends near the same line, where centred it would sit higher.
       expect(
           (tester.getRect(contents).bottom - tester.getRect(size).bottom).abs(),
           lessThan(8));
