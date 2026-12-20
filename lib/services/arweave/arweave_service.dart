@@ -2130,7 +2130,6 @@ query RecentDriveEntities($driveId: String!, $owner: String!, $after: String) {
     ]
     block: { min: 0 }
   ) {
-    pageInfo { hasNextPage }
     edges { cursor node { id block { height } tags { name value } } }
   }
 }''';
@@ -2184,8 +2183,9 @@ query RecentDriveEntities($driveId: String!, $owner: String!, $after: String) {
           blockHeight: height,
         ));
       }
-      final more = transactions['pageInfo']?['hasNextPage'] == true;
-      if (reachedOlder || !more || edges.isEmpty) return found;
+      // A short page is the last. hasNextPage isn't trusted: a gateway that
+      // says false too early would end the walk with items unseen.
+      if (reachedOlder || edges.length < 100) return found;
       after = (edges.last as Map)['cursor'] as String?;
       if (after == null) return found;
     }

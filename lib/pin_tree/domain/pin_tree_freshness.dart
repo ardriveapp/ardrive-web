@@ -32,6 +32,10 @@ class RecentDriveEntity {
 
   bool get isFolder => entityType == 'folder';
 
+  /// A file or folder with its ID: one a tree can be checked against.
+  bool get isPlaceable =>
+      (entityType == 'file' || entityType == 'folder') && entityId != null;
+
   @override
   String toString() => 'RecentDriveEntity($entityType $entityId in '
       '$parentFolderId${pending ? ', pending' : ''})';
@@ -67,7 +71,10 @@ List<RecentDriveEntity> recentInTree({
   }
   return [
     for (final item in recent)
-      if (tree.contains(item.parentFolderId) ||
+      // One that can't be placed (no readable type or ID) counts: the check
+      // fails closed.
+      if (!item.isPlaceable ||
+          tree.contains(item.parentFolderId) ||
           (item.isFolder && tree.contains(item.entityId)) ||
           (!item.isFolder && fileIds.contains(item.entityId)))
         item,
@@ -101,8 +108,8 @@ enum PinTreeFreshness {
   /// Nothing new: the read is complete.
   complete,
 
-  /// New items, all mined since the read began: read again, from where sync
-  /// stopped.
+  /// New items, all mined since the read began: read again, from just below
+  /// the oldest of them ([readAgainFrom]).
   readAgain,
 
   /// An item still pending, which no read can see yet, or new items after

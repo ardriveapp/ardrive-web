@@ -90,6 +90,24 @@ void main() {
         [movedOut, renamed, innerMoved]);
   });
 
+  test('an item that cannot be placed counts: the check fails closed', () {
+    const untagged = RecentDriveEntity(
+      txId: 'tx-u',
+      entityType: '',
+      entityId: null,
+      parentFolderId: null,
+      pending: true,
+    );
+    const noId = RecentDriveEntity(
+      txId: 'tx-n',
+      entityType: 'file',
+      entityId: null,
+      parentFolderId: 'other',
+      pending: false,
+    );
+    expect(inTree([untagged, noId]), [untagged, noId]);
+  });
+
   group('PinTreeFreshness', () {
     PinTreeFreshness of(List<RecentDriveEntity> missed, {int pass = 1}) =>
         PinTreeFreshness.of(missed, pass: pass, maxPasses: 3);
