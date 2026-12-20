@@ -227,10 +227,11 @@ Widget _preparingModal(BuildContext context, String driveName) {
 
 /// The D3 rail, rendered.
 ///
-/// It has no confirm button, and there is no override. A refusal here is the
-/// difference between a drive that syncs slowly and a drive whose gap is
-/// permanent, so the modal offers what to do next, a sync where one can
-/// clear it, rather than a way past.
+/// It has no confirm button. A refusal here is the difference between a drive
+/// that syncs slowly and a drive whose gap is permanent, so the modal offers
+/// what to do next, a sync where one can clear it. The one way past is for
+/// items the last sync could not read, which may never be readable: there the
+/// user may continue without them (D20).
 Widget _refusedModal(BuildContext context, DriveStateCreationRefused state) {
   final l10n = appLocalizationsOf(context);
 
@@ -241,13 +242,21 @@ Widget _refusedModal(BuildContext context, DriveStateCreationRefused state) {
       type: state.canSync ? ArDriveNoticeType.warning : ArDriveNoticeType.error,
       message: state.syncDidNotStart
           ? l10n.snapshotSyncCouldNotStart
-          : _refusalText(l10n, state.refusal),
+          : state.canContinueAnyway
+              ? l10n.snapshotRefusedSyncSkipped(state.skippedEntityCount)
+              : _refusalText(l10n, state.refusal),
     ),
     actions: [
       ModalAction.close(
         title: l10n.close,
         action: () => Navigator.of(context).pop(),
       ),
+      if (state.canContinueAnyway)
+        ModalAction.dismiss(
+          title: l10n.continueAnyway,
+          action: () =>
+              context.read<DriveStateCreationCubit>().continueAnyway(),
+        ),
       if (state.canSync)
         ModalAction(
           title: l10n.publishSyncDrive,
@@ -482,7 +491,7 @@ Widget _failureModal(BuildContext context, DriveStateCreationFailure state) {
 String _refusalText(AppLocalizations l10n, DriveStateCreationRefusal refusal) =>
     switch (refusal) {
       DriveStateCreationRefusal.syncSkippedEntities =>
-        l10n.snapshotRefusedSyncSkipped,
+        l10n.snapshotRefusedSyncSkipped(0),
       DriveStateCreationRefusal.skipStateUnknown =>
         l10n.snapshotRefusedSyncUnknown,
       DriveStateCreationRefusal.driveNotFound => l10n.snapshotRefusedNotFound,

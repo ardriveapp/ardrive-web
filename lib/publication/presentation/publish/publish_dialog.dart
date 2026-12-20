@@ -519,6 +519,10 @@ class PublishDialog extends StatelessWidget {
                       title: strings.publishTryAgain, action: cubit.review),
                 ] else if (cubit.canSyncDrive) ...[
                   ModalAction.close(title: strings.close, action: close),
+                  if (cubit.canContinueWithSkipped)
+                    ModalAction.dismiss(
+                        title: strings.continueAnyway,
+                        action: cubit.continueWithSkipped),
                   ModalAction(
                       title: strings.publishSyncDrive, action: cubit.syncDrive),
                 ] else
@@ -869,7 +873,10 @@ class _Blocked extends StatelessWidget {
     if (state.blocked == PublishBlock.appFiles && review != null) {
       return PublishAppBlocked(review: review);
     }
+    final skipped = context.read<PublishCubit>().skippedItemCount;
     final text = switch (state.blocked) {
+      PublishBlock.sync when skipped != null =>
+        strings.publishBlockedSkipped(skipped),
       PublishBlock.pendingUploads => isFile
           ? strings.publishBlockedPendingFile
           : strings.publishBlockedPending(state.pendingChanges),

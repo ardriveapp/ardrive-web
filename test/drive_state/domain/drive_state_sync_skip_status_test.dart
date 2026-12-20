@@ -63,7 +63,10 @@ void main() {
       expect(status.state, DriveStateSyncSkipState.skipped);
       expect(status.skippedEntityCount, 3);
       expect(status.reason, contains('3 items'));
-      expect(status.reason, contains('Sync it again first'));
+      expect(
+          status.reason,
+          allOf(contains('Sync it again to try them'),
+              contains('continue without them')));
     });
 
     test('one skipped entity is still a gap', () {

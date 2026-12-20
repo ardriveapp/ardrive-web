@@ -25,8 +25,10 @@ import 'package:uuid/uuid.dart';
 ///
 /// ## The precondition that matters
 ///
-/// A sync that reported skipped entities must never produce an artifact
-/// (`docs/DRIVE_STATE_ARTIFACT.md` §5). Sync advances a drive's
+/// A sync that reported skipped entities does not produce an artifact unless
+/// the user is told and chooses to continue without them (D20 in
+/// `docs/drive-state/DECISIONS.md`, which supersedes the absolute rule of
+/// `docs/DRIVE_STATE_ARTIFACT.md` §5). Sync advances a drive's
 /// `lastBlockHeight` whether or not it managed to read every entity in the
 /// range — the failure `docs/SYNC_SKIPPED_ENTITY_PERSISTENCE.md` describes —
 /// so an artifact produced from that state declares coverage it does not have.
@@ -39,7 +41,8 @@ import 'package:uuid/uuid.dart';
 /// not two, exactly so that "cannot tell" is refusable rather than roundable
 /// down to "clean".
 enum DriveStateCreationRefusal {
-  /// The last sync of this drive left entities out. The D3 refusal.
+  /// The last sync of this drive left entities out. The D3 refusal, which
+  /// the user may choose to continue past (D20).
   syncSkippedEntities,
 
   /// Whether this drive is complete cannot be established. Refused for the
@@ -159,15 +162,25 @@ class DriveStateCreationResult {
   /// user cannot act on is the silent failure this design exists to remove.
   final String reason;
 
-  const DriveStateCreationResult._(this.artifact, this.refusal, this.reason);
+  /// How many items the last sync could not read, for a
+  /// [DriveStateCreationRefusal.syncSkippedEntities] refusal; zero otherwise.
+  final int skippedEntityCount;
+
+  const DriveStateCreationResult._(
+    this.artifact,
+    this.refusal,
+    this.reason, [
+    this.skippedEntityCount = 0,
+  ]);
 
   const DriveStateCreationResult.prepared(PreparedDriveStateArtifact artifact)
       : this._(artifact, null, '');
 
   const DriveStateCreationResult.refused(
     DriveStateCreationRefusal refusal,
-    String reason,
-  ) : this._(null, refusal, reason);
+    String reason, {
+    int skippedEntityCount = 0,
+  }) : this._(null, refusal, reason, skippedEntityCount);
 
   bool get isPrepared => artifact != null;
   bool get isRefused => refusal != null;
@@ -254,6 +267,13 @@ class DriveStateCreationService {
     /// leaving it holding the database for nobody.
     bool Function()? isCancelled,
 
+    /// The user was told the last sync could not read some items and chose to
+    /// continue without them. The one way past
+    /// [DriveStateCreationRefusal.syncSkippedEntities], and only that: an
+    /// unknown skip state is still refused. Never true by default; only a
+    /// caller acting on that explicit choice passes it.
+    bool allowSkippedEntities = false,
+
     /// A private page's catalog (docs/ArweaveFS.md, "The catalog"): only
     /// [pageScope], at its current version and without hidden items, sealed
     /// under [catalogKey] instead of the drive key. Both or neither; only
@@ -277,12 +297,15 @@ class DriveStateCreationService {
     _stage(driveId, 'preparing an artifact', clock);
 
     final skipStatus = _skipSource.statusFor(driveId);
-    if (!skipStatus.isClean) {
+    final acceptedSkips = allowSkippedEntities &&
+        skipStatus.state == DriveStateSyncSkipState.skipped;
+    if (!skipStatus.isClean && !acceptedSkips) {
       return DriveStateCreationResult.refused(
         skipStatus.state == DriveStateSyncSkipState.skipped
             ? DriveStateCreationRefusal.syncSkippedEntities
             : DriveStateCreationRefusal.skipStateUnknown,
         skipStatus.reason,
+        skippedEntityCount: skipStatus.skippedEntityCount,
       );
     }
 

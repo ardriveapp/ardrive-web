@@ -12,6 +12,12 @@ import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 /// > (`SYNC_SKIPPED_ENTITY_PERSISTENCE.md`), so publishing from that state
 /// > would make a gap permanent and immutable.
 ///
+/// That rule is no longer absolute (D20, 2026-12-19). Items a sync cannot read
+/// may never be readable, so for [DriveStateSyncSkipState.skipped] only, the
+/// user is told how many and may sync again or continue without them. A
+/// caller passes that choice on explicitly (`allowSkippedEntities`); nothing
+/// continues by default, and [DriveStateSyncSkipState.unknown] still refuses.
+///
 /// The third answer is the one that earns this type. "I do not know" is not
 /// the same as "clean", and the difference is the whole safety rail: an
 /// artifact is written to Arweave, which has no delete, so a gap published by
@@ -174,7 +180,9 @@ DriveStateSyncSkipStatus driveStateSyncSkipStatus({
       skippedEntityCount: skipped.length,
       reason: "The last sync couldn't read ${skipped.length} "
           '${skipped.length == 1 ? 'item' : 'items'} in this drive. Sync it '
-          "again first, so they aren't left out for good.",
+          'again to try '
+          '${skipped.length == 1 ? 'it' : 'them'}, or continue without '
+          '${skipped.length == 1 ? 'it' : 'them'}.',
     );
   }
 

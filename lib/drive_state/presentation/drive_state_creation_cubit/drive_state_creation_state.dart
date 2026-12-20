@@ -33,7 +33,17 @@ class DriveStateCreationRefused extends DriveStateCreationState {
     required this.reason,
     this.canSync = false,
     this.syncDidNotStart = false,
+    this.skippedEntityCount = 0,
   });
+
+  /// How many items the last sync could not read; for a
+  /// [DriveStateCreationRefusal.syncSkippedEntities] refusal.
+  final int skippedEntityCount;
+
+  /// Whether the dialog also offers to continue without the items the last
+  /// sync could not read.
+  bool get canContinueAnyway =>
+      refusal == DriveStateCreationRefusal.syncSkippedEntities;
 
   /// Whether a sync of the drive can clear this refusal.
   bool get isClearedBySync =>
@@ -47,7 +57,8 @@ class DriveStateCreationRefused extends DriveStateCreationState {
       refusal == DriveStateCreationRefusal.skipStateUnknown;
 
   @override
-  List<Object?> get props => [refusal, reason, canSync, syncDidNotStart];
+  List<Object?> get props =>
+      [refusal, reason, canSync, syncDidNotStart, skippedEntityCount];
 }
 
 /// Syncing the drive a refusal named, before preparing again.

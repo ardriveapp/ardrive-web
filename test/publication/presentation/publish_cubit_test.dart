@@ -342,6 +342,53 @@ void main() {
       expect(deepAsked, isTrue);
     });
 
+    test('Continue anyway publishes as a clean drive would, for skipped items',
+        () async {
+      skip.status = const DriveStateSyncSkipStatus.skipped(
+          skippedEntityCount: 3, reason: 'Could not read 3 items.');
+      final c = cubit(
+          syncDrive: (_, {required deep, required isCancelled}) async => true);
+      await c.load();
+      expect(c.state.blocked, PublishBlock.sync);
+      expect(c.canContinueWithSkipped, isTrue);
+      expect(c.skippedItemCount, 3);
+
+      await c.continueWithSkipped();
+
+      expect(c.state.stage, PublishStage.look);
+      expect(c.state.blocked, isNull);
+    });
+
+    test('Continue anyway is not offered for any other sync block', () async {
+      skip.status = const DriveStateSyncSkipStatus.unknown('Never synced.');
+      final c = cubit(
+          syncDrive: (_, {required deep, required isCancelled}) async => true);
+      await c.load();
+      expect(c.canContinueWithSkipped, isFalse);
+      expect(c.skippedItemCount, isNull);
+
+      await c.continueWithSkipped();
+
+      expect(c.state.stage, PublishStage.blocked);
+      expect(c.state.blocked, PublishBlock.sync);
+    });
+
+    test('the choice waives skipped items only: another block still blocks',
+        () async {
+      skip.status = const DriveStateSyncSkipStatus.skipped(
+          skippedEntityCount: 3, reason: 'Could not read 3 items.');
+      final c = cubit(
+          syncDrive: (_, {required deep, required isCancelled}) async => true);
+      await c.load();
+      await c.continueWithSkipped();
+      expect(c.state.stage, PublishStage.look);
+
+      skip.status = const DriveStateSyncSkipStatus.unknown('Still syncing.');
+      await c.load();
+      expect(c.state.blocked, PublishBlock.sync);
+      expect(c.state.blockedReason, 'Still syncing.');
+    });
+
     test('says why when no sync could start', () async {
       skip.status = const DriveStateSyncSkipStatus.unknown('Never synced.');
       final c = cubit(
