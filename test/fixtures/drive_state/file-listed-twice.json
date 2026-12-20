@@ -24,7 +24,7 @@
       },
       {
         "name": "State-Version",
-        "value": "0.2"
+        "value": "0.3"
       },
       {
         "name": "Content-Type",
@@ -75,7 +75,7 @@
     "driveKey": null,
     "syncedToBlock": 0
   },
-  "payloadSha256": "3edaf037e3ae644827209f4f2bc6f7b950564afa04aba919795ab201940d1341",
+  "payloadSha256": "e087817eab66f386b6e5a69e3f927a4aa4a3ec5190cc8ce24e28ff8998e5b4b6",
   "expected": {
     "outcome": "integrityFailed",
     "detail": "the payload is not a readable drive state container: DriveStateFormatException(malformed): file 2b3c4d5e-0001-4000-8000-0000000e9077 is listed twice"

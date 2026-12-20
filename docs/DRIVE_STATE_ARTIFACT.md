@@ -497,7 +497,7 @@ shade of "the payload did not match its tags".
 #### What does not change
 
 Public support did not change `State-Version`. It was folded into the format
-of the day (`0.1`; the published format is `0.2`, see D15 to D17) rather than
+of the day (`0.1`; the format then published was `0.2`, see D15 to D17, and `0.3` adds item locations, D21) rather than
 added as a version bump, because nothing had been published to chain, so there
 is never a fragmented world in which some readers of one version handle public
 drives and others do not. Had anything been published this would have been a
@@ -612,7 +612,7 @@ ArFS:             "0.15"
 Entity-Type:      "drive-state"
 Drive-Id:         "<drive uuid this state belongs to>"
 Drive-State-Id:   "<uuid of this drive-state entity>"
-State-Version:    "0.2"       (major.minor — see 6)
+State-Version:    "0.3"       (major.minor — see 6)
 Content-Type:     "application/octet-stream"
 Block-Start:      "0"          (always — see 3.4)
 Block-End:        "<maximum block height accounted for, eg 1814228>"
@@ -727,10 +727,10 @@ any other table may be empty (§6.1).
 | table | carries |
 |---|---|
 | `drives` | exactly one row: the drive itself, including its `privacy`, and minus its key material, sync cursor and watermark |
-| `folder_entries` | current folder rows, without `path` or `isGhost` (below) |
+| `folder_entries` | current folder rows, without `path` or `isGhost` (below), with `bundledIn` as the last column from `0.3` |
 | `file_entries` | current file rows, including `thumbnail`, `pinnedDataOwnerAddress`, `assignedNames`, `licenseTxId`, `isHidden` and both custom-metadata columns, without `path` |
 | `drive_revisions` | every drive revision |
-| `folder_revisions` | every folder revision |
+| `folder_revisions` | every folder revision, with `bundledIn` as the last column from `0.3` |
 | `file_revisions` | every file revision, not only the newest (D2) |
 | `licenses` | licence rows for the files carried |
 | `transaction_statuses` | the transactions those rows reference that the producer had not confirmed, with the status it held (D15) |
@@ -768,7 +768,7 @@ Nothing else in the local database travels. `profiles` never does.
 **The coverage is load-bearing, not informational.**
 
 ```sql
-SELECT version, blockStart, blockEnd FROM meta;  -- '0.2', 0, 1814228
+SELECT version, blockStart, blockEnd FROM meta;  -- '0.3', 0, 1814228
 ```
 
 It states the block range the rows in *this* payload account for, and it is the

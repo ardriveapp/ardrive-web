@@ -8,6 +8,8 @@ library;
 import 'package:ardrive/drive_state_sqlite/artifact_attach_lock.dart';
 import 'package:ardrive/drive_state_sqlite/artifact_key_ids.dart';
 import 'package:ardrive/drive_state_sqlite/drive_state_artifact_schema.dart';
+import 'package:ardrive/item_locations/data/item_locations_store.dart'
+    show thumbnailIds;
 import 'package:ardrive/models/enums.dart' show TransactionStatus;
 import 'package:drift/drift.dart';
 
@@ -301,6 +303,8 @@ Future<DriveStateArtifact> exportDriveState(
             ];
           }
 
+          await _writeItemLocations(db, stopIfCancelled: stopIfCancelled);
+
           try {
             await writeArtifactKeyIds(
               db,
@@ -397,4 +401,40 @@ Future<DriveStateArtifact> exportDriveState(
   } finally {
     await sink.dispose();
   }
+}
+
+/// Writes `artifact.item_locations`: the producer's record for every ID the
+/// artifact's own rows reference, and for nothing else. Called inside the
+/// export's transaction, after the rows are copied, so the records and the
+/// rows come from one snapshot (spec section 3.3).
+Future<void> _writeItemLocations(
+  GeneratedDatabase db, {
+  required void Function() stopIfCancelled,
+}) async {
+  stopIfCancelled();
+  for (final statement in [
+    'CREATE TEMP TABLE IF NOT EXISTS location_ids (id TEXT PRIMARY KEY)',
+    'DELETE FROM temp.location_ids',
+    locationIdsSql('artifact'),
+  ]) {
+    await db.customStatement(statement);
+  }
+  // Thumbnail variants are IDs in a JSON column, which no row of their own
+  // lists. Read in Dart: not every SQLite build carries the JSON functions.
+  final thumbnails = await db
+      .customSelect(
+        'SELECT DISTINCT thumbnail FROM artifact.file_revisions '
+        'WHERE thumbnail IS NOT NULL',
+      )
+      .get();
+  for (final row in thumbnails) {
+    for (final id in thumbnailIds(row.read<String>('thumbnail'))) {
+      await db.customStatement(
+        'INSERT OR IGNORE INTO temp.location_ids (id) VALUES (?)',
+        [id],
+      );
+    }
+  }
+  await db.customStatement(exportItemLocationsSql('artifact'));
+  await db.customStatement('DELETE FROM temp.location_ids');
 }

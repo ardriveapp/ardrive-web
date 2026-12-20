@@ -26,6 +26,8 @@ import 'package:ardrive/drive_state/data/drive_state_export.dart';
 import 'package:ardrive/drive_state/domain/drive_state_format_version.dart';
 import 'package:ardrive/drive_state_sqlite/artifact_key_ids.dart';
 import 'package:ardrive/drive_state_sqlite/drive_state_artifact_schema.dart';
+import 'package:ardrive/item_locations/data/item_locations_store.dart'
+    show thumbnailIds;
 import 'package:drift/drift.dart';
 
 /// What a column must hold for the merge to copy it.
@@ -33,6 +35,7 @@ enum ArtifactValue {
   text,
   nullableText,
   integer,
+  nullableInteger,
 
   /// Unix seconds, within what a Dart `DateTime` can represent. Drift reads
   /// the column back into one, so a value outside that range would throw
@@ -46,6 +49,21 @@ enum ArtifactValue {
 /// refused is refused here. Text columns are text, not a value SQLite would
 /// convert: a correct producer copies them from columns that hold text.
 const artifactCopiedColumns = <String, Map<String, ArtifactValue>>{
+  // Read into Dart rather than copied by SQL, since the merge decides folders
+  // row by row, but checked here with the rest so a column of the wrong type
+  // is refused the same way whichever table it is in.
+  'folder_entries': {
+    'id': ArtifactValue.text,
+    'driveId': ArtifactValue.text,
+    'name': ArtifactValue.text,
+    'parentFolderId': ArtifactValue.nullableText,
+    'dateCreated': ArtifactValue.time,
+    'lastUpdated': ArtifactValue.time,
+    'customJsonMetadata': ArtifactValue.nullableText,
+    'customGQLTags': ArtifactValue.nullableText,
+    'isHidden': ArtifactValue.integer,
+    'bundledIn': ArtifactValue.nullableText,
+  },
   'file_entries': {
     'id': ArtifactValue.text,
     'driveId': ArtifactValue.text,
@@ -94,6 +112,7 @@ const artifactCopiedColumns = <String, Map<String, ArtifactValue>>{
     'customJsonMetadata': ArtifactValue.nullableText,
     'customGQLTags': ArtifactValue.nullableText,
     'isHidden': ArtifactValue.integer,
+    'bundledIn': ArtifactValue.nullableText,
   },
   'file_revisions': {
     'fileId': ArtifactValue.text,
@@ -130,7 +149,19 @@ const artifactCopiedColumns = <String, Map<String, ArtifactValue>>{
     'licenseType': ArtifactValue.text,
     'customGQLTags': ArtifactValue.nullableText,
   },
+  'item_locations': {
+    'id': ArtifactValue.text,
+    'bundledIn': ArtifactValue.nullableText,
+    'rootTxId': ArtifactValue.text,
+    'rootOffset': ArtifactValue.integer,
+    'size': ArtifactValue.integer,
+    'weaveOffset': ArtifactValue.nullableInteger,
+    'verified': ArtifactValue.integer,
+  },
 };
+
+/// The largest integer every client can hold exactly: 2^53 - 1.
+const _maxSafeInteger = 9007199254740991;
 
 /// The largest magnitude, in seconds, a Dart `DateTime` holds: 8.64e15 ms.
 const _maxSeconds = 8640000000000;
@@ -139,6 +170,7 @@ String _holds(String column, ArtifactValue value) => switch (value) {
       ArtifactValue.text => "typeof($column) = 'text'",
       ArtifactValue.nullableText => "typeof($column) IN ('text', 'null')",
       ArtifactValue.integer => "typeof($column) = 'integer'",
+      ArtifactValue.nullableInteger => "typeof($column) IN ('integer', 'null')",
       ArtifactValue.time => "(typeof($column) = 'integer' AND $column "
           'BETWEEN -$_maxSeconds AND $_maxSeconds)',
     };
@@ -171,6 +203,64 @@ Future<String?> artifactTypeViolation(
     if (bad != null) {
       return '$table.${entry.key} holds a ${bad.read<String>('t')} value '
           'where the format declares ${entry.value.name}';
+    }
+  }
+  return null;
+}
+
+/// The first thing wrong with `item_locations` in the artifact at [alias], or
+/// null when every record is well formed and names an item the artifact's own
+/// rows reference (docs/drive-state/ITEM_LOCATIONS.md sections 1, 2 and 4).
+///
+/// Types are [artifactTypeViolation]'s: this is the rest of the rules.
+/// Thumbnail variants are IDs inside JSON, so an ID no column references is
+/// looked for there before it is refused.
+Future<String?> artifactLocationViolation(
+  GeneratedDatabase db, {
+  required String alias,
+}) async {
+  final range = await db
+      .customSelect(
+        'SELECT id FROM $alias.item_locations WHERE rootOffset < 0 '
+        'OR size <= 0 OR weaveOffset < 0 OR verified NOT IN (0, 1) '
+        'OR rootOffset > $_maxSafeInteger OR size > $_maxSafeInteger '
+        'OR weaveOffset > $_maxSafeInteger LIMIT 1',
+      )
+      .getSingleOrNull();
+  if (range != null) {
+    return 'item location ${range.read<String>('id')} has a value outside '
+        'its range';
+  }
+
+  final unlisted = await db
+      .customSelect(
+        'SELECT id FROM $alias.item_locations WHERE id NOT IN ('
+        'SELECT metadataTxId FROM $alias.drive_revisions '
+        'UNION SELECT metadataTxId FROM $alias.folder_revisions '
+        'UNION SELECT metadataTxId FROM $alias.file_revisions '
+        'UNION SELECT dataTxId FROM $alias.file_revisions '
+        'UNION SELECT licenseTxId FROM $alias.file_revisions '
+        'WHERE licenseTxId IS NOT NULL '
+        // NULLs out: one in the list would make `NOT IN` match nothing.
+        'UNION SELECT licenseTxId FROM $alias.licenses '
+        'WHERE licenseTxId IS NOT NULL)',
+      )
+      .get();
+  if (unlisted.isEmpty) return null;
+  final thumbnails = <String>{
+    for (final row in await db
+        .customSelect(
+          'SELECT DISTINCT thumbnail FROM $alias.file_revisions '
+          'WHERE thumbnail IS NOT NULL',
+        )
+        .get())
+      ...thumbnailIds(row.read<String>('thumbnail')),
+  };
+  for (final row in unlisted) {
+    final id = row.read<String>('id');
+    if (!thumbnails.contains(id)) {
+      return 'item location $id is for an item no row of the artifact '
+          'references';
     }
   }
   return null;
@@ -240,6 +330,14 @@ Future<ArtifactForMerge> readArtifactForMerge(
     }
   }
 
+  final locationViolation = await artifactLocationViolation(db, alias: alias);
+  if (locationViolation != null) {
+    throw DriveStateFormatException(
+      DriveStateFormatError.malformed,
+      locationViolation,
+    );
+  }
+
   // `file_entries` is the one copied table written by upsert, and two rows
   // for one file would leave whichever came last. A producer copies from a
   // table keyed on the id, so it never writes two.
@@ -287,6 +385,7 @@ Future<ArtifactForMerge> readArtifactForMerge(
         customJsonMetadata: r.readNullable<String>('customJsonMetadata'),
         customGQLTags: r.readNullable<String>('customGQLTags'),
         isHidden: _bool(r, 'isHidden'),
+        bundledIn: r.readNullable<String>('bundledIn'),
         // Added by readArtifactKeyIds; absent if it didn't run.
         driveKeyId: r.data['driveKeyId'] as String?,
       ),

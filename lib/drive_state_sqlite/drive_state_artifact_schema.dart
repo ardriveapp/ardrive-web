@@ -124,7 +124,8 @@ const artifactSchema = <String, String>{
       'lastUpdated INTEGER NOT NULL, '
       'customJsonMetadata TEXT, '
       'customGQLTags TEXT, '
-      'isHidden INTEGER NOT NULL)',
+      'isHidden INTEGER NOT NULL, '
+      'bundledIn TEXT)',
   'file_entries': 'CREATE TABLE file_entries ('
       'id TEXT NOT NULL, '
       'driveId TEXT NOT NULL, '
@@ -170,7 +171,8 @@ const artifactSchema = <String, String>{
       'action TEXT NOT NULL, '
       'customJsonMetadata TEXT, '
       'customGQLTags TEXT, '
-      'isHidden INTEGER NOT NULL)',
+      'isHidden INTEGER NOT NULL, '
+      'bundledIn TEXT)',
   'file_revisions': 'CREATE TABLE file_revisions ('
       'fileId TEXT NOT NULL, '
       'driveId TEXT NOT NULL, '
@@ -207,6 +209,14 @@ const artifactSchema = <String, String>{
   'transaction_statuses': 'CREATE TABLE transaction_statuses ('
       'id TEXT NOT NULL, '
       'status TEXT NOT NULL)',
+  'item_locations': 'CREATE TABLE item_locations ('
+      'id TEXT NOT NULL PRIMARY KEY, '
+      'bundledIn TEXT, '
+      'rootTxId TEXT NOT NULL, '
+      'rootOffset INTEGER NOT NULL, '
+      'size INTEGER NOT NULL, '
+      'weaveOffset INTEGER, '
+      'verified INTEGER NOT NULL)',
 };
 
 /// The columns copied out of the local database, per table.
@@ -251,6 +261,7 @@ const artifactProjection = <String, List<String>>{
     'customJsonMetadata',
     'customGQLTags',
     'isHidden',
+    'bundledIn',
   ],
   'file_entries': [
     'id',
@@ -300,6 +311,7 @@ const artifactProjection = <String, List<String>>{
     'customJsonMetadata',
     'customGQLTags',
     'isHidden',
+    'bundledIn',
   ],
   'file_revisions': [
     'fileId',
@@ -337,6 +349,64 @@ const artifactProjection = <String, List<String>>{
     'customGQLTags',
   ],
 };
+
+/// The columns of `item_locations`, in the artifact's order. Not in
+/// [artifactProjection]: that map copies a table's rows whole by `driveId`, and
+/// this table has none. Its rows are chosen by ID, from what the artifact's own
+/// rows reference (docs/drive-state/ITEM_LOCATIONS.md section 2).
+const artifactItemLocationColumns = <String>[
+  'id',
+  'bundledIn',
+  'rootTxId',
+  'rootOffset',
+  'size',
+  'weaveOffset',
+  'verified',
+];
+
+/// Fills `temp.location_ids` with every ID the artifact's rows reference,
+/// except thumbnail variants, which sit in JSON and are added in Dart.
+///
+/// Read from the artifact's own tables, not from the producer's, so a
+/// scoped export (a private page's catalog) carries locations only for the
+/// rows it carries, and a record can never name an ID its own rows don't.
+String locationIdsSql(String artifactAlias) =>
+    'INSERT OR IGNORE INTO temp.location_ids (id) '
+    'SELECT x.id FROM ('
+    'SELECT metadataTxId AS id FROM $artifactAlias.drive_revisions '
+    'UNION SELECT metadataTxId FROM $artifactAlias.folder_revisions '
+    'UNION SELECT metadataTxId FROM $artifactAlias.file_revisions '
+    'UNION SELECT dataTxId FROM $artifactAlias.file_revisions '
+    'UNION SELECT licenseTxId FROM $artifactAlias.file_revisions '
+    'UNION SELECT licenseTxId FROM $artifactAlias.licenses'
+    ") x WHERE x.id IS NOT NULL AND x.id != ''";
+
+/// Copies the producer's records for the IDs in `temp.location_ids` into the
+/// artifact. `verified` is written as 0 or 1 whatever the app stored.
+String exportItemLocationsSql(String artifactAlias) =>
+    'INSERT INTO $artifactAlias.item_locations '
+    '(${artifactItemLocationColumns.join(', ')}) '
+    'SELECT l.id, l.bundledIn, l.rootTxId, l.rootOffset, l.size, '
+    'l.weaveOffset, CASE WHEN l.verified != 0 THEN 1 ELSE 0 END '
+    'FROM main.item_locations l '
+    'WHERE l.id IN (SELECT id FROM temp.location_ids) ORDER BY l.id';
+
+/// Upserts the artifact's records into the app's table.
+///
+/// A record is a hint, so a reader keeps what it already holds when that is
+/// verified and the incoming record is not: an unchecked claim never
+/// replaces a checked one. Otherwise the incoming record wins, which fills
+/// a `weaveOffset` the reader did not have yet.
+String importItemLocationsSql(String artifactAlias) =>
+    'INSERT INTO main.item_locations '
+    '(${artifactItemLocationColumns.join(', ')}) '
+    'SELECT ${artifactItemLocationColumns.join(', ')} '
+    'FROM $artifactAlias.item_locations WHERE true '
+    'ON CONFLICT(id) DO UPDATE SET '
+    'bundledIn = excluded.bundledIn, rootTxId = excluded.rootTxId, '
+    'rootOffset = excluded.rootOffset, size = excluded.size, '
+    'weaveOffset = excluded.weaveOffset, verified = excluded.verified '
+    'WHERE excluded.verified >= main.item_locations.verified';
 
 /// The conflict target for each table on import — its primary key.
 ///

@@ -10,6 +10,8 @@ import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/drive_state_sqlite/artifact_for_merge.dart';
 import 'package:ardrive/drive_state_sqlite/artifact_key_ids.dart';
 import 'package:ardrive/drive_state_sqlite/drive_state_artifact_import.dart';
+import 'package:ardrive/drive_state_sqlite/drive_state_artifact_schema.dart'
+    show importItemLocationsSql;
 import 'package:ardrive_utils/ardrive_utils.dart'
     show DrivePrivacyTag, EntityTag;
 import 'package:arweave/utils.dart' as utils;
@@ -621,7 +623,7 @@ class DriveStateImporter {
     //    throwaway copy attached under its own name, `PRAGMA integrity_check`
     //    must pass, and its `sqlite_master` must match the frozen schema byte
     //    for byte — no views, no triggers, no virtual tables, no indexes,
-    //    nothing but the eight tables this reader agreed to. Only then is a row
+    //    nothing but the ten tables this reader agreed to. Only then is a row
     //    read.
     //
     //    The bulk tables are then copied by SQLite itself, after every value
@@ -1139,6 +1141,13 @@ class DriveStateImporter {
         );
       }
 
+      // Records are hints: written after the checks in `readArtifactForMerge`.
+      await _driveDao.customUpdate(
+        importItemLocationsSql(alias),
+        updates: {_driveDao.attachedDatabase.itemLocations},
+        updateKind: UpdateKind.insert,
+      );
+
       await _driveDao.batch((b) {
         b.insertAllOnConflictUpdate(folderEntries, folderRows);
         // `insertOrIgnore`, never an upsert: a stand-in is this client's guess
@@ -1355,6 +1364,7 @@ FolderEntriesCompanion _folderCompanion(ExportedFolderEntry folder) =>
       customJsonMetadata: Value(folder.customJsonMetadata),
       customGQLTags: Value(folder.customGQLTags),
       isHidden: Value(folder.isHidden),
+      bundledIn: Value(folder.bundledIn),
       driveKeyId: Value(folder.driveKeyId),
     );
 

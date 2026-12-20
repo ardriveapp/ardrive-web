@@ -1,6 +1,6 @@
 {
   "name": "index",
-  "description": "An index beside the nine tables.",
+  "description": "An index beside the ten tables.",
   "body": "index.bin",
   "transaction": {
     "id": "DriveStateFixtureTransactionId0000000000000",
@@ -24,7 +24,7 @@
       },
       {
         "name": "State-Version",
-        "value": "0.2"
+        "value": "0.3"
       },
       {
         "name": "Content-Type",
@@ -75,7 +75,7 @@
     "driveKey": null,
     "syncedToBlock": 0
   },
-  "payloadSha256": "dac2c30b3bd30282b32aa044e90c15382638647d6c169c746283493b51144153",
+  "payloadSha256": "e692f633c8fba854a205be08affc1cc432154b4a6e1580df889dbdf323d36600",
   "expected": {
     "outcome": "integrityFailed",
     "detail": "found index \"file_names\""

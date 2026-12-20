@@ -1,6 +1,6 @@
 {
   "name": "view",
-  "description": "A view beside the nine tables.",
+  "description": "A view beside the ten tables.",
   "body": "view.bin",
   "transaction": {
     "id": "DriveStateFixtureTransactionId0000000000000",
@@ -24,7 +24,7 @@
       },
       {
         "name": "State-Version",
-        "value": "0.2"
+        "value": "0.3"
       },
       {
         "name": "Content-Type",
@@ -75,7 +75,7 @@
     "driveKey": null,
     "syncedToBlock": 0
   },
-  "payloadSha256": "382032498984b84b5bf5b422b33b80a43eb3c6ac2375f955e0e6ef056993829c",
+  "payloadSha256": "1f8b8bddbb28c0145bc4c139df8302c21da754542d057eb58fc045f49159a2b4",
   "expected": {
     "outcome": "integrityFailed",
     "detail": "found view \"names\""

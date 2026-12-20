@@ -24,7 +24,7 @@
       },
       {
         "name": "State-Version",
-        "value": "0.2"
+        "value": "0.3"
       },
       {
         "name": "Content-Type",
@@ -75,7 +75,7 @@
     "driveKey": null,
     "syncedToBlock": 0
   },
-  "payloadSha256": "0137c1ce808f70f44f6f0b8328aa7e9b30e812c28b5025b183c296a14634b71e",
+  "payloadSha256": "6d61e38657ce1cc603159b90398812d7fc02e5a36635d9d7e0e102376ec81eb0",
   "expected": {
     "outcome": "integrityFailed",
     "detail": "the payload is not a readable drive state container: DriveStateFormatException(malformed): coverage [1500001, 1500000] is not a block range"
