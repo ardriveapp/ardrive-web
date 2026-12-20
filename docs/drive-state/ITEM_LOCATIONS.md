@@ -54,9 +54,12 @@ does (D15). Nothing about the producer's other drives travels.
 
 ### 3.1 The app's own uploads paid with AR
 
-The app builds the bundle, so it knows the bundle ID, each item's offset and
-size, and that the bundle is its own root. It writes the records when the
-bundle is sent, `verified = 1`, with `weaveOffset` null until confirmation.
+These need nothing of their own: the bundle is its own root, so 3.2 places
+it with `/tx/{B}/offset` once it is mined, usually within minutes. Until
+then its items have no record, as any item too new to place. (Recording them
+as the bundle is sent was considered and deferred: the uploader package
+would have to hand each bundle's layout back to the app, for a gain of a
+few minutes.)
 
 ### 3.2 Everything else, bundle by bundle
 
