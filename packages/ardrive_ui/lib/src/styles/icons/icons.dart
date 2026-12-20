@@ -490,9 +490,11 @@ class ArDriveIcons {
         color: color,
       );
 
-  /// A grid of photos: the gallery view.
+  /// A grid of photos: the gallery view. From the same Material "view" set
+  /// as [listView] and [columns], so the three read as one size and weight
+  /// side by side; grid_view's thin open squares looked smaller.
   static ArDriveIcon galleryGrid({double? size, Color? color}) => ArDriveIcon(
-        icon: Icons.grid_view_outlined,
+        icon: Icons.view_module_outlined,
         size: size,
         color: color,
       );

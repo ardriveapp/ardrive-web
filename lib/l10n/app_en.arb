@@ -1594,6 +1594,8 @@
   "@fixEmphasized": {
     "description": "Fix an orphan item. Emphasized with upper case"
   },
+  "contentsEmpty": "Empty",
+  "@contentsEmpty": {"description": "A folder or drive with no folders and no files, beside its size in the details panel."},
   "folderAndFileCountComposite": "{folderCountString}, {fileCountString}",
   "@folderAndFileCountComposite": {
     "description": "Composite of the folder and file counts. Comma separated for English",
