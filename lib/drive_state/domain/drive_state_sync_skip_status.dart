@@ -15,7 +15,7 @@ import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 /// That rule is no longer absolute (D20, 2026-12-19). Items a sync cannot read
 /// may never be readable, so for [DriveStateSyncSkipState.skipped] only, the
 /// user is told how many and may sync again or continue without them. A
-/// caller passes that choice on explicitly (`allowSkippedEntities`); nothing
+/// caller passes that choice on explicitly (`acceptedSkippedEntityCount`); nothing
 /// continues by default, and [DriveStateSyncSkipState.unknown] still refuses.
 ///
 /// The third answer is the one that earns this type. "I do not know" is not

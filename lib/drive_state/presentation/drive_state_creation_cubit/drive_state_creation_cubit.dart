@@ -101,9 +101,10 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
         _driveDao = driveDao,
         super(DriveStateCreationInitial());
 
-  /// Set only by [continueAnyway]: the user was told the last sync could not
-  /// read some items and chose to go on without them.
-  bool _continueWithSkipped = false;
+  /// Set only by [continueAnyway]: how many unread items the user was told
+  /// about and chose to go on without. A later sync that skipped a different
+  /// number is refused again.
+  int? _acceptedSkippedCount;
 
   /// Goes on without the items the last sync could not read, as a clean
   /// drive would: prepares again with the skipped-items refusal waived.
@@ -113,7 +114,7 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
     if (refused is! DriveStateCreationRefused || !refused.canContinueAnyway) {
       return;
     }
-    _continueWithSkipped = true;
+    _acceptedSkippedCount = refused.skippedEntityCount;
     await prepare();
   }
 
@@ -127,7 +128,7 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
     if (!refused.canSync) return;
 
     // A new sync starts the question over.
-    _continueWithSkipped = false;
+    _acceptedSkippedCount = null;
     emit(DriveStateCreationSyncing());
     var started = true;
     try {
@@ -227,7 +228,7 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
         rowKeys: writeKey,
         wallet: profile.user.wallet,
         isCancelled: () => isClosed,
-        allowSkippedEntities: _continueWithSkipped,
+        acceptedSkippedEntityCount: _acceptedSkippedCount,
       );
       if (isClosed) return;
 

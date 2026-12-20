@@ -540,9 +540,10 @@ class PublishCubit extends Cubit<PublishState> {
   bool get canSyncDrive =>
       _deps.syncDrive != null && state.blocked == PublishBlock.sync;
 
-  /// Set only by [continueWithSkipped]: the owner was told the last sync
-  /// could not read some items and chose to go on without them.
-  bool _continueWithSkipped = false;
+  /// Set only by [continueWithSkipped]: how many unread items the owner was
+  /// told about and chose to go on without. A later sync that skipped a
+  /// different number blocks again.
+  int? _acceptedSkippedCount;
 
   /// How many items the last sync could not read, while the dialog is
   /// blocked on exactly that; otherwise null.
@@ -561,8 +562,9 @@ class PublishCubit extends Cubit<PublishState> {
   /// Publishes as a clean drive would, leaving out what the last sync could
   /// not read. Checks again, with the skipped-items block waived.
   Future<void> continueWithSkipped() async {
-    if (!canContinueWithSkipped) return;
-    _continueWithSkipped = true;
+    final count = skippedItemCount;
+    if (count == null) return;
+    _acceptedSkippedCount = count;
     await load();
   }
 
@@ -570,14 +572,15 @@ class PublishCubit extends Cubit<PublishState> {
   /// items the owner chose to go on without.
   bool _blocksPublishing(DriveStateSyncSkipStatus sync) =>
       !sync.isClean &&
-      !(_continueWithSkipped && sync.state == DriveStateSyncSkipState.skipped);
+      !(sync.state == DriveStateSyncSkipState.skipped &&
+          sync.skippedEntityCount == _acceptedSkippedCount);
 
   /// Syncs the drive and checks it again, for a dialog blocked by sync.
   Future<void> syncDrive() async {
     final sync = _deps.syncDrive;
     if (sync == null || !canSyncDrive) return;
     // A new sync starts the question over.
-    _continueWithSkipped = false;
+    _acceptedSkippedCount = null;
     final deep = _deps.syncSkipSource.statusFor(drive.id).state ==
         DriveStateSyncSkipState.skipped;
     emit(const PublishState(stage: PublishStage.syncing));
@@ -1185,7 +1188,7 @@ class PublishCubit extends Cubit<PublishState> {
         driveKey: null,
         wallet: profile.user.wallet,
         isCancelled: () => isClosed,
-        allowSkippedEntities: _continueWithSkipped,
+        acceptedSkippedEntityCount: _acceptedSkippedCount,
         pageScope: ArtifactScope(_scopeRootFolderId),
         catalogKey: SecretKey(_catalogKey!),
       );
@@ -1816,7 +1819,7 @@ class PublishCubit extends Cubit<PublishState> {
       driveKey: null,
       wallet: profile.user.wallet,
       isCancelled: () => isClosed,
-      allowSkippedEntities: _continueWithSkipped,
+      acceptedSkippedEntityCount: _acceptedSkippedCount,
     );
     if (prepared.isRefused) {
       emit(state.copyWith(

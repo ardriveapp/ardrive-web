@@ -389,6 +389,23 @@ void main() {
       expect(c.state.blockedReason, 'Still syncing.');
     });
 
+    test('a later sync that skipped a different number blocks again', () async {
+      skip.status = const DriveStateSyncSkipStatus.skipped(
+          skippedEntityCount: 3, reason: 'Could not read 3 items.');
+      final c = cubit(
+          syncDrive: (_, {required deep, required isCancelled}) async => true);
+      await c.load();
+      await c.continueWithSkipped();
+      expect(c.state.stage, PublishStage.look);
+
+      // An automatic sync finished meanwhile and skipped more.
+      skip.status = const DriveStateSyncSkipStatus.skipped(
+          skippedEntityCount: 5, reason: 'Could not read 5 items.');
+      await c.load();
+      expect(c.state.blocked, PublishBlock.sync);
+      expect(c.skippedItemCount, 5);
+    });
+
     test('says why when no sync could start', () async {
       skip.status = const DriveStateSyncSkipStatus.unknown('Never synced.');
       final c = cubit(

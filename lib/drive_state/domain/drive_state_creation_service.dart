@@ -267,12 +267,13 @@ class DriveStateCreationService {
     /// leaving it holding the database for nobody.
     bool Function()? isCancelled,
 
-    /// The user was told the last sync could not read some items and chose to
-    /// continue without them. The one way past
-    /// [DriveStateCreationRefusal.syncSkippedEntities], and only that: an
-    /// unknown skip state is still refused. Never true by default; only a
-    /// caller acting on that explicit choice passes it.
-    bool allowSkippedEntities = false,
+    /// How many unread items the user was told about and chose to continue
+    /// without. The one way past [DriveStateCreationRefusal.syncSkippedEntities],
+    /// and only while the last sync skipped exactly that many: a later sync
+    /// that skipped a different number asks again, and an unknown skip state
+    /// is still refused. Null by default; only a caller acting on that
+    /// explicit choice passes it.
+    int? acceptedSkippedEntityCount,
 
     /// A private page's catalog (docs/ArweaveFS.md, "The catalog"): only
     /// [pageScope], at its current version and without hidden items, sealed
@@ -290,15 +291,16 @@ class DriveStateCreationService {
   }) async {
     assert((pageScope == null) == (catalogKey == null));
     // First, before anything is read and long before anything is sealed. A
-    // drive whose completeness cannot be vouched for is not exported at all —
-    // there is no partial artifact, no "publish anyway", and no ordering in
-    // which the export happens first and the check is consulted afterwards.
+    // drive whose completeness cannot be vouched for is not exported, unless
+    // the user chose to go on without exactly the items the last sync could
+    // not read (D20). There is no ordering in which the export happens first
+    // and the check is consulted afterwards.
     final clock = Stopwatch()..start();
     _stage(driveId, 'preparing an artifact', clock);
 
     final skipStatus = _skipSource.statusFor(driveId);
-    final acceptedSkips = allowSkippedEntities &&
-        skipStatus.state == DriveStateSyncSkipState.skipped;
+    final acceptedSkips = skipStatus.state == DriveStateSyncSkipState.skipped &&
+        acceptedSkippedEntityCount == skipStatus.skippedEntityCount;
     if (!skipStatus.isClean && !acceptedSkips) {
       return DriveStateCreationResult.refused(
         skipStatus.state == DriveStateSyncSkipState.skipped

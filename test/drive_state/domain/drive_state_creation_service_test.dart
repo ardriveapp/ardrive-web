@@ -205,13 +205,13 @@ void main() {
         'would', () async {
       Future<DriveStateCreationResult> prepareWith(
         DriveStateSyncSkipStatus status, {
-        bool allow = false,
+        int? accepted,
       }) =>
           serviceWith(skipStatus: status).prepare(
             driveId: driveId,
             driveKey: driveKey,
             wallet: wallet,
-            allowSkippedEntities: allow,
+            acceptedSkippedEntityCount: accepted,
           );
 
       final clean = await prepareWith(const DriveStateSyncSkipStatus.clean());
@@ -220,7 +220,7 @@ void main() {
           skippedEntityCount: 3,
           reason: 'The last sync of this drive could not read 3 items.',
         ),
-        allow: true,
+        accepted: 3,
       );
 
       expect(continued.isPrepared, isTrue);
@@ -228,6 +228,30 @@ void main() {
       expect(continued.artifact!.blockStart, clean.artifact!.blockStart);
       expect(continued.artifact!.blockEnd, clean.artifact!.blockEnd);
       expect(continued.artifact!.entityCount, clean.artifact!.entityCount);
+    });
+
+    test(
+        'a different number of skipped items than the user accepted is '
+        'refused again', () async {
+      final codec = _RecordingCodec();
+      final service = serviceWith(
+        skipStatus: const DriveStateSyncSkipStatus.skipped(
+          skippedEntityCount: 5,
+          reason: 'The last sync of this drive could not read 5 items.',
+        ),
+        codec: codec,
+      );
+
+      final result = await service.prepare(
+        driveId: driveId,
+        driveKey: driveKey,
+        wallet: wallet,
+        acceptedSkippedEntityCount: 3,
+      );
+
+      expect(result.refusal, DriveStateCreationRefusal.syncSkippedEntities);
+      expect(result.skippedEntityCount, 5);
+      expect(codec.sealCalls, 0);
     });
 
     test('only skipped items can be continued past, not an unknown state',
@@ -244,7 +268,7 @@ void main() {
         driveId: driveId,
         driveKey: driveKey,
         wallet: wallet,
-        allowSkippedEntities: true,
+        acceptedSkippedEntityCount: 3,
       );
 
       expect(result.refusal, DriveStateCreationRefusal.skipStateUnknown);
