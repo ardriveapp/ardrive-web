@@ -166,17 +166,26 @@ void main() {
 
     // Until the drive is mined, a read says it is pending.
     PinTreeSource? whole;
-    for (var i = 0; i < 160 && whole == null; i++) {
+    // A gateway can list a bundle only some time after Turbo took it, not
+    // even as pending: until then a read sees a drive without it. Wait for
+    // the whole drive.
+    for (var i = 0; i < 160 && (whole?.files.length ?? 0) < 2; i++) {
       try {
         whole = await reader.read(driveId: driveId);
       } on PinTreeReadException catch (e) {
         // ignore: avoid_print
         if (i % 4 == 0) print('waiting for the drive to be mined: $e');
+      }
+      if ((whole?.files.length ?? 0) < 2) {
         await Future.delayed(const Duration(seconds: 15));
       }
     }
     expect(whole, isNotNull, reason: 'the drive was never mined');
     expect(whole!.files, hasLength(2));
+    // Just mined, gateways behind a load balancer can still disagree on the
+    // current block for a minute or two, and a read that asks a lagging one
+    // sees nothing yet: let them settle.
+    await Future.delayed(const Duration(minutes: 3));
 
     // One new item in X: pending for a while.
     await write(PinTreePlan(folders: const [], files: [pin(2, x.id!)]), x.id!);
