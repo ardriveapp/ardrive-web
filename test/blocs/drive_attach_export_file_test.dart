@@ -165,6 +165,35 @@ void main() {
       expect(await fileRows(), 0);
     });
 
+    test('a file of another owner never reaches the database', () async {
+      final file = await detectImportFile(
+        publicExport,
+        driveDao: db.driveDao,
+      ) as DriveExportFile;
+      when(() => arweave.getLatestDriveEntityWithId(driveId)).thenAnswer(
+          (_) async => entity(privacy: DrivePrivacyTag.public, ownedBy: 'x'));
+      // A database that fails the test on any call: the refusal comes first.
+      final untouched = MockDriveDao();
+      final cubit = DriveAttachCubit(
+        exportFile: file,
+        arweave: arweave,
+        driveDao: untouched,
+        syncBloc: syncBloc,
+        activityCubit: ActivityCubit(),
+        drivesBloc: drivesBloc,
+        profileKey: SecretKey(List.filled(32, 3)),
+      );
+
+      final states = await submit(cubit);
+
+      expect(states, [
+        isA<DriveAttachInProgress>(),
+        isA<DriveAttachExportRefused>(),
+        isA<DriveAttachInitial>(),
+      ]);
+      verifyZeroInteractions(untouched);
+    });
+
     test(
         'is detached again when the importer refuses it, leaving the form '
         'with a way forward', () async {
