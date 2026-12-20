@@ -7,7 +7,7 @@ https://claude.ai/artifact/FMP8YG1koH88BA9cHP9jwG
 Every item a drive is made of records where it lives on Arweave: the bundle it
 sits in, the transaction at the top of its chain, and its byte offsets. A
 drive's data can then be read back from raw chunks even if no gateway indexes
-it. Both drive exports (format `0.3`) and classic snapshots carry the records.
+it. Drive exports (format `0.3`) carry the records.
 
 ## 1. The record
 
@@ -140,23 +140,8 @@ export with a record for an ID that §2 doesn't list. A `0.2` reader refuses
 
 ## 5. Classic snapshots
 
-A snapshot's JSON gets one more top-level key, after `txSnapshots`:
-
-```json
-{ "txSnapshots": [ ... ], "itemLocations": [ { "id": "...", "bundledIn": "...",
-  "rootTxId": "...", "rootOffset": 444453, "size": 26832,
-  "weaveOffset": 392294521858332, "verified": true } ] }
-```
-
-The fields are those of §1, with `verified` a JSON boolean. The key is
-optional: a reader that doesn't know it skips it, and a snapshot without it is
-valid.
-
-**Private drives.** A private drive's snapshot is public JSON, with only each
-metadata entry encrypted. Its `itemLocations` therefore lists **only the
-metadata items the snapshot already shows**. File data and thumbnails would
-publicly tie a private file's data to its drive, so their locations travel only
-in the encrypted drive export. (D11 on the design page; pending Phil.)
+Classic JSON snapshots get no locations and no new key (Phil, 2026-12-19). No
+client makes them any more; existing ones are still read as they are.
 
 ## 6. In the app
 
@@ -172,14 +157,26 @@ in the encrypted drive export. (D11 on the design page; pending Phil.)
 - **Create snapshot and Export** finish what's left for their drive first, as
   their own step with progress and a cancel. If the gateway fails, they go on
   and say how many items weren't located yet.
-- **Import** fills the table from an export or a snapshot, so a device that
-  imports a drive has its locations with no lookups.
-- **Import drive** opens a drive from an export, from a file on this device or
-  an export's ID on Arweave, as Attach drive does. Then it syncs only what's
-  newer than the export. A private drive asks for its password.
+- **Import** fills the table from an export, so a device that imports a
+  drive has its locations with no lookups.
+- **Export drive**, in the drive menu, replaces Export contents. One dialog,
+  three formats, each downloaded to this device after the locating step:
+  - **Drive export** (`.sqlite`): the `0.3` file itself. A private drive's stays
+    encrypted with the drive key, as on Arweave.
+  - **Manifest** (`.json`): an Arweave path manifest of the drive's files.
+    Public drives only: a private drive's data is encrypted.
+  - **CSV** (`.csv`): today's columns, plus each file's full path,
+    `bundledIn`, `rootTxId`, `rootOffset`, `size` and `weaveOffset`.
+- **Import**, in the New menu, where Import from deployment is today. It takes
+  a file or an ID and works out what it is. A **drive export** opens its drive
+  as Attach drive does, then syncs only what's newer than the export; a
+  private drive asks for its password. A **manifest** imports into the current
+  folder, as Import from deployment does now.
+- **No client makes classic JSON snapshots.** Create snapshot always makes a
+  drive export.
 
 ## 7. Other clients
 
-core-js and the CLI read and write `0.3` and the snapshot key, with the §3.2
+core-js and the CLI read and write `0.3`, with the §3.2
 vector as a shared test. Until they do, they refuse `0.3` exports and sync the
 normal way.
