@@ -8898,5 +8898,17 @@
   "snapshotNothingYetBody": "请先向此网盘添加文件，然后创建快照。",
   "snapshotLocatingBody": "正在查找每个项目的存储位置，以便写入快照。",
   "snapshotLocatingProgress": "{done} / {total} 个捆绑包",
-  "snapshotItemsNotLocated": "{count, plural, other{{count} 个项目尚未上链，因此此快照不包含它们的位置。}}"
+  "snapshotItemsNotLocated": "{count, plural, other{{count} 个项目尚未上链，因此此快照不包含它们的位置。}}",
+  "exportDriveTitle": "导出网盘",
+  "exportFormatDriveFile": "网盘导出 (.sqlite)",
+  "exportFormatDriveFileBody": "整个网盘保存为一个文件，可留存或稍后导入。",
+  "exportFormatDriveFilePrivateBody": "整个网盘保存为一个文件，仍由其密码加密。",
+  "exportFormatManifest": "清单 (.json)",
+  "exportFormatManifestBody": "网盘文件的 Arweave 路径清单。",
+  "exportFormatCsv": "电子表格 (.csv)",
+  "exportFormatCsvBody": "每个文件及其存储位置。",
+  "exportAction": "导出",
+  "exportingTitle": "正在导出",
+  "exportLocatingBody": "正在查找每个项目的存储位置。",
+  "exportItemsNotLocated": "{count, plural, other{{count} 个项目尚未上链，因此导出不包含它们的位置。}}"
 }

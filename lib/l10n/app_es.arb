@@ -8898,5 +8898,17 @@
   "snapshotNothingYetBody": "Añade archivos a esta unidad y luego crea una instantánea.",
   "snapshotLocatingBody": "Buscando dónde está guardado cada elemento para incluirlo en la instantánea.",
   "snapshotLocatingProgress": "{done} de {total} paquetes",
-  "snapshotItemsNotLocated": "{count, plural, =1{1 elemento aún no está en la red, así que esta instantánea no incluye su ubicación.} other{{count} elementos aún no están en la red, así que esta instantánea no incluye sus ubicaciones.}}"
+  "snapshotItemsNotLocated": "{count, plural, =1{1 elemento aún no está en la red, así que esta instantánea no incluye su ubicación.} other{{count} elementos aún no están en la red, así que esta instantánea no incluye sus ubicaciones.}}",
+  "exportDriveTitle": "Exportar unidad",
+  "exportFormatDriveFile": "Exportación de la unidad (.sqlite)",
+  "exportFormatDriveFileBody": "Toda la unidad en un archivo, para guardarla o importarla después.",
+  "exportFormatDriveFilePrivateBody": "Toda la unidad en un archivo, aún cifrada con su contraseña.",
+  "exportFormatManifest": "Manifiesto (.json)",
+  "exportFormatManifestBody": "Un manifiesto de rutas de Arweave con los archivos de la unidad.",
+  "exportFormatCsv": "Hoja de cálculo (.csv)",
+  "exportFormatCsvBody": "Cada archivo, con dónde está guardado.",
+  "exportAction": "Exportar",
+  "exportingTitle": "Exportando",
+  "exportLocatingBody": "Buscando dónde está guardado cada elemento.",
+  "exportItemsNotLocated": "{count, plural, =1{1 elemento aún no está en la red, así que la exportación no incluye su ubicación.} other{{count} elementos aún no están en la red, así que la exportación no incluye sus ubicaciones.}}"
 }

@@ -8898,5 +8898,17 @@
   "snapshotNothingYetBody": "इस ड्राइव में फ़ाइलें जोड़ें, फिर स्नैपशॉट बनाएं।",
   "snapshotLocatingBody": "हर आइटम कहाँ संग्रहीत है, यह खोजा जा रहा है ताकि स्नैपशॉट में शामिल हो सके।",
   "snapshotLocatingProgress": "{total} में से {done} बंडल",
-  "snapshotItemsNotLocated": "{count, plural, =1{1 आइटम अभी नेटवर्क पर नहीं है, इसलिए यह स्नैपशॉट उसके स्थान के बिना बनेगा।} other{{count} आइटम अभी नेटवर्क पर नहीं हैं, इसलिए यह स्नैपशॉट उनके स्थानों के बिना बनेगा।}}"
+  "snapshotItemsNotLocated": "{count, plural, =1{1 आइटम अभी नेटवर्क पर नहीं है, इसलिए यह स्नैपशॉट उसके स्थान के बिना बनेगा।} other{{count} आइटम अभी नेटवर्क पर नहीं हैं, इसलिए यह स्नैपशॉट उनके स्थानों के बिना बनेगा।}}",
+  "exportDriveTitle": "ड्राइव निर्यात करें",
+  "exportFormatDriveFile": "ड्राइव निर्यात (.sqlite)",
+  "exportFormatDriveFileBody": "पूरी ड्राइव एक फ़ाइल में, रखने या बाद में आयात करने के लिए।",
+  "exportFormatDriveFilePrivateBody": "पूरी ड्राइव एक फ़ाइल में, अब भी उसके पासवर्ड से एन्क्रिप्टेड।",
+  "exportFormatManifest": "मैनिफ़ेस्ट (.json)",
+  "exportFormatManifestBody": "ड्राइव की फ़ाइलों का Arweave पाथ मैनिफ़ेस्ट।",
+  "exportFormatCsv": "स्प्रेडशीट (.csv)",
+  "exportFormatCsvBody": "हर फ़ाइल, वह कहाँ संग्रहीत है उसके साथ।",
+  "exportAction": "निर्यात करें",
+  "exportingTitle": "निर्यात हो रहा है",
+  "exportLocatingBody": "हर आइटम कहाँ संग्रहीत है, यह खोजा जा रहा है।",
+  "exportItemsNotLocated": "{count, plural, =1{1 आइटम अभी नेटवर्क पर नहीं है, इसलिए निर्यात उसके स्थान के बिना है।} other{{count} आइटम अभी नेटवर्क पर नहीं हैं, इसलिए निर्यात उनके स्थानों के बिना है।}}"
 }
