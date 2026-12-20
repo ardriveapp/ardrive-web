@@ -10,6 +10,8 @@ import 'package:ardrive/drive_state/data/drive_state_sync_source.dart';
 import 'package:ardrive/pin_tree/data/source_database.dart';
 import 'package:ardrive/pin_tree/domain/pin_tree_freshness.dart';
 import 'package:ardrive/pin_tree/domain/pin_tree_plan.dart';
+import 'package:ardrive/models/models.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/sync/data/snapshot_validation_service.dart';
 import 'package:ardrive/sync/domain/repositories/sync_repository.dart';
@@ -209,6 +211,17 @@ class PinTreeReader {
         case PinTreeFreshness.readAgain:
           logger.i('Pin source: ${missed.length} new items, reading again');
           readFrom = await arweave.getCurrentBlockHeight();
+          // From just below the oldest of them: sync would otherwise start
+          // where it stopped, past an item indexed late in an older block.
+          final from = PinTreeFreshness.readAgainFrom(missed);
+          final saved = (await driveDao.driveById(driveId: driveId).getSingle())
+              .lastBlockHeight;
+          if (from != null && saved != null && from < saved) {
+            await driveDao.writeToDrive(DrivesCompanion(
+              id: Value(driveId),
+              lastBlockHeight: Value(from < 0 ? 0 : from),
+            ));
+          }
           continue;
       }
       break;

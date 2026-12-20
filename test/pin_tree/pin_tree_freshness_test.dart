@@ -108,6 +108,23 @@ void main() {
           PinTreeFreshness.notYet);
     });
 
+    test('a read again starts below the oldest new item', () {
+      RecentDriveEntity at(int? h) => RecentDriveEntity(
+            txId: 'tx-$h',
+            entityType: 'file',
+            entityId: 'f$h',
+            parentFolderId: 'pinned',
+            pending: h == null,
+            blockHeight: h,
+          );
+      // Indexed late, in a block an earlier read had passed: the read again
+      // must go back for it, not start where sync stopped.
+      expect(
+          PinTreeFreshness.readAgainFrom([at(1500), at(1200), at(1400)]), 1199);
+      expect(PinTreeFreshness.readAgainFrom([at(null)]), isNull);
+      expect(PinTreeFreshness.readAgainFrom(const []), isNull);
+    });
+
     test('still new after the last read allowed: not yet', () {
       expect(of([file('a', 'pinned')], pass: 3), PinTreeFreshness.notYet);
     });

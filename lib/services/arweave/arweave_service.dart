@@ -2181,6 +2181,7 @@ query RecentDriveEntities($driveId: String!, $owner: String!, $after: String) {
               : tags[EntityTag.fileId],
           parentFolderId: tags[EntityTag.parentFolderId],
           pending: pending,
+          blockHeight: height,
         ));
       }
       final more = transactions['pageInfo']?['hasNextPage'] == true;

@@ -10,6 +10,7 @@ class RecentDriveEntity {
     required this.entityId,
     required this.parentFolderId,
     required this.pending,
+    this.blockHeight,
   });
 
   final String txId;
@@ -25,6 +26,9 @@ class RecentDriveEntity {
 
   /// Not in a block yet: no read can see it.
   final bool pending;
+
+  /// The block it was mined in: null while [pending].
+  final int? blockHeight;
 
   bool get isFolder => entityType == 'folder';
 
@@ -104,6 +108,16 @@ enum PinTreeFreshness {
   /// An item still pending, which no read can see yet, or new items after
   /// the last read allowed.
   notYet;
+
+  /// The block a read again starts above, so that it reads every item of
+  /// [missed]: one below the lowest. A gateway can index an item late, in a
+  /// block an earlier read already passed; starting where that read stopped
+  /// would skip it for good.
+  static int? readAgainFrom(List<RecentDriveEntity> missed) {
+    final heights = [for (final e in missed) e.blockHeight].whereType<int>();
+    if (heights.isEmpty) return null;
+    return heights.reduce((a, b) => a < b ? a : b) - 1;
+  }
 
   static PinTreeFreshness of(
     List<RecentDriveEntity> missed, {
