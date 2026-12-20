@@ -239,6 +239,48 @@ void main() {
       await cubit.close();
     });
 
+    test('offers Continue anyway for skipped items only', () async {
+      final skippedCubit = cubitWith(skipStatus: skipped);
+      await skippedCubit.prepare();
+      final refused = skippedCubit.state as DriveStateCreationRefused;
+      expect(refused.canContinueAnyway, isTrue);
+      expect(refused.skippedEntityCount, 2);
+      await skippedCubit.close();
+
+      final unknownCubit = cubitWith(skipStatus: unknown);
+      await unknownCubit.prepare();
+      expect(
+        (unknownCubit.state as DriveStateCreationRefused).canContinueAnyway,
+        isFalse,
+      );
+      // And asking anyway changes nothing.
+      await unknownCubit.continueAnyway();
+      expect(unknownCubit.state, isA<DriveStateCreationRefused>());
+      await unknownCubit.close();
+    });
+
+    test('Continue anyway prepares the snapshot a clean sync would', () async {
+      final cubit = cubitWith(skipStatus: skipped);
+      await cubit.prepare();
+      expect(cubit.state, isA<DriveStateCreationRefused>());
+
+      await cubit.continueAnyway();
+
+      final ready = cubit.state as DriveStateCreationReady;
+      expect(ready.canPublish, isTrue);
+      verifyNever(() => uploader.publish(any(), method: any(named: 'method')));
+      await cubit.close();
+    });
+
+    test('Continue anyway is not a default: prepare refuses until chosen',
+        () async {
+      final cubit = cubitWith(skipStatus: skipped);
+      await cubit.prepare();
+      await cubit.prepare();
+      expect(cubit.state, isA<DriveStateCreationRefused>());
+      await cubit.close();
+    });
+
     test('asks for a deep sync when items were skipped', () async {
       bool? deepAsked;
       final cubit = cubitWith(

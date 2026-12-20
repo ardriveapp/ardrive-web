@@ -101,6 +101,23 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
         _driveDao = driveDao,
         super(DriveStateCreationInitial());
 
+  /// Set only by [continueAnyway]: how many unread items the user was told
+  /// about and chose to go on without. A later sync that skipped a different
+  /// number is refused again.
+  int? _acceptedSkippedCount;
+
+  /// Goes on without the items the last sync could not read, as a clean
+  /// drive would: prepares again with the skipped-items refusal waived.
+  /// Does nothing from any other state, and no other refusal is waived.
+  Future<void> continueAnyway() async {
+    final refused = state;
+    if (refused is! DriveStateCreationRefused || !refused.canContinueAnyway) {
+      return;
+    }
+    _acceptedSkippedCount = refused.skippedEntityCount;
+    await prepare();
+  }
+
   /// Syncs the drive a refusal named, then prepares again. Deep when the last
   /// sync skipped items: an ordinary sync starts after them and would not
   /// read them again.
@@ -110,6 +127,8 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
     if (sync == null || refused is! DriveStateCreationRefused) return;
     if (!refused.canSync) return;
 
+    // A new sync starts the question over.
+    _acceptedSkippedCount = null;
     emit(DriveStateCreationSyncing());
     var started = true;
     try {
@@ -135,6 +154,7 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
         reason: after.reason,
         canSync: true,
         syncDidNotStart: true,
+        skippedEntityCount: after.skippedEntityCount,
       ));
     }
   }
@@ -208,6 +228,7 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
         rowKeys: writeKey,
         wallet: profile.user.wallet,
         isCancelled: () => isClosed,
+        acceptedSkippedEntityCount: _acceptedSkippedCount,
       );
       if (isClosed) return;
 
@@ -225,6 +246,7 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
           refusal: refused.refusal,
           reason: refused.reason,
           canSync: syncDrive != null && refused.isClearedBySync,
+          skippedEntityCount: result.skippedEntityCount,
         ));
         return;
       }

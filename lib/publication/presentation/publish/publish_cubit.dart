@@ -540,10 +540,54 @@ class PublishCubit extends Cubit<PublishState> {
   bool get canSyncDrive =>
       _deps.syncDrive != null && state.blocked == PublishBlock.sync;
 
+  /// Set only by [continueWithSkipped]: how many unread items the owner was
+  /// told about and chose to go on without. A later sync that skipped a
+  /// different number blocks again.
+  int? _acceptedSkippedCount;
+
+  /// How many items the last sync could not read, while the dialog is
+  /// blocked on exactly that; otherwise null.
+  int? get skippedItemCount {
+    if (state.blocked != PublishBlock.sync) return null;
+    final sync = _deps.syncSkipSource.statusFor(drive.id);
+    return sync.state == DriveStateSyncSkipState.skipped
+        ? sync.skippedEntityCount
+        : null;
+  }
+
+  /// Whether the dialog offers to go on without the items the last sync could
+  /// not read. Only for that case: any other sync block stays a block.
+  bool get canContinueWithSkipped => skippedItemCount != null;
+
+  /// Publishes as a clean drive would, leaving out what the last sync could
+  /// not read. Checks again, with the skipped-items block waived.
+  Future<void> continueWithSkipped() async {
+    final count = skippedItemCount;
+    if (count == null) return;
+    _acceptedSkippedCount = count;
+    _syncDidNotStart = false;
+    await load();
+  }
+
+  /// Whether [sync] blocks publishing: anything but clean, except skipped
+  /// items the owner chose to go on without.
+  bool _blocksPublishing(DriveStateSyncSkipStatus sync) =>
+      !sync.isClean &&
+      !(sync.state == DriveStateSyncSkipState.skipped &&
+          sync.skippedEntityCount == _acceptedSkippedCount);
+
+  /// Whether the last [syncDrive] could not start, so the dialog says so
+  /// beside the skipped-items warning rather than hiding one behind the other.
+  bool get syncDidNotStart => _syncDidNotStart;
+  bool _syncDidNotStart = false;
+
   /// Syncs the drive and checks it again, for a dialog blocked by sync.
   Future<void> syncDrive() async {
     final sync = _deps.syncDrive;
     if (sync == null || !canSyncDrive) return;
+    // A new sync starts the question over.
+    _acceptedSkippedCount = null;
+    _syncDidNotStart = false;
     final deep = _deps.syncSkipSource.statusFor(drive.id).state ==
         DriveStateSyncSkipState.skipped;
     emit(const PublishState(stage: PublishStage.syncing));
@@ -559,6 +603,7 @@ class PublishCubit extends Cubit<PublishState> {
     // A sync that never started leaves the same sentence, which would read
     // as the button doing nothing.
     if (!started && !isClosed && state.blocked == PublishBlock.sync) {
+      _syncDidNotStart = true;
       emit(state.copyWith(
         blockedReason: "A sync couldn't start. Wait for any upload in "
             'progress to finish, then try again.',
@@ -569,7 +614,7 @@ class PublishCubit extends Cubit<PublishState> {
   /// What stops publishing right now, with the sentence that says so.
   Future<(PublishBlock, String)?> _checkBlocks() async {
     final sync = _deps.syncSkipSource.statusFor(drive.id);
-    if (!sync.isClean) return (PublishBlock.sync, sync.reason);
+    if (_blocksPublishing(sync)) return (PublishBlock.sync, sync.reason);
 
     if (folder != null && await _isHiddenOrUnderHidden(folder!)) {
       return (PublishBlock.hiddenFolder, '');
@@ -1151,6 +1196,7 @@ class PublishCubit extends Cubit<PublishState> {
         driveKey: null,
         wallet: profile.user.wallet,
         isCancelled: () => isClosed,
+        acceptedSkippedEntityCount: _acceptedSkippedCount,
         pageScope: ArtifactScope(_scopeRootFolderId),
         catalogKey: SecretKey(_catalogKey!),
       );
@@ -1263,7 +1309,7 @@ class PublishCubit extends Cubit<PublishState> {
   /// are not a block: the plan leaves them out and says so.
   Future<(PublishBlock, String)?> _checkAppBlocks() async {
     final sync = _deps.syncSkipSource.statusFor(drive.id);
-    if (!sync.isClean) return (PublishBlock.sync, sync.reason);
+    if (_blocksPublishing(sync)) return (PublishBlock.sync, sync.reason);
     if (await _isHiddenOrUnderHidden(folder!)) {
       return (PublishBlock.hiddenFolder, '');
     }
@@ -1781,6 +1827,7 @@ class PublishCubit extends Cubit<PublishState> {
       driveKey: null,
       wallet: profile.user.wallet,
       isCancelled: () => isClosed,
+      acceptedSkippedEntityCount: _acceptedSkippedCount,
     );
     if (prepared.isRefused) {
       emit(state.copyWith(

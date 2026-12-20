@@ -371,6 +371,23 @@ void main() {
     expect(find.text('Sync drive'), findsOneWidget);
   });
 
+  testWidgets(
+      'a sync that could not start keeps the skipped-items warning beside it',
+      (tester) async {
+    await tester.pumpWidget(wrap(DriveStateCreationRefused(
+      refusal: DriveStateCreationRefusal.syncSkippedEntities,
+      reason: 'The last sync of this drive could not read 3 items.',
+      canSync: true,
+      syncDidNotStart: true,
+      skippedEntityCount: 3,
+    )));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining("A sync couldn't start"), findsOneWidget);
+    expect(find.textContaining("couldn't read 3 changes"), findsOneWidget);
+    expect(find.text('Continue anyway'), findsOneWidget);
+  });
+
   testWidgets('syncing says what it is doing', (tester) async {
     await tester.pumpWidget(wrap(DriveStateCreationSyncing()));
     await tester.pump();
@@ -379,15 +396,53 @@ void main() {
     expect(find.text('Cancel'), findsOneWidget);
   });
 
-  testWidgets('a refusal explains itself and offers no way past it',
+  testWidgets('skipped items say how many, and offer Continue anyway',
       (tester) async {
+    when(() => cubit.continueAnyway()).thenAnswer((_) async {});
     await tester.pumpWidget(wrap(DriveStateCreationRefused(
       refusal: DriveStateCreationRefusal.syncSkippedEntities,
       reason: 'The last sync of this drive could not read 3 items.',
+      canSync: true,
+      skippedEntityCount: 3,
     )));
     await tester.pumpAndSettle();
 
-    expect(find.textContaining("couldn't read some items"), findsOneWidget);
+    expect(find.textContaining("couldn't read 3 changes"), findsOneWidget);
+    expect(
+        find.textContaining('may be missing or out of date in this snapshot'),
+        findsOneWidget);
+    expect(find.text('Sync drive'), findsOneWidget);
+    expect(find.text('Close'), findsOneWidget);
+    await tester.tap(find.text('Continue anyway'));
+    await tester.pump();
+    verify(() => cubit.continueAnyway()).called(1);
+    verifyNever(() => cubit.publish());
+  });
+
+  testWidgets('a refusal that is not about skipped items offers no way past it',
+      (tester) async {
+    await tester.pumpWidget(wrap(DriveStateCreationRefused(
+      refusal: DriveStateCreationRefusal.skipStateUnknown,
+      reason: 'Sync this drive first.',
+      canSync: true,
+    )));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Sync drive'), findsOneWidget);
+    expect(find.text('Continue anyway'), findsNothing);
+    verifyNever(() => cubit.publish());
+  });
+
+  testWidgets('a skipped refusal with no sync available still explains itself',
+      (tester) async {
+    await tester.pumpWidget(wrap(DriveStateCreationRefused(
+      refusal: DriveStateCreationRefusal.syncSkippedEntities,
+      reason: 'The last sync of this drive could not read 1 item.',
+      skippedEntityCount: 1,
+    )));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining("couldn't read 1 change in"), findsOneWidget);
     expect(find.text('Sync drive'), findsNothing,
         reason: 'only a cubit that can sync offers it');
     expect(
@@ -669,13 +724,14 @@ void main() {
               'permanent artifact that every future reader would trust. Sync '
               'this drive again, and if the same items are still missing '
               'afterwards, contact support before publishing.',
+          skippedEntityCount: 37,
         ),
         surface: smallPhone,
       );
 
       expectFitsOnScreen(tester, smallPhone);
 
-      expect(find.textContaining("couldn't read some items"), findsOneWidget);
+      expect(find.textContaining("couldn't read 37 changes"), findsOneWidget);
       expect(find.widgetWithText(ArDriveButtonNew, 'Create snapshot'),
           findsNothing);
 

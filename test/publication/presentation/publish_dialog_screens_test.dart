@@ -98,6 +98,8 @@ void main() {
     when(() => cubit.isFile).thenReturn(false);
     when(() => cubit.isPrivateFile).thenReturn(false);
     when(() => cubit.canSyncDrive).thenReturn(canSync);
+    when(() => cubit.canContinueWithSkipped).thenReturn(false);
+    when(() => cubit.skippedItemCount).thenReturn(null);
     if (nameStep != null) {
       final names = _MockNameCubit();
       whenListen(

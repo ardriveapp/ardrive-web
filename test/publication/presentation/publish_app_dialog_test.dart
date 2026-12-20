@@ -75,6 +75,8 @@ void main() {
     when(() => cubit.uploadSize).thenReturn(2048);
     when(() => cubit.isPrivateFile).thenReturn(false);
     when(() => cubit.canSyncDrive).thenReturn(false);
+    when(() => cubit.canContinueWithSkipped).thenReturn(false);
+    when(() => cubit.skippedItemCount).thenReturn(null);
     when(() => cubit.names).thenReturn(null);
     when(() => cubit.setAppOpens(any())).thenReturn(null);
     when(() => cubit.publishWithoutThem()).thenAnswer((_) async {});

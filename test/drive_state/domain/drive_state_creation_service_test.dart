@@ -192,10 +192,86 @@ void main() {
             'not for some incidental one',
       );
       expect(result.reason, contains('3 items'));
+      expect(result.skippedEntityCount, 3);
 
       // Nothing was sealed on the way to refusing. The refusal is not a
       // discarded artifact — no payload was ever built, so there is nothing
       // for a later change to accidentally hand to an uploader.
+      expect(codec.sealCalls, 0);
+    });
+
+    test(
+        'continuing past skipped items produces the artifact a clean sync '
+        'would', () async {
+      Future<DriveStateCreationResult> prepareWith(
+        DriveStateSyncSkipStatus status, {
+        int? accepted,
+      }) =>
+          serviceWith(skipStatus: status).prepare(
+            driveId: driveId,
+            driveKey: driveKey,
+            wallet: wallet,
+            acceptedSkippedEntityCount: accepted,
+          );
+
+      final clean = await prepareWith(const DriveStateSyncSkipStatus.clean());
+      final continued = await prepareWith(
+        const DriveStateSyncSkipStatus.skipped(
+          skippedEntityCount: 3,
+          reason: 'The last sync of this drive could not read 3 items.',
+        ),
+        accepted: 3,
+      );
+
+      expect(continued.isPrepared, isTrue);
+      expect(continued.artifact!.driveId, clean.artifact!.driveId);
+      expect(continued.artifact!.blockStart, clean.artifact!.blockStart);
+      expect(continued.artifact!.blockEnd, clean.artifact!.blockEnd);
+      expect(continued.artifact!.entityCount, clean.artifact!.entityCount);
+    });
+
+    test(
+        'a different number of skipped items than the user accepted is '
+        'refused again', () async {
+      final codec = _RecordingCodec();
+      final service = serviceWith(
+        skipStatus: const DriveStateSyncSkipStatus.skipped(
+          skippedEntityCount: 5,
+          reason: 'The last sync of this drive could not read 5 items.',
+        ),
+        codec: codec,
+      );
+
+      final result = await service.prepare(
+        driveId: driveId,
+        driveKey: driveKey,
+        wallet: wallet,
+        acceptedSkippedEntityCount: 3,
+      );
+
+      expect(result.refusal, DriveStateCreationRefusal.syncSkippedEntities);
+      expect(result.skippedEntityCount, 5);
+      expect(codec.sealCalls, 0);
+    });
+
+    test('only skipped items can be continued past, not an unknown state',
+        () async {
+      final codec = _RecordingCodec();
+      final service = serviceWith(
+        skipStatus: const DriveStateSyncSkipStatus.unknown(
+          'No sync has finished yet.',
+        ),
+        codec: codec,
+      );
+
+      final result = await service.prepare(
+        driveId: driveId,
+        driveKey: driveKey,
+        wallet: wallet,
+        acceptedSkippedEntityCount: 3,
+      );
+
+      expect(result.refusal, DriveStateCreationRefusal.skipStateUnknown);
       expect(codec.sealCalls, 0);
     });
 
