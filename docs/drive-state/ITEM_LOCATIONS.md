@@ -164,17 +164,32 @@ client makes them any more; existing ones are still read as they are.
   drive has its locations with no lookups.
 - **Export drive**, in the drive menu, replaces Export contents. One dialog,
   three formats, each downloaded to this device after the locating step:
-  - **Drive export** (`.sqlite`): the `0.3` file itself. A private drive's stays
-    encrypted with the drive key, as on Arweave.
+  - **Drive export** (`.sqlite`). Always a SQLite file, in one of two shapes:
+    - *Public drive:* the `0.3` artifact itself, uncompressed, so any SQLite
+      viewer opens it. A reader knows it by its `meta` table.
+    - *Private drive:* a wrapper with one table and one row,
+      `CREATE TABLE sealed (owner TEXT NOT NULL, tags TEXT NOT NULL, body BLOB NOT NULL)`:
+      the owner's address, the artifact's tags as a JSON object (`Drive-Id`,
+      `Cipher`, `Cipher-IV`, `Drive-Key-Id`, `Block-Start`, `Block-End`,
+      `Entity-Count`, `State-Version`, ...), and the sealed body exactly as it
+      would be uploaded. AES-GCM authenticates the body, so a file changed by
+      anyone without the drive key fails to open.
   - **Manifest** (`.json`): an Arweave path manifest of the drive's files.
     Public drives only: a private drive's data is encrypted.
   - **CSV** (`.csv`): today's columns, plus each file's full path,
     `bundledIn`, `rootTxId`, `rootOffset`, `size` and `weaveOffset`.
 - **Import**, in the New menu, where Import from deployment is today. It takes
-  a file or an ID and works out what it is. A **drive export** opens its drive
-  as Attach drive does, then syncs only what's newer than the export; a
-  private drive asks for its password. A **manifest** imports into the current
-  folder, as Import from deployment does now.
+  a file or an ID and works out what it is: one path, no questions. A **drive
+  export** opens its drive as Attach drive does; a private drive asks for its
+  password. A **manifest** imports into the current folder, as Import from
+  deployment does now.
+  - *A private export* is authenticated by its cipher, so sync goes on from
+    the export's `Block-End`.
+  - *A public export* can't be checked, so the drive opens from it at once
+    but its first sync reads the whole history from Arweave rather than
+    starting after the export. The device's copy then always ends up as
+    Arweave has it, and Create snapshot never publishes an edited file's
+    contents. Nothing about this is shown.
 - **No client makes classic JSON snapshots.** Create snapshot always makes a
   drive export.
 
