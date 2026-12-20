@@ -72,6 +72,9 @@ void main() {
     when(() => cubit.uploadSize).thenReturn(2048);
     when(() => cubit.isPrivateFile).thenReturn(false);
     when(() => cubit.canSyncDrive).thenReturn(false);
+    when(() => cubit.canContinueWithSkipped).thenReturn(false);
+    when(() => cubit.skippedItemCount).thenReturn(null);
+    when(() => cubit.syncDidNotStart).thenReturn(false);
     when(() => cubit.names).thenReturn(null);
   });
 
@@ -480,6 +483,49 @@ void main() {
       await tester.tap(find.text('Sync drive'));
       await tester.pump();
       verify(() => cubit.syncDrive()).called(1);
+    });
+
+    testWidgets(
+        'a sync that could not start shows its reason beside the skipped '
+        'items', (tester) async {
+      when(() => cubit.canSyncDrive).thenReturn(true);
+      when(() => cubit.canContinueWithSkipped).thenReturn(true);
+      when(() => cubit.skippedItemCount).thenReturn(3);
+      when(() => cubit.syncDidNotStart).thenReturn(true);
+      await open(tester, blocked);
+
+      expect(find.textContaining("A sync couldn't start"), findsOneWidget);
+      expect(find.textContaining("couldn't read 3 changes"), findsOneWidget);
+    });
+
+    testWidgets('skipped items offer Sync drive and Continue anyway',
+        (tester) async {
+      when(() => cubit.canSyncDrive).thenReturn(true);
+      when(() => cubit.canContinueWithSkipped).thenReturn(true);
+      when(() => cubit.skippedItemCount).thenReturn(3);
+      when(() => cubit.syncDrive()).thenAnswer((_) async {});
+      when(() => cubit.continueWithSkipped()).thenAnswer((_) async {});
+      await open(tester, blocked);
+
+      expect(find.textContaining("couldn't read 3 changes"), findsOneWidget);
+      expect(find.text('Sync drive'), findsOneWidget);
+      await tester.tap(find.text('Continue anyway'));
+      await tester.pump();
+      verify(() => cubit.continueWithSkipped()).called(1);
+      verifyNever(() => cubit.syncDrive());
+
+      await tester.tap(find.text('Sync drive'));
+      await tester.pump();
+      verify(() => cubit.syncDrive()).called(1);
+    });
+
+    testWidgets('any other sync block offers no Continue anyway',
+        (tester) async {
+      when(() => cubit.canSyncDrive).thenReturn(true);
+      await open(tester, blocked);
+
+      expect(find.text('Sync drive'), findsOneWidget);
+      expect(find.text('Continue anyway'), findsNothing);
     });
 
     testWidgets('only Close when the dialog cannot sync', (tester) async {

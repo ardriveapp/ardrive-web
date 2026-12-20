@@ -984,6 +984,7 @@
   "@fixEmphasized": {
     "description": "Fix an orphan item. Emphasized with upper case"
   },
+  "contentsEmpty": "空",
   "folderAndFileCountComposite": "{folderCountString}、{fileCountString}",
   "@folderAndFileCountComposite": {
     "description": "Composite of the folder and file counts. Comma separated for English",
@@ -8526,7 +8527,9 @@
   "importErrorImportFailed": "ファイルをインポートできませんでした。もう一度お試しください。",
   "importErrorNothingImported": "ファイルは1つもインポートされませんでした。デプロイを確認してもう一度お試しください。",
   "importErrorUnexpected": "インポート中に問題が発生しました。もう一度お試しください。",
-  "snapshotRefusedSyncSkipped": "前回の同期で、このドライブの一部の項目を読み取れませんでした。スナップショットに含まれるよう、もう一度同期してください。",
+  "snapshotRefusedSyncSkipped": "前回の同期で、このドライブの{count, plural, other{{count}件の変更}}を読み取れませんでした。もう一度同期して試すか、このまま続行できます。このスナップショットでは、一部のファイルやフォルダが欠けているか、古いままの可能性があります。",
+  "publishBlockedSkipped": "前回の同期で、このドライブの{count, plural, other{{count}件の変更}}を読み取れませんでした。もう一度同期して試すか、このまま続行できます。このページでは、一部のファイルやフォルダが欠けているか、古いままの可能性があります。",
+  "continueAnyway": "このまま続行",
   "snapshotRefusedSyncUnknown": "スナップショットにすべてが含まれるよう、先にこのドライブを同期してください。",
   "snapshotSyncCouldNotStart": "同期を開始できませんでした。進行中のアップロードが終わるのを待ってから、もう一度お試しください。",
   "snapshotRefusedNotFound": "このドライブはこのデバイスにありません。",

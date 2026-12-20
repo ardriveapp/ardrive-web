@@ -984,6 +984,7 @@
   "@fixEmphasized": {
     "description": "Fix an orphan item. Emphasized with upper case"
   },
+  "contentsEmpty": "空",
   "folderAndFileCountComposite": "{folderCountString}, {fileCountString}",
   "@folderAndFileCountComposite": {
     "description": "Composite of the folder and file counts. Comma separated for English",
@@ -8526,7 +8527,9 @@
   "importErrorImportFailed": "无法导入文件。请重试。",
   "importErrorNothingImported": "没有导入任何文件。请检查部署后重试。",
   "importErrorUnexpected": "导入时出错。请重试。",
-  "snapshotRefusedSyncSkipped": "上次同步无法读取此云盘中的部分项目。请重新同步，让快照包含它们。",
+  "snapshotRefusedSyncSkipped": "上次同步无法读取此云盘中的{count, plural, other{{count}项更改}}。可重新同步再试，或仍然继续。此快照中的部分文件或文件夹可能缺失或不是最新版本。",
+  "publishBlockedSkipped": "上次同步无法读取此云盘中的{count, plural, other{{count}项更改}}。可重新同步再试，或仍然继续。此页面上的部分文件或文件夹可能缺失或不是最新版本。",
+  "continueAnyway": "仍然继续",
   "snapshotRefusedSyncUnknown": "请先同步此云盘，让快照包含其中的全部内容。",
   "snapshotSyncCouldNotStart": "无法开始同步。请等待正在进行的上传完成，然后重试。",
   "snapshotRefusedNotFound": "此云盘不在此设备上。",

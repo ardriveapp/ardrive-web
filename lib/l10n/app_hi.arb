@@ -984,6 +984,7 @@
   "@fixEmphasized": {
     "description": "Fix an orphan item. Emphasized with upper case"
   },
+  "contentsEmpty": "खाली",
   "folderAndFileCountComposite": "{folderCountString}, {fileCountString}",
   "@folderAndFileCountComposite": {
     "description": "Composite of the folder and file counts. Comma separated for English",
@@ -8526,7 +8527,9 @@
   "importErrorImportFailed": "फ़ाइलें इंपोर्ट नहीं हो सकीं। फिर कोशिश करें।",
   "importErrorNothingImported": "कोई फ़ाइल इंपोर्ट नहीं हुई। डिप्लॉयमेंट जांचें और फिर कोशिश करें।",
   "importErrorUnexpected": "इंपोर्ट के दौरान कुछ गड़बड़ हो गई। फिर कोशिश करें।",
-  "snapshotRefusedSyncSkipped": "पिछले सिंक में इस ड्राइव के कुछ आइटम पढ़े नहीं जा सके। इसे फिर से सिंक करें, ताकि स्नैपशॉट में वे शामिल हों।",
+  "snapshotRefusedSyncSkipped": "पिछले सिंक में इस ड्राइव के {count, plural, =1{1 बदलाव} other{{count} बदलाव}} पढ़े नहीं जा सके। फिर से कोशिश करने के लिए दोबारा सिंक करें, या फिर भी आगे बढ़ें। इस स्नैपशॉट में कुछ फ़ाइलें या फ़ोल्डर गायब या पुराने हो सकते हैं।",
+  "publishBlockedSkipped": "पिछले सिंक में इस ड्राइव के {count, plural, =1{1 बदलाव} other{{count} बदलाव}} पढ़े नहीं जा सके। फिर से कोशिश करने के लिए दोबारा सिंक करें, या फिर भी आगे बढ़ें। इस पेज पर कुछ फ़ाइलें या फ़ोल्डर गायब या पुराने हो सकते हैं।",
+  "continueAnyway": "फिर भी आगे बढ़ें",
   "snapshotRefusedSyncUnknown": "पहले इस ड्राइव को सिंक करें, ताकि स्नैपशॉट में इसकी हर चीज़ शामिल हो।",
   "snapshotSyncCouldNotStart": "सिंक शुरू नहीं हो सका। चल रहे किसी भी अपलोड के पूरा होने तक प्रतीक्षा करें, फिर दोबारा कोशिश करें।",
   "snapshotRefusedNotFound": "यह ड्राइव इस डिवाइस पर नहीं है।",

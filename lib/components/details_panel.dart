@@ -522,9 +522,9 @@ class _DetailsPanelState extends State<DetailsPanel> {
   ) {
     final typography = ArDriveTypographyNew.of(context);
     return [
-      _SizeFigure(
+      DetailsSizeFigure(
         bytes: folder.entry.computeFolderSize(),
-        contents: fileAndFolderCountsToString(
+        contents: contentsSummary(
           folderCount: folder.entry.getRecursiveSubFolderCount(),
           fileCount: folder.entry.getRecursiveFileCount(),
           localizations: appLocalizationsOf(context),
@@ -572,9 +572,9 @@ class _DetailsPanelState extends State<DetailsPanel> {
     final tree = (state as FsEntryDriveInfoSuccess).rootFolderTree;
 
     return [
-      _SizeFigure(
+      DetailsSizeFigure(
         bytes: tree.computeFolderSize(),
-        contents: fileAndFolderCountsToString(
+        contents: contentsSummary(
           fileCount: tree.getRecursiveFileCount(),
           folderCount: tree.getRecursiveSubFolderCount(),
           localizations: appLocalizationsOf(context),
@@ -1462,35 +1462,76 @@ class EntityRevision {
 }
 
 /// A drive's or folder's size as the figure at the top of its details, with
-/// what it holds under it.
-class _SizeFigure extends StatelessWidget {
-  const _SizeFigure({required this.bytes, required this.contents});
+/// what it holds on the right, on the same baseline. When the panel is too
+/// narrow for both on one line, what it holds goes under the size.
+class DetailsSizeFigure extends StatelessWidget {
+  const DetailsSizeFigure({
+    super.key,
+    required this.bytes,
+    required this.contents,
+  });
 
   final int bytes;
   final String contents;
+
+  /// The least space kept between the size and what it holds.
+  static const double gap = ArDriveSpacing.md;
 
   @override
   Widget build(BuildContext context) {
     final typography = ArDriveTypographyNew.of(context);
     final colors = ArDriveTheme.of(context).themeData.colorTokens;
+    final sizeStyle = typography.heading2(
+      color: colors.textHigh,
+      fontWeight: ArFontWeight.light,
+    );
+    final contentsStyle = typography.paragraphNormal(color: colors.textLow);
+    final size = filesize(bytes);
 
     return MergeSemantics(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            filesize(bytes),
-            style: typography.heading2(
-              color: colors.textHigh,
-              fontWeight: ArFontWeight.light,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            contents,
-            style: typography.paragraphNormal(color: colors.textLow),
-          ),
-        ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          double widthOf(String text, TextStyle style) {
+            final painter = TextPainter(
+              text: TextSpan(text: text, style: style),
+              textDirection: Directionality.of(context),
+              textScaler: MediaQuery.textScalerOf(context),
+              maxLines: 1,
+            )..layout();
+            final width = painter.width;
+            painter.dispose();
+            return width;
+          }
+
+          final fits = constraints.hasBoundedWidth &&
+              widthOf(size, sizeStyle) +
+                      gap +
+                      widthOf(contents, contentsStyle) <=
+                  constraints.maxWidth;
+
+          final sizeText = Text(size, style: sizeStyle);
+          final contentsText = Text(contents, style: contentsStyle);
+
+          if (fits) {
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                sizeText,
+                const Spacer(),
+                contentsText,
+              ],
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              sizeText,
+              const SizedBox(height: ArDriveSpacing.xxs),
+              contentsText,
+            ],
+          );
+        },
       ),
     );
   }

@@ -1594,6 +1594,8 @@
   "@fixEmphasized": {
     "description": "Fix an orphan item. Emphasized with upper case"
   },
+  "contentsEmpty": "Empty",
+  "@contentsEmpty": {"description": "A folder or drive with no folders and no files, beside its size in the details panel."},
   "folderAndFileCountComposite": "{folderCountString}, {fileCountString}",
   "@folderAndFileCountComposite": {
     "description": "Composite of the folder and file counts. Comma separated for English",
@@ -6703,8 +6705,12 @@
   "@importErrorNothingImported": {"description": "Import error: every file failed"},
   "importErrorUnexpected": "Something went wrong during the import. Try again.",
   "@importErrorUnexpected": {"description": "Import error: anything else"},
-  "snapshotRefusedSyncSkipped": "The last sync couldn't read some items in this drive. Sync it again, so the snapshot includes them.",
-  "@snapshotRefusedSyncSkipped": {"description": "Snapshot refused: the last sync skipped items"},
+  "snapshotRefusedSyncSkipped": "The last sync couldn't read {count, plural, =1{1 change} other{{count} changes}} in this drive. Sync again to try {count, plural, =1{it} other{them}}, or continue anyway. Some files or folders may be missing or out of date in this snapshot.",
+  "@snapshotRefusedSyncSkipped": {"description": "Snapshot refused: the last sync could not read some metadata changes (count is of changes, not files). Continuing may leave files or folders missing or at an older version.", "placeholders": {"count": {"type": "int"}}},
+  "publishBlockedSkipped": "The last sync couldn't read {count, plural, =1{1 change} other{{count} changes}} in this drive. Sync again to try {count, plural, =1{it} other{them}}, or continue anyway. Some files or folders may be missing or out of date on this page.",
+  "@publishBlockedSkipped": {"description": "Publish blocked: the last sync could not read some metadata changes (count is of changes, not files). Continuing may leave files or folders missing or at an older version.", "placeholders": {"count": {"type": "int"}}},
+  "continueAnyway": "Continue anyway",
+  "@continueAnyway": {"description": "Secondary button to go on despite a warning, such as items the last sync could not read"},
   "snapshotRefusedSyncUnknown": "Sync this drive first, so the snapshot includes everything in it.",
   "@snapshotRefusedSyncUnknown": {"description": "Snapshot refused: completeness unknown"},
   "snapshotSyncCouldNotStart": "A sync couldn't start. Wait for any upload in progress to finish, then try again.",
