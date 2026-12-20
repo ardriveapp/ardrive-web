@@ -53,7 +53,7 @@ class _ItemLocationsBackgroundPassState
         if (_stop) break;
         await service.locateDrive(
           drive.id,
-          retryNotFound: false,
+          background: true,
           isCanceled: () => _stop,
         );
       }

@@ -40,7 +40,8 @@ void main() {
   setUp(() {
     locator = MockLocator();
     store = FakeStore({'a': 'B', 'b': null, 'c': null});
-    service = ItemLocationsService(store: store, locator: () => locator);
+    service = ItemLocationsService(
+        store: store, locator: ({required background}) => locator);
   });
 
   void answer(List<ItemLocation> found) => when(() => locator.locate(any(),
@@ -73,9 +74,9 @@ void main() {
   test('the background pass does not ask again for what was not found',
       () async {
     answer([at('a')]);
-    await service.locateDrive('d', retryNotFound: false);
+    await service.locateDrive('d', background: true);
     answer([]);
-    await service.locateDrive('d', retryNotFound: false);
+    await service.locateDrive('d', background: true);
 
     verify(() => locator.locate(any(),
         bundledIn: any(named: 'bundledIn'),
@@ -85,7 +86,7 @@ void main() {
 
   test('Create snapshot asks again for what was not found', () async {
     answer([]);
-    await service.locateDrive('d', retryNotFound: false);
+    await service.locateDrive('d', background: true);
     await service.locateDrive('d');
 
     expect(askedFor(), {'a', 'b', 'c'});
@@ -93,9 +94,8 @@ void main() {
 
   test('a canceled pass leaves its items to be asked for again', () async {
     answer([]);
-    await service.locateDrive('d',
-        retryNotFound: false, isCanceled: () => true);
-    await service.locateDrive('d', retryNotFound: false);
+    await service.locateDrive('d', background: true, isCanceled: () => true);
+    await service.locateDrive('d', background: true);
 
     final calls = verify(() => locator.locate(captureAny(),
         bundledIn: any(named: 'bundledIn'),

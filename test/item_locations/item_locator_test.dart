@@ -218,6 +218,38 @@ void main() {
     expect(l.weaveOffset, 4001 + 96);
   });
 
+  test(
+      'a bundle sent to the network that the gateway has indexed is its own '
+      'root', () async {
+    final gateway = FakeGateway()
+      ..headers['L1'] = header([('A' * 43, 50)])
+      ..offsets['L1'] = {
+        'rootTxId': 'L1',
+        'dataSize': 1000,
+        'dataArweaveStartOffset': 4001,
+      };
+
+    final found =
+        await gateway.locator().locate({'A' * 43}, bundledIn: {'A' * 43: 'L1'});
+
+    final l = found.single;
+    expect(l.rootTxId, 'L1');
+    expect(l.rootOffset, 96);
+    expect(l.weaveOffset, 4001 + 96);
+    expect(gateway.requests.where((r) => r.contains('/tx/')), isEmpty);
+  });
+
+  test('a nested bundle the gateway gives no offset for is left out', () async {
+    final gateway = FakeGateway()
+      ..headers['B'] = header([('A' * 43, 50)])
+      ..offsets['B'] = {'rootTxId': 'ROOT', 'dataSize': 1000};
+
+    final found =
+        await gateway.locator().locate({'A' * 43}, bundledIn: {'A' * 43: 'B'});
+
+    expect(found, isEmpty);
+  });
+
   test('a bundle not indexed yet leaves its items out', () async {
     final gateway = FakeGateway()..headers['NEW'] = header([('A' * 43, 50)]);
 

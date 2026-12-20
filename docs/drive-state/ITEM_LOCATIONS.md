@@ -198,3 +198,20 @@ client makes them any more; existing ones are still read as they are.
 core-js and the CLI read and write `0.3`, with the §3.2
 vector as a shared test. Until they do, they refuse `0.3` exports and sync the
 normal way.
+
+## 8. Measured
+
+2026-12-20, turbo-gateway.com, the drive of the §3.2 vector (Arie's test
+drive), every metadata item, from a cold start
+(`test/item_locations/item_locator_measurement_test.dart`, tag
+`measurement`):
+
+| | Items | Bundles | Located | Requests | Time |
+|---|---|---|---|---|---|
+| 6 at once (Create snapshot, Export) | 110 | 93 | 110 | 187 | 9.1 s |
+| 2 at once (the pass after a sync) | 110 | 93 | 110 | 187 | 7.3 s |
+
+About two requests per bundle, as §3.2 predicts: a median of 115 ms for a
+header read and 110 ms for `/ar-io/offsets`, with the odd header read taking
+3 to 7 s. Sync makes no extra request: it keeps a field the GraphQL it
+already reads carries.

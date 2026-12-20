@@ -617,12 +617,12 @@ class AppState extends State<App> {
             return ItemLocationsService(
               store: ItemLocationsStore(context.read<Database>()),
               // Read at each pass, so a gateway changed in settings is used.
-              locator: () => ItemLocator(
+              locator: ({required background}) => ItemLocator(
                 client: client,
                 gateway: Uri.parse(
                     configService.config.arweaveGatewayForDataRequest.url),
                 graphql: Uri.parse(context.read<ArweaveService>().graphqlUrl),
-                concurrency: 2,
+                concurrency: background ? 2 : 6,
               ),
             );
           },

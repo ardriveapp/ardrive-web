@@ -134,20 +134,29 @@ class ItemLocator {
   /// Every item in [bundle], placed, or none when the bundle can't be read
   /// or placed yet.
   Future<List<ItemLocation>> _placeBundle(String bundle) async {
-    final header = await _readHeader(bundle);
+    // Both at once: each is one small request, and a bundle waits on the
+    // slower of the two rather than their sum.
+    final headerRead = _readHeader(bundle);
+    final offsetsRead = _getJson(_gateway.resolve('ar-io/offsets/$bundle'));
+    final header = await headerRead;
+    final offsets = await offsetsRead;
     if (header == null) return const [];
 
     String rootTxId;
     int rootStart;
     int? weaveStart;
-    final offsets = await _getJson(_gateway.resolve('ar-io/offsets/$bundle'));
-    if (offsets != null) {
-      rootTxId = offsets['rootTxId'] as String;
-      rootStart = _int(offsets['rootDataOffset'])!;
+    final rootFromGateway = offsets?['rootTxId'];
+    if (rootFromGateway is String && rootFromGateway.isNotEmpty) {
+      rootTxId = rootFromGateway;
+      // A bundle sent straight to the network is its own root: the gateway
+      // gives no offset into a root for it, and its data starts at 0.
+      final inRoot = _int(offsets!['rootDataOffset']);
+      if (inRoot == null && rootTxId != bundle) return const [];
+      rootStart = inRoot ?? 0;
       weaveStart = _int(offsets['dataArweaveStartOffset']);
     } else {
-      // Not a data item the gateway knows: a bundle sent straight to the
-      // network is its own root.
+      // Not something the gateway has indexed: a bundle sent straight to
+      // the network can still be placed by its transaction.
       final weave = await _transactionStart(bundle);
       if (weave == null) return const [];
       rootTxId = bundle;

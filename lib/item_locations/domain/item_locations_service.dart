@@ -20,12 +20,15 @@ class ItemLocationsProgress {
 class ItemLocationsService {
   ItemLocationsService({
     required ItemLocationsStore store,
-    required ItemLocator Function() locator,
+    required ItemLocator Function({required bool background}) locator,
   })  : _store = store,
         _locator = locator;
 
   final ItemLocationsStore _store;
-  final ItemLocator Function() _locator;
+
+  /// A locator for one pass: the background pass reads fewer bundles at
+  /// once than a step someone is waiting on.
+  final ItemLocator Function({required bool background}) _locator;
 
   /// Items already asked for in this session and not found, so the
   /// background pass doesn't ask again after every sync. Create snapshot
@@ -37,7 +40,9 @@ class ItemLocationsService {
   /// between bundles, keeping what was found by then.
   Future<ItemLocationsProgress> locateDrive(
     String driveId, {
-    bool retryNotFound = true,
+    /// The pass after a sync: fewer bundles at once, and items already
+    /// asked for in this session and not found aren't asked for again.
+    bool background = false,
     void Function(int done, int total)? onProgress,
     bool Function()? isCanceled,
   }) async {
@@ -46,7 +51,7 @@ class ItemLocationsService {
     final wanted = <String, String?>{
       for (final entry in items.entries)
         if (!held.containsKey(entry.key) &&
-            (retryNotFound || !_notFound.contains(entry.key)))
+            (!background || !_notFound.contains(entry.key)))
           entry.key: entry.value,
     };
     if (wanted.isEmpty) {
@@ -56,7 +61,7 @@ class ItemLocationsService {
       );
     }
 
-    final found = await _locator().locate(
+    final found = await _locator(background: background).locate(
       wanted.keys.toSet(),
       bundledIn: {
         for (final entry in wanted.entries)
