@@ -875,8 +875,11 @@ class _Blocked extends StatelessWidget {
     }
     final skipped = context.read<PublishCubit>().skippedItemCount;
     final text = switch (state.blocked) {
-      PublishBlock.sync when skipped != null =>
-        strings.publishBlockedSkipped(skipped),
+      PublishBlock.sync when skipped != null => [
+          if (context.read<PublishCubit>().syncDidNotStart)
+            strings.snapshotSyncCouldNotStart,
+          strings.publishBlockedSkipped(skipped),
+        ].join('\n\n'),
       PublishBlock.pendingUploads => isFile
           ? strings.publishBlockedPendingFile
           : strings.publishBlockedPending(state.pendingChanges),

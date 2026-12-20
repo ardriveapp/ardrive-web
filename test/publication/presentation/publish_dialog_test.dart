@@ -74,6 +74,7 @@ void main() {
     when(() => cubit.canSyncDrive).thenReturn(false);
     when(() => cubit.canContinueWithSkipped).thenReturn(false);
     when(() => cubit.skippedItemCount).thenReturn(null);
+    when(() => cubit.syncDidNotStart).thenReturn(false);
     when(() => cubit.names).thenReturn(null);
   });
 
@@ -484,6 +485,19 @@ void main() {
       verify(() => cubit.syncDrive()).called(1);
     });
 
+    testWidgets(
+        'a sync that could not start shows its reason beside the skipped '
+        'items', (tester) async {
+      when(() => cubit.canSyncDrive).thenReturn(true);
+      when(() => cubit.canContinueWithSkipped).thenReturn(true);
+      when(() => cubit.skippedItemCount).thenReturn(3);
+      when(() => cubit.syncDidNotStart).thenReturn(true);
+      await open(tester, blocked);
+
+      expect(find.textContaining("A sync couldn't start"), findsOneWidget);
+      expect(find.textContaining("couldn't read 3 changes"), findsOneWidget);
+    });
+
     testWidgets('skipped items offer Sync drive and Continue anyway',
         (tester) async {
       when(() => cubit.canSyncDrive).thenReturn(true);
@@ -493,7 +507,7 @@ void main() {
       when(() => cubit.continueWithSkipped()).thenAnswer((_) async {});
       await open(tester, blocked);
 
-      expect(find.textContaining("couldn't read 3 items"), findsOneWidget);
+      expect(find.textContaining("couldn't read 3 changes"), findsOneWidget);
       expect(find.text('Sync drive'), findsOneWidget);
       await tester.tap(find.text('Continue anyway'));
       await tester.pump();

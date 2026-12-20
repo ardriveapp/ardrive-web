@@ -240,11 +240,13 @@ Widget _refusedModal(BuildContext context, DriveStateCreationRefused state) {
     scrollableContent: true,
     content: ArDriveNotice(
       type: state.canSync ? ArDriveNoticeType.warning : ArDriveNoticeType.error,
-      message: state.syncDidNotStart
-          ? l10n.snapshotSyncCouldNotStart
-          : state.canContinueAnyway
-              ? l10n.snapshotRefusedSyncSkipped(state.skippedEntityCount)
-              : _refusalText(l10n, state.refusal),
+      message: [
+        if (state.syncDidNotStart) l10n.snapshotSyncCouldNotStart,
+        if (state.canContinueAnyway)
+          l10n.snapshotRefusedSyncSkipped(state.skippedEntityCount)
+        else if (!state.syncDidNotStart)
+          _refusalText(l10n, state.refusal),
+      ].join('\n\n'),
     ),
     actions: [
       ModalAction.close(

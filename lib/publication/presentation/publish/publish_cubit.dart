@@ -565,6 +565,7 @@ class PublishCubit extends Cubit<PublishState> {
     final count = skippedItemCount;
     if (count == null) return;
     _acceptedSkippedCount = count;
+    _syncDidNotStart = false;
     await load();
   }
 
@@ -575,12 +576,18 @@ class PublishCubit extends Cubit<PublishState> {
       !(sync.state == DriveStateSyncSkipState.skipped &&
           sync.skippedEntityCount == _acceptedSkippedCount);
 
+  /// Whether the last [syncDrive] could not start, so the dialog says so
+  /// beside the skipped-items warning rather than hiding one behind the other.
+  bool get syncDidNotStart => _syncDidNotStart;
+  bool _syncDidNotStart = false;
+
   /// Syncs the drive and checks it again, for a dialog blocked by sync.
   Future<void> syncDrive() async {
     final sync = _deps.syncDrive;
     if (sync == null || !canSyncDrive) return;
     // A new sync starts the question over.
     _acceptedSkippedCount = null;
+    _syncDidNotStart = false;
     final deep = _deps.syncSkipSource.statusFor(drive.id).state ==
         DriveStateSyncSkipState.skipped;
     emit(const PublishState(stage: PublishStage.syncing));
@@ -596,6 +603,7 @@ class PublishCubit extends Cubit<PublishState> {
     // A sync that never started leaves the same sentence, which would read
     // as the button doing nothing.
     if (!started && !isClosed && state.blocked == PublishBlock.sync) {
+      _syncDidNotStart = true;
       emit(state.copyWith(
         blockedReason: "A sync couldn't start. Wait for any upload in "
             'progress to finish, then try again.',

@@ -371,6 +371,23 @@ void main() {
     expect(find.text('Sync drive'), findsOneWidget);
   });
 
+  testWidgets(
+      'a sync that could not start keeps the skipped-items warning beside it',
+      (tester) async {
+    await tester.pumpWidget(wrap(DriveStateCreationRefused(
+      refusal: DriveStateCreationRefusal.syncSkippedEntities,
+      reason: 'The last sync of this drive could not read 3 items.',
+      canSync: true,
+      syncDidNotStart: true,
+      skippedEntityCount: 3,
+    )));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining("A sync couldn't start"), findsOneWidget);
+    expect(find.textContaining("couldn't read 3 changes"), findsOneWidget);
+    expect(find.text('Continue anyway'), findsOneWidget);
+  });
+
   testWidgets('syncing says what it is doing', (tester) async {
     await tester.pumpWidget(wrap(DriveStateCreationSyncing()));
     await tester.pump();
@@ -390,8 +407,10 @@ void main() {
     )));
     await tester.pumpAndSettle();
 
-    expect(find.textContaining("couldn't read 3 items"), findsOneWidget);
-    expect(find.textContaining("won't be in this snapshot"), findsOneWidget);
+    expect(find.textContaining("couldn't read 3 changes"), findsOneWidget);
+    expect(
+        find.textContaining('may be missing or out of date in this snapshot'),
+        findsOneWidget);
     expect(find.text('Sync drive'), findsOneWidget);
     expect(find.text('Close'), findsOneWidget);
     await tester.tap(find.text('Continue anyway'));
@@ -423,7 +442,7 @@ void main() {
     )));
     await tester.pumpAndSettle();
 
-    expect(find.textContaining("couldn't read 1 item in"), findsOneWidget);
+    expect(find.textContaining("couldn't read 1 change in"), findsOneWidget);
     expect(find.text('Sync drive'), findsNothing,
         reason: 'only a cubit that can sync offers it');
     expect(
@@ -712,7 +731,7 @@ void main() {
 
       expectFitsOnScreen(tester, smallPhone);
 
-      expect(find.textContaining("couldn't read 37 items"), findsOneWidget);
+      expect(find.textContaining("couldn't read 37 changes"), findsOneWidget);
       expect(find.widgetWithText(ArDriveButtonNew, 'Create snapshot'),
           findsNothing);
 
