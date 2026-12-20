@@ -218,6 +218,60 @@ void main() {
     );
   });
 
+  test('a small pin counts up item by item while it signs', () async {
+    when(() => writer.sign(
+          any(),
+          any(),
+          onSigned: any(named: 'onSigned'),
+          isCanceled: any(named: 'isCanceled'),
+        )).thenAnswer((call) async {
+      final prepared = call.positionalArguments.first as PreparedPinTree;
+      final onSigned = call.namedArguments[#onSigned] as void Function(
+          int signed, int total);
+      for (final item in prepared.items) {
+        prepared.signed.add(item);
+        onSigned(prepared.signed.length, prepared.items.length);
+      }
+    });
+    final c = cubit();
+    final states = <PinTreeState>[];
+    final sub = c.stream.listen(states.add);
+
+    await c.start();
+    final total = (c.state as PinTreeReview).prepared.items.length;
+    await c.confirm();
+    await Future<void>.delayed(Duration.zero);
+    await sub.cancel();
+
+    expect(
+      states.whereType<PinTreeSigning>().map((s) => s.signed).toList(),
+      containsAllInOrder([for (var i = 1; i <= total; i++) i]),
+    );
+  });
+
+  group('showsSigningProgress', () {
+    test('moves every item when there are fewer than 100', () {
+      for (var signed = 1; signed <= 8; signed++) {
+        expect(showsSigningProgress(signed, signed - 1, 8), isTrue);
+      }
+    });
+
+    test('moves about every 1% of a large pin, and always at the end', () {
+      var shown = 0;
+      var updates = 0;
+      for (var signed = 1; signed <= 10000; signed++) {
+        if (showsSigningProgress(signed, shown, 10000)) {
+          shown = signed;
+          updates++;
+        }
+      }
+      expect(updates, 100);
+      expect(shown, 10000);
+      expect(showsSigningProgress(10000, 9999, 10000), isTrue);
+      expect(showsSigningProgress(150, 100, 10000), isFalse);
+    });
+  });
+
   test('pins a folder under its own name, numbered when taken', () async {
     await db.driveDao.createFolder(
       driveId: 'my-drive',

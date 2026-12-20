@@ -4,6 +4,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math' show max;
 
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/core/crypto/drive_write_keys.dart';
@@ -17,6 +18,7 @@ import 'package:ardrive/sync/domain/sync_cancellation_token.dart';
 import 'package:ardrive/turbo/services/upload_service.dart';
 import 'package:ardrive/utils/logger.dart';
 import 'package:equatable/equatable.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 part 'pin_tree_state.dart';
@@ -310,8 +312,9 @@ class PinTreeCubit extends Cubit<PinTreeState> {
         wallet,
         isCanceled: () => _signingCanceled || isClosed,
         onSigned: (signed, total) {
-          // Every item would be thousands of rebuilds.
-          if (isClosed || (signed - lastShown < 25 && signed != total)) return;
+          if (isClosed || !showsSigningProgress(signed, lastShown, total)) {
+            return;
+          }
           lastShown = signed;
           emit(PinTreeSigning(review: review, signed: signed, total: total));
         },
@@ -634,3 +637,13 @@ class PinTreeCubit extends Cubit<PinTreeState> {
 class _WalletChanged implements Exception {
   const _WalletChanged();
 }
+
+/// Whether the signing count moves on to [signed] from [lastShown].
+///
+/// About every 1% of [total], and always the last one: a small pin counts
+/// up item by item, and thousands of items stay at about a hundred
+/// rebuilds. A fixed step left a pin smaller than it at 0 until signing
+/// ended.
+@visibleForTesting
+bool showsSigningProgress(int signed, int lastShown, int total) =>
+    signed == total || signed - lastShown >= max(1, total ~/ 100);
