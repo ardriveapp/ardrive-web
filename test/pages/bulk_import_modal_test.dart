@@ -422,7 +422,7 @@ void main() {
       expect(find.byType(ArDriveNotice), findsOneWidget);
       expect(
         find.text(
-            "This file can't be imported. Choose a drive export or a deployment file."),
+            "This file can't be imported. Choose a drive export, a deployment file or a CSV export."),
         findsOneWidget,
       );
       // Not a dead end: the dialog stays, and the notice offers the picker.

@@ -3631,6 +3631,7 @@ query RecentDriveEntities($driveId: String!, $owner: String!, $after: String) {
             contentType: tx.tags
                 .firstWhereOrNull((tag) => tag.name == 'Content-Type')
                 ?.value,
+            encrypted: tx.tags.any((tag) => tag.name == 'Cipher'),
           );
         }
       } catch (e) {
@@ -3713,7 +3714,16 @@ class DataTxSizeAndType {
   /// The `Content-Type` tag, when the transaction has one.
   final String? contentType;
 
-  const DataTxSizeAndType({required this.size, this.contentType});
+  /// The data is encrypted: the transaction has a `Cipher` tag, as every
+  /// private ArDrive upload does. A pin to it would be a file nobody can
+  /// open. Known only from GraphQL; the gateway's HEAD carries no tags.
+  final bool encrypted;
+
+  const DataTxSizeAndType({
+    required this.size,
+    this.contentType,
+    this.encrypted = false,
+  });
 }
 
 /// The entity history of a particular drive, chunked by block height.

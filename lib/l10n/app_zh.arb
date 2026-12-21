@@ -8528,7 +8528,7 @@
   "importErrorNothingImported": "没有导入任何文件。请检查部署后重试。",
   "importErrorUnexpected": "导入时出错。请重试。",
   "importChooseFile": "选择文件",
-  "importFileNotSupported": "无法导入此文件。请选择网盘导出文件或部署文件。",
+  "importFileNotSupported": "无法导入此文件。请选择网盘导出文件、部署文件或 CSV 导出文件。",
   "importDropOneFile": "一次只能拖入一个文件。",
   "importFileCorrupt": "无法读取此文件。请选择其他文件。",
   "importFileNewerVersion": "此文件来自较新版本的 ArDrive。请更新应用或选择其他文件。",

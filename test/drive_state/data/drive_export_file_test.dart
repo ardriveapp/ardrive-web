@@ -205,6 +205,46 @@ void main() {
           ['index.html', 'css/site.css']);
     });
 
+    group('a CSV', () {
+      Uint8List csv(String text) => Uint8List.fromList(utf8.encode(text));
+      const header = 'File Id,File Name,Data Transaction ID,Path,Root Offset';
+
+      test('the Export drive CSV is read as the manifest it amounts to',
+          () async {
+        final file = await detect(csv('$header\r\n'
+            'f1,a.txt,${'a' * 43},My Drive/a.txt,96\r\n'
+            'f2,"b, c.txt",${'b' * 43},"My Drive/docs/b, c.txt",\r\n'));
+
+        expect(file, isA<ManifestImportFile>());
+        final paths = (file as ManifestImportFile).manifest.paths;
+        // The drive's own name is the first part of every path; the import
+        // goes into the folder that is open.
+        expect(paths.keys, ['a.txt', 'docs/b, c.txt']);
+        expect(paths['docs/b, c.txt'], {'id': 'b' * 43});
+      });
+
+      test('rows without a transaction ID or a path are skipped', () async {
+        final file = await detect(csv('$header\n'
+            'f1,a.txt,not-an-id,My Drive/a.txt,\n'
+            'f2,b.txt,${'b' * 43},b.txt,\n'
+            'f3,c.txt,${'c' * 43},My Drive/c.txt,\n'));
+
+        expect((file as ManifestImportFile).manifest.paths.keys, ['c.txt']);
+      });
+
+      test('a CSV without those columns is not supported', () async {
+        final file = await detect(csv('Name,Id\na.txt,${'a' * 43}\n'));
+
+        expect(file, isA<UnsupportedImportFile>());
+      });
+
+      test('a CSV with no usable row is not supported', () async {
+        final file = await detect(csv('$header\n'));
+
+        expect(file, isA<UnsupportedImportFile>());
+      });
+    });
+
     test('garbage is not supported', () async {
       final file = await detect(Uint8List.fromList(List.filled(64, 7)));
 

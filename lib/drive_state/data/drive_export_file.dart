@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:math' show max;
 
 import 'package:ardrive/drive_state/data/drive_state_discovery.dart';
 import 'package:ardrive/drive_state/domain/drive_state_format_version.dart';
@@ -7,6 +8,7 @@ import 'package:ardrive/drive_state_sqlite/artifact_sink.dart';
 import 'package:ardrive/manifests/domain/entities/manifest.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
+import 'package:csv/csv.dart';
 
 /// What a file handed to Import is, worked out from its bytes alone
 /// (`docs/drive-state/ITEM_LOCATIONS.md` §6).
@@ -116,7 +118,9 @@ Future<ImportFile> detectImportFile(
     if (_isSqlite(bytes)) {
       return await _readSqlite(bytes, driveDao: driveDao, place: place);
     }
-    return _readManifest(bytes);
+    final manifest = _readManifest(bytes);
+    if (manifest is ManifestImportFile) return manifest;
+    return _readCsv(bytes) ?? manifest;
   } catch (_) {
     return const UnsupportedImportFile(UnsupportedImportReason.corrupt);
   }
@@ -130,6 +134,49 @@ bool _isSqlite(Uint8List bytes) {
   }
   return bytes[header.length] == 0;
 }
+
+/// The spreadsheet Export drive writes, read as the manifest it amounts to:
+/// each row's `Path`, less its first part (the drive's own name), points at
+/// its `Data Transaction ID`. Null for anything else, including a CSV without
+/// those two columns or without a row.
+ManifestImportFile? _readCsv(Uint8List bytes) {
+  final String text;
+  try {
+    text = utf8.decode(bytes);
+  } catch (_) {
+    return null;
+  }
+  final rows = const CsvToListConverter(shouldParseNumbers: false, eol: '\n')
+      .convert(text.replaceAll('\r\n', '\n'));
+  if (rows.length < 2) return null;
+  final header = [for (final cell in rows.first) '$cell'.trim()];
+  final pathAt = header.indexOf('Path');
+  final idAt = header.indexOf('Data Transaction ID');
+  if (pathAt < 0 || idAt < 0) return null;
+
+  final paths = <String, Map<String, dynamic>>{};
+  for (final row in rows.skip(1)) {
+    if (row.length <= max(pathAt, idAt)) continue;
+    final id = '${row[idAt]}'.trim();
+    final parts = '${row[pathAt]}'.split('/');
+    if (!_txIdPattern.hasMatch(id) || parts.length < 2) continue;
+    final path = parts.skip(1).join('/');
+    if (path.isEmpty) continue;
+    paths.putIfAbsent(path, () => {'id': id});
+  }
+  if (paths.isEmpty) return null;
+  try {
+    return ManifestImportFile(Manifest.fromJson({
+      'manifest': 'arweave/paths',
+      'version': '0.2.0',
+      'paths': paths,
+    }));
+  } catch (_) {
+    return null;
+  }
+}
+
+final _txIdPattern = RegExp(r'^[A-Za-z0-9_-]{43}$');
 
 ImportFile _readManifest(Uint8List bytes) {
   const unsupported =

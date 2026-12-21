@@ -374,6 +374,11 @@ class BulkImportFiles {
                 (throw StateError(
                   'Could not read the size and type of $dataTxId',
                 ));
+            // Private data, as a CSV of a private drive lists it: a pin to
+            // it would be a file nobody can open.
+            if (tx.encrypted) {
+              throw StateError('The data of $dataTxId is encrypted');
+            }
             final pathParts = file.path.split('/');
             final fileName = pathParts.removeLast();
             final parentPath = pathParts.join('/');

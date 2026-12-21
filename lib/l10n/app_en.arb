@@ -6707,7 +6707,7 @@
   "@importErrorUnexpected": {"description": "Import error: anything else"},
   "importChooseFile": "Choose file",
   "@importChooseFile": {"description": "Button in the import dialog to pick a file"},
-  "importFileNotSupported": "This file can't be imported. Choose a drive export or a deployment file.",
+  "importFileNotSupported": "This file can't be imported. Choose a drive export, a deployment file or a CSV export.",
   "@importFileNotSupported": {"description": "Import: the file is not a drive export or a manifest"},
   "importDropOneFile": "Drop one file at a time.",
   "@importDropOneFile": {"description": "Import: several files were dropped on the dialog at once"},

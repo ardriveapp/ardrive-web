@@ -214,7 +214,12 @@ client makes them any more; existing ones are still read as they are.
   a file or an ID and works out what it is: one path, no questions. A **drive
   export** opens its drive as Attach drive does; a private drive asks for its
   password. A **manifest** imports into the current folder, as Import from
-  deployment does now.
+  deployment does now. A **CSV** from Export drive imports the same way: each
+  row's `Path`, less its first part (the drive's name), points at its
+  `Data Transaction ID`. Every import of files is a pin: new file entries
+  that point at data already on Arweave. A file whose data has a `Cipher`
+  tag (a private drive's CSV) is not pinned and is listed as failed: nobody
+  could open it.
   - *A private export* is authenticated by its cipher, so sync goes on from
     the export's `Block-End`.
   - *A public export* can't be checked, so only its item locations are

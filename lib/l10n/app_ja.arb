@@ -8528,7 +8528,7 @@
   "importErrorNothingImported": "ファイルは1つもインポートされませんでした。デプロイを確認してもう一度お試しください。",
   "importErrorUnexpected": "インポート中に問題が発生しました。もう一度お試しください。",
   "importChooseFile": "ファイルを選択",
-  "importFileNotSupported": "このファイルはインポートできません。ドライブのエクスポートかデプロイのファイルを選んでください。",
+  "importFileNotSupported": "このファイルはインポートできません。ドライブのエクスポート、デプロイのファイル、またはCSVのエクスポートを選んでください。",
   "importDropOneFile": "ファイルは一度に1つずつドロップしてください。",
   "importFileCorrupt": "このファイルは読み取れません。別のファイルを選んでください。",
   "importFileNewerVersion": "このファイルは新しいバージョンのArDriveのものです。アプリを更新するか、別のファイルを選んでください。",

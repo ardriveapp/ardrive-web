@@ -126,7 +126,7 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
   Future<Uint8List?> _pickFromDisk() async {
     try {
       final file = await ArDriveIO().pickFile(
-        allowedExtensions: const ['sqlite', 'json'],
+        allowedExtensions: const ['sqlite', 'json', 'csv'],
         fileSource: FileSource.fileSystem,
       );
       return await file.readAsBytes();

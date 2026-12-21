@@ -8528,7 +8528,7 @@
   "importErrorNothingImported": "No se importó ningún archivo. Comprueba el despliegue e inténtalo de nuevo.",
   "importErrorUnexpected": "Algo salió mal durante la importación. Inténtalo de nuevo.",
   "importChooseFile": "Elegir archivo",
-  "importFileNotSupported": "No se puede importar este archivo. Elige una exportación de unidad o un archivo de despliegue.",
+  "importFileNotSupported": "No se puede importar este archivo. Elige una exportación de unidad, un archivo de despliegue o una exportación CSV.",
   "importDropOneFile": "Suelta un solo archivo a la vez.",
   "importFileCorrupt": "No se puede leer este archivo. Elige otro archivo.",
   "importFileNewerVersion": "Este archivo es de una versión más reciente de ArDrive. Actualiza la aplicación o elige otro archivo.",
