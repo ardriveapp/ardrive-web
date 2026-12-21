@@ -175,7 +175,7 @@ void main() {
 
     expect(find.byType(ArDriveStandardModalNew), findsOneWidget);
     expect(find.byType(ArDriveNotice), findsOneWidget);
-    expect(find.text("That deployment couldn't be found."), findsOneWidget,
+    expect(find.text("That manifest couldn't be found."), findsOneWidget,
         reason: 'worded by the dialog, not the bloc');
     expect(find.text('The deployment was not found.'), findsNothing);
     expect(find.text('Import'), findsWidgets);
@@ -236,7 +236,7 @@ void main() {
       (tester) async {
     await open(tester, const BulkImportLoadingManifest('tx-id'), settle: false);
 
-    expect(find.text('Loading deployment'), findsOneWidget);
+    expect(find.text('Loading manifest'), findsOneWidget);
     final cancel = tester.widget<ArDriveButtonNew>(
       find.widgetWithText(ArDriveButtonNew, 'Cancel'),
     );
@@ -254,12 +254,14 @@ void main() {
     );
   });
 
-  testWidgets('nothing in it says manifest', (tester) async {
+  // A deployment is an Arweave manifest, and Import takes any of them, so
+  // it says so (Phil, 2026-12-21).
+  testWidgets('it names what it takes: an Arweave manifest', (tester) async {
     await open(tester, const BulkImportInitial());
 
-    expect(find.textContaining(RegExp('manifest', caseSensitive: false)),
+    expect(find.textContaining(RegExp('deployment', caseSensitive: false)),
         findsNothing);
-    expect(find.text('Deployment or drive ID'), findsOneWidget);
+    expect(find.text('Arweave manifest or drive ID'), findsOneWidget);
     expect(find.text('Choose file'), findsOneWidget);
   });
 
@@ -441,7 +443,7 @@ void main() {
       expect(find.byType(ArDriveNotice), findsOneWidget);
       expect(
         find.text(
-            "This file can't be imported. Choose a drive export, a deployment file or a CSV export."),
+            "This file can't be imported. Choose an Arweave manifest, a CSV export or a drive export."),
         findsOneWidget,
       );
       // Not a dead end: the dialog stays, and the notice offers the picker.
@@ -478,7 +480,7 @@ void main() {
 
       expect(
         find.text(
-            'Open a public drive you can add files to, then import the deployment.'),
+            'Open a public drive you can add files to, then import again.'),
         findsOneWidget,
       );
       verifyNever(() => bloc.add(any()));
