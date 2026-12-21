@@ -8920,11 +8920,12 @@
   "exportLocatingBody": "正在查找每個項目嘅儲存位置。",
   "exportItemsNotLocated": "{count, plural, other{{count} 個項目仲未上鏈，所以輸出唔包括佢哋嘅位置。}}",
   "pinOrImport": "固定或匯入",
-  "pinOrImportBody": "將已在 Arweave 上的檔案加入「{folder}」。不會重新上載任何內容。",
+  "pinOrImportBody": "將已在 Arweave 上的檔案固定到「{folder}」。不會重新上載任何內容。",
   "pinOrImportIdLabel": "ID 或連結",
   "pinOrImportIdHelp": "檔案、資料夾、檔案盤或 Arweave 清單",
   "pinOrImportDrop": "或將檔案拖放到此處",
-  "pinOrImportFileTypes": "Arweave 清單、CSV 匯出檔案或檔案盤匯出檔案",
-  "pinOrImportPrivateExport": "這是私人檔案盤的匯出檔案。其中的檔案已加密，無法固定。請改為連結該檔案盤來開啟。",
-  "pinOrImportNotAnId": "這不是 ID，也不是指向檔案、資料夾、檔案盤或清單的連結。"
+  "pinOrImportFileTypes": "Arweave 清單、CSV 或檔案盤匯出檔案",
+  "pinOrImportPrivateExport": "其中的檔案已加密，無法固定。請連結該檔案盤來開啟。",
+  "pinOrImportNotAnId": "不是檔案、資料夾、檔案盤或清單的 ID 或連結。",
+  "pinOrImportPrivateTitle": "私人檔案盤匯出檔案"
 }

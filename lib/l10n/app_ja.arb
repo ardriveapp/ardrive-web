@@ -8920,11 +8920,12 @@
   "exportLocatingBody": "各アイテムの保存場所を確認しています。",
   "exportItemsNotLocated": "{count, plural, other{{count} 件のアイテムはまだネットワーク上にないため、エクスポートにはその保存場所が含まれません。}}",
   "pinOrImport": "ピン留めまたはインポート",
-  "pinOrImportBody": "Arweaveにすでにあるファイルを「{folder}」に追加します。再アップロードはしません。",
+  "pinOrImportBody": "Arweaveにすでにあるファイルを「{folder}」にピン留めします。再アップロードはしません。",
   "pinOrImportIdLabel": "IDまたはリンク",
   "pinOrImportIdHelp": "ファイル、フォルダー、ドライブ、またはArweaveマニフェスト",
   "pinOrImportDrop": "またはここにファイルをドロップ",
-  "pinOrImportFileTypes": "Arweaveマニフェスト、CSVのエクスポート、またはドライブのエクスポート",
-  "pinOrImportPrivateExport": "これは非公開ドライブのエクスポートです。ファイルが暗号化されているため、ピン留めできません。代わりにドライブを接続して開いてください。",
-  "pinOrImportNotAnId": "IDでも、ファイル、フォルダー、ドライブ、マニフェストへのリンクでもありません。"
+  "pinOrImportFileTypes": "Arweaveマニフェスト、CSV、またはドライブのエクスポート",
+  "pinOrImportPrivateExport": "ファイルが暗号化されているため、ピン留めできません。ドライブを接続して開いてください。",
+  "pinOrImportNotAnId": "ファイル、フォルダー、ドライブ、マニフェストのIDまたはリンクではありません。",
+  "pinOrImportPrivateTitle": "非公開ドライブのエクスポート"
 }

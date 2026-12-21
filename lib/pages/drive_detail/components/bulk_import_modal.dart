@@ -358,8 +358,8 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
 
     if (_privateExport case final export?) {
       return ArDriveStandardModalNew(
-        width: kMediumDialogWidth,
-        title: l10n.pinOrImport,
+        width: kLargeDialogWidth,
+        title: l10n.pinOrImportPrivateTitle,
         description: l10n.pinOrImportPrivateExport,
         actions: [
           ModalAction.close(
@@ -609,9 +609,8 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
                     destinationName: destination.name,
                     controller: _manifestTxIdController,
                     error: _idError,
-                    onChanged: () {
-                      if (_idError != null) setState(() => _idError = null);
-                    },
+                    // Rebuilt on every edit: Continue follows the field.
+                    onChanged: () => setState(() => _idError = null),
                     isBusy: isBusy,
                     dragging: _dragging,
                     onSubmit: _submitId,
@@ -652,6 +651,9 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
               ),
             ModalAction(
               isLoading: isBusy,
+              // Nothing to look up yet, or what is there names nothing.
+              isEnable: _manifestTxIdController.text.trim().isNotEmpty &&
+                  _idError == null,
               action: _submitId,
               title: l10n.newPinContinue,
             ),
@@ -975,11 +977,14 @@ class _PinOrImportEntry extends StatelessWidget {
           textStyle: typography.code(),
           onFieldSubmitted: (_) => onSubmit(),
         ),
-        const SizedBox(height: ArDriveSpacing.xs),
-        Text(
-          l10n.pinOrImportIdHelp,
-          style: typography.paragraphSmall(color: colors.textLow),
-        ),
+        // The error, when there is one, stands where the help does.
+        if (error == null) ...[
+          const SizedBox(height: ArDriveSpacing.xxs),
+          Text(
+            l10n.pinOrImportIdHelp,
+            style: typography.paragraphSmall(color: colors.textMid),
+          ),
+        ],
         const SizedBox(height: ArDriveSpacing.lg),
         ArDriveDropZone(
           key: const Key('importDropZone'),
@@ -990,31 +995,34 @@ class _PinOrImportEntry extends StatelessWidget {
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 120),
             width: double.infinity,
-            padding: const EdgeInsets.symmetric(
-              horizontal: ArDriveSpacing.md,
-              vertical: ArDriveSpacing.lg,
-            ),
+            padding: const EdgeInsets.all(ArDriveSpacing.md),
             decoration: BoxDecoration(
               color: dragging ? colors.containerL2 : null,
               borderRadius: BorderRadius.circular(8),
             ),
-            child: Column(
+            // One row: what can be dropped, then the picker.
+            child: Row(
               children: [
                 ArDriveIcons.upload(size: 24, color: colors.textMid),
-                const SizedBox(height: ArDriveSpacing.xs),
-                Text(
-                  l10n.pinOrImportDrop,
-                  style: typography.paragraphNormal(
-                    fontWeight: ArFontWeight.semiBold,
+                const SizedBox(width: ArDriveSpacing.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        l10n.pinOrImportDrop,
+                        style: typography.paragraphNormal(
+                          fontWeight: ArFontWeight.semiBold,
+                        ),
+                      ),
+                      Text(
+                        l10n.pinOrImportFileTypes,
+                        style: typography.paragraphSmall(color: colors.textMid),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: ArDriveSpacing.xxs),
-                Text(
-                  l10n.pinOrImportFileTypes,
-                  textAlign: TextAlign.center,
-                  style: typography.paragraphSmall(color: colors.textLow),
-                ),
-                const SizedBox(height: ArDriveSpacing.md),
+                const SizedBox(width: ArDriveSpacing.sm),
                 ArDriveButtonNew(
                   key: const Key('importChooseFile'),
                   text: l10n.importChooseFile,

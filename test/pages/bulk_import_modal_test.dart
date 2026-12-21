@@ -399,15 +399,27 @@ void main() {
     expect(pinned, isNull);
   });
 
+  testWidgets('Continue waits for something in the field', (tester) async {
+    await open(tester, const BulkImportInitial());
+    ArDriveButtonNew continueButton() => tester.widget<ArDriveButtonNew>(
+        find.widgetWithText(ArDriveButtonNew, 'Continue'));
+
+    expect(continueButton().isDisabled, isTrue);
+    await tester.enterText(find.byType(TextField).first, '  ');
+    await tester.pump();
+    expect(continueButton().isDisabled, isTrue);
+    await tester.enterText(find.byType(TextField).first, _driveId);
+    await tester.pump();
+    expect(continueButton().isDisabled, isFalse);
+  });
+
   testWidgets('text that names nothing says so under the field',
       (tester) async {
     await open(tester, const BulkImportInitial());
     await submit(tester, 'not an id');
     await tester.pumpAndSettle();
 
-    expect(
-        find.text(
-            'This isn’t an ID, or a link to a file, folder, drive or manifest.'),
+    expect(find.text('Not an ID or link to a file, folder, drive or manifest.'),
         findsOneWidget);
     verifyNever(() => arweave.lookUpArFsId(any()));
     verifyNever(() => bloc.add(any()));
@@ -484,7 +496,7 @@ void main() {
       await choose(tester, privateExport);
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('private drive’s export'), findsOneWidget);
+      expect(find.text('Private drive export'), findsOneWidget);
       expect(pinned, isNull);
       await tester.tap(find.widgetWithText(ArDriveButtonNew, 'Attach drive'));
       await tester.pumpAndSettle();
