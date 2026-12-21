@@ -1143,6 +1143,7 @@ The reader rule, in full:
 | **a higher major** | refuse — `unknown-version`, "the artifact is newer than this client" |
 | **a lower major** | refuse — `unknown-version`, "the artifact predates a breaking change". Its **own** message; see below |
 | **the same major, any minor** | accept. Unknown sections and fields are ignored; known sections are still required |
+| **`0.2`, to a `0.3` reader** | accept, after bringing it to `0.3` as it is opened (`docs/drive-state/ITEM_LOCATIONS.md` §4). The one exception to the exact match below `1.0` |
 | **anything that will not parse** — absent, `"1"`, `"1.0.0"`, `"x.y"`, a number too long to hold identically on every platform | `integrity-failed`, not `unknown-version`. A version you cannot compare tells you nothing about whether you could have read the artifact |
 
 The lower-major arm is refused *explicitly*, and not left to whatever the

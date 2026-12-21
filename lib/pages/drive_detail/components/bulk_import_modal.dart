@@ -92,6 +92,9 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
   /// field is held and a second press does nothing.
   bool _pressed = false;
 
+  /// A file is being dragged over the dialog.
+  bool _dragging = false;
+
   /// What was wrong with the last file or ID, said in the dialog.
   _ImportProblem? _problem;
 
@@ -133,9 +136,23 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
     }
   }
 
-  /// Picks a file, works out what it is and acts on it. The bloc takes a
-  /// manifest; a drive export leaves for Attach drive.
-  Future<void> _chooseFile() async {
+  /// Picks a file, works out what it is and acts on it.
+  Future<void> _chooseFile() => _importFrom(widget.pickFile ?? _pickFromDisk);
+
+  /// A file dropped on the dialog: the same as choosing it.
+  Future<void> _onDropped(List<IOFile> files) async {
+    setState(() => _dragging = false);
+    if (_pressed) return;
+    if (files.length != 1) {
+      setState(() => _problem = _ImportProblem.oneFileAtATime);
+      return;
+    }
+    await _importFrom(files.single.readAsBytes);
+  }
+
+  /// Reads a file from [source], works out what it is and acts on it. The
+  /// bloc takes a manifest; a drive export leaves for Attach drive.
+  Future<void> _importFrom(Future<Uint8List?> Function() source) async {
     if (_pressed) return;
     setState(() {
       _pressed = true;
@@ -144,7 +161,7 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
 
     var handedToBloc = false;
     try {
-      final bytes = await (widget.pickFile ?? _pickFromDisk)();
+      final bytes = await source();
       if (!mounted || bytes == null) return;
 
       final file = await detectImportFile(
@@ -383,6 +400,7 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
                       _ImportProblem.notSupported =>
                         l10n.importFileNotSupported,
                       _ImportProblem.corrupt => l10n.importFileCorrupt,
+                      _ImportProblem.oneFileAtATime => l10n.importDropOneFile,
                       _ImportProblem.newerVersion =>
                         l10n.importFileNewerVersion,
                       _ImportProblem.needsPublicDrive =>
@@ -454,37 +472,50 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
                         : null,
                   )
                 else
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        l10n.importEnterId,
-                        style: typography.paragraphNormal(
-                          color: ArDriveTheme.of(context)
-                              .themeData
-                              .colorTokens
-                              .textMid,
+                  ArDriveDropZone(
+                    key: const Key('importDropZone'),
+                    withBorder: _dragging,
+                    onDragEntered: () {
+                      if (!isBusy) setState(() => _dragging = true);
+                    },
+                    onDragExited: () => setState(() => _dragging = false),
+                    onDragDone: isBusy ? null : _onDropped,
+                    onError: (_) => setState(() {
+                      _dragging = false;
+                      _problem = _ImportProblem.notSupported;
+                    }),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          l10n.importEnterId,
+                          style: typography.paragraphNormal(
+                            color: ArDriveTheme.of(context)
+                                .themeData
+                                .colorTokens
+                                .textMid,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: ArDriveSpacing.md),
-                      ArDriveButtonNew(
-                        key: const Key('importChooseFile'),
-                        text: l10n.importChooseFile,
-                        typography: typography,
-                        variant: ButtonVariant.secondary,
-                        maxWidth: double.infinity,
-                        isDisabled: isBusy,
-                        onPressed: _chooseFile,
-                      ),
-                      const SizedBox(height: ArDriveSpacing.md),
-                      ArDriveTextFieldNew(
-                        controller: _manifestTxIdController,
-                        isEnabled: !isBusy,
-                        validator: _validateManifestTxId,
-                        label: l10n.importDeploymentIdLabel,
-                        textStyle: ArDriveTypographyNew.of(context).code(),
-                      ),
-                    ],
+                        const SizedBox(height: ArDriveSpacing.md),
+                        ArDriveButtonNew(
+                          key: const Key('importChooseFile'),
+                          text: l10n.importChooseFile,
+                          typography: typography,
+                          variant: ButtonVariant.secondary,
+                          maxWidth: double.infinity,
+                          isDisabled: isBusy,
+                          onPressed: _chooseFile,
+                        ),
+                        const SizedBox(height: ArDriveSpacing.md),
+                        ArDriveTextFieldNew(
+                          controller: _manifestTxIdController,
+                          isEnabled: !isBusy,
+                          validator: _validateManifestTxId,
+                          label: l10n.importDeploymentIdLabel,
+                          textStyle: ArDriveTypographyNew.of(context).code(),
+                        ),
+                      ],
+                    ),
                   ),
               ],
             ),
@@ -518,7 +549,13 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
 }
 
 /// What was wrong with the file or ID, or what a manifest needs.
-enum _ImportProblem { notSupported, corrupt, newerVersion, needsPublicDrive }
+enum _ImportProblem {
+  notSupported,
+  corrupt,
+  newerVersion,
+  needsPublicDrive,
+  oneFileAtATime,
+}
 
 /// What an import failure says, in the user's language. The bloc's own
 /// sentence is English, for the log.

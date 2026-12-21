@@ -141,6 +141,27 @@ A reader checks every record's types and the rules in §1, and refuses an
 export with a record for an ID that §2 doesn't list. A `0.2` reader refuses
 `0.3` by the exact-match rule below `1.0` and syncs the normal way.
 
+**A `0.3` reader reads `0.2` too.** Every drive snapshotted between 2.90 and
+3.0 has a `0.2` artifact, and refusing it would send each of those drives
+back to a sync from its whole history. `0.3` only added to `0.2`, so a reader
+brings a `0.2` file to `0.3` as it opens it, before any other check:
+
+1. The file's tables must be exactly `0.2`'s: `0.3`'s without
+   `item_locations`, and with no `bundledIn` on the folder tables. Its
+   `meta.version`, and so its tag, must say `0.2`.
+2. Then `ALTER TABLE folder_entries ADD COLUMN bundledIn TEXT`, the same for
+   `folder_revisions`, and `CREATE TABLE item_locations` as above. SQLite
+   writes the added column at the end of the stored `CREATE TABLE` text, so
+   the tables then match `0.3`'s exactly.
+3. Every `0.3` check runs as usual. The file keeps `version = '0.2'`.
+
+A file whose label and layout disagree is refused, both ways: `0.3`'s tables
+saying `0.2`, and `0.2`'s tables saying `0.3`. A `0.2` artifact brings no
+item locations; the pass after sync places its items. Vectors:
+`artifact-v0.2`, `artifact-v0.2-private`, `artifact-v0.2-extra-table`,
+`artifact-v0.2-layout-says-0.3`, `artifact-previous-minor`, and the bytes 2.90
+published in `test/fixtures/drive_state_published_v0.2/`.
+
 ## 5. Classic snapshots
 
 Classic JSON snapshots get no locations and no new key (Phil, 2026-12-19). No

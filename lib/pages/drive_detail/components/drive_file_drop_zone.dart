@@ -41,7 +41,9 @@ class DriveFileDropZoneState extends State<DriveFileDropZone> {
               blendMode: BlendMode.srcOver,
               child: ArDriveDropZone(
                   withBorder: false,
-                  onDragEntered: () => setState(() => isHovering = true),
+                  onDragEntered: () {
+                    if (_isOnTop) setState(() => isHovering = true);
+                  },
                   key: const Key('dropZone'),
                   onDragExited: () => setState(() => isHovering = false),
                   onDragDone: (files) => _onDrop(
@@ -87,6 +89,10 @@ class DriveFileDropZoneState extends State<DriveFileDropZone> {
     required String driveId,
     required String parentFolderId,
   }) async {
+    // A drop lands on every drop zone under the pointer, this page-wide one
+    // too. Under a dialog it is the dialog's (Import takes a dropped file),
+    // not an upload to this folder.
+    if (!_isOnTop) return;
     if (!isCurrentlyShown) {
       isCurrentlyShown = true;
       _onLeave();
@@ -102,6 +108,9 @@ class DriveFileDropZoneState extends State<DriveFileDropZone> {
   }
 
   void _onLeave() => setState(() => isHovering = false);
+
+  /// Whether this page is the top route: no dialog is open over it.
+  bool get _isOnTop => ModalRoute.of(context)?.isCurrent ?? true;
 
   Widget _buildDropZoneOnHover() {
     final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;

@@ -52,9 +52,16 @@ final artifactFormatVersion = DriveStateFormatVersion.current.toString();
 /// staging build being read by a later one that changed the format underneath
 /// it. It is also the stricter of the two rules, and strictness is cheap here:
 /// the cost of refusing is one ordinary sync.
+///
+/// One older version is readable too: `0.2`, the layout published from 2.90
+/// until 3.0. `0.3` only added to it, so a `0.2` file in exactly its own
+/// layout is brought to the current one as it is opened
+/// ([upgradeAttachedArtifactSql]) and then read like any other. Without it,
+/// every drive snapshotted before 3.0 would sync from its whole history again.
 bool artifactVersionIsReadable(String version) {
   try {
-    return DriveStateFormatVersion.parse(version).isReadableByThisBuild;
+    final parsed = DriveStateFormatVersion.parse(version);
+    return parsed.isReadableByThisBuild || parsed == artifactUpgradableVersion;
   } catch (_) {
     // A version string that cannot be parsed is not a version this build
     // implements. Refusing is a fallback, so there is nothing to report but
@@ -62,6 +69,36 @@ bool artifactVersionIsReadable(String version) {
     return false;
   }
 }
+
+/// The one older format this build reads, by upgrading it as it is opened.
+const artifactUpgradableVersion = DriveStateFormatVersion(0, 2);
+
+/// The tables of a `0.2` artifact, exactly: [artifactSchema] without
+/// `item_locations`, and its folder tables without their last column,
+/// `bundledIn`. Derived rather than restated so the two cannot drift apart:
+/// `0.3` changed nothing else.
+final Map<String, String> artifactSchemaV02 = {
+  for (final MapEntry(:key, :value) in artifactSchema.entries)
+    if (key != 'item_locations')
+      key: _v03FolderTables.contains(key)
+          ? value.replaceFirst(_bundledInLast, ')')
+          : value,
+};
+
+const _v03FolderTables = {'folder_entries', 'folder_revisions'};
+const _bundledInLast = ', bundledIn TEXT)';
+
+/// What brings an attached `0.2` artifact to the current layout. SQLite's
+/// `ADD COLUMN` writes the column at the end of the stored `CREATE TABLE`
+/// text as `, bundledIn TEXT`, so the result matches [artifactSchema] byte
+/// for byte, and every check after this one runs unchanged. The file keeps
+/// `version = '0.2'`, which still agrees with its `State-Version` tag.
+List<String> upgradeAttachedArtifactSql(String alias) => [
+      for (final table in _v03FolderTables)
+        'ALTER TABLE $alias.$table ADD COLUMN bundledIn TEXT',
+      artifactSchema['item_locations']!
+          .replaceFirst('CREATE TABLE ', 'CREATE TABLE $alias.'),
+    ];
 
 /// The SQLite `application_id` every artifact carries in its file header:
 /// `ArDS` in ASCII. It identifies the file as an ArDrive drive state artifact

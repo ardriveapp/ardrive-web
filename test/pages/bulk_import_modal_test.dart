@@ -11,6 +11,7 @@ import 'package:ardrive/core/activity_tracker.dart';
 import 'package:ardrive/core/arfs/use_cases/bulk_import_files.dart';
 import 'package:ardrive/core/arfs/use_cases/check_folder_conflicts.dart';
 import 'package:ardrive/pages/drive_detail/components/bulk_import_modal.dart';
+import 'package:ardrive_io/ardrive_io.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter/material.dart';
@@ -326,6 +327,26 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   }
 
+  /// Drops [files] on the dialog, as the browser would hand them over.
+  Future<void> drop(WidgetTester tester, List<Uint8List> files) async {
+    final zone =
+        tester.widget<ArDriveDropZone>(find.byKey(const Key('importDropZone')));
+    await tester.runAsync(() async {
+      final dropped = [
+        for (final (i, bytes) in files.indexed)
+          await IOFileAdapter().fromData(
+            bytes,
+            name: 'file-$i.sqlite',
+            lastModifiedDate: DateTime.utc(2026),
+          ),
+      ];
+      zone.onDragDone!(dropped);
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+    });
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+  }
+
   group('a file', () {
     final publicExport =
         File('test/fixtures/drive_state/public-raw.bin').readAsBytesSync();
@@ -341,6 +362,30 @@ void main() {
       expect(exported!.driveId, _driveId);
       expect(exported!.isPrivate, isFalse);
       expect(find.byType(ArDriveStandardModalNew), findsNothing);
+      verifyNever(() => bloc.add(any()));
+    });
+
+    testWidgets('dropped on the dialog, it goes where a chosen one does',
+        (tester) async {
+      await open(tester, const BulkImportInitial());
+
+      await drop(tester, [publicExport]);
+      await tester.pumpAndSettle();
+
+      expect(exported, isNotNull);
+      expect(exported!.driveId, _driveId);
+      expect(find.byType(ArDriveStandardModalNew), findsNothing);
+    });
+
+    testWidgets('two dropped at once ask for one, and import neither',
+        (tester) async {
+      await open(tester, const BulkImportInitial());
+
+      await drop(tester, [publicExport, publicExport]);
+
+      expect(find.text('Drop one file at a time.'), findsOneWidget);
+      expect(find.byType(ArDriveStandardModalNew), findsOneWidget);
+      expect(exported, isNull);
       verifyNever(() => bloc.add(any()));
     });
 

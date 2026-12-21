@@ -11,7 +11,7 @@ import 'package:ardrive/drive_state_sqlite/artifact_for_merge.dart';
 import 'package:ardrive/drive_state_sqlite/artifact_key_ids.dart';
 import 'package:ardrive/drive_state_sqlite/drive_state_artifact_import.dart';
 import 'package:ardrive/drive_state_sqlite/drive_state_artifact_schema.dart'
-    show importItemLocationsSql;
+    show artifactUpgradableVersion, importItemLocationsSql;
 import 'package:ardrive_utils/ardrive_utils.dart'
     show DrivePrivacyTag, EntityTag;
 import 'package:arweave/utils.dart' as utils;
@@ -556,7 +556,10 @@ class DriveStateImporter {
         '${currentVersion.major}.x: the artifact is newer than this client',
       );
     }
-    if (taggedVersion.isOlderThanThisBuild) {
+    // `0.2` is the one older format this build reads: it is brought to the
+    // current layout as it is opened (`artifactUpgradableVersion`).
+    if (taggedVersion.isOlderThanThisBuild &&
+        taggedVersion != artifactUpgradableVersion) {
       // Its own arm and its own sentence. Without it, what an older major
       // meets depends on the payload's shape and not on its version: a
       // missing-section refusal that describes a truncated payload rather

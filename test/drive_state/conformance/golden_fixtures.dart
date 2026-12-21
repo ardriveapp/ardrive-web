@@ -380,17 +380,55 @@ Future<List<GoldenFixture>> buildGoldenFixtures() async {
   );
   await add(
     'state-version-previous-minor',
-    'State-Version 0.2, the format before item locations.',
+    'State-Version 0.2 on a 0.3 payload: the tag and meta.version disagree.',
     from: publicGood,
     retag: {EntityTag.stateVersion: '0.2'},
   );
   await add(
     'artifact-previous-minor',
-    'A whole 0.2 artifact, tag and meta.version: refused by the exact-minor '
-        'rule, and the drive syncs the normal way.',
+    'Says 0.2, tag and meta.version, but has the 0.3 layout: a real 0.2 '
+        'artifact has no item locations, so it is refused.',
     from: publicGood,
     retag: {EntityTag.stateVersion: '0.2'},
     edit: ["UPDATE meta SET version = '0.2'"],
+  );
+  // What 2.90 published: no item_locations, no bundledIn on the folder
+  // tables. A reader brings it to 0.3 as it opens it, and reads it.
+  const toV02 = [
+    'DROP TABLE item_locations',
+    'ALTER TABLE folder_entries DROP COLUMN bundledIn',
+    'ALTER TABLE folder_revisions DROP COLUMN bundledIn',
+    "UPDATE meta SET version = '0.2'",
+  ];
+  await add(
+    'artifact-v0.2',
+    'A public 0.2 artifact, as published before 3.0: read, with no item '
+        'locations.',
+    from: publicGood,
+    retag: {EntityTag.stateVersion: '0.2'},
+    edit: toV02,
+  );
+  await add(
+    'artifact-v0.2-private',
+    'A private 0.2 artifact, as published before 3.0: read, with no item '
+        'locations.',
+    from: privateGood,
+    retag: {EntityTag.stateVersion: '0.2'},
+    edit: toV02,
+  );
+  await add(
+    'artifact-v0.2-layout-says-0.3',
+    'The 0.2 layout under a 0.3 label: refused, not upgraded. Only a file '
+        'that says 0.2 is brought to 0.3.',
+    from: publicGood,
+    edit: toV02.where((s) => !s.startsWith('UPDATE meta')).toList(),
+  );
+  await add(
+    'artifact-v0.2-extra-table',
+    'A 0.2 artifact with one more table than 0.2 had: refused, not upgraded.',
+    from: publicGood,
+    retag: {EntityTag.stateVersion: '0.2'},
+    edit: [...toV02, 'CREATE TABLE extra (x TEXT)'],
   );
   await add(
     'state-version-next-major',
@@ -950,8 +988,14 @@ Map<String, List<Map<String, Object?>>> _tables(Uint8List bytes) {
     File(path).writeAsBytesSync(bytes);
     final db = raw.sqlite3.open(path, mode: raw.OpenMode.readOnly);
     try {
+      final present = {
+        for (final row
+            in db.select("SELECT name FROM sqlite_master WHERE type = 'table'"))
+          row['name'] as String,
+      };
+      // A 0.2 artifact has no item_locations.
       return {
-        for (final table in artifactSchema.keys)
+        for (final table in artifactSchema.keys.where(present.contains))
           table: [
             for (final row in db.select('SELECT * FROM $table ORDER BY rowid'))
               Map<String, Object?>.from(row),

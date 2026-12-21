@@ -1,6 +1,6 @@
 {
   "name": "artifact-previous-minor",
-  "description": "A whole 0.2 artifact, tag and meta.version: refused by the exact-minor rule, and the drive syncs the normal way.",
+  "description": "Says 0.2, tag and meta.version, but has the 0.3 layout: a real 0.2 artifact has no item locations, so it is refused.",
   "body": "artifact-previous-minor.bin",
   "transaction": {
     "id": "DriveStateFixtureTransactionId0000000000000",
@@ -77,7 +77,7 @@
   },
   "payloadSha256": "f1e01717ba2dd4690f0d590649faa64ad990acdc621b85891432edffa8721e37",
   "expected": {
-    "outcome": "unknownVersion",
-    "detail": "State-Version is 0.2 and this build reads 0.x: the artifact predates a breaking change to the format"
+    "outcome": "integrityFailed",
+    "detail": "says 0.2 but has the 0.3 layout"
   }
 }
