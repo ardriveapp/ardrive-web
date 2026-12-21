@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:ardrive/core/arfs/repository/folder_repository.dart';
+import 'package:ardrive/item_locations/data/item_locations_store.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:csv/csv.dart';
 import 'package:drift/drift.dart';
@@ -20,6 +21,12 @@ const _dateCreatedColumnName = 'Date Created';
 const _lastModifiedColumnName = 'Last Modified';
 const _directDownloadLinkColumnName = 'Direct Download Link';
 const _statusColumnName = 'Status';
+const _pathColumnName = 'Path';
+const _bundledInColumnName = 'Bundled In';
+const _rootTransactionIdColumnName = 'Root Transaction ID';
+const _rootOffsetColumnName = 'Root Offset';
+const _itemSizeColumnName = 'Item Size';
+const _weaveOffsetColumnName = 'Weave Offset';
 
 class DataExportCubit extends Cubit<DataExportState> {
   final String driveId;
@@ -27,14 +34,20 @@ class DataExportCubit extends Cubit<DataExportState> {
   final FolderRepository _folderRepository;
   final String _gatewayURL;
 
+  /// Where each file's data is stored, for the location columns. Null
+  /// leaves them empty.
+  final ItemLocationsStore? _locations;
+
   DataExportCubit({
     required this.driveId,
     required DriveDao driveDao,
     required String gatewayURL,
     required FolderRepository folderRepository,
+    ItemLocationsStore? locations,
   })  : _driveDao = driveDao,
         _gatewayURL = gatewayURL,
         _folderRepository = folderRepository,
+        _locations = locations,
         super(DataExportInitial());
 
   bool get _isStopped => isClosed || state is DataExportAborted;
@@ -59,10 +72,20 @@ class DataExportCubit extends Cubit<DataExportState> {
         _lastModifiedColumnName,
         _directDownloadLinkColumnName,
         _statusColumnName,
+        _pathColumnName,
+        _bundledInColumnName,
+        _rootTransactionIdColumnName,
+        _rootOffsetColumnName,
+        _itemSizeColumnName,
+        _weaveOffsetColumnName,
       ]
     ];
 
     final Map<String, String> folderNames = {};
+    final Map<String, String> folderPaths = {};
+    final locations =
+        await _locations?.recordsFor({for (final f in files) f.dataTx.id}) ??
+            const <String, ItemLocation>{};
 
     for (var file in files) {
       if (_isStopped) break;
@@ -88,9 +111,27 @@ class DataExportCubit extends Cubit<DataExportState> {
         ..add(file.lastModifiedDate.toString())
         ..add(Uri.parse('$_gatewayURL/${file.dataTx.id}').toString())
         ..add(file.dataTx.status.toString());
+
+      final folderPath = folderPaths[file.parentFolderId] ??=
+          await _folderRepository.getFolderPath(driveId, file.parentFolderId);
+      final location = locations[file.dataTx.id];
+      fileContent
+        ..add(_joinPath(folderPath, file.name))
+        ..add(location?.bundledIn ?? '')
+        ..add(location?.rootTxId ?? '')
+        ..add(location?.rootOffset.toString() ?? '')
+        ..add(location?.size.toString() ?? '')
+        ..add(location?.weaveOffset?.toString() ?? '');
       export.add(fileContent);
     }
     return const ListToCsvConverter().convert(export);
+  }
+
+  static String _joinPath(String folderPath, String name) {
+    final trimmed = folderPath.endsWith('/')
+        ? folderPath.substring(0, folderPath.length - 1)
+        : folderPath;
+    return trimmed.isEmpty ? name : '$trimmed/$name';
   }
 
   Future<void> exportData() async {

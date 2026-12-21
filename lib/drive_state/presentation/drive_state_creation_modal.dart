@@ -1,3 +1,4 @@
+import 'package:ardrive/item_locations/domain/item_locations_service.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/blocs/prompt_to_snapshot/prompt_to_snapshot_bloc.dart';
 import 'package:ardrive/blocs/prompt_to_snapshot/prompt_to_snapshot_event.dart';
@@ -77,6 +78,7 @@ Future<void> promptToCreateDriveState(
         ),
         profileCubit: profileCubit,
         driveDao: driveDao,
+        itemLocations: _itemLocationsOf(context),
         isReadOnly: () => readOnlyDrives?.isReadOnly(drive.id) ?? false,
         // As the publish dialog does: a running sync may cover the drive
         // already, so wait for it, and sync only if the drive still can't be
@@ -159,6 +161,10 @@ class DriveStateCreationModal extends StatelessWidget {
           return _syncingModal(context);
         }
 
+        if (state is DriveStateCreationLocating) {
+          return _locatingModal(context, state);
+        }
+
         if (state is DriveStateCreationRefused) {
           return _refusedModal(context, state);
         }
@@ -214,6 +220,50 @@ Widget _preparingModal(BuildContext context, String driveName) {
         ),
         const SizedBox(height: ArDriveSpacing.md),
         const Center(child: ArDriveSpinner(size: ArDriveSpinnerSize.large)),
+      ],
+    ),
+    actions: [
+      ModalAction.dismiss(
+        title: l10n.cancelEmphasized,
+        action: () => Navigator.of(context).pop(),
+      ),
+    ],
+  );
+}
+
+/// Finding where the drive's items are stored, before the export. Cancel
+/// closes the modal, which stops it between bundles.
+Widget _locatingModal(BuildContext context, DriveStateCreationLocating state) {
+  final typography = ArDriveTypographyNew.of(context);
+  final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
+  final l10n = appLocalizationsOf(context);
+
+  return ArDriveStandardModalNew(
+    title: l10n.snapshotPreparing,
+    scrollableContent: true,
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          l10n.snapshotLocatingBody,
+          style: typography.paragraphNormal(color: colorTokens.textMid),
+        ),
+        const SizedBox(height: ArDriveSpacing.md),
+        if (state.total == 0)
+          const Center(child: ArDriveSpinner(size: ArDriveSpinnerSize.large))
+        else ...[
+          ArDriveProgressBar(
+            height: 8,
+            percentage: state.done / state.total,
+            indicatorColor: colorTokens.containerRed,
+          ),
+          const SizedBox(height: ArDriveSpacing.xs),
+          Text(
+            l10n.snapshotLocatingProgress(state.done, state.total),
+            style: typography.paragraphSmall(color: colorTokens.textLow),
+          ),
+        ],
       ],
     ),
     actions: [
@@ -327,6 +377,13 @@ Widget _confirmModal(
       ),
       const SizedBox(height: ArDriveSpacing.md),
       _summary(context, state),
+      if (state.itemsNotLocated > 0) ...[
+        const SizedBox(height: ArDriveSpacing.md),
+        Text(
+          l10n.snapshotItemsNotLocated(state.itemsNotLocated),
+          style: typography.paragraphSmall(color: colorTokens.textLow),
+        ),
+      ],
     ],
     files: [
       (
@@ -535,3 +592,13 @@ String _failureText(AppLocalizations l10n, DriveStateCreationFailure state) =>
         l10n.snapshotFailureUncertain(state.txId ?? ''),
       DriveStateCreationFailureKind.publishThrew => l10n.snapshotFailureThrew,
     };
+
+/// The app's [ItemLocationsService], or null where none is provided (a
+/// widget test that doesn't need it).
+ItemLocationsService? _itemLocationsOf(BuildContext context) {
+  try {
+    return context.read<ItemLocationsService>();
+  } on ProviderNotFoundException {
+    return null;
+  }
+}

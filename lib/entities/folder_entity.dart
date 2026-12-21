@@ -72,6 +72,7 @@ class FolderEntity extends EntityWithCustomMetadata {
         ..parentFolderId = transaction.getTag(EntityTag.parentFolderId)
         ..txId = transaction.id
         ..ownerAddress = transaction.owner.address
+        ..bundledIn = transaction.bundledIn?.id
         ..createdAt = transaction.getCommitTime();
 
       final tags = transaction.tags

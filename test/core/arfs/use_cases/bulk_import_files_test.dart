@@ -145,6 +145,24 @@ void main() {
 
   const described = DataTxSizeAndType(size: 1, contentType: 'text/plain');
 
+  test('encrypted data is not pinned: it is listed as failed', () async {
+    givenProfileType(ProfileType.json);
+    givenSizesAndTypes([
+      {
+        'tx-1': described,
+        'tx-2': const DataTxSizeAndType(size: 1, encrypted: true),
+      },
+    ]);
+
+    final result = await runImport([
+      manifestFile('open.txt', 'tx-1'),
+      manifestFile('secret.txt', 'tx-2'),
+    ]);
+
+    expect(result.importedFiles.map((f) => f.dataTxId), ['tx-1']);
+    expect(result.failures.map((f) => f.path), ['secret.txt']);
+  });
+
   // ArConnect imports one file at a time; other wallets five at once.
   for (final profileType in ProfileType.values) {
     test(

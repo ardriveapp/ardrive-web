@@ -175,7 +175,6 @@ const Map<String, _Exception> _propsExceptions = {
 const _legacyCasts = <String, int>{
   'lib/blocs/bulk_import/bulk_import_bloc.dart': 1,
   'lib/blocs/create_manifest/create_manifest_cubit.dart': 8,
-  'lib/blocs/create_snapshot/create_snapshot_cubit.dart': 10,
   'lib/blocs/drive_create/drive_create_cubit.dart': 2,
   'lib/blocs/drive_detail/drive_detail_cubit.dart': 9,
   'lib/blocs/drive_rename/drive_rename_cubit.dart': 1,
@@ -400,7 +399,6 @@ const _legacyUnsealed = <String>{
   'lib/blocs/activity/activity_state.dart ActivityState',
   'lib/blocs/bulk_import/bulk_import_state.dart BulkImportState',
   'lib/blocs/create_manifest/create_manifest_state.dart CreateManifestState',
-  'lib/blocs/create_snapshot/create_snapshot_state.dart CreateSnapshotState',
   'lib/blocs/data_export/data_export_state.dart DataExportState',
   'lib/blocs/drive_attach/drive_attach_state.dart DriveAttachState',
   'lib/blocs/drive_create/drive_create_state.dart DriveCreateState',

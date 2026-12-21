@@ -1,10 +1,10 @@
+import 'package:ardrive/drive_export/presentation/export_drive_dialog.dart';
 import 'package:ardrive/arns/presentation/item/arns_item_names.dart';
 import 'package:ardrive/blocs/drive_detail/drive_detail_cubit.dart';
 import 'package:ardrive/blocs/hide/global_hide_bloc.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/components/components.dart';
 import 'package:ardrive/components/create_snapshot_dialog.dart';
-import 'package:ardrive/components/csv_export_dialog.dart';
 import 'package:ardrive/components/drive_detach_dialog.dart';
 import 'package:ardrive/components/drive_rename_form.dart';
 import 'package:ardrive/components/fs_entry_license_form.dart';
@@ -204,12 +204,11 @@ List<ArDriveDropdownItem> driveMenuItems(
         ),
       if (isSynced && !publication)
         _item(
-          strings.exportDriveContents,
-          // Not Download's arrow: this is a list of the files, not the files.
+          strings.exportDriveTitle,
+          // Not Download's arrow: this is the drive's record, not its files.
           ArDriveIcons.table(size: defaultIconSize),
           height: height,
-          onClick: () =>
-              promptToExportCSVData(context: context, driveId: drive.id),
+          onClick: () => promptToExportDrive(context, drive),
         ),
     ],
     [

@@ -5,6 +5,10 @@ import 'dart:convert';
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/core/crypto/drive_key_versions.dart';
+import 'package:ardrive/drive_state/data/drive_export_file.dart';
+import 'package:ardrive/drive_state/data/drive_state_import.dart';
+import 'package:ardrive/drive_state/domain/drive_state_outcome.dart';
+import 'package:ardrive/drive_state/domain/drive_state_protection.dart';
 import 'package:ardrive/entities/drive_entity.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/services/services.dart';
@@ -32,6 +36,11 @@ class DriveAttachCubit extends Cubit<DriveAttachState> {
   /// (after a password change). Kept only when the key attached with is its
   /// newest.
   final DriveKeyRing? _linkRing;
+
+  /// A drive export file Import opened this with. The drive is attached as
+  /// ever, then opens with the file's rows instead of waiting for its first
+  /// sync to bring them. See [_importExportFile].
+  final DriveExportFile? _exportFile;
 
   final driveNameController = TextEditingController();
   final driveKeyController = TextEditingController();
@@ -61,6 +70,7 @@ class DriveAttachCubit extends Cubit<DriveAttachState> {
     String? initialDriveName,
     DriveKey? initialDriveKey,
     DriveKeyRing? initialDriveKeyRing,
+    DriveExportFile? exportFile,
     SecretKey? profileKey,
     required ArweaveService arweave,
     required DriveDao driveDao,
@@ -74,6 +84,7 @@ class DriveAttachCubit extends Cubit<DriveAttachState> {
         _activityCubit = activityCubit,
         _profileKey = profileKey,
         _linkRing = initialDriveKeyRing,
+        _exportFile = exportFile,
         super(DriveAttachInitial()) {
     initializeForm(
       driveId: initialDriveId,
@@ -239,6 +250,21 @@ class DriveAttachCubit extends Cubit<DriveAttachState> {
       final driveName =
           typedDriveName.isNotEmpty ? typedDriveName : driveNameController.text;
 
+      // A file for another drive, or one the chain says is not the owner's,
+      // is refused before anything is written.
+      final exportFile = _exportFile;
+      if (exportFile != null &&
+          (exportFile.driveId != driveId ||
+              exportFile.ownerAddress != driveEntity.ownerAddress)) {
+        emit(DriveAttachExportRefused(DriveAttachExportProblem.unusable));
+        emit(previousState);
+        return;
+      }
+
+      // Only an import can need to undo the attach, so only it looks.
+      final existedBefore = exportFile != null &&
+          await _driveDao.driveById(driveId: driveId).getSingleOrNull() != null;
+
       await _driveDao.writeDriveEntity(
         name: driveName,
         entity: driveEntity,
@@ -257,6 +283,22 @@ class DriveAttachCubit extends Cubit<DriveAttachState> {
           ring: ring,
           profileKey: _profileKey,
         );
+      }
+
+      if (exportFile != null) {
+        final problem = await _importExportFile(
+          exportFile,
+          ownerAddress: driveEntity.ownerAddress,
+        );
+        if (problem != null) {
+          // Nothing half done: a drive this attempt attached is detached
+          // again, so the person is back at the form with a way forward.
+          if (!existedBefore) await _driveDao.detachDrive(driveId);
+          if (isClosed) return;
+          emit(DriveAttachExportRefused(problem));
+          emit(previousState);
+          return;
+        }
       }
 
       emit(DriveAttachSuccess());
@@ -310,6 +352,67 @@ class DriveAttachCubit extends Cubit<DriveAttachState> {
       if (typedDriveName.isNotEmpty && !isClosed) {
         driveNameController.text = typedDriveName;
       }
+    }
+  }
+
+  /// Merges the drive export file into the drive just written, before its
+  /// first sync. Null when it landed (or the drive already held everything in
+  /// it), or why it didn't.
+  ///
+  /// A sealed (private) export is authenticated by the drive key, so the
+  /// drive's sync goes on from its `Block-End`. An open (public) one is not,
+  /// so the importer leaves the watermark alone and the first sync reads the
+  /// whole history from Arweave.
+  Future<DriveAttachExportProblem?> _importExportFile(
+    DriveExportFile file, {
+    required String ownerAddress,
+  }) async {
+    final DriveStateProtection protection;
+    if (file.isPrivate) {
+      final key = _driveKey;
+      if (key == null) return DriveAttachExportProblem.cannotOpen;
+      DriveKeyRing? ring;
+      try {
+        ring = await _driveDao.getDriveKeyRing(
+          file.driveId,
+          profileKey: _profileKey,
+        );
+      } catch (e) {
+        logger.w('Could not read the keys held for ${file.driveId}: $e');
+      }
+      final resolved = DriveStateProtection.forDrive(
+        privacy: DrivePrivacyTag.private,
+        driveKey: key.key,
+        ring: ring,
+      );
+      if (!resolved.isResolved) return DriveAttachExportProblem.unusable;
+      protection = resolved.protection!;
+    } else {
+      protection = DriveStateProtection.forDrive(
+        privacy: DrivePrivacyTag.public,
+        driveKey: null,
+      ).protection!;
+    }
+
+    final result = await DriveStateImporter(_driveDao).import(
+      candidate: file.candidate,
+      body: file.body,
+      protection: protection,
+      expectedOwnerAddress: ownerAddress,
+      advancesWatermark: file.advancesWatermark,
+    );
+
+    switch (result.outcome) {
+      case DriveStateOutcome.used:
+      // The drive already holds everything the file covers.
+      case DriveStateOutcome.rangeAlreadyCovered:
+        return null;
+      case DriveStateOutcome.decryptFailed:
+        logger.w('Drive export file refused: $result');
+        return DriveAttachExportProblem.cannotOpen;
+      default:
+        logger.w('Drive export file refused: $result');
+        return DriveAttachExportProblem.unusable;
     }
   }
 

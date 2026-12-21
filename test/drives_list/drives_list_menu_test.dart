@@ -398,7 +398,7 @@ void main() {
         'More info',
         'Share drive',
         'Create snapshot',
-        'Export contents',
+        'Export drive',
         'Download',
         'Hide',
       ]);
@@ -414,7 +414,7 @@ void main() {
         'Sync this drive',
         'More info',
         'Share drive',
-        'Export contents',
+        'Export drive',
         'Download',
         'Detach drive',
       ]);

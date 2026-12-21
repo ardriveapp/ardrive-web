@@ -18,6 +18,10 @@ CREATE TABLE folder_entries (
 
     isHidden BOOLEAN NOT NULL DEFAULT FALSE,
 
+    -- The bundle the folder's metadata sits in, from GraphQL
+    -- (docs/drive-state/ITEM_LOCATIONS.md).
+    bundledIn TEXT,
+
     PRIMARY KEY (id, driveId)
 ) As FolderEntry;
 

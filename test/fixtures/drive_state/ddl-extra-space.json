@@ -24,7 +24,7 @@
       },
       {
         "name": "State-Version",
-        "value": "0.2"
+        "value": "0.3"
       },
       {
         "name": "Content-Type",
@@ -75,7 +75,7 @@
     "driveKey": null,
     "syncedToBlock": 0
   },
-  "payloadSha256": "90bfdeea23414d24fb1304efa66109d0685d8d3b9480fe45d7fc13eb0de754eb",
+  "payloadSha256": "164e58819268a943c7c15563a6002b7b16b0df0469dc0030671b3339665a2d1b",
   "expected": {
     "outcome": "integrityFailed",
     "detail": "table \"meta\" is not the frozen schema"

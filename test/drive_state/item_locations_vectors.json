@@ -1,0 +1,40 @@
+{
+  "description": "Item location vectors (docs/drive-state/ITEM_LOCATIONS.md section 3.2). Measured on turbo-gateway.com, 2026-12-19.",
+  "vectors": [
+    {
+      "name": "file data item in a Turbo-uploaded bundle",
+      "bundle": {
+        "id": "cxk9AKe14DzAQf-ICMUG5VIdIoic7CR4vMuBliK-D7s",
+        "headerItems": [
+          { "id": "I_ACa5O9keKAvS5BqhxRGQJgBUqhyOyLRBNzpbjqUoA", "size": 26832 },
+          { "id": "sR30Od9DKblch8DWp_zarmICnIaMITsaHrCN-mHq3B8", "size": 1465 }
+        ],
+        "arioOffsets": {
+          "rootTxId": "hFO10dJ4k8dQ4GgJ0yJok__Z7Ga80bdstD7Xx1CWPEU",
+          "rootDataOffset": 444293,
+          "dataArweaveStartOffset": 392294521858172
+        }
+      },
+      "expected": [
+        {
+          "id": "I_ACa5O9keKAvS5BqhxRGQJgBUqhyOyLRBNzpbjqUoA",
+          "bundledIn": "cxk9AKe14DzAQf-ICMUG5VIdIoic7CR4vMuBliK-D7s",
+          "rootTxId": "hFO10dJ4k8dQ4GgJ0yJok__Z7Ga80bdstD7Xx1CWPEU",
+          "rootOffset": 444453,
+          "size": 26832,
+          "weaveOffset": 392294521858332,
+          "verified": true
+        },
+        {
+          "id": "sR30Od9DKblch8DWp_zarmICnIaMITsaHrCN-mHq3B8",
+          "bundledIn": "cxk9AKe14DzAQf-ICMUG5VIdIoic7CR4vMuBliK-D7s",
+          "rootTxId": "hFO10dJ4k8dQ4GgJ0yJok__Z7Ga80bdstD7Xx1CWPEU",
+          "rootOffset": 471285,
+          "size": 1465,
+          "weaveOffset": 392294521885164,
+          "verified": true
+        }
+      ]
+    }
+  ]
+}

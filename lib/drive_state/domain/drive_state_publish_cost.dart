@@ -88,7 +88,7 @@ class DriveStatePublishCost extends Equatable {
   /// Whether [method] can actually pay for this artifact.
   ///
   /// The confirm button is enabled by this and nothing else. Mirrors
-  /// `CreateSnapshotCubit._computeIsButtonEnabled`, including the rule that a
+  /// the former `CreateSnapshotCubit._computeIsButtonEnabled`, including the rule that a
   /// free upload is payable whatever the balances say — Turbo bills it at
   /// zero, so there is nothing to be short of.
   bool canPayWith(UploadMethod method) {
@@ -149,7 +149,7 @@ const kTurboLegTimeout = Duration(seconds: 6);
 ///
 /// Deliberately not a second implementation: [UploadCostEstimateCalculatorForAR],
 /// [TurboUploadCostCalculator] and [TurboBalanceRetriever] are the ones
-/// `CreateSnapshotCubit` calls, wired the same way. A parallel pricing path
+/// the former `CreateSnapshotCubit` calls, wired the same way. A parallel pricing path
 /// would be a second place for AR and Turbo costs to disagree, on a purchase
 /// nobody can reverse.
 class DriveStatePublishCostEstimator {

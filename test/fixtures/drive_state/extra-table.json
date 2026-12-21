@@ -1,6 +1,6 @@
 {
   "name": "extra-table",
-  "description": "A tenth table.",
+  "description": "An eleventh table.",
   "body": "extra-table.bin",
   "transaction": {
     "id": "DriveStateFixtureTransactionId0000000000000",
@@ -24,7 +24,7 @@
       },
       {
         "name": "State-Version",
-        "value": "0.2"
+        "value": "0.3"
       },
       {
         "name": "Content-Type",
@@ -75,9 +75,9 @@
     "driveKey": null,
     "syncedToBlock": 0
   },
-  "payloadSha256": "3390d776259225fcae73dfa88a4500af0112139c19679dbd1bcd04987d067f3b",
+  "payloadSha256": "74b7b019b1c209955454904a0026f7c8a5373a531c50c1128dc4b0cce2b85e17",
   "expected": {
     "outcome": "integrityFailed",
-    "detail": "expected [meta, drives, folder_entries, file_entries, drive_revisions, folder_revisions, file_revisions, licenses, transaction_statuses], found [meta, drives, folder_entries, file_entries, drive_revisions, folder_revisions, file_revisions, licenses, transaction_statuses, notes]"
+    "detail": "expected [meta, drives, folder_entries, file_entries, drive_revisions, folder_revisions, file_revisions, licenses, transaction_statuses, item_locations], found [meta, drives, folder_entries, file_entries, drive_revisions, folder_revisions, file_revisions, licenses, transaction_statuses, item_locations, notes]"
   }
 }

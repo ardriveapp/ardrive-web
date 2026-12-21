@@ -1,4 +1,6 @@
 import 'package:ardrive/blocs/data_export/data_export_cubit.dart';
+import 'package:ardrive/item_locations/data/item_locations_store.dart';
+import 'package:csv/csv.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive_io/ardrive_io.dart';
 import 'package:bloc_test/bloc_test.dart';
@@ -55,6 +57,8 @@ void main() {
             metadataTxId: '',
             parentFolderId: '',
           ));
+      when(() => folderRepository.getFolderPath(any(), any()))
+          .thenAnswer((_) async => 'Drive/$folderName');
     });
     tearDown(() async {
       await db.close();
@@ -82,6 +86,57 @@ void main() {
             equals(dataExportSnapshot),
           );
         });
+
+    test('each file has its full path and, once located, where it is stored',
+        () async {
+      final file = (await driveDao
+              .filesInDriveWithRevisionTransactions(driveId: driveId)
+              .get())
+          .first;
+      final store = ItemLocationsStore(db);
+      await store.save([
+        ItemLocation(
+          id: file.dataTx.id,
+          bundledIn: 'BUNDLE',
+          rootTxId: 'ROOT',
+          rootOffset: 1234,
+          size: 99,
+          weaveOffset: 5678,
+          verified: true,
+        )
+      ]);
+      final cubit = DataExportCubit(
+        gatewayURL: testGatewayURL,
+        folderRepository: folderRepository,
+        driveDao: driveDao,
+        driveId: driveId,
+        locations: store,
+      );
+
+      final rows = const CsvToListConverter(shouldParseNumbers: false)
+          .convert(await cubit.getFilesInDriveAsCSV(driveId));
+
+      expect(rows.first.sublist(11), [
+        'Path',
+        'Bundled In',
+        'Root Transaction ID',
+        'Root Offset',
+        'Item Size',
+        'Weave Offset',
+      ]);
+      final row = rows.firstWhere((r) => r[0] == file.id);
+      expect(row.sublist(11), [
+        'Drive/$folderName/${file.name}',
+        'BUNDLE',
+        'ROOT',
+        '1234',
+        '99',
+        '5678',
+      ]);
+      final other = rows.skip(1).firstWhere((r) => r[0] != file.id);
+      expect(other.sublist(12), ['', '', '', '', '']);
+      await cubit.close();
+    });
 
     // A failure used to escape the cubit as an unhandled error and leave the
     // dialog waiting forever.

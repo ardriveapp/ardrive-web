@@ -24,7 +24,7 @@
       },
       {
         "name": "State-Version",
-        "value": "0.2"
+        "value": "0.3"
       },
       {
         "name": "Content-Type",
@@ -75,9 +75,9 @@
     "driveKey": null,
     "syncedToBlock": 0
   },
-  "payloadSha256": "f75439834db8f1cd77efd91116d1ab13d1d3250cc91d10754e9a8de69b55ed23",
+  "payloadSha256": "b799cc21c28b077ccf9b9e27386e0d43924f14d5fbb6e17eabc2ae4922ca89c4",
   "expected": {
     "outcome": "integrityFailed",
-    "detail": "State-Version is tagged 0.2 and the payload declares 0.1"
+    "detail": "State-Version is tagged 0.3 and the payload declares 0.1"
   }
 }

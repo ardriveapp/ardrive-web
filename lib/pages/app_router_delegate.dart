@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ardrive/item_locations/presentation/item_locations_background_pass.dart';
 import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/app_shell.dart';
 import 'package:ardrive/authentication/ardrive_auth.dart';
@@ -1096,8 +1097,10 @@ class AppRouterDelegate extends RouterDelegate<AppRoutePath>
                   // publication, whose top bar has no indicator, gets one.
                   child: SyncFailureToastListener(
                     enabled: PublicationMode.isOn,
-                    child: ArNSResumeScope(
-                      child: SearchScope(child: navigator),
+                    child: ItemLocationsBackgroundPass(
+                      child: ArNSResumeScope(
+                        child: SearchScope(child: navigator),
+                      ),
                     ),
                   ),
                 );

@@ -363,11 +363,6 @@ class NewButton extends StatelessWidget {
             name: appLocalizations.newSnapshot,
             icon: ArDriveIcons.iconCreateSnapshot(size: defaultIconSize),
           ),
-          if (driveDetailState.currentDrive.privacy == 'public')
-            _getImportFromManifestItem(
-              context,
-              !driveDetailState.hasWritePermissions || !canUpload,
-            ),
         ]
       ];
     }
@@ -562,16 +557,15 @@ class NewButton extends StatelessWidget {
         icon: ArDriveIcons.edit(size: defaultIconSize),
       ),
       ArDriveNewButtonItem(
-        name: appLocalizations.newPin,
+        name: appLocalizations.pinOrImport,
         icon: ArDriveIcons.pinWithCircle(
           size: defaultIconSize,
         ).copyWith(glyphSize: _edgeToEdgeGlyphSize),
-        // The pin dialog reads the loaded drive straight off the cubit, so it
+        // The dialog reads the loaded drive straight off the cubit, so it
         // only ever runs once the drive is open. Not gated on the balance, as
-        // it never was.
-        // Takes a drive, folder or file ID or a link; a file goes on to the
-        // file pin form.
-        onClick: () => whenRead(() => showNewPinDialog(context: context)),
+        // pinning never was. Takes an ID, a link or a file, and pins it into
+        // the folder in view.
+        onClick: () => whenRead(() => _openPinOrImport(context)),
         isDisabled: pinIsDisabled,
       ),
     ];
@@ -701,40 +695,59 @@ class NewButton extends StatelessWidget {
     }
   }
 
-  ArDriveNewButtonItem _getImportFromManifestItem(
-    BuildContext context,
-    bool isDisabled,
-  ) {
-    return ArDriveNewButtonItem(
-      onClick: () {
-        showArDriveDialog(
-          context,
-          barrierDismissible: false,
-          content: MultiRepositoryProvider(
-            providers: setupBulkImportDependencies(context),
-            child: BlocProvider(
-              create: (context) => BulkImportBloc(
-                  bulkImportFiles: context.read<BulkImportFiles>(),
-                  ardriveAuth: context.read<ArDriveAuth>(),
-                  checkFolderConflicts: CheckFolderConflicts(
-                    context.read<FolderRepository>(),
-                    context.read<FileRepository>(),
-                  ),
-                  manifestRepository: ManifestRepositoryImpl(
-                    context.read<ArweaveService>(),
-                    DownloadService(context.read<ArweaveService>()),
-                  )),
-              child: BulkImportModal(
-                driveId: drive!.id,
-                parentFolderId: currentFolder!.folder.id,
+  /// "Pin or import", into the folder in view of the open drive. A manifest
+  /// or CSV pins through the bulk importer, which writes public entities, so
+  /// it has a target only when the open drive is a public one that can be
+  /// added to; drives, folders and files pin into any drive.
+  void _openPinOrImport(BuildContext context) {
+    final detail = context.read<DriveDetailCubit>().state;
+    if (detail is! DriveDetailLoadSuccess) return;
+    final profile = context.read<ProfileCubit>().state;
+    final canUpload = profile is ProfileLoggedIn &&
+        profile.canUpload(minimumWalletBalance: BigInt.from(10000000));
+    final folder = detail.folderInView.folder;
+    final hasTarget = detail.currentDrive.privacy == 'public' &&
+        detail.hasWritePermissions &&
+        canUpload;
+    final driveDetail = context.read<DriveDetailCubit>();
+
+    showArDriveDialog(
+      context,
+      barrierDismissible: false,
+      content: MultiRepositoryProvider(
+        providers: setupBulkImportDependencies(context),
+        child: BlocProvider(
+          create: (context) => BulkImportBloc(
+              bulkImportFiles: context.read<BulkImportFiles>(),
+              ardriveAuth: context.read<ArDriveAuth>(),
+              checkFolderConflicts: CheckFolderConflicts(
+                context.read<FolderRepository>(),
+                context.read<FileRepository>(),
               ),
+              manifestRepository: ManifestRepositoryImpl(
+                context.read<ArweaveService>(),
+                DownloadService(context.read<ArweaveService>()),
+              )),
+          child: BulkImportModal(
+            driveId: hasTarget ? detail.currentDrive.id : null,
+            parentFolderId: hasTarget ? folder.id : null,
+            destination: PinDestinationFolder(
+              driveId: detail.currentDrive.id,
+              folderId: folder.id,
+              name: folder.name,
             ),
+            // This menu's context outlives the dialog, as it does for
+            // Attach drive in the same menu.
+            onDriveExport: (file) => attachDrive(
+              context: context,
+              driveId: file.driveId,
+              exportFile: file,
+            ),
+            onOpenFolder: (folderId) =>
+                driveDetail.openFolder(folderId: folderId),
           ),
-        );
-      },
-      isDisabled: isDisabled,
-      name: appLocalizationsOf(context).importFromDeployment,
-      icon: ArDriveIcons.download(size: defaultIconSize),
+        ),
+      ),
     );
   }
 }

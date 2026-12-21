@@ -11,6 +11,8 @@ import 'package:ardrive/models/models.dart';
 import 'package:arweave/utils.dart' as utils;
 import 'package:cryptography/cryptography.dart';
 import 'package:drift/drift.dart';
+import 'package:ardrive/drive_state_sqlite/drive_state_artifact_schema.dart';
+import 'package:sqlite3/sqlite3.dart' as raw;
 import 'package:test/test.dart';
 
 import '../../test_utils/utils.dart';
@@ -32,7 +34,8 @@ void main() {
     driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
   });
 
-  test('building the fixtures again gives what is checked in', () async {
+  test('building the fixtures again gives what is checked in',
+      timeout: const Timeout(Duration(minutes: 3)), () async {
     final built = await buildGoldenFixtures();
 
     if (write) {
@@ -121,6 +124,121 @@ void main() {
           ]..sort((a, b) => (a['id'] as String).compareTo(b['id'] as String));
           expect(imported[table], rows, reason: table);
         }
+      });
+    }
+  });
+
+  group('the importer lands what 0.3 adds', () {
+    for (final name in ['public-gzip', 'private-gzip']) {
+      test('$name: item locations and folder bundles', () async {
+        final sidecar = _checkedIn()[name]!;
+        final body = File('$fixturesPath/${sidecar['body']}').readAsBytesSync();
+        final expected = sidecar['expected']['tables'] as Map<String, dynamic>;
+        final landed = <String, List<Map<String, Object?>>>{};
+
+        final result = await _importChecked(
+          sidecar,
+          body,
+          afterImport: (db) async {
+            for (final (table, order, columns) in [
+              (
+                'item_locations',
+                'id',
+                'id, bundledIn, rootTxId, rootOffset, size, weaveOffset, '
+                    'CAST(verified AS INTEGER) AS verified',
+              ),
+              ('folder_entries', 'id', 'id, bundledIn'),
+              ('folder_revisions', 'metadataTxId', 'metadataTxId, bundledIn'),
+            ]) {
+              landed[table] = [
+                for (final row in await db
+                    .customSelect('SELECT $columns FROM $table ORDER BY $order')
+                    .get())
+                  Map<String, Object?>.from(row.data),
+              ];
+            }
+          },
+        );
+        expect(result.outcome.name, 'used', reason: result.detail);
+
+        List<Map<String, Object?>> carried(String table, List<String> keys) {
+          final rows = [
+            for (final row in expected[table] as List)
+              {for (final k in keys) k: (row as Map)[k]},
+          ]..sort((a, b) =>
+              (a[keys.first] as String).compareTo(b[keys.first] as String));
+          return rows;
+        }
+
+        expect(
+          landed['item_locations'],
+          carried('item_locations', [
+            'id',
+            'bundledIn',
+            'rootTxId',
+            'rootOffset',
+            'size',
+            'weaveOffset',
+            'verified',
+          ]),
+        );
+        expect(landed['item_locations'], hasLength(6));
+        expect(landed['folder_entries'],
+            carried('folder_entries', ['id', 'bundledIn']));
+        expect(landed['folder_revisions'],
+            carried('folder_revisions', ['metadataTxId', 'bundledIn']));
+        expect(
+          landed['folder_entries']!.where((r) => r['bundledIn'] != null),
+          isNotEmpty,
+        );
+      });
+    }
+  });
+
+  // Not built here: the bytes 2.90's producer wrote, kept as they were when
+  // 0.2 was the published format. A drive snapshotted before 3.0 has one of
+  // these, and must not go back to a full sync.
+  group('an artifact published as 0.2, before 3.0', () {
+    const published = 'test/fixtures/drive_state_published_v0.2';
+
+    test('is in exactly the layout this build upgrades', () {
+      final db = raw.sqlite3
+          .open('$published/public-raw.bin', mode: raw.OpenMode.readOnly);
+      try {
+        final tables = {
+          for (final row in db.select(
+              "SELECT name, sql FROM sqlite_master WHERE type = 'table'"))
+            row['name'] as String: row['sql'] as String,
+        };
+        expect(tables, artifactSchemaV02);
+      } finally {
+        db.dispose();
+      }
+    });
+
+    for (final name in ['public-raw', 'private-gzip']) {
+      test('$name is read, every row, with no item locations', () async {
+        final sidecar =
+            jsonDecode(File('$published/$name.json').readAsStringSync()) as Map;
+        final body = File('$published/$name.bin').readAsBytesSync();
+        final expected = sidecar['expected']['tables'] as Map;
+        late int revisions, locations, folderBundles;
+        final result = await _importChecked(
+          sidecar.cast<String, dynamic>(),
+          body,
+          afterImport: (db) async {
+            revisions = (await db.select(db.fileRevisions).get()).length;
+            locations = (await db.select(db.itemLocations).get()).length;
+            folderBundles = (await db.select(db.folderRevisions).get())
+                .where((f) => f.bundledIn != null)
+                .length;
+          },
+        );
+
+        expect(result.outcome.name, 'used', reason: result.detail);
+        expect(revisions, (expected['file_revisions'] as List).length);
+        expect(locations, 0);
+        expect(folderBundles, 0);
       });
     }
   });

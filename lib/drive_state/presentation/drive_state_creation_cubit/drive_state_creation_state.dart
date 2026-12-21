@@ -64,6 +64,19 @@ class DriveStateCreationRefused extends DriveStateCreationState {
 /// Syncing the drive a refusal named, before preparing again.
 class DriveStateCreationSyncing extends DriveStateCreationState {}
 
+/// Finding where the drive's items are stored, before the export
+/// (docs/drive-state/ITEM_LOCATIONS.md). [done] of [total] bundles read; both
+/// 0 until the first bundle is asked for.
+class DriveStateCreationLocating extends DriveStateCreationState {
+  final int done;
+  final int total;
+
+  DriveStateCreationLocating({this.done = 0, this.total = 0});
+
+  @override
+  List<Object?> get props => [done, total];
+}
+
 /// Built, sealed, priced, **unsent**. The confirmation modal renders this, and
 /// only a user's click moves it on.
 class DriveStateCreationReady extends DriveStateCreationState {
@@ -75,17 +88,22 @@ class DriveStateCreationReady extends DriveStateCreationState {
   /// The transport the user currently has selected.
   final UploadMethod method;
 
+  /// Items whose location isn't known yet, so the snapshot goes without
+  /// it: usually ones uploaded too recently for a gateway to place.
+  final int itemsNotLocated;
+
   DriveStateCreationReady({
     required this.artifact,
     required this.cost,
     required this.method,
+    this.itemsNotLocated = 0,
   });
 
   /// The transport that would actually carry the artifact.
   ///
   /// A free upload is a Turbo billing outcome, not a third transport, so it
   /// goes over Turbo whatever the selector last said — the same rule
-  /// `CreateSnapshotCubit._useTurboUpload` applies, and the reason the modal
+  /// the former `CreateSnapshotCubit._useTurboUpload` applies, and the reason the modal
   /// hides the selector entirely when the upload is free.
   UploadMethod get effectiveMethod => cost.isFree ? UploadMethod.turbo : method;
 
@@ -101,6 +119,7 @@ class DriveStateCreationReady extends DriveStateCreationState {
         artifact: artifact,
         cost: cost ?? this.cost,
         method: method ?? this.method,
+        itemsNotLocated: itemsNotLocated,
       );
 
   @override
@@ -112,6 +131,7 @@ class DriveStateCreationReady extends DriveStateCreationState {
         artifact.blockEnd,
         cost,
         method,
+        itemsNotLocated,
       ];
 }
 

@@ -338,7 +338,7 @@ void main() {
         ),
       );
 
-      for (final action in ['New folder', 'New note', 'New pin']) {
+      for (final action in ['New folder', 'New note', 'Pin or import']) {
         expect(tile(tester, action).isDisabled, isFalse, reason: action);
       }
     });
@@ -350,7 +350,7 @@ void main() {
 
       expect(find.text('New folder'), findsNothing);
       expect(find.text('New note'), findsNothing);
-      expect(find.text('New pin'), findsNothing);
+      expect(find.text('Pin or import'), findsNothing);
     });
 
     /// Uploading there leads to its sync first, so it is offered.
@@ -430,14 +430,14 @@ void main() {
         'Upload folder',
         'New folder',
         'New note',
-        'New pin',
+        'Pin or import',
       ]) {
         expect(tile(tester, action).isDisabled, isTrue, reason: action);
       }
     });
 
     /// Pinning a file never needed a balance, and still does not.
-    testWidgets('offers New pin to a wallet that cannot pay',
+    testWidgets('offers Pin or import to a wallet that cannot pay',
         (tester) async {
       when(() => profileCubit.state).thenReturn(
         ProfileLoggedIn(user: fakeUserJson, useTurbo: false),
@@ -450,7 +450,7 @@ void main() {
       );
 
       expect(tile(tester, 'New folder').isDisabled, isTrue);
-      expect(tile(tester, 'New pin').isDisabled, isFalse);
+      expect(tile(tester, 'Pin or import').isDisabled, isFalse);
     });
   });
 
@@ -466,7 +466,7 @@ void main() {
         openDriveId: 'photos',
       );
 
-      for (final action in ['New folder', 'New note', 'New pin']) {
+      for (final action in ['New folder', 'New note', 'Pin or import']) {
         expect(tile(tester, action).isDisabled, isTrue, reason: action);
       }
       expect(
@@ -511,7 +511,7 @@ void main() {
 
       expect(tile(tester, 'Upload files').isDisabled, isFalse);
       expect(tile(tester, 'Upload folder').isDisabled, isFalse);
-      for (final action in ['New folder', 'New note', 'New pin']) {
+      for (final action in ['New folder', 'New note', 'Pin or import']) {
         expect(find.text(action), findsNothing, reason: action);
       }
     });
@@ -541,9 +541,9 @@ void main() {
     expect(readingTooltip(), findsNothing);
   });
 
-  /// It sat at the top of the plus menu and inside Advanced, so a public
-  /// drive listed it twice. Advanced is where the sidebar menu keeps it.
-  testWidgets('the plus menu lists Import from deployment only under Advanced',
+  /// Pinning and importing are one item, "Pin or import": the separate
+  /// Import and New pin are gone, and it isn't an Advanced item.
+  testWidgets('the plus menu lists Pin or import once, and no Import',
       (tester) async {
     final website = _drive(
       ownerAddress: fakeUserJson.walletAddress,
@@ -568,14 +568,16 @@ void main() {
     );
 
     expect(find.text('Advanced'), findsOneWidget);
-    expect(find.text('Import from deployment'), findsNothing);
+    expect(find.text('Pin or import'), findsOneWidget);
+    expect(find.text('Import'), findsNothing);
+    expect(find.text('New pin'), findsNothing);
   });
 
   /// The deployment and file pin glyphs fill their font box, so at the menu's
   /// 20 px they drew about 20 px across while the rest drew 14 to 17. And
-  /// Import from deployment (was Import from manifest) wore the deployment icon.
+  /// Pin or import (once Import from manifest) wore the deployment icon.
   testWidgets(
-      'the New menu draws its icons at one size, and import has its own icon',
+      'the New menu draws its icons at one size, and pinning has its own icon',
       (tester) async {
     final website = _drive(
       ownerAddress: fakeUserJson.walletAddress,
@@ -611,16 +613,15 @@ void main() {
             find.descendant(of: iconOf(name), matching: find.byType(Icon)))
         .size!;
 
-    expect(glyphOf('Import from deployment'), isNot(glyphOf('New deployment')));
+    expect(glyphOf('Pin or import'), isNot(glyphOf('New deployment')));
 
-    const edgeToEdge = ['New deployment', 'New pin'];
+    const edgeToEdge = ['New deployment', 'Pin or import'];
     final names = [
       for (final t in tester.widgetList<ArDriveDropdownItemTile>(
           find.byType(ArDriveDropdownItemTile)))
         if (t.name != 'Advanced' && t.icon != null) t.name,
     ];
-    expect(names,
-        containsAll([...edgeToEdge, 'Import from deployment', 'New folder']));
+    expect(names, containsAll([...edgeToEdge, 'New folder']));
 
     final labelLefts = <double>{};
     for (final name in names) {

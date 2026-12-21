@@ -75,7 +75,7 @@
     "driveKey": null,
     "syncedToBlock": 0
   },
-  "payloadSha256": "e5b444f753c91263a2520e00949950f85538ff526f5b9c660c5a1229d34ce9d1",
+  "payloadSha256": "ea61521eb7f61a2f486bfbfdf519a662350b5d6aa3debdcc240a83360cfb39af",
   "expected": {
     "outcome": "unknownVersion",
     "detail": "State-Version is 0.1 and this build reads 0.x: the artifact predates a breaking change to the format"
