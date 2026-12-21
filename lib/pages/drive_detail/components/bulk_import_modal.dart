@@ -147,7 +147,17 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
       setState(() => _problem = _ImportProblem.oneFileAtATime);
       return;
     }
-    await _importFrom(files.single.readAsBytes);
+    final dropped = files.single;
+    await _importFrom(() async {
+      try {
+        return await dropped.readAsBytes();
+      } catch (_) {
+        // A folder, or a file the browser won't read: said as any file
+        // that can't be imported.
+        if (mounted) setState(() => _problem = _ImportProblem.notSupported);
+        return null;
+      }
+    });
   }
 
   /// Reads a file from [source], works out what it is and acts on it. The

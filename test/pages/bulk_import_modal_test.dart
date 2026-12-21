@@ -389,6 +389,25 @@ void main() {
       verifyNever(() => bloc.add(any()));
     });
 
+    testWidgets('a dropped file that can\'t be read is said plainly',
+        (tester) async {
+      await open(tester, const BulkImportInitial());
+      final zone = tester
+          .widget<ArDriveDropZone>(find.byKey(const Key('importDropZone')));
+      final unreadable = _UnreadableFile();
+      when(unreadable.readAsBytes).thenThrow(const FileSystemException('dir'));
+
+      await tester.runAsync(() async {
+        zone.onDragDone!([unreadable]);
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      });
+      await tester.pump();
+
+      expect(
+          find.textContaining("This file can't be imported."), findsOneWidget);
+      verifyNever(() => bloc.add(any()));
+    });
+
     testWidgets('a manifest goes to the bloc, with a source that is no txid',
         (tester) async {
       await open(tester, const BulkImportInitial());
@@ -482,3 +501,5 @@ void main() {
     });
   });
 }
+
+class _UnreadableFile extends Mock implements IOFile {}
