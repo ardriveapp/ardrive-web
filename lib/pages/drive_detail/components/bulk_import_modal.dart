@@ -4,6 +4,13 @@ import 'dart:typed_data';
 import 'package:ardrive/blocs/bulk_import/bulk_import_bloc.dart';
 import 'package:ardrive/drive_state/data/drive_export_file.dart';
 import 'package:ardrive/models/models.dart';
+import 'package:ardrive/components/pin_file_dialog.dart';
+import 'package:ardrive/pin_tree/data/pin_target_resolver.dart';
+import 'package:ardrive/pin_tree/domain/pin_target.dart';
+import 'package:ardrive/pin_tree/presentation/new_pin_dialog.dart';
+import 'package:ardrive/pin_tree/presentation/pin_tree_dialog.dart';
+import 'package:ardrive/services/arweave/arweave_service.dart';
+import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive_io/ardrive_io.dart';
 import 'package:cryptography/cryptography.dart' show Sha256;
 import 'package:ardrive/turbo/topup/views/topup_modal.dart';
@@ -13,43 +20,60 @@ import 'package:ardrive/blocs/bulk_import/bulk_import_state.dart';
 import 'package:ardrive/core/arfs/use_cases/bulk_import_files.dart';
 import 'package:ardrive/pages/drive_detail/components/drive_explorer_item_tile.dart';
 import 'package:ardrive/theme/theme.dart';
-import 'package:ardrive/utils/validate_arweave_id.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_gen/gen_l10n/app_localizations.dart';
 
-/// The one Import: it takes a file or an ID and works out what it is.
+/// "Pin or import": pins anything already on Arweave into [destination],
+/// the open folder, without uploading it again. It takes an ID, a link or a
+/// file and works out what it is:
 ///
-///  * a **manifest** (a file, or a transaction ID) lists its files for review
-///    and imports them into [parentFolderId];
-///  * a **drive export** file, or a drive ID, closes this and hands over to
-///    Attach drive, with the file's rows when there is one.
+///  * a **drive or folder** (ID or link, public) pins the whole tree, through
+///    [PinTreeDialog];
+///  * a **file** or a transaction (ID or link) goes to the file pin form;
+///  * an **Arweave manifest** (a transaction ID or a file) or a **CSV** from
+///    Export drive lists its files for review and pins them at their paths;
+///  * a **drive export** file of a public drive pins that drive, read fresh
+///    from Arweave: the file's own rows can't be checked. A private drive's
+///    export can't be pinned, its data being encrypted, and offers Attach
+///    drive instead, which opens the drive from the file.
 ///
-/// [driveId] and [parentFolderId] are null when no public drive that can be
-/// added to is open: a manifest then says so, the rest still works.
+/// [driveId] and [parentFolderId] are null when the open drive isn't a
+/// public one that files can be added to: a manifest or CSV then says so.
 class BulkImportModal extends StatelessWidget {
   final String? driveId;
   final String? parentFolderId;
 
-  /// Opens the drive a drive export file is of. Called once this is closed.
+  /// The folder pins go into.
+  final PinDestinationFolder destination;
+
+  /// Opens the drive a private drive export is of. Called once this is
+  /// closed.
   final void Function(DriveExportFile file) onDriveExport;
 
-  /// Opens the drive a drive ID names. Called once this is closed.
-  final void Function(String driveId) onDriveId;
+  /// Opens a folder, from the pin tree's last step.
+  final void Function(String folderId)? onOpenFolder;
 
   /// Stands in for the file picker in a test: the chosen file's bytes, or
   /// null for none.
   @visibleForTesting
   final Future<Uint8List?> Function()? pickFile;
 
+  /// Stands in for the pin steps (the pin tree, the file pin form) in a
+  /// test, which need the whole app above them.
+  @visibleForTesting
+  final Widget Function(PinTarget target)? pinStep;
+
   const BulkImportModal({
     super.key,
     required this.driveId,
     required this.parentFolderId,
+    required this.destination,
     required this.onDriveExport,
-    required this.onDriveId,
+    this.onOpenFolder,
     this.pickFile,
+    this.pinStep,
   });
 
   @override
@@ -57,9 +81,11 @@ class BulkImportModal extends StatelessWidget {
     return _BulkImportModalContent(
       driveId: driveId,
       parentFolderId: parentFolderId,
+      destination: destination,
       onDriveExport: onDriveExport,
-      onDriveId: onDriveId,
+      onOpenFolder: onOpenFolder,
       pickFile: pickFile,
+      pinStep: pinStep,
     );
   }
 }
@@ -67,16 +93,20 @@ class BulkImportModal extends StatelessWidget {
 class _BulkImportModalContent extends StatefulWidget {
   final String? driveId;
   final String? parentFolderId;
+  final PinDestinationFolder destination;
   final void Function(DriveExportFile file) onDriveExport;
-  final void Function(String driveId) onDriveId;
+  final void Function(String folderId)? onOpenFolder;
   final Future<Uint8List?> Function()? pickFile;
+  final Widget Function(PinTarget target)? pinStep;
 
   const _BulkImportModalContent({
     required this.driveId,
     required this.parentFolderId,
+    required this.destination,
     required this.onDriveExport,
-    required this.onDriveId,
+    required this.onOpenFolder,
     required this.pickFile,
+    required this.pinStep,
   });
 
   @override
@@ -104,24 +134,23 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
     super.dispose();
   }
 
-  String? _validateManifestTxId(String? value) {
-    final l10n = appLocalizationsOf(context);
-    if (value == null || value.isEmpty) {
-      return l10n.importIdRequired;
-    }
-    // A deployment is a transaction (43 base64url characters); a drive is a
-    // UUID.
-    if (!isArweaveTransactionID(value) && !_driveIdPattern.hasMatch(value)) {
-      return l10n.importIdInvalid;
-    }
+  /// What is wrong with the text in the field, shown under it once Continue
+  /// is pressed, until the next edit.
+  String? _idError;
 
+  String? _idProblem(String value) {
+    final l10n = appLocalizationsOf(context);
+    if (value.trim().isEmpty) return l10n.importIdRequired;
+    if (PinInput.parse(value) == null) return l10n.pinOrImportNotAnId;
     return null;
   }
 
-  static final _driveIdPattern = RegExp(
-    r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-'
-    r'[0-9a-fA-F]{12}$',
-  );
+  /// What the ID or file named, once it is something to pin: the dialog
+  /// becomes that step's.
+  PinTarget? _target;
+
+  /// A private drive's export: it can't be pinned, and Attach is offered.
+  DriveExportFile? _privateExport;
 
   Future<Uint8List?> _pickFromDisk() async {
     try {
@@ -181,9 +210,12 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
       if (!mounted) return;
 
       switch (file) {
+        case DriveExportFile(isPrivate: true):
+          setState(() => _privateExport = file);
         case DriveExportFile():
-          Navigator.pop(context);
-          widget.onDriveExport(file);
+          // The file's rows can't be checked: the drive is pinned as Arweave
+          // has it, by its ID.
+          setState(() => _target = PinTreeTarget(driveId: file.driveId));
         case ManifestImportFile():
           final driveId = widget.driveId;
           final parentFolderId = widget.parentFolderId;
@@ -218,41 +250,132 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
     }
   }
 
-  void _submitId() {
+  /// Works out what the ID or link names, with one lookup, and goes on to
+  /// that step. A transaction is a manifest when its Content-Type says so;
+  /// any other one is pinned as one file.
+  Future<void> _submitId() async {
     if (_pressed) return;
-    if (!_formKey.currentState!.validate()) return;
-    final id = _manifestTxIdController.text.trim();
-
-    if (_driveIdPattern.hasMatch(id)) {
-      Navigator.pop(context);
-      widget.onDriveId(id);
+    final text = _manifestTxIdController.text;
+    final problem = _idProblem(text);
+    if (problem != null) {
+      setState(() => _idError = problem);
       return;
     }
-
-    final driveId = widget.driveId;
-    final parentFolderId = widget.parentFolderId;
-    if (driveId == null || parentFolderId == null) {
-      setState(() => _problem = _ImportProblem.needsPublicDrive);
-      return;
-    }
-
+    final input = PinInput.parse(text)!;
+    final arweave = context.read<ArweaveService>();
     setState(() {
       _pressed = true;
       _problem = null;
     });
-    context.read<BulkImportBloc>().add(
-          StartManifestBulkImport(
-            manifestTxId: id,
-            driveId: driveId,
-            parentFolderId: parentFolderId,
-          ),
-        );
+
+    var handedToBloc = false;
+    try {
+      if (input case PinTransaction(:final txId)) {
+        final described = await arweave.getSizeAndTypeOfDataTxs([txId]).first;
+        if (!mounted) return;
+        if (described[txId]?.contentType != _manifestContentType) {
+          setState(() => _target = PinFileTarget(txId));
+          return;
+        }
+        final driveId = widget.driveId;
+        final parentFolderId = widget.parentFolderId;
+        if (driveId == null || parentFolderId == null) {
+          setState(() => _problem = _ImportProblem.needsPublicDrive);
+          return;
+        }
+        handedToBloc = true;
+        context.read<BulkImportBloc>().add(
+              StartManifestBulkImport(
+                manifestTxId: txId,
+                driveId: driveId,
+                parentFolderId: parentFolderId,
+              ),
+            );
+        return;
+      }
+
+      final target = await PinTargetResolver(arweave).resolve(input);
+      if (!mounted) return;
+      setState(() => switch (target) {
+            PinTargetNotFound() => _problem = _ImportProblem.notFound,
+            PinTargetPrivate() => _problem = _ImportProblem.private,
+            PinTargetUnreachable() => _problem = _ImportProblem.unreachable,
+            PinTreeTarget() || PinFileTarget() => _target = target,
+          });
+    } catch (e) {
+      logger.w('Could not look up an ID to pin or import: $e');
+      if (mounted) setState(() => _problem = _ImportProblem.unreachable);
+    } finally {
+      if (mounted && !handedToBloc) setState(() => _pressed = false);
+    }
   }
+
+  /// A problem with a file: its notice offers choosing another.
+  bool get _problemOffersFile => switch (_problem) {
+        _ImportProblem.notSupported ||
+        _ImportProblem.corrupt ||
+        _ImportProblem.newerVersion ||
+        _ImportProblem.oneFileAtATime =>
+          true,
+        _ => false,
+      };
+
+  static const _manifestContentType = 'application/x.arweave-manifest+json';
 
   @override
   Widget build(BuildContext context) {
     final typography = ArDriveTypographyNew.of(context);
     final l10n = appLocalizationsOf(context);
+    final destination = widget.destination;
+
+    if ((_target, widget.pinStep) case (final target?, final step?)) {
+      return step(target);
+    }
+    switch (_target) {
+      case PinFileTarget(:final id):
+        return pinFileDialogContent(
+          context,
+          driveId: destination.driveId,
+          parentFolderId: destination.folderId,
+          initialId: id,
+        );
+      case final PinTreeTarget target:
+        return BlocProvider(
+          create: (context) => pinTreeCubitFor(
+            context,
+            target: target,
+            destination: destination,
+          ),
+          child: PinTreeDialog(
+            destinationName: destination.name,
+            isFolder: target.folderId != null,
+            onOpen: widget.onOpenFolder,
+            onBack: () => setState(() => _target = null),
+          ),
+        );
+      default:
+    }
+
+    if (_privateExport case final export?) {
+      return ArDriveStandardModalNew(
+        width: kMediumDialogWidth,
+        title: l10n.pinOrImport,
+        description: l10n.pinOrImportPrivateExport,
+        actions: [
+          ModalAction.close(
+            action: () => setState(() => _privateExport = null),
+            title: l10n.back,
+          ),
+          ModalAction(
+            action: () {
+              Navigator.pop(context);
+              widget.onDriveExport(export);
+            },
+            title: l10n.attachDrive,
+          ),
+        ],
+      );
+    }
 
     // Every outcome is a state of this one dialog, never a dialog over it:
     // the conflicts, the failure and the cancelled import used to open on
@@ -396,7 +519,7 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
 
         return ArDriveStandardModalNew(
           width: kLargeDialogWidth,
-          title: l10n.importFromDeployment,
+          title: l10n.pinOrImport,
           content: Form(
             key: _formKey,
             child: Column(
@@ -415,13 +538,13 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
                         l10n.importFileNewerVersion,
                       _ImportProblem.needsPublicDrive =>
                         l10n.importNeedsPublicDrive,
+                      _ImportProblem.notFound => l10n.theIdProvidedDoesntExist,
+                      _ImportProblem.private => l10n.newPinPrivate,
+                      _ImportProblem.unreachable => l10n.newPinLookupFailed,
                     },
-                    actionLabel: _problem == _ImportProblem.needsPublicDrive
-                        ? null
-                        : l10n.importChooseFile,
-                    onAction: _problem == _ImportProblem.needsPublicDrive
-                        ? null
-                        : _chooseFile,
+                    actionLabel:
+                        _problemOffersFile ? l10n.importChooseFile : null,
+                    onAction: _problemOffersFile ? _chooseFile : null,
                     onDismiss: () => setState(() => _problem = null),
                     dismissLabel: l10n.close,
                   ),
@@ -482,50 +605,31 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
                         : null,
                   )
                 else
-                  ArDriveDropZone(
-                    key: const Key('importDropZone'),
-                    withBorder: _dragging,
+                  _PinOrImportEntry(
+                    destinationName: destination.name,
+                    controller: _manifestTxIdController,
+                    error: _idError,
+                    onChanged: () {
+                      if (_idError != null) setState(() => _idError = null);
+                    },
+                    isBusy: isBusy,
+                    dragging: _dragging,
+                    onSubmit: _submitId,
+                    onChooseFile: _chooseFile,
                     onDragEntered: () {
                       if (!isBusy) setState(() => _dragging = true);
                     },
                     onDragExited: () => setState(() => _dragging = false),
-                    onDragDone: isBusy ? null : _onDropped,
-                    onError: (_) => setState(() {
+                    onDropped: isBusy
+                        ? null
+                        : (files) {
+                            setState(() => _dragging = false);
+                            _onDropped(files);
+                          },
+                    onDropError: () => setState(() {
                       _dragging = false;
                       _problem = _ImportProblem.notSupported;
                     }),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          l10n.importEnterId,
-                          style: typography.paragraphNormal(
-                            color: ArDriveTheme.of(context)
-                                .themeData
-                                .colorTokens
-                                .textMid,
-                          ),
-                        ),
-                        const SizedBox(height: ArDriveSpacing.md),
-                        ArDriveButtonNew(
-                          key: const Key('importChooseFile'),
-                          text: l10n.importChooseFile,
-                          typography: typography,
-                          variant: ButtonVariant.secondary,
-                          maxWidth: double.infinity,
-                          isDisabled: isBusy,
-                          onPressed: _chooseFile,
-                        ),
-                        const SizedBox(height: ArDriveSpacing.md),
-                        ArDriveTextFieldNew(
-                          controller: _manifestTxIdController,
-                          isEnabled: !isBusy,
-                          validator: _validateManifestTxId,
-                          label: l10n.importDeploymentIdLabel,
-                          textStyle: ArDriveTypographyNew.of(context).code(),
-                        ),
-                      ],
-                    ),
                   ),
               ],
             ),
@@ -549,7 +653,7 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
             ModalAction(
               isLoading: isBusy,
               action: _submitId,
-              title: l10n.importAction,
+              title: l10n.newPinContinue,
             ),
           ],
         );
@@ -565,6 +669,9 @@ enum _ImportProblem {
   newerVersion,
   needsPublicDrive,
   oneFileAtATime,
+  notFound,
+  private,
+  unreachable,
 }
 
 /// What an import failure says, in the user's language. The bloc's own
@@ -807,6 +914,120 @@ class _FileTile extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// The first step: an ID or link, or a file chosen or dropped.
+class _PinOrImportEntry extends StatelessWidget {
+  const _PinOrImportEntry({
+    required this.destinationName,
+    required this.controller,
+    required this.error,
+    required this.onChanged,
+    required this.isBusy,
+    required this.dragging,
+    required this.onSubmit,
+    required this.onChooseFile,
+    required this.onDragEntered,
+    required this.onDragExited,
+    required this.onDropped,
+    required this.onDropError,
+  });
+
+  final String destinationName;
+  final TextEditingController controller;
+  final String? error;
+  final VoidCallback onChanged;
+  final bool isBusy;
+  final bool dragging;
+  final VoidCallback onSubmit;
+  final VoidCallback onChooseFile;
+  final VoidCallback onDragEntered;
+  final VoidCallback onDragExited;
+  final void Function(List<IOFile> files)? onDropped;
+  final VoidCallback onDropError;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = appLocalizationsOf(context);
+    final typography = ArDriveTypographyNew.of(context);
+    final colors = ArDriveTheme.of(context).themeData.colorTokens;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          l10n.pinOrImportBody(destinationName),
+          style: typography.paragraphNormal(color: colors.textMid),
+        ),
+        const SizedBox(height: ArDriveSpacing.lg),
+        ArDriveTextFieldNew(
+          key: const Key('pinOrImportId'),
+          controller: controller,
+          isEnabled: !isBusy,
+          autofocus: true,
+          errorMessage: error,
+          showErrorMessage: error != null,
+          onChanged: (_) => onChanged(),
+          label: l10n.pinOrImportIdLabel,
+          textStyle: typography.code(),
+          onFieldSubmitted: (_) => onSubmit(),
+        ),
+        const SizedBox(height: ArDriveSpacing.xs),
+        Text(
+          l10n.pinOrImportIdHelp,
+          style: typography.paragraphSmall(color: colors.textLow),
+        ),
+        const SizedBox(height: ArDriveSpacing.lg),
+        ArDriveDropZone(
+          key: const Key('importDropZone'),
+          onDragEntered: onDragEntered,
+          onDragExited: onDragExited,
+          onDragDone: onDropped,
+          onError: (_) => onDropError(),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(
+              horizontal: ArDriveSpacing.md,
+              vertical: ArDriveSpacing.lg,
+            ),
+            decoration: BoxDecoration(
+              color: dragging ? colors.containerL2 : null,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Column(
+              children: [
+                ArDriveIcons.upload(size: 24, color: colors.textMid),
+                const SizedBox(height: ArDriveSpacing.xs),
+                Text(
+                  l10n.pinOrImportDrop,
+                  style: typography.paragraphNormal(
+                    fontWeight: ArFontWeight.semiBold,
+                  ),
+                ),
+                const SizedBox(height: ArDriveSpacing.xxs),
+                Text(
+                  l10n.pinOrImportFileTypes,
+                  textAlign: TextAlign.center,
+                  style: typography.paragraphSmall(color: colors.textLow),
+                ),
+                const SizedBox(height: ArDriveSpacing.md),
+                ArDriveButtonNew(
+                  key: const Key('importChooseFile'),
+                  text: l10n.importChooseFile,
+                  typography: typography,
+                  variant: ButtonVariant.secondary,
+                  isDisabled: isBusy,
+                  onPressed: onChooseFile,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

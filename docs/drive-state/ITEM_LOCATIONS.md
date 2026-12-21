@@ -210,25 +210,28 @@ client makes them any more; existing ones are still read as they are.
     Public drives only: a private drive's data is encrypted.
   - **CSV** (`.csv`): today's columns, plus each file's full path,
     `bundledIn`, `rootTxId`, `rootOffset`, `size` and `weaveOffset`.
-- **Import**, in the New menu, where Import from deployment is today. It takes
-  a file or an ID and works out what it is: one path, no questions. A **drive
-  export** opens its drive as Attach drive does; a private drive asks for its
-  password. A **manifest** imports into the current folder, as Import from
-  deployment does now. A **CSV** from Export drive imports the same way: each
-  row's `Path`, less its first part (the drive's name), points at its
-  `Data Transaction ID`. Every import of files is a pin: new file entries
-  that point at data already on Arweave. A file whose data has a `Cipher`
-  tag (a private drive's CSV) is not pinned and is listed as failed: nobody
-  could open it.
-  - *A private export* is authenticated by its cipher, so sync goes on from
-    the export's `Block-End`.
-  - *A public export* can't be checked, so only its item locations are
-    taken, as unverified hints (they never replace a verified record), and
-    the drive's rows come from its first sync, which reads the whole history
-    from Arweave. A row only the file had would never be removed by a sync,
-    so none is taken. The device's copy is exactly Arweave's, and Create
-    snapshot never publishes an edited file's contents. Nothing about this
-    is shown.
+- **Pin or import**, in the New menu, replaces both New pin and Import
+  (Phil, 2026-12-21). Everything it takes is already on Arweave, and it pins
+  it into the open folder: nothing is uploaded again. One field takes an ID
+  or a link, and a drop area takes a file:
+  - a public **drive or folder** pins the whole tree (#2612's pin tree);
+  - a **file** or a transaction pins one file. A transaction whose
+    `Content-Type` is `application/x.arweave-manifest+json` is a manifest;
+  - an **Arweave manifest** (ID or file) or a **CSV** from Export drive pins
+    its files at their paths. A CSV row's `Path`, less its first part (the
+    drive's name), points at its `Data Transaction ID`. Data with a `Cipher`
+    tag is not pinned and is listed as failed;
+  - a **drive export** of a public drive pins that drive, read fresh from
+    Arweave by its ID: the file's rows can't be checked. A private drive's
+    export can't be pinned (its data is encrypted); it offers Attach drive,
+    which opens the drive from the file and its password.
+
+  Attach drive, which follows a drive rather than copying it, stays its own
+  item. When it opens a private drive from its export, the export is
+  authenticated by its cipher, so sync goes on from the export's
+  `Block-End`. The importer still takes a public export too (only its item
+  locations, as unverified hints, with the rows from sync), but no screen
+  sends one there any more.
 - **No client makes classic JSON snapshots.** Create snapshot always makes a
   drive export.
 

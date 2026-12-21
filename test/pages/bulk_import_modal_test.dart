@@ -11,6 +11,10 @@ import 'package:ardrive/core/activity_tracker.dart';
 import 'package:ardrive/core/arfs/use_cases/bulk_import_files.dart';
 import 'package:ardrive/core/arfs/use_cases/check_folder_conflicts.dart';
 import 'package:ardrive/pages/drive_detail/components/bulk_import_modal.dart';
+import 'package:ardrive/pin_tree/data/pin_target_resolver.dart';
+import 'package:ardrive/pin_tree/presentation/new_pin_dialog.dart';
+import 'package:ardrive/services/arweave/arweave_service.dart';
+import 'package:sqlite3/sqlite3.dart' as raw;
 import 'package:ardrive_io/ardrive_io.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:bloc_test/bloc_test.dart';
@@ -30,21 +34,24 @@ class _FakeEvent extends Fake implements BulkImportEvent {}
 
 const _driveId = '6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b';
 
-/// Importing files from a deployment: conflicts, failure and a cancelled
-/// import are states of the one dialog, not dialogs on top of it.
+/// Pin or import: what it takes, where each thing goes, and that conflicts,
+/// failure and a cancelled import are states of the one dialog, not dialogs
+/// on top of it.
 void main() {
   late _MockBulkImportBloc bloc;
+  late MockArweaveService arweave;
   late Database db;
   DriveExportFile? exported;
-  String? attachedId;
+  PinTarget? pinned;
   Uint8List? chosen;
 
   setUpAll(() => registerFallbackValue(_FakeEvent()));
   setUp(() {
     bloc = _MockBulkImportBloc();
     db = getTestDb();
+    arweave = MockArweaveService();
     exported = null;
-    attachedId = null;
+    pinned = null;
     chosen = null;
   });
   tearDown(() => db.close());
@@ -68,8 +75,11 @@ void main() {
     );
 
     await tester.pumpWidget(
-      RepositoryProvider<DriveDao>.value(
-        value: db.driveDao,
+      MultiRepositoryProvider(
+        providers: [
+          RepositoryProvider<DriveDao>.value(value: db.driveDao),
+          RepositoryProvider<ArweaveService>.value(value: arweave),
+        ],
         child: ChangeNotifierProvider(
           create: (_) => ActivityTracker(),
           child: ArDriveTheme(
@@ -87,9 +97,17 @@ void main() {
                       child: BulkImportModal(
                         driveId: hasTarget ? 'drive-id' : null,
                         parentFolderId: hasTarget ? 'folder-id' : null,
+                        destination: const PinDestinationFolder(
+                          driveId: 'drive-id',
+                          folderId: 'folder-id',
+                          name: 'Photos',
+                        ),
                         onDriveExport: (file) => exported = file,
-                        onDriveId: (id) => attachedId = id,
                         pickFile: () async => chosen,
+                        pinStep: (target) {
+                          pinned = target;
+                          return const Text('pin step');
+                        },
                       ),
                     ),
                   ),
@@ -178,8 +196,7 @@ void main() {
     expect(find.text("That manifest couldn't be found."), findsOneWidget,
         reason: 'worded by the dialog, not the bloc');
     expect(find.text('The deployment was not found.'), findsNothing);
-    expect(find.text('Import'), findsWidgets);
-    expect(buttons(tester), ['Choose file', 'Cancel', 'Import']);
+    expect(buttons(tester), ['Choose file', 'Cancel', 'Continue']);
     expect(find.text('OK'), findsNothing);
   });
 
@@ -254,14 +271,19 @@ void main() {
     );
   });
 
-  // A deployment is an Arweave manifest, and Import takes any of them, so
-  // it says so (Phil, 2026-12-21).
-  testWidgets('it names what it takes: an Arweave manifest', (tester) async {
+  // A deployment is an Arweave manifest, and this takes any of them, so it
+  // says so (Phil, 2026-12-21). It keeps the word Pin.
+  testWidgets('it says what it takes and where it goes', (tester) async {
     await open(tester, const BulkImportInitial());
 
     expect(find.textContaining(RegExp('deployment', caseSensitive: false)),
         findsNothing);
-    expect(find.text('Arweave manifest or drive ID'), findsOneWidget);
+    expect(find.text('Pin or import'), findsOneWidget);
+    expect(find.textContaining('“Photos”'), findsOneWidget);
+    expect(find.text('ID or link'), findsOneWidget);
+    expect(
+        find.text('A file, folder, drive or Arweave manifest'), findsOneWidget);
+    expect(find.text('Or drop a file here'), findsOneWidget);
     expect(find.text('Choose file'), findsOneWidget);
   });
 
@@ -293,17 +315,32 @@ void main() {
     expect(tester.getBottomRight(importButton).dy, lessThanOrEqualTo(400));
   });
 
-  testWidgets('pressing Import holds the field and a second press adds nothing',
-      (tester) async {
-    await open(tester, const BulkImportInitial());
-    await tester.enterText(
-      find.byType(TextField).first,
-      'PmwoP4jL1ZQVAKGSCP2NmFCiwYbnUpKMPZmKGpKQwvE',
-    );
+  /// Gives what a lookup of [txId] says its Content-Type is.
+  void givenContentType(String txId, String? contentType) {
+    when(() => arweave.getSizeAndTypeOfDataTxs([txId]))
+        .thenAnswer((_) => Stream.value({
+              txId: DataTxSizeAndType(size: 10, contentType: contentType),
+            }));
+  }
 
-    final importButton = find.widgetWithText(ArDriveButtonNew, 'Import');
-    tester.widget<ArDriveButtonNew>(importButton).onPressed!();
+  Future<void> submit(WidgetTester tester, String text) async {
+    await tester.enterText(find.byType(TextField).first, text);
+    tester
+        .widget<ArDriveButtonNew>(
+            find.widgetWithText(ArDriveButtonNew, 'Continue'))
+        .onPressed!();
     await tester.pump();
+    await tester.pump();
+  }
+
+  const manifestTx = 'PmwoP4jL1ZQVAKGSCP2NmFCiwYbnUpKMPZmKGpKQwvE';
+
+  testWidgets(
+      'a manifest ID goes to the bloc; the field is held and a second press '
+      'adds nothing', (tester) async {
+    givenContentType(manifestTx, 'application/x.arweave-manifest+json');
+    await open(tester, const BulkImportInitial());
+    await submit(tester, manifestTx);
 
     // The bloc has not answered yet: the field is held, the button busy.
     expect(tester.widget<TextField>(find.byType(TextField).first).enabled,
@@ -312,6 +349,68 @@ void main() {
         tester.widgetList<ArDriveButtonNew>(find.byType(ArDriveButtonNew)).last;
     expect(last.isDisabled, isTrue);
     verify(() => bloc.add(any())).called(1);
+    expect(pinned, isNull);
+  });
+
+  testWidgets('any other transaction is one file to pin', (tester) async {
+    givenContentType(manifestTx, 'image/png');
+    await open(tester, const BulkImportInitial());
+    await submit(tester, manifestTx);
+    await tester.pumpAndSettle();
+
+    expect(pinned, isA<PinFileTarget>());
+    expect((pinned as PinFileTarget).id, manifestTx);
+    expect(find.text('pin step'), findsOneWidget);
+    verifyNever(() => bloc.add(any()));
+  });
+
+  testWidgets('a public drive ID or link pins the drive', (tester) async {
+    when(() => arweave.lookUpArFsId(_driveId))
+        .thenAnswer((_) async => const ArFsIdLookup(
+              kind: ArFsIdKind.drive,
+              driveId: _driveId,
+              ownerAddress: 'owner',
+              isPrivate: false,
+            ));
+    await open(tester, const BulkImportInitial());
+    await submit(tester, 'https://app.ardrive.io/#/drives/$_driveId');
+    await tester.pumpAndSettle();
+
+    expect(pinned, isA<PinTreeTarget>());
+    expect((pinned as PinTreeTarget).driveId, _driveId);
+    expect((pinned as PinTreeTarget).folderId, isNull);
+    verifyNever(() => bloc.add(any()));
+  });
+
+  testWidgets('a private drive ID says it can\'t be pinned', (tester) async {
+    when(() => arweave.lookUpArFsId(_driveId))
+        .thenAnswer((_) async => const ArFsIdLookup(
+              kind: ArFsIdKind.drive,
+              driveId: _driveId,
+              ownerAddress: 'owner',
+              isPrivate: true,
+            ));
+    await open(tester, const BulkImportInitial());
+    await submit(tester, _driveId);
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Only public drives, folders and files'),
+        findsOneWidget);
+    expect(pinned, isNull);
+  });
+
+  testWidgets('text that names nothing says so under the field',
+      (tester) async {
+    await open(tester, const BulkImportInitial());
+    await submit(tester, 'not an id');
+    await tester.pumpAndSettle();
+
+    expect(
+        find.text(
+            'This isn’t an ID, or a link to a file, folder, drive or manifest.'),
+        findsOneWidget);
+    verifyNever(() => arweave.lookUpArFsId(any()));
+    verifyNever(() => bloc.add(any()));
   });
 
   /// Chooses [bytes] the way the button does, and lets the real file and
@@ -352,18 +451,18 @@ void main() {
   group('a file', () {
     final publicExport =
         File('test/fixtures/drive_state/public-raw.bin').readAsBytesSync();
+    final privateExport = _privateExport();
 
-    testWidgets('a drive export closes this and hands the file to Attach',
+    testWidgets('a public drive export pins its drive, by its ID',
         (tester) async {
       await open(tester, const BulkImportInitial());
 
       await choose(tester, publicExport);
       await tester.pumpAndSettle();
 
-      expect(exported, isNotNull);
-      expect(exported!.driveId, _driveId);
-      expect(exported!.isPrivate, isFalse);
-      expect(find.byType(ArDriveStandardModalNew), findsNothing);
+      expect(pinned, isA<PinTreeTarget>());
+      expect((pinned as PinTreeTarget).driveId, _driveId);
+      expect(exported, isNull);
       verifyNever(() => bloc.add(any()));
     });
 
@@ -374,8 +473,24 @@ void main() {
       await drop(tester, [publicExport]);
       await tester.pumpAndSettle();
 
+      expect((pinned as PinTreeTarget).driveId, _driveId);
+    });
+
+    testWidgets(
+        'a private drive export can\'t be pinned, and Attach opens it from '
+        'the file', (tester) async {
+      await open(tester, const BulkImportInitial());
+
+      await choose(tester, privateExport);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('private drive’s export'), findsOneWidget);
+      expect(pinned, isNull);
+      await tester.tap(find.widgetWithText(ArDriveButtonNew, 'Attach drive'));
+      await tester.pumpAndSettle();
+
       expect(exported, isNotNull);
-      expect(exported!.driveId, _driveId);
+      expect(exported!.isPrivate, isTrue);
       expect(find.byType(ArDriveStandardModalNew), findsNothing);
     });
 
@@ -485,23 +600,33 @@ void main() {
       );
       verifyNever(() => bloc.add(any()));
     });
-
-    testWidgets('a drive ID in the box goes to Attach, not to the bloc',
-        (tester) async {
-      await open(tester, const BulkImportInitial());
-      await tester.enterText(find.byType(TextField).first, _driveId);
-
-      tester
-          .widget<ArDriveButtonNew>(
-              find.widgetWithText(ArDriveButtonNew, 'Import'))
-          .onPressed!();
-      await tester.pumpAndSettle();
-
-      expect(attachedId, _driveId);
-      expect(find.byType(ArDriveStandardModalNew), findsNothing);
-      verifyNever(() => bloc.add(any()));
-    });
   });
 }
 
 class _UnreadableFile extends Mock implements IOFile {}
+
+/// A private drive's export: the sealed body of the private fixture in the
+/// one-table `sealed` wrapper Export drive writes.
+Uint8List _privateExport() {
+  final sidecar = jsonDecode(
+      File('test/fixtures/drive_state/private-gzip.json').readAsStringSync());
+  final dir = Directory.systemTemp.createTempSync('pin-import-private');
+  try {
+    final path = '${dir.path}/export.sqlite';
+    final db = raw.sqlite3.open(path);
+    db.execute('CREATE TABLE sealed (owner TEXT NOT NULL, tags TEXT NOT NULL, '
+        'body BLOB NOT NULL)');
+    db.execute('INSERT INTO sealed (owner, tags, body) VALUES (?, ?, ?)', [
+      sidecar['reader']['ownerAddress'],
+      jsonEncode({
+        for (final t in sidecar['transaction']['tags'] as List)
+          t['name']: t['value'],
+      }),
+      File('test/fixtures/drive_state/private-gzip.bin').readAsBytesSync(),
+    ]);
+    db.dispose();
+    return File(path).readAsBytesSync();
+  } finally {
+    dir.deleteSync(recursive: true);
+  }
+}

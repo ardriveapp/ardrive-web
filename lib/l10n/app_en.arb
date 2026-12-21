@@ -7347,5 +7347,21 @@
   "exportLocatingBody": "Finding where each item is stored.",
   "@exportLocatingBody": {"description": "Export drive dialog"},
   "exportItemsNotLocated": "{count, plural, =1{1 item isn't on the network yet, so the export goes without its location.} other{{count} items aren't on the network yet, so the export goes without their locations.}}",
-  "@exportItemsNotLocated": {"description": "Export drive: items whose storage location is not known yet", "placeholders": {"count": {"type": "int"}}}
+  "@exportItemsNotLocated": {"description": "Export drive: items whose storage location is not known yet", "placeholders": {"count": {"type": "int"}}},
+  "pinOrImport": "Pin or import",
+  "@pinOrImport": {"description": "The New menu item and dialog that pins anything already on Arweave (a file, folder, drive or Arweave manifest, by ID, link or file) into the open folder. Keeps the word Pin."},
+  "pinOrImportBody": "Add files already on Arweave to “{folder}”. Nothing is uploaded again.",
+  "@pinOrImportBody": {"description": "Under the dialog title. {folder} is the open folder's name.", "placeholders": {"folder": {"type": "String"}}},
+  "pinOrImportIdLabel": "ID or link",
+  "@pinOrImportIdLabel": {"description": "Label of the field for an ID or link."},
+  "pinOrImportIdHelp": "A file, folder, drive or Arweave manifest",
+  "@pinOrImportIdHelp": {"description": "Under the ID field: what the ID can name."},
+  "pinOrImportDrop": "Or drop a file here",
+  "@pinOrImportDrop": {"description": "In the drop area under the ID field."},
+  "pinOrImportFileTypes": "An Arweave manifest, a CSV export or a drive export",
+  "@pinOrImportFileTypes": {"description": "In the drop area: the kinds of file it takes."},
+  "pinOrImportPrivateExport": "This is a private drive’s export. Its files are encrypted, so they can’t be pinned. Attach the drive to open it instead.",
+  "@pinOrImportPrivateExport": {"description": "When the file given is an encrypted export of a private drive."},
+  "pinOrImportNotAnId": "This isn’t an ID, or a link to a file, folder, drive or manifest.",
+  "@pinOrImportNotAnId": {"description": "Under the field when the text names nothing that can be pinned."}
 }

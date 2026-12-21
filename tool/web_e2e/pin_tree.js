@@ -1,4 +1,4 @@
-// Pinning a drive or folder: New pin and Pin to my drive, cases T-01 to T-06
+// Pinning a drive or folder: Pin or import and Pin to my drive, cases T-01 to T-06
 // of the 3.0 plan. See docs/WEB_E2E_TESTING.md, "Pinning".
 //
 //   PIN_DEST=<drive id> PIN_DEST_NAME=<its name> PIN_SOURCE=<drive id> \
@@ -15,7 +15,7 @@
 //   PIN_FOREIGN  another wallet's public drive, for Pin to my drive. Its
 //                review is canceled: nothing is written that points at
 //                someone else's data
-//   PIN_WRITE=0  stops New pin at its review too, so the run writes nothing
+//   PIN_WRITE=0  stops Pin or import at its review too, so the run writes nothing
 //
 // The one write is the copy of PIN_SOURCE: a few small metadata items, under
 // the 105 KiB the launch.js guard lets through, paid from the free allowance
@@ -165,11 +165,11 @@ const WRITE = process.env.PIN_WRITE !== '0';
   };
   const openNewPin = async () => {
     await press('New');
-    await check('New pin in the New menu', await until(() => has('New pin')));
+    await check('Pin or import in the New menu', await until(() => has('Pin or import')));
     // T-01: the old item is gone.
     await check('no New file pin', !(await has('New file pin')));
-    await press('New pin');
-    await check('New pin opens', await until(() => has('Drive, folder or file ID, or a link')));
+    await press('Pin or import');
+    await check('Pin or import opens', await until(() => has('ID or link')));
   };
 
   await page.setViewportSize({ width: 1440, height: 900 });

@@ -8918,5 +8918,13 @@
   "exportAction": "导出",
   "exportingTitle": "正在导出",
   "exportLocatingBody": "正在查找每个项目的存储位置。",
-  "exportItemsNotLocated": "{count, plural, other{{count} 个项目尚未上链，因此导出不包含它们的位置。}}"
+  "exportItemsNotLocated": "{count, plural, other{{count} 个项目尚未上链，因此导出不包含它们的位置。}}",
+  "pinOrImport": "固定或导入",
+  "pinOrImportBody": "将已在 Arweave 上的文件添加到“{folder}”。不会重新上传任何内容。",
+  "pinOrImportIdLabel": "ID 或链接",
+  "pinOrImportIdHelp": "文件、文件夹、网盘或 Arweave 清单",
+  "pinOrImportDrop": "或将文件拖放到此处",
+  "pinOrImportFileTypes": "Arweave 清单、CSV 导出文件或网盘导出文件",
+  "pinOrImportPrivateExport": "这是私有网盘的导出文件。其中的文件已加密，无法固定。请改为关联该网盘来打开它。",
+  "pinOrImportNotAnId": "这不是 ID，也不是指向文件、文件夹、网盘或清单的链接。"
 }

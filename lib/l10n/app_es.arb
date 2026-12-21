@@ -8918,5 +8918,13 @@
   "exportAction": "Exportar",
   "exportingTitle": "Exportando",
   "exportLocatingBody": "Buscando dónde está guardado cada elemento.",
-  "exportItemsNotLocated": "{count, plural, =1{1 elemento aún no está en la red, así que la exportación no incluye su ubicación.} other{{count} elementos aún no están en la red, así que la exportación no incluye sus ubicaciones.}}"
+  "exportItemsNotLocated": "{count, plural, =1{1 elemento aún no está en la red, así que la exportación no incluye su ubicación.} other{{count} elementos aún no están en la red, así que la exportación no incluye sus ubicaciones.}}",
+  "pinOrImport": "Fijar o importar",
+  "pinOrImportBody": "Añade a “{folder}” archivos que ya están en Arweave. No se vuelve a subir nada.",
+  "pinOrImportIdLabel": "ID o enlace",
+  "pinOrImportIdHelp": "Un archivo, carpeta, unidad o manifiesto de Arweave",
+  "pinOrImportDrop": "O suelta un archivo aquí",
+  "pinOrImportFileTypes": "Un manifiesto de Arweave, una exportación CSV o una exportación de unidad",
+  "pinOrImportPrivateExport": "Es la exportación de una unidad privada. Sus archivos están cifrados, así que no se pueden fijar. Adjunta la unidad para abrirla.",
+  "pinOrImportNotAnId": "No es un ID ni un enlace a un archivo, carpeta, unidad o manifiesto."
 }
