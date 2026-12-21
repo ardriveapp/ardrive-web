@@ -74,8 +74,50 @@ class ItemLocator {
     if (unknown.isNotEmpty && !(isCanceled?.call() ?? false)) {
       final asked = await _bundledInOf(unknown, isCanceled);
       await _placeAll(ids, asked, found, bundlesTried, onProgress, isCanceled);
+
+      // GraphQL doesn't index every item a gateway serves (thumbnails often
+      // go missing). The gateway can still say which root holds one, and
+      // that root's header then places and checks it like any other item.
+      // One nested deeper than its root stays unrecorded: its own bundle is
+      // not known.
+      final unindexed = [
+        for (final id in unknown)
+          if (!found.containsKey(id) && !asked.containsKey(id)) id,
+      ];
+      if (unindexed.isNotEmpty && !(isCanceled?.call() ?? false)) {
+        final roots = await _rootsOf(unindexed, isCanceled);
+        await _placeAll(
+            ids, roots, found, bundlesTried, onProgress, isCanceled);
+      }
     }
     return found.values.toList();
+  }
+
+  /// The root transaction of each of [ids], from the gateway's offsets: null
+  /// for one that is a transaction itself. An ID the gateway doesn't know is
+  /// left out.
+  Future<Map<String, String?>> _rootsOf(
+    List<String> ids,
+    bool Function()? isCanceled,
+  ) async {
+    final roots = <String, String?>{};
+    var next = 0;
+    Future<void> worker() async {
+      while (next < ids.length) {
+        if (isCanceled?.call() ?? false) return;
+        final id = ids[next++];
+        final offsets = await _getJson(_gateway.resolve('ar-io/offsets/$id'));
+        final root = offsets?['rootTxId'];
+        if (root is String && root.isNotEmpty) {
+          roots[id] = root == id ? null : root;
+        }
+      }
+    }
+
+    await Future.wait([
+      for (var i = 0; i < min(concurrency, ids.length); i++) worker(),
+    ]);
+    return roots;
   }
 
   Future<void> _placeAll(

@@ -109,6 +109,17 @@ An item with no `bundledIn` is an Arweave transaction: `rootTxId = id`,
 `rootOffset = 0`, `size` = its data size, `weaveOffset` from
 `/tx/{id}/offset` as above.
 
+### 3.3a Items GraphQL doesn't index
+
+A gateway serves some items GraphQL never lists (thumbnails often). For an
+ID GraphQL doesn't return, `/ar-io/offsets/{id}` still names its root
+transaction. The root is then placed as a bundle (§3.2): when its header
+lists the item, the item is placed and checked like any other, with
+`bundledIn` the root. One nested deeper than its root gets no record, since
+its own bundle isn't known. Measured on New Test Drive (2026-12-21): a
+thumbnail GraphQL doesn't list, placed in a 15,000-item root at the offsets
+the gateway reports.
+
 ### 3.4 Items not found yet
 
 A bundle only minutes old may not be indexed: `/ar-io/offsets` answers 404

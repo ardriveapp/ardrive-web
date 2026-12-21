@@ -266,6 +266,47 @@ void main() {
     expect(found, isEmpty);
   });
 
+  group('an item GraphQL does not index', () {
+    test('is placed through the root the gateway names, by its header',
+        () async {
+      final gateway = FakeGateway()
+        ..offsets['A' * 43] = {'rootTxId': 'L1'}
+        ..headers['L1'] = header([('${'C' * 42}A', 20), ('A' * 43, 50)])
+        ..offsets['L1'] = {'rootTxId': 'L1', 'dataArweaveStartOffset': 4001};
+
+      final found = await gateway.locator().locate({'A' * 43});
+
+      final l = found.single;
+      expect(l.id, 'A' * 43);
+      expect(l.bundledIn, 'L1');
+      expect(l.rootTxId, 'L1');
+      expect(l.rootOffset, 32 + 2 * 64 + 20);
+      expect(l.weaveOffset, 4001 + 32 + 2 * 64 + 20);
+      expect(l.verified, isTrue);
+    });
+
+    test('nested deeper than its root, is left out', () async {
+      final gateway = FakeGateway()
+        ..offsets['A' * 43] = {'rootTxId': 'ROOT'}
+        // The root lists the bundle that holds the item, not the item.
+        ..headers['ROOT'] = header([('${'B' * 42}A', 500)])
+        ..offsets['ROOT'] = {'rootTxId': 'ROOT', 'dataArweaveStartOffset': 1};
+
+      expect(await gateway.locator().locate({'A' * 43}), isEmpty);
+    });
+
+    test('that is a transaction itself, is placed as one', () async {
+      final gateway = FakeGateway()
+        ..offsets['T' * 43] = {'rootTxId': 'T' * 43}
+        ..txOffsets['T' * 43] = {'offset': '1100', 'size': '100'};
+
+      final l = (await gateway.locator().locate({'T' * 43})).single;
+      expect(l.bundledIn, isNull);
+      expect(l.rootTxId, 'T' * 43);
+      expect(l.weaveOffset, 1001);
+    });
+  });
+
   test('a rate limit is tried again', () async {
     final gateway = vectorGateway()..failFirst = 2;
 
