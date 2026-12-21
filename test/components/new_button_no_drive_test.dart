@@ -437,7 +437,8 @@ void main() {
     });
 
     /// Pinning a file never needed a balance, and still does not.
-    testWidgets('offers Pin or import to a wallet that cannot pay', (tester) async {
+    testWidgets('offers Pin or import to a wallet that cannot pay',
+        (tester) async {
       when(() => profileCubit.state).thenReturn(
         ProfileLoggedIn(user: fakeUserJson, useTurbo: false),
       );
