@@ -8843,7 +8843,7 @@
   "@pinTreeNotFound": {"description": "The source wasn't found, or is hidden."},
   "pinTreeIncomplete": "{count, plural, other{{count} 件を読み込めなかったため、何もピン留めしていません。数分後にもう一度お試しください。}}",
   "@pinTreeIncomplete": {"description": "Some items of the source couldn't be read after three passes: a pin never copies part of a tree."},
-  "pinTreePending": "この 1 時間以内に変更されたため、最新の項目をまだ読み込めません。後でもう一度お試しください。",
+  "pinTreePending": "最新の項目の一部をまだ読み込めないため、今コピーするとそれらが含まれません。後でもう一度お試しください。",
   "@pinTreePending": {"description": "The source has items not yet in a block: a copy now would miss them."},
   "pinTreeUnreachable": "ネットワークに接続できなかったため、何もピン留めしていません。",
   "@pinTreeUnreachable": {"description": "Reading the source failed."},

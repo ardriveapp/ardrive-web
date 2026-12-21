@@ -11,6 +11,7 @@ import 'package:ardrive/drive_state/domain/drive_state_entity.dart';
 import 'package:ardrive/entities/drive_signature.dart';
 import 'package:ardrive/entities/drive_signature_type.dart';
 import 'package:ardrive/entities/entities.dart';
+import 'package:ardrive/pin_tree/domain/pin_tree_freshness.dart';
 import 'package:ardrive/entities/snapshot_entity.dart';
 import 'package:ardrive/locked_drives/domain/drive_unlocker.dart';
 import 'package:ardrive/locked_drives/domain/locked_drive.dart';
@@ -2100,26 +2101,28 @@ class ArweaveService {
     return null;
   }
 
-  /// How many of [ownerAddress]'s files and folders in [driveId] are not in
-  /// a block yet, up to 100.
+  /// [ownerAddress]'s files and folders in [driveId] that are not in a
+  /// block yet, and with [minedAbove], those mined above that height too.
   ///
   /// Sync reads a drive up to the current block, so these are the entities a
-  /// fresh read of someone else's drive can't see yet: what a pinned copy
-  /// would miss. Asked with only a lower block bound, the one shape of the
-  /// query a gateway answers with unmined transactions included (with an
+  /// fresh read of someone else's drive may not have seen: what a pinned
+  /// copy could miss. Asked with only a lower block bound, the one shape of
+  /// the query a gateway answers with unmined transactions included (with an
   /// upper bound, or none, it leaves them out); newest first, so they come
-  /// before the rest. With [minedAbove], entities mined above that height
-  /// count too.
-  Future<int> countUnminedDriveEntities(
+  /// before the rest, and paged until the answers reach [minedAbove].
+  /// Throws a [StateError] past [maxPages] pages: too many to say.
+  Future<List<RecentDriveEntity>> recentDriveEntities(
     String driveId,
     String ownerAddress, {
     int? minedAbove,
+    int maxPages = 20,
   }) async {
     const query = r'''
-query UnminedDriveEntities($driveId: String!, $owner: String!) {
+query RecentDriveEntities($driveId: String!, $owner: String!, $after: String) {
   transactions(
     owners: [$owner]
     first: 100
+    after: $after
     sort: HEIGHT_DESC
     tags: [
       { name: "Drive-Id", values: [$driveId] }
@@ -2127,30 +2130,76 @@ query UnminedDriveEntities($driveId: String!, $owner: String!) {
     ]
     block: { min: 0 }
   ) {
-    edges { node { id block { height } } }
+    edges { cursor node { id block { height } tags { name value } } }
   }
 }''';
-    final response = await _httpClient
-        .post(
-          Uri.parse(_graphqlUrl),
-          headers: {'content-type': 'application/json'},
-          body: jsonEncode({
-            'query': query,
-            'variables': {'driveId': driveId, 'owner': ownerAddress},
-          }),
-        )
-        .timeout(const Duration(seconds: 30));
-    if (response.statusCode != 200) {
-      throw StateError('GraphQL answered ${response.statusCode}');
+    final found = <RecentDriveEntity>[];
+    String? after;
+    for (var page = 0; page < maxPages; page++) {
+      final response = await _httpClient
+          .post(
+            Uri.parse(_graphqlUrl),
+            headers: {'content-type': 'application/json'},
+            body: jsonEncode({
+              'query': query,
+              'variables': {
+                'driveId': driveId,
+                'owner': ownerAddress,
+                'after': after,
+              },
+            }),
+          )
+          .timeout(const Duration(seconds: 30));
+      if (response.statusCode != 200) {
+        throw StateError('GraphQL answered ${response.statusCode}');
+      }
+      final transactions =
+          jsonDecode(response.body)['data']['transactions'] as Map;
+      final edges = transactions['edges'] as List<dynamic>;
+      var reachedOlder = false;
+      for (final edge in edges) {
+        final node = edge['node'] as Map;
+        final block = node['block'] as Map?;
+        final height = block?['height'] as int?;
+        final pending = height == null;
+        if (!pending && (minedAbove == null || height <= minedAbove)) {
+          // Newest first: everything after this is older still.
+          reachedOlder = true;
+          break;
+        }
+        final tags = {
+          for (final tag in (node['tags'] as List<dynamic>? ?? const []))
+            tag['name'] as String: tag['value'] as String,
+        };
+        final type = tags[EntityTag.entityType] ?? '';
+        found.add(RecentDriveEntity(
+          txId: node['id'] as String,
+          entityType: type,
+          entityId: type == 'folder'
+              ? tags[EntityTag.folderId]
+              : tags[EntityTag.fileId],
+          parentFolderId: tags[EntityTag.parentFolderId],
+          pending: pending,
+          blockHeight: height,
+        ));
+      }
+      // A short page is the last. hasNextPage isn't trusted: a gateway that
+      // says false too early would end the walk with items unseen.
+      if (reachedOlder || edges.length < 100) return found;
+      after = (edges.last as Map)['cursor'] as String?;
+      if (after == null) return found;
     }
-    final edges = (jsonDecode(response.body)['data']['transactions']['edges']
-        as List<dynamic>);
-    return edges.where((e) {
-      final block = e['node']['block'];
-      if (block == null) return true;
-      return minedAbove != null && (block['height'] as int) > minedAbove;
-    }).length;
+    throw StateError('More than $maxPages pages of new items in $driveId');
   }
+
+  /// How many entities [recentDriveEntities] finds.
+  Future<int> countUnminedDriveEntities(
+    String driveId,
+    String ownerAddress, {
+    int? minedAbove,
+  }) async =>
+      (await recentDriveEntities(driveId, ownerAddress, minedAbove: minedAbove))
+          .length;
 
   /// Whether the newest metadata [getLatestDriveEntityWithId] read for a
   /// drive carries a `Drive-Key-Id`: only then has its password changed.

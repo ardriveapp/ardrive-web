@@ -8843,7 +8843,7 @@
   "@pinTreeNotFound": {"description": "The source wasn't found, or is hidden."},
   "pinTreeIncomplete": "{count, plural, other{有 {count} 項無法讀取，因此未固定任何內容。請幾分鐘後再試。}}",
   "@pinTreeIncomplete": {"description": "Some items of the source couldn't be read after three passes: a pin never copies part of a tree."},
-  "pinTreePending": "它在過去一小時內有更改，最新的項目還無法讀取。請稍後再試。",
+  "pinTreePending": "它的部分最新項目還無法讀取，現在複製會遺漏它們。請稍後再試。",
   "@pinTreePending": {"description": "The source has items not yet in a block: a copy now would miss them."},
   "pinTreeUnreachable": "無法連接網絡，因此未固定任何內容。",
   "@pinTreeUnreachable": {"description": "Reading the source failed."},
