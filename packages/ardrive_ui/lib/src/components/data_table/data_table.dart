@@ -678,8 +678,15 @@ class _ArDriveDataTableState<T extends IndexedItem>
             }
           }
 
+          final dropped =
+              temp.length != currentMultiSelectBox.selectedItems.length;
           currentMultiSelectBox.clear();
           currentMultiSelectBox.addAll(temp);
+          // A ticked row that left the list (moved, hidden) leaves the
+          // caller's selection too, or its bulk actions would act on it.
+          if (dropped) {
+            _afterBuild(() => widget.onSelectedRows?.call(_multiSelectBoxes));
+          }
         }
 
         // The selected row too, or Enter opens the copy it replaced: a file

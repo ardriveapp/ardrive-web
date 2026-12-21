@@ -8,7 +8,10 @@ import 'package:ardrive/drive_state/data/drive_state_discovery.dart';
 import 'package:ardrive/drive_state/data/drive_state_import.dart';
 import 'package:ardrive/drive_state/data/drive_state_sync_source.dart';
 import 'package:ardrive/pin_tree/data/source_database.dart';
+import 'package:ardrive/pin_tree/domain/pin_tree_freshness.dart';
 import 'package:ardrive/pin_tree/domain/pin_tree_plan.dart';
+import 'package:ardrive/models/models.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/sync/data/snapshot_validation_service.dart';
 import 'package:ardrive/sync/domain/repositories/sync_repository.dart';
@@ -53,7 +56,8 @@ class PinTreeSourceIncomplete extends PinTreeReadException {
 
 /// Some of the source's items were written so recently they aren't in a
 /// block yet, and a read can't see them: a copy now would miss them. They
-/// are usually in one within the hour.
+/// are usually in one within the hour. Only items in the tree being pinned
+/// count: the rest of the drive can't make the copy incomplete.
 class PinTreeSourcePending extends PinTreeReadException {
   const PinTreeSourcePending(this.pendingCount);
   final int pendingCount;
@@ -177,43 +181,52 @@ class PinTreeReader {
       ),
     );
 
+    final db = source.db;
+    final rootFolderId = folderId ?? drive.rootFolderId!;
     // The read's lower edge: an item mined above it may have been pending
     // when sync passed, and so not read.
-    final readFrom = await arweave.getCurrentBlockHeight();
-    var unread = 0;
-    for (var attempt = 1; attempt <= maxAttempts; attempt++) {
-      SyncProgress? last;
-      await for (final progress in sync.syncSingleDrive(
-          driveId: driveId, cancellationToken: cancel)) {
-        last = progress;
-        onProgress?.call(PinTreeReadProgress(
-          itemsRead: progress.entitiesSynced,
-          itemsTotal: progress.numberOfEntities,
-          attempt: attempt,
-        ));
+    var readFrom = await arweave.getCurrentBlockHeight();
+    for (var pass = 1;; pass++) {
+      final read = await _syncDrive(sync, driveId, onProgress, cancel);
+      if (!read) return null;
+
+      // Asked after the read: anything still pending, or mined since the
+      // read began, may be missing from it. Only what lands in the tree
+      // being pinned matters: the rest of a drive someone is still adding
+      // to can't make this copy incomplete.
+      final recent = await arweave.recentDriveEntities(
+        driveId,
+        drive.ownerAddress,
+        minedAbove: readFrom,
+      );
+      final missed = folderId == null
+          ? recent
+          : await _recentInTree(source, driveId, rootFolderId, recent);
+      switch (PinTreeFreshness.of(missed, pass: pass, maxPasses: maxAttempts)) {
+        case PinTreeFreshness.complete:
+          break;
+        case PinTreeFreshness.notYet:
+          logger.w('Pin source: ${missed.length} new items in the tree');
+          throw PinTreeSourcePending(missed.length);
+        case PinTreeFreshness.readAgain:
+          logger.i('Pin source: ${missed.length} new items, reading again');
+          readFrom = await arweave.getCurrentBlockHeight();
+          // From just below the oldest of them: sync would otherwise start
+          // where it stopped, past an item indexed late in an older block.
+          final from = PinTreeFreshness.readAgainFrom(missed);
+          final saved = (await driveDao.driveById(driveId: driveId).getSingle())
+              .lastBlockHeight;
+          if (from != null && saved != null && from < saved) {
+            await driveDao.writeToDrive(DrivesCompanion(
+              id: Value(driveId),
+              lastBlockHeight: Value(from < 0 ? 0 : from),
+            ));
+          }
+          continue;
       }
-      if (cancel?.isCancelled ?? false) return null;
-      if (last != null && last.failedDriveIds.contains(driveId)) {
-        throw PinTreeSourceUnreachable(
-          last.errorMessages[driveId] ?? 'the drive could not be read',
-        );
-      }
-      unread = last?.skippedEntityCount ?? 0;
-      if (unread == 0) break;
-      logger.w('Pin source: $unread items unread on read $attempt');
+      break;
     }
-    if (unread > 0) throw PinTreeSourceIncomplete(unread);
 
-    // Asked after the read: anything still pending, or mined since the read
-    // began, may be missing from it. A later try reads it.
-    final pending = await arweave.countUnminedDriveEntities(
-      driveId,
-      drive.ownerAddress,
-      minedAbove: readFrom,
-    );
-    if (pending > 0) throw PinTreeSourcePending(pending);
-
-    final db = source.db;
     final allFolders = await (db.select(db.folderEntries)
           ..where((f) => f.driveId.equals(driveId)))
         .get();
@@ -221,7 +234,6 @@ class PinTreeReader {
           ..where((f) => f.driveId.equals(driveId)))
         .get();
 
-    final rootFolderId = folderId ?? drive.rootFolderId!;
     final rootFolder =
         allFolders.where((f) => f.id == rootFolderId).firstOrNull;
     if (rootFolder == null || rootFolder.isHidden) {
@@ -242,6 +254,72 @@ class PinTreeReader {
     final ghosts = [rootFolder, ...tree.folders].where((f) => f.isGhost);
     if (ghosts.isNotEmpty) throw PinTreeSourceIncomplete(ghosts.length);
     return tree;
+  }
+
+  /// Reads [driveId] with [sync], again for what it skipped, up to
+  /// [maxAttempts] reads. False when canceled.
+  Future<bool> _syncDrive(
+    SyncRepository sync,
+    String driveId,
+    void Function(PinTreeReadProgress progress)? onProgress,
+    SyncCancellationToken? cancel,
+  ) async {
+    var unread = 0;
+    for (var attempt = 1; attempt <= maxAttempts; attempt++) {
+      SyncProgress? last;
+      await for (final progress in sync.syncSingleDrive(
+          driveId: driveId, cancellationToken: cancel)) {
+        last = progress;
+        onProgress?.call(PinTreeReadProgress(
+          itemsRead: progress.entitiesSynced,
+          itemsTotal: progress.numberOfEntities,
+          attempt: attempt,
+        ));
+      }
+      if (cancel?.isCancelled ?? false) return false;
+      if (last != null && last.failedDriveIds.contains(driveId)) {
+        throw PinTreeSourceUnreachable(
+          last.errorMessages[driveId] ?? 'the drive could not be read',
+        );
+      }
+      unread = last?.skippedEntityCount ?? 0;
+      if (unread == 0) break;
+      logger.w('Pin source: $unread items unread on read $attempt');
+    }
+    if (unread > 0) throw PinTreeSourceIncomplete(unread);
+    return true;
+  }
+
+  /// The items of [recent] that change the tree under [rootFolderId] as read
+  /// so far. Its hidden folders and files count too: one unhidden since is
+  /// part of the tree again.
+  Future<List<RecentDriveEntity>> _recentInTree(
+    SourceDatabase source,
+    String driveId,
+    String rootFolderId,
+    List<RecentDriveEntity> recent,
+  ) async {
+    final db = source.db;
+    final folders = await (db.select(db.folderEntries)
+          ..where((f) => f.driveId.equals(driveId)))
+        .get();
+    final files = await (db.select(db.fileEntries)
+          ..where((f) => f.driveId.equals(driveId)))
+        .get();
+    final folderIds = folderTreeIds(
+      rootFolderId: rootFolderId,
+      folders: [
+        for (final f in folders) (id: f.id, parentFolderId: f.parentFolderId)
+      ],
+    );
+    return recentInTree(
+      recent: recent,
+      folderIds: folderIds,
+      fileIds: {
+        for (final f in files)
+          if (folderIds.contains(f.parentFolderId)) f.id,
+      },
+    );
   }
 
   /// The drive's `Drive-Privacy`, readable without its key, or null when no

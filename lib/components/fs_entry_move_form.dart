@@ -22,6 +22,7 @@ Future<void> promptToMove(
   BuildContext parentContext, {
   required String driveId,
   required List<ArDriveDataTableItem> selectedItems,
+  bool endsSelection = false,
 }) {
   return showArDriveDialog(
     parentContext,
@@ -44,13 +45,17 @@ Future<void> promptToMove(
           value: parentContext.read<DriveDetailCubit>(),
         )
       ],
-      child: const FsEntryMoveForm(),
+      child: FsEntryMoveForm(endsSelection: endsSelection),
     ),
   );
 }
 
 class FsEntryMoveForm extends StatefulWidget {
-  const FsEntryMoveForm({super.key});
+  const FsEntryMoveForm({super.key, this.endsSelection = false});
+
+  /// Moving the ticked rows ends the selection once the move is submitted.
+  /// A move of one item from its own menu leaves the ticks alone.
+  final bool endsSelection;
 
   @override
   State<FsEntryMoveForm> createState() => _FsEntryMoveFormState();
@@ -107,7 +112,9 @@ class _FsEntryMoveFormState extends State<FsEntryMoveForm> {
                 context.read<GlobalHideBloc>().state is ShowingHiddenItems,
           ),
         );
-    context.read<DriveDetailCubit>().forceDisableMultiselect = true;
+    if (widget.endsSelection) {
+      context.read<DriveDetailCubit>().forceDisableMultiselect = true;
+    }
   }
 
   void _skipConflicts(BuildContext context, FsEntryMoveNameConflict state) {

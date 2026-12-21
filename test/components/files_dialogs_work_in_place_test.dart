@@ -572,7 +572,8 @@ void main() {
 
     tearDown(() => states.close());
 
-    Future<void> open(WidgetTester tester) async {
+    Future<void> open(WidgetTester tester,
+        {bool endsSelection = false, DriveDetailCubit? cubit}) async {
       final hide = _MockGlobalHide();
       whenListen(
         hide,
@@ -585,11 +586,41 @@ void main() {
           providers: [
             BlocProvider<FsEntryMoveBloc>.value(value: bloc),
             BlocProvider<GlobalHideBloc>.value(value: hide),
-            BlocProvider<DriveDetailCubit>.value(value: MockDriveDetailCubit()),
+            BlocProvider<DriveDetailCubit>.value(
+                value: cubit ?? MockDriveDetailCubit()),
           ],
-          child: const FsEntryMoveForm(),
+          child: FsEntryMoveForm(endsSelection: endsSelection),
         ),
       );
+    }
+
+    for (final endsSelection in [false, true]) {
+      testWidgets(
+          endsSelection
+              ? 'moving the ticked rows ends the selection'
+              : 'moving one item from its own menu keeps the ticks',
+          (tester) async {
+        final cubit = MockDriveDetailCubit();
+        whenListen(bloc, states.stream,
+            initialState: FsEntryMoveLoadSuccess(
+              viewingRootFolder: true,
+              viewingFolder: loaded.viewingFolder,
+              itemsToMove: [
+                createMockFileDataTableItem(parentFolderId: 'Photos')
+              ],
+            ));
+        await open(tester, endsSelection: endsSelection, cubit: cubit);
+        await tester.tap(find.text('Move here'));
+        await tester.pump();
+        // The form's guard against a move that never answers.
+        await tester.pump(const Duration(seconds: 11));
+
+        if (endsSelection) {
+          verify(() => cubit.forceDisableMultiselect = true).called(1);
+        } else {
+          verifyNever(() => cubit.forceDisableMultiselect = true);
+        }
+      });
     }
 
     testWidgets('the picker is a standard dialog with standard actions',

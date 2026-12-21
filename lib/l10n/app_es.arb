@@ -8851,7 +8851,7 @@
   "@pinTreeNotFound": {"description": "The source wasn't found, or is hidden."},
   "pinTreeIncomplete": "{count, plural, =1{No se pudo leer 1 elemento, así que no se fijó nada. Inténtalo de nuevo en unos minutos.} other{No se pudieron leer {count} elementos, así que no se fijó nada. Inténtalo de nuevo en unos minutos.}}",
   "@pinTreeIncomplete": {"description": "Some items of the source couldn't be read after three passes: a pin never copies part of a tree."},
-  "pinTreePending": "Se cambió en la última hora y sus elementos más recientes aún no se pueden leer. Inténtalo más tarde.",
+  "pinTreePending": "Algunos de sus elementos más recientes aún no se pueden leer, así que una copia ahora los omitiría. Inténtalo más tarde.",
   "@pinTreePending": {"description": "The source has items not yet in a block: a copy now would miss them."},
   "pinTreeUnreachable": "No se pudo conectar con la red, así que no se fijó nada.",
   "@pinTreeUnreachable": {"description": "Reading the source failed."},
