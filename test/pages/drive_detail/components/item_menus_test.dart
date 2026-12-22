@@ -73,6 +73,15 @@ void main() {
       );
 
   /// The menu's labels, a divider as '|'.
+  // An unavailable item wears its reason as a tooltip around the tile.
+  ArDriveDropdownItemTile tileOf(ArDriveDropdownItem item) {
+    final content = item.content;
+    return (content is ArDriveTooltip ? content.child : content)
+        as ArDriveDropdownItemTile;
+  }
+
+  late List<ArDriveDropdownItem> lastItems;
+
   Future<List<String>> labels(
     WidgetTester tester,
     List<ArDriveDropdownItem> Function(BuildContext context) build,
@@ -93,9 +102,9 @@ void main() {
         ),
       ),
     );
+    lastItems = items;
     return [
-      for (final item in items)
-        item.isDivider ? '|' : (item.content as ArDriveDropdownItemTile).name,
+      for (final item in items) item.isDivider ? '|' : tileOf(item).name,
     ];
   }
 
@@ -201,8 +210,11 @@ void main() {
       );
     });
 
-    testWidgets('not synced on this device: nothing that reads its contents',
-        (tester) async {
+    // A menu that changes shape loses the person who learned it: an item
+    // that disappeared before a sync read as gone for good.
+    testWidgets(
+        'not synced on this device: the same menu, what reads its contents '
+        'greyed with the reason', (tester) async {
       expect(
         await labels(
           tester,
@@ -215,8 +227,44 @@ void main() {
             onMoreInfo: () {},
           ),
         ),
-        ['Share drive', '|', 'Hide', '|', 'Sync this drive', '|', 'More info'],
+        [
+          'Share drive',
+          '|',
+          'Download',
+          'Export drive',
+          '|',
+          'Rename drive',
+          'Create snapshot',
+          'Make thumbnails',
+          'Hide',
+          '|',
+          'Sync this drive',
+          'Full resync this drive',
+          '|',
+          'More info',
+        ],
       );
+      final unavailable = {
+        for (final item in lastItems.where((i) => !i.isDivider))
+          if (item.content is ArDriveTooltip)
+            tileOf(item).name: (item.content as ArDriveTooltip).message,
+      };
+      expect(unavailable, {
+        for (final name in [
+          'Download',
+          'Export drive',
+          'Rename drive',
+          'Create snapshot',
+          'Make thumbnails',
+          'Full resync this drive',
+        ])
+          name: 'Available once this drive syncs',
+      });
+      for (final item in lastItems.where((i) => !i.isDivider)) {
+        final greyed = unavailable.containsKey(tileOf(item).name);
+        expect(tileOf(item).isDisabled, greyed, reason: tileOf(item).name);
+        expect(item.onClick == null, greyed, reason: tileOf(item).name);
+      }
     });
 
     testWidgets('in its own details: no More info, no trailing divider',

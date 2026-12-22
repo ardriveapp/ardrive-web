@@ -365,6 +365,7 @@
       }
     }
   },
+  "driveMenuNeedsSync": "Disponible cuando esta unidad se sincronice",
   "syncThisDrive": "Sincronizar esta unidad",
   "@syncThisDrive": {
     "description": "Menu option to sync only the current drive"
