@@ -190,7 +190,6 @@ const _legacyCasts = <String, int>{
   'lib/blocs/upload/payment_method/bloc/upload_payment_method_bloc.dart': 2,
   'lib/blocs/upload/upload_cubit.dart': 19,
   'lib/components/details_panel.dart': 1,
-  'lib/components/pin_file_dialog.dart': 1,
   'lib/components/profile_card.dart': 1,
   'lib/components/upload_form.dart': 2,
   'lib/drive_explorer/multi_thumbnail_creation/bloc/multi_thumbnail_creation_bloc.dart':
