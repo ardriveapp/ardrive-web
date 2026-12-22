@@ -637,7 +637,8 @@ class PublicationRepository {
     var publicationVersion = 0;
     var privateApps = 0;
     // A read that failed (a 503, a timeout) says nothing about what the
-    // release supports: such a release is not remembered.
+    // release supports: it is thrown, so the dialog says to try again rather
+    // than that the release can't open pages.
     final capabilitiesId =
         (paths[publicationCapabilitiesPath] as Map?)?['id'] as String?;
     if (capabilitiesId != null) {
@@ -647,8 +648,12 @@ class PublicationRepository {
         if (declared is int && declared >= 1) publicationVersion = declared;
         final apps = capabilities['privateApps'];
         if (apps is int && apps >= privateAppsCapability) privateApps = apps;
+      } on PublicationReadException {
+        logger.w('[publication] the release capabilities could not be read');
+        rethrow;
       } catch (e) {
-        if (e is PublicationReadException) incomplete = true;
+        // A file that reads but isn't what it should be: the release declares
+        // nothing, so it opens no page.
         logger.w('[publication] the release has unreadable capabilities');
       }
     }
