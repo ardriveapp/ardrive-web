@@ -1265,7 +1265,6 @@ AppConfig getFakeConfig() => AppConfig(
       allowedDataItemSizeForTurbo: 500,
       stripePublishableKey: '',
       useTurboUpload: true,
-      useTurboPayment: true,
       arweaveGatewayForDataRequest: const SelectedGateway(
         label: 'Turbo Gateway',
         url: 'https://turbo-gateway.com',
@@ -1276,7 +1275,6 @@ AppConfig getFakeConfigForDisabledTurbo() => AppConfig(
       allowedDataItemSizeForTurbo: 500,
       stripePublishableKey: '',
       useTurboUpload: false,
-      useTurboPayment: false,
       arweaveGatewayForDataRequest: const SelectedGateway(
         label: 'Turbo Gateway',
         url: 'https://turbo-gateway.com',

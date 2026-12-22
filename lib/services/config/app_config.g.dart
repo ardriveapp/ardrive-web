@@ -16,7 +16,6 @@ AppConfig _$AppConfigFromJson(Map<String, dynamic> json) => AppConfig(
                   json['defaultArweaveGatewayForDataRequest']
                       as Map<String, dynamic>),
       useTurboUpload: json['useTurboUpload'] as bool? ?? false,
-      useTurboPayment: json['useTurboPayment'] as bool? ?? false,
       defaultTurboUploadUrl: json['defaultTurboUploadUrl'] as String?,
       defaultTurboPaymentUrl: json['defaultTurboPaymentUrl'] as String?,
       allowedDataItemSizeForTurbo: json['allowedDataItemSizeForTurbo'] as int,
@@ -52,7 +51,6 @@ Map<String, dynamic> _$AppConfigToJson(AppConfig instance) => <String, dynamic>{
       'defaultArweaveGatewayForDataRequest':
           instance.arweaveGatewayForDataRequest,
       'useTurboUpload': instance.useTurboUpload,
-      'useTurboPayment': instance.useTurboPayment,
       'defaultTurboUploadUrl': instance.defaultTurboUploadUrl,
       'defaultTurboPaymentUrl': instance.defaultTurboPaymentUrl,
       'allowedDataItemSizeForTurbo': instance.allowedDataItemSizeForTurbo,

@@ -72,7 +72,6 @@ dependencies:
     path: ./packages/ario_sdk
   cryptography: ^2.0.5
   flutter_bloc: ^8.1.1
-  intersperse: ^2.0.0
   intl: ^0.18.0
   json_annotation: ^4.8.0
   mime: ^1.0.0
@@ -87,7 +86,6 @@ dependencies:
   path_provider: ^2.0.2
   reactive_forms: ^14.1.0
   rxdart: ^0.27.1
-  timeago: ^3.1.0
   url_launcher: ^6.0.6
   uuid: ^4.4.0
   flutter_dropzone:
@@ -152,12 +150,9 @@ dependencies:
   stash_shared_preferences: ^5.1.0
   flutter_portal: ^1.1.3
   flutter_hooks: ^0.20.5
-  flutter_multi_formatter: ^2.11.1
-  credit_card_validator: ^2.1.0
   tuple: ^2.0.2
   share_plus: ^7.0.1
   flutter_email_sender: ^6.0.1
-  chunked_uploader: ^1.1.0
   dio: ^5.3.2
   provider: ^6.0.5
   just_audio: ^0.9.34
@@ -169,9 +164,6 @@ dependencies:
       url: https://github.com/bhagat-techind/flutter_sharing_intent
       ref: 5f4f2e66c02580105ba89b3fec5a7be907d5466f
   webthree: ^2.5.7+2
-  carousel_slider: ^4.2.1
-  dots_indicator: ^3.0.0
-  markdown_editor_plus: ^0.2.15
   flutter_markdown: ^0.7.3+1
   markdown: ^7.1.1
   pub_semver: ^2.1.4
@@ -226,8 +218,6 @@ dev_dependencies:
   analyzer: ^5.13.0
   # Used by tests that drive a Timer without waiting for real time.
   fake_async: ^1.3.1
-  integration_test:
-    sdk: flutter
   flutter_test:
     sdk: flutter
   flutter_driver:

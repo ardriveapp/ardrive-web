@@ -52,7 +52,6 @@ void main() {
     when(() => configService.config).thenReturn(
       AppConfig(
         useTurboUpload: true,
-        useTurboPayment: true,
         allowedDataItemSizeForTurbo: 500 * 1024 * 1024,
         stripePublishableKey: '',
         arweaveGatewayForDataRequest: const SelectedGateway(
@@ -147,7 +146,6 @@ void main() {
     setUp(() {
       when(() => configService.config).thenReturn(AppConfig(
         useTurboUpload: true,
-        useTurboPayment: true,
         allowedDataItemSizeForTurbo: 107520,
         stripePublishableKey: '',
       ));

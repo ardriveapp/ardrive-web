@@ -4,7 +4,6 @@ import 'package:ardrive/sync/domain/models/drive_entity_history.dart';
 import 'package:ardrive/utils/arfs_txs_filter.dart';
 import 'package:ardrive/utils/graphql_retry.dart';
 import 'package:ardrive/utils/logger.dart';
-import 'package:ardrive/utils/snapshots/snapshot_item_to_be_created.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:collection/collection.dart';
 
@@ -185,13 +184,4 @@ bool _isSupportedArFSVersion(TransactionCommonMixin node) {
   final arfsTag =
       node.tags.firstWhereOrNull((tag) => tag.name == EntityTag.arFs);
   return arfsTag != null && supportedArFSVersionsSet.contains(arfsTag.value);
-}
-
-DriveHistoryTransactionEdge parseDriveHistoryTransactionEdge(
-  DriveHistoryWithoutEntityTypeFilterTransactionEdge edge,
-) {
-  return DriveHistoryTransactionEdge.fromJson({
-    'cursor': edge.cursor,
-    'node': edge.node.toJson(),
-  });
 }

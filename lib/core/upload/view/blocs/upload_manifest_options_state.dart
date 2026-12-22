@@ -7,8 +7,6 @@ sealed class UploadManifestOptionsState extends Equatable {
   List<Object?> get props => [];
 }
 
-final class UploadManifestOptionsInitial extends UploadManifestOptionsState {}
-
 final class UploadManifestOptionsReady extends UploadManifestOptionsState {
   final Set<ManifestSelection> manifestFiles;
   final Set<String> selectedManifestIds;

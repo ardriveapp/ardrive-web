@@ -174,19 +174,6 @@ class AppConfigWindowManagerState extends State<AppConfigWindowManager> {
       type: ArDriveDevToolOptionType.bool,
     );
 
-    final ArDriveDevToolOption useTurboPaymentOption = ArDriveDevToolOption(
-      name: 'useTurboPayment',
-      value: config.useTurboPayment,
-      onChange: (value) {
-        setState(() {
-          configService.updateAppConfig(
-            config.copyWith(useTurboPayment: value),
-          );
-        });
-      },
-      type: ArDriveDevToolOptionType.bool,
-    );
-
     final ArDriveDevToolOption defaultTurboUrlOption = ArDriveDevToolOption(
       name: 'defaultTurboUrl',
       value: config.defaultTurboUploadUrl,
@@ -465,7 +452,6 @@ class AppConfigWindowManagerState extends State<AppConfigWindowManager> {
     final List<ArDriveDevToolOption> options = [
       runHealthCheck,
       useTurboOption,
-      useTurboPaymentOption,
       enableSyncFromSnapshotOption,
       enableSyncFromDriveStateOption,
       enableDriveStatePublishingOption,

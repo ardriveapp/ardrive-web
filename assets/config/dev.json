@@ -6,7 +6,6 @@
     "url": "https://turbo-gateway.com"
   },
   "useTurboUpload": true,
-  "useTurboPayment": true,
   "defaultTurboUploadUrl": "https://upload.services.ar-io.dev",
   "defaultTurboPaymentUrl": "https://payment.services.ar-io.dev",
   "allowedDataItemSizeForTurbo": 100000,

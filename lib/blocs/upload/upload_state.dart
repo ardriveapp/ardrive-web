@@ -328,8 +328,6 @@ class UploadShowingWarning extends UploadState {
 
 class UploadCanceled extends UploadState {}
 
-class CancelD2NUploadWarning extends UploadState {}
-
 class EmptyUpload extends UploadState {}
 
 enum UploadErrors {
