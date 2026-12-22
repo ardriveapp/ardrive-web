@@ -308,6 +308,22 @@ void main() {
     await opens.close();
   });
 
+  test('closing while the release is read emits nothing more', () async {
+    final read = Completer<PublicationRelease>();
+    when(() => repository.readRelease(any())).thenAnswer((_) => read.future);
+    final c = cubit();
+    final loading = c.load();
+    await pumpEventQueue();
+    await c.close();
+    read.complete(const PublicationRelease(
+        manifestId: _release,
+        manifest: {},
+        indexHtml: '',
+        version: '2.90.0',
+        publicationVersion: 0));
+    await loading;
+  });
+
   test('a drive that is still syncing is not offered', () async {
     skip.status = const DriveStateSyncSkipStatus.unknown('Still syncing.');
     final c = cubit();
