@@ -130,10 +130,11 @@ bool driveSyncUnavailable(SyncState state) =>
 /// and hide; the two syncs; More info; detach.
 ///
 /// [isSynced] is whether this device has the drive's contents. Until it does,
-/// the menu keeps its shape: Publish to web stays, and syncs the drive in its
-/// own dialog; what else reads the contents (download, export, rename,
+/// the menu keeps its shape: Publish to web stays, and syncs the drive in
+/// its own dialog; what else reads the contents (download, export, rename,
 /// snapshot, thumbnails, full resync) is greyed with the reason, since a
-/// download of a drive never synced here was an empty zip. [onMoreInfo] shows the drive's details the way the surface can,
+/// download of a drive never synced here was an empty zip. Share, Hide,
+/// Sync and More info need nothing local. [onMoreInfo] shows the drive's details the way the surface can,
 /// and is null in the drive's own details; [onSync] replaces the plain sync
 /// where the surface has its own.
 List<ArDriveDropdownItem> driveMenuItems(
