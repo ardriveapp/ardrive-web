@@ -345,7 +345,9 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
         },
         isCanceled: () => isClosed,
       );
-      return result.missing;
+      // Only items new enough to be waiting to be indexed are worth a word:
+      // an older one with no location still opens and is still exported.
+      return result.recentMissing;
     } catch (e, stackTrace) {
       logger.e('[drive-state] locating items failed', e, stackTrace);
       return 0;

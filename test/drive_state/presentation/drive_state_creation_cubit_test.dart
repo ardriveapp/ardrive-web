@@ -341,7 +341,8 @@ void main() {
     setUp(() => locations = _MockItemLocations());
 
     blocTest<DriveStateCreationCubit, DriveStateCreationState>(
-      'shows progress, then the review counts what was not located',
+      'shows progress, then the review counts the new items not located '
+      'yet, not the older ones',
       build: () {
         when(() => locations.locateDrive(driveId,
             onProgress: any(named: 'onProgress'),
@@ -350,7 +351,8 @@ void main() {
               call.namedArguments[#onProgress] as void Function(int, int);
           onProgress(1, 2);
           onProgress(2, 2);
-          return const ItemLocationsProgress(located: 5, missing: 3);
+          return const ItemLocationsProgress(
+              located: 5, missing: 7, recentMissing: 3);
         });
         return cubitWith(itemLocations: locations);
       },

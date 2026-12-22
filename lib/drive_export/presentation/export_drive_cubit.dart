@@ -171,7 +171,9 @@ class ExportDriveCubit extends Cubit<ExportDriveState> {
         },
         isCanceled: () => isClosed,
       );
-      return result.missing;
+      // Only items new enough to be waiting to be indexed are worth a word:
+      // an older one with no location still opens and is still exported.
+      return result.recentMissing;
     } catch (e, stackTrace) {
       // Never a dead end: the export goes on with what is known.
       logger.e('[export] locating items failed', e, stackTrace);

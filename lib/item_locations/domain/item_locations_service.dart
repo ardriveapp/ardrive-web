@@ -2,13 +2,28 @@ import 'package:ardrive/item_locations/data/item_locations_store.dart';
 import 'package:ardrive/item_locations/data/item_locator.dart';
 import 'package:ardrive/utils/logger.dart';
 
+/// How long after it is made an item missing a location is taken to be
+/// waiting to be indexed. Past it, waiting won't place it, so nobody is told.
+const kRecentItemWindow = Duration(days: 1);
+
 /// How a drive's locating went: how many of its items have a record now, and
 /// how many still have none (too new to find, or not found at all).
 class ItemLocationsProgress {
-  const ItemLocationsProgress({required this.located, required this.missing});
+  const ItemLocationsProgress({
+    required this.located,
+    required this.missing,
+    this.recentMissing = 0,
+  });
 
   final int located;
   final int missing;
+
+  /// Of [missing], the items made within [kRecentItemWindow]: most likely
+  /// only waiting to be indexed, so a later pass places them. These are the
+  /// only ones worth telling someone about. An older item with no location
+  /// is a gateway that can't map its bundle, not lost data: it still opens
+  /// and travels in every export.
+  final int recentMissing;
 
   int get total => located + missing;
 }
@@ -21,8 +36,12 @@ class ItemLocationsService {
   ItemLocationsService({
     required ItemLocationsStore store,
     required ItemLocator Function({required bool background}) locator,
+    DateTime Function()? now,
   })  : _store = store,
-        _locator = locator;
+        _locator = locator,
+        _now = now ?? DateTime.now;
+
+  final DateTime Function() _now;
 
   final ItemLocationsStore _store;
 
@@ -58,6 +77,10 @@ class ItemLocationsService {
       return ItemLocationsProgress(
         located: held.length,
         missing: items.length - held.length,
+        recentMissing: await _recentAmong(
+          driveId,
+          items.keys.where((id) => !held.containsKey(id)).toSet(),
+        ),
       );
     }
 
@@ -83,6 +106,27 @@ class ItemLocationsService {
     return ItemLocationsProgress(
       located: located,
       missing: items.length - located,
+      recentMissing: await _recentAmong(
+        driveId,
+        items.keys
+            .where((id) => !held.containsKey(id) && !foundIds.contains(id))
+            .toSet(),
+      ),
     );
+  }
+
+  /// How many of [missing] were made within [kRecentItemWindow].
+  Future<int> _recentAmong(String driveId, Set<String> missing) async {
+    if (missing.isEmpty) return 0;
+    final recent = await _store.itemsAddedSince(
+      driveId,
+      _now().subtract(kRecentItemWindow),
+    );
+    final count = missing.where(recent.contains).length;
+    if (count < missing.length) {
+      logger.d('${missing.length - count} older items in a drive have no '
+          'location; not reported');
+    }
+    return count;
   }
 }
