@@ -210,8 +210,9 @@ client makes them any more; existing ones are still read as they are.
     Public drives only: a private drive's data is encrypted.
   - **CSV** (`.csv`): today's columns, plus each file's full path,
     `bundledIn`, `rootTxId`, `rootOffset`, `size` and `weaveOffset`.
-- **Pin or import**, in the New menu, replaces both New pin and Import
-  (Phil, 2026-12-21). Everything it takes is already on Arweave, and it pins
+- **Import**, in the New menu, replaces both New pin and Import from
+  deployment (Phil, 2026-12-21; named as Google names it, and its text says
+  pin). Everything it takes is already on Arweave, and it pins
   it into the open folder: nothing is uploaded again. One field takes an ID
   or a link, and a drop area takes a file:
   - a public **drive or folder** pins the whole tree (#2612's pin tree);

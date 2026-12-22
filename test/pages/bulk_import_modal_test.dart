@@ -34,7 +34,7 @@ class _FakeEvent extends Fake implements BulkImportEvent {}
 
 const _driveId = '6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b';
 
-/// Pin or import: what it takes, where each thing goes, and that conflicts,
+/// Import: what it takes, where each thing goes, and that conflicts,
 /// failure and a cancelled import are states of the one dialog, not dialogs
 /// on top of it.
 void main() {
@@ -278,7 +278,7 @@ void main() {
 
     expect(find.textContaining(RegExp('deployment', caseSensitive: false)),
         findsNothing);
-    expect(find.text('Pin or import'), findsOneWidget);
+    expect(find.text('Import'), findsOneWidget);
     expect(find.textContaining('“Photos”'), findsOneWidget);
     expect(find.text('ID or link'), findsOneWidget);
     expect(

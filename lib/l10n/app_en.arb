@@ -7348,8 +7348,8 @@
   "@exportLocatingBody": {"description": "Export drive dialog"},
   "exportItemsNotLocated": "{count, plural, =1{1 item isn't on the network yet, so the export goes without its location.} other{{count} items aren't on the network yet, so the export goes without their locations.}}",
   "@exportItemsNotLocated": {"description": "Export drive: items whose storage location is not known yet", "placeholders": {"count": {"type": "int"}}},
-  "pinOrImport": "Pin or import",
-  "@pinOrImport": {"description": "The New menu item and dialog that pins anything already on Arweave (a file, folder, drive or Arweave manifest, by ID, link or file) into the open folder. Keeps the word Pin."},
+  "pinOrImport": "Import",
+  "@pinOrImport": {"description": "The New menu item and dialog title, Import, that pins anything already on Arweave (a file, folder, drive or Arweave manifest, by ID, link or file) into the open folder. Named as Google names bringing in what exists elsewhere; the dialog body says pin."},
   "pinOrImportBody": "Pin files already on Arweave to “{folder}”. Nothing is uploaded again.",
   "@pinOrImportBody": {"description": "Under the dialog title. {folder} is the open folder's name.", "placeholders": {"folder": {"type": "String"}}},
   "pinOrImportIdLabel": "ID or link",
@@ -7365,7 +7365,7 @@
   "pinOrImportNotAnId": "Not an ID or link to a file, folder, drive or manifest.",
   "pinOrImportPrivateTitle": "Private drive export",
   "@pinOrImportPrivateTitle": {
-    "description": "Title when a private drive export is chosen in Pin or import"
+    "description": "Title when a private drive export is chosen in Import"
   },
   "@pinOrImportNotAnId": {"description": "Under the field when the text names nothing that can be pinned."}
 }

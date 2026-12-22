@@ -338,7 +338,7 @@ void main() {
         ),
       );
 
-      for (final action in ['New folder', 'New note', 'Pin or import']) {
+      for (final action in ['New folder', 'New note', 'Import']) {
         expect(tile(tester, action).isDisabled, isFalse, reason: action);
       }
     });
@@ -350,7 +350,7 @@ void main() {
 
       expect(find.text('New folder'), findsNothing);
       expect(find.text('New note'), findsNothing);
-      expect(find.text('Pin or import'), findsNothing);
+      expect(find.text('Import'), findsNothing);
     });
 
     /// Uploading there leads to its sync first, so it is offered.
@@ -430,15 +430,14 @@ void main() {
         'Upload folder',
         'New folder',
         'New note',
-        'Pin or import',
+        'Import',
       ]) {
         expect(tile(tester, action).isDisabled, isTrue, reason: action);
       }
     });
 
     /// Pinning a file never needed a balance, and still does not.
-    testWidgets('offers Pin or import to a wallet that cannot pay',
-        (tester) async {
+    testWidgets('offers Import to a wallet that cannot pay', (tester) async {
       when(() => profileCubit.state).thenReturn(
         ProfileLoggedIn(user: fakeUserJson, useTurbo: false),
       );
@@ -450,7 +449,7 @@ void main() {
       );
 
       expect(tile(tester, 'New folder').isDisabled, isTrue);
-      expect(tile(tester, 'Pin or import').isDisabled, isFalse);
+      expect(tile(tester, 'Import').isDisabled, isFalse);
     });
   });
 
@@ -466,7 +465,7 @@ void main() {
         openDriveId: 'photos',
       );
 
-      for (final action in ['New folder', 'New note', 'Pin or import']) {
+      for (final action in ['New folder', 'New note', 'Import']) {
         expect(tile(tester, action).isDisabled, isTrue, reason: action);
       }
       expect(
@@ -511,7 +510,7 @@ void main() {
 
       expect(tile(tester, 'Upload files').isDisabled, isFalse);
       expect(tile(tester, 'Upload folder').isDisabled, isFalse);
-      for (final action in ['New folder', 'New note', 'Pin or import']) {
+      for (final action in ['New folder', 'New note', 'Import']) {
         expect(find.text(action), findsNothing, reason: action);
       }
     });
@@ -541,9 +540,9 @@ void main() {
     expect(readingTooltip(), findsNothing);
   });
 
-  /// Pinning and importing are one item, "Pin or import": the separate
-  /// Import and New pin are gone, and it isn't an Advanced item.
-  testWidgets('the plus menu lists Pin or import once, and no Import',
+  /// Pinning and importing are one item, Import (Phil, 2026-12-21: what
+  /// Google calls it): New pin is gone, and it isn't an Advanced item.
+  testWidgets('the plus menu lists Import once, and no New pin',
       (tester) async {
     final website = _drive(
       ownerAddress: fakeUserJson.walletAddress,
@@ -568,14 +567,14 @@ void main() {
     );
 
     expect(find.text('Advanced'), findsOneWidget);
-    expect(find.text('Pin or import'), findsOneWidget);
-    expect(find.text('Import'), findsNothing);
+    expect(find.text('Import'), findsOneWidget);
     expect(find.text('New pin'), findsNothing);
+    expect(find.text('Pin or import'), findsNothing);
   });
 
   /// The deployment and file pin glyphs fill their font box, so at the menu's
   /// 20 px they drew about 20 px across while the rest drew 14 to 17. And
-  /// Pin or import (once Import from manifest) wore the deployment icon.
+  /// Import (once Import from manifest) wore the deployment icon.
   testWidgets(
       'the New menu draws its icons at one size, and pinning has its own icon',
       (tester) async {
@@ -613,9 +612,9 @@ void main() {
             find.descendant(of: iconOf(name), matching: find.byType(Icon)))
         .size!;
 
-    expect(glyphOf('Pin or import'), isNot(glyphOf('New deployment')));
+    expect(glyphOf('Import'), isNot(glyphOf('New deployment')));
 
-    const edgeToEdge = ['New deployment', 'Pin or import'];
+    const edgeToEdge = ['New deployment', 'Import'];
     final names = [
       for (final t in tester.widgetList<ArDriveDropdownItemTile>(
           find.byType(ArDriveDropdownItemTile)))
