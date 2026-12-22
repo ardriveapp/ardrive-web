@@ -88,7 +88,7 @@ Example: `fix: properly manage snapshot transaction IDs lifecycle`
 
 - Use single quotes for strings (`prefer_single_quotes` lint rule is enabled)
 - Generated files (`**.g.dart`), GraphQL files (`lib/services/arweave/graphql/`), and ario_sdk models (`packages/ario_sdk/lib/src/models/`) are excluded from analysis
-- Platform-specific directories (`macos/`, `ios/`, `android/`, `web/`), `drift_schemas/`, `docs/`, and `scripts/` are also excluded from analysis
+- Platform-specific directories (`macos/`, `ios/`, `android/`, `web/`), `docs/`, and `scripts/` are also excluded from analysis
 
 ## Architecture Overview
 
@@ -191,9 +191,9 @@ Note: The `ario_sdk` package requires separate code generation - `scr setup` han
 - Pre-push hook (`lefthook/database_checker.sh`) compares `lib/models/tables` against
   the upstream branch and fails if `schemaVersion` was not incremented. It diffs
   `@{u}...HEAD`, so it only works with an upstream tracking branch set.
-- Migration test fixtures in `drift_schemas/` and `test/generated_migrations/` only
-  cover v17–v19 — they were not kept current with later schema versions. Don't assume
-  a schema bump is covered by migration tests.
+- There are no migration test fixtures (the stale v17–v19 `drift_schemas/` and
+  `test/generated_migrations/` were removed), so a schema bump is not covered by
+  migration tests.
 - Pre-commit hook validates the correct Flutter version is installed
 
 ### Web Database
@@ -264,7 +264,7 @@ Consequence worth remembering: **editing `assets/config/*.json` has no effect fo
 
 For first-time users with no stored config, `ConfigFetcher` also probes whether the app is being served from an AR.IO gateway and, if so, points `arweaveGatewayForDataRequest` at it. The detection result is cached in local storage per hostname (`arIOGatewayDetectionResult_<host>`), so it runs once, not per load.
 
-Notable `AppConfig` flags: `useTurboUpload` / `useTurboPayment`, `allowedDataItemSizeForTurbo`, `enableSyncFromSnapshot`, `autoSync` + `autoSyncIntervalInSeconds`, `uploadThumbnails`, `maxConcurrentDataFetches`.
+Notable `AppConfig` flags: `useTurboUpload`, `allowedDataItemSizeForTurbo`, `enableSyncFromSnapshot`, `autoSync` + `autoSyncIntervalInSeconds`, `uploadThumbnails`, `maxConcurrentDataFetches`.
 
 ### Localization
 

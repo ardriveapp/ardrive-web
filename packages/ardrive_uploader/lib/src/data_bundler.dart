@@ -392,7 +392,7 @@ class BDIDataBundler implements DataBundler<DataItemResult> {
     onFinishBundleCreation?.call();
 
     return bundledDataItem.match((l) {
-      print(StackTrace.current);
+      logger.e('Failed to create the bundled data item', l, StackTrace.current);
       throw l;
     }, (bdi) async {
       return bdi;
@@ -570,7 +570,8 @@ Future<_MetadataDataItemResult> _generateMetadataDataItem({
   final metadataTaskEither = await metadataTask.run();
 
   final signedMetadataDataItemResult = metadataTaskEither.match((l) {
-    print(StackTrace.current);
+    logger.e('Failed to sign the folder/entity METADATA item', l,
+        StackTrace.current);
     throw l;
   }, (metadataDataItem) {
     logger.d(

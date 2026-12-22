@@ -150,8 +150,8 @@ Migration cost is small and mechanical:
 
 The pre-push hook (`lefthook/database_checker.sh`) only asserts that
 `schemaVersion` increased when `lib/models/tables` changed. It does **not**
-require a `drift_schemas/` JSON export — that directory is stale (last export
-v19 against a live schemaVersion of 29), so no export is needed.
+require a schema JSON export: the stale `drift_schemas/` exports were removed,
+so no export is needed.
 
 ### Retry: re-query the block, not the transaction
 

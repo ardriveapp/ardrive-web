@@ -14,7 +14,6 @@ class AppConfig {
   @JsonKey(name: 'defaultArweaveGatewayForDataRequest')
   final SelectedGateway arweaveGatewayForDataRequest;
   final bool useTurboUpload;
-  final bool useTurboPayment;
   final String? defaultTurboUploadUrl;
   final String? defaultTurboPaymentUrl;
   final int allowedDataItemSizeForTurbo;
@@ -46,14 +45,14 @@ class AppConfig {
   /// who wants to read artifacts must not thereby be offered a button that
   /// spends. Two risks, two switches.
   ///
-  /// Off in every flavour. `docs/drive-state/DECISIONS.md` D3 makes publishing
+  /// On in every flavour. `docs/drive-state/DECISIONS.md` D3 makes publishing
   /// an explicit user action; this flag decides whether that action is even
   /// offered, and nothing turns it on but a person.
   final bool enableDriveStatePublishing;
 
   /// Whether the app offers ArNS names (docs/NAMES.md): linking a Solana
-  /// wallet, naming items and the Names page. Off in every flavour until
-  /// phase 1 ships; with it off nothing about names is visible.
+  /// wallet, naming items and the Names page. On in every flavour; with it off
+  /// nothing about names is visible.
   final bool enableArNS;
 
   /// The "Nothing published here" page a main name points at once its item
@@ -119,7 +118,6 @@ class AppConfig {
       url: 'https://turbo-gateway.com',
     ),
     this.useTurboUpload = false,
-    this.useTurboPayment = false,
     this.defaultTurboUploadUrl,
     this.defaultTurboPaymentUrl,
     required this.allowedDataItemSizeForTurbo,
@@ -150,7 +148,6 @@ class AppConfig {
     String? arweaveGatewayUrl,
     SelectedGateway? arweaveGatewayForDataRequest,
     bool? useTurboUpload,
-    bool? useTurboPayment,
     String? defaultTurboUploadUrl,
     String? defaultTurboPaymentUrl,
     int? allowedDataItemSizeForTurbo,
@@ -181,7 +178,6 @@ class AppConfig {
       arweaveGatewayForDataRequest:
           arweaveGatewayForDataRequest ?? this.arweaveGatewayForDataRequest,
       useTurboUpload: useTurboUpload ?? this.useTurboUpload,
-      useTurboPayment: useTurboPayment ?? this.useTurboPayment,
       defaultTurboUploadUrl:
           defaultTurboUploadUrl ?? this.defaultTurboUploadUrl,
       defaultTurboPaymentUrl:

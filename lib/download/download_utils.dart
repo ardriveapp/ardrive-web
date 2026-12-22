@@ -160,12 +160,3 @@ Future<List<MultiDownloadItem>> convertSelectionToMultiDownloadFileList(
 
   return multiDownloadFileList;
 }
-
-int calculateTotalFileSize(
-    DriveDao driveDao, List<MultiDownloadItem> selectedItems) {
-  return selectedItems.fold(0, (previousValue, element) {
-    return element is MultiDownloadFile
-        ? previousValue + element.size
-        : previousValue;
-  });
-}

@@ -17,15 +17,6 @@ Future<List<IOFile>> showMultipleFilesFilePickerModal(
       () async => [await (io.pickFile(fileSource: FileSource.camera))]);
 }
 
-Future<IOFile> showFilePickerModal(BuildContext context) async {
-  final io = ArDriveIO();
-  return _showModal<IOFile>(
-      context,
-      () => io.pickFile(fileSource: FileSource.fileSystem),
-      () => io.pickFile(fileSource: FileSource.gallery),
-      () => io.pickFile(fileSource: FileSource.camera));
-}
-
 Future<T> _showModal<T>(
   BuildContext context,
   Future<T> Function() pickFromFileSystem,

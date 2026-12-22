@@ -186,22 +186,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.2.0"
-  base58check:
-    dependency: transitive
-    description:
-      name: base58check
-      sha256: "6c300dfc33e598d2fe26319e13f6243fea81eaf8204cb4c6b69ef20a625319a5"
-      url: "https://pub.dev"
-    source: hosted
-    version: "2.0.0"
-  bech32:
-    dependency: transitive
-    description:
-      name: bech32
-      sha256: "156cbace936f7720c79a79d16a03efad343b1ef17106716e04b8b8e39f99f7f7"
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.2.2"
   better_cryptography:
     dependency: transitive
     description:
@@ -314,14 +298,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "8.9.2"
-  carousel_slider:
-    dependency: "direct main"
-    description:
-      name: carousel_slider
-      sha256: "9c695cc963bf1d04a47bd6021f68befce8970bcd61d24938e1fb0918cf5d9c42"
-      url: "https://pub.dev"
-    source: hosted
-    version: "4.2.1"
   characters:
     dependency: "direct main"
     description:
@@ -346,14 +322,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.0.3"
-  chunked_uploader:
-    dependency: "direct main"
-    description:
-      name: chunked_uploader
-      sha256: "0c2c36c28b4a2d597aeea99f8d3358fa14365997123ca220fd3b28aab9705add"
-      url: "https://pub.dev"
-    source: hosted
-    version: "1.1.0"
   cli_util:
     dependency: transitive
     description:
@@ -426,22 +394,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.7.2"
-  credit_card_type_detector:
-    dependency: transitive
-    description:
-      name: credit_card_type_detector
-      sha256: f2fb9c7b23fae331d4c5a0dc26437f4c0d4a2306a6c3a5cdb29401f69823070d
-      url: "https://pub.dev"
-    source: hosted
-    version: "3.0.0"
-  credit_card_validator:
-    dependency: "direct main"
-    description:
-      name: credit_card_validator
-      sha256: e8e6d7250319fd1898340d63c72b1a66817d8abfc6aedcaca76f3633bac515a3
-      url: "https://pub.dev"
-    source: hosted
-    version: "2.1.0"
   cross_file:
     dependency: transitive
     description:
@@ -546,14 +498,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "5.0.0"
-  dots_indicator:
-    dependency: "direct main"
-    description:
-      name: dots_indicator
-      sha256: "58b6a365744aa62aa1b70c4ea29e5106fbe064f5edaf7e9652e9b856edbfd9bb"
-      url: "https://pub.dev"
-    source: hosted
-    version: "3.0.0"
   dotted_border:
     dependency: transitive
     description:
@@ -586,14 +530,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.0.5"
-  expandable:
-    dependency: transitive
-    description:
-      name: expandable
-      sha256: "9604d612d4d1146dafa96c6d8eec9c2ff0994658d6d09fed720ab788c7f5afc2"
-      url: "https://pub.dev"
-    source: hosted
-    version: "5.0.1"
   extension:
     dependency: transitive
     description:
@@ -932,14 +868,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.7.3+1"
-  flutter_multi_formatter:
-    dependency: "direct main"
-    description:
-      name: flutter_multi_formatter
-      sha256: "4798b3ee8a3c00271565e77dc8886f02b52354c3ac0d845e07d1715d159959f6"
-      url: "https://pub.dev"
-    source: hosted
-    version: "2.12.4"
   flutter_plugin_android_lifecycle:
     dependency: transitive
     description:
@@ -1057,14 +985,6 @@ packages:
     description: flutter
     source: sdk
     version: "0.0.0"
-  font_awesome_flutter:
-    dependency: transitive
-    description:
-      name: font_awesome_flutter
-      sha256: "275ff26905134bcb59417cf60ad979136f1f8257f2f449914b2c3e05bbb4cd6f"
-      url: "https://pub.dev"
-    source: hosted
-    version: "10.7.0"
   fpdart:
     dependency: transitive
     description:
@@ -1286,19 +1206,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.2.1+1"
-  integration_test:
-    dependency: "direct dev"
-    description: flutter
-    source: sdk
-    version: "0.0.0"
-  intersperse:
-    dependency: "direct main"
-    description:
-      name: intersperse
-      sha256: "2f8a905c96f6cbba978644a3d5b31b8d86ddc44917662df7d27a61f3df66a576"
-      url: "https://pub.dev"
-    source: hosted
-    version: "2.0.0"
   intl:
     dependency: "direct main"
     description:
@@ -1507,14 +1414,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "7.2.2"
-  markdown_editor_plus:
-    dependency: "direct main"
-    description:
-      name: markdown_editor_plus
-      sha256: "8a4749e5b80330674dc20c65281fb2171ff583136a5ffb269802bd8fe818a7ce"
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.2.15"
   matcher:
     dependency: transitive
     description:
@@ -2233,14 +2132,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.5.9"
-  timeago:
-    dependency: "direct main"
-    description:
-      name: timeago
-      sha256: d3204eb4c788214883380253da7f23485320a58c11d145babc82ad16bf4e7764
-      url: "https://pub.dev"
-    source: hosted
-    version: "3.6.1"
   timing:
     dependency: transitive
     description:

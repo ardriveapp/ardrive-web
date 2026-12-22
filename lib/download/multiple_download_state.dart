@@ -34,8 +34,6 @@ class MultipleDownloadInProgress extends MultipleDownloadState {
   List<Object> get props => [files, currentFileIndex];
 }
 
-class MultipleDownloadWarning extends MultipleDownloadState {}
-
 /// What the zip will hold, before any of it is fetched (see
 /// [StartDownload.confirmFirst]).
 class MultipleDownloadReady extends MultipleDownloadState {

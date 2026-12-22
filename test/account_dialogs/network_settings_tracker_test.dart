@@ -25,7 +25,6 @@ void main() {
   setUp(() {
     when(() => config.config).thenReturn(AppConfig(
       useTurboUpload: true,
-      useTurboPayment: true,
       allowedDataItemSizeForTurbo: 107520,
       stripePublishableKey: '',
     ));
