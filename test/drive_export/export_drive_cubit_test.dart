@@ -95,13 +95,14 @@ void main() {
   });
 
   blocTest<ExportDriveCubit, ExportDriveState>(
-    'locates first, then makes the CSV, counting what was not located',
+    'locates first, then makes the CSV, counting the new items not located '
+    'yet, not the older ones',
     build: () {
       when(() => locations.locateDrive('D',
               onProgress: any(named: 'onProgress'),
               isCanceled: any(named: 'isCanceled')))
-          .thenAnswer(
-              (_) async => const ItemLocationsProgress(located: 4, missing: 2));
+          .thenAnswer((_) async => const ItemLocationsProgress(
+              located: 4, missing: 5, recentMissing: 2));
       return cubitFor(drive());
     },
     act: (c) => c.export(DriveExportFormat.csv),

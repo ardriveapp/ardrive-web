@@ -12,6 +12,10 @@ class FakeStore extends Fake implements ItemLocationsStore {
   final Map<String, String?> items;
   final saved = <String, ItemLocation>{};
 
+  /// The items made since a given time: every item unless a test says.
+  Set<String>? recent;
+  DateTime? askedSince;
+
   @override
   Future<Map<String, String?>> itemsOf(String driveId) async => {...items};
 
@@ -20,6 +24,12 @@ class FakeStore extends Fake implements ItemLocationsStore {
         for (final id in ids)
           if (saved.containsKey(id)) id: saved[id]!,
       };
+
+  @override
+  Future<Set<String>> itemsAddedSince(String driveId, DateTime since) async {
+    askedSince = since;
+    return recent ?? items.keys.toSet();
+  }
 
   @override
   Future<void> save(Iterable<ItemLocation> locations) async {
@@ -41,7 +51,10 @@ void main() {
     locator = MockLocator();
     store = FakeStore({'a': 'B', 'b': null, 'c': null});
     service = ItemLocationsService(
-        store: store, locator: ({required background}) => locator);
+      store: store,
+      locator: ({required background}) => locator,
+      now: () => DateTime(2026, 12, 22, 12),
+    );
   });
 
   void answer(List<ItemLocation> found) => when(() => locator.locate(any(),
@@ -103,6 +116,31 @@ void main() {
         isCanceled: any(named: 'isCanceled'))).captured;
     expect(calls, hasLength(2));
     expect(calls.last, {'a', 'b', 'c'});
+  });
+
+  test('only items made in the last day count as worth saying', () async {
+    store.recent = {'b'};
+    answer([]);
+
+    final result = await service.locateDrive('d');
+
+    expect(result.missing, 3);
+    expect(result.recentMissing, 1,
+        reason: 'a and c are older: waiting will not place them');
+    expect(store.askedSince, DateTime(2026, 12, 21, 12));
+  });
+
+  test(
+      'an older item with no location, already asked for, is still not '
+      'worth saying', () async {
+    store.recent = {};
+    answer([]);
+    await service.locateDrive('d', background: true);
+
+    final result = await service.locateDrive('d', background: true);
+
+    expect(result.missing, 3);
+    expect(result.recentMissing, 0);
   });
 
   test('nothing to locate makes no request', () async {

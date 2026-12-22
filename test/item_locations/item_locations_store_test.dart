@@ -82,6 +82,38 @@ void main() {
     });
   });
 
+  test('items added since a time are only the new revisions\' items', () async {
+    for (final id in ['old-m', 'old-d']) {
+      await db.into(db.networkTransactions).insert(
+          NetworkTransactionsCompanion.insert(id: id),
+          mode: InsertMode.insertOrIgnore);
+    }
+    await db.into(db.fileRevisions).insert(FileRevisionsCompanion.insert(
+          fileId: 'f-old',
+          driveId: 'd',
+          name: 'old.txt',
+          parentFolderId: 'root',
+          size: 1,
+          lastModifiedDate: DateTime(2020),
+          metadataTxId: 'old-m',
+          dataTxId: 'old-d',
+          action: 'create',
+          dateCreated: Value(DateTime(2020)),
+        ));
+    final dayAgo = DateTime.now().subtract(const Duration(days: 1));
+
+    expect(await store.itemsAddedSince('d', dayAgo),
+        {'dm', 'fm', 'f1m', 'f1d', 'lic', 't1', 't2'},
+        reason: 'today\'s rows, thumbnails included; not 2020\'s, nor '
+            'another drive\'s');
+    expect(await store.itemsAddedSince('d', DateTime(2019)),
+        containsAll(['old-m', 'old-d']));
+    expect(
+        await store.itemsAddedSince(
+            'd', DateTime.now().add(const Duration(days: 1))),
+        isEmpty);
+  });
+
   test('records replace earlier ones and leave items located', () async {
     ItemLocation at(String id, int offset) => ItemLocation(
           id: id,

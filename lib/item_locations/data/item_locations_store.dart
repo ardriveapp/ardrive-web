@@ -94,6 +94,40 @@ class ItemLocationsStore {
     return items;
   }
 
+  /// The IDs of [driveId]'s items from revisions made at or after [since]:
+  /// the same items [itemsOf] lists, kept to the new ones. An item missing a
+  /// location that is in here is most likely only waiting to be indexed.
+  Future<Set<String>> itemsAddedSince(String driveId, DateTime since) async {
+    final ids = <String>{};
+    final rows = await _db.customSelect(
+      'SELECT metadataTxId AS id, NULL AS thumbnail FROM drive_revisions '
+      'WHERE driveId = ?1 AND dateCreated >= ?2 '
+      'UNION ALL SELECT metadataTxId, NULL FROM folder_revisions '
+      'WHERE driveId = ?1 AND dateCreated >= ?2 '
+      'UNION ALL SELECT metadataTxId, thumbnail FROM file_revisions '
+      'WHERE driveId = ?1 AND dateCreated >= ?2 '
+      'UNION ALL SELECT dataTxId, NULL FROM file_revisions '
+      'WHERE driveId = ?1 AND dateCreated >= ?2 '
+      'UNION ALL SELECT licenseTxId, NULL FROM file_revisions '
+      'WHERE driveId = ?1 AND dateCreated >= ?2 '
+      'UNION ALL SELECT licenseTxId, NULL FROM licenses '
+      'WHERE driveId = ?1 AND dateCreated >= ?2',
+      variables: [Variable.withString(driveId), Variable<DateTime>(since)],
+      readsFrom: {
+        _db.driveRevisions,
+        _db.folderRevisions,
+        _db.fileRevisions,
+        _db.licenses,
+      },
+    ).get();
+    for (final row in rows) {
+      final id = row.readNullable<String>('id');
+      if (id != null && id.isNotEmpty) ids.add(id);
+      ids.addAll(thumbnailIds(row.readNullable<String>('thumbnail')));
+    }
+    return ids;
+  }
+
   /// The IDs of [driveId]'s items that have no record yet.
   Future<Map<String, String?>> unlocatedItemsOf(String driveId) async {
     final items = await itemsOf(driveId);

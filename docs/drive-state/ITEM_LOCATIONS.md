@@ -190,8 +190,12 @@ client makes them any more; existing ones are still read as they are.
   priority: only bundles with items that have no record, a few at a time,
   and it stops when anything else needs the network.
 - **Create snapshot and Export** finish what's left for their drive first, as
-  their own step with progress and a cancel. If the gateway fails, they go on
-  and say how many items weren't located yet.
+  their own step with progress and a cancel. If the gateway fails, they go on.
+  They mention only items made in the last day that have no location
+  ("still being indexed on Arweave"): those place themselves on a later pass.
+  An older item with no location is a bundle the gateway can't map, not lost
+  data (it still opens and is still exported), so it goes unmentioned
+  (Phil, 2026-12-22).
 - **Import** fills the table from an export, so a device that imports a
   drive has its locations with no lookups.
 - **Export drive**, in the drive menu, replaces Export contents. One dialog,
