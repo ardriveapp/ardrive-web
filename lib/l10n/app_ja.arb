@@ -8919,7 +8919,7 @@
   "exportingTitle": "エクスポート中",
   "exportLocatingBody": "各アイテムの保存場所を確認しています。",
   "exportItemsNotLocated": "{count, plural, other{{count} 件のアイテムはまだネットワーク上にないため、エクスポートにはその保存場所が含まれません。}}",
-  "pinOrImport": "ピン留めまたはインポート",
+  "pinOrImport": "インポート",
   "pinOrImportBody": "Arweaveにすでにあるファイルを「{folder}」にピン留めします。再アップロードはしません。",
   "pinOrImportIdLabel": "IDまたはリンク",
   "pinOrImportIdHelp": "ファイル、フォルダー、ドライブ、またはArweaveマニフェスト",

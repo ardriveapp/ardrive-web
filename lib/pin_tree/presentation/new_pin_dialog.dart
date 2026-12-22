@@ -1,5 +1,5 @@
 /// What pinning a drive or folder needs from the app: where the pins go and
-/// the cubit that writes them. "Pin or import" (`BulkImportModal`) and "Pin to
+/// the cubit that writes them. "Import" (`BulkImportModal`) and "Pin to
 /// my drive" both use them.
 library;
 

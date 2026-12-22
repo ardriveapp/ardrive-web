@@ -8919,7 +8919,7 @@
   "exportingTitle": "निर्यात हो रहा है",
   "exportLocatingBody": "हर आइटम कहाँ संग्रहीत है, यह खोजा जा रहा है।",
   "exportItemsNotLocated": "{count, plural, =1{1 आइटम अभी नेटवर्क पर नहीं है, इसलिए निर्यात उसके स्थान के बिना है।} other{{count} आइटम अभी नेटवर्क पर नहीं हैं, इसलिए निर्यात उनके स्थानों के बिना है।}}",
-  "pinOrImport": "पिन या इंपोर्ट करें",
+  "pinOrImport": "इंपोर्ट करें",
   "pinOrImportBody": "Arweave पर पहले से मौजूद फ़ाइलें “{folder}” में पिन करें। कुछ भी दोबारा अपलोड नहीं होता।",
   "pinOrImportIdLabel": "ID या लिंक",
   "pinOrImportIdHelp": "कोई फ़ाइल, फ़ोल्डर, ड्राइव या Arweave मैनिफ़ेस्ट",

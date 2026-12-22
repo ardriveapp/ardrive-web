@@ -8919,7 +8919,7 @@
   "exportingTitle": "正在輸出",
   "exportLocatingBody": "正在查找每個項目嘅儲存位置。",
   "exportItemsNotLocated": "{count, plural, other{{count} 個項目仲未上鏈，所以輸出唔包括佢哋嘅位置。}}",
-  "pinOrImport": "固定或匯入",
+  "pinOrImport": "匯入",
   "pinOrImportBody": "將已在 Arweave 上的檔案固定到「{folder}」。不會重新上載任何內容。",
   "pinOrImportIdLabel": "ID 或連結",
   "pinOrImportIdHelp": "檔案、資料夾、檔案盤或 Arweave 清單",

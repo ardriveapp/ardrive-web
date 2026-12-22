@@ -695,7 +695,7 @@ class NewButton extends StatelessWidget {
     }
   }
 
-  /// "Pin or import", into the folder in view of the open drive. A manifest
+  /// "Import", into the folder in view of the open drive. A manifest
   /// or CSV pins through the bulk importer, which writes public entities, so
   /// it has a target only when the open drive is a public one that can be
   /// added to; drives, folders and files pin into any drive.
