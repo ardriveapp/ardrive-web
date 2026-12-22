@@ -8927,5 +8927,7 @@
   "pinOrImportFileTypes": "Arweave 清單、CSV 或檔案盤匯出檔案",
   "pinOrImportPrivateExport": "其中的檔案已加密，無法固定。請連結該檔案盤來開啟。",
   "pinOrImportNotAnId": "不是檔案、資料夾、檔案盤或清單的 ID 或連結。",
-  "pinOrImportPrivateTitle": "私人檔案盤匯出檔案"
+  "pinOrImportPrivateTitle": "私人檔案盤匯出檔案",
+  "pinFileNameTaken": "此資料夾內已有同名項目。",
+  "pinFileNameHint": "為它命名即可固定"
 }

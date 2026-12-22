@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:bloc_concurrency/bloc_concurrency.dart';
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/core/arfs/entities/arfs_entities.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
@@ -57,7 +58,10 @@ class PinFileBloc extends Bloc<PinFileEvent, PinFileState> {
         super(const PinFileInitial()) {
     nameTextController.text = '';
 
-    on<FieldsChanged>(_handleFieldsChanged);
+    // One at a time, in order: a name's check against the folder takes a
+    // moment, and an earlier one landing after a later one judged a name the
+    // field no longer held.
+    on<FieldsChanged>(_handleFieldsChanged, transformer: sequential());
     on<PinFileCancel>(_handlePinFileCancel);
     on<PinFileSubmit>(_handlePinFileSubmit);
   }

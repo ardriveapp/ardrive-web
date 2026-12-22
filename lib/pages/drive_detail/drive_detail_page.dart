@@ -20,7 +20,7 @@ import 'package:ardrive/components/components.dart';
 import 'package:ardrive/components/details_panel.dart';
 import 'package:ardrive/components/keyboard_handler.dart';
 import 'package:ardrive/components/new_button/new_button.dart';
-import 'package:ardrive/components/pin_file_dialog.dart';
+import 'package:ardrive/pages/drive_detail/components/show_import_dialog.dart';
 import 'package:ardrive/components/private_drive_marks.dart';
 import 'package:ardrive/components/prompt_to_snapshot_dialog.dart';
 import 'package:ardrive/components/side_bar.dart';

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:ardrive/blocs/pin_file/pin_file_bloc.dart';
 import 'package:ardrive/components/pin_file_dialog.dart';
+import 'package:ardrive/core/arfs/entities/arfs_entities.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter/material.dart';
@@ -16,18 +17,17 @@ import 'package:mocktail/mocktail.dart';
 class _MockPinFileBloc extends MockBloc<PinFileEvent, PinFileState>
     implements PinFileBloc {}
 
-/// The New File Pin dialog's ID field.
+/// Import's step for one file: Review pin, as for a folder or a drive.
 ///
-/// It said "The ID provided is not valid" from the first character typed,
-/// since every ID is an invalid one until it is finished. And while the ID
-/// was looked up, the field greyed out with nothing to say why.
+/// It was the old New file pin form, which asked again for the ID just given
+/// on Import's first screen, and for a name Arweave often knew.
 void main() {
-  const notValid = 'The ID provided is not valid';
+  const id = 'aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789-_aBcDe';
 
-  /// The real face, so the dialog lays out at its real width. In the test
-  /// font every glyph is a square em and the field's label overflows. Loaded
-  /// here: a real file read never finishes inside `testWidgets`.
+  /// The real face, so the dialog lays out at its real width. Loaded here: a
+  /// real file read never finishes inside `testWidgets`.
   setUpAll(() async {
+    registerFallbackValue(const PinFileSubmit());
     final loader = FontLoader('packages/ardrive_ui/Wavehaus');
     for (final file in Directory('packages/ardrive_ui/assets/fonts')
         .listSync()
@@ -40,242 +40,176 @@ void main() {
     }
     await loader.load();
   });
-  const fullTransactionId = 'aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789-_aBcDe';
 
-  group('showsInvalidIdError', () {
-    test('not while the text could still become an ID', () {
-      expect(showsInvalidIdError('a', settled: false), isFalse);
-      expect(showsInvalidIdError('aBcDe-_+0', settled: false), isFalse);
-      // A transaction ID passes a file ID's length on its way to its own.
-      expect(
-        showsInvalidIdError(fullTransactionId.substring(0, 40), settled: false),
-        isFalse,
+  late _MockPinFileBloc bloc;
+  late StreamController<PinFileState> states;
+  late int backs;
+
+  PinFileFieldsValid valid({String name = 'sunset.png'}) => PinFileFieldsValid(
+        id: id,
+        name: name,
+        nameValidation: name.isEmpty
+            ? NameValidationResult.required
+            : NameValidationResult.valid,
+        idValidation: IdValidationResult.validTransactionId,
+        privacy: DrivePrivacy.public,
+        dataContentType: 'image/png',
+        dateCreated: DateTime(2024),
+        size: 2048,
+        dataTxId: id,
+        pinnedDataOwnerAddress: '0000000000000000000000000000000000000000000',
       );
-    });
 
-    test('once it is as long as the longest ID', () {
-      expect(
-          showsInvalidIdError('${fullTransactionId}x', settled: false), isTrue);
-    });
+  const lookingUp = PinFileNetworkCheckRunning(
+    id: id,
+    name: '',
+    idValidation: IdValidationResult.validTransactionId,
+    nameValidation: NameValidationResult.required,
+  );
 
-    test('once it holds a character no ID has', () {
-      expect(showsInvalidIdError('abc!', settled: false), isTrue);
-      expect(showsInvalidIdError('abc def', settled: false), isTrue);
-    });
-
-    test('once the reader is done with it', () {
-      expect(showsInvalidIdError('abc', settled: true), isTrue);
-    });
+  setUp(() {
+    bloc = _MockPinFileBloc();
+    states = StreamController<PinFileState>.broadcast();
+    backs = 0;
+    whenListen(bloc, states.stream, initialState: const PinFileInitial());
+    when(() => bloc.nameTextController).thenReturn(TextEditingController());
   });
 
-  group('insertedLength', () {
-    test('is one for a character typed anywhere', () {
-      expect(insertedLength('', 'a'), 1);
-      expect(insertedLength('abc', 'abcd'), 1);
-      expect(insertedLength('abc', 'aXbc'), 1);
-      // Selecting everything and typing over it.
-      expect(insertedLength('abcdef', 'x'), 1);
-    });
+  tearDown(() => states.close());
 
-    test('is none for a deletion', () {
-      expect(insertedLength('abcd', 'abc'), 0);
-      expect(insertedLength('abcd', 'ad'), 0);
-    });
-
-    test('is the whole paste, even over text as long as itself', () {
-      expect(insertedLength('', 'abcdef'), 6);
-      expect(insertedLength('abcdef', 'uvwxyz'), 6);
-      expect(insertedLength('abcdef', 'xyz'), 3);
-    });
-
-    test('counts a repeated character once', () {
-      expect(insertedLength('aa', 'aaa'), 1);
-    });
-  });
-
-  group('the ID field', () {
-    late _MockPinFileBloc bloc;
-    late StreamController<PinFileState> states;
-
-    PinFileState invalid(String id) => PinFileFieldsValidationError(
-          id: id,
-          name: '',
-          idValidation: IdValidationResult.invalid,
-          nameValidation: NameValidationResult.required,
-          cancelled: false,
-          networkError: false,
-          isArFsEntityValid: true,
-          isArFsEntityPublic: true,
-          doesDataTransactionExist: true,
-        );
-
-    setUp(() {
-      bloc = _MockPinFileBloc();
-      states = StreamController<PinFileState>.broadcast();
-      whenListen(bloc, states.stream, initialState: const PinFileInitial());
-      when(() => bloc.nameTextController).thenReturn(TextEditingController());
-    });
-
-    tearDown(() => states.close());
-
-    Future<void> pumpDialog(WidgetTester tester) async {
-      await tester.pumpWidget(
-        ArDriveTheme(
-          themeData: lightTheme(),
-          child: MaterialApp(
-            localizationsDelegates: const [
-              AppLocalizations.delegate,
-              GlobalMaterialLocalizations.delegate,
-              GlobalWidgetsLocalizations.delegate,
-              GlobalCupertinoLocalizations.delegate,
-            ],
-            supportedLocales: const [Locale('en', '')],
-            home: Scaffold(
-              body: BlocProvider<PinFileBloc>.value(
-                value: bloc,
-                child: const PinFileDialog(),
+  Future<void> pumpStep(WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1280, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      ArDriveTheme(
+        themeData: lightTheme(),
+        child: MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          supportedLocales: const [Locale('en', '')],
+          home: Scaffold(
+            body: BlocProvider<PinFileBloc>.value(
+              value: bloc,
+              child: PinFileDialog(
+                id: id,
+                destinationName: 'Photos',
+                onBack: () => backs++,
               ),
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Future<void> show(WidgetTester tester, PinFileState state) async {
+    states.add(state);
+    await tester.pump();
+  }
+
+  ArDriveButtonNew button(WidgetTester tester, String label) =>
+      tester.widget<ArDriveButtonNew>(
+        find.widgetWithText(ArDriveButtonNew, label),
       );
-    }
 
-    Finder idField() => find.byType(TextField).first;
+  testWidgets('looks up the ID it was given, and asks for no other',
+      (tester) async {
+    await pumpStep(tester);
 
-    /// Types [text] one character at a time, the bloc answering each one as
-    /// it does: the text is not a valid ID yet.
-    Future<void> type(WidgetTester tester, String text) async {
-      for (var i = 1; i <= text.length; i++) {
-        final sofar = text.substring(0, i);
-        await tester.enterText(idField(), sofar);
-        states.add(invalid(sofar));
-        await tester.pump();
-      }
-    }
+    verify(() => bloc.add(const FieldsChanged(id: id, name: ''))).called(1);
+    await show(tester, valid());
+    expect(find.byType(TextField), findsOneWidget, reason: 'just the name');
+  });
 
-    testWidgets('says nothing about an ID still being typed', (tester) async {
-      await pumpDialog(tester);
-      await tester.tap(idField());
+  testWidgets('is Review pin, into the open folder', (tester) async {
+    await pumpStep(tester);
+    await show(tester, valid());
 
-      await type(tester, fullTransactionId.substring(0, 42));
+    expect(find.text('Review pin'), findsOneWidget);
+    expect(find.text('Photos'), findsOneWidget);
+    expect(find.text('New file pin'), findsNothing);
+    expect(find.text('Size'), findsOneWidget);
+    expect(find.text('image/png'), findsNothing, reason: 'the name says it');
+    expect(find.text('No data is uploaded again.'), findsOneWidget);
+    expect(button(tester, 'Back').isDisabled, isFalse);
+    expect(button(tester, 'Pin').isDisabled, isFalse);
+  });
 
-      expect(find.text(notValid), findsNothing);
-    });
+  testWidgets('while it looks the ID up, it says so and Pin waits',
+      (tester) async {
+    final semantics = tester.ensureSemantics();
+    await pumpStep(tester);
+    await show(tester, lookingUp);
 
-    testWidgets('says so once the reader leaves the field', (tester) async {
-      await pumpDialog(tester);
-      await tester.tap(idField());
-      await type(tester, 'abc');
-      expect(find.text(notValid), findsNothing);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.bySemanticsLabel('Looking up this ID...'), findsOneWidget);
+    expect(button(tester, 'Pin').isDisabled, isTrue);
+    semantics.dispose();
+  });
 
-      // Into the name field.
-      await tester.tap(find.byType(TextField).last);
-      await tester.pump();
+  testWidgets('a transaction with no name waits for one, without scolding',
+      (tester) async {
+    await pumpStep(tester);
+    await show(tester, valid(name: ''));
 
-      expect(find.text(notValid), findsOneWidget);
-    });
+    expect(button(tester, 'Pin').isDisabled, isTrue);
+    expect(find.text('Field required.'), findsNothing);
+    expect(find.text('Give it a name to pin it'), findsOneWidget);
+  });
 
-    /// Settled is for this ID, not for the dialog: one mistake does not make
-    /// every later ID wrong from its first character.
-    testWidgets('says nothing again once the field is emptied', (tester) async {
-      await pumpDialog(tester);
-      await tester.tap(idField());
-      await tester.enterText(idField(), 'not-a-whole-id');
-      states.add(invalid('not-a-whole-id'));
-      await tester.pump();
-      expect(find.text(notValid), findsOneWidget);
+  testWidgets('focuses the name only when there is one to type',
+      (tester) async {
+    bool focused() =>
+        tester.widget<TextField>(find.byType(TextField)).autofocus;
 
-      await tester.enterText(idField(), '');
-      states.add(const PinFileInitial());
-      await tester.pump();
-      await type(tester, 'abc');
+    await pumpStep(tester);
+    await show(tester, valid());
+    expect(focused(), isFalse, reason: 'Arweave named it: Pin is next');
 
-      expect(find.text(notValid), findsNothing);
-    });
+    await show(tester, valid(name: ''));
+    expect(focused(), isTrue);
+  });
 
-    /// The lookup disables the field and takes its focus. The reader has not
-    /// left it.
-    testWidgets('does not take the lookup for the reader leaving',
-        (tester) async {
-      await pumpDialog(tester);
-      await tester.tap(idField());
-      await type(tester, 'abc');
-
-      states.add(const PinFileNetworkCheckRunning(
-        id: 'abc',
+  testWidgets('a lookup that fails says why, and Back is the way on',
+      (tester) async {
+    await pumpStep(tester);
+    await show(
+      tester,
+      const PinFileFieldsValidationError(
+        id: id,
         name: '',
         idValidation: IdValidationResult.validTransactionId,
         nameValidation: NameValidationResult.required,
-      ));
-      await tester.pump();
-      states.add(invalid('abc'));
-      await tester.pump();
+        cancelled: false,
+        networkError: false,
+        isArFsEntityValid: true,
+        isArFsEntityPublic: true,
+        doesDataTransactionExist: false,
+      ),
+    );
 
-      expect(find.text(notValid), findsNothing);
-    });
+    expect(find.text('The ID provided does not exist'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    expect(button(tester, 'Pin').isDisabled, isTrue);
 
-    testWidgets('says so at once for a paste over text as long as itself',
-        (tester) async {
-      await pumpDialog(tester);
-      await tester.tap(idField());
-      await type(tester, 'abcdef');
-      expect(find.text(notValid), findsNothing);
+    button(tester, 'Back').onPressed!();
+    expect(backs, 1);
+  });
 
-      await tester.enterText(idField(), 'uvwxyz');
-      states.add(invalid('uvwxyz'));
-      await tester.pump();
+  testWidgets('Pin pins once, however often it is pressed', (tester) async {
+    await pumpStep(tester);
+    await show(tester, valid());
 
-      expect(find.text(notValid), findsOneWidget);
-    });
+    final pin = button(tester, 'Pin');
+    pin.onPressed!();
+    pin.onPressed!();
+    await tester.pump();
 
-    testWidgets('says so at once for a pasted ID', (tester) async {
-      await pumpDialog(tester);
-      await tester.tap(idField());
-
-      await tester.enterText(idField(), 'not-a-whole-id');
-      states.add(invalid('not-a-whole-id'));
-      await tester.pump();
-
-      expect(find.text(notValid), findsOneWidget);
-    });
-
-    testWidgets('shows that a lookup is running', (tester) async {
-      final semantics = tester.ensureSemantics();
-      await pumpDialog(tester);
-
-      states.add(const PinFileNetworkCheckRunning(
-        id: fullTransactionId,
-        name: '',
-        idValidation: IdValidationResult.validTransactionId,
-        nameValidation: NameValidationResult.required,
-      ));
-      await tester.pump();
-
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
-      // Said in words, where a screen reader can reach it: the disabled
-      // field hides everything inside it.
-      expect(find.bySemanticsLabel('Looking up this ID...'), findsOneWidget);
-
-      semantics.dispose();
-    });
-
-    testWidgets('and stops showing it once the lookup is done', (tester) async {
-      await pumpDialog(tester);
-
-      states.add(const PinFileNetworkCheckRunning(
-        id: fullTransactionId,
-        name: '',
-        idValidation: IdValidationResult.validTransactionId,
-        nameValidation: NameValidationResult.required,
-      ));
-      await tester.pump();
-      states.add(invalid('x!'));
-      await tester.pump();
-
-      expect(find.byType(CircularProgressIndicator), findsNothing);
-      expect(find.text('Looking up this ID...'), findsNothing);
-      expect(find.text(notValid), findsOneWidget);
-    });
+    verify(() => bloc.add(const PinFileSubmit())).called(1);
   });
 }

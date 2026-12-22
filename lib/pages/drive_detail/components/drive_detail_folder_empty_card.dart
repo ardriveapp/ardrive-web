@@ -494,13 +494,12 @@ class _ActionCard {
   static Widget createPin(BuildContext context) {
     return _buildActionCard(
       context: context,
-      title: 'Create a pin',
+      title: 'Import from Arweave',
       description:
-          'Pin any permaweb file to your drive, to create inspiration boards, recipe collections, or NFT galleries.',
-      buttonText: 'Create pin',
-      onPressed: () {
-        showPinFileDialog(context: context);
-      },
+          'Pin files already on Arweave, to make inspiration boards, recipe collections, or NFT galleries.',
+      buttonText: 'Import',
+      // The same Import as New's, so pinning starts in one place.
+      onPressed: () => showImportDialog(context),
       icon: ArDriveIcons.pinWithCircle(),
     );
   }

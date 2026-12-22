@@ -350,7 +350,7 @@ class _UploadReviewDialogState extends State<UploadReviewDialog> {
       hasCloseButton: widget.onBack == null || !busy,
       close: widget.onBack != null ? widget.onCancel : null,
       closeLabel: l10n.cancel,
-      titleWidget: _Heading(
+      titleWidget: ReviewHeading(
         title: widget.title,
         subtitle: widget.destination,
         subtitleIsPrivate: widget.destinationIsPrivate,
@@ -621,9 +621,11 @@ class _UploadReviewDialogState extends State<UploadReviewDialog> {
   }
 }
 
-/// The title, and under it where the files go.
-class _Heading extends StatelessWidget {
-  const _Heading({
+/// A review's title, and under it where the files go: Review upload, and
+/// Review pin for one file.
+class ReviewHeading extends StatelessWidget {
+  const ReviewHeading({
+    super.key,
     required this.title,
     required this.subtitle,
     this.subtitleIsPrivate = false,
@@ -941,7 +943,7 @@ class _AddTurboCreditsStepState extends State<AddTurboCreditsStep> {
       hasCloseButton: true,
       close: widget.onBack,
       closeLabel: l10n.back,
-      titleWidget: _Heading(
+      titleWidget: ReviewHeading(
         title: l10n.addTurboCreditsTitle,
         subtitle:
             copy.needs(convertWinstonToCostString(widget.summary.creditsCost)),

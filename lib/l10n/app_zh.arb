@@ -8927,5 +8927,7 @@
   "pinOrImportFileTypes": "Arweave 清单、CSV 或网盘导出文件",
   "pinOrImportPrivateExport": "其中的文件已加密，无法固定。请关联该网盘来打开它。",
   "pinOrImportNotAnId": "不是文件、文件夹、网盘或清单的 ID 或链接。",
-  "pinOrImportPrivateTitle": "私有网盘导出文件"
+  "pinOrImportPrivateTitle": "私有网盘导出文件",
+  "pinFileNameTaken": "此文件夹中已有同名项目。",
+  "pinFileNameHint": "为它命名即可固定"
 }

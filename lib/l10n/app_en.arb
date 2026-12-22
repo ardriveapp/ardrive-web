@@ -7364,6 +7364,14 @@
   "@pinOrImportPrivateExport": {"description": "When the file given is an encrypted export of a private drive."},
   "pinOrImportNotAnId": "Not an ID or link to a file, folder, drive or manifest.",
   "pinOrImportPrivateTitle": "Private drive export",
+  "pinFileNameTaken": "Something in this folder already has this name.",
+  "@pinFileNameTaken": {
+    "description": "Under the name when pinning one file, when the open folder already holds a file or folder of that name"
+  },
+  "pinFileNameHint": "Give it a name to pin it",
+  "@pinFileNameHint": {
+    "description": "Hint in the empty name field when pinning one file whose name Arweave does not know"
+  },
   "@pinOrImportPrivateTitle": {
     "description": "Title when a private drive export is chosen in Import"
   },
