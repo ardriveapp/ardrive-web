@@ -468,10 +468,14 @@ class BillingCubit extends Cubit<BillingState> {
   }
 
   Future<void> _readNextPage() async {
+    final cursor = cache.cursorFor(_address);
     final page = await paymentService.getPaymentHistoryPage(
       wallet: user.wallet,
-      cursor: cache.cursorFor(_address),
+      cursor: cursor,
     );
+    // Load more, Download CSV and a refresh can overlap: a page read from a
+    // place the cache has moved on from is already in it.
+    if (cache.cursorFor(_address) != cursor) return;
     cache.storePurchases(
       _address,
       purchases: [

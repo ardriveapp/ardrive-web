@@ -2099,9 +2099,13 @@ class LoginBloc extends Bloc<LoginEvent, LoginState> {
           final address = ethWallet == null
               ? null
               : await _walletAnswer(cancel, ethWallet.getAddress());
-          if (ethWallet == null ||
-              address?.toLowerCase() !=
-                  account.sourceWalletAddress?.toLowerCase()) {
+          if (ethWallet == null) {
+            // Said no to connecting: nothing is known about its account.
+            problem(WalletUnlockProblem.declined);
+            return;
+          }
+          if (address?.toLowerCase() !=
+              account.sourceWalletAddress?.toLowerCase()) {
             problem(WalletUnlockProblem.otherAccount);
             return;
           }

@@ -5,23 +5,29 @@ class ArNSFlowOutcome extends Equatable {
   const ArNSFlowOutcome({
     this.live = const [],
     this.failed = const [],
+    this.unsure = const [],
     this.liveWithinSeconds = 300,
   });
 
   /// Literal names that point at the new item now.
   final List<String> live;
 
-  /// Literal names that couldn't be changed. Never tried again.
+  /// Literal names that couldn't be changed: nothing was charged, or it comes
+  /// back. Tried again only when asked.
   final List<String> failed;
+
+  /// Literal names whose change was sent and never answered: it may have been
+  /// paid for and may still land, so it is never sent again.
+  final List<String> unsure;
 
   /// When gateways show all the [live] names, in seconds: for each, the
   /// longer of its cache time before the change and after it.
   final int liveWithinSeconds;
 
-  bool get isEmpty => live.isEmpty && failed.isEmpty;
+  bool get isEmpty => live.isEmpty && failed.isEmpty && unsure.isEmpty;
 
   @override
-  List<Object?> get props => [live, failed, liveWithinSeconds];
+  List<Object?> get props => [live, failed, unsure, liveWithinSeconds];
 }
 
 /// A transaction ID only for pricing, before the flow's item exists.
@@ -163,20 +169,16 @@ class ArNSFlowNameCubit extends ArNSNameDialogCubit {
   }
 
   /// Tries again the names [previous] couldn't change, and adds what it
-  /// changes to [previous].
+  /// changes to [previous]. The unsure ones are only looked up again.
   Future<ArNSFlowOutcome> retry(
     String dataTxId,
     ArNSFlowOutcome previous,
   ) async {
     // A change reported failed may have landed after all: one already on
     // [dataTxId] is done, and isn't paid for again.
-    final landed = {
-      for (final name in _namesCubit.state.names)
-        for (final r in name.records)
-          if (r.transactionId == dataTxId) r.literalName,
-    };
+    final landed = _namesOn(dataTxId);
     final already = [
-      for (final n in previous.failed)
+      for (final n in [...previous.failed, ...previous.unsure])
         if (landed.contains(n)) n,
     ];
     final rest = previous.failed.where((n) => !landed.contains(n)).toSet();
@@ -186,6 +188,11 @@ class ArNSFlowNameCubit extends ArNSNameDialogCubit {
     return ArNSFlowOutcome(
       live: [...previous.live, ...already, ...again.live],
       failed: again.failed,
+      unsure: [
+        for (final n in previous.unsure)
+          if (!landed.contains(n) && !again.live.contains(n)) n,
+        ...again.unsure,
+      ],
       liveWithinSeconds: previous.live.isEmpty
           ? again.liveWithinSeconds
           : again.live.isEmpty
@@ -193,6 +200,13 @@ class ArNSFlowNameCubit extends ArNSNameDialogCubit {
               : max(previous.liveWithinSeconds, again.liveWithinSeconds),
     );
   }
+
+  /// The literal names that point at [dataTxId], as last read.
+  Set<String> _namesOn(String dataTxId) => {
+        for (final name in _namesCubit.state.names)
+          for (final r in name.records)
+            if (r.transactionId == dataTxId) r.literalName,
+      };
 
   /// Reads the names again after a read failed.
   Future<void> recheckNames() async {
@@ -237,7 +251,8 @@ class ArNSFlowNameCubit extends ArNSNameDialogCubit {
     if (follows == null || isClosed) return;
     final following = arnsRecordsFollowing(names, follows);
     String key(List<ArNSNameRecord> records) => [
-          for (final r in records) '${r.literalName}=${r.transactionId}',
+          for (final r in records)
+            '${r.literalName}=${r.transactionId}/${r.ttlSeconds}',
         ].join(',');
     if (key(following) == key(state.following)) return;
     emit(state.copyWith(following: following));
@@ -418,6 +433,7 @@ class ArNSFlowNameCubit extends ArNSNameDialogCubit {
 
     final live = <String>[];
     final failed = <String>[...missing];
+    final unsure = <String>[];
     int? liveWithinSeconds;
     for (final (of, setRecord, literal, previousTtl) in planned) {
       try {
@@ -442,10 +458,16 @@ class ArNSFlowNameCubit extends ArNSNameDialogCubit {
         }
       } on ArNSChangeFailure catch (failure) {
         logger.w('The flow could not point $literal: ${failure.kind}');
-        failed.add(literal);
+        (failure.kind == ArNSFailureKind.lostAfterCreate ? unsure : failed)
+            .add(literal);
       }
     }
-    await _namesCubit.refresh();
+    // Never held by a read: the names are already changed and paid for.
+    await _waitForRead(_namesCubit.refresh());
+    // One nobody answered for may show in the names just read.
+    final landed = _namesOn(dataTxId);
+    live.addAll(unsure.where(landed.contains));
+    unsure.removeWhere(landed.contains);
 
     final resolve = _resolveItem;
     if (writesHint && live.isNotEmpty && resolve != null) {
@@ -474,6 +496,7 @@ class ArNSFlowNameCubit extends ArNSNameDialogCubit {
     return ArNSFlowOutcome(
       live: live,
       failed: failed,
+      unsure: unsure,
       liveWithinSeconds: liveWithinSeconds ?? ArNSCacheTime.standard.seconds,
     );
   }

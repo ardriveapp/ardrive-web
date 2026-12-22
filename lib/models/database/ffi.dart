@@ -22,5 +22,5 @@ LazyDatabase openPublicationConnection() {
 /// Web only: there are no older stores off the web.
 Future<List<String>> deleteLegacyLocalStores() async => const [];
 
-/// Off the web one process owns the database.
-bool get webDatabaseIsWriter => true;
+/// Off the web one process owns the database, and it is always on disk.
+bool get webDatabaseIsStored => true;

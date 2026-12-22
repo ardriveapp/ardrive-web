@@ -560,6 +560,42 @@ void main() {
       expect(find.byKey(const Key('billingCsvPartial')), findsNothing);
     });
 
+    testWidgets('Load more while the CSV is read lists each purchase once',
+        (tester) async {
+      final second = [
+        Completer<TurboPaymentsPage>(),
+        Completer<TurboPaymentsPage>()
+      ];
+      var calls = 0;
+      when(() => payments.getPaymentHistoryPage(
+            wallet: any(named: 'wallet'),
+            cursor: any(named: 'cursor'),
+            limit: any(named: 'limit'),
+          )).thenAnswer((_) async {
+        final call = calls++;
+        return call == 0
+            ? _page([_card('2026-10-12T10:00:00.000Z', 2500, 3)],
+                more: true, cursor: 'c1')
+            : await second[call - 1].future;
+      });
+      await pumpPage(tester, user: _user());
+
+      await tester.ensureVisible(find.byKey(const Key('billingDownloadCsv')));
+      await tester.tap(find.byKey(const Key('billingDownloadCsv')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('billingLoadMore')));
+      await tester.pump();
+      expect(calls, 3, reason: 'both read the page after c1');
+      // Load more answers first, then the CSV's own read of the same page.
+      for (final page in second.reversed) {
+        page.complete(_page([_crypto('2026-09-03T10:00:00.000Z')]));
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+
+      expect(saved.single.$2.split('\r\n'), hasLength(3));
+    });
+
     testWidgets('a CSV that cannot be saved says so', (tester) async {
       historyIs([
         _page([_card('2026-10-12T10:00:00.000Z', 500, 1)]),

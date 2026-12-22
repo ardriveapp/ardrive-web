@@ -1865,6 +1865,10 @@ class _ArNSFlowNameResultState extends State<ArNSFlowNameResult> {
               onAction: widget.retry == null ? null : _retry,
             ),
         ],
+        if (outcome.unsure.isNotEmpty) ...[
+          const SizedBox(height: ArDriveSpacing.xs),
+          _UnsureNames(outcome.unsure),
+        ],
       ],
     );
   }
@@ -2092,7 +2096,27 @@ class _ArNSMoveHereState extends State<ArNSMoveHere> {
             actionLabel: strings.tryAgain,
             onAction: _moving ? null : () => _move(outcome.failed.toSet()),
           ),
+        if (outcome.unsure.isNotEmpty) ...[
+          if (outcome.live.isNotEmpty || outcome.failed.isNotEmpty)
+            const SizedBox(height: ArDriveSpacing.xs),
+          _UnsureNames(outcome.unsure),
+        ],
       ],
     );
   }
+}
+
+/// Names whose change was sent and never answered. No Try again: the change
+/// may have been paid for already, so sending it again could pay twice.
+class _UnsureNames extends StatelessWidget {
+  const _UnsureNames(this.names);
+
+  final List<String> names;
+
+  @override
+  Widget build(BuildContext context) => ArDriveNotice(
+        type: ArDriveNoticeType.warning,
+        title: names.map(arnsHostFor).join(', '),
+        message: appLocalizationsOf(context).arnsLostAfterCreate,
+      );
 }
