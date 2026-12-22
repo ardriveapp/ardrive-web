@@ -8775,7 +8775,7 @@
   "@changeDrivePasswordAction": {"description": "Change drive password: the button that makes the change."},
   "changeDrivePasswordSame": "请使用其他密码。",
   "@changeDrivePasswordSame": {"description": "Change drive password: the new password is the current one."},
-  "changeDrivePasswordOtherTab": "ArDrive 已在另一个标签页中打开。请关闭它，然后重新加载此标签页。",
+  "changeDrivePasswordOtherTab": "此标签页无法保存更改。请关闭其他 ArDrive 标签页，然后重新加载此标签页。",
   "@changeDrivePasswordOtherTab": {"description": "Change drive password: only the first ArDrive tab can change it."},
   "changeDrivePasswordSignInAgain": "你的密码已经更改过。请重新登录后再更改。",
   "@changeDrivePasswordSignInAgain": {"description": "Change drive password: the sign-in password was already changed this session."},

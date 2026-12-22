@@ -8775,7 +8775,7 @@
   "@changeDrivePasswordAction": {"description": "Change drive password: the button that makes the change."},
   "changeDrivePasswordSame": "Usa una contraseña diferente.",
   "@changeDrivePasswordSame": {"description": "Change drive password: the new password is the current one."},
-  "changeDrivePasswordOtherTab": "ArDrive está abierto en otra pestaña. Ciérrala y vuelve a cargar esta.",
+  "changeDrivePasswordOtherTab": "Esta pestaña no puede guardar cambios. Cierra las demás pestañas de ArDrive y vuelve a cargar esta.",
   "@changeDrivePasswordOtherTab": {"description": "Change drive password: only the first ArDrive tab can change it."},
   "changeDrivePasswordSignInAgain": "Tu contraseña ya se cambió. Vuelve a iniciar sesión para cambiarla.",
   "@changeDrivePasswordSignInAgain": {"description": "Change drive password: the sign-in password was already changed this session."},

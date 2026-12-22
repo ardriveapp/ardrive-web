@@ -399,7 +399,8 @@ void main() {
 
     expect(
         find.text(
-            'ArDrive is open in another tab. Close it, then reload this one.'),
+            "This tab can't save changes. Close any other ArDrive tabs, then "
+            'reload this one.'),
         findsOneWidget);
   });
 

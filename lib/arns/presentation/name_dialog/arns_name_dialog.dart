@@ -1976,9 +1976,17 @@ class _ArNSMoveHereState extends State<ArNSMoveHere> {
           : await widget.cubit.retry(widget.txId, _outcome!);
     } catch (e) {
       logger.w('[arns] moving names to the newest version failed: $e');
+      // What is known stays known: a name nobody answered for must not come
+      // back with a Try again, which could pay for it twice.
+      final live = _outcome?.live ?? const <String>[];
+      final unsure = _outcome?.unsure ?? const <String>[];
       outcome = ArNSFlowOutcome(
-        live: _outcome?.live ?? const [],
-        failed: widget.cubit.plannedNames,
+        live: live,
+        failed: [
+          for (final name in widget.cubit.plannedNames)
+            if (!live.contains(name) && !unsure.contains(name)) name,
+        ],
+        unsure: unsure,
       );
     }
     if (!mounted) return;

@@ -1634,6 +1634,15 @@ void main() {
         failed: ['blog_acme'],
       ),
     );
+    await flowShot(
+      tester,
+      '34-flow-result-unanswered',
+      title: 'Your deployment is live',
+      result: const ArNSFlowOutcome(
+        live: ['spring_acme'],
+        unsure: ['blog_acme'],
+      ),
+    );
   });
 
   visitorShots();
