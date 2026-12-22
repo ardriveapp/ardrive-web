@@ -246,8 +246,19 @@ class PublishCubit extends Cubit<PublishState> {
         return;
       }
       _release ??= await _deps.repository.readRelease(_deps.viewer);
+      if (isClosed) return;
       // An app lists files by path, not by the page's catalog.
       final summary = isApp ? null : _contents!.summarize();
+      // A page is pinned to the release it is published against: one that
+      // can't open pages would make a page that never opens.
+      if (!_release!.opensPages) {
+        emit(PublishState(
+          stage: PublishStage.blocked,
+          blocked: PublishBlock.needsRelease,
+          summary: summary,
+        ));
+        return;
+      }
       if (isPrivatePage) {
         final block = await _checkPrivatePage();
         if (isClosed) return;

@@ -1854,8 +1854,9 @@ void main() {
           return http.Response(body is String ? body : jsonEncode(body), 200);
         }),
       );
-      final first = await repository.readRelease(_tx('release-manifest'));
-      expect(first.opensPrivateApps, isFalse);
+      // A busy gateway is an error to try again, never "opens nothing".
+      await expectLater(repository.readRelease(_tx('release-manifest')),
+          throwsA(isA<PublicationReadException>()));
       down = false;
       final second = await repository.readRelease(_tx('release-manifest'));
       expect(second.opensPrivateApps, isTrue);
@@ -2167,6 +2168,47 @@ void main() {
       }).readRelease(_tx('release-manifest'));
       expect(release.opensPrivateApps, isFalse);
       expect(release.unlockHtml, isNull);
+    });
+
+    test('a release without publication-capabilities.json opens no page',
+        () async {
+      final manifest = _releaseManifest();
+      (manifest['paths'] as Map).remove(publicationCapabilitiesPath);
+      final release = await served({
+        _tx('release-manifest'): manifest,
+        _tx('release-index'): '<html></html>',
+        _tx('release-version'): {'version': '2.90.0'},
+      }).readRelease(_tx('release-manifest'));
+      expect(release.publicationVersion, 0);
+      expect(release.opensPages, isFalse);
+      expect(release.opensFilePages, isFalse);
+      expect(release.opensPrivatePages, isFalse);
+    });
+
+    test('a release that declares version 1 opens drive and folder pages only',
+        () async {
+      final release = await read(capabilities: {'publicationVersion': 1});
+      expect(release.opensPages, isTrue);
+      expect(release.opensFilePages, isFalse);
+    });
+
+    test('a capabilities file that fails to load is an error, not "no pages"',
+        () async {
+      // Served as a 404: the read fails, as a 503 or a timeout would.
+      final manifest = _releaseManifest();
+      await expectLater(
+        served({
+          _tx('release-manifest'): manifest,
+          _tx('release-index'): '<html></html>',
+          _tx('release-version'): {'version': '3.0.0'},
+        }).readRelease(_tx('release-manifest')),
+        throwsA(isA<PublicationReadException>()),
+      );
+    });
+
+    test('capabilities that declare no version open no page', () async {
+      final release = await read(capabilities: {'privateApps': 1});
+      expect(release.opensPages, isFalse);
     });
 
     test('a capability that is not a number counts as none', () async {
