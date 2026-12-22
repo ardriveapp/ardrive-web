@@ -9,6 +9,7 @@ import 'package:ardrive/core/arfs/use_cases/check_folder_conflicts.dart';
 import 'package:ardrive/core/download_service.dart';
 import 'package:ardrive/manifests/data/repositories/manifest_repository_impl.dart';
 import 'package:ardrive/pages/drive_detail/components/bulk_import_modal.dart';
+import 'package:ardrive/pages/drive_detail/drive_detail_page.dart';
 import 'package:ardrive/pin_tree/presentation/new_pin_dialog.dart';
 import 'package:ardrive/services/arweave/arweave.dart';
 import 'package:ardrive/utils/dependency_injection.dart';
@@ -31,6 +32,13 @@ void showImportDialog(BuildContext context) {
       detail.hasWritePermissions &&
       canUpload;
   final driveDetail = context.read<DriveDetailCubit>();
+  // Attach drive opens after Import closes, so it needs a context that is
+  // still there: the empty card is replaced as soon as the folder has
+  // something in it, but the drive page around it stays. The New menu sits
+  // outside the page, and its own context outlives the dialog.
+  final owner =
+      context.findAncestorStateOfType<State<DriveDetailPage>>()?.context ??
+          context;
 
   showArDriveDialog(
     context,
@@ -57,10 +65,8 @@ void showImportDialog(BuildContext context) {
             folderId: folder.id,
             name: folder.name,
           ),
-          // This menu's context outlives the dialog, as it does for
-          // Attach drive in the same menu.
           onDriveExport: (file) => attachDrive(
-            context: context,
+            context: owner,
             driveId: file.driveId,
             exportFile: file,
           ),
