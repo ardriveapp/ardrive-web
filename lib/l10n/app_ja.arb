@@ -365,6 +365,7 @@
       }
     }
   },
+  "driveMenuNeedsSync": "このドライブの同期後に使えます",
   "syncThisDrive": "このドライブを同期",
   "@syncThisDrive": {
     "description": "Menu option to sync only the current drive"

@@ -365,6 +365,7 @@
       }
     }
   },
+  "driveMenuNeedsSync": "此磁碟機同步後可用",
   "syncThisDrive": "同步此磁碟機",
   "@syncThisDrive": {
     "description": "Menu option to sync only the current drive"

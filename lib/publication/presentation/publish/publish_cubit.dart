@@ -231,6 +231,10 @@ class PublishCubit extends Cubit<PublishState> {
     try {
       final block = await (isApp ? _checkAppBlocks() : _checkBlocks());
       if (isClosed) return;
+      if (block != null && _syncsFirst(block.$1)) {
+        _syncedFirst = true;
+        return _syncAndLoad();
+      }
       if (block != null) {
         emit(PublishState(
           stage: PublishStage.blocked,
@@ -581,10 +585,26 @@ class PublishCubit extends Cubit<PublishState> {
   bool get syncDidNotStart => _syncDidNotStart;
   bool _syncDidNotStart = false;
 
+  /// Whether the dialog syncs the drive before saying it can't publish: once,
+  /// for a drive this device hasn't read yet (a new device, or after signing
+  /// in again), as the person would have to anyway. Not for skipped items,
+  /// which ask the owner what to do.
+  bool _syncsFirst(PublishBlock block) =>
+      !_syncedFirst &&
+      _deps.syncDrive != null &&
+      block == PublishBlock.sync &&
+      _deps.syncSkipSource.statusFor(drive.id).state ==
+          DriveStateSyncSkipState.unknown;
+  bool _syncedFirst = false;
+
   /// Syncs the drive and checks it again, for a dialog blocked by sync.
   Future<void> syncDrive() async {
-    final sync = _deps.syncDrive;
-    if (sync == null || !canSyncDrive) return;
+    if (_deps.syncDrive == null || !canSyncDrive) return;
+    await _syncAndLoad();
+  }
+
+  Future<void> _syncAndLoad() async {
+    final sync = _deps.syncDrive!;
     // A new sync starts the question over.
     _acceptedSkippedCount = null;
     _syncDidNotStart = false;

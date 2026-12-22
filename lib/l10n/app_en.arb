@@ -466,6 +466,10 @@
   "@replace": {
     "description": "Replaces an existing file with the one being uploaded"
   },
+  "driveMenuNeedsSync": "Available once this drive syncs",
+  "@driveMenuNeedsSync": {
+    "description": "Why a drive menu item is unavailable: the drive has not synced on this device yet."
+  },
   "syncThisDrive": "Sync this drive",
   "@syncThisDrive": {
     "description": "Menu option to sync only the current drive"

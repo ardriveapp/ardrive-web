@@ -96,15 +96,26 @@ ArDriveDropdownItem _item(
   required VoidCallback? onClick,
   double? height,
   bool isDisabled = false,
+  String? unavailableBecause,
 }) {
+  // An item that can't run yet stays in its place, greyed, and says why on
+  // hover or tap: a menu that changes shape loses the person who learned it.
+  final unavailable = unavailableBecause != null;
+  final tile = ArDriveDropdownItemTile(
+    name: name,
+    icon: icon,
+    height: height,
+    isDisabled: isDisabled || unavailable,
+  );
   return ArDriveDropdownItem(
-    onClick: onClick,
-    content: ArDriveDropdownItemTile(
-      name: name,
-      icon: icon,
-      height: height,
-      isDisabled: isDisabled,
-    ),
+    onClick: unavailable ? null : onClick,
+    content: unavailable
+        ? ArDriveTooltip(
+            message: unavailableBecause,
+            showOnTap: true,
+            child: tile,
+          )
+        : tile,
   );
 }
 
@@ -119,9 +130,10 @@ bool driveSyncUnavailable(SyncState state) =>
 /// and hide; the two syncs; More info; detach.
 ///
 /// [isSynced] is whether this device has the drive's contents. Until it does,
-/// everything that reads them (publish, download, export, rename, snapshot,
-/// full resync) is left out: a download of a drive never synced here was an
-/// empty zip. [onMoreInfo] shows the drive's details the way the surface can,
+/// the menu keeps its shape: Publish to web stays, and syncs the drive in its
+/// own dialog; what else reads the contents (download, export, rename,
+/// snapshot, thumbnails, full resync) is greyed with the reason, since a
+/// download of a drive never synced here was an empty zip. [onMoreInfo] shows the drive's details the way the surface can,
 /// and is null in the drive's own details; [onSync] replaces the plain sync
 /// where the surface has its own.
 List<ArDriveDropdownItem> driveMenuItems(
@@ -137,6 +149,7 @@ List<ArDriveDropdownItem> driveMenuItems(
 }) {
   final strings = appLocalizationsOf(context);
   final publication = PublicationMode.isOn;
+  final needsSync = isSynced ? null : strings.driveMenuNeedsSync;
   ArDriveDataTableItem asItem() =>
       DriveDataTableItemMapper.fromDrive(drive, (_) => null, 0, isOwner);
 
@@ -178,7 +191,7 @@ List<ArDriveDropdownItem> driveMenuItems(
             name: drive.name,
           ),
         ),
-      if (isSynced && offersPublishToWeb(context, drive))
+      if (offersPublishToWeb(context, drive))
         ArDriveDropdownItem(
           onClick: () => openPublishToWeb(context, drive: drive),
           content: PublishToWebMenuItem(
@@ -188,54 +201,58 @@ List<ArDriveDropdownItem> driveMenuItems(
         ),
     ],
     [
-      if (isSynced)
-        _item(
-          strings.download,
-          ArDriveIcons.download(size: defaultIconSize),
-          height: height,
-          onClick: () {
-            final item = asItem();
-            promptToDownloadMultipleFiles(
-              context,
-              selectedItems: [item],
-              zipName: zipName ?? item.name,
-            );
-          },
-        ),
-      if (isSynced && !publication)
+      _item(
+        strings.download,
+        ArDriveIcons.download(size: defaultIconSize),
+        height: height,
+        unavailableBecause: needsSync,
+        onClick: () {
+          final item = asItem();
+          promptToDownloadMultipleFiles(
+            context,
+            selectedItems: [item],
+            zipName: zipName ?? item.name,
+          );
+        },
+      ),
+      if (!publication)
         _item(
           strings.exportDriveTitle,
           // Not Download's arrow: this is the drive's record, not its files.
           ArDriveIcons.table(size: defaultIconSize),
           height: height,
+          unavailableBecause: needsSync,
           onClick: () => promptToExportDrive(context, drive),
         ),
     ],
     [
-      if (isOwner && isSynced)
+      if (isOwner)
         _item(
           strings.renameDrive,
           ArDriveIcons.edit(size: defaultIconSize),
           height: height,
+          unavailableBecause: needsSync,
           onClick: () => promptToRenameDrive(
             context,
             driveId: drive.id,
             driveName: drive.name,
           ),
         ),
-      if (isOwner && isSynced)
+      if (isOwner)
         _item(
           strings.createSnapshot,
           ArDriveIcons.iconCreateSnapshot(size: defaultIconSize),
           height: height,
+          unavailableBecause: needsSync,
           onClick: () => promptToCreateSnapshot(context, drive),
         ),
       // The drive's root folder: the images at the top of the drive.
-      if (isOwner && isSynced && !publication)
+      if (isOwner && !publication)
         _item(
           strings.makeThumbnails,
           ArDriveIcons.image(size: defaultIconSize),
           height: height,
+          unavailableBecause: needsSync,
           onClick: () => showMakeThumbnailsDialog(
             context,
             drive: drive,
@@ -269,11 +286,12 @@ List<ArDriveDropdownItem> driveMenuItems(
                       .read<SyncCubit>()
                       .startSyncForDrive(driveId: drive.id, deepSync: false),
         ),
-      if (!publication && isSynced)
+      if (!publication)
         _item(
           strings.deepSyncThisDrive,
           ArDriveIcons.cloudSync(size: defaultIconSize),
           height: height,
+          unavailableBecause: needsSync,
           isDisabled: isSyncing,
           onClick: isSyncing
               ? null
