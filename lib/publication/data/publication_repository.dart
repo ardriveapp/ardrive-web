@@ -188,7 +188,8 @@ class PublicationRelease {
   final String? version;
 
   /// The newest `publication.json` version the release opens, from its
-  /// `publication-capabilities.json`; 1 for a release built before it.
+  /// `publication-capabilities.json`; 0 for a release without one, which
+  /// opens no page at all (2.90 and older have no page viewer).
   final int publicationVersion;
 
   /// The private app loader's version, from `privateApps` in the same file;
@@ -220,6 +221,11 @@ class PublicationRelease {
   /// published against it opens. Without it the option is not offered.
   bool get opensPrivateApps =>
       privateApps >= privateAppsCapability && unlockHtml != null;
+
+  /// Whether the release opens pages at all. A page copies its release's
+  /// files, so one published against a release that can't open it never
+  /// opens, even after a newer release ships.
+  bool get opensPages => publicationVersion >= 1;
 
   /// Whether the release opens file pages.
   bool get opensFilePages =>
@@ -626,7 +632,9 @@ class PublicationRepository {
         logger.w('[publication] the release has an unreadable version.json');
       }
     }
-    var publicationVersion = 1;
+    // Fails closed: a release that doesn't declare what it opens opens no
+    // page, so none is published against it.
+    var publicationVersion = 0;
     var privateApps = 0;
     // A read that failed (a 503, a timeout) says nothing about what the
     // release supports: such a release is not remembered.
@@ -636,7 +644,7 @@ class PublicationRepository {
       try {
         final capabilities = await _readJson(capabilitiesId);
         final declared = capabilities['publicationVersion'];
-        if (declared is int && declared > 1) publicationVersion = declared;
+        if (declared is int && declared >= 1) publicationVersion = declared;
         final apps = capabilities['privateApps'];
         if (apps is int && apps >= privateAppsCapability) privateApps = apps;
       } catch (e) {

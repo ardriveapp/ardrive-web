@@ -39,7 +39,7 @@ enum PublishBlock {
   failedUpload,
   empty,
 
-  /// The release new pages run can't open a private drive or folder page.
+  /// The release new pages run can't open this kind of page, or any page.
   needsRelease,
 
   /// A private drive this session can't open: its page needs the drive key.
