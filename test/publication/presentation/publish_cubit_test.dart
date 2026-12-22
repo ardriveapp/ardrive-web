@@ -289,7 +289,9 @@ void main() {
   });
 
   group('Sync drive, from a dialog blocked by sync', () {
-    test('syncs the drive and checks it again', () async {
+    test('a drive this device has not read syncs on open, once', () async {
+      // A new device, or after signing in again: the person would have to
+      // sync anyway, so the dialog does it rather than asking.
       skip.status = const DriveStateSyncSkipStatus.unknown('Never synced.');
       final synced = <(String, bool)>[];
       final c = cubit(
@@ -298,7 +300,30 @@ void main() {
         skip.status = const DriveStateSyncSkipStatus.clean();
         return true;
       });
+      final stages = <PublishStage>[];
+      final sub = c.stream.listen((s) => stages.add(s.stage));
       await c.load();
+      await sub.cancel();
+
+      expect(synced, [(_drive, false)]);
+      expect(stages, contains(PublishStage.syncing));
+      expect(stages, isNot(contains(PublishStage.blocked)));
+      expect(c.state.stage, PublishStage.look);
+    });
+
+    test('syncs the drive and checks it again', () async {
+      // The sync on open left the drive unread: Sync again is offered.
+      skip.status = const DriveStateSyncSkipStatus.unknown('Never synced.');
+      final synced = <(String, bool)>[];
+      var calls = 0;
+      final c = cubit(
+          syncDrive: (driveId, {required deep, required isCancelled}) async {
+        synced.add((driveId, deep));
+        if (++calls == 2) skip.status = const DriveStateSyncSkipStatus.clean();
+        return true;
+      });
+      await c.load();
+      expect(c.state.blocked, PublishBlock.sync);
       expect(c.canSyncDrive, isTrue);
 
       final stages = <PublishStage>[];
@@ -306,7 +331,7 @@ void main() {
       await c.syncDrive();
       await sub.cancel();
 
-      expect(synced, [(_drive, false)]);
+      expect(synced, [(_drive, false), (_drive, false)]);
       expect(stages.first, PublishStage.syncing);
       expect(c.state.stage, PublishStage.look);
     });
@@ -322,6 +347,20 @@ void main() {
       expect(c.state.stage, PublishStage.blocked);
       expect(c.state.blocked, PublishBlock.sync);
       expect(c.canSyncDrive, isTrue);
+    });
+
+    test('skipped items are not synced on open: the owner is asked', () async {
+      skip.status = const DriveStateSyncSkipStatus.skipped(
+          skippedEntityCount: 3, reason: 'Could not read 3 items.');
+      var calls = 0;
+      final c =
+          cubit(syncDrive: (_, {required deep, required isCancelled}) async {
+        calls++;
+        return true;
+      });
+      await c.load();
+      expect(calls, 0);
+      expect(c.state.blocked, PublishBlock.sync);
     });
 
     test('re-reads the drive from its start when items were skipped', () async {
@@ -428,8 +467,8 @@ void main() {
         await release.future;
         return !isCancelled();
       });
-      await c.load();
-      final running = c.syncDrive();
+      // The sync on open is the one running.
+      final running = c.load();
       await Future<void>.delayed(Duration.zero);
       expect(cancelled!(), isFalse);
       await c.close();

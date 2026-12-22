@@ -32,7 +32,10 @@ void main() {
     return gesture;
   }
 
-  const menuItems = [ArDriveDropdownItem(content: Text('Rename'))];
+  // A row that does something: a greyed one keeps the menu open.
+  final menuItems = [
+    ArDriveDropdownItem(onClick: () {}, content: const Text('Rename'))
+  ];
 
   Future<void> pumpExplorer(WidgetTester tester) async {
     await tester.binding.setSurfaceSize(const Size(1200, 800));
@@ -109,9 +112,9 @@ void main() {
                 return ArDriveRowMenuScope(
                   onOpenChanged: heard.add,
                   child: showMenu
-                      ? const ArDriveDropdown(
+                      ? ArDriveDropdown(
                           items: menuItems,
-                          child: Icon(Icons.more_vert, key: Key('k')),
+                          child: const Icon(Icons.more_vert, key: Key('k')),
                         )
                       : const SizedBox(),
                 );
@@ -250,7 +253,7 @@ void main() {
                         onTickChanged: () => ticked.add('one'),
                         selecting: false,
                       ),
-                      menu: const ListRowMenu(items: menuItems, label: 'Menu'),
+                      menu: ListRowMenu(items: menuItems, label: 'Menu'),
                       child: const Text('one name'),
                     ),
                   ],

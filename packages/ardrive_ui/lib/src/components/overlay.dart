@@ -377,6 +377,9 @@ class _ArDriveDropdownState extends State<ArDriveDropdown> {
                         // flag the web gave it no role and no name.
                         final item = widget.items[index];
                         void pick() {
+                          // A row with nothing to do keeps the menu open,
+                          // so a tap can show why (its tooltip).
+                          if (item.onClick == null) return;
                           item.onClick?.call();
                           // Closes, never toggles: a second press while the
                           // menu fades out must not open it again.

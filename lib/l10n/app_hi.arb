@@ -365,6 +365,7 @@
       }
     }
   },
+  "driveMenuNeedsSync": "यह ड्राइव सिंक होने के बाद उपलब्ध",
   "syncThisDrive": "इस ड्राइव को सिंक करें",
   "@syncThisDrive": {
     "description": "Menu option to sync only the current drive"

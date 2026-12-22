@@ -365,6 +365,7 @@
       }
     }
   },
+  "driveMenuNeedsSync": "此网盘同步后可用",
   "syncThisDrive": "同步此网盘",
   "@syncThisDrive": {
     "description": "Menu option to sync only the current drive"
