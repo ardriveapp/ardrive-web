@@ -8928,5 +8928,7 @@
   "pinOrImportFileTypes": "Manifiesto de Arweave, CSV o exportación de unidad",
   "pinOrImportPrivateExport": "Sus archivos están cifrados, así que no se pueden fijar. Adjunta la unidad para abrirla.",
   "pinOrImportNotAnId": "No es un ID ni un enlace a un archivo, carpeta, unidad o manifiesto.",
-  "pinOrImportPrivateTitle": "Exportación de unidad privada"
+  "pinOrImportPrivateTitle": "Exportación de unidad privada",
+  "pinFileNameTaken": "Ya hay algo con este nombre en esta carpeta.",
+  "pinFileNameHint": "Ponle un nombre para fijarlo"
 }

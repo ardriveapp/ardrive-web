@@ -57,7 +57,11 @@ void main() {
           home: Scaffold(
             body: BlocProvider<PinFileBloc>.value(
               value: bloc,
-              child: const PinFileDialog(),
+              child: PinFileDialog(
+                id: '01234567-89ab-cdef-0123-456789abcdef',
+                destinationName: 'Notes',
+                onBack: () {},
+              ),
             ),
           ),
         ),

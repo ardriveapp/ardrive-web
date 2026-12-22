@@ -337,7 +337,9 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
           context,
           driveId: destination.driveId,
           parentFolderId: destination.folderId,
-          initialId: id,
+          destinationName: destination.name,
+          id: id,
+          onBack: () => setState(() => _target = null),
         );
       case final PinTreeTarget target:
         return BlocProvider(

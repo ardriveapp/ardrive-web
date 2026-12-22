@@ -8928,5 +8928,7 @@
   "pinOrImportFileTypes": "Arweaveマニフェスト、CSV、またはドライブのエクスポート",
   "pinOrImportPrivateExport": "ファイルが暗号化されているため、ピン留めできません。ドライブを接続して開いてください。",
   "pinOrImportNotAnId": "ファイル、フォルダー、ドライブ、マニフェストのIDまたはリンクではありません。",
-  "pinOrImportPrivateTitle": "非公開ドライブのエクスポート"
+  "pinOrImportPrivateTitle": "非公開ドライブのエクスポート",
+  "pinFileNameTaken": "このフォルダーには同じ名前のものがすでにあります。",
+  "pinFileNameHint": "ピン留めするには名前を付けてください"
 }

@@ -1,39 +1,26 @@
 import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
-import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/authentication/login/views/modals/open_drive_modal.dart';
 import 'package:ardrive/blocs/blocs.dart';
-import 'package:ardrive/blocs/bulk_import/bulk_import_bloc.dart';
 import 'package:ardrive/publication/presentation/publish_to_web.dart'
     show offersPublishToWeb;
 import 'package:ardrive/components/components.dart';
 import 'package:ardrive/components/create_snapshot_dialog.dart';
-import 'package:ardrive/pin_tree/presentation/new_pin_dialog.dart';
-import 'package:ardrive/core/arfs/repository/file_repository.dart';
-import 'package:ardrive/core/arfs/repository/folder_repository.dart';
-import 'package:ardrive/core/arfs/use_cases/bulk_import_files.dart';
-import 'package:ardrive/core/arfs/use_cases/check_folder_conflicts.dart';
-import 'package:ardrive/core/download_service.dart';
 import 'package:ardrive/models/daos/daos.dart';
 import 'package:ardrive/models/database/database.dart';
 import 'package:ardrive/models/enums.dart';
 import 'package:ardrive/pages/app_router_delegate.dart';
-import 'package:ardrive/pages/drive_detail/components/bulk_import_modal.dart';
+import 'package:ardrive/pages/drive_detail/components/show_import_dialog.dart';
 import 'package:ardrive/pages/drive_detail/components/dropdown_item.dart';
-import 'package:ardrive/services/arweave/arweave.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 import 'package:ardrive/upload_entry/domain/drive_wait.dart';
 import 'package:ardrive/upload_entry/domain/upload_start.dart';
 import 'package:ardrive/upload_entry/presentation/start_upload.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
-import 'package:ardrive/utils/dependency_injection.dart';
-import 'package:ardrive/utils/show_general_dialog.dart';
 import 'package:ardrive/utils/size_constants.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:responsive_builder/responsive_builder.dart';
-
-import '../../manifests/data/repositories/manifest_repository_impl.dart';
 
 /// The deployment and file pin glyphs fill their whole box in the icon font,
 /// where the menu's other icons leave a margin. Drawn at this size they come
@@ -565,7 +552,7 @@ class NewButton extends StatelessWidget {
         // only ever runs once the drive is open. Not gated on the balance, as
         // pinning never was. Takes an ID, a link or a file, and pins it into
         // the folder in view.
-        onClick: () => whenRead(() => _openPinOrImport(context)),
+        onClick: () => whenRead(() => showImportDialog(context)),
         isDisabled: pinIsDisabled,
       ),
     ];
@@ -699,57 +686,6 @@ class NewButton extends StatelessWidget {
   /// or CSV pins through the bulk importer, which writes public entities, so
   /// it has a target only when the open drive is a public one that can be
   /// added to; drives, folders and files pin into any drive.
-  void _openPinOrImport(BuildContext context) {
-    final detail = context.read<DriveDetailCubit>().state;
-    if (detail is! DriveDetailLoadSuccess) return;
-    final profile = context.read<ProfileCubit>().state;
-    final canUpload = profile is ProfileLoggedIn &&
-        profile.canUpload(minimumWalletBalance: BigInt.from(10000000));
-    final folder = detail.folderInView.folder;
-    final hasTarget = detail.currentDrive.privacy == 'public' &&
-        detail.hasWritePermissions &&
-        canUpload;
-    final driveDetail = context.read<DriveDetailCubit>();
-
-    showArDriveDialog(
-      context,
-      barrierDismissible: false,
-      content: MultiRepositoryProvider(
-        providers: setupBulkImportDependencies(context),
-        child: BlocProvider(
-          create: (context) => BulkImportBloc(
-              bulkImportFiles: context.read<BulkImportFiles>(),
-              ardriveAuth: context.read<ArDriveAuth>(),
-              checkFolderConflicts: CheckFolderConflicts(
-                context.read<FolderRepository>(),
-                context.read<FileRepository>(),
-              ),
-              manifestRepository: ManifestRepositoryImpl(
-                context.read<ArweaveService>(),
-                DownloadService(context.read<ArweaveService>()),
-              )),
-          child: BulkImportModal(
-            driveId: hasTarget ? detail.currentDrive.id : null,
-            parentFolderId: hasTarget ? folder.id : null,
-            destination: PinDestinationFolder(
-              driveId: detail.currentDrive.id,
-              folderId: folder.id,
-              name: folder.name,
-            ),
-            // This menu's context outlives the dialog, as it does for
-            // Attach drive in the same menu.
-            onDriveExport: (file) => attachDrive(
-              context: context,
-              driveId: file.driveId,
-              exportFile: file,
-            ),
-            onOpenFolder: (folderId) =>
-                driveDetail.openFolder(folderId: folderId),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 abstract class ArDriveNewButtonComponent {

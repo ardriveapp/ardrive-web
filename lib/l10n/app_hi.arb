@@ -8928,5 +8928,7 @@
   "pinOrImportFileTypes": "Arweave मैनिफ़ेस्ट, CSV या ड्राइव एक्सपोर्ट",
   "pinOrImportPrivateExport": "इसकी फ़ाइलें एन्क्रिप्टेड हैं, इसलिए पिन नहीं की जा सकतीं। इसे खोलने के लिए ड्राइव अटैच करें।",
   "pinOrImportNotAnId": "किसी फ़ाइल, फ़ोल्डर, ड्राइव या मैनिफ़ेस्ट की ID या लिंक नहीं है।",
-  "pinOrImportPrivateTitle": "निजी ड्राइव का एक्सपोर्ट"
+  "pinOrImportPrivateTitle": "निजी ड्राइव का एक्सपोर्ट",
+  "pinFileNameTaken": "इस फ़ोल्डर में इस नाम से कुछ पहले से है।",
+  "pinFileNameHint": "पिन करने के लिए इसे नाम दें"
 }
