@@ -449,6 +449,8 @@ class BillingCubit extends Cubit<BillingState> {
     ));
     try {
       await _readNextPage();
+      // A refresh emptied the cache meanwhile: what it reads is shown.
+      if (!cache.hasPurchasesFor(_address)) return;
       _safeEmit(state.copyWith(
         purchases: PurchasesView(
           started: true,
@@ -502,6 +504,11 @@ class BillingCubit extends Cubit<BillingState> {
       var pages = 0;
       while (cache.hasMoreFor(_address) && pages++ < maxCsvPages) {
         await _readNextPage();
+      }
+      // A refresh emptied the cache meanwhile: an empty file would read as
+      // no purchases at all.
+      if (!cache.hasPurchasesFor(_address)) {
+        throw StateError('the purchases are being read again');
       }
       final rows = cache.purchasesFor(_address);
       await saveCsv(

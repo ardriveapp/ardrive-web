@@ -4,6 +4,7 @@ import 'package:ardrive/arns/data/arns_dao.dart';
 import 'package:ardrive/arns/data/arns_file_metadata_writer.dart';
 import 'package:ardrive/arns/data/arns_pending_action_store.dart';
 import 'package:ardrive/arns/data/turbo_arns_action_client.dart';
+import 'package:ardrive/arns/domain/arns_cache_time.dart';
 import 'package:ardrive/arns/domain/arns_nameable_item.dart';
 import 'package:ardrive/arns/domain/arns_names.dart';
 import 'package:ardrive/arns/domain/undername_validation.dart';
@@ -1987,6 +1988,8 @@ class _ArNSMoveHereState extends State<ArNSMoveHere> {
             if (!live.contains(name) && !unsure.contains(name)) name,
         ],
         unsure: unsure,
+        liveWithinSeconds:
+            _outcome?.liveWithinSeconds ?? ArNSCacheTime.standard.seconds,
       );
     }
     if (!mounted) return;

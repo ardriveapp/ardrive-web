@@ -1238,6 +1238,8 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
     // paying from both would pay twice.
     if (takenOver != null) {
       _cancelAllTimers();
+      // Kept for "Use this tab", which starts the flow again.
+      _tokenPickedUnderWarning = token;
       emit(CryptoTopupConcurrentSessionWarning(
         otherSessionStartedAt: takenOver.timestamp,
         otherTabId: takenOver.tabId,

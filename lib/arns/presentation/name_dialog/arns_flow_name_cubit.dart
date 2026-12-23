@@ -185,20 +185,40 @@ class ArNSFlowNameCubit extends ArNSNameDialogCubit {
     final again = rest.isEmpty
         ? const ArNSFlowOutcome()
         : await applyTo(dataTxId, only: rest);
+    // The names were read again after the changes: an unsure one may show now.
+    final landedSince = _namesOn(dataTxId);
+    final waiting = previous.unsure.where((n) => !landed.contains(n));
+    final live = [
+      ...previous.live,
+      ...already,
+      ...waiting.where(landedSince.contains),
+      ...again.live,
+    ];
+    final within = _liveWithin(live);
     return ArNSFlowOutcome(
-      live: [...previous.live, ...already, ...again.live],
+      live: live,
       failed: again.failed,
       unsure: [
-        for (final n in previous.unsure)
-          if (!landed.contains(n) && !again.live.contains(n)) n,
+        ...waiting.where((n) => !landedSince.contains(n)),
         ...again.unsure,
       ],
       liveWithinSeconds: previous.live.isEmpty
-          ? again.liveWithinSeconds
-          : again.live.isEmpty
-              ? previous.liveWithinSeconds
-              : max(previous.liveWithinSeconds, again.liveWithinSeconds),
+          ? within
+          : max(previous.liveWithinSeconds, within),
     );
+  }
+
+  /// For each name a change was planned for, how long until gateways show
+  /// it. Kept across tries: a change nobody answered for may land later.
+  final _liveWithinByName = <String, int>{};
+
+  /// How long until gateways show all of [live], in seconds.
+  int _liveWithin(List<String> live) {
+    final known = [
+      for (final n in live)
+        if (_liveWithinByName[n] != null) _liveWithinByName[n]!,
+    ];
+    return known.isEmpty ? ArNSCacheTime.standard.seconds : known.reduce(max);
   }
 
   /// The literal names that point at [dataTxId], as last read.
@@ -434,8 +454,14 @@ class ArNSFlowNameCubit extends ArNSNameDialogCubit {
     final live = <String>[];
     final failed = <String>[...missing];
     final unsure = <String>[];
-    int? liveWithinSeconds;
     for (final (of, setRecord, literal, previousTtl) in planned) {
+      _liveWithinByName[literal] = max(
+        _liveWithinByName[literal] ?? 0,
+        arnsLiveWithinSeconds(
+          ttlSeconds: setRecord.ttlSeconds,
+          previousTtlSeconds: previousTtl,
+        ),
+      );
       try {
         await _executor.execute(
           name: of,
@@ -449,13 +475,6 @@ class ArNSFlowNameCubit extends ArNSNameDialogCubit {
         );
         _namesCubit.rememberChange(setRecord);
         live.add(literal);
-        final within = arnsLiveWithinSeconds(
-          ttlSeconds: setRecord.ttlSeconds,
-          previousTtlSeconds: previousTtl,
-        );
-        if (liveWithinSeconds == null || within > liveWithinSeconds) {
-          liveWithinSeconds = within;
-        }
       } on ArNSChangeFailure catch (failure) {
         logger.w('The flow could not point $literal: ${failure.kind}');
         (failure.kind == ArNSFailureKind.lostAfterCreate ? unsure : failed)
@@ -497,7 +516,7 @@ class ArNSFlowNameCubit extends ArNSNameDialogCubit {
       live: live,
       failed: failed,
       unsure: unsure,
-      liveWithinSeconds: liveWithinSeconds ?? ArNSCacheTime.standard.seconds,
+      liveWithinSeconds: _liveWithin(live),
     );
   }
 }

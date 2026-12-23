@@ -596,6 +596,56 @@ void main() {
       expect(saved.single.$2.split('\r\n'), hasLength(3));
     });
 
+    for (final button in ['billingDownloadCsv', 'billingLoadMore']) {
+      testWidgets(
+          'a top-up refresh during $button never shows an empty history',
+          (tester) async {
+        final nextPage = Completer<TurboPaymentsPage>();
+        final refreshed = Completer<TurboPaymentsPage>();
+        var calls = 0;
+        when(() => payments.getPaymentHistoryPage(
+              wallet: any(named: 'wallet'),
+              cursor: any(named: 'cursor'),
+              limit: any(named: 'limit'),
+            )).thenAnswer((_) async {
+          switch (calls++) {
+            case 0:
+              return _page([_card('2026-10-12T10:00:00.000Z', 2500, 3)],
+                  more: true, cursor: 'c1');
+            case 1:
+              return nextPage.future;
+            default:
+              return refreshed.future;
+          }
+        });
+        await pumpPage(tester, user: _user());
+        final cubit = tester
+            .element(find.byKey(const Key('billingDownloadCsv')))
+            .read<BillingCubit>();
+
+        await tester.ensureVisible(find.byKey(Key(button)));
+        await tester.tap(find.byKey(Key(button)));
+        await tester.pump();
+        final refresh = cubit.refreshAfterTopUp();
+        await tester.pump();
+        nextPage.complete(_page([_crypto('2026-09-03T10:00:00.000Z')]));
+        await tester.pump();
+        await tester.pump();
+
+        expect(saved, isEmpty, reason: 'it would hold only its header');
+        expect(cubit.state.purchases.rows, hasLength(1));
+        expect(cubit.state.csvFailed, button == 'billingDownloadCsv');
+
+        refreshed.complete(_page([
+          _card('2026-10-13T10:00:00.000Z', 500, 1),
+          _card('2026-10-12T10:00:00.000Z', 2500, 3),
+        ]));
+        await refresh;
+        await tester.pumpAndSettle();
+        expect(cubit.state.purchases.rows, hasLength(2));
+      });
+    }
+
     testWidgets('a CSV that cannot be saved says so', (tester) async {
       historyIs([
         _page([_card('2026-10-12T10:00:00.000Z', 500, 1)]),

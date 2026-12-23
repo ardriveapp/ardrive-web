@@ -1480,6 +1480,56 @@ void main() {
         expect(outcome.unsure, isEmpty);
       });
 
+      test(
+          'an unanswered name that lands during Try again is done, and is live '
+          'within its own old cache time', () async {
+        ArNSNameRecord slow(String tx) => ArNSNameRecord(
+              name: 'acme',
+              undername: 'arkive',
+              transactionId: tx,
+              ttlSeconds: 3600,
+            );
+        chain = [
+          _name(records: [slow(oldTx), record('shop', oldTx)])
+        ];
+        final cubit = flow()..load();
+        cubit.follow(follows);
+        await pumpEventQueue();
+        var tries = 0;
+        when(() => executor.execute(
+              name: any(named: 'name'),
+              change: any(named: 'change'),
+              owner: any(named: 'owner'),
+              payer: any(named: 'payer'),
+              paidBy: any(named: 'paidBy'),
+              onStep: any(named: 'onStep'),
+              onNonce: any(named: 'onNonce'),
+            )).thenAnswer((i) async {
+          tries++;
+          final change = i.namedArguments[#change] as ArNSSetRecord;
+          if (change.undername == 'arkive') {
+            throw const ArNSChangeFailure(ArNSFailureKind.lostAfterCreate);
+          }
+          if (tries == 2) {
+            throw const ArNSChangeFailure(ArNSFailureKind.rejected);
+          }
+          // The retry of shop: arkive shows by the time names are read.
+          chain = [
+            _name(records: [slow(_itemTx), record('shop', _itemTx)])
+          ];
+        });
+
+        final first = await cubit.applyTo(_itemTx);
+        expect(first.unsure, ['arkive_acme']);
+        expect(first.failed, ['shop_acme']);
+
+        final second = await cubit.retry(_itemTx, first);
+        expect(tries, 3, reason: 'only shop is sent again');
+        expect(second.live, unorderedEquals(['arkive_acme', 'shop_acme']));
+        expect(second.unsure, isEmpty);
+        expect(second.liveWithinSeconds, 3600);
+      });
+
       test('a failed name no longer planned stays failed on Try again',
           () async {
         final cubit = flow()..load();
