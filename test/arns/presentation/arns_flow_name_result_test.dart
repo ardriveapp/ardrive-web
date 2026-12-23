@@ -98,6 +98,22 @@ void main() {
     expect(reported?.failed, isEmpty);
   });
 
+  testWidgets('a change nobody answered for offers no Try again',
+      (tester) async {
+    await pumpResult(
+      tester,
+      const ArNSFlowOutcome(unsure: ['arkive_acme']),
+      retry: (o) async => o,
+    );
+    expect(find.text('arkive_acme.ar.io'), findsOneWidget);
+    expect(
+      find.text("We didn't hear back about this change. Check your names "
+          'before trying again.'),
+      findsOneWidget,
+    );
+    expect(find.text('Try again'), findsNothing);
+  });
+
   testWidgets('without a retry the failure still says where to change it',
       (tester) async {
     await pumpResult(

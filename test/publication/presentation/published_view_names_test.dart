@@ -306,6 +306,50 @@ void main() {
     expect(find.textContaining('now shows this version'), findsOneWidget);
   });
 
+  testWidgets('a Try again that breaks never offers an unanswered name again',
+      (tester) async {
+    final behind = record('EARLIER', latest: false);
+    when(() => flow.applyTo(any(), publication: any(named: 'publication')))
+        .thenAnswer((_) async => const ArNSFlowOutcome(
+            failed: ['shop_acme'], unsure: ['blog_acme']));
+    when(() => flow.retry(any(), any())).thenThrow(Exception('broke'));
+    when(() => flow.plannedNames).thenReturn(['blog_acme', 'shop_acme']);
+    await pump(tester, behind, moving: [behind]);
+
+    await tester.tap(find.text('Move it here'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Move'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining("Couldn't change shop_acme.ar.io."),
+        findsOneWidget);
+    expect(find.textContaining("We didn't hear back"), findsOneWidget);
+  });
+
+  testWidgets('a Try again that breaks keeps when the live names are live',
+      (tester) async {
+    final behind = record('EARLIER', latest: false);
+    when(() => flow.applyTo(any(), publication: any(named: 'publication')))
+        .thenAnswer((_) async => const ArNSFlowOutcome(
+            live: ['blog_acme'],
+            failed: ['shop_acme'],
+            liveWithinSeconds: 3600));
+    when(() => flow.retry(any(), any())).thenThrow(Exception('broke'));
+    when(() => flow.plannedNames).thenReturn(['blog_acme', 'shop_acme']);
+    await pump(tester, behind, moving: [behind]);
+
+    await tester.tap(find.text('Move it here'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Move'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Live within about 1 hour.'), findsOneWidget);
+  });
+
   testWidgets('without names, the permanent link is the link, as before',
       (tester) async {
     whenListen(names, const Stream<ArNSNamesState>.empty(),

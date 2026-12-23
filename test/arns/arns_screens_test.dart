@@ -373,7 +373,7 @@ Future<void> _loadFonts() async {
   final flutterRoot = Platform.environment['FLUTTER_ROOT']!;
   await (FontLoader('MaterialIcons')
         ..addFont(_read(
-            '$flutterRoot/bin/cache/artifacts/material_fonts/materialicons-regular.otf')))
+            '$flutterRoot/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf')))
       .load();
   ArDriveMonospace.readFont = () => _read('$dir/mono/RobotoMono-Regular.ttf');
   await ArDriveMonospace.ensureLoaded();
@@ -1632,6 +1632,15 @@ void main() {
       result: const ArNSFlowOutcome(
         live: ['spring_acme'],
         failed: ['blog_acme'],
+      ),
+    );
+    await flowShot(
+      tester,
+      '34-flow-result-unanswered',
+      title: 'Your deployment is live',
+      result: const ArNSFlowOutcome(
+        live: ['spring_acme'],
+        unsure: ['blog_acme'],
       ),
     );
   });

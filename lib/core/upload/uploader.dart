@@ -366,6 +366,10 @@ class UploadPaymentEvaluator {
 
     TurboBalanceInterface turboBalance;
 
+    // Each preparation asks again: one failed lookup must not leave Turbo off
+    // for the rest of the session.
+    _isTurboAvailableToUploadAllFiles = true;
+
     // Only needs the wallet, so start it now and let it run concurrently with
     // the balance and cost round-trips below — it is awaited where the free
     // status is computed. getFreeAllowance never throws (see its wrapper), so

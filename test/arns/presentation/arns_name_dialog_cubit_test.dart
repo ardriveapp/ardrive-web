@@ -1417,6 +1417,119 @@ void main() {
         expect(outcome.failed, isEmpty);
       });
 
+      test('a change nobody answered for is never sent again', () async {
+        chain = [
+          _name(records: [record('arkive', oldTx), record('shop', oldTx)])
+        ];
+        final cubit = flow()..load();
+        cubit.follow(follows);
+        await pumpEventQueue();
+
+        final sent = <String>[];
+        when(() => executor.execute(
+              name: any(named: 'name'),
+              change: any(named: 'change'),
+              owner: any(named: 'owner'),
+              payer: any(named: 'payer'),
+              paidBy: any(named: 'paidBy'),
+              onStep: any(named: 'onStep'),
+              onNonce: any(named: 'onNonce'),
+            )).thenAnswer((i) async {
+          final change = i.namedArguments[#change] as ArNSSetRecord;
+          sent.add(change.undername);
+          throw ArNSChangeFailure(change.undername == 'arkive'
+              ? ArNSFailureKind.lostAfterCreate
+              : ArNSFailureKind.rejected);
+        });
+
+        final first = await cubit.applyTo(_itemTx);
+        expect(first.unsure, ['arkive_acme']);
+        expect(first.failed, ['shop_acme']);
+
+        sent.clear();
+        final second = await cubit.retry(_itemTx, first);
+        expect(sent, ['shop'], reason: 'arkive may have been paid for');
+        expect(second.unsure, ['arkive_acme']);
+        expect(second.failed, ['shop_acme']);
+      });
+
+      test('a change nobody answered for that landed counts as done', () async {
+        chain = [
+          _name(records: [record('arkive', oldTx)])
+        ];
+        final cubit = flow()..load();
+        cubit.follow(follows);
+        await pumpEventQueue();
+        when(() => executor.execute(
+              name: any(named: 'name'),
+              change: any(named: 'change'),
+              owner: any(named: 'owner'),
+              payer: any(named: 'payer'),
+              paidBy: any(named: 'paidBy'),
+              onStep: any(named: 'onStep'),
+              onNonce: any(named: 'onNonce'),
+            )).thenAnswer((_) async {
+          chain = [
+            _name(records: [record('arkive', _itemTx)])
+          ];
+          throw const ArNSChangeFailure(ArNSFailureKind.lostAfterCreate);
+        });
+
+        final outcome = await cubit.applyTo(_itemTx);
+        expect(outcome.live, ['arkive_acme']);
+        expect(outcome.unsure, isEmpty);
+      });
+
+      test(
+          'an unanswered name that lands during Try again is done, and is live '
+          'within its own old cache time', () async {
+        ArNSNameRecord slow(String tx) => ArNSNameRecord(
+              name: 'acme',
+              undername: 'arkive',
+              transactionId: tx,
+              ttlSeconds: 3600,
+            );
+        chain = [
+          _name(records: [slow(oldTx), record('shop', oldTx)])
+        ];
+        final cubit = flow()..load();
+        cubit.follow(follows);
+        await pumpEventQueue();
+        var tries = 0;
+        when(() => executor.execute(
+              name: any(named: 'name'),
+              change: any(named: 'change'),
+              owner: any(named: 'owner'),
+              payer: any(named: 'payer'),
+              paidBy: any(named: 'paidBy'),
+              onStep: any(named: 'onStep'),
+              onNonce: any(named: 'onNonce'),
+            )).thenAnswer((i) async {
+          tries++;
+          final change = i.namedArguments[#change] as ArNSSetRecord;
+          if (change.undername == 'arkive') {
+            throw const ArNSChangeFailure(ArNSFailureKind.lostAfterCreate);
+          }
+          if (tries == 2) {
+            throw const ArNSChangeFailure(ArNSFailureKind.rejected);
+          }
+          // The retry of shop: arkive shows by the time names are read.
+          chain = [
+            _name(records: [slow(_itemTx), record('shop', _itemTx)])
+          ];
+        });
+
+        final first = await cubit.applyTo(_itemTx);
+        expect(first.unsure, ['arkive_acme']);
+        expect(first.failed, ['shop_acme']);
+
+        final second = await cubit.retry(_itemTx, first);
+        expect(tries, 3, reason: 'only shop is sent again');
+        expect(second.live, unorderedEquals(['arkive_acme', 'shop_acme']));
+        expect(second.unsure, isEmpty);
+        expect(second.liveWithinSeconds, 3600);
+      });
+
       test('a failed name no longer planned stays failed on Try again',
           () async {
         final cubit = flow()..load();
@@ -1555,7 +1668,8 @@ void main() {
 
       final outcome = await cubit.applyTo(_itemTx);
 
-      expect(outcome.failed, ['blog_acme']);
+      expect(outcome.unsure, ['blog_acme']);
+      expect(outcome.failed, isEmpty);
       expect(outcome.live, isEmpty);
       verifyNever(() => metadata.writeAssignedNames(
             driveId: any(named: 'driveId'),

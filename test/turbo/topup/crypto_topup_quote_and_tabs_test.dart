@@ -355,6 +355,64 @@ void main() {
     });
   });
 
+  test('confirming after another tab took over pays nothing', () async {
+    when(() => storage.updateSessionLockState(any()))
+        .thenAnswer((_) async => false);
+    final bloc = newBloc();
+    await toConfirmation(bloc);
+    when(() => storage.tabId).thenReturn('this');
+    when(() => storage.getSessionLock()).thenAnswer((_) async =>
+        CryptoTopupSessionLock(
+            timestamp: DateTime.now(), tabId: 'other', state: 'processing'));
+    bloc.add(const CryptoTopupConfirmPayment());
+
+    final warning = await next<CryptoTopupConcurrentSessionWarning>(bloc);
+    expect(warning.otherTabPaying, isTrue);
+    verifyNever(() => payments.executePayment(
+          token: any(named: 'token'),
+          quote: any(named: 'quote'),
+          arweaveAddress: any(named: 'arweaveAddress'),
+          ethereumWallet: any(named: 'ethereumWallet'),
+          solanaWallet: any(named: 'solanaWallet'),
+        ));
+  });
+
+  test('Use this tab after such a takeover goes back to the same token',
+      () async {
+    when(() => storage.updateSessionLockState(any()))
+        .thenAnswer((_) async => false);
+    final bloc = newBloc();
+    await toConfirmation(bloc);
+    when(() => storage.tabId).thenReturn('this');
+    when(() => storage.getSessionLock()).thenAnswer((_) async =>
+        CryptoTopupSessionLock(
+            timestamp: DateTime.now(),
+            tabId: 'other',
+            state: 'token_selection'));
+    bloc.add(const CryptoTopupConfirmPayment());
+    await next<CryptoTopupConcurrentSessionWarning>(bloc);
+
+    when(() => storage.forceReleaseSessionLock()).thenAnswer((_) async {});
+    when(() => storage.acquireSessionLock(any())).thenAnswer((_) async => true);
+    when(() => storage.getPendingTransaction(any()))
+        .thenAnswer((_) async => null);
+    when(() => storage.getSessionLock()).thenAnswer((_) async => null);
+    bloc.add(const CryptoTopupTakeOverSession());
+
+    final connect = await next<CryptoTopupWalletConnection>(bloc);
+    expect(connect.token, token);
+  });
+
+  test('a lock that could not be written does not stop the payment', () async {
+    when(() => storage.updateSessionLockState(any()))
+        .thenAnswer((_) async => false);
+    final bloc = newBloc();
+    await toConfirmation(bloc);
+    when(() => storage.getSessionLock()).thenAnswer((_) async => null);
+    bloc.add(const CryptoTopupConfirmPayment());
+    await next<CryptoTopupProcessing>(bloc);
+  });
+
   test('confirming marks the session lock as paying', () async {
     when(() => storage.updateSessionLockState(any()))
         .thenAnswer((_) async => true);

@@ -449,6 +449,8 @@ class BillingCubit extends Cubit<BillingState> {
     ));
     try {
       await _readNextPage();
+      // A refresh emptied the cache meanwhile: what it reads is shown.
+      if (!cache.hasPurchasesFor(_address)) return;
       _safeEmit(state.copyWith(
         purchases: PurchasesView(
           started: true,
@@ -468,10 +470,14 @@ class BillingCubit extends Cubit<BillingState> {
   }
 
   Future<void> _readNextPage() async {
+    final cursor = cache.cursorFor(_address);
     final page = await paymentService.getPaymentHistoryPage(
       wallet: user.wallet,
-      cursor: cache.cursorFor(_address),
+      cursor: cursor,
     );
+    // Load more, Download CSV and a refresh can overlap: a page read from a
+    // place the cache has moved on from is already in it.
+    if (cache.cursorFor(_address) != cursor) return;
     cache.storePurchases(
       _address,
       purchases: [
@@ -498,6 +504,11 @@ class BillingCubit extends Cubit<BillingState> {
       var pages = 0;
       while (cache.hasMoreFor(_address) && pages++ < maxCsvPages) {
         await _readNextPage();
+      }
+      // A refresh emptied the cache meanwhile: an empty file would read as
+      // no purchases at all.
+      if (!cache.hasPurchasesFor(_address)) {
+        throw StateError('the purchases are being read again');
       }
       final rows = cache.purchasesFor(_address);
       await saveCsv(

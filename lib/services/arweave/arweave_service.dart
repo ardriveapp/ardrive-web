@@ -1941,7 +1941,10 @@ class ArweaveService {
                   ownerAddress: driveTx.owner.address,
                   signatureType: DriveSignatureType.fromString(
                       driveTx.getTag(EntityTag.signatureType) ?? '1'),
-                  lastUpdated: driveTx.getCommitTime(),
+                  // A drive with a missing or broken Unix-Time must not end
+                  // discovery for every other drive.
+                  lastUpdated: DateTime.fromMillisecondsSinceEpoch(
+                      _commitTimeOrZero(driveTx)),
                   createdAt: cachedUserDriveCreationTimes(
                       driveTx.owner.address)[txDriveId],
                   appName: driveTx.getTag(EntityTag.appName),

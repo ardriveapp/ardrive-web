@@ -4,6 +4,7 @@ import 'package:ardrive/arns/data/arns_dao.dart';
 import 'package:ardrive/arns/data/arns_file_metadata_writer.dart';
 import 'package:ardrive/arns/data/arns_pending_action_store.dart';
 import 'package:ardrive/arns/data/turbo_arns_action_client.dart';
+import 'package:ardrive/arns/domain/arns_cache_time.dart';
 import 'package:ardrive/arns/domain/arns_nameable_item.dart';
 import 'package:ardrive/arns/domain/arns_names.dart';
 import 'package:ardrive/arns/domain/undername_validation.dart';
@@ -1865,6 +1866,10 @@ class _ArNSFlowNameResultState extends State<ArNSFlowNameResult> {
               onAction: widget.retry == null ? null : _retry,
             ),
         ],
+        if (outcome.unsure.isNotEmpty) ...[
+          const SizedBox(height: ArDriveSpacing.xs),
+          _UnsureNames(outcome.unsure),
+        ],
       ],
     );
   }
@@ -1972,9 +1977,19 @@ class _ArNSMoveHereState extends State<ArNSMoveHere> {
           : await widget.cubit.retry(widget.txId, _outcome!);
     } catch (e) {
       logger.w('[arns] moving names to the newest version failed: $e');
+      // What is known stays known: a name nobody answered for must not come
+      // back with a Try again, which could pay for it twice.
+      final live = _outcome?.live ?? const <String>[];
+      final unsure = _outcome?.unsure ?? const <String>[];
       outcome = ArNSFlowOutcome(
-        live: _outcome?.live ?? const [],
-        failed: widget.cubit.plannedNames,
+        live: live,
+        failed: [
+          for (final name in widget.cubit.plannedNames)
+            if (!live.contains(name) && !unsure.contains(name)) name,
+        ],
+        unsure: unsure,
+        liveWithinSeconds:
+            _outcome?.liveWithinSeconds ?? ArNSCacheTime.standard.seconds,
       );
     }
     if (!mounted) return;
@@ -2092,7 +2107,27 @@ class _ArNSMoveHereState extends State<ArNSMoveHere> {
             actionLabel: strings.tryAgain,
             onAction: _moving ? null : () => _move(outcome.failed.toSet()),
           ),
+        if (outcome.unsure.isNotEmpty) ...[
+          if (outcome.live.isNotEmpty || outcome.failed.isNotEmpty)
+            const SizedBox(height: ArDriveSpacing.xs),
+          _UnsureNames(outcome.unsure),
+        ],
       ],
     );
   }
+}
+
+/// Names whose change was sent and never answered. No Try again: the change
+/// may have been paid for already, so sending it again could pay twice.
+class _UnsureNames extends StatelessWidget {
+  const _UnsureNames(this.names);
+
+  final List<String> names;
+
+  @override
+  Widget build(BuildContext context) => ArDriveNotice(
+        type: ArDriveNoticeType.warning,
+        title: names.map(arnsHostFor).join(', '),
+        message: appLocalizationsOf(context).arnsLostAfterCreate,
+      );
 }
