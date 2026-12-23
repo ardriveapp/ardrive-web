@@ -1,15 +1,22 @@
+import 'package:ardrive/locked_drives/domain/drive_unlocker.dart';
 import 'package:ardrive/services/arweave/arweave.dart';
 import 'package:ardrive/utils/graphql_retry.dart';
 import 'package:ardrive/utils/internet_checker.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:artemis/artemis.dart';
+import 'package:arweave/arweave.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' show Response;
 import 'package:json_annotation/json_annotation.dart';
 import 'package:mocktail/mocktail.dart';
 
 import '../../test_utils/mocks.dart';
 
 class _MockArtemisClient extends Mock implements ArtemisClient {}
+
+class _MockArweaveApi extends Mock implements ArweaveApi {}
+
+class _MockWallet extends Mock implements Wallet {}
 
 class _MockInternetChecker extends Mock implements InternetChecker {}
 
@@ -102,6 +109,7 @@ void main() {
 
     when(() => configService.config).thenReturn(config);
     when(() => config.arweaveGatewayUrl).thenReturn('https://arweave.net');
+    when(() => config.maxConcurrentDataFetches).thenReturn(4);
 
     final service = ArweaveService(
       MockArweave(),
@@ -341,5 +349,39 @@ void main() {
       service.clearUserDriveTxsCache();
       expect(service.cachedUserDriveCreationTimes(owner), isEmpty);
     });
+  });
+
+  test('a locked drive with no usable Unix-Time does not hide the others',
+      () async {
+    void private(_Tx tx) => tx.tags.add(TransactionCommonMixin$Tag()
+      ..name = EntityTag.drivePrivacy
+      ..value = 'private');
+    final missing = driveTx('t1', height: block, unixTime: 1, drive: 'd1')
+      ..tags.removeWhere((t) => t.name == EntityTag.unixTime);
+    final broken = driveTx('t2', height: block, unixTime: 1, drive: 'd2');
+    broken.tags.singleWhere((t) => t.name == EntityTag.unixTime).value = 'soon';
+    final fine =
+        driveTx('t3', height: block, unixTime: 1791778064, drive: 'd3');
+    [missing, broken, fine].forEach(private);
+
+    final service = serviceWith([
+      [missing, broken, fine],
+    ]);
+    final api = _MockArweaveApi();
+    when(() => api.gatewayUrl).thenReturn(Uri.parse('https://g.test'));
+    when(() => api.getSandboxedTx(any()))
+        .thenAnswer((_) async => Response('{}', 200));
+    when(() => service.client.api).thenReturn(api);
+    final wallet = _MockWallet();
+    when(() => wallet.getAddress()).thenAnswer((_) async => owner);
+
+    final found = await service.getUniqueUserDriveEntities(
+      wallet,
+      '',
+      resolvePrivateDriveKey: (_, __) async =>
+          const DriveKeyAttempt.failed(DriveUnlockFailure.wrongPassword),
+    );
+
+    expect(found.lockedDrives.map((d) => d.driveId), ['d1', 'd2', 'd3']);
   });
 }

@@ -90,6 +90,7 @@ LazyDatabase openConnection() {
     );
     if (viaWorker != null) {
       webDatabaseWorker = viaWorker.worker;
+      webDatabaseIsStored = viaWorker.writes;
       logger.i('[web-db] the database is on OPFS, in a worker '
           '(${viaWorker.writes ? 'writer' : 'session copy'})');
       // The store it came from is now a stale copy, with the drive keys of
@@ -176,10 +177,18 @@ class OlderStoresNotDeleted implements Exception {
   String toString() => 'OlderStoresNotDeleted($count)';
 }
 
-/// Whether this tab holds the `ardrive-database` Web Lock, and so owns the
-/// database. Set once the database opens; false before, and in a tab that
-/// works on a session copy.
+/// Whether this tab holds the `ardrive-database` Web Lock, so no other tab is
+/// using the stored database or an older store. It does not say that what this
+/// tab writes is stored: see [webDatabaseIsStored].
 bool webDatabaseIsWriter = false;
+
+/// Whether what this tab writes is stored. False before the database opens and
+/// in a tab that works on a session copy, which can be the tab holding the
+/// lock: one whose OPFS database would not open, or whose sql.js copy failed.
+/// There the older store may be the only stored copy of the profile, so a
+/// sign-in must not delete it. A sign-out still does ([webDatabaseIsWriter]):
+/// the user asked for it to go.
+bool webDatabaseIsStored = false;
 
 /// Deletes the copies of the database that earlier builds left in this
 /// browser, after sign-out (docs/WEB_DATABASE.md, "Signing out"):
@@ -280,6 +289,8 @@ Future<VirtualFileSystem> openDatabaseFileSystem(
   required Future<bool> Function() claimWriter,
   Future<void> Function(IndexedDbFileSystem fs, Uint8List bytes)? promote,
 }) async {
+  // Every early return below is a session copy: nothing it writes is stored.
+  webDatabaseIsStored = false;
   final fs = await IndexedDbFileSystem.open(dbName: indexedDbName);
 
   if (!await claimWriter()) {
@@ -305,6 +316,7 @@ Future<VirtualFileSystem> openDatabaseFileSystem(
   }
 
   sqlite3.registerVirtualFileSystem(fs, makeDefault: true);
+  webDatabaseIsStored = true;
   return fs;
 }
 

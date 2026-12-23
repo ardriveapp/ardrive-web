@@ -10,4 +10,4 @@ LazyDatabase openPublicationConnection() {
 
 Future<List<String>> deleteLegacyLocalStores() async => const [];
 
-bool get webDatabaseIsWriter => true;
+bool get webDatabaseIsStored => true;

@@ -507,6 +507,23 @@ void main() {
           expect(result.defaultPaymentMethod, UploadMethod.turbo);
         });
 
+        test('a data item asks Turbo again after a failed lookup', () async {
+          final dataItem = MockDataItem();
+          when(dataItem.getSize).thenReturn(100);
+          when(() => turboBalanceRetriever.getBalanceAndPaidBy(any()))
+              .thenThrow(Exception('error'));
+          final failed = await uploadPaymentEvaluator
+              .getUploadPaymentInfoForEntities(dataItem: dataItem);
+          expect(failed.isTurboAvailable, isFalse);
+
+          when(() => turboBalanceRetriever.getBalanceAndPaidBy(any()))
+              .thenAnswer((_) async =>
+                  TurboBalanceInterface(paidBy: [], balance: BigInt.from(500)));
+          final again = await uploadPaymentEvaluator
+              .getUploadPaymentInfoForEntities(dataItem: dataItem);
+          expect(again.isTurboAvailable, isTrue);
+        });
+
         group('a single data item (manifest)', () {
           Future<UploadPaymentInfo> info() {
             final dataItem = MockDataItem();

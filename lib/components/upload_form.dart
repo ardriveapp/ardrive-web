@@ -280,9 +280,11 @@ class _UploadFormState extends State<UploadForm> {
           return StatefulBuilder(builder: (context, setState) {
             final shown = latest ?? result.data!;
             return ArDriveStandardModalNew(
-              title: shown.failed.isEmpty
-                  ? strings.arnsNameSaved
-                  : strings.arnsChangeNotMade,
+              title: shown.failed.isNotEmpty
+                  ? strings.arnsChangeNotMade
+                  : shown.unsure.isNotEmpty
+                      ? strings.arnsCheckYourNamesTitle
+                      : strings.arnsNameSaved,
               content: ArNSFlowNameResult(
                 outcome: result.data!,
                 retry: (previous) => names.retry(dataTxId, previous),

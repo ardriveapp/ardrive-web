@@ -36,8 +36,9 @@ class Database extends _$Database {
   /// `deleteLegacyLocalStores` in web.dart. Returns what it deleted.
   static Future<List<String>> deleteLegacyStores() => deleteLegacyLocalStores();
 
-  /// Whether this tab owns the database (web), or always (elsewhere).
-  static bool get ownsDatabase => webDatabaseIsWriter;
+  /// Whether this tab owns the database and what it writes is stored (web), or
+  /// always (elsewhere). False in every tab that works on a session copy.
+  static bool get ownsDatabase => webDatabaseIsStored;
 
   /// A publication's database: in memory, kept nowhere (`PublicationMode`).
   Database.forPublication() : this(openPublicationConnection());

@@ -11,6 +11,7 @@ import 'package:ardrive/turbo/topup/models/crypto_payment_result.dart';
 import 'package:ardrive/turbo/topup/models/crypto_quote.dart';
 import 'package:ardrive/turbo/topup/models/crypto_token.dart';
 import 'package:ardrive/turbo/topup/models/pending_transaction.dart';
+import 'package:ardrive/turbo/topup/models/session_lock.dart';
 import 'package:ardrive/turbo/topup/models/wallet_connection_state.dart';
 import 'package:ardrive/turbo/topup/models/wallet_decline.dart';
 import 'package:ardrive/turbo/utils/utils.dart';
@@ -1214,14 +1215,38 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
 
     // Tell the other tabs first: from here on this session is not to be taken
     // over. The screen follows at once; only a lock write sits before it.
+    CryptoTopupSessionLock? takenOver;
     try {
-      await _transactionStorage.updateSessionLockState(_lockStatePaying);
+      final marked =
+          await _transactionStorage.updateSessionLockState(_lockStatePaying);
+      if (!marked) {
+        final lock = await _transactionStorage.getSessionLock();
+        if (lock != null &&
+            lock.isValid &&
+            lock.isDifferentTab(_transactionStorage.tabId)) {
+          takenOver = lock;
+        }
+      }
     } catch (e) {
       logger.w('Could not mark the session lock as paying: $e');
     }
     // A second confirm (a double click) passed the first check while the lock
     // was being written: only the first finds the confirmation still here.
     if (state is! CryptoTopupConfirmation) return;
+
+    // Another tab took this top-up over while the confirmation sat here:
+    // paying from both would pay twice.
+    if (takenOver != null) {
+      _cancelAllTimers();
+      // Kept for "Use this tab", which starts the flow again.
+      _tokenPickedUnderWarning = token;
+      emit(CryptoTopupConcurrentSessionWarning(
+        otherSessionStartedAt: takenOver.timestamp,
+        otherTabId: takenOver.tabId,
+        otherTabPaying: takenOver.state == _lockStatePaying,
+      ));
+      return;
+    }
 
     emit(CryptoTopupProcessing(
       token: token,

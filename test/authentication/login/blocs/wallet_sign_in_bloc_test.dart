@@ -744,6 +744,25 @@ void main() {
     );
 
     blocTest<LoginBloc, LoginState>(
+      'Continue: MetaMask refusing to connect is a refusal, not another account',
+      build: bloc,
+      setUp: () {
+        saved(account(DeviceUnlockMethod.ethereumAccount,
+            type: ProfileType.json, source: ethWallet.credentials.address.hex));
+        when(() => ethereum.connect()).thenAnswer((_) async => null);
+      },
+      act: (bloc) => bloc.add(const UnlockWithWallet()),
+      expect: () => [
+        isA<LoginWaitingOnWallet>(),
+        const PromptWalletUnlock(
+          wallet: BrowserWallet.metamask,
+          problem: WalletUnlockProblem.declined,
+        ),
+      ],
+      verify: (_) => verifyNever(() => auth.unlockWithWallet(any())),
+    );
+
+    blocTest<LoginBloc, LoginState>(
       'Continue: a wallet that signs differently says so',
       build: bloc,
       setUp: () {
