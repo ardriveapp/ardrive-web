@@ -118,6 +118,8 @@ void main() {
   // A long folder name pushed the view buttons and the menu off the bar once
   // the details panel was open.
   group('a trail with little room', () {
+    // Tall too: off the web, the short side decides what is a desktop.
+    const desktop = Size(1200, 1200);
     const long = 'A folder name much longer than the bar has any room for';
 
     Future<void> pumpBar(
@@ -125,36 +127,41 @@ void main() {
       List<String> folders, {
       required double width,
       bool isPrivate = false,
-    }) =>
-        pump(
-          tester,
-          const Size(1200, 800),
-          Align(
-            alignment: Alignment.topLeft,
-            child: SizedBox(
-              width: width,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: ExplorerHeaderTrail(
-                      showsPrivateCaption: isPrivate,
-                      trail: DriveDetailBreadcrumbRow(
-                        rootFolderId: 'root',
-                        driveName: 'Photos',
-                        isPrivate: isPrivate,
-                        path: [
-                          for (final name in folders)
-                            BreadCrumbRowInfo(text: name, targetId: name),
-                        ],
-                      ),
+    }) {
+      // The window itself, which decides what is a desktop.
+      tester.view.physicalSize = desktop;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      return pump(
+        tester,
+        desktop,
+        Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: width,
+            child: Row(
+              children: [
+                Expanded(
+                  child: ExplorerHeaderTrail(
+                    showsPrivateCaption: isPrivate,
+                    trail: DriveDetailBreadcrumbRow(
+                      rootFolderId: 'root',
+                      driveName: 'Photos',
+                      isPrivate: isPrivate,
+                      path: [
+                        for (final name in folders)
+                          BreadCrumbRowInfo(text: name, targetId: name),
+                      ],
                     ),
                   ),
-                  const SizedBox(key: Key('controls'), width: 180, height: 40),
-                ],
-              ),
+                ),
+                const SizedBox(key: Key('controls'), width: 180, height: 40),
+              ],
             ),
           ),
-        );
+        ),
+      );
+    }
 
     double controlsRight(WidgetTester tester) =>
         tester.getTopRight(find.byKey(const Key('controls'))).dx;
@@ -185,7 +192,7 @@ void main() {
     });
 
     testWidgets('names everything, uncut, when there is room', (tester) async {
-      const folders = ['Trips', '2026'];
+      const folders = ['Trips', 'Summer', '2026'];
       await pumpBar(tester, folders, width: 1190);
 
       for (final name in ['Photos', ...folders]) {
@@ -197,7 +204,7 @@ void main() {
     testWidgets('cuts a long drive name at its root', (tester) async {
       await pump(
         tester,
-        const Size(1200, 800),
+        desktop,
         const Align(
           alignment: Alignment.topLeft,
           child: SizedBox(
@@ -222,7 +229,7 @@ void main() {
     testWidgets('a private drive keeps its caption while there is room',
         (tester) async {
       final caption = find.byKey(const ValueKey('private-drive-caption'));
-      await pumpBar(tester, ['Trips'], width: 1000, isPrivate: true);
+      await pumpBar(tester, [], width: 1190, isPrivate: true);
       expect(caption, findsOneWidget);
 
       await pumpBar(tester, ['Trips', long], width: 520, isPrivate: true);
