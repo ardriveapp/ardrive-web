@@ -49,8 +49,7 @@ class ArDriveRowRightClick extends StatelessWidget {
         onPointerDown: (event) {
           if (event.kind == PointerDeviceKind.mouse &&
               event.buttons == kSecondaryMouseButton) {
-            holdBackBrowserMenu();
-            menu.open();
+            if (menu.open()) holdBackBrowserMenu();
           }
         },
         child: child,
@@ -64,11 +63,13 @@ class ArDriveDropdownController {
 
   bool get isOpen => _state?.visible ?? false;
 
-  /// Opens the menu where its button is. Does nothing if it is open already
-  /// or no dropdown is attached.
-  void open() {
+  /// Opens the menu where its button is, and returns whether it did. Does
+  /// nothing if it is open already or no dropdown is attached.
+  bool open() {
     final state = _state;
-    if (state != null && state.mounted && !state.visible) state._toggle();
+    if (state == null || !state.mounted || state.visible) return false;
+    state._toggle();
+    return true;
   }
 }
 

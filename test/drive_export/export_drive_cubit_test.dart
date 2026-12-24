@@ -65,6 +65,7 @@ void main() {
     Future<String> Function()? csv,
     DriveStateCreationService? creation,
     Future<bool> Function()? sync,
+    bool Function()? canSync,
     ({String id, String name})? folder,
   }) =>
       ExportDriveCubit(
@@ -74,6 +75,7 @@ void main() {
         profileCubit: profile,
         creationService: creation ?? _Creation(),
         sync: sync,
+        canSync: canSync,
         folder: folder,
         manifestBuilder: _Manifest(),
         csv: csv ?? () async => 'a,b',
@@ -184,11 +186,18 @@ void main() {
     );
 
     blocTest<ExportDriveCubit, ExportDriveState>(
-      'fails, and exports nothing, when no sync ran',
-      build: () =>
-          cubitFor(drive(), creation: creation, sync: () async => false),
+      'says why, and offers no sync, while another sync runs',
+      build: () => cubitFor(
+        drive(),
+        creation: creation,
+        sync: () async => false,
+        canSync: () => false,
+      ),
       act: (c) => c.syncAndExport(),
-      expect: () => [const ExportDriveSyncing(), const ExportDriveFailed()],
+      verify: (c) => expect(
+        c.state,
+        const ExportDriveFailed('Sync this drive first.'),
+      ),
     );
   });
 

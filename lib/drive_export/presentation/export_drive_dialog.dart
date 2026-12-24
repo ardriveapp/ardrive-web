@@ -9,6 +9,8 @@ import 'package:ardrive/entities/manifest_data.dart';
 import 'package:ardrive/item_locations/data/item_locations_store.dart';
 import 'package:ardrive/item_locations/domain/item_locations_service.dart';
 import 'package:ardrive/models/models.dart';
+import 'package:ardrive/pages/drive_detail/components/item_menus.dart'
+    show driveSyncUnavailable;
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 import 'package:ardrive/theme/theme.dart';
@@ -64,6 +66,7 @@ Future<void> promptToExportDrive(
         csv: () => csv.getFilesInDriveAsCSV(drive.id, folderId: folder?.id),
         itemLocations: itemLocations,
         sync: () => syncCubit.startSyncForDrive(driveId: drive.id),
+        canSync: () => !driveSyncUnavailable(syncCubit.state),
         folder: folder,
       ),
       child: ExportDriveDialog(

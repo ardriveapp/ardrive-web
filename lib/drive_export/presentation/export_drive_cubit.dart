@@ -91,9 +91,11 @@ class ExportDriveCubit extends Cubit<ExportDriveState> {
     required Future<String> Function() csv,
     ItemLocationsService? itemLocations,
     Future<bool> Function()? sync,
+    bool Function()? canSync,
     this.folder,
   })  : _csv = csv,
         _sync = sync,
+        _canSync = canSync,
         _driveDao = driveDao,
         _db = database,
         _profileCubit = profileCubit,
@@ -121,6 +123,9 @@ class ExportDriveCubit extends Cubit<ExportDriveState> {
 
   /// Syncs the drive; false when no sync ran.
   final Future<bool> Function()? _sync;
+
+  /// Whether a sync could start now: one can't while another runs.
+  final bool Function()? _canSync;
 
   String get _fileName => _safeName(folder?.name ?? drive.name);
 
@@ -188,17 +193,14 @@ class ExportDriveCubit extends Cubit<ExportDriveState> {
     final sync = _sync;
     if (sync == null) return;
     emit(const ExportDriveSyncing());
-    var synced = false;
     try {
-      synced = await sync();
+      await sync();
     } catch (e, stackTrace) {
       logger.e('[export] syncing first failed', e, stackTrace);
     }
     if (isClosed) return;
-    if (!synced) {
-      emit(const ExportDriveFailed());
-      return;
-    }
+    // Whether or not it synced: if it didn't, the export says why, such as
+    // another sync running.
     await export(DriveExportFormat.driveFile);
   }
 
@@ -261,6 +263,7 @@ class ExportDriveCubit extends Cubit<ExportDriveState> {
       emit(ExportDriveFailed(
         result.reason,
         _sync != null &&
+            (_canSync?.call() ?? true) &&
             result.refusal == DriveStateCreationRefusal.skipStateUnknown,
       ));
       return null;
