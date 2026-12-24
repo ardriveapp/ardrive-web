@@ -233,9 +233,19 @@ void main() {
     await tester.pump();
     verifyNever(() => bloc.add(const PinFileSubmit()));
 
+    // Waiting, not pinning: there is still a way out.
+    expect(button(tester, 'Back').isDisabled, isFalse);
+
     await show(tester, valid());
     await tester.pump();
     verify(() => bloc.add(const PinFileSubmit())).called(1);
+    expect(button(tester, 'Back').isDisabled, isTrue);
+
+    // The same name checked once more pins nothing more.
+    await show(tester, valid(name: 'sunset.pn'));
+    await show(tester, valid());
+    await tester.pump();
+    verifyNever(() => bloc.add(const PinFileSubmit()));
   });
 
   testWidgets('and does not pin when that name turns out to be taken',

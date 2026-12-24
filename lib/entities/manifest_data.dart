@@ -184,6 +184,11 @@ class ManifestDataBuilder {
     required String rootFolderPath,
   }) async {
     final filePath = await fileRepository.getFilePath(file.driveId, file.id);
+    // A folder above renamed while the paths are read: fail, rather than cut
+    // the path in the wrong place.
+    if (!filePath.startsWith('$rootFolderPath/')) {
+      throw StateError('${file.id} is not under the folder being read');
+    }
     return (
       file: file,
       rawPath: filePath.substring(rootFolderPath.length + 1),

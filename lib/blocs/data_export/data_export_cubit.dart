@@ -67,7 +67,9 @@ class DataExportCubit extends Cubit<DataExportState> {
         .get();
     var above = '';
     if (folderId != null) {
+      if (_isStopped) return '';
       final tree = await _driveDao.getFolderTree(driveId, folderId);
+      if (_isStopped) return '';
       final inFolder = tree.getRecursiveFiles().map((f) => f.id).toSet();
       files = files.where((f) => inFolder.contains(f.id)).toList();
       final parentId = tree.folder.parentFolderId;

@@ -92,6 +92,10 @@ class _PinFileDialogState extends State<PinFileDialog> {
   /// second press before the bloc is busy would otherwise pin twice.
   bool _submitted = false;
 
+  /// Set once the bloc has been asked to pin. Until then, waiting for the
+  /// name's check, Back still works.
+  bool _sent = false;
+
   @override
   void initState() {
     super.initState();
@@ -115,8 +119,9 @@ class _PinFileDialogState extends State<PinFileDialog> {
   /// listener calls this again as it catches up.
   void _pinOnceChecked(PinFileState state) {
     final bloc = context.read<PinFileBloc>();
-    if (state.name != bloc.nameTextController.text) return;
+    if (_sent || state.name != bloc.nameTextController.text) return;
     if (_canPin(state)) {
+      setState(() => _sent = true);
       bloc.add(const PinFileSubmit());
     } else {
       setState(() => _submitted = false);
@@ -157,6 +162,7 @@ class _PinFileDialogState extends State<PinFileDialog> {
           setState(() {
             _createFailure = state;
             _submitted = false;
+            _sent = false;
           });
         } else if (state is PinFileCreating) {
           setState(() => _createFailure = null);
@@ -169,14 +175,15 @@ class _PinFileDialogState extends State<PinFileDialog> {
             state is PinFileNetworkCheckRunning || state is PinFileInitial;
         final lookupError = _lookupError(context, state);
         final nameError = _getNameValidationError(context, state);
-        final creating = _submitted || state is PinFileCreating;
+        final pinning = _sent || state is PinFileCreating;
+        final creating = _submitted || pinning;
         final failure = _createFailure;
 
         return ArDriveStandardModalNew(
           width: kLargeDialogWidth,
           // The X closes Import, as the folder review's does; Back is the
           // way to the first screen.
-          hasCloseButton: !creating,
+          hasCloseButton: !pinning,
           close: () => pinFileBloc.add(const PinFileCancel()),
           titleWidget: ReviewHeading(
             title: l10n.pinTreeReviewTitle,
@@ -252,7 +259,7 @@ class _PinFileDialogState extends State<PinFileDialog> {
             ModalAction.dismiss(
               action: widget.onBack,
               title: l10n.back,
-              isEnable: !creating,
+              isEnable: !pinning,
             ),
             ModalAction(
               action: _submit,

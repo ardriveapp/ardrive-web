@@ -726,6 +726,22 @@ void main() {
       verify(() => detailCubit.selectDataItem(b, openDetails: false)).called(1);
     });
 
+    testWidgets('so does a right-click on the menu button itself',
+        (tester) async {
+      await pump(tester, app(all));
+      final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await pointer.addPointer(location: Offset.zero);
+      addTearDown(pointer.removePointer);
+      await pointer.moveTo(tester.getCenter(tileOf('Pier.jpg')));
+      await tester.pumpAndSettle();
+
+      await mouseTap(
+          tester, find.byKey(const ValueKey('gallery-tile-trailing')),
+          buttons: kSecondaryMouseButton);
+
+      expect(await openedMenu(tester), contains('Preview'));
+    });
+
     testWidgets('a folder\'s tile has the list\'s folder menu', (tester) async {
       await pump(tester, app(all));
       await mouseTap(tester, tileOf('Trips'), buttons: kSecondaryMouseButton);

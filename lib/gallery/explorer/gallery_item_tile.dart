@@ -336,13 +336,17 @@ class _GalleryItemTileState extends State<GalleryItemTile> {
       driveTableType(contentType: item.contentType, name: item.name),
     );
 
-    final trailing = _TileMenu(
-      item: item,
-      drive: widget.drive,
-      controller: _menu,
-      onOpenChanged: (open) {
-        if (!open && _keepMenu && mounted) setState(() => _keepMenu = false);
-      },
+    // Over the photo, so it hears a right-click itself.
+    final trailing = GestureDetector(
+      onSecondaryTap: _rightClick,
+      child: _TileMenu(
+        item: item,
+        drive: widget.drive,
+        controller: _menu,
+        onOpenChanged: (open) {
+          if (!open && _keepMenu && mounted) setState(() => _keepMenu = false);
+        },
+      ),
     );
 
     final tokens = ArDriveTheme.of(context).themeData.colorTokens;

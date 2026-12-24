@@ -595,6 +595,19 @@ void main() {
     });
 
     group('paths', () {
+      test(
+          'fails, rather than cut a path short, when a folder above is renamed '
+          'while it reads', () async {
+        final photo = file('photo', 'photo.jpg');
+        when(() => files.getFilePath(driveId, 'photo'))
+            .thenAnswer((_) async => 'renamed-root/photo.jpg');
+
+        await expectLater(
+          builder.build(folderNode: node(folder('root'), children: [photo])),
+          throwsStateError,
+        );
+      });
+
       test('keeps the underscored path for a name that collides with nothing',
           () async {
         final photo = file('photo', 'holiday photo.jpg');
