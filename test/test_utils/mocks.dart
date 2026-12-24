@@ -134,6 +134,7 @@ class MockARFSFile extends ARFSFileEntity {
     required super.lastModifiedDate,
     required super.parentFolderId,
     super.contentType,
+    super.dataContentEncoding,
   });
 }
 
@@ -164,7 +165,8 @@ MockARFSFile createMockFile(
     lastModifiedDate,
     parentFolderId = 'parentFolderId',
     size = 100,
-    name = 'name'}) {
+    name = 'name',
+    String? dataContentEncoding}) {
   return MockARFSFile(
     appName: appName,
     appVersion: appVersion,
@@ -178,6 +180,7 @@ MockARFSFile createMockFile(
     size: size,
     lastModifiedDate: lastModifiedDate ?? DateTime.now(),
     parentFolderId: parentFolderId,
+    dataContentEncoding: dataContentEncoding,
   );
 }
 
@@ -224,7 +227,8 @@ FileDataTableItem createMockFileDataTableItem(
     name = 'name',
     path = 'path',
     index = 0,
-    isOwner = true}) {
+    isOwner = true,
+    String? dataContentEncoding}) {
   return FileDataTableItem(
     fileId: fileId,
     driveId: driveId,
@@ -241,6 +245,7 @@ FileDataTableItem createMockFileDataTableItem(
     index: index,
     pinnedDataOwnerAddress: pinnedDataOwnerAddress,
     isOwner: isOwner,
+    dataContentEncoding: dataContentEncoding,
   );
 }
 

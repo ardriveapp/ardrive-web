@@ -27,6 +27,7 @@ void main() {
     DateTime? lastSyncedAt,
     bool isSyncing = false,
     bool lastSyncFailed = false,
+    bool lastSyncStopped = false,
   }) =>
       DriveListItem(
         id: 'drive-id',
@@ -41,6 +42,7 @@ void main() {
         lastSyncedAt: lastSyncedAt,
         isSyncing: isSyncing,
         lastSyncFailed: lastSyncFailed,
+        lastSyncStopped: lastSyncStopped,
       );
 
   Widget rowUnder(
@@ -184,6 +186,20 @@ void main() {
       expect(find.text('0 B'), findsNothing);
     });
 
+    // #39: the dash was text-xlow, which in dark measured as background.
+    testWidgets('the withheld dash is text-low, not the faintest text',
+        (tester) async {
+      await pumpRow(tester, drive(hasBeenWalked: false), width: 1200);
+
+      final dash =
+          tester.widget<Text>(find.text(driveListWithheldFigure).first);
+      final colors = ArDriveTheme.of(
+              tester.element(find.text(driveListWithheldFigure).first))
+          .themeData
+          .colorTokens;
+      expect(dash.style?.color, colors.textLow);
+    });
+
     testWidgets('a walked drive reports both', (tester) async {
       await pumpRow(tester, drive(), width: 1200);
 
@@ -230,6 +246,53 @@ void main() {
       );
 
       expect(find.text('Synced 2 hours ago'), findsOneWidget);
+    });
+
+    testWidgets('"Synced just now" ages while the page stays open',
+        (tester) async {
+      // Just under a minute ago, by the wall clock the row reads.
+      await pumpRow(
+        tester,
+        drive(
+          lastSyncedAt: DateTime.now().subtract(
+            const Duration(seconds: 59, milliseconds: 500),
+          ),
+        ),
+        width: 1200,
+      );
+
+      expect(find.text('Synced just now'), findsOneWidget);
+
+      // Nothing about the drive changes; only time passes: a real second for
+      // the wall clock, then the row's own timer.
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(seconds: 1)),
+      );
+      await tester.pump(const Duration(seconds: 30));
+
+      expect(find.text('Synced just now'), findsNothing);
+      expect(find.text('Synced 1 minute ago'), findsOneWidget);
+    });
+
+    testWidgets('a stopped sync says so, ahead of the time before it',
+        (tester) async {
+      await pumpRow(
+        tester,
+        drive(
+          lastSyncStopped: true,
+          lastSyncedAt: DateTime.now().subtract(const Duration(hours: 2)),
+        ),
+        width: 1200,
+      );
+
+      expect(find.text('Sync stopped'), findsOneWidget);
+      expect(find.text('Synced 2 hours ago'), findsNothing);
+      // As a warning: the figures beside it are of a half-read drive.
+      final status = tester.widget<ArDriveStatusText>(find.ancestor(
+        of: find.text('Sync stopped'),
+        matching: find.byType(ArDriveStatusText),
+      ));
+      expect(status.type, ArDriveStatusType.warning);
     });
 
     testWidgets('a running sync outranks whatever was recorded before it',
@@ -394,15 +457,37 @@ void main() {
     testWidgets('and so does Enter on a row reached with Tab', (tester) async {
       await pumpClickable(tester);
 
+      // The row is the Tab stop, not its box: a file manager's order.
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-      await tester.pump();
+      await tester.pumpAndSettle();
 
       expect(drawnChosen(), findsOneWidget, reason: 'Tab shows where it is');
+      expect(
+        tester
+            .widget<ArDriveMultiSelectBox>(find.byType(ArDriveMultiSelectBox))
+            .visible,
+        isTrue,
+        reason: 'focus in the row shows its box',
+      );
 
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump();
 
       expect(opened, 1);
+      expect(ticked, 0);
+    });
+
+    testWidgets('and Space on it ticks its box, without opening it',
+        (tester) async {
+      await pumpClickable(tester);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+
+      expect(ticked, 1);
+      expect(opened, 0);
     });
 
     testWidgets('a ticked drive is drawn chosen', (tester) async {

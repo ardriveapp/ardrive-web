@@ -1,3 +1,4 @@
+import 'package:ardrive/utils/truncate_string.dart';
 import 'package:ardrive/turbo/topup/models/crypto_token.dart';
 import 'package:equatable/equatable.dart';
 
@@ -102,22 +103,12 @@ class EthereumWalletState extends Equatable {
     this.hasAOSignature = false,
   });
 
-  /// Truncated address for display (0x1234...5678)
-  String get truncatedAddress {
-    if (address.length < 10) return address;
-    return '${address.substring(0, 6)}...${address.substring(address.length - 4)}';
-  }
+  /// The address in the app's one short form (0x1234...5678).
+  String get truncatedAddress => shortenId(address);
 
   /// Display name with provider
   String get displayWithProvider =>
       '$truncatedAddress (${provider.displayName})';
-
-  /// Whether the wallet is on the correct chain for the given token
-  bool isCorrectChainFor(CryptoToken token, {required bool isTestnet}) {
-    final expectedChainId = isTestnet ? token.testnetChainId : token.chainId;
-    if (expectedChainId == null) return true; // Non-EVM tokens
-    return chainId == expectedChainId;
-  }
 
   /// Human-readable chain name
   String get chainName => switch (chainId) {
@@ -166,11 +157,8 @@ class SolanaWalletState extends Equatable {
     this.balance,
   });
 
-  /// Truncated address for display
-  String get truncatedAddress {
-    if (address.length < 10) return address;
-    return '${address.substring(0, 4)}...${address.substring(address.length - 4)}';
-  }
+  /// The address in the app's one short form.
+  String get truncatedAddress => shortenId(address);
 
   /// Display name with provider
   String get displayWithProvider =>
@@ -249,6 +237,11 @@ class TokenBalance extends Equatable {
     };
     return rawBalance.toDouble() / divisor;
   }
+
+  /// The balance, or null while it loads or after it failed to load, so a
+  /// failed fetch never reads as an empty wallet.
+  double? get knownBalanceDisplay =>
+      hasError || isLoading ? null : balanceDisplay;
 
   /// Formatted balance with symbol for display
   String get displayBalance {

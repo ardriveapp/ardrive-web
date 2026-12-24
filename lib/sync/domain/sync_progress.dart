@@ -30,9 +30,11 @@ class SyncProgress extends LinearProgress {
     this.examinedDriveIds = const {},
     this.firstTimeSyncDriveCount = 0,
     this.skippedDriveCount = 0,
+    this.unchangedDriveIds = const {},
     this.isIndeterminate = false,
     this.metadataFetchesCompleted = 0,
     this.metadataFetchesTotal = 0,
+    this.statusPassTimedOut = false,
   });
 
   factory SyncProgress.initial() {
@@ -100,9 +102,8 @@ class SyncProgress extends LinearProgress {
   /// be read from the configured gateway.
   final int skippedEntityCount;
 
-  /// The skipped entities' transaction ids, keyed by drive id. This is the
-  /// only record that anything was dropped — a later pass surfaces these as
-  /// "failed files" in the UI. See `docs/SYNC_SKIPPED_ENTITY_PERSISTENCE.md`.
+  /// The skipped entities' transaction ids, keyed by drive id. The next sync
+  /// reads them again. See `docs/SYNC_SKIPPED_ENTITY_PERSISTENCE.md`.
   final Map<String, List<String>> skippedEntityTxIdsByDrive;
 
   /// The drives this sync opened and read — **not** every drive attached.
@@ -132,6 +133,14 @@ class SyncProgress extends LinearProgress {
   /// sync. Zero for a deep sync, and zero when the probe could not answer -
   /// in both of those cases nothing was skipped.
   final int skippedDriveCount;
+
+  /// The drives the activity probe confirmed unchanged and left out of this
+  /// sync, by id. Empty whenever [skippedDriveCount] is zero.
+  ///
+  /// They are as current as the drives this sync walked, so a sync that runs
+  /// to the end records its time for them too: without that, every drive the
+  /// probe skipped kept no sync time and its row read a bare "Synced".
+  final Set<String> unchangedDriveIds;
 
   /// Entity metadata bodies this sync has finished with, and how many it has
   /// asked for, counted across the whole sync rather than per drive or per
@@ -168,6 +177,12 @@ class SyncProgress extends LinearProgress {
   @override
   final bool isIndeterminate;
 
+  /// True when the transaction status pass ran out of time, as a whole or in
+  /// one of its batches, with transactions still unresolved. The sync itself is complete; this
+  /// tells whoever owns the app's background work that the rest of the
+  /// confirming is still owed, so it is not left to the next sync.
+  final bool statusPassTimedOut;
+
   /// Flat list of every skipped transaction id, drive association discarded.
   List<String> get skippedEntityTxIds =>
       [...skippedEntityTxIdsByDrive.values.expand((txIds) => txIds)];
@@ -198,9 +213,11 @@ class SyncProgress extends LinearProgress {
     Set<String>? examinedDriveIds,
     int? firstTimeSyncDriveCount,
     int? skippedDriveCount,
+    Set<String>? unchangedDriveIds,
     bool? isIndeterminate,
     int? metadataFetchesCompleted,
     int? metadataFetchesTotal,
+    bool? statusPassTimedOut,
   }) {
     return SyncProgress(
       numberOfEntities: numberOfEntities ?? this.numberOfEntities,
@@ -226,10 +243,12 @@ class SyncProgress extends LinearProgress {
       firstTimeSyncDriveCount:
           firstTimeSyncDriveCount ?? this.firstTimeSyncDriveCount,
       skippedDriveCount: skippedDriveCount ?? this.skippedDriveCount,
+      unchangedDriveIds: unchangedDriveIds ?? this.unchangedDriveIds,
       isIndeterminate: isIndeterminate ?? this.isIndeterminate,
       metadataFetchesCompleted:
           metadataFetchesCompleted ?? this.metadataFetchesCompleted,
       metadataFetchesTotal: metadataFetchesTotal ?? this.metadataFetchesTotal,
+      statusPassTimedOut: statusPassTimedOut ?? this.statusPassTimedOut,
     );
   }
 }

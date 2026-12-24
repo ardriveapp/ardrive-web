@@ -12,3 +12,15 @@ LazyDatabase openConnection() {
     return NativeDatabase(file);
   });
 }
+
+/// Publications are web only; off the web this is a plain in-memory
+/// database, so the same start-up code compiles and runs in tests.
+LazyDatabase openPublicationConnection() {
+  return LazyDatabase(() async => NativeDatabase.memory());
+}
+
+/// Web only: there are no older stores off the web.
+Future<List<String>> deleteLegacyLocalStores() async => const [];
+
+/// Off the web one process owns the database, and it is always on disk.
+bool get webDatabaseIsStored => true;

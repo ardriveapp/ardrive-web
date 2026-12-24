@@ -17,5 +17,4 @@ reviews:
     - '!**/*.graphql.dart'
     - '!lib/services/arweave/graphql/**'
     - '!packages/ario_sdk/lib/src/models/**'
-    - '!drift_schemas/**'
     - '!**/GeneratedPluginRegistrant.*'

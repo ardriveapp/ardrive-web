@@ -1,4 +1,3 @@
-import 'package:ardrive/arns/domain/arns_repository.dart';
 import 'package:ardrive/models/database/database.dart';
 import 'package:ardrive/services/arweave/data_gateway_fallback.dart';
 import 'package:ardrive/services/config/app_config.dart';
@@ -7,7 +6,6 @@ import 'package:ardrive/sync/domain/repositories/sync_repository.dart';
 import 'package:ardrive/sync/domain/sync_progress.dart';
 import 'package:ardrive/sync/utils/batch_processor.dart';
 import 'package:ardrive/user/repositories/user_preferences_repository.dart';
-import 'package:ario_sdk/ario_sdk.dart';
 import 'package:arweave/arweave.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:drift/drift.dart';
@@ -35,8 +33,6 @@ class _MockBatchProcessor extends Mock implements BatchProcessor {}
 class _MockSnapshotValidationService extends Mock
     implements SnapshotValidationService {}
 
-class _MockARNSRepository extends Mock implements ARNSRepository {}
-
 class _MockUserPreferencesRepository extends Mock
     implements UserPreferencesRepository {}
 
@@ -58,6 +54,9 @@ class _FakeSelectable<T> extends Fake implements Selectable<T> {
 
   @override
   Future<T?> getSingleOrNull() async => _data.isEmpty ? null : _data.first;
+
+  @override
+  Future<T> getSingle() async => _data.single;
 
   @override
   Selectable<N> map<N>(N Function(T) f) =>
@@ -89,7 +88,6 @@ void main() {
   late MockArweaveService arweave;
   late MockDriveDao driveDao;
   late MockConfigService configService;
-  late _MockARNSRepository arnsRepository;
   late SyncRepository syncRepository;
   late _MockWallet wallet;
 
@@ -101,8 +99,8 @@ void main() {
   setUp(() {
     arweave = MockArweaveService();
     driveDao = MockDriveDao();
+    when(() => driveDao.rewalksSnapshot()).thenReturn({});
     configService = MockConfigService();
-    arnsRepository = _MockARNSRepository();
     wallet = _MockWallet();
 
     when(() => wallet.getAddress()).thenAnswer((_) async => ownerAddress);
@@ -120,11 +118,6 @@ void main() {
     when(() => arweave.gatewayFallback).thenReturn(gatewayFallback);
     when(() => gatewayFallback.cachedGateways).thenReturn([]);
 
-    when(() => arnsRepository.getAntRecordsForWallet(
-          any(),
-          update: any(named: 'update'),
-        )).thenAnswer((_) async => <ANTRecord>[]);
-
     when(() => arweave.getCurrentBlockHeight()).thenAnswer((_) async => 100000);
 
     syncRepository = SyncRepository(
@@ -133,7 +126,6 @@ void main() {
       configService: configService,
       batchProcessor: _MockBatchProcessor(),
       snapshotValidationService: _MockSnapshotValidationService(),
-      arnsRepository: arnsRepository,
       userPreferencesRepository: _MockUserPreferencesRepository(),
     );
   });
@@ -343,6 +335,50 @@ void main() {
       );
 
       expect(events.first.examinedDriveIds, {changedDriveId});
+    });
+
+    test(
+        'takes the rewalk count before reading the drive\'s position: a key '
+        'that joins in between still sends it back to the start', () async {
+      final calls = <String>[];
+      when(() => driveDao.rewalksSnapshot()).thenAnswer((_) {
+        calls.add('count');
+        return {};
+      });
+      when(() => driveDao.driveById(driveId: any(named: 'driveId')))
+          .thenAnswer((_) {
+        calls.add('position');
+        return _FakeSelectable([
+          _drive(
+            id: changedDriveId,
+            ownerAddress: ownerAddress,
+            lastBlockHeight: 50000,
+          )
+        ]);
+      });
+
+      await drain(
+        syncRepository.syncSingleDrive(driveId: changedDriveId, wallet: wallet),
+      );
+
+      expect(calls.first, 'count');
+    });
+
+    test('all drives: the rewalk count comes before the positions', () async {
+      when(() => driveDao.allDrives()).thenReturn(_FakeSelectable([
+        _drive(
+          id: changedDriveId,
+          ownerAddress: ownerAddress,
+          lastBlockHeight: 50000,
+        )
+      ]));
+
+      await drain(syncRepository.syncAllDrives(wallet: wallet));
+
+      verifyInOrder([
+        () => driveDao.rewalksSnapshot(),
+        () => driveDao.allDrives(),
+      ]);
     });
 
     test('nobody, when the drive is not in the database', () async {

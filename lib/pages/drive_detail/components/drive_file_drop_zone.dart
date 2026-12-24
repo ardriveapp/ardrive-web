@@ -30,7 +30,7 @@ class DriveFileDropZoneState extends State<DriveFileDropZone> {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 24),
+      padding: const EdgeInsets.all(ArDriveSpacing.lg),
       child: IgnorePointer(
         child: Stack(
           children: [
@@ -41,7 +41,9 @@ class DriveFileDropZoneState extends State<DriveFileDropZone> {
               blendMode: BlendMode.srcOver,
               child: ArDriveDropZone(
                   withBorder: false,
-                  onDragEntered: () => setState(() => isHovering = true),
+                  onDragEntered: () {
+                    if (_isOnTop) setState(() => isHovering = true);
+                  },
                   key: const Key('dropZone'),
                   onDragExited: () => setState(() => isHovering = false),
                   onDragDone: (files) => _onDrop(
@@ -59,9 +61,9 @@ class DriveFileDropZoneState extends State<DriveFileDropZone> {
                           description: appLocalizationsOf(context)
                               .errorDragAndDropFolder,
                           actions: [
-                            ModalAction(
+                            ModalAction.close(
                               action: () => Navigator.of(context).pop(false),
-                              title: appLocalizationsOf(context).ok,
+                              title: appLocalizationsOf(context).close,
                             ),
                           ],
                         ),
@@ -87,6 +89,10 @@ class DriveFileDropZoneState extends State<DriveFileDropZone> {
     required String driveId,
     required String parentFolderId,
   }) async {
+    // A drop lands on every drop zone under the pointer, this page-wide one
+    // too. Under a dialog it is the dialog's (Import takes a dropped file),
+    // not an upload to this folder.
+    if (!_isOnTop) return;
     if (!isCurrentlyShown) {
       isCurrentlyShown = true;
       _onLeave();
@@ -103,14 +109,17 @@ class DriveFileDropZoneState extends State<DriveFileDropZone> {
 
   void _onLeave() => setState(() => isHovering = false);
 
+  /// Whether this page is the top route: no dialog is open over it.
+  bool get _isOnTop => ModalRoute.of(context)?.isCurrent ?? true;
+
   Widget _buildDropZoneOnHover() {
     final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
     final typography = ArDriveTypographyNew.of(context);
 
     return Center(
       child: Container(
-        margin: const EdgeInsets.all(16),
-        padding: const EdgeInsets.all(16),
+        margin: const EdgeInsets.all(ArDriveSpacing.md),
+        padding: const EdgeInsets.all(ArDriveSpacing.md),
         width: MediaQuery.of(context).size.width,
         height: MediaQuery.of(context).size.width,
         decoration: BoxDecoration(
@@ -118,14 +127,14 @@ class DriveFileDropZoneState extends State<DriveFileDropZone> {
             color: colorTokens.containerL0,
           ),
           color: colorTokens.containerL3,
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: BorderRadius.circular(ArDriveRadius.lg),
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             ArDriveIcons.iconUploadFiles(size: 64),
-            const SizedBox(width: 16),
+            const SizedBox(width: ArDriveSpacing.md),
             Text(
               appLocalizationsOf(context).uploadFiles,
               style: typography.heading1(

@@ -21,24 +21,24 @@ class ProfileFileDownloadCubit extends FileDownloadCubit {
   final _privateFileLimit = const MiB(300).size;
   final _warningDownloadTimeLimit = const MiB(200).size;
 
-  final DriveDao _driveDao;
   final ArweaveService _arweave;
   final io.ArDriveMobileDownloader _downloader;
   final ArDriveDownloader _arDriveDownloader;
   final ARFSRepository _arfsRepository;
   final DownloadPolicy _downloadPolicy;
+  final FileKeys _fileKeys;
 
   ProfileFileDownloadCubit({
     required ARFSFileEntity file,
-    required DriveDao driveDao,
     required ArweaveService arweave,
     required io.ArDriveMobileDownloader downloader,
     required ArDriveDownloader arDriveDownloader,
     required ARFSRepository arfsRepository,
     required ArDriveCrypto crypto,
+    required FileKeys fileKeys,
     DownloadPolicy downloadPolicy = const DownloadPolicy(),
   })  : _downloadPolicy = downloadPolicy,
-        _driveDao = driveDao,
+        _fileKeys = fileKeys,
         _arweave = arweave,
         _arDriveDownloader = arDriveDownloader,
         _file = file,
@@ -178,27 +178,28 @@ class ProfileFileDownloadCubit extends FileDownloadCubit {
             'Failed to download: Data transaction not found for file');
       }
 
-      DriveKey? driveKey;
+      fileKey = await _fileKeys.keyFor(
+        driveId: drive.driveId,
+        fileId: _file.id,
+        cipherKey: cipherKey,
+        // This revision's data, which may be under an earlier key.
+        dataTxId: _file.txId,
+      );
 
-      if (cipherKey != null) {
-        driveKey = await _driveDao.getDriveKey(
-          drive.driveId,
-          cipherKey,
-        );
-      } else {
-        driveKey = await _driveDao.getDriveKeyFromMemory(_file.driveId);
-      }
-
-      if (driveKey == null) {
+      if (fileKey == null) {
         throw StateError(
             'Drive Key not found for file ${_file.id} in drive ${_file.driveId}');
       }
 
-      fileKey = await _driveDao.getFileKey(_file.id, driveKey.key);
-
       cipher = dataTx.getTag(EntityTag.cipher);
       cipherIvTag = dataTx.getTag(EntityTag.cipherIv);
       verifyDownload = dataTx.getTag(EntityTag.appName) == 'ArDrive-CLI';
+      checkDataKeyId(
+        fileKey,
+        cipher: cipher,
+        dataKeyIdTag: dataTx.getTag(driveKeyIdTag),
+        dataTxId: _file.txId,
+      );
     }
 
     // log file size
@@ -214,6 +215,7 @@ class ProfileFileDownloadCubit extends FileDownloadCubit {
           _file.contentType ?? lookupMimeTypeWithDefaultType(_file.name),
       cipher: cipher,
       cipherIvString: cipherIvTag,
+      dataContentEncoding: _file.dataContentEncoding,
       fileKey: fileKey,
       verifyDownload: verifyDownload,
     );
@@ -279,7 +281,10 @@ class ProfileFileDownloadCubit extends FileDownloadCubit {
   @override
   void onError(Object error, StackTrace stackTrace) {
     final reason = classifyDownloadError(error);
-    emit(FileDownloadFailure(reason));
+    // Emitting after close throws, and that throw comes back here.
+    if (!isClosed) {
+      emit(FileDownloadFailure(reason));
+    }
 
     super.onError(error, stackTrace);
 

@@ -39,11 +39,15 @@ class FsEntryMoveFailure extends FsEntryMoveState {
   /// True when the network rejected the move for payment reasons
   /// (free allowance exhausted / insufficient credits).
   final bool isPaymentError;
+  final DriveWriteFailure reason;
 
-  const FsEntryMoveFailure({this.isPaymentError = false}) : super();
+  const FsEntryMoveFailure({
+    this.isPaymentError = false,
+    this.reason = DriveWriteFailure.other,
+  }) : super();
 
   @override
-  List<Object> get props => [isPaymentError];
+  List<Object> get props => [isPaymentError, reason];
 }
 
 class FsEntryMoveNameConflict extends FsEntryMoveState {

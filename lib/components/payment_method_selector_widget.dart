@@ -1,6 +1,5 @@
 import 'package:ardrive/blocs/upload/models/source_wallet_credits.dart';
 import 'package:ardrive/components/copy_button.dart';
-import 'package:ardrive/components/inline_warning.dart';
 import 'package:ardrive/utils/truncate_string.dart';
 import 'package:ardrive/turbo/topup/models/crypto_token.dart';
 import 'package:ardrive/blocs/upload/models/payment_method_info.dart';
@@ -25,12 +24,12 @@ class PaymentMethodSelector extends StatefulWidget {
   final Future<bool> Function()? onShareCredits;
   final void Function() onArSelect;
   final void Function() onTurboSelect;
-  final bool useNewArDriveUI;
 
-  /// Shows the two ways to pay as option cards, each with its cost and
-  /// balance, in place of the older radio list.
-  final bool useOptionCards;
   final bool showCongestionWarning;
+
+  /// Whether to say what is short and how to add credits under the choice.
+  /// The upload review says that itself, above the choice.
+  final bool showBalanceMessages;
 
   const PaymentMethodSelector({
     super.key,
@@ -39,9 +38,8 @@ class PaymentMethodSelector extends StatefulWidget {
     this.onShareCredits,
     required this.onArSelect,
     required this.onTurboSelect,
-    this.useNewArDriveUI = false,
-    this.useOptionCards = false,
     this.showCongestionWarning = false,
+    this.showBalanceMessages = true,
   });
 
   @override
@@ -61,8 +59,7 @@ class _PaymentMethodSelectorState extends State<PaymentMethodSelector> {
   Widget build(context) {
     return Column(
       children: [
-        if (widget.useOptionCards) _buildOptionCards(context),
-        if (!widget.useOptionCards) _buildContent(context),
+        _buildOptionCards(context),
         if (widget.showCongestionWarning && _selectedMethod == UploadMethod.ar)
           Padding(
             padding: const EdgeInsets.only(top: 12.0),
@@ -75,12 +72,17 @@ class _PaymentMethodSelectorState extends State<PaymentMethodSelector> {
             widget.uploadMethodInfo.sufficientArBalance)
           Padding(
             padding: const EdgeInsets.only(top: 12.0),
-            child: InlineWarning(
-              text: appLocalizationsOf(context).uploadWithWalletKeepTabOpen,
-              useNewArDriveUI: widget.useNewArDriveUI,
+            child: SizedBox(
+              width: double.infinity,
+              child: ArDriveNotice(
+                type: ArDriveNoticeType.warning,
+                message:
+                    appLocalizationsOf(context).uploadWithWalletKeepTabOpen,
+              ),
             ),
           ),
-        _getInsufficientBalanceMessage(context: context),
+        if (widget.showBalanceMessages)
+          _getInsufficientBalanceMessage(context: context),
       ],
     );
   }
@@ -89,7 +91,7 @@ class _PaymentMethodSelectorState extends State<PaymentMethodSelector> {
   /// in the option cards the Turbo top-up uses to choose how to pay.
   Widget _buildOptionCards(BuildContext context) {
     final info = widget.uploadMethodInfo;
-    final colors = ArDriveTheme.of(context).themeData.colors;
+    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
     final typography = ArDriveTypographyNew.of(context);
     final l10n = appLocalizationsOf(context);
     final turboPossible =
@@ -116,17 +118,17 @@ class _PaymentMethodSelectorState extends State<PaymentMethodSelector> {
           l10n.paymentMethod,
           style: typography.paragraphNormal(
             fontWeight: ArFontWeight.semiBold,
-            color: colors.themeFgMuted,
+            color: colorTokens.textMid,
           ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: ArDriveSpacing.xs),
         // One bordered group, a row per way to pay: the same choice as two
         // separate cards, in about two thirds of the height.
         Container(
           clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: colors.themeBorderDefault),
+            borderRadius: BorderRadius.circular(ArDriveRadius.lg),
+            border: Border.all(color: colorTokens.strokeMid),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -141,7 +143,7 @@ class _PaymentMethodSelectorState extends State<PaymentMethodSelector> {
                   isSelected: _selectedMethod == UploadMethod.turbo,
                   onTap: () => select(UploadMethod.turbo),
                 ),
-                Divider(height: 1, color: colors.themeBorderDefault),
+                Divider(height: 1, color: colorTokens.strokeMid),
               ],
               _PaymentOptionCard(
                 title: l10n.paymentOptionWallet,
@@ -153,166 +155,6 @@ class _PaymentMethodSelectorState extends State<PaymentMethodSelector> {
                     convertWinstonToCostString(info.costEstimateAr.totalCost)),
                 isSelected: _selectedMethod == UploadMethod.ar,
                 onTap: () => select(UploadMethod.ar),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildContent(BuildContext context) {
-    final typography = ArDriveTypographyNew.of(context);
-    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
-
-    return Column(
-      children: [
-        Text(
-          'Payment method:', // TODO: localize
-          style: ArDriveTypography.body.buttonLargeBold(),
-        ),
-        const SizedBox(
-          height: 8,
-        ),
-        ArDriveRadioButtonGroup(
-          size: 15,
-          onChanged: (index, value) {
-            switch (index) {
-              case 0:
-                if (value) {
-                  widget.onArSelect();
-                }
-                break;
-
-              case 1:
-                if (value) {
-                  widget.onTurboSelect();
-                }
-                break;
-            }
-          },
-          options: [
-            // FIXME: rename to RadioButtonOption
-            RadioButtonOptions(
-              value: widget.uploadMethodInfo.uploadMethod == UploadMethod.ar,
-              text: appLocalizationsOf(context).cost(convertWinstonToCostString(
-                  widget.uploadMethodInfo.costEstimateAr.totalCost)),
-              textStyle: widget.useNewArDriveUI
-                  ? typography.paragraphLarge(
-                      fontWeight: ArFontWeight.bold,
-                    )
-                  : ArDriveTypography.body.buttonLargeBold(),
-            ),
-            if (widget.uploadMethodInfo.costEstimateTurbo != null &&
-                widget.uploadMethodInfo.isTurboUploadPossible)
-              RadioButtonOptions(
-                value:
-                    widget.uploadMethodInfo.uploadMethod == UploadMethod.turbo,
-                text: widget.uploadMethodInfo.hasNoTurboBalance
-                    ? ''
-                    : appLocalizationsOf(context).costCredits(
-                        convertWinstonToCostString(widget
-                            .uploadMethodInfo.costEstimateTurbo!.totalCost)),
-                textStyle: widget.useNewArDriveUI
-                    ? typography.paragraphLarge(
-                        color: colorTokens.textHigh,
-                        fontWeight: ArFontWeight.bold)
-                    : ArDriveTypography.body.buttonLargeBold(),
-                // No top-up offer for somebody whose credits are on the wallet
-                // they signed in with: offering to sell more to a person who has
-                // just paid is the worst answer available, and it is the one this
-                // sheet gave. The notice saying where the credits are is drawn
-                // under the sheet by [_getInsufficientBalanceMessage] instead,
-                // because that is the one place every mode renders - the dropdown
-                // most uploads use has no radio row to put it in.
-                content: widget.uploadMethodInfo.sourceWalletCredits != null
-                    ? null
-                    : widget.uploadMethodInfo.hasNoTurboBalance
-                        ? GestureDetector(
-                            onTap: () {
-                              showTurboTopupModal(context, onSuccess: () {
-                                widget.onTurboTopupSucess();
-                              });
-                            },
-                            child: ArDriveClickArea(
-                              child: RichText(
-                                text: TextSpan(
-                                  children: [
-                                    // TODO: use text with multiple styles
-                                    TextSpan(
-                                      text:
-                                          'Use Turbo Credits', // TODO: localize
-                                      style: widget.useNewArDriveUI
-                                          ? typography.paragraphLarge(
-                                              color: colorTokens.textMid,
-                                              fontWeight: ArFontWeight.bold,
-                                            )
-                                          : ArDriveTypography.body
-                                              .buttonLargeBold(
-                                              color: ArDriveTheme.of(context)
-                                                  .themeData
-                                                  .colors
-                                                  .themeFgDefault,
-                                            ),
-                                    ),
-                                    TextSpan(
-                                      text:
-                                          ' for faster uploads.', // TODO: localize
-                                      style: widget.useNewArDriveUI
-                                          ? typography.paragraphLarge(
-                                              color: colorTokens.textMid,
-                                              fontWeight: ArFontWeight.bold,
-                                            )
-                                          : ArDriveTypography.body
-                                              .buttonLargeBold(
-                                              color: ArDriveTheme.of(context)
-                                                  .themeData
-                                                  .colors
-                                                  .themeFgDefault,
-                                            ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          )
-                        : null,
-              )
-          ],
-          builder: (index, radioButton) => Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              radioButton,
-              Padding(
-                padding: const EdgeInsets.only(left: 24.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      index == 0
-                          // TODO: localize
-                          ? 'Wallet Balance: ${widget.uploadMethodInfo.arBalance} AR'
-                          : 'Turbo Balance: ${widget.uploadMethodInfo.turboCredits} credits',
-                      style: widget.useNewArDriveUI
-                          ? typography.paragraphNormal(
-                              color: colorTokens.textLow,
-                              fontWeight: ArFontWeight.semiBold,
-                            )
-                          : ArDriveTypography.body.buttonNormalBold(
-                              color: ArDriveTheme.of(context)
-                                  .themeData
-                                  .colors
-                                  .themeFgMuted,
-                            ),
-                    ),
-                    if (index == 0 && widget.showCongestionWarning)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8.0),
-                        child: _buildCongestionWarning(context),
-                      ),
-                  ],
-                ),
               ),
             ],
           ),
@@ -348,34 +190,31 @@ class _PaymentMethodSelectorState extends State<PaymentMethodSelector> {
         return const SizedBox();
       }
 
-      final notice = _SourceWalletCreditsNotice(
+      final notice = SourceWalletCreditsNotice(
         credits: credits,
-        useNewArDriveUI: widget.useNewArDriveUI,
         onShare: widget.onShareCredits,
       );
 
-      // Short of AR while paying with AR is still worth saying: it is true, and
-      // it is not a sales pitch. The notice beside it is the way out. The
-      // option cards already say it on the wallet card.
-      if (arShort && !widget.useOptionCards) {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'Insufficient AR balance for purchase.',
-              style: ArDriveTypography.body.captionBold(
-                color:
-                    ArDriveTheme.of(context).themeData.colors.themeErrorDefault,
-              ),
-            ),
-            const SizedBox(height: 8),
-            notice,
-          ],
-        );
+      // Short of AR is already said on the wallet card; the notice is the way
+      // out. While the credits there would cover it once shared, it is the
+      // only one: no offer to buy more beside it.
+      final cost = info.costEstimateTurbo?.totalCost;
+      final shortEvenShared = !info.turboUnreachable &&
+          cost != null &&
+          info.turboBalance + credits.balance < cost;
+
+      if (!shortEvenShared) {
+        return notice;
       }
 
-      return notice;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          notice,
+          _addCreditsLink(context),
+        ],
+      );
     }
 
     final bothShort = !widget.uploadMethodInfo.sufficentCreditsBalance &&
@@ -386,121 +225,30 @@ class _PaymentMethodSelectorState extends State<PaymentMethodSelector> {
         widget.uploadMethodInfo.sufficientArBalance) {
       // The Turbo card already says the credits are short; what is left to
       // offer is the way to add some.
-      if (widget.useOptionCards) {
-        return GestureDetector(
-          onTap: () {
-            showTurboTopupModal(context, onSuccess: () {
-              widget.onTurboTopupSucess();
-            });
-          },
-          child: ArDriveClickArea(
-            child: Text(
-              appLocalizationsOf(context).addCreditsToUpload,
-              style: ArDriveTypography.body
-                  .captionBold(
-                    color: ArDriveTheme.of(context)
-                        .themeData
-                        .colors
-                        .themeErrorDefault,
-                  )
-                  .copyWith(decoration: TextDecoration.underline),
-            ),
-          ),
-        );
-      }
-      return GestureDetector(
-        onTap: () {
-          showTurboTopupModal(context, onSuccess: () {
-            widget.onTurboTopupSucess();
-          });
-        },
-        child: ArDriveClickArea(
-          child: Text.rich(
-            TextSpan(
-              text: 'Insufficient Credit balance for purchase. ',
-              style: ArDriveTypography.body.captionBold(
-                color:
-                    ArDriveTheme.of(context).themeData.colors.themeErrorDefault,
-              ),
-              children: [
-                TextSpan(
-                  text: 'Add credits',
-                  style: ArDriveTypography.body
-                      .captionBold(
-                        color: ArDriveTheme.of(context)
-                            .themeData
-                            .colors
-                            .themeErrorDefault,
-                      )
-                      .copyWith(decoration: TextDecoration.underline),
-                ),
-                TextSpan(
-                  text: ' to use Turbo.',
-                  style: ArDriveTypography.body.captionBold(
-                    color: ArDriveTheme.of(context)
-                        .themeData
-                        .colors
-                        .themeErrorDefault,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
+      return _addCreditsLink(context);
     }
 
-    // With the option cards, the wallet card already says AR is short. When
-    // the credits are short too, the message below still has to say so,
-    // because it carries the only way forward: adding credits.
+    // The wallet card already says AR is short. When the credits are short
+    // too, the message below still has to say so, because it carries the only
+    // way forward: adding credits.
     if (widget.uploadMethodInfo.uploadMethod == UploadMethod.ar &&
         !widget.uploadMethodInfo.sufficientArBalance &&
-        !(widget.useOptionCards && bothShort)) {
-      if (widget.useOptionCards) {
-        return const SizedBox();
-      }
-      return Text(
-        'Insufficient AR balance for purchase.',
-        style: ArDriveTypography.body.captionBold(
-          color: ArDriveTheme.of(context).themeData.colors.themeErrorDefault,
-        ),
-      );
+        !bothShort) {
+      return const SizedBox();
     }
 
     if (bothShort) {
-      return GestureDetector(
-        onTap: () {
-          showTurboTopupModal(context, onSuccess: () {
-            widget.onTurboTopupSucess();
-          });
-        },
-        child: ArDriveClickArea(
-          child: RichText(
-            text: TextSpan(
-              children: [
-                TextSpan(
-                  text: '${appLocalizationsOf(context).notEnoughCreditsOrAr} ',
-                  style: ArDriveTypography.body.captionBold(
-                    color: ArDriveTheme.of(context)
-                        .themeData
-                        .colors
-                        .themeErrorDefault,
-                  ),
-                ),
-                TextSpan(
-                  text: appLocalizationsOf(context).addCreditsToUpload,
-                  style: ArDriveTypography.body
-                      .captionBold(
-                        color: ArDriveTheme.of(context)
-                            .themeData
-                            .colors
-                            .themeErrorDefault,
-                      )
-                      .copyWith(
-                        decoration: TextDecoration.underline,
-                      ),
-                ),
-              ],
+      return Padding(
+        padding: const EdgeInsets.only(top: ArDriveSpacing.sm),
+        child: SizedBox(
+          width: double.infinity,
+          child: ArDriveNotice(
+            type: ArDriveNoticeType.error,
+            message: appLocalizationsOf(context).notEnoughCreditsOrAr,
+            actionLabel: appLocalizationsOf(context).uploadAddCredits,
+            onAction: () => showTurboTopupModal(
+              context,
+              onSuccess: widget.onTurboTopupSucess,
             ),
           ),
         ),
@@ -509,10 +257,29 @@ class _PaymentMethodSelectorState extends State<PaymentMethodSelector> {
     return const SizedBox();
   }
 
+  /// Opens the Turbo top-up; on success the sheet reads its balance again.
+  Widget _addCreditsLink(BuildContext context) => Align(
+        alignment: Alignment.centerLeft,
+        child: Padding(
+          padding: const EdgeInsets.only(top: ArDriveSpacing.sm),
+          child: ArDriveLink(
+            text: appLocalizationsOf(context).uploadAddCredits,
+            isAction: true,
+            onTap: () => showTurboTopupModal(
+              context,
+              onSuccess: widget.onTurboTopupSucess,
+            ),
+          ),
+        ),
+      );
+
   Widget _buildCongestionWarning(BuildContext context) {
-    return InlineWarning(
-      text: appLocalizationsOf(context).congestionWarningShort,
-      useNewArDriveUI: widget.useNewArDriveUI,
+    return SizedBox(
+      width: double.infinity,
+      child: ArDriveNotice(
+        type: ArDriveNoticeType.warning,
+        message: appLocalizationsOf(context).congestionWarningShort,
+      ),
     );
   }
 }
@@ -529,26 +296,24 @@ class _PaymentMethodSelectorState extends State<PaymentMethodSelector> {
 /// It names both addresses rather than explaining the derivation. Somebody who
 /// has just been refused an upload wants to know where their money is, and the
 /// account menu already explains how the two wallets relate.
-class _SourceWalletCreditsNotice extends StatefulWidget {
-  const _SourceWalletCreditsNotice({
+class SourceWalletCreditsNotice extends StatefulWidget {
+  const SourceWalletCreditsNotice({
+    super.key,
     required this.credits,
-    required this.useNewArDriveUI,
     this.onShare,
   });
 
   final SourceWalletCredits credits;
-  final bool useNewArDriveUI;
 
   /// See [PaymentMethodSelector.onShareCredits].
   final Future<bool> Function()? onShare;
 
   @override
-  State<_SourceWalletCreditsNotice> createState() =>
+  State<SourceWalletCreditsNotice> createState() =>
       _SourceWalletCreditsNoticeState();
 }
 
-class _SourceWalletCreditsNoticeState
-    extends State<_SourceWalletCreditsNotice> {
+class _SourceWalletCreditsNoticeState extends State<SourceWalletCreditsNotice> {
   bool _sharing = false;
   bool _failed = false;
 
@@ -597,9 +362,7 @@ class _SourceWalletCreditsNoticeState
       WalletType.arweave => 'Arweave',
     };
 
-    final muted = widget.useNewArDriveUI
-        ? typography.paragraphNormal(color: colorTokens.textMid)
-        : ArDriveTypography.body.captionRegular();
+    final muted = typography.paragraphNormal(color: colorTokens.textMid);
 
     // With no way to sign, the sheet says where the money is and stops. Also
     // where a failed attempt lands, because the instruction is still true.
@@ -609,15 +372,19 @@ class _SourceWalletCreditsNoticeState
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          '${convertWinstonToLiteralString(widget.credits.balance)} credits are on your $chain '
-          'wallet ${truncateString(widget.credits.sourceAddress, offsetStart: 6, offsetEnd: 4)}.',
-          style: widget.useNewArDriveUI
-              ? typography.paragraphNormal(
-                  color: colorTokens.textHigh,
-                  fontWeight: ArFontWeight.semiBold,
-                )
-              : ArDriveTypography.body.captionBold(),
+        Text.rich(
+          TextSpan(
+            style: typography.paragraphNormal(
+              color: colorTokens.textHigh,
+              fontWeight: ArFontWeight.semiBold,
+            ),
+            children: ArDriveIdText.spansIn(
+              '${convertWinstonToLiteralString(widget.credits.balance)} credits are on your $chain '
+              'wallet ${shortenId(widget.credits.sourceAddress)}.',
+              shortenId(widget.credits.sourceAddress),
+              idStyle: typography.code(color: colorTokens.textHigh),
+            ),
+          ),
         ),
         const SizedBox(height: 2),
         Text(
@@ -635,7 +402,8 @@ class _SourceWalletCreditsNoticeState
           Row(
             children: [
               Flexible(
-                child: Text(widget.credits.arweaveAddress, style: muted),
+                child: Text(widget.credits.arweaveAddress,
+                    style: typography.code(color: colorTokens.textMid)),
               ),
               CopyButton(text: widget.credits.arweaveAddress, size: 16),
             ],
@@ -648,9 +416,7 @@ class _SourceWalletCreditsNoticeState
           // already on screen.
           Text(
             'That did not go through.',
-            style: widget.useNewArDriveUI
-                ? typography.paragraphNormal(color: colorTokens.textRed)
-                : ArDriveTypography.body.captionRegular(),
+            style: typography.paragraphNormal(color: colorTokens.statusErrorFg),
           ),
         ],
         if (canShare) ...[
@@ -659,7 +425,7 @@ class _SourceWalletCreditsNoticeState
             text: _sharing ? 'Sharing...' : 'Share credits',
             typography: typography,
             variant: ButtonVariant.primary,
-            maxHeight: 36,
+            size: ArDriveButtonSize.compact,
             isDisabled: _sharing,
             onPressed: _share,
           ),
@@ -696,17 +462,19 @@ class _PaymentOptionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ArDriveTheme.of(context).themeData.colors;
+    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
     final typography = ArDriveTypographyNew.of(context);
 
     return Semantics(
       button: true,
       inMutuallyExclusiveGroup: true,
       selected: isSelected,
-      // The chosen row is lifted to the surface colour; the other stays the
-      // dialog's own.
+      // The chosen row is tinted a shade off the dialog, in either theme and
+      // on any dialog colour; the other stays the dialog's own.
       child: Material(
-        color: isSelected ? colors.themeBgSurface : Colors.transparent,
+        color: isSelected
+            ? colorTokens.buttonSecondaryDefault
+            : Colors.transparent,
         child: InkWell(
           onTap: onTap,
           child: Padding(
@@ -719,9 +487,11 @@ class _PaymentOptionCard extends StatelessWidget {
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     border: Border.all(
+                      // A control's edge must stand out from the row (3:1);
+                      // strokeHigh is a divider and nearly vanishes here.
                       color: isSelected
-                          ? colors.themeFgDefault
-                          : colors.themeBorderDefault,
+                          ? colorTokens.textHigh
+                          : colorTokens.textLow,
                       width: 2,
                     ),
                   ),
@@ -732,7 +502,7 @@ class _PaymentOptionCard extends StatelessWidget {
                             height: 8,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              color: colors.themeFgDefault,
+                              color: colorTokens.textHigh,
                             ),
                           ),
                         )
@@ -747,26 +517,30 @@ class _PaymentOptionCard extends StatelessWidget {
                         title,
                         style: typography.paragraphNormal(
                           fontWeight: ArFontWeight.semiBold,
-                          color: colors.themeFgDefault,
+                          color: colorTokens.textHigh,
                         ),
                       ),
                       Text(
                         balance,
                         style: typography.paragraphSmall(
                           color: isShort && isSelected
-                              ? colors.themeErrorDefault
-                              : colors.themeFgMuted,
+                              ? colorTokens.statusErrorFg
+                              : colorTokens.textMid,
                         ),
                       ),
                     ],
                   ),
                 ),
                 const SizedBox(width: 12),
-                Text(
-                  cost,
-                  style: typography.paragraphNormal(
-                    fontWeight: ArFontWeight.bold,
-                    color: colors.themeFgDefault,
+                // Wraps rather than overflows on a narrow dialog.
+                Flexible(
+                  child: Text(
+                    cost,
+                    textAlign: TextAlign.end,
+                    style: typography.paragraphNormal(
+                      fontWeight: ArFontWeight.bold,
+                      color: colorTokens.textHigh,
+                    ),
                   ),
                 ),
               ],

@@ -1,6 +1,9 @@
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
+import 'package:ardrive/publication/domain/publication_mode.dart';
 import 'package:ardrive/utils/app_url_strategy.dart';
 import 'package:ardrive/utils/legacy_share_link.dart';
+import 'package:ardrive/utils/drive_link_keys.dart';
 import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive/utils/raw_transaction_link.dart';
 import 'package:ardrive/utils/shared_file_link.dart';
@@ -60,8 +63,13 @@ class AppRouteInformationParser extends RouteInformationParser<AppRoutePath> {
       // which on a key-bearing link is the key. Same rule as
       // `SharedFileLinkKey.parse` (`lib/utils/shared_file_link.dart`, rule 3).
       logger.e('Failed to parse the route URI: ${e.message}');
-      return AppRoutePath.unknown();
+      return PublicationMode.isOn
+          ? AppRoutePath.publication()
+          : AppRoutePath.unknown();
     }
+
+    if (PublicationMode.isOn) return parsePublicationRoute(uri);
+
     // Handle '/'
     if (uri.pathSegments.isEmpty) {
       return AppRoutePath.unknown();
@@ -73,6 +81,44 @@ class AppRouteInformationParser extends RouteInformationParser<AppRoutePath> {
         return AppRoutePath.signIn();
       case 'get-started':
         return AppRoutePath.getStarted();
+      case 'names':
+        // Handle '/names' - the Names page. A new segment: no share link has
+        // ever used it.
+        if (uri.pathSegments.length == 1) {
+          return AppRoutePath.names();
+        }
+        // '/names/<name>' - one name's page.
+        if (uri.pathSegments.length == 2 && uri.pathSegments[1].isNotEmpty) {
+          // ArNS names are lowercase; a typed or shared link may not be.
+          return AppRoutePath.names(name: uri.pathSegments[1].toLowerCase());
+        }
+        return AppRoutePath.unknown();
+      case 'web-pages':
+        // Handle '/web-pages' - what the user has published. New, like
+        // '/names'.
+        if (uri.pathSegments.length == 1) {
+          return AppRoutePath.webPages();
+        }
+        return AppRoutePath.unknown();
+      case 'account':
+        // Handle '/account' - the Account and security page. New, like
+        // '/names'.
+        if (uri.pathSegments.length == 1) {
+          return AppRoutePath.account();
+        }
+        return AppRoutePath.unknown();
+      case 'billing':
+        // Handle '/billing' - the Billing page. New, like '/account'.
+        if (uri.pathSegments.length == 1) {
+          return AppRoutePath.billing();
+        }
+        return AppRoutePath.unknown();
+      case 'settings':
+        // Handle '/settings' - the Settings page. New, like '/billing'.
+        if (uri.pathSegments.length == 1) {
+          return AppRoutePath.settings();
+        }
+        return AppRoutePath.unknown();
       case 'drives':
         // Handle '/drives' - the list of the user's drives. Only the bare
         // segment: every longer shape below addresses a particular drive and
@@ -88,6 +134,7 @@ class AppRouteInformationParser extends RouteInformationParser<AppRoutePath> {
 
           DriveKey? sharedDriveKey;
           String? sharedRawDriveKey;
+          DriveKeyRing? sharedDriveKeyRing;
 
           // Decoded once, before the route shape is decided, so that the key
           // reaches whichever route matches. This used to sit inside the drive
@@ -98,11 +145,13 @@ class AppRouteInformationParser extends RouteInformationParser<AppRoutePath> {
           // round.
           if (driveKeyBase64 != null && driveKeyBase64.isNotEmpty) {
             try {
-              sharedDriveKey = DriveKey(
-                SecretKey(utils.decodeBase64ToBytes(driveKeyBase64)),
-                true,
-              );
+              final bytes = utils.decodeBase64ToBytes(driveKeyBase64);
+              sharedDriveKey = DriveKey(SecretKey(bytes), true);
               sharedRawDriveKey = driveKeyBase64;
+              // After a password change the link also carries the earlier
+              // keys, so it opens the whole drive.
+              sharedDriveKeyRing =
+                  driveKeyRingFromLink(bytes, uri.queryParameters);
             } catch (e) {
               // A damaged key must not throw while the route is being parsed.
               // Drop it and carry on to the keyless route.
@@ -125,6 +174,7 @@ class AppRouteInformationParser extends RouteInformationParser<AppRoutePath> {
               driveName: name,
               sharedDrivePk: sharedDriveKey,
               sharedRawDriveKey: sharedRawDriveKey,
+              sharedDriveKeyRing: sharedDriveKeyRing,
             );
           } else if (uri.pathSegments.length == 4 &&
               uri.pathSegments[2] == 'folders') {
@@ -135,6 +185,7 @@ class AppRouteInformationParser extends RouteInformationParser<AppRoutePath> {
               driveName: name,
               sharedDrivePk: sharedDriveKey,
               sharedRawDriveKey: sharedRawDriveKey,
+              sharedDriveKeyRing: sharedDriveKeyRing,
             );
           }
         }
@@ -221,6 +272,8 @@ class AppRouteInformationParser extends RouteInformationParser<AppRoutePath> {
 
   @override
   RouteInformation restoreRouteInformation(AppRoutePath configuration) {
+    if (PublicationMode.isOn) return restorePublicationRoute(configuration);
+
     if (configuration.signingIn) {
       return RouteInformation(
         uri: Uri.parse('/sign-in'),
@@ -236,6 +289,22 @@ class AppRouteInformationParser extends RouteInformationParser<AppRoutePath> {
       return RouteInformation(
         uri: Uri.parse('/drives'),
       );
+    } else if (configuration.names) {
+      // Before [driveId], for the reason [drivesList] is.
+      final name = configuration.arnsName;
+      return RouteInformation(
+        uri: Uri.parse(
+          name == null ? '/names' : '/names/${Uri.encodeComponent(name)}',
+        ),
+      );
+    } else if (configuration.webPages) {
+      return RouteInformation(uri: Uri.parse('/web-pages'));
+    } else if (configuration.account) {
+      return RouteInformation(uri: Uri.parse('/account'));
+    } else if (configuration.billing) {
+      return RouteInformation(uri: Uri.parse('/billing'));
+    } else if (configuration.settings) {
+      return RouteInformation(uri: Uri.parse('/settings'));
     } else if (configuration.driveId != null) {
       final path = configuration.driveFolderId == null
           ? '/drives/${configuration.driveId}'
@@ -250,8 +319,12 @@ class AppRouteInformationParser extends RouteInformationParser<AppRoutePath> {
       final query = <String>[
         if (configuration.driveName != null)
           'name=${Uri.encodeQueryComponent(configuration.driveName!)}',
-        if (configuration.sharedRawDriveKey != null)
+        if (configuration.sharedRawDriveKey != null) ...[
           '$driveKeyQueryParamName=${configuration.sharedRawDriveKey}',
+          if (configuration.sharedDriveKeyRing case final ring?)
+            for (final p in driveLinkRingParameters(ring).entries)
+              '${p.key}=${p.value}',
+        ],
       ];
 
       return RouteInformation(
@@ -288,4 +361,60 @@ class AppRouteInformationParser extends RouteInformationParser<AppRoutePath> {
 
     return RouteInformation(uri: Uri.parse('/'));
   }
+}
+
+/// A publication's routes (`PublicationMode`): `/folders/<id>`, with an optional
+/// `file`, and everything else is the publication's root. Sign-in, the drives
+/// list, other drives, shared files and `/view/` are not places a publication
+/// page goes, so their links open the publication instead of failing.
+///
+/// A private file page's key rides in the route's query, `/?k=<key>`. The app
+/// routes on the hash, so that query is after the `#` and never reaches a
+/// server. It is resolved exactly as a share link's key is.
+@visibleForTesting
+AppRoutePath parsePublicationRoute(Uri uri) {
+  final fileKey = SharedFileLinkKey.resolve(uri);
+  final dataKey = SharedFileLinkKey.resolveDataKey(uri);
+  final segments = uri.pathSegments;
+  if (segments.length == 2 && segments.first == 'folders') {
+    final file = uri.queryParameters['file'];
+    return AppRoutePath.publication(
+      folderId: segments[1],
+      fileId: file == null || file.isEmpty ? null : file,
+      fileKey: fileKey,
+      dataKey: dataKey,
+    );
+  }
+  return AppRoutePath.publication(fileKey: fileKey, dataKey: dataKey);
+}
+
+@visibleForTesting
+RouteInformation restorePublicationRoute(AppRoutePath configuration) {
+  final folderId = configuration.publicationFolderId;
+  // A file page keeps the key its link carried, so a reload still opens it,
+  // and so does a private drive or folder page, in any folder. Only a key
+  // from the link is ever here: one typed into the page stays in the page.
+  final rawKey = configuration.sharedRawFileKey;
+  final rawDataKey = configuration.sharedFileDataKey.raw;
+  final key = rawKey != null && rawKey.isNotEmpty
+      ? {
+          SharedFileLinkParams.key: rawKey,
+          // The contents key only ever travels beside the key.
+          if (rawDataKey != null && rawDataKey.isNotEmpty)
+            SharedFileLinkParams.dataKey: rawDataKey,
+        }
+      : const <String, String>{};
+  if (folderId == null) {
+    return RouteInformation(
+      uri: key.isEmpty ? Uri.parse('/') : Uri(path: '/', queryParameters: key),
+    );
+  }
+  final fileId = configuration.publicationFileId;
+  final query = {if (fileId != null) 'file': fileId, ...key};
+  return RouteInformation(
+    uri: Uri(
+      path: '/folders/$folderId',
+      queryParameters: query.isEmpty ? null : query,
+    ),
+  );
 }

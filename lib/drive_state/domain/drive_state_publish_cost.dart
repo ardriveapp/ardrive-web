@@ -41,6 +41,16 @@ class DriveStatePublishCost extends Equatable {
   final bool sufficientArBalance;
   final bool sufficientTurboBalance;
 
+  /// The Turbo Credits balance, in winston credits, for the review's cost.
+  final BigInt? turboBalanceWinc;
+
+  /// [turboBalanceWinc], or zero.
+  BigInt get turboBalance => turboBalanceWinc ?? BigInt.zero;
+
+  /// The Turbo balance could not be read, so [turboBalance] is a stand-in:
+  /// the review says so and offers Try again, never "short".
+  final bool turboUnreachable;
+
   /// Whether Turbo's free tier covers this artifact, and if not, why not.
   final FreeUploadStatus freeStatus;
 
@@ -54,14 +64,31 @@ class DriveStatePublishCost extends Equatable {
     required this.sufficientArBalance,
     required this.sufficientTurboBalance,
     required this.freeStatus,
+    this.turboBalanceWinc,
+    this.turboUnreachable = false,
   });
+
+  /// This cost, with the balance in it marked as unreadable.
+  DriveStatePublishCost withTurboUnreachable() => DriveStatePublishCost(
+        costEstimateAr: costEstimateAr,
+        costEstimateTurbo: costEstimateTurbo,
+        isTurboUploadPossible: isTurboUploadPossible,
+        hasNoTurboBalance: hasNoTurboBalance,
+        arBalance: arBalance,
+        turboCredits: turboCredits,
+        sufficientArBalance: sufficientArBalance,
+        sufficientTurboBalance: sufficientTurboBalance,
+        turboBalanceWinc: turboBalanceWinc,
+        turboUnreachable: true,
+        freeStatus: freeStatus,
+      );
 
   bool get isFree => freeStatus == FreeUploadStatus.free;
 
   /// Whether [method] can actually pay for this artifact.
   ///
   /// The confirm button is enabled by this and nothing else. Mirrors
-  /// `CreateSnapshotCubit._computeIsButtonEnabled`, including the rule that a
+  /// the former `CreateSnapshotCubit._computeIsButtonEnabled`, including the rule that a
   /// free upload is payable whatever the balances say — Turbo bills it at
   /// zero, so there is nothing to be short of.
   bool canPayWith(UploadMethod method) {
@@ -97,6 +124,8 @@ class DriveStatePublishCost extends Equatable {
         turboCredits,
         sufficientArBalance,
         sufficientTurboBalance,
+        turboBalanceWinc,
+        turboUnreachable,
         freeStatus,
       ];
 }
@@ -120,7 +149,7 @@ const kTurboLegTimeout = Duration(seconds: 6);
 ///
 /// Deliberately not a second implementation: [UploadCostEstimateCalculatorForAR],
 /// [TurboUploadCostCalculator] and [TurboBalanceRetriever] are the ones
-/// `CreateSnapshotCubit` calls, wired the same way. A parallel pricing path
+/// the former `CreateSnapshotCubit` calls, wired the same way. A parallel pricing path
 /// would be a second place for AR and Turbo costs to disagree, on a purchase
 /// nobody can reverse.
 class DriveStatePublishCostEstimator {
@@ -129,6 +158,11 @@ class DriveStatePublishCostEstimator {
   final PstService _pst;
   final TurboBalanceRetriever _turboBalanceRetriever;
   final ConfigService _configService;
+
+  /// The largest item Turbo uploads free, as the service reports it
+  /// (`TurboUploadService.maxFreeItemSizeBytes`), as the upload flow reads
+  /// it; the config's value when not given or when it cannot be read.
+  final int Function()? _maxFreeItemBytes;
 
   /// Overrides every leg's own budget when set. Tests only.
   final Duration? _legTimeout;
@@ -144,9 +178,11 @@ class DriveStatePublishCostEstimator {
     required PstService pst,
     required TurboBalanceRetriever turboBalanceRetriever,
     required ConfigService configService,
+    int Function()? maxFreeItemBytes,
     Duration? legTimeout,
     Duration? pstFeeTimeout,
-  })  : _arweave = arweave,
+  })  : _maxFreeItemBytes = maxFreeItemBytes,
+        _arweave = arweave,
         _paymentService = paymentService,
         _pst = pst,
         _turboBalanceRetriever = turboBalanceRetriever,
@@ -187,12 +223,19 @@ class DriveStatePublishCostEstimator {
 
   /// Prices [sizeInBytes] against [wallet]'s balances.
   ///
+  /// [itemSizes], when the upload is several data items, is each one's size:
+  /// Turbo's free allowance is per item, so the upload is free when every
+  /// item is small enough and the wallet's allowance covers them all, as the
+  /// upload flow decides it. Without it the upload is one item of
+  /// [sizeInBytes].
+  ///
   /// Throws if the AR price cannot be obtained. That is on purpose: AR is the
   /// transport that must always exist (§4.4), so failing to price it means
   /// there is no honest number to show, and the caller turns that into a
   /// refusal rather than a confirm button over a blank cost.
   Future<DriveStatePublishCost> estimate({
     required int sizeInBytes,
+    List<int>? itemSizes,
     required Wallet wallet,
     required BigInt walletBalance,
   }) async {
@@ -250,6 +293,7 @@ class DriveStatePublishCostEstimator {
     // the call has already returned, so a collaborator that throws on the way
     // to returning one is not caught by it at all.
     BigInt turboBalance;
+    var turboUnreachable = false;
     try {
       turboBalance = await _leg(
         'the Turbo balance',
@@ -259,6 +303,7 @@ class DriveStatePublishCostEstimator {
     } catch (e) {
       logger.e('[drive-state] could not read the Turbo balance', e);
       turboBalance = BigInt.zero;
+      turboUnreachable = isTurboUploadPossible;
     }
 
     return DriveStatePublishCost(
@@ -270,8 +315,11 @@ class DriveStatePublishCostEstimator {
       turboCredits: convertWinstonToLiteralString(turboBalance),
       sufficientArBalance: walletBalance >= costEstimateAr.totalCost,
       sufficientTurboBalance: costEstimateTurbo.totalCost <= turboBalance,
+      turboBalanceWinc: turboBalance,
+      turboUnreachable: turboUnreachable,
       freeStatus: await _freeStatus(
         sizeInBytes: sizeInBytes,
+        itemSizes: itemSizes ?? [sizeInBytes],
         wallet: wallet,
         isTurboUploadPossible: isTurboUploadPossible,
       ),
@@ -289,13 +337,14 @@ class DriveStatePublishCostEstimator {
   /// silently removing the feature from users who were going to pay in AR.
   Future<FreeUploadStatus> _freeStatus({
     required int sizeInBytes,
+    required List<int> itemSizes,
     required Wallet wallet,
     required bool isTurboUploadPossible,
   }) async {
     if (!isTurboUploadPossible) return FreeUploadStatus.notEligible;
 
-    final isSizeEligible =
-        sizeInBytes <= _configService.config.allowedDataItemSizeForTurbo;
+    final maxFreeItemBytes = _maxFreeItemBytesOrConfig();
+    final isSizeEligible = itemSizes.every((size) => size <= maxFreeItemBytes);
     if (!isSizeEligible) return FreeUploadStatus.notEligible;
 
     final TurboFreeAllowance allowance;
@@ -306,6 +355,8 @@ class DriveStatePublishCostEstimator {
         () => _turboBalanceRetriever.getFreeAllowance(wallet),
       );
     } catch (e) {
+      // getFreeAllowance does not throw (it returns an unknown allowance), so
+      // this is reached only by the leg timeout or a different retriever.
       logger.w(
         '[drive-state] Turbo could not report a free allowance; the artifact '
         'is priced as a paid upload: $e',
@@ -317,6 +368,19 @@ class DriveStatePublishCostEstimator {
       isSizeEligible: true,
       byteCount: sizeInBytes,
       allowance: allowance,
+      // An allowance that could not be read is not a promise of free: the
+      // price shows instead.
+      unknownIsFree: false,
     );
+  }
+
+  int _maxFreeItemBytesOrConfig() {
+    try {
+      final reported = _maxFreeItemBytes?.call();
+      if (reported != null) return reported;
+    } catch (e) {
+      // No Turbo upload service in this build (`DontUseUploadService`).
+    }
+    return _configService.config.allowedDataItemSizeForTurbo;
   }
 }

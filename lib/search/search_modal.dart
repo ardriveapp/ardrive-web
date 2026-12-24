@@ -1,7 +1,7 @@
-import 'package:ardrive/authentication/components/login_modal.dart';
 import 'package:ardrive/blocs/drive_detail/drive_detail_cubit.dart';
 import 'package:ardrive/blocs/drives/drives_cubit.dart';
 import 'package:ardrive/components/file_download_dialog.dart';
+import 'package:ardrive/publication/domain/publication_mode.dart';
 import 'package:ardrive/pages/drive_detail/components/hover_widget.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
 import 'package:ardrive/search/domain/bloc/search_bloc.dart';
@@ -12,7 +12,7 @@ import 'package:ardrive/search/search_result_navigator.dart';
 import 'package:ardrive/search/search_result_view.dart';
 import 'package:ardrive/search/search_scope.dart';
 import 'package:ardrive/search/search_text_field.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
+import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/show_general_dialog.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
@@ -33,36 +33,28 @@ Future<void> showSearchModalBottomSheet({
   void Function(String driveId, String folderId, {String? itemId})?
       onNavigateToFolder,
 }) {
-  PlausibleEventTracker.trackPageview(page: PlausiblePageView.searchPage);
-
-  final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
-  return showModalBottomSheet(
-    isScrollControlled: true,
-    context: context,
-    backgroundColor: Colors.transparent,
-    builder: (_) => Container(
-      height: MediaQuery.of(context).size.height * 0.85,
-      decoration: BoxDecoration(
-        color: colorTokens.containerL2,
-        borderRadius: const BorderRadius.only(
-          topLeft: Radius.circular(6.0),
-          topRight: Radius.circular(6.0),
-        ),
-      ),
-      child: Padding(
-        padding: MediaQuery.of(context).viewInsets,
-        child: BlocProvider.value(
-          value: context.read<DriveDetailCubit>(),
-          child: FileSearchModal(
-            driveDetailCubit: context.read<DriveDetailCubit>(),
-            drivesCubit: drivesCubit,
-            onNavigateToFolder: onNavigateToFolder,
-          ),
+  return showArDriveBottomSheet(
+    context,
+    builder: (_) => ArDriveBottomSheet(
+      title: _searchTitle(context),
+      closeLabel: appLocalizationsOf(context).close,
+      fillsHeight: true,
+      content: BlocProvider.value(
+        value: driveDetailCubit,
+        child: FileSearchModal(
+          driveDetailCubit: driveDetailCubit,
+          drivesCubit: drivesCubit,
+          onNavigateToFolder: onNavigateToFolder,
+          inSheet: true,
         ),
       ),
     ),
   );
 }
+
+String _searchTitle(BuildContext context) => PublicationMode.isOn
+    ? appLocalizationsOf(context).publicationSearchTitle
+    : appLocalizationsOf(context).searchTitle;
 
 /// Every result for the session's query, in a dialog. Opened from the search
 /// box with Enter or "See all results".
@@ -75,18 +67,15 @@ Future<void> showSearchModalDesktop({
   void Function(String driveId, String folderId, {String? itemId})?
       onNavigateToFolder,
 }) {
-  PlausibleEventTracker.trackPageview(page: PlausiblePageView.searchPage);
-
-  final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
-
   return showArDriveDialog(
     context,
     content: FileSearchModal(
-      driveDetailCubit: context.read<DriveDetailCubit>(),
+      driveDetailCubit: driveDetailCubit,
       drivesCubit: drivesCubit,
       onNavigateToFolder: onNavigateToFolder,
     ),
-    barrierColor: colorTokens.containerL1.withOpacity(0.8),
+    // The standard scrim: a light wash lit the page up behind the dialog
+    // instead of dimming it.
   );
 }
 
@@ -96,7 +85,14 @@ class FileSearchModal extends StatefulWidget {
     required this.driveDetailCubit,
     required this.drivesCubit,
     this.onNavigateToFolder,
+    this.inSheet = false,
   });
+
+  /// Whether a bottom sheet holds it, which gives the title. Otherwise it is
+  /// the standard dialog. Set by how it was opened; when the window is
+  /// resized across the phone layout's breakpoint it reopens in the other
+  /// form (see [_FileSearchModalState.didChangeDependencies]).
+  final bool inSheet;
 
   final DriveDetailCubit driveDetailCubit;
   final DrivesCubit drivesCubit;
@@ -111,6 +107,54 @@ class FileSearchModal extends StatefulWidget {
 
 class _FileSearchModalState extends State<FileSearchModal> {
   late final SearchSession _session;
+  bool _reopening = false;
+
+  /// The form the app's layout shows search in at this width: the sheet with
+  /// the phone layout's search icon, the dialog with the desktop search box.
+  bool _wantsSheet() =>
+      getDeviceType(MediaQuery.sizeOf(context)) != DeviceScreenType.desktop;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Resized across the breakpoint: a dialog on a phone layout, or a sheet
+    // on a desktop one, is the wrong surface. Reopen in the right one; the
+    // session keeps the query, so nothing typed is lost. Only while search is
+    // the top route: a dialog it opened (a download) may sit on it, and pop
+    // would close that instead. Reading the route's status here makes this
+    // run again when that dialog closes.
+    final onTop = ModalRoute.of(context)?.isCurrent ?? false;
+    if (!_reopening && onTop && _wantsSheet() != widget.inSheet) {
+      _reopening = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _reopen());
+    }
+  }
+
+  void _reopen() {
+    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) {
+      _reopening = false;
+      return;
+    }
+    final navigator = Navigator.of(context);
+    final host = navigator.context;
+    final reopen =
+        widget.inSheet ? showSearchModalDesktop : showSearchModalBottomSheet;
+    navigator.pop();
+    reopen(
+      context: host,
+      driveDetailCubit: widget.driveDetailCubit,
+      drivesCubit: widget.drivesCubit,
+      onNavigateToFolder: widget.onNavigateToFolder,
+    );
+  }
+
+  final _resultsScrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _resultsScrollController.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -129,57 +173,26 @@ class _FileSearchModalState extends State<FileSearchModal> {
   Widget build(BuildContext context) {
     final typography = ArDriveTypographyNew.of(context);
     final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
-    return ScreenTypeLayout.builder(mobile: (context) {
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            clipBehavior: Clip.hardEdge,
-            decoration: BoxDecoration(
-              color: colorTokens.containerRed,
-              borderRadius: const BorderRadius.only(
-                topLeft: Radius.circular(9),
-                topRight: Radius.circular(9),
-              ),
-            ),
-            height: 6,
-          ),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.all(16.0),
-              child: Column(
-                children: [
-                  _buildSearchHeader(typography, colorTokens),
-                  const SizedBox(height: 16),
-                  _buildSearchField(),
-                  const SizedBox(height: 16),
-                  const SearchCoverageNotice(),
-                  _buildSearchResults(context, typography, colorTokens),
-                ],
-              ),
-            ),
-          ),
-        ],
-      );
-    }, desktop: (context) {
-      return ArDriveLoginModal(
-        width: MediaQuery.of(context).size.width * 0.6,
-        content: SizedBox(
-          height: MediaQuery.of(context).size.height * 0.7,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _buildSearchHeader(typography, colorTokens),
-              const SizedBox(height: 16),
-              _buildSearchField(),
-              const SizedBox(height: 16),
-              const SearchCoverageNotice(),
-              _buildSearchResults(context, typography, colorTokens),
-            ],
-          ),
-        ),
-      );
-    });
+    final body = [
+      _buildSearchField(),
+      const SizedBox(height: ArDriveSpacing.md),
+      const SearchCoverageNotice(),
+      _buildSearchResults(context, typography, colorTokens),
+    ];
+
+    if (widget.inSheet) {
+      return Column(children: body);
+    }
+
+    return ArDriveStandardModalNew(
+      title: _searchTitle(context),
+      hasCloseButton: true,
+      width: MediaQuery.sizeOf(context).width * 0.6,
+      content: SizedBox(
+        height: MediaQuery.sizeOf(context).height * 0.7,
+        child: Column(children: body),
+      ),
+    );
   }
 
   Widget _buildSearchField() {
@@ -192,23 +205,12 @@ class _FileSearchModalState extends State<FileSearchModal> {
     );
   }
 
-  Widget _buildSearchHeader(
-    ArdriveTypographyNew typography,
-    ArDriveColorTokens colorTokens,
-  ) {
-    return Text(
-      'Search for a file, folder, or drive',
-      style: typography.heading4(
-          color: colorTokens.textHigh, fontWeight: ArFontWeight.bold),
-    );
-  }
-
   Widget _buildSearchResults(
     BuildContext context,
     ArdriveTypographyNew typography,
     ArDriveColorTokens colorTokens,
   ) {
-    final scrollController = ScrollController();
+    final scrollController = _resultsScrollController;
     return Expanded(
       child: BlocBuilder<SearchBloc, SearchState>(
         builder: (context, state) {
@@ -234,27 +236,48 @@ class _FileSearchModalState extends State<FileSearchModal> {
               ),
             );
           } else if (state.status == SearchStatus.idle) {
-            return Center(
-              child: Text(
-                'Nothing here yet! Start by searching for a file name, folder, or drive above.',
-                style: typography.paragraphXLarge(
-                  color: colorTokens.textHigh,
-                  fontWeight: ArFontWeight.semiBold,
-                ),
-                textAlign: TextAlign.center,
+            final strings = appLocalizationsOf(context);
+            return SingleChildScrollView(
+              child: ArDriveEmptyState(
+                icon: Icon(Icons.search, size: 32, color: colorTokens.iconLow),
+                title: PublicationMode.isOn
+                    ? strings.publicationSearchStart
+                    : strings.searchStartTitle,
+                message:
+                    PublicationMode.isOn ? null : strings.searchStartMessage,
               ),
             );
           } else if (state.status == SearchStatus.loading) {
-            return const Center(child: CircularProgressIndicator());
+            return const Center(
+              child: ArDriveSpinner(size: ArDriveSpinnerSize.large),
+            );
           }
-          return Center(
-            child: Text(
-              'We couldn\'t find any files, folders, or drives matching your search. Please check your spelling or try searching with a different keyword.',
-              style: typography.paragraphXLarge(
-                fontWeight: ArFontWeight.semiBold,
-                color: colorTokens.textHigh,
+          if (state.status == SearchStatus.failed) {
+            // Not the no-matches state, which suggests checking the spelling:
+            // the search itself failed.
+            final strings = appLocalizationsOf(context);
+            return Padding(
+              padding: const EdgeInsets.only(top: ArDriveSpacing.md),
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: ArDriveNotice(
+                  key: const Key('searchFailedNotice'),
+                  type: ArDriveNoticeType.error,
+                  message: strings.searchFailed,
+                  actionLabel: strings.tryAgain,
+                  onAction: _session.submit,
+                ),
               ),
-              textAlign: TextAlign.center,
+            );
+          }
+          final strings = appLocalizationsOf(context);
+          return SingleChildScrollView(
+            child: ArDriveEmptyState(
+              icon: Icon(Icons.search, size: 32, color: colorTokens.iconLow),
+              title: PublicationMode.isOn
+                  ? strings.publicationSearchNoMatches(state.query)
+                  : strings.searchNoMatches(state.query),
+              message: strings.searchNoMatchesHint,
             ),
           );
         },
@@ -292,7 +315,7 @@ class _FileSearchModalState extends State<FileSearchModal> {
                   ),
                   matchStyle: typography.paragraphXLarge(
                     color: colorTokens.textHigh,
-                    fontWeight: ArFontWeight.bold,
+                    fontWeight: ArFontWeight.semiBold,
                   ),
                 ),
               ),
@@ -330,7 +353,7 @@ class _FileSearchModalState extends State<FileSearchModal> {
       children: [
         if (searchResult.hasArNSName ?? false)
           ArDriveTooltip(
-            message: 'This file has an ArNS name',
+            message: appLocalizationsOf(context).searchHasArnsName,
             child: Padding(
               padding: const EdgeInsets.only(right: 8),
               child: ArDriveIcons.arnsName(color: colorTokens.iconHigh),

@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:ardrive/blocs/blocs.dart';
-import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/utils/link_generators.dart';
@@ -34,6 +34,7 @@ class FileShareCubit extends Cubit<FileShareState> {
 
   final ProfileCubit _profileCubit;
   final DriveDao _driveDao;
+  final FileKeys _fileKeys;
   final ArweaveService _arweave;
 
   FileShareCubit({
@@ -41,9 +42,11 @@ class FileShareCubit extends Cubit<FileShareState> {
     required this.fileId,
     required ProfileCubit profileCubit,
     required DriveDao driveDao,
+    required FileKeys fileKeys,
     required ArweaveService arweave,
   })  : _profileCubit = profileCubit,
         _driveDao = driveDao,
+        _fileKeys = fileKeys,
         _arweave = arweave,
         super(FileShareLoadInProgress()) {
     loadFileShareDetails();
@@ -56,6 +59,11 @@ class FileShareCubit extends Cubit<FileShareState> {
   bool _isPublicFile = true;
   bool _isPending = false;
   String? _fileKeyBase64;
+
+  /// The key of the file's contents, when it isn't [_fileKeyBase64]: after a
+  /// password change, a file renamed since keeps its contents under the
+  /// earlier key. Travels as `dk`, only beside the key.
+  String? _dataKeyBase64;
 
   String? _dataTxId;
   String? _metadataTxId;
@@ -112,25 +120,30 @@ class FileShareCubit extends Cubit<FileShareState> {
         latestRevision?.dataTxId == file.dataTxId ? latestRevision : null;
 
     SecretKey? fileKey;
+    SecretKey? dataKey;
 
     if (drive.privacy == DrivePrivacyTag.private) {
       final profile = _profileCubit.state;
-      DriveKey? driveKey;
+      final cipherKey =
+          profile is ProfileLoggedIn ? profile.user.cipherKey : null;
+      // The link's key opens the file's newest details; its contents may be
+      // under an earlier key (docs/ArweaveFS.md, "Drive key versions").
+      fileKey = await _fileKeys.detailsKeyFor(
+        driveId: drive.id,
+        fileId: fileId,
+        cipherKey: cipherKey,
+      );
+      dataKey = await _fileKeys.keyFor(
+        driveId: drive.id,
+        fileId: fileId,
+        cipherKey: cipherKey,
+      );
 
-      if (profile is ProfileLoggedIn) {
-        driveKey = await _driveDao.getDriveKey(
-          drive.id,
-          profile.user.cipherKey,
-        );
-      } else {
-        driveKey = await _driveDao.getDriveKeyFromMemory(driveId);
-      }
-
-      if (driveKey == null) {
+      if (fileKey == null || dataKey == null) {
         throw StateError('Drive Key not found');
       }
-
-      fileKey = await _driveDao.getFileKey(fileId, driveKey.key);
+      // A link must not hand out a key that opens its large data to garbage.
+      await _fileKeys.checkHandedOut({file.dataTxId: dataKey});
     }
 
     _fileName = file.name;
@@ -139,6 +152,10 @@ class FileShareCubit extends Cubit<FileShareState> {
     _fileKeyBase64 = fileKey == null
         ? null
         : encodeBytesToBase64(await fileKey.extractBytes());
+    final dataKeyBase64 = dataKey == null
+        ? null
+        : encodeBytesToBase64(await dataKey.extractBytes());
+    _dataKeyBase64 = dataKeyBase64 == _fileKeyBase64 ? null : dataKeyBase64;
 
     _dataTxId = file.dataTxId;
     _metadataTxId = sharedRevision?.metadataTxId;
@@ -350,6 +367,7 @@ class FileShareCubit extends Cubit<FileShareState> {
           detailsAreHidden: _detailsAreHidden,
         ),
         rawFileKey: _keyIsInLink ? _fileKeyBase64 : null,
+        rawDataKey: _keyIsInLink ? _dataKeyBase64 : null,
       );
 }
 

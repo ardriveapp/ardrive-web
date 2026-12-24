@@ -80,6 +80,24 @@ void main() {
       });
 
       test(
+          'names the drive key it is sealed under, when not the original '
+          '(Drive-Key-Id)', () {
+        const keyId = '33333333-3333-4333-8333-333333333333';
+        final tagged = Transaction();
+        (entity()..driveKeyId = keyId).addEntityTagsToTransaction(tagged);
+        expect(tagsOf(tagged)[EntityTag.driveKeyId], keyId);
+
+        // A public drive's artifact is under no key, whatever it is told.
+        final public = Transaction();
+        (entity()
+              ..cipher = null
+              ..cipherIv = null
+              ..driveKeyId = keyId)
+            .addEntityTagsToTransaction(public);
+        expect(tagsOf(public).keys, isNot(contains(EntityTag.driveKeyId)));
+      });
+
+      test(
           'never says Content-Encoding, whatever the body was compressed '
           'with', () {
         // The payload really is gzipped, and the tag would really be a lie:

@@ -1,13 +1,10 @@
 // ignore_for_file: deprecated_member_use
 
-import 'dart:ui';
-
 import 'package:ardrive/authentication/components/breakpoint_layout_builder.dart';
 import 'package:ardrive/authentication/components/login_card_new.dart';
 import 'package:ardrive/authentication/login/blocs/login_bloc.dart';
 import 'package:ardrive/misc/resources.dart';
 import 'package:ardrive/utils/io_utils.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive/utils/show_general_dialog.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
@@ -16,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:ardrive/utils/secret_blur.dart';
 
 class WalletCreatedView extends StatefulWidget {
   const WalletCreatedView({super.key, this.mnemonic, required this.wallet});
@@ -62,10 +60,6 @@ class _WalletCreatedViewState extends State<WalletCreatedView> {
     super.initState();
 
     _currentPage = widget.mnemonic != null ? 0 : 1;
-
-    PlausibleEventTracker.trackPageview(
-      page: PlausiblePageView.walletCreatedPage,
-    );
   }
 
   @override
@@ -213,11 +207,12 @@ class _WalletCreatedViewState extends State<WalletCreatedView> {
           const SizedBox(height: 40),
           if (widget.mnemonic != null) ...[
             ArDriveButtonNew(
+              size: ArDriveButtonSize.large,
+              maxWidth: double.infinity,
               typography: typography,
               text: 'Copy seed phrase',
               variant: ButtonVariant.outline,
               onPressed: () {
-                PlausibleEventTracker.trackClickCopySeedPhraseButton();
                 _copy(false);
               },
               rightIcon: IgnorePointer(
@@ -240,13 +235,13 @@ class _WalletCreatedViewState extends State<WalletCreatedView> {
             const SizedBox(height: 12),
           ],
           ArDriveButtonNew(
+            size: ArDriveButtonSize.large,
+            maxWidth: double.infinity,
             typography: typography,
             text: 'Download keyfile',
             variant: ButtonVariant.outline,
             onPressed: () async {
               final ioUtils = ArDriveIOUtils();
-
-              PlausibleEventTracker.trackClickDownloadKeyfileButton();
 
               final success = await ioUtils.downloadWalletAsJsonFile(
                 wallet: widget.wallet,
@@ -281,13 +276,13 @@ class _WalletCreatedViewState extends State<WalletCreatedView> {
           ),
           const SizedBox(height: 40),
           ArDriveButtonNew(
+            size: ArDriveButtonSize.large,
+            maxWidth: double.infinity,
             typography: typography,
             text: _isTermsChecked ? 'Go to app' : 'Check to continue',
             isDisabled: !_isTermsChecked,
             variant: ButtonVariant.primary,
             onPressed: () async {
-              PlausibleEventTracker.trackClickGoToAppButton();
-
               context.read<LoginBloc>().add(
                     FinishOnboarding(
                       wallet: widget.wallet,
@@ -307,9 +302,6 @@ class _WalletCreatedViewState extends State<WalletCreatedView> {
                   BorderSide(width: 1.0, color: colorTokens.textLow)),
               value: _isTermsChecked,
               onChanged: ((value) {
-                if (value ?? false) {
-                  PlausibleEventTracker.trackClickBackedUpSeedPhraseCheckBox();
-                }
                 setState(() => _isTermsChecked = value ?? false);
               }),
             ),
@@ -407,7 +399,7 @@ class _WalletCreatedViewState extends State<WalletCreatedView> {
 
     return isBlurred
         ? ImageFiltered(
-            imageFilter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
+            imageFilter: secretBlurFilter,
             child: text,
           )
         : text;

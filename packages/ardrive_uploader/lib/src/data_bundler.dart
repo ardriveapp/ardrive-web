@@ -36,6 +36,30 @@ abstract class DataBundler<T> {
     List<Tag>? customBundleTags,
     SecretKey? driveKey,
   });
+
+  /// One bundle of the prepared files, each whole: its metadata, its data and
+  /// its thumbnails, as [fileBundleItems] gives them.
+  Future<T> createDataBundleForFiles({
+    required List<UploadFilePreparation> files,
+    required Wallet wallet,
+    List<Tag>? customBundleTags,
+  });
+}
+
+/// Everything of a prepared file that goes into a bundle, signed: its
+/// metadata, its data, then its thumbnails. A file is never bundled in part,
+/// so a file without its metadata or data is refused.
+List<DataItemResult> fileBundleItems(UploadFilePreparation file) {
+  final metadata = file.metadataSignedDataItemResult;
+  final data = file.dataSignedDataItemResult;
+  if (metadata == null || data == null) {
+    throw StateError('A file is bundled with its metadata and its data');
+  }
+  return [
+    metadata,
+    data,
+    for (final thumbnail in file.thumbnails) thumbnail.dataItem,
+  ];
 }
 
 class DataTransactionBundler implements DataBundler<TransactionResult> {
@@ -88,6 +112,8 @@ class DataTransactionBundler implements DataBundler<TransactionResult> {
     }
 
     onStartBundleCreation?.call();
+
+    await AppInfoServices().loadAppInfo();
 
     final transactionResult = await createDataBundleTransaction(
       dataItemFiles: dataItemFilesToUse,
@@ -147,6 +173,8 @@ class DataTransactionBundler implements DataBundler<TransactionResult> {
       }
     }
 
+    await AppInfoServices().loadAppInfo();
+
     final bundleTags = getBundleTags(
       AppInfoServices(),
       customBundleTags,
@@ -170,6 +198,31 @@ class DataTransactionBundler implements DataBundler<TransactionResult> {
     ];
   }
 
+  @override
+  Future<TransactionResult> createDataBundleForFiles({
+    required List<UploadFilePreparation> files,
+    required Wallet wallet,
+    List<Tag>? customBundleTags,
+  }) async {
+    if (files.isEmpty) {
+      throw ArgumentError('A bundle has at least one file');
+    }
+
+    final items = [for (final file in files) ...fileBundleItems(file)];
+
+    await AppInfoServices().loadAppInfo();
+
+    return createDataBundleTransaction(
+      // Only counted: every item is already signed.
+      dataItemFiles: const [],
+      signedDataItemResults: items,
+      wallet: wallet,
+      tags: getBundleTags(AppInfoServices(), customBundleTags)
+          .map((e) => createTag(e.name, e.value))
+          .toList(),
+    );
+  }
+
   Future<TransactionResult> createDataBundleTransaction({
     required final Wallet wallet,
     required final List<DataItemFile> dataItemFiles,
@@ -191,6 +244,8 @@ class DataTransactionBundler implements DataBundler<TransactionResult> {
           wallet,
         );
 
+    await verifyDataItemSizes(dataItemList);
+
     final dataBundleTaskEither =
         createDataBundleTaskEither(TaskEither.of(dataItemList));
 
@@ -200,13 +255,12 @@ class DataTransactionBundler implements DataBundler<TransactionResult> {
         throw l;
       },
       (r) async {
-        int size = 0;
+        // The header gives each item its declared size, and every item was
+        // just read and found to be that size, so this is the bundle's real
+        // length without reading it all again.
+        final size = r.dataBundleStreamSize;
 
-        await for (var chunk in r.stream()) {
-          size += chunk.length;
-        }
-
-        print('Size of the bundled data item: $size bytes');
+        logger.d('Size of the bundled data item: $size bytes');
 
         final uploadCost = await costCalculator.calculateCost(totalSize: size);
 
@@ -251,6 +305,16 @@ class BDIDataBundler implements DataBundler<DataItemResult> {
   final ARFSUploadMetadataGenerator metadataGenerator;
 
   BDIDataBundler(this.metadataGenerator);
+
+  /// Turbo takes each file as its own data items, never several in one.
+  @override
+  Future<DataItemResult> createDataBundleForFiles({
+    required List<UploadFilePreparation> files,
+    required Wallet wallet,
+    List<Tag>? customBundleTags,
+  }) {
+    throw UnsupportedError('Files are bundled together only for the network');
+  }
 
   @override
   Future<DataItemResult> createDataBundle({
@@ -310,6 +374,8 @@ class BDIDataBundler implements DataBundler<DataItemResult> {
 
     onStartBundleCreation?.call();
 
+    await AppInfoServices().loadAppInfo();
+
     final bundleTags = getBundleTags(
       AppInfoServices(),
       customBundleTags,
@@ -326,7 +392,7 @@ class BDIDataBundler implements DataBundler<DataItemResult> {
     onFinishBundleCreation?.call();
 
     return bundledDataItem.match((l) {
-      print(StackTrace.current);
+      logger.e('Failed to create the bundled data item', l, StackTrace.current);
       throw l;
     }, (bdi) async {
       return bdi;
@@ -379,6 +445,8 @@ class BDIDataBundler implements DataBundler<DataItemResult> {
         signedFolderDataItems.add(folderItemResult.signedDataItemResult);
       }
     }
+
+    await AppInfoServices().loadAppInfo();
 
     final bundleTags = getBundleTags(
       AppInfoServices(),
@@ -502,7 +570,8 @@ Future<_MetadataDataItemResult> _generateMetadataDataItem({
   final metadataTaskEither = await metadataTask.run();
 
   final signedMetadataDataItemResult = metadataTaskEither.match((l) {
-    print(StackTrace.current);
+    logger.e('Failed to sign the folder/entity METADATA item', l,
+        StackTrace.current);
     throw l;
   }, (metadataDataItem) {
     logger.d(
@@ -721,6 +790,40 @@ class DataResultWithContents<T> {
   });
 }
 
+/// The gzip of [file], or null when it is to be uploaded as it is.
+///
+/// [expectedSize] is the `size` the metadata records. When the bytes read are
+/// not that many (the file changed after the review), nothing is compressed:
+/// a gzip whose decoded length is not the recorded `size` is refused by every
+/// reader, so the file goes up plain, as it would without the option.
+Future<Uint8List?> _gzipForDeployment(
+  IOFile file,
+  int length,
+  int expectedSize,
+) async {
+  if (!CompressionPolicy.isCompressible(
+    fileName: file.name,
+    contentType: file.contentType,
+    length: length,
+  )) {
+    return null;
+  }
+
+  final raw = await file.readAsBytes();
+  if (raw.length != expectedSize) {
+    logger.w('Not compressing ${file.name}: it is ${raw.length} bytes now, '
+        'not the $expectedSize recorded');
+    return null;
+  }
+  final gzipped = CompressionPolicy.compressIfSmaller(raw);
+  if (gzipped == null) {
+    logger.d('Not compressing ${file.name}: no smaller as gzip');
+  } else {
+    logger.d('Compressed ${file.name}: ${raw.length} -> ${gzipped.length}');
+  }
+  return gzipped;
+}
+
 Future<UploadFilePreparation> prepareDataItems({
   required IOFile file,
   required ARFSFileUploadMetadata metadata,
@@ -742,10 +845,44 @@ Future<UploadFilePreparation> prepareDataItems({
     );
   }
 
+  Stream<Uint8List> Function([int, int?]) dataStream = file.openReadStream;
+  var dataLength = await file.length;
+
+  // Text and code travel gzipped when asked. On a public drive the tag
+  // is added only when the gzip is what is signed. On a private drive the
+  // gzip is made first and encrypted after, and there is never a tag: the
+  // encrypted metadata's `dataContentEncoding` is the only signal. The ArFS
+  // `size` of the metadata keeps the original length.
+  // The metadata outlives a preparation (a retry prepares it again), so a tag
+  // an earlier preparation added must not be signed onto bytes that are not
+  // gzipped this time. The generator never writes this tag itself.
+  // The same goes for the `dataContentEncoding` field of the metadata JSON,
+  // which is written in step with the tag (and, unlike it, is the only signal
+  // on private data).
+  metadata.removeDataTag(EntityTag.contentEncoding);
+  metadata.dataContentEncoding = null;
+
+  // A private file is compressed only with its key in hand, so the gzip is
+  // always encrypted below; a key and a public file never meet.
+  final private = metadata.isPrivate;
+  if (private == (key != null) && metadata.compressDeployment) {
+    final gzipped = await _gzipForDeployment(file, dataLength, metadata.size);
+    if (gzipped != null) {
+      dataStream = ([start = 0, end]) => Stream.value(gzipped);
+      dataLength = gzipped.length;
+      if (!private) {
+        metadata.addDataTag(
+          Tag(EntityTag.contentEncoding, CompressionPolicy.contentEncodingGzip),
+        );
+      }
+      metadata.dataContentEncoding = CompressionPolicy.contentEncodingGzip;
+    }
+  }
+
   // returns the encrypted or not file read stream and the cipherIv if it was encrypted
   final dataGenerator = await _dataGenerator(
-    dataStream: file.openReadStream,
-    fileLength: await file.length,
+    dataStream: dataStream,
+    fileLength: dataLength,
     metadataId: metadata.id,
     wallet: wallet,
     encryptionKey: key,
@@ -760,48 +897,66 @@ Future<UploadFilePreparation> prepareDataItems({
     driveKey: driveKey,
   );
 
-  DataItemResult? thumbnailDataItem;
-  IOFile? thumbnailFile;
+  final thumbnails = <PreparedThumbnail>[];
+  metadata.clearThumbnailInfo();
 
-  /// Thumbnail generation
+  /// Thumbnail generation: the small one first, then the large one the
+  /// gallery shows, in the order the metadata lists them. Each is made and
+  /// signed on its own, so one that fails costs only itself.
   if (addThumbnail) {
+    List<ThumbnailGenerationResult> generated;
     try {
-      final thumbnailGenerationResult = await generateThumbnail(
-        await file.readAsBytes(),
-        ThumbnailSize.small,
-      );
-
-      thumbnailFile = await IOFile.fromData(
-        thumbnailGenerationResult.thumbnail,
-        name: 'thumbnail',
-        lastModifiedDate: DateTime.now(),
-        contentType: 'image/jpeg',
-      );
-
-      final thumbnailMetadata = ThumbnailUploadMetadata(
-        height: thumbnailGenerationResult.height,
-        width: thumbnailGenerationResult.width,
-        size: thumbnailGenerationResult.thumbnail.length,
-        name: thumbnailGenerationResult.name,
-        relatesTo: metadata.dataTxId!,
-        contentType: 'image/jpeg',
-        originalFileId: metadata.id,
-      );
-
-      thumbnailDataItem = await createDataItemForThumbnail(
-        file: thumbnailFile,
-        metadata: thumbnailMetadata,
-        wallet: wallet,
-        encryptionKey: key,
-        fileId: metadata.id,
-      );
-
-      thumbnailMetadata.setTxId = thumbnailDataItem.id;
-
-      metadata.updateThumbnailInfo([thumbnailMetadata]);
+      generated = await generateThumbnails(await file.readAsBytes());
     } catch (e) {
+      generated = const [];
       logger.e(
           'Error generating thumbnail. We will proceed with the upload.', e);
+    }
+
+    for (final result in generated) {
+      try {
+        final thumbnailFile = await IOFile.fromData(
+          result.thumbnail,
+          name: 'thumbnail',
+          lastModifiedDate: DateTime.now(),
+          contentType: 'image/jpeg',
+        );
+
+        final thumbnailMetadata = ThumbnailUploadMetadata(
+          height: result.height,
+          width: result.width,
+          size: result.thumbnail.length,
+          name: result.name,
+          relatesTo: metadata.dataTxId!,
+          contentType: 'image/jpeg',
+          originalFileId: metadata.id,
+        );
+
+        final thumbnailDataItem = await createDataItemForThumbnail(
+          file: thumbnailFile,
+          metadata: thumbnailMetadata,
+          wallet: wallet,
+          encryptionKey: key,
+          fileId: metadata.id,
+        );
+
+        thumbnailMetadata.setTxId = thumbnailDataItem.id;
+        thumbnails.add(PreparedThumbnail(
+          file: thumbnailFile,
+          dataItem: thumbnailDataItem,
+          metadata: thumbnailMetadata,
+        ));
+      } catch (e) {
+        logger.e(
+            'Error preparing the ${result.name} thumbnail. '
+            'We will proceed without it.',
+            e);
+      }
+    }
+
+    // Only what was signed: the metadata names no thumbnail when none was.
+    if (thumbnails.isNotEmpty) {
+      metadata.updateThumbnailInfo([for (final t in thumbnails) t.metadata]);
     }
   }
 
@@ -824,17 +979,31 @@ Future<UploadFilePreparation> prepareDataItems({
 
   return UploadFilePreparation(
     dataItemFiles: [metadataResult.dataItemFile, dataDataItem],
-    thumbnailFile: thumbnailFile,
-    thumbnailDataItem: thumbnailDataItem,
+    thumbnails: thumbnails,
     metadataSignedDataItemResult: metadataResult.signedDataItemResult,
     dataSignedDataItemResult: dataDataItemResult,
   );
 }
 
+/// One of a file's thumbnails, made and signed with the file, uploaded after
+/// it.
+class PreparedThumbnail {
+  PreparedThumbnail({
+    required this.file,
+    required this.dataItem,
+    required this.metadata,
+  });
+
+  final IOFile file;
+  final DataItemResult dataItem;
+  final ThumbnailUploadMetadata metadata;
+}
+
 class UploadFilePreparation {
   final List<DataItemFile> dataItemFiles;
-  final IOFile? thumbnailFile;
-  final DataItemResult? thumbnailDataItem;
+
+  /// The file's thumbnails, signed, in the order its metadata lists them.
+  final List<PreparedThumbnail> thumbnails;
 
   /// Pre-signed metadata data item result to avoid re-signing
   final DataItemResult? metadataSignedDataItemResult;
@@ -844,8 +1013,7 @@ class UploadFilePreparation {
 
   UploadFilePreparation({
     required this.dataItemFiles,
-    this.thumbnailFile,
-    this.thumbnailDataItem,
+    this.thumbnails = const [],
     this.metadataSignedDataItemResult,
     this.dataSignedDataItemResult,
   });
@@ -908,6 +1076,26 @@ Future<DataItemResult> _getDataItemResult({
 }
 
 @override
+
+/// Counts every item's bytes against the size it declares.
+///
+/// A bundle's header gives each item's size, and a reader finds an item by
+/// adding up the sizes before it. One item longer or shorter than it says
+/// moves every item after it, and those files can't be read. So a bundle is
+/// never made with such an item in it.
+Future<void> verifyDataItemSizes(List<DataItemResult> items) async {
+  for (final item in items) {
+    var size = 0;
+    await for (final chunk in item.streamGenerator()) {
+      size += chunk.length;
+    }
+    if (size != item.dataItemSize) {
+      throw StateError('Data item ${item.id} is $size bytes, '
+          'not the ${item.dataItemSize} it declares');
+    }
+  }
+}
+
 Future<DataItemResult> createDataItemForThumbnail({
   required IOFile file,
   required ThumbnailUploadMetadata metadata,
@@ -934,7 +1122,8 @@ Future<DataItemResult> createDataItemForThumbnail({
   final taskEither = await createDataItemTaskEither(
     wallet: wallet,
     dataStream: dataGenerator.$1,
-    dataStreamSize: metadata.size,
+    // The bytes it streams: an encrypted thumbnail is longer than the image.
+    dataStreamSize: dataGenerator.$4,
     tags: metadata
         .thumbnailTags()
         .map((e) => createTag(e.name, e.value))

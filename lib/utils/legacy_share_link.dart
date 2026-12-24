@@ -52,6 +52,7 @@ String? rewriteLegacyShareLink(String hashRoute) {
 
   String? key;
   String? legacyKey;
+  String? dataKey;
   final kept = <String>[];
 
   for (final pair in query.split('&')) {
@@ -67,6 +68,9 @@ String? rewriteLegacyShareLink(String hashRoute) {
       // An empty parameter is an absent key, not a mangled one - and either
       // way it must not travel on into the query.
       key ??= value.isEmpty ? null : value;
+    } else if (name == SharedFileLinkParams.dataKey) {
+      // Just as secret as the key, so it moves with it.
+      dataKey ??= value.isEmpty ? null : value;
     } else if (name == SharedFileLinkParams.legacyKey) {
       legacyKey ??= value.isEmpty ? null : value;
     } else {
@@ -86,6 +90,10 @@ String? rewriteLegacyShareLink(String hashRoute) {
 
   if (resolvedKey != null) {
     location.write('#${SharedFileLinkParams.key}=$resolvedKey');
+    // The contents key travels only beside the key.
+    if (dataKey != null) {
+      location.write('&${SharedFileLinkParams.dataKey}=$dataKey');
+    }
   }
 
   return location.toString();

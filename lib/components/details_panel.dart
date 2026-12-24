@@ -1,8 +1,10 @@
-import 'package:ardrive/arns/domain/arns_repository.dart';
-import 'package:ardrive/arns/presentation/ant_icon.dart';
-import 'package:ardrive/arns/presentation/assign_name_modal.dart';
-import 'package:ardrive/arns/presentation/verify_name_bloc/verify_name_bloc.dart';
-import 'package:ardrive/arns/utils/arns_address_utils.dart';
+import 'dart:typed_data';
+
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
+import 'package:ardrive/drive_explorer/thumbnail/repository/thumbnail_repository.dart';
+import 'package:ardrive/gallery/image_loader/gallery_image_loader.dart';
+import 'package:ardrive/gallery/preview/preview_placeholder.dart';
+import 'package:ardrive/arns/presentation/item/arns_item_names.dart';
 import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/blocs/fs_entry_preview/fs_entry_preview_cubit.dart';
 import 'package:ardrive/components/snapshots_tab/snapshots_tab.dart';
@@ -14,12 +16,19 @@ import 'package:ardrive/components/fs_entry_license_form.dart';
 import 'package:ardrive/components/hide_dialog.dart';
 import 'package:ardrive/components/license_details_popover.dart';
 import 'package:ardrive/components/pin_indicator.dart';
+import 'package:ardrive/components/private_drive_marks.dart';
+import 'package:ardrive/components/remembered_on_this_device.dart';
 import 'package:ardrive/components/sizes.dart';
 import 'package:ardrive/components/truncated_address.dart';
 import 'package:ardrive/core/arfs/entities/arfs_entities.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/download/multiple_file_download_modal.dart';
 import 'package:ardrive/drive_explorer/thumbnail_creation/page/thumbnail_creation_modal.dart';
+import 'package:ardrive/publication/domain/publication_mode.dart';
+import 'package:ardrive/publication/presentation/publish_to_web.dart';
+import 'package:ardrive/components/qr_code/public_file_link.dart';
+import 'package:ardrive/publication/presentation/publication_chrome.dart';
 import 'package:ardrive/main.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/components/drive_explorer_item_tile.dart';
@@ -27,12 +36,10 @@ import 'package:ardrive/pages/drive_detail/components/hover_widget.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
 import 'package:ardrive/pages/pages.dart';
 import 'package:ardrive/services/services.dart';
-import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/filesize.dart';
 import 'package:ardrive/utils/format_date.dart';
 import 'package:ardrive/utils/is_supported_image_type_for_preview.dart';
-import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive/utils/num_to_string_parsers.dart';
 import 'package:ardrive/utils/open_url.dart';
 import 'package:ardrive/utils/show_general_dialog.dart';
@@ -41,14 +48,23 @@ import 'package:ardrive/utils/truncate_string.dart';
 import 'package:ardrive/utils/user_utils.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
-import 'package:ario_sdk/ario_sdk.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:responsive_builder/responsive_builder.dart';
 
 import '../blocs/blocs.dart';
 import '../utils/file_revision_base.dart';
-import '../utils/has_arns_name.dart';
+
+/// Whether the panel's title card has the item's menu on desktop: a drive's
+/// always, and a public file's whose data is on the network, for its file link
+/// and that link's QR code, which the toolbar has no room for. Never on a
+/// publication, a private or pending or failed file, or a folder.
+@visibleForTesting
+bool panelHasMenuOnDesktop(ArDriveDataTableItem item, Drive? drive) =>
+    item is DriveDataItem ||
+    (!PublicationMode.isOn &&
+        item is FileDataTableItem &&
+        offersPublicFileLink(drive, item));
 
 /// The drive explorer's info panel: preview, details and activity for the item
 /// that is selected in a drive.
@@ -66,15 +82,26 @@ class DetailsPanel extends StatefulWidget {
     this.onPreviousImageNavigation,
     this.onNextImageNavigation,
     required this.canNavigateThroughImages,
+    this.hasPreviousImage,
+    this.hasNextImage,
     this.onClose,
     this.onSync,
+    this.driveIsSynced,
   });
 
   final ArDriveDataTableItem item;
   final Drive? currentDrive;
+
+  /// See [EntityActionsMenu.driveIsSynced].
+  final bool? driveIsSynced;
   final Function()? onPreviousImageNavigation;
   final Function()? onNextImageNavigation;
   final bool canNavigateThroughImages;
+
+  /// Asked each time the preview redraws: whether there is a photo before
+  /// or after this one. Null for always.
+  final bool Function()? hasPreviousImage;
+  final bool Function()? hasNextImage;
 
   /// Closes the panel, for a panel that is not the explorer's.
   ///
@@ -85,14 +112,45 @@ class DetailsPanel extends StatefulWidget {
   /// to share and rename the wrong drive.
   final VoidCallback? onClose;
 
-  /// Syncs a drive this device has never synced, offered where its size and
-  /// contents would be. Each place the panel lives has its own way to sync -
-  /// the explorer's unsynced card, the drives list's menu - and the panel
-  /// takes whichever it is given. Without one, the panel only says so.
+  /// The drive menu's Sync, where the surface has its own way to sync the
+  /// drive: the explorer's unsynced drive syncs through its own cubit, which
+  /// opens the drive once it lands. Without one, Sync syncs the drive through
+  /// the sync cubit, as its row's menu does.
   final VoidCallback? onSync;
 
   @override
   State<DetailsPanel> createState() => _DetailsPanelState();
+}
+
+/// The thumbnail the preview shows while a photo's original loads.
+Future<Uint8List?> Function({required bool allowFetch})? _placeholderSource(
+  BuildContext context,
+  ArDriveDataTableItem item,
+  Drive drive,
+) {
+  if (item is! FileDataTableItem) return null;
+  GalleryImageLoader? loader;
+  try {
+    loader = context.read<GalleryImageLoader>();
+  } catch (_) {}
+  // Not every surface that shows a details panel has these; without them
+  // the preview simply has no thumbnail to show first.
+  final ThumbnailRepository thumbnails;
+  final ArweaveService arweave;
+  try {
+    thumbnails = context.read<ThumbnailRepository>();
+    arweave = context.read<ArweaveService>();
+  } catch (_) {
+    return null;
+  }
+  return ({required bool allowFetch}) => previewPlaceholderFor(
+        item,
+        allowFetch: allowFetch,
+        isPrivate: drive.isPrivate && item.pinnedDataOwnerAddress == null,
+        loader: loader,
+        thumbnails: thumbnails,
+        arweave: arweave,
+      );
 }
 
 class _DetailsPanelState extends State<DetailsPanel> {
@@ -117,12 +175,17 @@ class _DetailsPanelState extends State<DetailsPanel> {
         BlocProvider<FsEntryPreviewCubit>(
           create: (context) => FsEntryPreviewCubit(
             crypto: ArDriveCrypto(),
+            fileKeys: context.read<FileKeys>(),
             driveId: widget.item.driveId,
             maybeSelectedItem: widget.item,
             driveDao: context.read<DriveDao>(),
             profileCubit: context.read<ProfileCubit>(),
             arweave: context.read<ArweaveService>(),
             configService: context.read<ConfigService>(),
+            placeholder: widget.currentDrive == null
+                ? null
+                : _placeholderSource(
+                    context, widget.item, widget.currentDrive!),
           ),
         )
       ],
@@ -297,98 +360,84 @@ class _DetailsPanelState extends State<DetailsPanel> {
                 ),
                 mobile: (context) => const SizedBox.shrink(),
               ),
-              ArDriveCard(
-                contentPadding: const EdgeInsets.all(24),
-                backgroundColor: ArDriveTheme.of(context)
-                    .themeData
-                    .tableTheme
-                    .selectedItemColor,
-                content: Row(
-                  mainAxisSize: MainAxisSize.max,
-                  children: [
-                    DriveExplorerItemTileLeading(
-                      item: widget.item,
-                    ),
-                    const SizedBox(
-                      width: 8,
-                    ),
-                    Expanded(
-                      child: ArDriveTooltip(
-                        message: widget.item.name,
-                        child: Text(
-                          widget.item.name,
-                          style: typography.paragraphLarge(
-                            fontWeight: ArFontWeight.semiBold,
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ),
-                    if (widget.item is FileDataTableItem &&
-                        (widget.item as FileDataTableItem)
-                                .pinnedDataOwnerAddress !=
-                            null) ...[
-                      const PinIndicator(
-                        size: 32,
-                      ),
-                    ],
-                    if (hasArnsNames(widget.item)) ...[
-                      AntIcon(
-                        fileDataTableItem: widget.item as FileDataTableItem,
-                      ),
-                    ],
-                    if (widget.item is FileDataTableItem &&
-                        isSupportedImageTypeForPreview(
-                            widget.item.contentType) &&
-                        (widget.item as FileDataTableItem).thumbnail == null &&
-                        widget.item.isOwner) ...[
-                      ArDriveIconButton(
-                        icon: ArDriveIcons.image(),
-                        tooltip: 'Create thumbnail',
-                        onPressed: () {
-                          showArDriveDialog(
-                            context,
-                            content: BlocProvider.value(
-                              value: context.read<DriveDetailCubit>(),
-                              child: ThumbnailCreationModal(
-                                fileDataTableItem:
-                                    widget.item as FileDataTableItem,
-                              ),
-                            ),
-                          );
-                        },
-                      )
-                    ],
-                    if (widget.currentDrive != null)
-                      ScreenTypeLayout.builder(
-                        desktop: (context) => const SizedBox.shrink(),
-                        mobile: (context) => EntityActionsMenu(
-                          drive: widget.currentDrive,
-                          withInfo: false,
-                          item: widget.item,
-                          alignment: const Aligned(
-                            follower: Alignment.topRight,
-                            target: Alignment.bottomRight,
-                            offset: Offset(24, 32),
-                          ),
-                        ),
-                      ),
-                  ],
+              DetailsPanelTitleCard(
+                leading: DriveExplorerItemTileLeading(
+                  item: widget.item,
                 ),
+                title: widget.item.name,
+                titleSuffix: widget.item is DriveDataItem &&
+                        widget.currentDrive?.isPrivate == true
+                    ? const PrivateDriveLock(size: 16)
+                    : null,
+                trailing: [
+                  if (widget.item is FileDataTableItem &&
+                      (widget.item as FileDataTableItem)
+                              .pinnedDataOwnerAddress !=
+                          null) ...[
+                    const PinIndicator(
+                      size: 32,
+                    ),
+                  ],
+                  if (widget.item is FileDataTableItem &&
+                      isSupportedImageTypeForPreview(widget.item.contentType) &&
+                      (widget.item as FileDataTableItem).thumbnail == null &&
+                      widget.item.isOwner) ...[
+                    ArDriveIconButton(
+                      icon: ArDriveIcons.plus(),
+                      tooltip: 'Create thumbnail',
+                      onPressed: () {
+                        showArDriveDialog(
+                          context,
+                          barrierDismissible: false,
+                          content: BlocProvider.value(
+                            value: context.read<DriveDetailCubit>(),
+                            child: ThumbnailCreationModal(
+                              fileDataTableItem:
+                                  widget.item as FileDataTableItem,
+                            ),
+                          ),
+                        );
+                      },
+                    )
+                  ],
+                  if (widget.currentDrive != null)
+                    ScreenTypeLayout.builder(
+                      // A public file's menu is here too, on desktop: its file
+                      // link and that link's QR code are in it, and the toolbar
+                      // has no room for two more.
+                      // A drive has one menu, the same wherever it opens, and
+                      // its details are one of those places: Sync and Full
+                      // resync live there rather than in a button of the
+                      // panel's own. A file's or folder's actions are in the
+                      // toolbar on desktop.
+                      desktop: (context) => panelHasMenuOnDesktop(
+                        widget.item,
+                        widget.currentDrive,
+                      )
+                          ? _entityMenu()
+                          : const SizedBox.shrink(),
+                      mobile: (context) => _entityMenu(),
+                    ),
+                ],
               ),
               const SizedBox(
                 height: 24,
               ),
               Expanded(
+                // A card on the panel, in both themes.
                 child: ArDriveTabView(
                   key: Key(widget.item.id + tabs.length.toString()),
                   tabs: tabs,
-                  backgroundColor:
-                      ArDriveTheme.of(context).themeData.colors.themeBgSurface,
-                  unselectedTabColor:
-                      ArDriveTheme.of(context).themeData.colors.themeBgSurface,
+                  backgroundColor: ArDriveTheme.of(context)
+                      .themeData
+                      .colorTokens
+                      .containerRaised,
+                  unselectedTabColor: ArDriveTheme.of(context)
+                      .themeData
+                      .colorTokens
+                      .containerRaised,
                   unselectedLabelColor:
-                      ArDriveTheme.of(context).themeData.colors.themeFgDefault,
+                      ArDriveTheme.of(context).themeData.colorTokens.textHigh,
                 ),
               ),
             ],
@@ -397,6 +446,19 @@ class _DetailsPanelState extends State<DetailsPanel> {
       ),
     ];
   }
+
+  Widget _entityMenu() => EntityActionsMenu(
+        drive: widget.currentDrive,
+        withInfo: false,
+        item: widget.item,
+        onSync: widget.onSync,
+        driveIsSynced: widget.driveIsSynced,
+        alignment: const Aligned(
+          follower: Alignment.topRight,
+          target: Alignment.bottomRight,
+          offset: Offset(24, 32),
+        ),
+      );
 
   Widget _buildPreview(
     FsEntryPreviewState previewState, {
@@ -411,6 +473,8 @@ class _DetailsPanelState extends State<DetailsPanel> {
         onNextImageNavigation: widget.onNextImageNavigation,
         onPreviousImageNavigation: widget.onPreviousImageNavigation,
         canNavigateThroughImages: widget.canNavigateThroughImages,
+        hasPreviousImage: widget.hasPreviousImage,
+        hasNextImage: widget.hasNextImage,
         previewCubit: context.read<FsEntryPreviewCubit>(),
       ),
     );
@@ -439,7 +503,7 @@ class _DetailsPanelState extends State<DetailsPanel> {
     } else {
       children = [
         const Center(
-          child: CircularProgressIndicator(),
+          child: ArDriveSpinner(size: ArDriveSpinnerSize.large),
         )
       ];
     }
@@ -458,6 +522,15 @@ class _DetailsPanelState extends State<DetailsPanel> {
   ) {
     final typography = ArDriveTypographyNew.of(context);
     return [
+      DetailsSizeFigure(
+        bytes: folder.entry.computeFolderSize(),
+        contents: contentsSummary(
+          folderCount: folder.entry.getRecursiveSubFolderCount(),
+          fileCount: folder.entry.getRecursiveFileCount(),
+          localizations: appLocalizationsOf(context),
+        ),
+      ),
+      const SizedBox(height: 24),
       DetailsPanelItem(
         leading: _IdValue(id: folder.entry.folder.id),
         itemTitle: appLocalizationsOf(context).folderID,
@@ -465,19 +538,7 @@ class _DetailsPanelState extends State<DetailsPanel> {
       sizedBoxHeight16px,
       DetailsPanelItem(
         leading: Text(
-          fileAndFolderCountsToString(
-            folderCount: folder.entry.getRecursiveSubFolderCount(),
-            fileCount: folder.entry.getRecursiveFileCount(),
-            localizations: appLocalizationsOf(context),
-          ),
-          style: typography.paragraphNormal(),
-        ),
-        itemTitle: appLocalizationsOf(context).itemContains,
-      ),
-      sizedBoxHeight16px,
-      DetailsPanelItem(
-        leading: Text(
-          formatDateTime(widget.item.lastUpdated),
+          formatDateTimeStacked(widget.item.lastUpdated),
           style: typography.paragraphNormal(),
           textAlign: TextAlign.right,
         ),
@@ -486,7 +547,7 @@ class _DetailsPanelState extends State<DetailsPanel> {
       sizedBoxHeight16px,
       DetailsPanelItem(
         leading: Text(
-          formatDateTime(widget.item.dateCreated),
+          formatDateTimeStacked(widget.item.dateCreated),
           style: typography.paragraphNormal(),
           textAlign: TextAlign.right,
         ),
@@ -508,7 +569,18 @@ class _DetailsPanelState extends State<DetailsPanel> {
   List<Widget> _driveDetails(FsEntryInfoSuccess state) {
     final typography = ArDriveTypographyNew.of(context);
 
+    final tree = (state as FsEntryDriveInfoSuccess).rootFolderTree;
+
     return [
+      DetailsSizeFigure(
+        bytes: tree.computeFolderSize(),
+        contents: contentsSummary(
+          fileCount: tree.getRecursiveFileCount(),
+          folderCount: tree.getRecursiveSubFolderCount(),
+          localizations: appLocalizationsOf(context),
+        ),
+      ),
+      const SizedBox(height: 24),
       DetailsPanelItem(
         leading: _IdValue(id: widget.item.id),
         itemTitle: appLocalizationsOf(context).driveID,
@@ -516,29 +588,7 @@ class _DetailsPanelState extends State<DetailsPanel> {
       sizedBoxHeight16px,
       DetailsPanelItem(
         leading: Text(
-          filesize((state as FsEntryDriveInfoSuccess)
-              .rootFolderTree
-              .computeFolderSize()),
-          style: typography.paragraphNormal(),
-        ),
-        itemTitle: appLocalizationsOf(context).size,
-      ),
-      sizedBoxHeight16px,
-      DetailsPanelItem(
-        leading: Text(
-          fileAndFolderCountsToString(
-            fileCount: state.rootFolderTree.getRecursiveFileCount(),
-            folderCount: state.rootFolderTree.getRecursiveSubFolderCount(),
-            localizations: appLocalizationsOf(context),
-          ),
-          style: typography.paragraphNormal(),
-        ),
-        itemTitle: appLocalizationsOf(context).itemContains,
-      ),
-      sizedBoxHeight16px,
-      DetailsPanelItem(
-        leading: Text(
-          formatDateTime(widget.item.lastUpdated),
+          formatDateTimeStacked(widget.item.lastUpdated),
           style: typography.paragraphNormal(),
           textAlign: TextAlign.right,
         ),
@@ -547,7 +597,7 @@ class _DetailsPanelState extends State<DetailsPanel> {
       sizedBoxHeight16px,
       DetailsPanelItem(
         leading: Text(
-          formatDateTime(widget.item.dateCreated),
+          formatDateTimeStacked(widget.item.dateCreated),
           style: typography.paragraphNormal(),
           textAlign: TextAlign.right,
         ),
@@ -560,16 +610,30 @@ class _DetailsPanelState extends State<DetailsPanel> {
       ),
       if (state.drive.isPrivate) ...[
         sizedBoxHeight16px,
-        DetailsPanelItem(
-          leading: Text(
-            widget.item.signatureType ?? '?',
-            textAlign: TextAlign.right,
+        // Named: a bare "Signature type: 1" meant nothing to a reader. Left
+        // out when the drive does not say.
+        if (widget.item.signatureType case final version?)
+          DetailsPanelItem(
+            leading: Text(
+              appLocalizationsOf(context).driveKeyWalletSignature(version),
+              textAlign: TextAlign.right,
+            ),
+            itemTitle: appLocalizationsOf(context).driveKeyFrom,
           ),
-          // TODO: Localize
-          itemTitle: 'Signature type',
-        ),
+        if (_ownsSignedIn(state.drive.ownerAddress)) ...[
+          sizedBoxHeight16px,
+          RememberedOnThisDevice(driveId: state.drive.id),
+        ],
       ],
     ];
+  }
+
+  /// Whether the signed-in wallet owns the drive: "Forget on this device" is
+  /// for the account's own drives, which come back as locked drives after
+  /// it. A drive attached from someone else would not come back at all.
+  bool _ownsSignedIn(String ownerAddress) {
+    if (context.read<ProfileCubit>().state is! ProfileLoggedIn) return false;
+    return isDriveOwner(context.read<ArDriveAuth>(), ownerAddress);
   }
 
   /// A drive known only from the drive list: everything that is known, and
@@ -577,7 +641,6 @@ class _DetailsPanelState extends State<DetailsPanel> {
   List<Widget> _unsyncedDriveDetails(FsEntryUnsyncedDriveInfo state) {
     final typography = ArDriveTypographyNew.of(context);
     final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
-    final onSync = widget.onSync;
 
     return [
       DetailsPanelItem(
@@ -595,7 +658,7 @@ class _DetailsPanelState extends State<DetailsPanel> {
       sizedBoxHeight16px,
       DetailsPanelItem(
         leading: Text(
-          formatDateTime(state.drive.lastUpdated),
+          formatDateTimeStacked(state.drive.lastUpdated),
           style: typography.paragraphNormal(),
           textAlign: TextAlign.right,
         ),
@@ -604,7 +667,7 @@ class _DetailsPanelState extends State<DetailsPanel> {
       sizedBoxHeight16px,
       DetailsPanelItem(
         leading: Text(
-          formatDateTime(state.drive.dateCreated),
+          formatDateTimeStacked(state.drive.dateCreated),
           style: typography.paragraphNormal(),
           textAlign: TextAlign.right,
         ),
@@ -612,24 +675,23 @@ class _DetailsPanelState extends State<DetailsPanel> {
       ),
       if (state.drive.isPrivate) ...[
         sizedBoxHeight16px,
-        DetailsPanelItem(
-          leading: Text(
-            widget.item.signatureType ?? '?',
-            textAlign: TextAlign.right,
+        // Named: a bare "Signature type: 1" meant nothing to a reader. Left
+        // out when the drive does not say.
+        if (widget.item.signatureType case final version?)
+          DetailsPanelItem(
+            leading: Text(
+              appLocalizationsOf(context).driveKeyWalletSignature(version),
+              textAlign: TextAlign.right,
+            ),
+            itemTitle: appLocalizationsOf(context).driveKeyFrom,
           ),
-          // TODO: Localize
-          itemTitle: 'Signature type',
-        ),
       ],
       const SizedBox(height: 24),
+      // Sync is in the drive's menu in the panel's header.
       Text(
         appLocalizationsOf(context).driveInfoNeverSyncedDetail,
         style: typography.paragraphNormal(color: colorTokens.textMid),
       ),
-      if (onSync != null) ...[
-        const SizedBox(height: 16),
-        _syncThisDriveButton(onSync),
-      ],
     ];
   }
 
@@ -642,13 +704,39 @@ class _DetailsPanelState extends State<DetailsPanel> {
       item.isOwner &&
       context.read<ProfileCubit>().state is ProfileLoggedIn;
 
+  /// The explorer's drive, when the panel is the explorer's.
+  static Drive? _explorerDrive(BuildContext context) {
+    try {
+      final state = context.read<DriveDetailCubit>().state;
+      return state is DriveDetailLoadSuccess ? state.currentDrive : null;
+    } on ProviderNotFoundException {
+      return null;
+    }
+  }
+
   List<Widget> _fileDetails(FsEntryInfoState state) {
     final item = widget.item as FileDataTableItem;
     String? pinnedDataOwnerAddress = item.pinnedDataOwnerAddress;
 
     final typography = ArDriveTypographyNew.of(context);
+    final nameable = arnsNamesOn(context)
+        ? arnsNameableItem(
+            context,
+            item: item,
+            drive: widget.currentDrive ?? _explorerDrive(context),
+          )
+        : null;
 
     return [
+      PermanenceLine(item: item),
+      if (nameable != null) ...[
+        ArNSNameSection(item: nameable),
+        sizedBoxHeight16px,
+      ] else if (!item.isOwner)
+        ArNSVisitorNameSection(
+          dataTxId: item.dataTxId,
+          hints: item.assignedNames ?? const [],
+        ),
       DetailsPanelItem(
         leading: _IdValue(id: item.id),
         itemTitle: appLocalizationsOf(context).fileID,
@@ -664,7 +752,7 @@ class _DetailsPanelState extends State<DetailsPanel> {
       sizedBoxHeight16px,
       DetailsPanelItem(
         leading: Text(
-          formatDateTime(item.lastUpdated),
+          formatDateTimeStacked(item.lastUpdated),
           style: typography.paragraphNormal(),
           textAlign: TextAlign.right,
         ),
@@ -673,7 +761,7 @@ class _DetailsPanelState extends State<DetailsPanel> {
       sizedBoxHeight16px,
       DetailsPanelItem(
         leading: Text(
-          formatDateTime(item.dateCreated),
+          formatDateTimeStacked(item.dateCreated),
           style: typography.paragraphNormal(),
           textAlign: TextAlign.right,
         ),
@@ -731,24 +819,10 @@ class _DetailsPanelState extends State<DetailsPanel> {
                       ),
                     )
                   : _canLicense(context, item)
-                      ? ArDriveButton(
+                      ? ArDriveButtonNew(
                           text: 'Add',
-                          icon: ArDriveIcons.license(
-                            size: 16,
-                            color: ArDriveTheme.of(context)
-                                .themeData
-                                .backgroundColor,
-                          ),
-                          fontStyle: ArDriveTypography.body.buttonNormalBold(
-                            color: ArDriveTheme.of(context)
-                                .themeData
-                                .backgroundColor,
-                          ),
-                          backgroundColor: ArDriveTheme.of(context)
-                              .themeData
-                              .colors
-                              .themeFgDefault,
-                          maxHeight: 32,
+                          typography: ArDriveTypographyNew.of(context),
+                          size: ArDriveButtonSize.compact,
                           onPressed: () => promptToLicense(
                             context,
                             driveId: item.driveId,
@@ -864,10 +938,6 @@ class _DetailsPanelState extends State<DetailsPanel> {
               color: ArDriveTheme.of(context).themeData.colorTokens.textMid,
             ),
           ),
-          if (widget.onSync != null) ...[
-            const SizedBox(height: 16),
-            _syncThisDriveButton(widget.onSync!),
-          ],
         ],
       );
     }
@@ -890,7 +960,7 @@ class _DetailsPanelState extends State<DetailsPanel> {
       );
     }
 
-    return const Center(child: CircularProgressIndicator());
+    return const Center(child: ArDriveSpinner(size: ArDriveSpinnerSize.large));
   }
 
   Widget _driveActivityItem({
@@ -920,29 +990,6 @@ class _DetailsPanelState extends State<DetailsPanel> {
       itemSubtitle: formatDateTime(date),
       itemTitle: title,
       expandLeading: false,
-    );
-  }
-
-  /// Offered, never done for the reader: opening a drive's details is not
-  /// asking for it to sync. One sync at a time, so it waits out a running
-  /// one - the same rule as the drive's own card.
-  Widget _syncThisDriveButton(VoidCallback onSync) {
-    return Builder(
-      builder: (context) {
-        final isSyncing = context.watch<SyncCubit>().state is SyncInProgress;
-
-        return Align(
-          alignment: Alignment.centerLeft,
-          child: ArDriveButtonNew(
-            text: appLocalizationsOf(context).syncThisDrive,
-            typography: ArDriveTypographyNew.of(context),
-            variant: ButtonVariant.primary,
-            maxWidth: 160,
-            isDisabled: isSyncing,
-            onPressed: isSyncing ? null : onSync,
-          ),
-        );
-      },
     );
   }
 
@@ -1007,8 +1054,21 @@ class _DetailsPanelState extends State<DetailsPanel> {
 
         break;
       case RevisionAction.assignName:
-        title = 'File had name assigned ${file.assignedNames?.last}';
-        break;
+        final current = widget.item;
+        return ArNSNameActivity(
+          names: file.assignedNames ?? const [],
+          dataTxIds: {
+            if (file.dataTxId != null) file.dataTxId!,
+            if (current is FileDataTableItem) current.dataTxId,
+          },
+          isOwner: current.isOwner,
+          builder: (context, title) => DetailsPanelItem(
+            leading: leading ?? const SizedBox(),
+            itemTitle: title,
+            itemSubtitle: formatDateTime(file.unixTime),
+            expandLeading: false,
+          ),
+        );
       case RevisionAction.assertLicense:
         if (licenseState == null) {
           title = 'File had license updated';
@@ -1064,7 +1124,6 @@ class _DetailsPanelState extends State<DetailsPanel> {
                                       txId: file.importSource!,
                                       customUrl:
                                           '${configService.config.arweaveGatewayForDataRequest.url}/raw/${file.importSource}',
-                                      isBold: true,
                                     ),
                                   ),
                                 ),
@@ -1075,31 +1134,22 @@ class _DetailsPanelState extends State<DetailsPanel> {
                                     color: colorTokens.textHigh,
                                   ),
                                 ),
-                                // opens in new tab
+                                // Opens in a new tab; the tooltip has the
+                                // whole address.
                                 WidgetSpan(
-                                  child: ArDriveClickArea(
-                                    tooltip: file.originalOwner,
-                                    child: GestureDetector(
-                                      onTap: () {
-                                        openUrl(
-                                            url:
-                                                'https://viewblock.io/arweave/address/${file.originalOwner}');
-                                      },
-                                      child: Text(
-                                        truncateString(
-                                          file.originalOwner!,
-                                          offsetStart: 6,
-                                          offsetEnd: 6,
-                                        ),
-                                        style: typography
-                                            .paragraphNormal(
-                                              fontWeight: ArFontWeight.bold,
-                                              color: colorTokens.textHigh,
-                                            )
-                                            .copyWith(
-                                                decoration:
-                                                    TextDecoration.underline),
-                                      ),
+                                  alignment: PlaceholderAlignment.baseline,
+                                  baseline: TextBaseline.alphabetic,
+                                  child: ArDriveTooltip(
+                                    message: file.originalOwner!,
+                                    child: ArDriveLink(
+                                      text: shortenId(file.originalOwner!),
+                                      // An address, so monospace.
+                                      style: typography.code(),
+                                      color: colorTokens.textHigh,
+                                      external: true,
+                                      onTap: () => openUrl(
+                                          url:
+                                              'https://viewblock.io/arweave/address/${file.originalOwner}'),
                                     ),
                                   ),
                                 ),
@@ -1126,10 +1176,7 @@ class _DetailsPanelState extends State<DetailsPanel> {
                 height: 18,
               ),
               HorizontalDottedLine(
-                color: ArDriveTheme.of(context)
-                    .themeData
-                    .colors
-                    .themeBorderDefault,
+                color: ArDriveTheme.of(context).themeData.colorTokens.strokeLow,
                 width: double.maxFinite,
               ),
             ],
@@ -1158,12 +1205,10 @@ class _DetailsPanelState extends State<DetailsPanel> {
 class _TxIdTextLink extends StatelessWidget {
   const _TxIdTextLink({
     required this.txId,
-    this.isBold = false,
     this.customUrl,
   });
 
   final String txId;
-  final bool isBold;
   final String? customUrl;
 
   @override
@@ -1176,16 +1221,169 @@ class _TxIdTextLink extends StatelessWidget {
         child: ArDriveTooltip(
           message: txId,
           // A link the way the panel's other address is one: see
-          // [TruncatedAddress].
-          child: Text(
+          // [TruncatedAddress]. Monospace has one weight, so the link colour
+          // alone marks it.
+          child: ArDriveIdText(
             shortenId(txId),
-            style: ArDriveTypographyNew.of(context).paragraphNormal(
+            style: ArDriveTypographyNew.of(context).code(
               color: ArDriveTheme.of(context).themeData.colorTokens.textLink,
-              fontWeight: isBold ? ArFontWeight.bold : ArFontWeight.semiBold,
             ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Whether a file's data is on the permaweb for good yet, at the top of its
+/// details: "Stored permanently since" once its data transaction confirmed,
+/// with a link to the transaction, or "Being stored permanently" while a
+/// recent upload is pending. Nothing when the status is unknown, the upload
+/// failed (the list already marks it), or an old file is waiting on a status
+/// check.
+///
+/// Read live from the database, not from the row it was opened with: the
+/// panel's copy of the row is not rebuilt when only its transaction's status
+/// changes, and "Being stored permanently" stayed after the data confirmed.
+class PermanenceLine extends StatefulWidget {
+  const PermanenceLine({super.key, required this.item});
+
+  final FileDataTableItem item;
+
+  /// What [item] shows, or null for nothing.
+  ///
+  /// [firstStored] is the file's earliest revision with this data. The
+  /// transaction's own date is the latest such revision's, since sync writes
+  /// the row again for each rename or move, so it said a renamed file had
+  /// been stored only since the rename.
+  static PermanenceNotice? noticeFor({
+    required String txId,
+    required String? status,
+    required DateTime? firstStored,
+    required DateTime now,
+  }) {
+    return switch (status) {
+      TransactionStatus.confirmed when firstStored != null =>
+        PermanenceNotice(txId: txId, storedSince: firstStored),
+      // A first sync marks every file's data pending until the gateway
+      // answers, and "Usually within an hour" was wrong for a file uploaded
+      // years ago. Only a recent upload says it is on its way.
+      TransactionStatus.pending
+          when firstStored != null &&
+              now.difference(firstStored) < recentUpload =>
+        PermanenceNotice(txId: txId, storedSince: null),
+      _ => null,
+    };
+  }
+
+  /// How long after its upload a pending file still says it is on its way.
+  static const recentUpload = Duration(days: 1);
+
+  /// Where the line reads its status from: [DriveDao.watchDataPermanence],
+  /// or nothing where there is no database. Replaced in widget tests, where
+  /// drift's live queries never settle on the fake clock.
+  @visibleForTesting
+  static Stream<({String? status, DateTime? firstStored})>? Function(
+      BuildContext context, String txId) watch = defaultPermanenceWatch;
+
+  @override
+  State<PermanenceLine> createState() => _PermanenceLineState();
+}
+
+/// [PermanenceLine.watch] as the app has it: the database's live answer.
+Stream<({String? status, DateTime? firstStored})>? defaultPermanenceWatch(
+  BuildContext context,
+  String txId,
+) {
+  try {
+    return context.read<DriveDao>().watchDataPermanence(txId);
+  } on ProviderNotFoundException {
+    return null;
+  }
+}
+
+class _PermanenceLineState extends State<PermanenceLine> {
+  Stream<({String? status, DateTime? firstStored})>? _stream;
+  String? _forTx;
+
+  @override
+  Widget build(BuildContext context) {
+    final txId = widget.item.dataTxId;
+    // Only a file shown with its transaction gets the line: search results,
+    // shared files and visitors have none.
+    if (widget.item.dataTx == null) return const SizedBox.shrink();
+    if (_forTx != txId) {
+      _forTx = txId;
+      _stream = PermanenceLine.watch(context, txId);
+    }
+    return StreamBuilder<({String? status, DateTime? firstStored})>(
+      // A fresh snapshot for new data: a new version keeps the file's ID and
+      // name, and the builder held the old data's date under the new link.
+      key: ValueKey(txId),
+      stream: _stream,
+      builder: (context, snapshot) {
+        final data = snapshot.data;
+        final notice = data == null
+            ? null
+            : PermanenceLine.noticeFor(
+                txId: txId,
+                status: data.status,
+                firstStored: data.firstStored,
+                now: DateTime.now(),
+              );
+        if (notice == null) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: notice,
+        );
+      },
+    );
+  }
+}
+
+/// The notice [PermanenceLine] shows: stored since a date, or on its way when
+/// [storedSince] is null.
+@visibleForTesting
+class PermanenceNotice extends StatelessWidget {
+  const PermanenceNotice({
+    super.key,
+    required this.txId,
+    required this.storedSince,
+  });
+
+  final String txId;
+  final DateTime? storedSince;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = appLocalizationsOf(context);
+    final since = storedSince;
+    if (since == null) {
+      return ArDriveNotice(
+        key: const Key('permanencePending'),
+        type: ArDriveNoticeType.info,
+        leading: const SizedBox.square(
+          dimension: 20,
+          child: Center(child: ArDriveSpinner(size: ArDriveSpinnerSize.small)),
+        ),
+        title: strings.beingStoredPermanently,
+        message: strings.usuallyWithinAnHour,
+      );
+    }
+    return ArDriveNotice(
+      key: const Key('permanenceStored'),
+      type: ArDriveNoticeType.success,
+      // The date kept on one line: a narrow panel broke it after the comma.
+      title: strings.storedPermanentlySince(
+        formatDate(since).replaceAll(' ', '\u00A0'),
+      ),
+      content: Align(
+        alignment: Alignment.centerLeft,
+        child: ArDriveLink(
+          key: const Key('permanenceViewTransaction'),
+          text: strings.viewTransaction,
+          external: true,
+          onTap: () => openUrl(url: 'https://viewblock.io/arweave/tx/$txId'),
         ),
       ),
     );
@@ -1214,11 +1412,9 @@ class _IdValue extends StatelessWidget {
               ? _TxIdTextLink(txId: id)
               : ArDriveTooltip(
                   message: id,
-                  child: Text(
+                  child: ArDriveIdText(
                     shortenId(id),
-                    style: ArDriveTypographyNew.of(context).paragraphNormal(),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    style: ArDriveTypographyNew.of(context).code(),
                   ),
                 ),
         ),
@@ -1228,12 +1424,6 @@ class _IdValue extends StatelessWidget {
     );
   }
 }
-
-/// An ID short enough for a row of the details: its first six characters and
-/// its last four, enough to tell two apart.
-@visibleForTesting
-String shortenId(String id) =>
-    id.length <= 13 ? id : truncateString(id, offsetStart: 6, offsetEnd: 4);
 
 /// The version number of each revision in a file's history that uploaded
 /// data, by its index in [revisions], which lists the newest first.
@@ -1271,6 +1461,99 @@ class EntityRevision {
   });
 }
 
+/// A drive's or folder's size as the figure at the top of its details, with
+/// what it holds on the right, on the same baseline. When the panel is too
+/// narrow for both on one line, what it holds goes under the size.
+class DetailsSizeFigure extends StatelessWidget {
+  const DetailsSizeFigure({
+    super.key,
+    required this.bytes,
+    required this.contents,
+  });
+
+  final int bytes;
+  final String contents;
+
+  /// The least space kept between the size and what it holds.
+  static const double gap = ArDriveSpacing.md;
+
+  @override
+  Widget build(BuildContext context) {
+    final typography = ArDriveTypographyNew.of(context);
+    final colors = ArDriveTheme.of(context).themeData.colorTokens;
+    final sizeStyle = typography.heading2(
+      color: colors.textHigh,
+      fontWeight: ArFontWeight.light,
+    );
+    final contentsStyle = typography.paragraphNormal(color: colors.textLow);
+    final size = filesize(bytes);
+
+    return MergeSemantics(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          double widthOf(String text, TextStyle style) {
+            final painter = TextPainter(
+              text: TextSpan(text: text, style: style),
+              textDirection: Directionality.of(context),
+              textScaler: MediaQuery.textScalerOf(context),
+              maxLines: 1,
+            )..layout();
+            final width = painter.width;
+            painter.dispose();
+            return width;
+          }
+
+          final fits = constraints.hasBoundedWidth &&
+              widthOf(size, sizeStyle) +
+                      gap +
+                      widthOf(contents, contentsStyle) <=
+                  constraints.maxWidth;
+
+          final sizeText = Text(size, style: sizeStyle);
+          final contentsText = Text(contents, style: contentsStyle);
+
+          if (fits) {
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                sizeText,
+                const Spacer(),
+                contentsText,
+              ],
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              sizeText,
+              const SizedBox(height: ArDriveSpacing.xxs),
+              contentsText,
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// A plain value in a [DetailsPanelItem]: the file panel's dates and
+/// counts, on the right of the row like every other value.
+class DetailsPanelValueText extends StatelessWidget {
+  const DetailsPanelValueText(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      text,
+      style: ArDriveTypographyNew.of(context).paragraphNormal(),
+      textAlign: TextAlign.right,
+    );
+  }
+}
+
 class DetailsPanelItem extends StatelessWidget {
   const DetailsPanelItem({
     super.key,
@@ -1289,66 +1572,79 @@ class DetailsPanelItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final typography = ArDriveTypographyNew.of(context);
 
+    final label = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Flexible(
+          flex: 1,
+          child: Text(
+            // "ID" stays on the line of the word before it, so a
+            // narrow panel wraps "Metadata / transaction ID" rather
+            // than leaving "ID" on a line of its own.
+            itemTitle.replaceAll(' ID', '\u00A0ID'),
+            style: typography.paragraphNormal(
+              fontWeight: ArFontWeight.bold,
+            ),
+            maxLines: 4,
+          ),
+        ),
+        if (itemSubtitle != null)
+          Flexible(
+            flex: 3,
+            child: Text(
+              itemSubtitle!,
+              style: typography.paragraphSmall(
+                color: ArDriveTheme.of(context).themeData.colorTokens.textMid,
+              ),
+            ),
+          ),
+      ],
+    );
+    final value = leading == null
+        ? null
+        : Align(
+            alignment: Alignment.centerRight,
+            child: Padding(
+              padding: const EdgeInsets.only(left: 8.0),
+              child: leading!,
+            ),
+          );
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.start,
-          mainAxisSize: MainAxisSize.max,
-          children: [
-            Expanded(
-              flex: 4,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Flexible(
-                    flex: 1,
-                    child: Text(
-                      // "ID" stays on the line of the word before it, so a
-                      // narrow panel wraps "Metadata / transaction ID" rather
-                      // than leaving "ID" on a line of its own.
-                      itemTitle.replaceAll(' ID', '\u00A0ID'),
-                      style: typography.paragraphNormal(
-                        fontWeight: ArFontWeight.bold,
-                      ),
-                      maxLines: 4,
-                    ),
+        if (value == null)
+          Row(children: [Expanded(child: label)])
+        else if (!expandLeading)
+          Row(
+            children: [
+              Expanded(flex: 4, child: label),
+              Expanded(child: value),
+            ],
+          )
+        else
+          // The label takes the width it needs, at most two fifths of the
+          // row, and the value the rest: a short label such as "Link" leaves
+          // a long value room rather than a fixed share of empty space.
+          LayoutBuilder(
+            builder: (context, constraints) => Row(
+              children: [
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: constraints.maxWidth * 2 / 5,
                   ),
-                  if (itemSubtitle != null)
-                    Flexible(
-                      flex: 3,
-                      child: Text(
-                        itemSubtitle!,
-                        style: typography.paragraphSmall(
-                          color: ArDriveTheme.of(context)
-                              .themeData
-                              .colorTokens
-                              .textMid,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            if (leading != null)
-              Expanded(
-                flex: expandLeading ? 6 : 1,
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 8.0),
-                    child: leading!,
-                  ),
+                  child: label,
                 ),
-              ),
-          ],
-        ),
+                Expanded(child: value),
+              ],
+            ),
+          ),
         const SizedBox(
           height: 18,
         ),
         HorizontalDottedLine(
-          color: ArDriveTheme.of(context).themeData.colors.themeBorderDefault,
+          color: ArDriveTheme.of(context).themeData.colorTokens.strokeLow,
           width: double.maxFinite,
         ),
       ],
@@ -1400,10 +1696,12 @@ class _FileRevisionOptions extends StatelessWidget {
       drive: drive,
       isFileRevision: true,
       withInfo: false,
-      // bottom right to top left
+      // Under its button, right edges aligned, like every row menu; it opens
+      // up from the button's top when there is no room below. Hung from the
+      // button's top-left it sat over the revision it belongs to.
       alignment: const Aligned(
-        follower: Alignment.bottomRight,
-        target: Alignment.topLeft,
+        follower: Alignment.topRight,
+        target: Alignment.bottomRight,
       ),
     );
   }
@@ -1449,31 +1747,60 @@ class DetailsPanelToolbar extends StatelessWidget {
     // promoted, and the share icon has to ask a folder whether it is a ghost.
     final item = this.item;
 
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(
-          color: ArDriveTheme.of(context)
-              .themeData
-              .colors
-              .themeBorderDefault
-              .withOpacity(0.5),
-          width: 1,
-        ),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.end,
-        children: [
-          const SizedBox(
-            width: 16,
-          ),
-          if (item is FileDataTableItem ||
-              item is DriveDataItem ||
-              // Not a ghost folder: its metadata was never found, so a link
-              // naming it points the recipient at nothing. The two dropdown
-              // menus gate this the same way.
-              (item is FolderDataTableItem && !item.isGhostFolder))
+    return DetailsPanelToolbarFrame(
+      onClose: onClose,
+      actions: [
+        if (item is FileDataTableItem ||
+            item is DriveDataItem ||
+            // Not a ghost folder: its metadata was never found, so a link
+            // naming it points the recipient at nothing. The two dropdown
+            // menus gate this the same way.
+            (item is FolderDataTableItem && !item.isGhostFolder))
+          if (PublicationMode.isOn) ...[
+            // On a publication, the publication's own link to the item.
+            _buildActionIcon(
+              tooltip: appLocalizationsOf(context).copyLink,
+              icon: ArDriveIcons.copy(size: defaultIconSize),
+              onTap: () => switch (item) {
+                FileDataTableItem(:final parentFolderId, :final id) =>
+                  copyPublicationLink(
+                    context,
+                    folderId: parentFolderId,
+                    fileId: id,
+                  ),
+                FolderDataTableItem(:final id) =>
+                  copyPublicationLink(context, folderId: id),
+                _ => copyPublicationLink(
+                    context,
+                    folderId: drive.rootFolderId,
+                  ),
+              },
+            ),
+            _buildActionIcon(
+              tooltip: appLocalizationsOf(context).qrCode,
+              icon: ArDriveIcons.qrCode(size: defaultIconSize),
+              onTap: () => switch (item) {
+                FileDataTableItem(
+                  :final parentFolderId,
+                  :final id,
+                  :final name
+                ) =>
+                  showPublicationQrCode(
+                    context,
+                    folderId: parentFolderId,
+                    fileId: id,
+                    title: name,
+                  ),
+                FolderDataTableItem(:final id, :final name) =>
+                  showPublicationQrCode(context, folderId: id, title: name),
+                _ => showPublicationQrCode(
+                    context,
+                    folderId: drive.rootFolderId,
+                    title: drive.name,
+                  ),
+              },
+            ),
+          ] else
             _buildActionIcon(
               tooltip: _getShareTooltip(item, context),
               icon: ArDriveIcons.share(size: defaultIconSize),
@@ -1502,92 +1829,99 @@ class DetailsPanelToolbar extends StatelessWidget {
                 }
               },
             ),
-          // A drive whose contents this device does not know has nothing to
-          // download. Said by the details below it. See [offersDownload].
-          if (offersDownload(item, context.watch<FsEntryInfoCubit>().state))
-            _buildActionIcon(
-                tooltip: appLocalizationsOf(context).download,
-                icon: ArDriveIcons.download(size: defaultIconSize),
-                onTap: () {
-                  if (item is FileDataTableItem) {
-                    promptToDownloadProfileFile(
-                      context: context,
-                      file: item,
-                    );
-                  } else if (item is FolderDataTableItem) {
-                    promptToDownloadMultipleFiles(context,
-                        selectedItems: [item], zipName: item.name);
-                  } else if (item is DriveDataItem) {
-                    promptToDownloadMultipleFiles(context,
-                        selectedItems: [item], zipName: item.name);
-                  }
-                }),
-          if (item is FileDataTableItem && drive.isPublic)
-            _buildActionIcon(
-              tooltip: appLocalizationsOf(context).preview,
-              icon: ArDriveIcons.newWindow(size: defaultIconSize),
-              onTap: () {
-                final bloc = context.read<DriveDetailCubit>();
-                bloc.launchPreview(item.dataTxId);
-              },
+        // Publishing a folder or the drive; a file is shared, not published.
+        if (item is! FileDataTableItem &&
+            !(item is FolderDataTableItem && item.isGhostFolder) &&
+            offersPublishToWeb(context, drive))
+          _buildActionIcon(
+            tooltip: appLocalizationsOf(context).publishToWeb,
+            icon: publishToWebIcon(size: defaultIconSize),
+            onTap: () => openPublishToWeb(
+              context,
+              drive: drive,
+              folderId: item is FolderDataTableItem ? item.id : null,
             ),
-          if (isDriveOwner(context.read<ArDriveAuth>(), drive.ownerAddress))
-            _buildActionIcon(
-              tooltip: appLocalizationsOf(context).rename,
-              icon: ArDriveIcons.edit(size: defaultIconSize),
+          ),
+        // A drive whose contents this device does not know has nothing to
+        // download. Said by the details below it. See [offersDownload].
+        if (offersDownload(item, context.watch<FsEntryInfoCubit>().state))
+          _buildActionIcon(
+              tooltip: appLocalizationsOf(context).download,
+              icon: ArDriveIcons.download(size: defaultIconSize),
               onTap: () {
-                if (item is DriveDataItem) {
-                  promptToRenameDrive(
-                    context,
-                    driveId: drive.id,
-                    driveName: drive.name,
+                if (item is FileDataTableItem) {
+                  promptToDownloadProfileFile(
+                    context: context,
+                    file: item,
                   );
-                  return;
+                } else if (item is FolderDataTableItem) {
+                  promptToDownloadMultipleFiles(context,
+                      selectedItems: [item], zipName: item.name);
+                } else if (item is DriveDataItem) {
+                  promptToDownloadMultipleFiles(context,
+                      selectedItems: [item], zipName: item.name);
                 }
-
-                promptToRenameModal(
+              }),
+        if (item is FileDataTableItem && drive.isPublic)
+          _buildActionIcon(
+            tooltip: appLocalizationsOf(context).preview,
+            icon: ArDriveIcons.newWindow(size: defaultIconSize),
+            onTap: () {
+              final bloc = context.read<DriveDetailCubit>();
+              bloc.launchPreview(item.dataTxId);
+            },
+          ),
+        if (canWriteToDrive(context,
+            driveId: drive.id, ownerAddress: drive.ownerAddress))
+          _buildActionIcon(
+            tooltip: appLocalizationsOf(context).rename,
+            icon: ArDriveIcons.edit(size: defaultIconSize),
+            onTap: () {
+              if (item is DriveDataItem) {
+                promptToRenameDrive(
                   context,
                   driveId: drive.id,
-                  initialName: item.name,
-                  fileId: item is FileDataTableItem ? item.id : null,
-                  folderId: item is FolderDataTableItem ? item.id : null,
+                  driveName: drive.name,
                 );
-              },
-            ),
-          if (item.isOwner &&
-              (item is FileDataTableItem || item is FolderDataTableItem))
-            _buildActionIcon(
-              tooltip: appLocalizationsOf(context).move,
-              icon: ArDriveIcons.move(size: defaultIconSize),
-              onTap: () {
-                promptToMove(context, driveId: drive.id, selectedItems: [item]);
-              },
-            ),
-          if (item.isOwner)
-            _buildActionIcon(
-              tooltip: item.isHidden
-                  ? appLocalizationsOf(context).unhide
-                  : appLocalizationsOf(context).hide,
-              icon: item.isHidden
-                  ? ArDriveIcons.eyeClosed(size: defaultIconSize)
-                  : ArDriveIcons.eyeOpen(size: defaultIconSize),
-              onTap: () {
-                promptToToggleHideState(
-                  context,
-                  item: item,
-                );
-              },
-            ),
-          // Note: Sync/Deep Sync/Snapshot actions are in the drive kebab menu
-          // to avoid redundant UI elements
-          const Spacer(),
-          _buildActionIcon(
-            tooltip: appLocalizationsOf(context).close,
-            icon: ArDriveIcons.x(size: defaultIconSize),
-            onTap: onClose,
+                return;
+              }
+
+              promptToRenameModal(
+                context,
+                driveId: drive.id,
+                initialName: item.name,
+                fileId: item is FileDataTableItem ? item.id : null,
+                folderId: item is FolderDataTableItem ? item.id : null,
+              );
+            },
           ),
-        ],
-      ),
+        if (item.isOwner &&
+            (item is FileDataTableItem || item is FolderDataTableItem))
+          _buildActionIcon(
+            tooltip: appLocalizationsOf(context).move,
+            icon: ArDriveIcons.move(size: defaultIconSize),
+            onTap: () {
+              promptToMove(context, driveId: drive.id, selectedItems: [item]);
+            },
+          ),
+        if (item.isOwner)
+          _buildActionIcon(
+            tooltip: item.isHidden
+                ? appLocalizationsOf(context).unhide
+                : appLocalizationsOf(context).hide,
+            icon: item.isHidden
+                ? ArDriveIcons.eyeClosed(size: defaultIconSize)
+                : ArDriveIcons.eyeOpen(size: defaultIconSize),
+            onTap: () {
+              promptToToggleHideState(
+                context,
+                item: item,
+              );
+            },
+          ),
+        // Note: Sync/Deep Sync/Snapshot actions are in the drive kebab menu
+        // to avoid redundant UI elements
+      ],
     );
   }
 
@@ -1607,10 +1941,29 @@ class DetailsPanelToolbar extends StatelessWidget {
     required ArDriveIcon icon,
     required VoidCallback onTap,
     String? tooltip,
-    double padding = 8,
-  }) {
+  }) =>
+      DetailsPanelToolbarAction(icon: icon, onTap: onTap, tooltip: tooltip);
+}
+
+/// One of a details panel's actions: an icon button in the toolbar above
+/// the title, named by its tooltip, in the row the file panel and the list
+/// pages' panels share. Sized [defaultIconSize].
+class DetailsPanelToolbarAction extends StatelessWidget {
+  const DetailsPanelToolbarAction({
+    super.key,
+    required this.icon,
+    required this.onTap,
+    this.tooltip,
+  });
+
+  final ArDriveIcon icon;
+  final VoidCallback onTap;
+  final String? tooltip;
+
+  @override
+  Widget build(BuildContext context) {
     return Padding(
-      padding: EdgeInsets.only(right: padding),
+      padding: const EdgeInsets.only(right: 8),
       child: ArDriveIconButton(
         tooltip: tooltip,
         onPressed: onTap,
@@ -1663,21 +2016,13 @@ class _LicenseDetailsPopoverButtonState
           });
         },
         child: widget.updateButton
-            ? ArDriveButton(
+            ? ArDriveButtonNew(
                 text:
                     // TODO: Localize
                     // appLocalizationsOf(context).licenseUpdate
                     'Update',
-                icon: ArDriveIcons.license(
-                  size: 16,
-                  color: ArDriveTheme.of(context).themeData.backgroundColor,
-                ),
-                fontStyle: ArDriveTypography.body.buttonNormalBold(
-                  color: ArDriveTheme.of(context).themeData.backgroundColor,
-                ),
-                backgroundColor:
-                    ArDriveTheme.of(context).themeData.colors.themeFgDefault,
-                maxHeight: 32,
+                typography: ArDriveTypographyNew.of(context),
+                size: ArDriveButtonSize.compact,
                 onPressed: () {
                   setState(() {
                     _showLicenseDetailsCard = false;
@@ -1697,10 +2042,10 @@ class _LicenseDetailsPopoverButtonState
             // TODO: Localize
             // appLocalizations.of(context).licenseDetails,
             'View license details',
-        child: ArDriveButton(
+        child: ArDriveLink(
           text: widget.licenseState.meta.shortName,
-          style: ArDriveButtonStyle.tertiary,
-          onPressed: () {
+          isAction: true,
+          onTap: () {
             setState(() {
               _showLicenseDetailsCard = !_showLicenseDetailsCard;
             });
@@ -1711,113 +2056,104 @@ class _LicenseDetailsPopoverButtonState
   }
 }
 
-// ignore: unused_element
-class _ArnsNameDisplay extends StatelessWidget {
-  final FileDataTableItem fileItem;
+/// The bordered strip at the top of a details panel: the item's actions on
+/// the left, close on the right. Shared by the explorer's panel and the list
+/// pages' ([ListDetailsPanel]), so every details panel has the same top.
+class DetailsPanelToolbarFrame extends StatelessWidget {
+  const DetailsPanelToolbarFrame({
+    super.key,
+    required this.actions,
+    required this.onClose,
+  });
 
-  const _ArnsNameDisplay({required this.fileItem});
+  final List<Widget> actions;
+  final VoidCallback onClose;
 
   @override
   Widget build(BuildContext context) {
-    return BlocProvider(
-      create: (context) => VerifyNameBloc(
-        arnsRepository: context.read<ARNSRepository>(),
-      )..add(VerifyName(fileId: fileItem.fileId)),
-      child: BlocBuilder<VerifyNameBloc, VerifyNameState>(
-        builder: (context, state) {
-          final typography = ArDriveTypographyNew.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(ArDriveRadius.control),
+        border: Border.all(
+          color: ArDriveTheme.of(context).themeData.colorTokens.strokeLow,
+          width: 1,
+        ),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          const SizedBox(width: 16),
+          ...actions,
+          const Spacer(),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: ArDriveIconButton(
+              tooltip: appLocalizationsOf(context).close,
+              onPressed: onClose,
+              icon: ArDriveIcons.x(size: defaultIconSize),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
-          if (state is VerifyNameLoading || state is VerifyNameInitial) {
-            return const SizedBox(
-              width: 20,
-              height: 20,
-              child: CircularProgressIndicator(),
-            );
-          }
+/// The card naming what a details panel is about: its icon, its name and
+/// anything that belongs beside the name.
+class DetailsPanelTitleCard extends StatelessWidget {
+  const DetailsPanelTitleCard({
+    super.key,
+    required this.leading,
+    required this.title,
+    this.titleSuffix,
+    this.trailing = const [],
+  });
 
-          if (state is VerifyNameEmpty || state is VerifyNameFailure) {
-            return Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (AppPlatform.isWeb())
-                  ArDriveButton(
-                    text: 'Assign',
-                    icon: ArDriveIcons.arnsName(
-                      size: 16,
-                      color: ArDriveTheme.of(context).themeData.backgroundColor,
-                    ),
-                    fontStyle: ArDriveTypography.body.buttonNormalBold(
-                      color: ArDriveTheme.of(context).themeData.backgroundColor,
-                    ),
-                    backgroundColor: ArDriveTheme.of(context)
-                        .themeData
-                        .colors
-                        .themeFgDefault,
-                    maxHeight: 32,
-                    onPressed: () {
-                      showAssignArNSNameModal(
-                        context,
-                        file: fileItem,
-                        driveDetailCubit: context.read<DriveDetailCubit>(),
-                      ).then((_) {
-                        // Refresh both the verify name bloc and the file info cubit
-                        context
-                            .read<VerifyNameBloc>()
-                            .add(VerifyName(fileId: fileItem.fileId));
-                        context
-                            .read<DriveDetailCubit>()
-                            .refreshDriveDataTable();
-                      });
-                    },
-                  ),
-              ],
-            );
-          }
+  final Widget leading;
+  final String title;
 
-          if (state is VerifyNameSuccess) {
-            final (address, arAddress) = getAddressesFromArns(
-              domain: state.undername.domain,
-              undername: state.undername.name,
-            );
+  /// A mark that sits right after the name, such as a private drive's lock.
+  final Widget? titleSuffix;
+  final List<Widget> trailing;
 
-            return Row(
-              mainAxisSize: MainAxisSize.min,
+  @override
+  Widget build(BuildContext context) {
+    final typography = ArDriveTypographyNew.of(context);
+    return ArDriveCard(
+      contentPadding: const EdgeInsets.all(24),
+      backgroundColor:
+          ArDriveTheme.of(context).themeData.tableTheme.selectedItemColor,
+      content: Row(
+        mainAxisSize: MainAxisSize.max,
+        children: [
+          leading,
+          const SizedBox(width: 8),
+          Expanded(
+            child: Row(
               children: [
                 Flexible(
-                  child: ArDriveClickArea(
-                    child: GestureDetector(
-                      onTap: () {
-                        logger.i('Opening URL: $address');
-                        openUrl(url: address);
-                      },
-                      child: ArDriveTooltip(
-                        message: arAddress,
-                        child: Text(
-                          getLiteralARNSRecordName(
-                            ARNSUndernameFactory.create(
-                              name: state.undername.name,
-                              domain: state.undername.domain,
-                              transactionId: state.undername.transactionId,
-                            ),
-                          ),
-                          style: typography.paragraphNormal().copyWith(
-                                decoration: TextDecoration.underline,
-                              ),
-                        ),
+                  child: ArDriveTooltip(
+                    message: title,
+                    child: Text(
+                      title,
+                      style: typography.paragraphLarge(
+                        fontWeight: ArFontWeight.semiBold,
                       ),
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ),
-                const SizedBox(width: 12),
-                CopyButton(
-                  text: arAddress,
-                ),
+                if (titleSuffix != null) ...[
+                  const SizedBox(width: 8),
+                  titleSuffix!,
+                ],
               ],
-            );
-          }
-
-          return const SizedBox();
-        },
+            ),
+          ),
+          ...trailing,
+        ],
       ),
     );
   }

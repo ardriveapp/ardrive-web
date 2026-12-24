@@ -3,11 +3,13 @@ import 'dart:async';
 import 'package:ardrive/core/arfs/entities/arfs_entities.dart';
 import 'package:ardrive/core/arfs/repository/arfs_repository.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_key_versions.dart' show driveKeyIdTag;
+import 'package:ardrive/core/crypto/file_keys.dart';
+import 'package:ardrive/core/crypto/stored_encoding.dart';
 import 'package:ardrive/download/ardrive_downloader.dart';
 import 'package:ardrive/download/download_exceptions.dart';
 import 'package:ardrive/download/download_policy.dart';
 import 'package:ardrive/entities/constants.dart';
-import 'package:ardrive/models/models.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/sync/domain/sync_progress.dart';
 import 'package:ardrive/utils/logger.dart';
@@ -203,6 +205,11 @@ FileDownloadFailureReason classifyDownloadError(Object error) {
   // again cannot supply a key the recipient was never given.
   if (error is SharedFileIsEncryptedException) {
     return FileDownloadFailureReason.encryptedWithoutKey;
+  }
+  // The tag checked out and the data still is not the file it says it is.
+  // Never saved as it stands, and never retryable.
+  if (error is StoredEncodingException) {
+    return FileDownloadFailureReason.fileCannotBeOpened;
   }
   return FileDownloadFailureReason.unknownError;
 }

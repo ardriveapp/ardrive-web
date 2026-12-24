@@ -3,6 +3,7 @@ import 'package:ardrive/entities/entities.dart';
 import 'package:ardrive/models/daos/drive_dao/drive_dao.dart';
 import 'package:ardrive/models/database/database.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
+import 'package:ardrive/utils/custom_metadata.dart';
 
 part '../utils/arfs_factory.dart';
 
@@ -79,6 +80,7 @@ abstract class ARFSFileEntity extends ARFSEntity {
     this.assignedNames,
     this.originalOwner,
     this.importSource,
+    this.dataContentEncoding,
   });
 
   final String id;
@@ -92,6 +94,11 @@ abstract class ARFSFileEntity extends ARFSEntity {
   final List<String>? assignedNames;
   final String? originalOwner;
   final String? importSource;
+
+  /// How the file's data is stored, from its `dataContentEncoding` metadata
+  /// field: `gzip` for a file stored gzipped, null otherwise. [size] is the
+  /// decoded length either way.
+  final String? dataContentEncoding;
 }
 
 abstract class ARFSPrivateFileEntity extends ARFSFileEntity
@@ -114,6 +121,7 @@ abstract class ARFSPrivateFileEntity extends ARFSFileEntity
     super.assignedNames,
     super.originalOwner,
     super.importSource,
+    super.dataContentEncoding,
   });
 }
 
@@ -138,6 +146,7 @@ class _ARFSFileEntity extends ARFSFileEntity {
     super.assignedNames,
     super.originalOwner,
     super.importSource,
+    super.dataContentEncoding,
   });
 }
 

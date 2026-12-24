@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/utils/local_key_value_store.dart';
-import 'package:ardrive/arns/domain/arns_repository.dart';
 import 'package:ardrive/blocs/constants.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/drive_state/data/drive_state_discovery.dart';
@@ -13,6 +13,9 @@ import 'package:ardrive/drive_state/domain/drive_state_protection.dart';
 import 'package:ardrive/entities/constants.dart';
 import 'package:ardrive/entities/drive_entity.dart';
 import 'package:ardrive/entities/file_entity.dart';
+import 'package:ardrive/locked_drives/domain/drive_unlock_session.dart';
+import 'package:ardrive/locked_drives/domain/drive_unlocker.dart';
+import 'package:ardrive/services/arconnect/arconnect_wallet.dart';
 import 'package:ardrive/entities/folder_entity.dart';
 import 'package:ardrive/models/daos/drive_dao/drive_dao.dart';
 import 'package:ardrive/models/database/database.dart';
@@ -36,6 +39,7 @@ import 'package:ardrive/sync/utils/batch_processor.dart';
 import 'package:ardrive/sync/utils/network_transaction_utils.dart';
 import 'package:ardrive/user/repositories/user_preferences_repository.dart';
 import 'package:ardrive/utils/logger.dart';
+import 'package:ardrive/utils/opaque_error_text.dart';
 import 'package:ardrive/utils/snapshots/drive_history_composite.dart';
 import 'package:ardrive/utils/snapshots/gql_drive_history.dart';
 import 'package:ardrive/utils/snapshots/height_range.dart';
@@ -43,7 +47,6 @@ import 'package:ardrive/utils/snapshots/range.dart';
 import 'package:ardrive/utils/snapshots/snapshot_drive_history.dart';
 import 'package:ardrive/utils/snapshots/snapshot_item.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
-import 'package:ario_sdk/ario_sdk.dart';
 import 'package:arweave/arweave.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:drift/drift.dart';
@@ -64,7 +67,9 @@ const _txConfirmationBatchTimeout = Duration(seconds: 15);
 
 /// Overall timeout for a drive's transaction-status update (across batches).
 /// Sits above [_txConfirmationBatchTimeout] so at least one slow-but-successful
-/// batch can complete; remaining work resumes on the next sync.
+/// batch can complete. What is left is stopped and reported on
+/// [SyncProgress.statusPassTimedOut], and `SyncCubit` finishes it in the
+/// background, outside the sync.
 const _txStatusUpdateTimeout = Duration(seconds: 30);
 
 /// Where each phase of a sync ends on the 0..1 progress bar.
@@ -178,11 +183,10 @@ class MonotonicProgressSink {
   ///
   /// Publishing to a closed controller throws, and this sink is reachable from
   /// work the sync has already stopped waiting for: `Future.timeout` does not
-  /// cancel its source, so an abandoned `_updateTransactionStatuses` goes on
-  /// issuing confirmation batches while the sync finishes and closes here. A
-  /// throw there would abort the batches it had left, silently - the fired
-  /// timeout swallows the error - and leave transaction statuses unwritten.
-  /// Reporting stops at close; the work does not.
+  /// cancel its source, so an abandoned `_updateTransactionStatuses` can still
+  /// report for the moment it takes to notice it was cancelled (see
+  /// `statusPassTokenFor`), after the sync has finished and closed here. A throw
+  /// there would be swallowed by the fired timeout. Reporting stops at close.
   SyncProgress add(SyncProgress progress) {
     final raised = raise(progress);
     if (!_controller.isClosed) {
@@ -202,6 +206,12 @@ class MonotonicProgressSink {
 }
 
 abstract class SyncRepository {
+  /// The drives the last sync found entities of that were written with a
+  /// drive key this device doesn't hold (the drive's password was changed
+  /// elsewhere). Their saved position was not moved. Empty before a sync and
+  /// after one that found none.
+  Set<String> get drivesNeedingAnotherKey;
+
   // `syncDriveById` used to live here. It had no callers anywhere in the app -
   // not on this branch, not on `dev` - and it passed `currentBlockHeight: 0`
   // into `_syncDrive`, which writes that value back as the drive's
@@ -287,6 +297,14 @@ abstract class SyncRepository {
 
     /// Called as each private drive is unlocked. See the same.
     void Function(int unlocked, int total)? onDriveUnlocked,
+
+    /// Whether to ask the wallet again for drives whose prompt was cancelled
+    /// earlier this session. Only when the user asked for this sync: a
+    /// background pass must not bring back a prompt they just dismissed.
+    bool askWalletAgain = false,
+
+    /// Asks again for these drives only: the user synced one drive.
+    Iterable<String>? askWalletAgainFor,
   });
 
   Future<void> createGhosts({
@@ -371,19 +389,56 @@ abstract class SyncRepository {
     required ConfigService configService,
     required BatchProcessor batchProcessor,
     required SnapshotValidationService snapshotValidationService,
-    required ARNSRepository arnsRepository,
     required UserPreferencesRepository userPreferencesRepository,
     DriveStateSyncSource? driveStateSyncSource,
+
+    /// Opens private drives during discovery. The app passes its one shared
+    /// unlocker; a test that leaves it out gets a fresh one with its own
+    /// session.
+    DriveUnlocker? driveUnlocker,
+
+    /// Continues this device's drive password changes in progress
+    /// (DrivePasswordChange.resume). Run before drives are discovered and
+    /// before each sync, so a record that arrived is acted on before a sync
+    /// finds it.
+    Future<void> Function(Wallet wallet, SecretKey? cipherKey)?
+        resumeKeyChanges,
+
+    /// How long a sync waits for those changes to go on; a post still under
+    /// way goes on, and the next pass looks at it again.
+    @visibleForTesting
+    Duration resumeKeyChangesWait = const Duration(seconds: 20),
+
+    /// Replaces [_txStatusUpdateTimeout] so a test need not wait thirty seconds.
+    @visibleForTesting Duration? statusUpdateTimeout,
+
+    /// False for a sync into a scratch database (reading a drive to pin
+    /// it): the repair, and its once-per-device mark, are for the app's.
+    bool repairMisdecodedNames = true,
+
+    /// Replaces [_txConfirmationBatchTimeout], for the same reason.
+    @visibleForTesting Duration? statusBatchTimeout,
   }) {
     return _SyncRepository(
+      statusUpdateTimeout: statusUpdateTimeout ?? _txStatusUpdateTimeout,
+      statusBatchTimeout: statusBatchTimeout ?? _txConfirmationBatchTimeout,
       arweave: arweave,
       driveDao: driveDao,
       configService: configService,
       batchProcessor: batchProcessor,
       snapshotValidationService: snapshotValidationService,
-      arnsRepository: arnsRepository,
       userPreferencesRepository: userPreferencesRepository,
       driveStateSyncSource: driveStateSyncSource,
+      resumeKeyChanges: resumeKeyChanges,
+      resumeKeyChangesWait: resumeKeyChangesWait,
+      repairMisdecodedNames: repairMisdecodedNames,
+      driveUnlocker: driveUnlocker ??
+          DriveUnlocker(
+            crypto: ArDriveCrypto(),
+            arweave: arweave,
+            driveDao: driveDao,
+            session: DriveUnlockSession(),
+          ),
     );
   }
 }
@@ -395,6 +450,7 @@ class _SyncRepository implements SyncRepository {
   /// this device, and never again. A failure is logged and tried again on the
   /// next sync: it must never stop one.
   Future<void> _repairMisdecodedNamesOnce() async {
+    if (!_repairMisdecodedNames) return;
     try {
       final store = await LocalKeyValueStore.getInstance();
 
@@ -411,12 +467,14 @@ class _SyncRepository implements SyncRepository {
     }
   }
 
+  final Duration _statusUpdateTimeout;
+  final Duration _statusBatchTimeout;
   final ArweaveService _arweave;
   final DriveDao _driveDao;
+  final DriveUnlocker _driveUnlocker;
   final ConfigService _configService;
   final BatchProcessor _batchProcessor;
   final SnapshotValidationService _snapshotValidationService;
-  final ARNSRepository _arnsRepository;
   final UserPreferencesRepository _userPreferencesRepository;
 
   /// The drive state artifact source (`docs/DRIVE_STATE_ARTIFACT.md` §5).
@@ -443,10 +501,9 @@ class _SyncRepository implements SyncRepository {
   /// keyed by drive id. Reported on [SyncProgress] so a later pass can surface
   /// "failed files" in the UI.
   ///
-  /// In-memory only — cleared at the start of each sync. Persisting these (so
-  /// they are retried across syncs instead of relying on the 240-block
-  /// look-back) is the follow-up described in
-  /// `docs/SYNC_SKIPPED_ENTITY_PERSISTENCE.md`.
+  /// In-memory only — cleared at the start of each sync. They are not lost:
+  /// the drive's position stays below them ([_lowestSkippedHeightByDrive]), so
+  /// the next sync reads them again.
   final Map<String, Set<String>> _skippedEntityTxIdsByDrive = {};
 
   int get _skippedEntityCount => _skippedEntityTxIdsByDrive.values
@@ -457,11 +514,138 @@ class _SyncRepository implements SyncRepository {
           entry.key: [...entry.value],
       };
 
-  void _recordSkippedEntities(String driveId, List<String> txIds) {
+  /// Entities this sync could not open because they were written with a
+  /// drive key this device doesn't hold, by drive
+  /// ([DriveEntityHistory.unopenedKeyedTxIds]).
+  ///
+  /// A drive in here keeps the position it had before this sync: the next
+  /// sync reads the same history again, and once the key is on the device
+  /// these entities open. Its ghost folders are not made either, since a
+  /// folder that looks missing may be one of these.
+  final Map<String, Map<String, String>> _unopenedKeyedTxIdsByDrive = {};
+
+  @override
+  Set<String> get drivesNeedingAnotherKey =>
+      Set.unmodifiable(_unopenedKeyedTxIdsByDrive.keys);
+
+  /// The ghost folders to make: not those of a drive with entities this
+  /// device can't open yet. A folder such a drive seems to lack may be one
+  /// of them, and a ghost made for it would be a false repair.
+  ///
+  /// Nor those of a drive held when its sync began whose hold this sync has
+  /// not lifted: a sync that failed part way never got to decide.
+  Map<String, GhostFolder> _ghostsOfDrivesReadInFull() => {
+        for (final entry in _ghostFolders.entries)
+          if (!_unopenedKeyedTxIdsByDrive.containsKey(entry.value.driveId) &&
+              !_heldTxIdsAtStartByDrive.containsKey(entry.value.driveId))
+            entry.key: entry.value,
+      };
+
+  /// The lowest block of a drive's entities in [_unopenedKeyedTxIdsByDrive],
+  /// when any of them is mined.
+  final Map<String, int> _lowestUnopenedHeightByDrive = {};
+
+  /// The lowest block of a drive's owner's entities whose metadata this sync
+  /// could not read (a gateway error, usually for a moment). The drive's
+  /// position stays below it like below an unopened one: moved past, the
+  /// next sync would see nothing new and never try them again.
+  final Map<String, int> _lowestSkippedHeightByDrive = {};
+
+  /// The transactions holding each drive when its sync began
+  /// (drives_held_for_keys), and those of them this sync read and opened:
+  /// what lifts a hold. Only these are kept, not every transaction read.
+  final Map<String, Map<String, String>> _heldTxIdsAtStartByDrive = {};
+
+  /// [DriveDao.rewalksOf] each drive when its sync began.
+  final Map<String, int?> _rewalksAtStartByDrive = {};
+
+  /// [DriveDao.rewalksSnapshot] taken before this sync read its drives'
+  /// positions: a key that joins between that read and the drive's walk
+  /// (a password change finishing) still sends the drive back to the start.
+  Map<String, int>? _rewalksBeforeRead;
+
+  /// Where a finished sync leaves [driveId]: [height], unless a key joined
+  /// its ring during the sync and sent it back to the start. Then 0, so the
+  /// next sync still reads its history again with that key.
+  int _positionAfterSync(String driveId, int height) =>
+      _driveDao.rewalksOf(driveId) == _rewalksAtStartByDrive[driveId]
+          ? height
+          : 0;
+  final Map<String, Set<String>> _openedTxIdsByDrive = {};
+
+  /// Puts [driveId] back at the start if a key joined its ring during this
+  /// sync ([_positionAfterSync] is 0). The key sent it there, and an artifact
+  /// imported since may have moved it on: the next sync must read its history
+  /// with that key. Runs however the sync ends, so a cancel or a failure
+  /// after the import doesn't keep the imported position.
+  Future<void> _keepRewalk(String driveId, int currentBlockHeight) async {
+    if (_positionAfterSync(driveId, currentBlockHeight) != 0) return;
+    await _driveDao.writeToDrive(DrivesCompanion(
+      id: Value(driveId),
+      lastBlockHeight: const Value(0),
+      syncCursor: const Value(null),
+    ));
+  }
+
+  void _recordUnopenedKeyedEntities(
+    String driveId,
+    Map<String, String> txIds, {
+    int? lowestHeight,
+  }) {
+    if (txIds.isEmpty) return;
+    if (lowestHeight != null) {
+      final known = _lowestUnopenedHeightByDrive[driveId];
+      if (known == null || lowestHeight < known) {
+        _lowestUnopenedHeightByDrive[driveId] = lowestHeight;
+      }
+    }
+    _unopenedKeyedTxIdsByDrive
+        .putIfAbsent(driveId, () => <String, String>{})
+        .addAll(txIds);
+  }
+
+  /// Moves [driveId]'s stored position to just below the lowest entity of
+  /// [_unopenedKeyedTxIdsByDrive] or [_lowestSkippedHeightByDrive], if it is
+  /// above that. Never raises it, and a drive never synced keeps no position.
+  Future<void> _lowerPositionBelowUnread(String driveId) async {
+    final lowest = _lowestUnreadHeight(driveId);
+    if (lowest == null) return;
+    // As stored now: an artifact read earlier in the sync may have moved it.
+    final saved = (await _driveDao.driveById(driveId: driveId).getSingle())
+        .lastBlockHeight;
+    if (saved != null && lowest - 1 < saved) {
+      await _driveDao.writeToDrive(DrivesCompanion(
+        id: Value(driveId),
+        lastBlockHeight: Value(max(lowest - 1, 0)),
+      ));
+    }
+  }
+
+  /// The lowest block this sync left unread in [driveId]: unopened for a key
+  /// or not read at all. Null when there is none, or none is mined.
+  int? _lowestUnreadHeight(String driveId) {
+    final unopened = _lowestUnopenedHeightByDrive[driveId];
+    final skipped = _lowestSkippedHeightByDrive[driveId];
+    if (unopened == null) return skipped;
+    if (skipped == null) return unopened;
+    return min(unopened, skipped);
+  }
+
+  void _recordSkippedEntities(
+    String driveId,
+    List<String> txIds, {
+    int? lowestHeight,
+  }) {
     if (txIds.isEmpty) return;
     _skippedEntityTxIdsByDrive
         .putIfAbsent(driveId, () => <String>{})
         .addAll(txIds);
+    if (lowestHeight != null) {
+      final known = _lowestSkippedHeightByDrive[driveId];
+      if (known == null || lowestHeight < known) {
+        _lowestSkippedHeightByDrive[driveId] = lowestHeight;
+      }
+    }
   }
 
   /// Number of file and folder revisions this sync actually wrote to the
@@ -483,6 +667,12 @@ class _SyncRepository implements SyncRepository {
   ///
   /// In-memory only - cleared at the start of each sync.
   final Map<String, Set<String>> _syncedEntityIdsByDrive = {};
+
+  /// The drives this run has walked to the end of and raised the watermark
+  /// on. A stop can land after that and before the drive is counted as
+  /// synced; the drive is finished all the same, and the next sync starts
+  /// above everything it read. See [_createGhostsForFinishedDrives].
+  final Set<String> _drivesWalkedToTheEnd = {};
 
   int get _syncedEntityCount =>
       _syncedEntityIdsByDrive.values.fold(0, (sum, ids) => sum + ids.length);
@@ -546,8 +736,8 @@ class _SyncRepository implements SyncRepository {
     logger.w(
       'Sync skipped $_skippedEntityCount entities across '
       '${_skippedEntityTxIdsByDrive.length} drive(s); their metadata could '
-      'not be read from the configured gateway. '
-      'See docs/SYNC_SKIPPED_ENTITY_PERSISTENCE.md',
+      'not be read from the configured gateway. The next sync reads them '
+      'again.',
     );
     for (final entry in _skippedEntityTxIdsByDrive.entries) {
       logger.w('Drive ${entry.key} skipped tx ids: ${entry.value.join(', ')}');
@@ -573,17 +763,62 @@ class _SyncRepository implements SyncRepository {
     required ConfigService configService,
     required BatchProcessor batchProcessor,
     required SnapshotValidationService snapshotValidationService,
-    required ARNSRepository arnsRepository,
     required UserPreferencesRepository userPreferencesRepository,
     DriveStateSyncSource? driveStateSyncSource,
-  })  : _driveStateSyncSource = driveStateSyncSource,
+    required DriveUnlocker driveUnlocker,
+    required Duration statusUpdateTimeout,
+    required Duration statusBatchTimeout,
+    Future<void> Function(Wallet wallet, SecretKey? cipherKey)?
+        resumeKeyChanges,
+    required Duration resumeKeyChangesWait,
+    required bool repairMisdecodedNames,
+  })  : _repairMisdecodedNames = repairMisdecodedNames,
+        _resumeKeyChanges = resumeKeyChanges,
+        _resumeKeyChangesWait = resumeKeyChangesWait,
+        _statusUpdateTimeout = statusUpdateTimeout,
+        _statusBatchTimeout = statusBatchTimeout,
+        _driveStateSyncSource = driveStateSyncSource,
+        _driveUnlocker = driveUnlocker,
         _arweave = arweave,
         _driveDao = driveDao,
         _configService = configService,
         _snapshotValidationService = snapshotValidationService,
         _batchProcessor = batchProcessor,
-        _userPreferencesRepository = userPreferencesRepository,
-        _arnsRepository = arnsRepository;
+        _userPreferencesRepository = userPreferencesRepository;
+
+  final Future<void> Function(Wallet wallet, SecretKey? cipherKey)?
+      _resumeKeyChanges;
+
+  final Duration _resumeKeyChangesWait;
+
+  final bool _repairMisdecodedNames;
+
+  /// See [SyncRepository]'s `resumeKeyChanges`. Never stops a sync.
+
+  Future<void> _resumeKeyChangesFor(Wallet? wallet, SecretKey? cipherKey,
+      {SyncCancellationToken? token}) async {
+    final resume = _resumeKeyChanges;
+    if (resume == null || wallet == null || (token?.isCancelled ?? false)) {
+      return;
+    }
+    Future<void> run() async {
+      try {
+        // A sync waits this long at most: a post still under way goes on,
+        // and the next pass looks at it again.
+        await resume(wallet, cipherKey).timeout(_resumeKeyChangesWait);
+      } on TimeoutException {
+        logger.w('A drive password change is still under way; syncing on');
+      } catch (e, stackTrace) {
+        logger.e('Could not continue a drive password change', e, stackTrace);
+      }
+    }
+
+    // Stop releases the sync at once; the change itself goes on.
+    await Future.any([
+      run(),
+      if (token != null) token.whenCancelled,
+    ]);
+  }
 
   @override
   Stream<SyncProgress> syncAllDrives({
@@ -603,7 +838,21 @@ class _SyncRepository implements SyncRepository {
     _skippedEntityTxIdsByDrive.clear();
     _syncedEntityIdsByDrive.clear();
     _pendingSyncedEntityIdsByDrive.clear();
+    _drivesWalkedToTheEnd.clear();
+    _unopenedKeyedTxIdsByDrive.clear();
+    _lowestUnopenedHeightByDrive.clear();
+    _lowestSkippedHeightByDrive.clear();
+    _openedTxIdsByDrive.clear();
+    _heldTxIdsAtStartByDrive.clear();
+    _drivesSkippedWithNoKey.clear();
     _resetMetadataFetchCounts();
+    // A fresh listing of the account's drive key records for every sync,
+    // before any drive is looked at and before any early return: one kept
+    // from an earlier sync, or from Unlock, could miss a newer record.
+    _driveUnlocker.refreshKeyRecords();
+    await _resumeKeyChangesFor(wallet, cipherKey, token: token);
+    // Stopped during that wait: the sync ends as stopped, the change goes on.
+    token.checkCancellation();
 
     // Names a snapshot damaged before snapshots were read as UTF-8 - see
     // [DriveDao.repairMisdecodedNames]. Once per device, before anything
@@ -623,16 +872,10 @@ class _SyncRepository implements SyncRepository {
     String? walletAddress;
     if (wallet != null) {
       walletAddress = await wallet.getAddress();
-
-      _arnsRepository
-          .getAntRecordsForWallet(walletAddress, update: true)
-          .catchError((e) {
-        logger.e('Error getting ANT records for wallet. Continuing...', e);
-        return Future.value(<ANTRecord>[]);
-      });
     }
 
     // Sync the contents of each drive attached in the app.
+    _rewalksBeforeRead = _driveDao.rewalksSnapshot();
     var drives = await _driveDao.allDrives().map((d) => d).get();
 
     // Narrowed to the drives asked for. Named for what it does rather
@@ -641,6 +884,23 @@ class _SyncRepository implements SyncRepository {
     if (onlyDriveIds != null && onlyDriveIds.isNotEmpty) {
       final only = onlyDriveIds.toSet();
       drives = drives.where((d) => only.contains(d.id)).toList();
+    }
+
+    // A private drive with a row and no key can't be read. Syncing it would
+    // fetch metadata it can't decrypt and still move its watermark on, so a
+    // later attach with its key would resume past items it never read. It is
+    // left alone, watermark and all, until a key comes back.
+    if (cipherKey != null) {
+      final readable = <Drive>[];
+      for (final drive in drives) {
+        if (await _hasNoKey(drive, cipherKey)) {
+          logger.w('Skipping ${drive.id}: a private drive with no key on '
+              'this device');
+        } else {
+          readable.add(drive);
+        }
+      }
+      drives = readable;
     }
 
     if (drives.isEmpty) {
@@ -761,6 +1021,12 @@ class _SyncRepository implements SyncRepository {
           syncProgress = syncProgress.copyWith(
             firstTimeSyncDriveCount: neverSyncedDrives.length,
             skippedDriveCount: skipped,
+            // Only what the probe answered for: when it could not answer for
+            // every owner, every previously synced drive is walked instead.
+            unchangedDriveIds: {
+              for (final drive in previouslySyncedDrives)
+                if (!activeDriveIds.contains(drive.id)) drive.id,
+            },
           );
         }
       } on SyncCancelledException {
@@ -800,6 +1066,7 @@ class _SyncRepository implements SyncRepository {
         SyncProgress.emptySyncCompleted().copyWith(
           firstTimeSyncDriveCount: syncProgress.firstTimeSyncDriveCount,
           skippedDriveCount: syncProgress.skippedDriveCount,
+          unchangedDriveIds: syncProgress.unchangedDriveIds,
         ),
       );
       _lastSync = DateTime.now();
@@ -841,6 +1108,7 @@ class _SyncRepository implements SyncRepository {
         }
 
         for (final entry in snapshotDrivesByOwner.entries) {
+          token.checkCancellation();
           final ownerDrives = entry.value;
           // Use only previously-synced drives for minBlock so never-synced
           // drives (lastBlockHeight=0) don't drag the query back to genesis.
@@ -860,6 +1128,8 @@ class _SyncRepository implements SyncRepository {
           );
 
           await for (final snapshot in snapshotsStream) {
+            // The largest download of a sync: a stop must not wait it out.
+            token.checkCancellation();
             final driveIdTag = snapshot.tags
                 .where((t) => t.name == 'Drive-Id')
                 .firstOrNull
@@ -960,6 +1230,7 @@ class _SyncRepository implements SyncRepository {
             prefetchedSnapshots: prefetchedSnapshots[drive.id],
             skipPendingTxFetch:
                 walletAddress != null && drive.ownerAddress != walletAddress,
+            walletAddress: walletAddress,
             onMetadataFetchProgress: reportMetadataFetchProgress,
           );
 
@@ -991,12 +1262,18 @@ class _SyncRepository implements SyncRepository {
             syncProgress = syncProgressController.add(syncProgress);
           }
           totalProgress += 1;
+          final skipped = _drivesSkippedWithNoKey.contains(drive.id);
           syncProgress = syncProgress.copyWith(
+            // Counts drives done, as the catch below does for failures.
             drivesSynced: syncProgress.drivesSynced + 1,
             // Recorded only on the path that got to the end. The catch below
             // increments the same counters for a drive that failed, and a
-            // drive that failed has not been synced.
-            syncedDriveIds: [...syncProgress.syncedDriveIds, drive.id],
+            // drive that failed has not been synced. Nor has one skipped for
+            // having no key.
+            syncedDriveIds: [
+              ...syncProgress.syncedDriveIds,
+              if (!skipped) drive.id,
+            ],
             progress:
                 (totalProgress / numberOfDrivesToSync) * _progressDriveWalkEnd,
           );
@@ -1039,6 +1316,10 @@ class _SyncRepository implements SyncRepository {
         if (wasCancelled) {
           logger.d(
               'Sync was cancelled during drive sync, adding error to stream');
+          await _createGhostsForFinishedDrives(
+            {...syncProgress.syncedDriveIds, ..._drivesWalkedToTheEnd},
+            ownerAddress: walletAddress,
+          );
           // Clear the maps on cancellation to prevent state issues
           _ghostFolders.clear();
           _folderIds.clear();
@@ -1079,7 +1360,7 @@ class _SyncRepository implements SyncRepository {
         await createGhosts(
           driveDao: _driveDao,
           ownerAddress: await wallet?.getAddress(),
-          ghostFolders: _ghostFolders,
+          ghostFolders: _ghostsOfDrivesReadInFull(),
           onProgress: (fraction) {
             syncProgress = syncProgress.copyWith(
               progress: _phaseProgress(
@@ -1151,9 +1432,6 @@ class _SyncRepository implements SyncRepository {
         }
         // Clear cached transaction IDs now that we've used them
         SnapshotItemOnChain.clearAllCachedTransactionIds();
-        _arnsRepository
-            .waitForARNSRecordsToUpdate()
-            .then((value) => _arnsRepository.saveAllFilesWithAssignedNames());
         final hasHiddenItems = await _driveDao.hasHiddenItems().getSingle();
         await _userPreferencesRepository.saveUserHasHiddenItem(hasHiddenItems);
         await _userPreferencesRepository.load();
@@ -1166,6 +1444,7 @@ class _SyncRepository implements SyncRepository {
         syncProgress = syncProgressController.add(syncProgress);
 
         // Wrap transaction status update with cancellation check and timeout
+        final statusPass = statusPassTokenFor(token);
         try {
           await Future.wait(
             [
@@ -1175,7 +1454,7 @@ class _SyncRepository implements SyncRepository {
                 // Scope the gateway query to the logged-in wallet for selectivity.
                 ownerAddress: walletAddress,
                 txsIdsToSkip: confirmedFileTxIds,
-                cancellationToken: token,
+                cancellationToken: statusPass.token,
                 onLocalProgress: (fraction) {
                   syncProgress = syncProgress.copyWith(
                     progress: _phaseProgress(
@@ -1200,17 +1479,27 @@ class _SyncRepository implements SyncRepository {
                   syncProgress = syncProgress.copyWith(isIndeterminate: active);
                   syncProgress = syncProgressController.add(syncProgress);
                 },
+                // Part of a batch went unanswered: owed, like a timed out pass.
+                onBatchTimedOut: () {
+                  syncProgress =
+                      syncProgress.copyWith(statusPassTimedOut: true);
+                  syncProgress = syncProgressController.add(syncProgress);
+                },
               ).timeout(
-                _txStatusUpdateTimeout,
+                _statusUpdateTimeout,
                 onTimeout: () {
                   // Check if cancelled before timing out
                   token.checkCancellation();
                   logger.w('Transaction status update timed out after '
-                      '${_txStatusUpdateTimeout.inSeconds}s');
+                      '${_statusUpdateTimeout.inSeconds}s');
+                  // Stop the abandoned pass, so the follow-up that
+                  // `SyncCubit` starts on the flag below is the only one.
+                  statusPass.token.cancel();
                   // Update status message to indicate timeout but don't treat as error
                   syncProgress = syncProgress.copyWith(
                     statusMessage: 'Completing sync...',
                     isIndeterminate: false,
+                    statusPassTimedOut: true,
                   );
                   syncProgress = syncProgressController.add(syncProgress);
                   // Continue without updating transaction statuses
@@ -1225,6 +1514,8 @@ class _SyncRepository implements SyncRepository {
           }
           logger.w('Failed to update transaction statuses, continuing: $e');
           // Don't fail the entire sync if transaction status update fails
+        } finally {
+          statusPass.dispose();
         }
 
         // The gateway is done with, however that went - answered, failed or
@@ -1260,6 +1551,12 @@ class _SyncRepository implements SyncRepository {
         // Handle cancellation during post-sync operations
         if (e is SyncCancelledException) {
           logger.i('Sync cancelled during post-sync operations');
+          // Every drive in the walk finished, so each keeps its ghosts. A
+          // no-op when they were already written before the stop.
+          await _createGhostsForFinishedDrives(
+            {...syncProgress.syncedDriveIds, ..._drivesWalkedToTheEnd},
+            ownerAddress: walletAddress,
+          );
           // Clear the maps on cancellation to prevent state issues
           _ghostFolders.clear();
           _folderIds.clear();
@@ -1313,10 +1610,14 @@ class _SyncRepository implements SyncRepository {
       return 'Network error';
     }
 
+    // A release build names classes "minified:Xy", which no person can read:
+    // those parts say "Unknown error" instead. The error itself is in the log.
+    final readable = withoutOpaqueParts(errorStr);
+
     // Return a truncated version of the error message
-    return errorStr.length > 100
-        ? '${errorStr.substring(0, 100)}...'
-        : errorStr;
+    return readable.length > 100
+        ? '${readable.substring(0, 100)}...'
+        : readable;
   }
 
   @override
@@ -1337,7 +1638,18 @@ class _SyncRepository implements SyncRepository {
     _skippedEntityTxIdsByDrive.clear();
     _syncedEntityIdsByDrive.clear();
     _pendingSyncedEntityIdsByDrive.clear();
+    _drivesWalkedToTheEnd.clear();
+    _unopenedKeyedTxIdsByDrive.clear();
+    _lowestUnopenedHeightByDrive.clear();
+    _lowestSkippedHeightByDrive.clear();
+    _openedTxIdsByDrive.clear();
+    _heldTxIdsAtStartByDrive.clear();
+    _drivesSkippedWithNoKey.clear();
     _resetMetadataFetchCounts();
+    // A fresh listing of the account's drive key records for every sync,
+    // before any drive is looked at and before any early return: one kept
+    // from an earlier sync, or from Unlock, could miss a newer record.
+    _driveUnlocker.refreshKeyRecords();
 
     // Names a snapshot damaged before snapshots were read as UTF-8 - see
     // [DriveDao.repairMisdecodedNames]. Once per device, before anything
@@ -1349,6 +1661,7 @@ class _SyncRepository implements SyncRepository {
     final syncProgressController = MonotonicProgressSink();
 
     // Get the specific drive
+    _rewalksBeforeRead = _driveDao.rewalksSnapshot();
     final drive = await _driveDao.driveById(driveId: driveId).getSingleOrNull();
     if (drive == null) {
       yield syncProgressController.raise(SyncProgress.emptySyncCompleted());
@@ -1440,6 +1753,7 @@ class _SyncRepository implements SyncRepository {
           cancellationToken: token,
           skipPendingTxFetch:
               walletAddress != null && drive.ownerAddress != walletAddress,
+          walletAddress: walletAddress,
           onMetadataFetchProgress: reportMetadataFetchProgress,
         );
 
@@ -1482,6 +1796,22 @@ class _SyncRepository implements SyncRepository {
           syncProgress = syncProgressController.add(syncProgress);
         }
 
+        // A drive skipped for having no key was not synced: nothing was
+        // read, so nothing follows, and it is neither counted nor named as
+        // synced ("Synced just now" would be false).
+        if (_drivesSkippedWithNoKey.contains(driveId)) {
+          syncProgress = syncProgress.copyWith(
+            progress: _progressComplete,
+            statusMessage: null,
+            isIndeterminate: false,
+            metadataFetchesCompleted: 0,
+            metadataFetchesTotal: 0,
+          );
+          syncProgress = syncProgressController.add(syncProgress);
+          await syncProgressController.close();
+          return;
+        }
+
         // The walk is over however it went, so whatever it was allowed to
         // withhold while it had nothing to measure is given back here: a walk
         // that ended without ever reporting a fraction must not leave the bar
@@ -1500,7 +1830,7 @@ class _SyncRepository implements SyncRepository {
         syncProgress = syncProgressController.add(syncProgress);
 
         // Copy ghost folders for this drive only
-        for (final entry in _ghostFolders.entries) {
+        for (final entry in _ghostsOfDrivesReadInFull().entries) {
           if (entry.value.driveId == driveId) {
             driveGhostFolders[entry.key] = entry.value;
           }
@@ -1583,14 +1913,31 @@ class _SyncRepository implements SyncRepository {
           syncProgress = syncProgressController.add(syncProgress);
         }
 
-        // Get file revisions for this specific drive to scope transaction updates
-        final driveFileRevisions =
-            await _driveDao.db.fileRevisions.select().get();
+        // The drive's own transactions, to scope the status pass: its files'
+        // data and the metadata of every change to the drive, its folders and
+        // its files. Publish waits while that metadata is pending; with the
+        // data alone, the drive menu's "Sync this drive" left it waiting until
+        // the next full sync.
+        final db = _driveDao.db;
+        final driveFileRevisions = await (db.fileRevisions.select()
+              ..where((r) => r.driveId.equals(driveId)))
+            .get();
+        final folderMetadataTxIds = await (db.selectOnly(db.folderRevisions)
+              ..addColumns([db.folderRevisions.metadataTxId])
+              ..where(db.folderRevisions.driveId.equals(driveId)))
+            .map((row) => row.read(db.folderRevisions.metadataTxId)!)
+            .get();
+        final driveMetadataTxIds = await (db.selectOnly(db.driveRevisions)
+              ..addColumns([db.driveRevisions.metadataTxId])
+              ..where(db.driveRevisions.driveId.equals(driveId)))
+            .map((row) => row.read(db.driveRevisions.metadataTxId)!)
+            .get();
         reportLocalRead();
-        final driveDataTxIds = driveFileRevisions
-            .where((r) => r.driveId == driveId)
-            .map((r) => r.dataTxId)
-            .toSet();
+        final driveTxIds = {
+          for (final r in driveFileRevisions) ...[r.dataTxId, r.metadataTxId],
+          ...folderMetadataTxIds,
+          ...driveMetadataTxIds,
+        };
 
         final metadataTxsFromSnapshots =
             await SnapshotItemOnChain.getAllCachedTransactionIds();
@@ -1611,15 +1958,16 @@ class _SyncRepository implements SyncRepository {
         await _userPreferencesRepository.load();
         reportLocalRead();
 
+        final statusPass = statusPassTokenFor(token);
         try {
           await _updateTransactionStatusesForDrive(
             driveDao: _driveDao,
             arweave: _arweave,
-            driveDataTxIds: driveDataTxIds,
+            driveTxIds: driveTxIds,
             // Scope the gateway query to this drive's owner for selectivity.
             ownerAddress: drive.ownerAddress,
             txsIdsToSkip: confirmedFileTxIds,
-            cancellationToken: token,
+            cancellationToken: statusPass.token,
             onLocalProgress: (fraction) {
               syncProgress = syncProgress.copyWith(
                 progress: _phaseProgress(
@@ -1644,15 +1992,23 @@ class _SyncRepository implements SyncRepository {
               syncProgress = syncProgress.copyWith(isIndeterminate: active);
               syncProgress = syncProgressController.add(syncProgress);
             },
+            // See the same callback in [syncAllDrives].
+            onBatchTimedOut: () {
+              syncProgress = syncProgress.copyWith(statusPassTimedOut: true);
+              syncProgress = syncProgressController.add(syncProgress);
+            },
           ).timeout(
-            _txStatusUpdateTimeout,
+            _statusUpdateTimeout,
             onTimeout: () {
               token.checkCancellation();
               logger.w('Transaction status update timed out after '
-                  '${_txStatusUpdateTimeout.inSeconds}s for single drive');
+                  '${_statusUpdateTimeout.inSeconds}s for single drive');
+              // See the same branch in [syncAllDrives].
+              statusPass.token.cancel();
               syncProgress = syncProgress.copyWith(
                 statusMessage: 'Completing sync...',
                 isIndeterminate: false,
+                statusPassTimedOut: true,
               );
               syncProgress = syncProgressController.add(syncProgress);
             },
@@ -1663,6 +2019,8 @@ class _SyncRepository implements SyncRepository {
           }
           logger.w(
               'Failed to update transaction statuses for single drive, continuing: $e');
+        } finally {
+          statusPass.dispose();
         }
 
         // The gateway is done with, however that went. The phase closes on its
@@ -1696,6 +2054,19 @@ class _SyncRepository implements SyncRepository {
       } catch (e) {
         if (e is SyncCancelledException) {
           logger.i('Single drive sync cancelled');
+          // A stop after the watermark was raised leaves a finished drive,
+          // and the next sync starts above the files that called for its
+          // ghosts. See [_createGhostsForFinishedDrives].
+          if (_drivesWalkedToTheEnd.contains(driveId)) {
+            String? ownerAddress;
+            try {
+              ownerAddress = await wallet?.getAddress();
+            } catch (_) {}
+            await _createGhostsForFinishedDrives(
+              {driveId},
+              ownerAddress: ownerAddress,
+            );
+          }
           // Clear per-sync state to prevent leaking into subsequent runs
           driveGhostFolders.clear();
           _folderIds.clear();
@@ -1758,7 +2129,7 @@ class _SyncRepository implements SyncRepository {
   Future<void> _updateTransactionStatusesForDrive({
     required DriveDao driveDao,
     required ArweaveService arweave,
-    required Set<String> driveDataTxIds,
+    required Set<String> driveTxIds,
     String? ownerAddress,
     List<TxID> txsIdsToSkip = const [],
     SyncCancellationToken? cancellationToken,
@@ -1775,6 +2146,10 @@ class _SyncRepository implements SyncRepository {
     /// Called with true when the gateway confirmation loop begins and false
     /// when it is over. See [_updateTransactionStatuses].
     void Function(bool active)? onGatewayPhase,
+
+    /// Called when a batch of the gateway's answers ran out of time, so some
+    /// of its transactions stay pending though the pass as a whole finished.
+    void Function()? onBatchTimedOut,
   }) async {
     cancellationToken?.checkCancellation();
 
@@ -1794,7 +2169,7 @@ class _SyncRepository implements SyncRepository {
     final allPendingTxs = await driveDao.pendingTransactions().get();
     reportLocalRead();
     final drivePendingTxs =
-        allPendingTxs.where((tx) => driveDataTxIds.contains(tx.id)).toList();
+        allPendingTxs.where((tx) => driveTxIds.contains(tx.id)).toList();
 
     logger.i(
         'Loaded ${drivePendingTxs.length} pending transactions for drive (from ${allPendingTxs.length} total)');
@@ -1883,10 +2258,11 @@ class _SyncRepository implements SyncRepository {
               ownerOverrides: ownerOverrides,
               verifiedSink: verified)
           .timeout(
-        _txConfirmationBatchTimeout,
+        _statusBatchTimeout,
         onTimeout: () {
           logger.w('Individual transaction confirmation timeout; '
               'applying ${verified.length} confirmations resolved so far');
+          onBatchTimedOut?.call();
           return verified;
         },
       );
@@ -1950,8 +2326,11 @@ class _SyncRepository implements SyncRepository {
       onGatewayPhase?.call(false);
     }
 
-    // Mark skipped transactions as confirmed
+    // Mark skipped transactions as confirmed. Not by a pass already stopped:
+    // with every pending one in a snapshot there is no gateway batch above
+    // to notice the stop, and an abandoned pass must write nothing.
     if (txsIdsToSkip.isNotEmpty) {
+      cancellationToken?.checkCancellation();
       await driveDao.insertNewNetworkTransactions(
         txsIdsToSkip
             .map((txId) => NetworkTransactionsCompanion(
@@ -2048,7 +2427,22 @@ class _SyncRepository implements SyncRepository {
     bool forceRefresh = false,
     void Function(int read, int found)? onDriveRead,
     void Function(int unlocked, int total)? onDriveUnlocked,
+    bool askWalletAgain = false,
+    Iterable<String>? askWalletAgainFor,
   }) async {
+    // The user asked for this sync: every drive whose wallet prompt they
+    // cancelled earlier may ask again. Before joining a fetch in flight, so
+    // the request is honoured on the next pass even if this one is shared.
+    if (askWalletAgain) {
+      _driveUnlocker.session.forgetWalletDeclined();
+    } else if (askWalletAgainFor != null) {
+      final owner = await wallet.getAddress();
+      for (final driveId in askWalletAgainFor) {
+        _driveUnlocker.session
+            .forgetWalletDeclined(ownerAddress: owner, driveId: driveId);
+      }
+    }
+
     // Two callers that overlap share one fetch. A caller that arrives after
     // one has *finished* does not.
     //
@@ -2069,6 +2463,9 @@ class _SyncRepository implements SyncRepository {
       return _userDrivesUpdateFuture!;
     }
 
+    // Discovery decides from the account's drive key records, and the app
+    // runs it before a sync starts: a fresh listing for it too.
+    _driveUnlocker.refreshKeyRecords();
     final future = _doUpdateUserDrives(
       wallet: wallet,
       password: password,
@@ -2097,27 +2494,129 @@ class _SyncRepository implements SyncRepository {
     void Function(int read, int found)? onDriveRead,
     void Function(int unlocked, int total)? onDriveUnlocked,
   }) async {
+    await _resumeKeyChangesFor(wallet, cipherKey);
     // This syncs in the latest info on drives owned by the user and will be overwritten
     // below when the full sync process is ran.
     //
     // It also adds the encryption keys onto the drive models which isn't touched by the
     // later system.
-    final userDriveEntities = await _arweave.getUniqueUserDriveEntities(
+    //
+    // Each private drive is opened by a key the session already holds - in
+    // memory, or stored on this device under the profile key - before the
+    // sign-in password is tried, which may ask the wallet. A drive whose
+    // prompt was cancelled this session is not asked again here; see
+    // [updateUserDrives]'s `askWalletAgain`.
+    // A drive unlocked while this pass runs was read as locked by it.
+    final unlockGeneration = _driveUnlocker.session.unlockGeneration;
+
+    // The sign-in password is tried on every private drive here too, so a
+    // wallet that prompts gets the same small budget as at sign-in: drives
+    // whose signature is held cost nothing, and past the budget the rest stay
+    // locked for their own Unlock. No popup storm after a sign-in. A Wander
+    // that batch-signs spends one prompt on all of them.
+    //
+    // And none at all while that password is unproven: it opened none of the
+    // wallet's drives at sign-in and the user continued, so it is probably a
+    // typo, and asking the wallet to try it again - even in a sync the user
+    // started - would only cost prompts. The drives open with Unlock.
+    final address = await wallet.getAddress();
+    // While the sign-in password is unproven, a password that opened one of
+    // the user's drives this session (Create drive, Unlock) is tried instead.
+    //
+    // Someone who signed in with a browser wallet has no sign-in password at
+    // all (an empty one): only a password that opened one of their drives
+    // this session is tried, and with none, nothing is, and the wallet is
+    // never asked. Their drives open from the keys this device remembers, or
+    // with Unlock.
+    final signInUnproven = password.isEmpty ||
+        _driveUnlocker.session.signInPasswordProven(address) == false;
+    final checkedDrivePassword = signInUnproven
+        ? _driveUnlocker.session.provenDrivePassword(address)
+        : null;
+    // A wallet that prompts is never asked by discovery for a password other
+    // than the sign-in one: that one is tried at sign-in, where the person
+    // expects Wander to ask. A password from Create drive or Unlock opens only
+    // the drives whose signature is already held; for the rest, discovery
+    // would open a Wander window nobody asked for. They stay locked for their
+    // own Unlock.
+    final promptBudget = wallet is ArConnectWallet
+        ? WalletPromptBudget(signInUnproven ? 0 : WalletPromptBudget.perPass)
+        : null;
+    // The "Remember on this device" choice made with that other password.
+    final keepKeysOpenedByPassword = checkedDrivePassword == null ||
+        _driveUnlocker.session.provenDrivePasswordKeepsKeys(address);
+    final openedForSessionOnly = <String, DriveKey>{};
+
+    // Drives this device was told not to keep a key for: opened only by the
+    // person, never by the sign-in password.
+    final forgotten = await _driveDao.forgottenDriveIds();
+
+    final discovery = await _arweave.getUniqueUserDriveEntities(
       wallet,
       password,
       onDriveRead: onDriveRead,
       onDriveUnlocked: onDriveUnlocked,
+      // One Wander approval for every drive below that would ask it.
+      beforeResolvingPrivateDrives: wallet is ArConnectWallet
+          ? (drives) => _driveUnlocker.signForDiscovery(
+                wallet: wallet,
+                drives: drives,
+                storedKey: (driveId) =>
+                    _driveDao.getStoredDriveKey(driveId, cipherKey),
+                promptBudget: promptBudget,
+              )
+          : null,
+      resolvePrivateDriveKey: (driveTx, data) async {
+        final driveId = driveTx.getTag(EntityTag.driveId);
+        final attempt = await _driveUnlocker.resolveForDiscovery(
+          wallet: wallet,
+          driveTx: driveTx,
+          data: data,
+          password: checkedDrivePassword ?? password,
+          storedKey: (driveId) =>
+              _driveDao.getStoredDriveKey(driveId, cipherKey),
+          storedRing: (driveId) =>
+              _driveDao.getDriveKeyRing(driveId, profileKey: cipherKey),
+          mayAskWallet: false,
+          promptBudget: promptBudget,
+          forgotten: forgotten.contains(driveId),
+        );
+        // Opened by the password just now, not by a key already held.
+        if (attempt.opened &&
+            attempt.passwordInfo != null &&
+            !keepKeysOpenedByPassword &&
+            driveId != null) {
+          openedForSessionOnly[driveId] = attempt.key!;
+        }
+        return attempt;
+      },
     );
+
+    // Before the rows are written, so none of them stores these keys.
+    for (final entry in openedForSessionOnly.entries) {
+      await _driveDao.keepDriveKeyForSession(
+          driveId: entry.key, driveKey: entry.value, profileKey: cipherKey);
+    }
+
+    final walletAddress = await wallet.getAddress();
 
     // From the listing the call above just made. Cached only: if a finished
     // sync has cleared it since, stored dates are left alone this pass.
-    final creationTimes =
-        _arweave.cachedUserDriveCreationTimes(await wallet.getAddress());
+    final creationTimes = _arweave.cachedUserDriveCreationTimes(walletAddress);
 
     await _driveDao.updateUserDrives(
-      userDriveEntities,
+      discovery.drives,
       cipherKey,
       creationTimes: creationTimes,
+    );
+
+    // Listed, never written: a locked drive has no name or root folder to
+    // write, and a row without them is a drive everything else would read.
+    // See [LockedDrive].
+    _driveUnlocker.session.setLockedDrives(
+      walletAddress,
+      discovery.lockedDrives,
+      since: unlockGeneration,
     );
   }
 
@@ -2203,6 +2702,10 @@ class _SyncRepository implements SyncRepository {
     /// when it is over. Nothing in here can measure that loop, so the bar is
     /// told to stop pretending to for its duration.
     void Function(bool active)? onGatewayPhase,
+
+    /// Called when a batch of the gateway's answers ran out of time, so some
+    /// of its transactions stay pending though the pass as a whole finished.
+    void Function()? onBatchTimedOut,
   }) async {
     // Check for cancellation at the start
     cancellationToken?.checkCancellation();
@@ -2333,10 +2836,11 @@ class _SyncRepository implements SyncRepository {
               ownerOverrides: ownerOverrides,
               verifiedSink: verified)
           .timeout(
-        _txConfirmationBatchTimeout,
+        _statusBatchTimeout,
         onTimeout: () {
           logger.w('Individual transaction confirmation timeout; '
               'applying ${verified.length} confirmations resolved so far');
+          onBatchTimedOut?.call();
           return verified;
         },
       );
@@ -2408,7 +2912,10 @@ class _SyncRepository implements SyncRepository {
       onGatewayPhase?.call(false);
     }
 
+    // As in [_updateTransactionStatusesForDrive]: a stopped pass writes
+    // nothing, these included.
     if (txsIdsToSkip.isNotEmpty) {
+      cancellationToken?.checkCancellation();
       await driveDao.insertNewNetworkTransactions(
         txsIdsToSkip
             .map((txId) => NetworkTransactionsCompanion(
@@ -2460,9 +2967,11 @@ class _SyncRepository implements SyncRepository {
     required String ownerAddress,
     required String privacy,
     required SecretKey? driveKey,
+    required DriveKeyRing? ring,
     required int lastBlockHeight,
     required int currentBlockHeight,
     required bool syncDeep,
+    required bool heldForKeys,
     required SyncCancellationToken token,
   }) async {
     // Before anything is fetched. This runs ahead of the fetch loop's own
@@ -2484,6 +2993,9 @@ class _SyncRepository implements SyncRepository {
     final resolved = DriveStateProtection.forDrive(
       privacy: privacy,
       driveKey: driveKey,
+      // A drive whose password changed: its artifact is opened with the key
+      // its tag names, and its rows' key ids are checked against these.
+      ring: ring,
     );
 
     if (resolved.isRefused) {
@@ -2511,6 +3023,31 @@ class _SyncRepository implements SyncRepository {
     if (syncDeep) {
       logger.i('${DriveStateOutcomeReporter.logPrefix} $driveId: deep sync, so '
           'the artifact is not read and the whole range is walked');
+      return lastBlockHeight;
+    }
+
+    // A drive held for entities its key doesn't open has its position just
+    // below them, so the walk reads them again. An artifact covering past
+    // them would start the walk above them, and they would never be read:
+    // not even once the newer password is entered. An artifact can claim
+    // their blocks and still leave them out, so nothing in it can say
+    // otherwise. The hold is on disk (drives_held_for_keys), so a restart
+    // does not lift it.
+    if (heldForKeys) {
+      logger.i('${DriveStateOutcomeReporter.logPrefix} $driveId: has entities '
+          'its key does not open, so the artifact is not read and the walk '
+          'starts below them');
+      return lastBlockHeight;
+    }
+
+    // Revisions whose contents key isn't known yet are matched only by
+    // reading their history again. An artifact would start the walk at its
+    // Block-End, above them, and its own copies of them don't replace the
+    // stored rows: they'd stay unmatched. So the whole range is walked.
+    if (await _driveDao.hasUnmatchedDataKeys(driveId)) {
+      logger.i('${DriveStateOutcomeReporter.logPrefix} $driveId: has files '
+          'whose contents key is not matched yet, so the artifact is not read '
+          'and the whole range is walked');
       return lastBlockHeight;
     }
 
@@ -2556,6 +3093,21 @@ class _SyncRepository implements SyncRepository {
     }
   }
 
+  /// The drives [_syncDrive] left alone this sync because no key opens them.
+  /// Not synced, so never counted or named as synced.
+  final Set<String> _drivesSkippedWithNoKey = {};
+
+  /// Whether [drive] is private and this device holds no key for it. A key
+  /// that can't be read is not this: that drive is synced, and fails.
+  Future<bool> _hasNoKey(Drive drive, SecretKey cipherKey) async {
+    if (!drive.isPrivate) return false;
+    try {
+      return await _driveDao.getDriveKey(drive.id, cipherKey) == null;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Stream<double> _syncDrive(
     String driveId, {
     SecretKey? cipherKey,
@@ -2568,6 +3120,9 @@ class _SyncRepository implements SyncRepository {
     List<SnapshotEntityTransaction>? prefetchedSnapshots,
     bool skipPendingTxFetch = false,
 
+    /// Who is signed in: ghost folders are only made in their own drives.
+    String? walletAddress,
+
     /// The caller asked to rebuild this drive from the chain rather than
     /// resume from where it left off. Both deep entry points already express
     /// that by passing `lastBlockHeight: 0`, but a height alone cannot say
@@ -2577,6 +3132,9 @@ class _SyncRepository implements SyncRepository {
     void Function()? onMetadataFetchProgress,
   }) async* {
     final token = cancellationToken ?? SyncCancellationToken();
+    final before = _rewalksBeforeRead;
+    _rewalksAtStartByDrive[driveId] =
+        before != null ? before[driveId] : _driveDao.rewalksOf(driveId);
 
     /// Variables to count the current drive's progress information
     final drive = await _driveDao.driveById(driveId: driveId).getSingle();
@@ -2585,11 +3143,21 @@ class _SyncRepository implements SyncRepository {
     logger.i('Syncing drive: ${drive.id}');
 
     DriveKey? driveKey;
+    DriveKeyRing? ring;
 
     if (drive.isPrivate) {
       // Only sync private drives when the user is logged in.
       if (cipherKey != null) {
         driveKey = await _driveDao.getDriveKey(drive.id, cipherKey);
+
+        // Nothing to decrypt it with: see [syncAllDrives]. Its watermark is
+        // left where it is.
+        if (driveKey == null) {
+          logger.w('Not syncing ${drive.id}: a private drive with no key on '
+              'this device');
+          _drivesSkippedWithNoKey.add(drive.id);
+          return;
+        }
       } else {
         driveKey = await _driveDao.getDriveKeyFromMemory(drive.id);
 
@@ -2597,27 +3165,69 @@ class _SyncRepository implements SyncRepository {
           throw StateError('Drive key not found');
         }
       }
+      // Every key this device holds, so an item written under an earlier key
+      // (or a later one this device has) still opens.
+      Object? ringError;
+      try {
+        ring = await _driveDao.getDriveKeyRing(drive.id, profileKey: cipherKey);
+      } catch (e) {
+        ringError = e;
+      }
+      if (ring == null) {
+        // The key above alone is every key of a drive whose password never
+        // changed. Of one that changed it is not: rows it opened would be
+        // recorded as under the original key, which they are not. That
+        // drive fails this sync instead, its watermark where it was.
+        if (await _driveDao.hasKeyVersions(drive.id)) {
+          throw StateError('The keys of ${drive.id} did not load: $ringError');
+        }
+        logger.w('Syncing ${drive.id} with its one key: $ringError');
+      }
     }
 
     // The first of the three sources §5 composes: whatever the artifact
     // covered, the snapshot and GraphQL passes below need not. Off by default,
     // never on a deep sync, and every failure inside is a fallback - so this
     // can only ever move the start of the work below forward.
-    final syncFromBlockHeight = await _readDriveStateArtifact(
-      driveId: driveId,
-      ownerAddress: ownerAddress,
-      privacy: drive.privacy,
-      driveKey: driveKey?.key,
-      lastBlockHeight: lastBlockHeight,
-      currentBlockHeight: currentBlockHeight,
-      syncDeep: syncDeep,
-      token: token,
-    );
+    // Held for transactions its key didn't open (drives_held_for_keys):
+    // neither an artifact nor a snapshot may take the walk past them, since
+    // either can claim their blocks and leave them out. A deep sync starts
+    // the drive over, holds included: it is the way out of a hold on a
+    // transaction no gateway will ever serve again.
+    final heldTxIds =
+        syncDeep ? <String, String>{} : await _driveDao.heldTxs(driveId);
+    final heldForKeys = heldTxIds.isNotEmpty;
+    if (heldForKeys) {
+      _heldTxIdsAtStartByDrive[driveId] = heldTxIds;
+    } else {
+      _heldTxIdsAtStartByDrive.remove(driveId);
+    }
 
-    // And again after: the artifact read is the longest thing that can happen
-    // before the fetch loop starts, so a cancel arriving during it is observed
-    // here rather than after the first page of GraphQL.
-    token.checkCancellation();
+    final int syncFromBlockHeight;
+    try {
+      syncFromBlockHeight = await _readDriveStateArtifact(
+        driveId: driveId,
+        ownerAddress: ownerAddress,
+        privacy: drive.privacy,
+        driveKey: driveKey?.key,
+        ring: ring,
+        lastBlockHeight: lastBlockHeight,
+        currentBlockHeight: currentBlockHeight,
+        syncDeep: syncDeep,
+        heldForKeys: heldForKeys,
+        token: token,
+      );
+
+      // And again after: the artifact read is the longest thing that can
+      // happen before the fetch loop starts, so a cancel arriving during it
+      // is observed here rather than after the first page of GraphQL.
+      token.checkCancellation();
+    } catch (_) {
+      // The artifact may have imported, and moved the drive on, after a key
+      // sent it back to the start.
+      await _keepRewalk(drive.id, currentBlockHeight);
+      rethrow;
+    }
 
     final fetchPhaseStartDT = DateTime.now();
 
@@ -2631,7 +3241,7 @@ class _SyncRepository implements SyncRepository {
 
     // Wrap snapshot processing in try/finally to ensure disposal
     try {
-      if (_configService.config.enableSyncFromSnapshot) {
+      if (_configService.config.enableSyncFromSnapshot && !heldForKeys) {
         // Use prefetched snapshots if available (batched query),
         // otherwise fall back to per-drive query
         final source = prefetchedSnapshots != null ? 'prefetched' : 'per-drive';
@@ -2807,6 +3417,7 @@ class _SyncRepository implements SyncRepository {
             transactions: List.from(transactionBuffer),
             drive: drive,
             driveKey: driveKey?.key,
+            ring: ring,
             currentBlockHeight: currentBlockHeight,
             lastBlockHeight: lastBlockHeight,
             transactionParseBatchSize: transactionParseBatchSize,
@@ -2848,6 +3459,7 @@ class _SyncRepository implements SyncRepository {
             transactions: transactionBuffer,
             drive: drive,
             driveKey: driveKey?.key,
+            ring: ring,
             currentBlockHeight: currentBlockHeight,
             lastBlockHeight: lastBlockHeight,
             transactionParseBatchSize: transactionParseBatchSize,
@@ -2868,34 +3480,6 @@ class _SyncRepository implements SyncRepository {
 
       logger.d(
           'Done processing all $totalTransactionsProcessed transactions - ${gqlDriveHistory.driveId}');
-
-      // The watermark says every row below it is stored, so it is raised once,
-      // here, after the last chunk has committed. It used to be raised inside
-      // the parse, on any page shorter than the batch: the last page of every
-      // 1000-transaction chunk whenever the batch size does not divide 1000
-      // (it is 200 shared between the drives left to sync), or any page with
-      // a skipped entity, and before that page's own rows were written. A sync
-      // that stopped after that point - a closed tab, a cancel, a failed
-      // fetch - left the drive claiming the tip without the rest of its
-      // history, and later syncs re-read only the look-back below it. A drive
-      // state artifact published from such a drive carried the same claim.
-      //
-      // Only when something was processed, as before: a sync that found no
-      // transactions leaves the watermark where it was. Counted as received:
-      // every one received went into a chunk, and every chunk has committed
-      // by here. `totalTransactionsProcessed` undercounts, since the batch
-      // processor empties the final chunk's list before it is added. `isHidden` is no
-      // longer rewritten with the value from the start of this sync, which
-      // could only undo a hide or unhide applied since. The sync cursor is
-      // reset to pick up files from other instances of the app (a different
-      // tab, window or device).
-      if (totalTransactionsReceived > 0) {
-        await _driveDao.writeToDrive(DrivesCompanion(
-          id: Value(drive.id),
-          lastBlockHeight: Value(currentBlockHeight),
-          syncCursor: const Value(null),
-        ));
-      }
 
       txFechedCallback?.call(drive.id, gqlDriveHistory.txCount);
 
@@ -2920,7 +3504,9 @@ class _SyncRepository implements SyncRepository {
         final localPending =
             await _driveDao.pendingTransactionsForDrive(driveId: driveId).get();
 
-        if (localPending.isEmpty) {
+        // A held drive is asked even with none of its own pending: what
+        // held it may be another device's upload, not yet mined.
+        if (localPending.isEmpty && !heldForKeys) {
           logger.d(
               'No locally pending transactions for drive ${drive.id}, skipping GQL query');
         } else {
@@ -2948,6 +3534,7 @@ class _SyncRepository implements SyncRepository {
                   transactions: pendingTxBatch,
                   drive: drive,
                   driveKey: driveKey?.key,
+                  ring: ring,
                   currentBlockHeight: currentBlockHeight,
                   lastBlockHeight: lastBlockHeight,
                   transactionParseBatchSize: transactionParseBatchSize,
@@ -2959,7 +3546,8 @@ class _SyncRepository implements SyncRepository {
               }
             }
           } catch (e) {
-            // Log but don't rethrow - pending tx fetch is best-effort
+            // Log but don't rethrow - pending tx fetch is best-effort. A
+            // drive held for its key stays held: what held it is not read.
             logger.w(
                 'Error fetching pending transactions for drive ${drive.id}: $e');
           }
@@ -2968,6 +3556,100 @@ class _SyncRepository implements SyncRepository {
             logger.i(
                 'Processed $pendingTransactionCount pending transactions for drive ${drive.name}');
           }
+        }
+      }
+
+      // The watermark says every row below it is stored, so it is raised once,
+      // here, after the last chunk and the pending transactions have committed. It used to be raised inside
+      // the parse, on any page shorter than the batch: the last page of every
+      // 1000-transaction chunk whenever the batch size does not divide 1000
+      // (it is 200 shared between the drives left to sync), or any page with
+      // a skipped entity, and before that page's own rows were written. A sync
+      // that stopped after that point - a closed tab, a cancel, a failed
+      // fetch - left the drive claiming the tip without the rest of its
+      // history, and later syncs re-read only the look-back below it. A drive
+      // state artifact published from such a drive carried the same claim.
+      //
+      // Only when something was processed, as before: a sync that found no
+      // transactions leaves the watermark where it was. Counted as received:
+      // every one received went into a chunk, and every chunk has committed
+      // by here. `totalTransactionsProcessed` undercounts, since the batch
+      // processor empties the final chunk's list before it is added. `isHidden` is no
+      // longer rewritten with the value from the start of this sync, which
+      // could only undo a hide or unhide applied since. The sync cursor is
+      // reset to pick up files from other instances of the app (a different
+      // tab, window or device).
+      //
+      // Never when the drive has entities that need a drive key this device
+      // doesn't hold, in its history or among its pending transactions: its
+      // position stays where it was, so the next sync reads them again, and
+      // it is not counted as walked to the end.
+      //
+      // Nor is it left above them: a sync later in this session starts at
+      // the saved position itself, without the look-back of the first, and
+      // would never read them again. The position goes down to just below
+      // the lowest of them; a drive never synced keeps no position.
+      //
+      // What held the drive when this sync began holds it still unless this
+      // sync read it and opened it: a read that failed, a page that never
+      // came, a pending pass that was skipped, all leave it held.
+      final opened = _openedTxIdsByDrive[drive.id] ?? const <String>{};
+      final carried = {
+        for (final held in heldTxIds.entries)
+          if (!opened.contains(held.key)) held.key: held.value,
+      };
+      if (carried.isNotEmpty) {
+        final unopenedNow = _unopenedKeyedTxIdsByDrive.putIfAbsent(
+            drive.id, () => <String, String>{});
+        // The key ID this sync read wins over the one stored: a hold kept
+        // from schema 34 has none yet.
+        for (final held in carried.entries) {
+          unopenedNow.putIfAbsent(held.key, () => held.value);
+        }
+      }
+      final unopened = _unopenedKeyedTxIdsByDrive[drive.id];
+      if (unopened != null) {
+        logger.w('Drive ${drive.id} has ${unopened.length} entities written '
+            'with a drive key this device does not hold; its sync position '
+            'is not moved past them');
+        await _lowerPositionBelowUnread(drive.id);
+        // After the position: a stop between the two then leaves a lower
+        // position and no hold, and the next sync finds them again. The
+        // other order could leave a hold above what it holds, for good.
+        await _driveDao.setHeldTxs(drive.id, unopened);
+      } else {
+        // While it was held, no ghost folder was made for it: a folder it
+        // seemed to lack might have been one of the entities that held it.
+        // Those files came before the walk's start, so this sync didn't meet
+        // them again: their missing folders are found in what is stored.
+        // Written before the hold goes, so a stop between the two leaves the
+        // hold, and the next sync does this again.
+        if (heldForKeys) {
+          final ghosts = {
+            for (final folderId
+                in await _driveDao.missingParentFolderIds(drive.id))
+              folderId: GhostFolder(folderId: folderId, driveId: drive.id),
+          };
+          await createGhosts(
+            driveDao: _driveDao,
+            ghostFolders: ghosts,
+            ownerAddress: walletAddress,
+          );
+          ghosts.keys.forEach(_ghostFolders.remove);
+        }
+        await _driveDao.setHeldTxs(drive.id, const {});
+        _heldTxIdsAtStartByDrive.remove(drive.id);
+        if (totalTransactionsReceived > 0) {
+          final walked = _positionAfterSync(drive.id, currentBlockHeight);
+          // Not past what could not be read: the next sync tries it again.
+          final unread = _lowestUnreadHeight(drive.id);
+          await _driveDao.writeToDrive(DrivesCompanion(
+            id: Value(drive.id),
+            lastBlockHeight: Value(
+                unread == null ? walked : min(walked, max(unread - 1, 0))),
+            syncCursor: const Value(null),
+          ));
+          _drivesWalkedToTheEnd.add(drive.id);
         }
       }
 
@@ -3003,7 +3685,45 @@ class _SyncRepository implements SyncRepository {
 
       // Always dispose snapshot cache, even on error or cancellation
       await SnapshotItemOnChain.dispose(drive.id);
+
+      // However this sync ends: walked nothing, cancelled, or failed.
+      await _keepRewalk(drive.id, currentBlockHeight);
       logger.d('Disposed snapshot cache for drive ${drive.id}');
+    }
+  }
+
+  /// Writes the ghost folders of the drives that finished before a stop.
+  ///
+  /// A drive that finished has raised its watermark, so the next sync reads
+  /// only what came after it and never meets the files that called for these
+  /// ghosts again. Dropping them on a stop left those files with no folder to
+  /// sit in for good. A drive that did not finish keeps its old watermark and
+  /// finds its ghosts again when the next sync redoes it, so its own are left.
+  ///
+  /// Best effort: a stop must end as a stop, whatever happens here.
+  Future<void> _createGhostsForFinishedDrives(
+    Iterable<String> finishedDriveIds, {
+    String? ownerAddress,
+  }) async {
+    final finished = finishedDriveIds.toSet();
+    final ghosts = {
+      for (final entry in _ghostsOfDrivesReadInFull().entries)
+        if (finished.contains(entry.value.driveId)) entry.key: entry.value,
+    };
+    if (ghosts.isEmpty) return;
+
+    try {
+      await createGhosts(
+        driveDao: _driveDao,
+        ghostFolders: ghosts,
+        ownerAddress: ownerAddress,
+      );
+      for (final folderId in ghosts.keys) {
+        _ghostFolders.remove(folderId);
+      }
+    } catch (e) {
+      logger.w('Could not write the ghost folders of drives that finished '
+          'before the stop: $e');
     }
   }
 
@@ -3013,6 +3733,7 @@ class _SyncRepository implements SyncRepository {
     required List<DriveEntityHistoryTransactionModel> transactions,
     required Drive drive,
     required SecretKey? driveKey,
+    required DriveKeyRing? ring,
     required int currentBlockHeight,
     required int lastBlockHeight,
     required int transactionParseBatchSize,
@@ -3045,12 +3766,14 @@ class _SyncRepository implements SyncRepository {
       transactions: transactions,
       drive: drive,
       driveKey: driveKey,
+      ring: ring,
       currentBlockHeight: currentBlockHeight,
       lastBlockHeight: lastBlockHeight,
       batchSize: transactionParseBatchSize,
       snapshotDriveHistory: snapshotDriveHistory,
       ownerAddress: ownerAddress,
       onMetadataFetchProgress: onMetadataFetchProgress,
+      cancellationToken: cancellationToken,
     )) {
       // Progress is handled in the main loop; what this consumes it for is the
       // chance to stop.
@@ -3072,6 +3795,7 @@ class _SyncRepository implements SyncRepository {
     required List<DriveEntityHistoryTransactionModel> transactions,
     required Drive drive,
     required SecretKey? driveKey,
+    required DriveKeyRing? ring,
     required int lastBlockHeight,
     required int currentBlockHeight,
     required int batchSize,
@@ -3086,6 +3810,12 @@ class _SyncRepository implements SyncRepository {
     /// only the sync that is running owns the sink these numbers go out on -
     /// and `syncDriveById` walks a drive with no sink at all.
     void Function()? onMetadataFetchProgress,
+
+    /// Stops the batch's metadata fetches as well as the batches after it.
+    /// Checking only between batches left a stop waiting for every fetch of
+    /// the batch in hand - a hundred or more round trips per drive, which was
+    /// most of the ten to twenty seconds Stop used to take.
+    SyncCancellationToken? cancellationToken,
   }) async* {
     final numberOfDriveEntitiesToParse = transactions.length;
     var numberOfDriveEntitiesParsed = 0;
@@ -3097,7 +3827,8 @@ class _SyncRepository implements SyncRepository {
       await _driveDao.writeToDrive(
         DrivesCompanion(
           id: Value(drive.id),
-          lastBlockHeight: Value(currentBlockHeight),
+          lastBlockHeight:
+              Value(_positionAfterSync(drive.id, currentBlockHeight)),
           syncCursor: const Value(null),
         ),
       );
@@ -3112,40 +3843,50 @@ class _SyncRepository implements SyncRepository {
       'no. of entities in drive with id ${drive.id} to be parsed are: $numberOfDriveEntitiesToParse\n',
     );
 
+    // Key IDs the person chose to ignore here (Ignore these): items under
+    // them don't hold the drive.
+    final ignoredKeyIds = await _driveDao.ignoredKeyIds(drive.id);
+
     // Pre-load all latest/oldest revisions for this drive into maps.
     // Replaces thousands of individual DB queries with 4 bulk queries.
-    final isFirstSync =
-        drive.lastBlockHeight == null || drive.lastBlockHeight == 0;
+    // [drive] was read before the sync began. On a first sync a drive state
+    // artifact may since have landed rows and a watermark; those rows are
+    // what the walk must compare against, or an older revision mined late
+    // would read as a file's first and replace the imported entry.
+    var watermark = drive.lastBlockHeight ?? 0;
+    if (watermark == 0) {
+      watermark =
+          (await _driveDao.driveById(driveId: drive.id).getSingleOrNull())
+                  ?.lastBlockHeight ??
+              0;
+    }
+    // Loaded even at block 0: a drive sent back to the start to match a
+    // key (DriveDao.putDriveKeyRing) still holds its rows, and a walk that
+    // didn't compare against them would store every revision again. On a
+    // drive with none the queries return nothing.
 
-    final latestFileRevisionsCache = isFirstSync
-        ? <String, FileRevisionsCompanion>{}
-        : <String, FileRevisionsCompanion>{
-            for (final e
-                in (await _driveDao.getAllLatestFileRevisionsMap(drive.id))
-                    .entries)
-              e.key: e.value.toCompanion(true),
-          };
+    final latestFileRevisionsCache = <String, FileRevisionsCompanion>{
+      for (final e
+          in (await _driveDao.getAllLatestFileRevisionsMap(drive.id)).entries)
+        e.key: e.value.toCompanion(true),
+    };
 
-    final latestFolderRevisionsCache = isFirstSync
-        ? <String, FolderRevisionsCompanion>{}
-        : <String, FolderRevisionsCompanion>{
-            for (final e
-                in (await _driveDao.getAllLatestFolderRevisionsMap(drive.id))
-                    .entries)
-              e.key: e.value.toCompanion(true),
-          };
+    final latestFolderRevisionsCache = <String, FolderRevisionsCompanion>{
+      for (final e
+          in (await _driveDao.getAllLatestFolderRevisionsMap(drive.id)).entries)
+        e.key: e.value.toCompanion(true),
+    };
 
     // Oldest revision maps — immutable during processing since inserting
     // newer revisions doesn't change the oldest.
-    final oldestFileRevisionsCache = isFirstSync
-        ? <String, FileRevision>{}
-        : await _driveDao.getAllOldestFileRevisionsMap(drive.id);
+    final oldestFileRevisionsCache =
+        await _driveDao.getAllOldestFileRevisionsMap(drive.id);
 
-    final oldestFolderRevisionsCache = isFirstSync
-        ? <String, FolderRevision>{}
-        : await _driveDao.getAllOldestFolderRevisionsMap(drive.id);
+    final oldestFolderRevisionsCache =
+        await _driveDao.getAllOldestFolderRevisionsMap(drive.id);
 
-    if (!isFirstSync) {
+    if (latestFileRevisionsCache.isNotEmpty ||
+        latestFolderRevisionsCache.isNotEmpty) {
       logger.d('Pre-loaded revision caches: '
           '${latestFileRevisionsCache.length} files, '
           '${latestFolderRevisionsCache.length} folders');
@@ -3161,6 +3902,7 @@ class _SyncRepository implements SyncRepository {
             driveKey,
             lastBlockHeight,
             driveId: drive.id,
+            ring: ring,
             ownerAddress: ownerAddress,
             currentBlockHeight: currentBlockHeight,
             // The count of what is *done*, as each one finishes - not what has
@@ -3171,14 +3913,48 @@ class _SyncRepository implements SyncRepository {
               _metadataFetchesCompleted++;
               onMetadataFetchProgress?.call();
             },
+            cancellationToken: cancellationToken,
           );
 
-          _recordSkippedEntities(drive.id, entityHistory.skippedTxIds);
+          _recordSkippedEntities(drive.id, entityHistory.skippedTxIds,
+              lowestHeight: entityHistory.lowestSkippedHeight);
+          // Items under a key ID the person chose to ignore hold nothing.
+          final unopenedKeyed = {
+            for (final tx in entityHistory.unopenedKeyed.entries)
+              if (!ignoredKeyIds.contains(tx.value)) tx.key: tx.value,
+          };
+          _recordUnopenedKeyedEntities(
+            drive.id,
+            unopenedKeyed,
+            // Lowest of all, ignored ones included: lower is only safer.
+            lowestHeight: entityHistory.lowestUnopenedKeyedHeight,
+          );
+          // Stored now, not only when the drive's sync ends: a later batch
+          // that fails would otherwise lose them, and the next sync, not
+          // held, could take a drive state file or snapshot past them. Added
+          // to, never replaced; the end of the sync stores the exact set.
+          // Kept even if this batch's own write rolls back.
+          if (unopenedKeyed.isNotEmpty) {
+            await _lowerPositionBelowUnread(drive.id);
+            await _driveDao.addHeldTxs(drive.id, unopenedKeyed);
+          }
 
           // Create entries for all the new revisions of file and folders in this drive.
           final newEntities = entityHistory.blockHistory
               .map((b) => b.entities)
               .expand((entities) => entities);
+
+          // Held transactions this batch opened. They count as read only
+          // once the batch has committed, like the tally below: a batch that
+          // rolled back stored nothing.
+          final held = _heldTxIdsAtStartByDrive[drive.id];
+          final openedHeld = held == null
+              ? const <String>{}
+              : {
+                  for (final entity in newEntities)
+                    if (entity != null && held.containsKey(entity.txId))
+                      entity.txId,
+                };
 
           numberOfDriveEntitiesParsed += items.length - newEntities.length;
 
@@ -3189,18 +3965,28 @@ class _SyncRepository implements SyncRepository {
           var committed = false;
           try {
             await _driveDao.runTransaction(() async {
+              // Every drive's batch commits through the one database, one at
+              // a time. A stop that lands while this one waits its turn
+              // writes nothing: the drive keeps its old watermark and the next
+              // sync reads the batch again. Without this each drive queued
+              // behind another committed anyway, and Stop waited for them all
+              // in turn.
+              cancellationToken?.checkCancellation();
               final latestDriveRevision = await _addNewDriveEntityRevisions(
                 newEntities: newEntities.whereType<DriveEntity>(),
+                recovered: openedHeld,
               );
               final latestFolderRevisions = await _addNewFolderEntityRevisions(
                 driveId: drive.id,
                 newEntities: newEntities.whereType<FolderEntity>(),
                 latestRevisionsCache: latestFolderRevisionsCache,
+                recovered: openedHeld,
               );
               final latestFileRevisions = await _addNewFileEntityRevisions(
                 driveId: drive.id,
                 newEntities: newEntities.whereType<FileEntity>(),
                 latestRevisionsCache: latestFileRevisionsCache,
+                recovered: openedHeld,
               );
 
               for (final entity in latestFileRevisions) {
@@ -3262,6 +4048,11 @@ class _SyncRepository implements SyncRepository {
               latestFileRevisions.clear();
             });
             committed = true;
+            if (openedHeld.isNotEmpty) {
+              _openedTxIdsByDrive
+                  .putIfAbsent(drive.id, () => <String>{})
+                  .addAll(openedHeld);
+            }
           } finally {
             if (committed) {
               _commitSyncedEntities();
@@ -3280,6 +4071,7 @@ class _SyncRepository implements SyncRepository {
   /// and returns the latest revision.
   Future<DriveRevisionsCompanion?> _addNewDriveEntityRevisions({
     required Iterable<DriveEntity> newEntities,
+    Set<String> recovered = const {},
   }) async {
     DriveRevisionsCompanion? latestRevision;
 
@@ -3289,6 +4081,18 @@ class _SyncRepository implements SyncRepository {
           .latestDriveRevisionByDriveId(driveId: entity.id!)
           .getSingleOrNull()
           .then((r) => r?.toCompanion(true));
+
+      if (recovered.contains(entity.txId) &&
+          _isEarlier(entity.createdAt, latestRevision?.dateCreated.value)) {
+        final previous = await _driveDao.driveRevisionBefore(
+            driveId: entity.id!, before: entity.createdAt);
+        final action = entity.getPerformedRevisionAction(previous);
+        if (action != null &&
+            entity.createdAt.isBefore(latestRevision!.dateCreated.value)) {
+          newRevisions.add(entity.toRevisionCompanion(performedAction: action));
+        }
+        continue;
+      }
 
       final revisionPerformedAction =
           entity.getPerformedRevisionAction(latestRevision);
@@ -3323,11 +4127,15 @@ class _SyncRepository implements SyncRepository {
     required String driveId,
     required Iterable<FileEntity> newEntities,
     required Map<String, FileRevisionsCompanion> latestRevisionsCache,
+    Set<String> recovered = const {},
   }) async {
     // The latest file revisions, keyed by their entity ids.
     final latestRevisions = <String, FileRevisionsCompanion>{};
 
     final newRevisions = <FileRevisionsCompanion>[];
+    // Revisions stored as unmatched that this read matched: metadata
+    // transaction id to the key id found (DriveDao.putDriveKeyRing).
+    final rematched = <String, String>{};
     for (final entity in newEntities) {
       if (!latestRevisions.containsKey(entity.id) &&
           entity.parentFolderId != null) {
@@ -3336,6 +4144,36 @@ class _SyncRepository implements SyncRepository {
         if (cached != null) {
           latestRevisions[entity.id!] = cached;
         }
+      }
+
+      final matched = entity.dataDriveKeyId;
+      if (matched != null && matched != FileEntity.dataKeyUnmatched) {
+        rematched[entity.txId] = matched;
+        // The same revision, already current: the entry is rebuilt from it.
+        final latest = latestRevisions[entity.id];
+        if (latest != null &&
+            latest.metadataTxId.value == entity.txId &&
+            latest.dataDriveKeyId.present &&
+            latest.dataDriveKeyId.value == FileEntity.dataKeyUnmatched) {
+          final upgraded = latest.copyWith(dataDriveKeyId: Value(matched));
+          latestRevisions[entity.id!] = upgraded;
+          latestRevisionsCache[entity.id!] = upgraded;
+        }
+      }
+
+      if (recovered.contains(entity.txId) &&
+          _isEarlier(entity.createdAt,
+              latestRevisions[entity.id]?.dateCreated.value)) {
+        entity.parentFolderId = entity.parentFolderId ?? rootPath;
+        final previous = await _driveDao.fileRevisionBefore(
+            driveId: driveId, fileId: entity.id!, before: entity.createdAt);
+        final action = entity.getPerformedRevisionAction(previous);
+        if (action != null &&
+            entity.createdAt
+                .isBefore(latestRevisions[entity.id]!.dateCreated.value)) {
+          newRevisions.add(entity.toRevisionCompanion(performedAction: action));
+        }
+        continue;
       }
 
       final revisionPerformedAction =
@@ -3379,6 +4217,7 @@ class _SyncRepository implements SyncRepository {
     );
     await _driveDao.insertNewFileRevisions(newRevisions);
     await _driveDao.insertNewNetworkTransactions(newNetworkTransactions);
+    await _driveDao.matchUnmatchedDataKeys(driveId, rematched);
 
     _recordSyncedEntities(driveId, newRevisions.map((r) => r.fileId.value));
 
@@ -3391,6 +4230,7 @@ class _SyncRepository implements SyncRepository {
     required String driveId,
     required Iterable<FolderEntity> newEntities,
     required Map<String, FolderRevisionsCompanion> latestRevisionsCache,
+    Set<String> recovered = const {},
   }) async {
     _folderIds.addAll(newEntities.map((e) => e.id!));
     // The latest folder revisions, keyed by their entity ids.
@@ -3404,6 +4244,20 @@ class _SyncRepository implements SyncRepository {
         if (cached != null) {
           latestRevisions[entity.id!] = cached;
         }
+      }
+
+      if (recovered.contains(entity.txId) &&
+          _isEarlier(entity.createdAt,
+              latestRevisions[entity.id]?.dateCreated.value)) {
+        final previous = await _driveDao.folderRevisionBefore(
+            driveId: driveId, folderId: entity.id!, before: entity.createdAt);
+        final action = entity.getPerformedRevisionAction(previous);
+        if (action != null &&
+            entity.createdAt
+                .isBefore(latestRevisions[entity.id]!.dateCreated.value)) {
+          newRevisions.add(entity.toRevisionCompanion(performedAction: action));
+        }
+        continue;
       }
 
       final revisionPerformedAction =
@@ -3489,6 +4343,12 @@ class _SyncRepository implements SyncRepository {
 
       for (final entry in drivesByOwner.entries) {
         final ownerDrives = entry.value;
+        // From before the lowest height, looking back as a sync does after a
+        // reload, so a change a gateway indexed late is still found. What is
+        // already on this device, and anything at or below a drive's own
+        // height that this device never keeps as a row, is left out (see
+        // [ArweaveService.probeActiveDriveIds]): otherwise a drive's own
+        // writes before its last read are "changed" after every reload.
         final minBlock = ownerDrives
             .map((d) => _calculateSyncLastBlockHeight(d.lastBlockHeight ?? 0))
             .reduce(min);
@@ -3497,6 +4357,10 @@ class _SyncRepository implements SyncRepository {
           driveIds: ownerDrives.map((d) => d.id).toList(),
           minBlockHeight: minBlock,
           ownerAddress: entry.key,
+          readUpTo: {
+            for (final drive in ownerDrives) drive.id: drive.lastBlockHeight!,
+          },
+          knownTxIds: _driveDao.knownTransactionIds,
         );
 
         // One unconfirmable owner ends the whole probe, rather than dropping
@@ -3563,6 +4427,13 @@ Future<Map<String, FileEntriesCompanion>>
   return updatedFilesById;
 }
 
+/// Whether a revision made at [createdAt] is older than the stored one made
+/// at [latest]: a held transaction opened late can be. It is history then,
+/// and the newer one stays current. One made in the same second is not
+/// stored at all, since its row's key is the newer one's and would replace it.
+bool _isEarlier(DateTime createdAt, DateTime? latest) =>
+    latest != null && !createdAt.isAfter(latest);
+
 /// Computes the refreshed folder entries from the provided revisions and returns them as a map keyed by their ids.
 Future<Map<String, FolderEntriesCompanion>>
     _computeRefreshedFolderEntriesFromRevisions({
@@ -3610,4 +4481,28 @@ Future<DrivesCompanion> _computeRefreshedDriveFromRevision({
           oldestRevision?.dateCreated ?? latestRevision.dateCreated.value,
         ),
       );
+}
+
+/// A token for one status pass that follows [sync] and can also be stopped
+/// on its own. `Future.timeout` abandons its source without stopping it, so
+/// a pass that timed out would go on issuing batches next to the follow-up
+/// pass that takes over from it. Cancelling this one is what stops it, and
+/// the batches it already wrote stay written. Call [dispose] when the pass
+/// is over.
+@visibleForTesting
+({SyncCancellationToken token, void Function() dispose}) statusPassTokenFor(
+  SyncCancellationToken sync,
+) {
+  final pass = SyncCancellationToken();
+  final sub = sync.onCancelled.listen((_) => pass.cancel());
+  // The stream is broadcast: a sync cancelled before this subscribed sent
+  // its event to nobody, so the pass would run on.
+  if (sync.isCancelled) pass.cancel();
+  return (
+    token: pass,
+    dispose: () {
+      sub.cancel();
+      pass.dispose();
+    },
+  );
 }

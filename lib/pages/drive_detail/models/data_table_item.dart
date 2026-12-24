@@ -7,6 +7,7 @@ import 'package:ardrive/models/daos/drive_dao/drive_dao.dart';
 import 'package:ardrive/models/database/database.dart';
 import 'package:ardrive/models/license.dart';
 import 'package:ardrive/services/license/license_state.dart';
+import 'package:ardrive/utils/custom_metadata.dart';
 import 'package:ardrive/utils/file_revision_base.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 
@@ -98,6 +99,10 @@ class FileDataTableItem extends ArDriveDataTableItem {
   final String? fallbackTxId;
   final String? originalOwner;
   final String? importSource;
+
+  /// `gzip` for a file whose data is stored gzipped (its `dataContentEncoding`
+  /// metadata field), null otherwise.
+  final String? dataContentEncoding;
   FileDataTableItem(
       {required super.driveId,
       required super.lastUpdated,
@@ -123,7 +128,8 @@ class FileDataTableItem extends ArDriveDataTableItem {
       this.licenseTxId,
       this.bundledIn,
       this.originalOwner,
-      this.importSource})
+      this.importSource,
+      this.dataContentEncoding})
       : super(id: fileId);
 
   @override
@@ -172,6 +178,7 @@ class DriveDataTableItemMapper {
       fallbackTxId: file.fallbackTxId,
       originalOwner: file.originalOwner,
       importSource: file.importSource,
+      dataContentEncoding: dataContentEncodingOf(file.customJsonMetadata),
     );
   }
 
@@ -205,6 +212,7 @@ class DriveDataTableItemMapper {
       fallbackTxId: fileEntry.fallbackTxId,
       originalOwner: fileEntry.originalOwner,
       importSource: fileEntry.importSource,
+      dataContentEncoding: dataContentEncodingOf(fileEntry.customJsonMetadata),
     );
   }
 
@@ -280,6 +288,7 @@ class DriveDataTableItemMapper {
       fallbackTxId: revision.fallbackTxId,
       originalOwner: revision.originalOwner,
       importSource: revision.importSource,
+      dataContentEncoding: dataContentEncodingOf(revision.customJsonMetadata),
     );
   }
 
@@ -311,6 +320,7 @@ class DriveDataTableItemMapper {
       fallbackTxId: null,
       originalOwner: entity.originalOwner,
       importSource: entity.importSource,
+      dataContentEncoding: entity.dataContentEncoding,
     );
   }
 }

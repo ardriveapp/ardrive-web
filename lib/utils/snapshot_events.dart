@@ -15,7 +15,7 @@ class SnapshotCreatedEvent {
 
 /// Event bus for snapshot-related events.
 ///
-/// This singleton allows the [CreateSnapshotCubit] to notify
+/// This singleton allows the drive state creation cubit to notify
 /// [FsEntrySnapshotsCubit] instances when a new snapshot is created,
 /// enabling optimistic UI updates.
 ///

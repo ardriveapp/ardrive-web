@@ -63,7 +63,10 @@ void main() {
       expect(status.state, DriveStateSyncSkipState.skipped);
       expect(status.skippedEntityCount, 3);
       expect(status.reason, contains('3 items'));
-      expect(status.reason, contains('Sync this drive again'));
+      expect(
+          status.reason,
+          allOf(contains('Sync it again to try them'),
+              contains('continue without them')));
     });
 
     test('one skipped entity is still a gap', () {
@@ -125,6 +128,13 @@ void main() {
       // A single-drive sync of another drive replaces the skip map wholesale,
       // erasing whatever an earlier sync recorded for this one.
       expectUnknown(statusOf(coveredDriveIds: {otherDriveId}));
+    });
+
+    test('an uncovered drive is told to sync in plain words', () {
+      expect(
+        statusOf(coveredDriveIds: {otherDriveId}).reason,
+        'Sync this drive first, so nothing in it is left out.',
+      );
     });
 
     test('the last sync failed for this drive', () {

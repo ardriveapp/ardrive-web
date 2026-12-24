@@ -1,16 +1,18 @@
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/entities/constants.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/app_route_information_parser.dart';
 import 'package:ardrive/pages/app_route_path.dart';
 import 'package:ardrive/pages/app_router_delegate.dart';
+import 'package:ardrive/publication/domain/publication_mode.dart';
 import 'package:ardrive/upload_entry/domain/upload_request.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
-import '../test_utils/mocks.dart';
+import '../test_utils/utils.dart';
 
 /// How a folder link survives the drive being attached under it.
 ///
@@ -35,6 +37,63 @@ void main() {
   /// What the attach flow does when it finishes: the drive id is cleared so the
   /// attach prompt cannot fire again, and the drive is then selected fresh.
   void attachCompletes() => delegate.driveId = null;
+
+  group('Back while the phone explorer is selecting', () {
+    Future<void> inFolder() async {
+      await delegate.setNewRoutePath(
+        AppRoutePath.folderDetail(driveId: driveId, driveFolderId: folderId),
+      );
+    }
+
+    test('clears the selection and stays in the folder', () async {
+      await inFolder();
+      var cleared = 0;
+      var notified = 0;
+      delegate.backInterceptor = () => cleared++;
+      delegate.addListener(() => notified++);
+
+      await delegate
+          .setNewRoutePath(AppRoutePath.driveDetail(driveId: driveId));
+
+      expect(cleared, 1);
+      expect(notified, 1);
+      expect(delegate.driveId, driveId);
+      expect(delegate.driveFolderId, folderId);
+      expect(delegate.currentConfiguration.driveFolderId, folderId);
+    });
+
+    test('leaves for the drives list too', () async {
+      await inFolder();
+      var cleared = 0;
+      delegate.backInterceptor = () => cleared++;
+
+      await delegate.setNewRoutePath(AppRoutePath.drivesList());
+
+      expect(cleared, 1);
+      expect(delegate.showingDrivesList, isFalse);
+      expect(delegate.driveFolderId, folderId);
+    });
+
+    test('the folder already shown is not a way out', () async {
+      await inFolder();
+      var cleared = 0;
+      delegate.backInterceptor = () => cleared++;
+
+      await inFolder();
+
+      expect(cleared, 0);
+    });
+
+    test('with no interceptor it navigates as before', () async {
+      await inFolder();
+
+      await delegate
+          .setNewRoutePath(AppRoutePath.driveDetail(driveId: driveId));
+
+      expect(delegate.driveId, driveId);
+      expect(delegate.driveFolderId, isNull);
+    });
+  });
 
   group('a folder link', () {
     test('opens its folder once the drive it names is selected', () async {
@@ -290,6 +349,39 @@ void main() {
     });
   });
 
+  group('a drive reported missing after signing out', () {
+    // The explorer can find its drive gone once the session has signed out:
+    // the profile has left logging out, and the route no longer names a
+    // drive. Attach must not open, empty, over the sign-in screen.
+    test('is not offered for attaching', () async {
+      await delegate.setNewRoutePath(
+        AppRoutePath.driveDetail(driveId: driveId),
+      );
+
+      delegate.clearState();
+
+      expect(delegate.driveId, isNull);
+      expect(delegate.canOfferAttach, isFalse);
+    });
+
+    test('is not offered when the explorer fell back to the empty id', () {
+      // The drives cubit selects no drive, and the explorer, still on
+      // screen, rebuilds with the root path.
+      delegate.onDriveSelected(null);
+      delegate.driveId = rootPath;
+
+      expect(delegate.canOfferAttach, isFalse);
+    });
+
+    test('is offered when a link names a drive this browser lacks', () async {
+      await delegate.setNewRoutePath(
+        AppRoutePath.driveDetail(driveId: driveId),
+      );
+
+      expect(delegate.canOfferAttach, isTrue);
+    });
+  });
+
   group('ordinary navigation', () {
     test('still discards the folder when the drive changes', () async {
       await delegate.setNewRoutePath(
@@ -438,6 +530,47 @@ void main() {
     });
   });
 
+  // #132: with Names or Web pages turned off, their links showed the drives
+  // list beside the explorer's drive tree, nothing lit, and the old address.
+  group('a Names or Web pages page that is turned off', () {
+    test('falls back to the drives list, in the flags the nav and URL read',
+        () {
+      delegate.showNames(name: 'ardrive');
+
+      expect(
+        delegate.fallBackFromOffPage(namesOn: false, webPagesOn: true),
+        isTrue,
+      );
+      expect(delegate.showingDrivesList, isTrue);
+      expect(delegate.showingNames, isFalse);
+      expect(delegate.shownName, isNull);
+      expect(delegate.currentConfiguration.drivesList, isTrue);
+      expect(delegate.currentConfiguration.names, isFalse);
+    });
+
+    test('and so does Web pages', () {
+      delegate.showWebPages();
+
+      expect(
+        delegate.fallBackFromOffPage(namesOn: true, webPagesOn: false),
+        isTrue,
+      );
+      expect(delegate.showingDrivesList, isTrue);
+      expect(delegate.showingWebPages, isFalse);
+    });
+
+    test('leaves a page that is on alone', () {
+      delegate.showWebPages();
+
+      expect(
+        delegate.fallBackFromOffPage(namesOn: false, webPagesOn: true),
+        isFalse,
+      );
+      expect(delegate.showingWebPages, isTrue);
+      expect(delegate.showingDrivesList, isFalse);
+    });
+  });
+
   /// The drives list can ask for a drive's info panel but cannot open it: the
   /// panel is `DriveDetailCubit.selectDataItem`, and the cubit that page
   /// provides is built against no drive and is a different instance from the
@@ -473,6 +606,17 @@ void main() {
       delegate.requestDriveInfo('drive-2');
 
       expect(delegate.pendingInfoDriveId, 'drive-2');
+    });
+
+    // #30: a request never honoured opened the panel by itself on a later
+    // visit, maybe days after.
+    test('is dropped on going back to the drives list', () async {
+      delegate.requestDriveInfo(driveId);
+      delegate.openDriveFromList(driveId);
+
+      delegate.showDrivesList();
+
+      expect(delegate.pendingInfoDriveId, isNull);
     });
   });
 
@@ -727,6 +871,25 @@ void main() {
       expect(addressBar(delegate), isNot(contains('driveKey')));
     });
 
+    test("keeps a link's earlier drive keys with its key, and drops both",
+        () async {
+      const otherDriveId = 'f7acaf5f-8a7f-9b6a-df7a-ba6f5a8b9ca3';
+      const rawKey = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+      const keyId = '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10';
+      const earlier = 'original.BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU';
+      await delegate.setNewRoutePath(
+        await parser.parseRouteInformation(RouteInformation(
+            uri: Uri.parse('/drives/$driveId?driveKey=$rawKey'
+                '&driveKeyId=$keyId&driveKeys=$earlier'))),
+      );
+      expect(delegate.sharedDriveKeyRing?.current.id, keyId);
+      expect(addressBar(delegate), contains('driveKeys=$earlier'));
+
+      delegate.onDriveSelected(otherDriveId);
+      expect(delegate.sharedDriveKeyRing, isNull);
+      expect(addressBar(delegate), isNot(contains('driveKeys')));
+    });
+
     test('forgets the pending sync when the state is cleared', () {
       delegate.openDriveAsVisitor(driveId: driveId);
 
@@ -778,6 +941,140 @@ void main() {
       delegate.signInKeepingDrive();
 
       expect(delegate.sharedDriveKey, key);
+    });
+  });
+
+  // The page used to stay blank (the HTML splash) until the database had
+  // opened and answered whether there was an account, which on a phone was
+  // most of the load.
+  group('the sign-in page while the check for an account runs', () {
+    final checking = ProfileCheckingAvailability();
+
+    tearDown(() => PublicationMode.debugSet(null));
+
+    test('shows for a start with no link, whatever the address', () async {
+      for (final path in [
+        AppRoutePath.unknown(),
+        AppRoutePath.signIn(),
+        AppRoutePath.drivesList(),
+        AppRoutePath.names(),
+        AppRoutePath.webPages(),
+      ]) {
+        delegate = AppRouterDelegate();
+        await delegate.setNewRoutePath(path);
+        expect(delegate.signsInWhileChecking(checking), isTrue,
+            reason: '$path');
+      }
+    });
+
+    test('waits for a link, which can end elsewhere for a visitor', () async {
+      for (final path in [
+        AppRoutePath.driveDetail(driveId: driveId),
+        AppRoutePath.folderDetail(driveId: driveId, driveFolderId: folderId),
+        AppRoutePath.sharedFile(sharedFileId: driveId),
+        AppRoutePath.rawTransaction(txId: 'tx'),
+      ]) {
+        delegate = AppRouterDelegate();
+        await delegate.setNewRoutePath(path);
+        expect(delegate.signsInWhileChecking(checking), isFalse,
+            reason: '$path');
+      }
+    });
+
+    test('waits for the address to be read: a link looks like none before', () {
+      expect(delegate.signsInWhileChecking(checking), isFalse);
+    });
+
+    test('leaves the get-started page to itself', () async {
+      await delegate.setNewRoutePath(AppRoutePath.getStarted());
+      expect(delegate.signsInWhileChecking(checking), isFalse);
+    });
+
+    test('is over once the check is', () async {
+      await delegate.setNewRoutePath(AppRoutePath.unknown());
+      expect(delegate.signsInWhileChecking(ProfilePromptAdd()), isFalse);
+      expect(delegate.signsInWhileChecking(ProfilePromptLogIn()), isFalse);
+    });
+
+    test('never in a publication', () async {
+      await delegate.setNewRoutePath(AppRoutePath.unknown());
+      PublicationMode.debugSet('publication.json');
+      expect(delegate.signsInWhileChecking(checking), isFalse);
+    });
+  });
+
+  // A share page, then `#/` typed into the same tab: the route names nothing
+  // a visitor can see, the profile does not change, so nothing sent them to
+  // sign in and the builder had nothing to draw. The splash stayed up.
+  group('an address changed in an open tab', () {
+    ProfileCubit profileIn(ProfileState state) {
+      final cubit = MockProfileCubit();
+      when(() => cubit.state).thenReturn(state);
+      return cubit;
+    }
+
+    final visitors = <String, ProfileState>{
+      'with no account on the device': ProfilePromptAdd(),
+      'with a remembered account': ProfilePromptLogIn(),
+    };
+
+    for (final MapEntry(key: who, value: state) in visitors.entries) {
+      test('sends a visitor $who from a share page at / to sign in', () async {
+        delegate.profileCubit = profileIn(state);
+        await delegate.setNewRoutePath(
+          AppRoutePath.sharedFile(sharedFileId: driveId),
+        );
+        expect(delegate.signingIn, isFalse);
+
+        await delegate.setNewRoutePath(AppRoutePath.unknown());
+
+        expect(delegate.signingIn, isTrue);
+        expect(delegate.currentConfiguration.signingIn, isTrue);
+      });
+
+      test('sends a visitor $who to sign in for a page that needs an account',
+          () async {
+        for (final path in [
+          AppRoutePath.drivesList(),
+          AppRoutePath.names(),
+          AppRoutePath.webPages(),
+        ]) {
+          delegate = AppRouterDelegate()..profileCubit = profileIn(state);
+          await delegate.setNewRoutePath(path);
+          expect(delegate.signingIn, isTrue, reason: '$path');
+        }
+      });
+    }
+
+    test('leaves a visitor on a page a visitor can see', () async {
+      for (final path in [
+        AppRoutePath.sharedFile(sharedFileId: driveId),
+        AppRoutePath.rawTransaction(txId: 'tx'),
+        AppRoutePath.driveDetail(driveId: driveId),
+        AppRoutePath.getStarted(),
+      ]) {
+        delegate = AppRouterDelegate()
+          ..profileCubit = profileIn(ProfilePromptAdd());
+        await delegate.setNewRoutePath(path);
+        expect(delegate.signingIn, isFalse, reason: '$path');
+      }
+    });
+
+    test('leaves a signed-in user in the app', () async {
+      delegate.profileCubit =
+          profileIn(ProfileLoggedIn(user: getTestUser(), useTurbo: false));
+      await delegate.setNewRoutePath(AppRoutePath.unknown());
+      expect(delegate.signingIn, isFalse);
+    });
+
+    test('waits while the check for an account or a login runs', () async {
+      for (final state in [ProfileCheckingAvailability(), ProfileLoggingIn()]) {
+        delegate = AppRouterDelegate()..profileCubit = profileIn(state);
+        await delegate.setNewRoutePath(
+          AppRoutePath.driveDetail(driveId: driveId),
+        );
+        expect(delegate.signingIn, isFalse, reason: '$state');
+      }
     });
   });
 }

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/drives_list/domain/drive_list_item.dart';
 import 'package:ardrive/drives_list/presentation/drive_actions_menu.dart';
 import 'package:ardrive/drives_list/presentation/drive_list_row.dart';
@@ -17,7 +18,7 @@ import 'package:flutter_portal/flutter_portal.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
-import '../test_utils/mocks.dart';
+import '../test_utils/utils.dart';
 
 /// The per-drive menu, where the drives are listed.
 ///
@@ -27,6 +28,7 @@ import '../test_utils/mocks.dart';
 /// each of them 16px taller would be the most expensive thing on it.
 void main() {
   late MockSyncBloc syncCubit;
+  late MockProfileCubit profileCubit;
   late StreamController<SyncState> syncStates;
 
   setUpAll(() {
@@ -35,6 +37,9 @@ void main() {
 
   setUp(() {
     syncCubit = MockSyncBloc();
+    profileCubit = MockProfileCubit();
+    when(() => profileCubit.state)
+        .thenReturn(ProfileLoggedIn(user: getTestUser(), useTurbo: false));
     syncStates = StreamController<SyncState>.broadcast();
 
     whenListen(syncCubit, syncStates.stream, initialState: SyncIdle());
@@ -54,11 +59,12 @@ void main() {
     String id = 'drive-a',
     String name = 'Photos',
     bool isHidden = false,
+    String ownerAddress = 'owner',
   }) =>
       Drive(
         id: id,
         rootFolderId: '$id-root',
-        ownerAddress: 'owner',
+        ownerAddress: ownerAddress,
         name: name,
         privacy: 'public',
         isHidden: isHidden,
@@ -100,8 +106,13 @@ void main() {
                   .copyWith(textScaler: TextScaler.linear(textScale)),
               child: Portal(
                 child: Scaffold(
-                  body: BlocProvider<SyncCubit>.value(
-                    value: syncCubit,
+                  body: MultiBlocProvider(
+                    providers: [
+                      BlocProvider<SyncCubit>.value(value: syncCubit),
+                      // Detach is for a drive you don't own, when signed in,
+                      // as Your drives always is.
+                      BlocProvider<ProfileCubit>.value(value: profileCubit),
+                    ],
                     child: child,
                   ),
                 ),
@@ -116,6 +127,7 @@ void main() {
     required bool isOwner,
     bool isHidden = false,
     bool isSyncing = false,
+    String ownerAddress = 'owner',
     Size size = const Size(1200, 900),
   }) async {
     if (isSyncing) {
@@ -130,7 +142,8 @@ void main() {
         Align(
           alignment: Alignment.topLeft,
           child: DriveActionsMenu(
-            drive: drive(isHidden: isHidden),
+            isSynced: true,
+            drive: drive(isHidden: isHidden, ownerAddress: ownerAddress),
             isOwner: isOwner,
           ),
         ),
@@ -140,6 +153,54 @@ void main() {
     await tester.tap(find.byType(DriveActionsMenu));
     await tester.pumpAndSettle();
   }
+
+  // #30: More info on a drive not synced here went to its "not synced" card,
+  // and the request lingered to open the panel by itself later.
+  group('More info', () {
+    Future<void> openWith(
+      WidgetTester tester, {
+      required bool isSynced,
+      void Function(String id)? onShowDetails,
+    }) async {
+      await tester.binding.setSurfaceSize(const Size(1200, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(host(Align(
+        alignment: Alignment.topLeft,
+        child: DriveActionsMenu(
+          isSynced: isSynced,
+          drive: drive(),
+          isOwner: true,
+          onShowDetails: onShowDetails,
+        ),
+      )));
+      await tester.tap(find.byType(DriveActionsMenu));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('on desktop opens the page\'s own details, synced or not',
+        (tester) async {
+      final shown = <String>[];
+      await openWith(tester, isSynced: false, onShowDetails: shown.add);
+
+      await tester.tap(find.text('More info'));
+      await tester.pumpAndSettle();
+
+      expect(shown, ['drive-a']);
+    });
+
+    testWidgets('on a phone is left out for a drive not synced here',
+        (tester) async {
+      await openWith(tester, isSynced: false);
+
+      expect(find.text('More info'), findsNothing);
+    });
+
+    testWidgets('on a phone is offered for a synced drive', (tester) async {
+      await openWith(tester, isSynced: true);
+
+      expect(find.text('More info'), findsOneWidget);
+    });
+  });
 
   group('the sync it offers, while a sync runs', () {
     ArDriveDropdownItemTile itemNamed(WidgetTester tester, String name) =>
@@ -175,6 +236,18 @@ void main() {
       expect(entryNamed(tester, 'Sync this drive').onClick, isNull);
     });
 
+    testWidgets(
+        'is unavailable while the drive list refreshes, as the page\'s '
+        'Sync is', (tester) async {
+      // A refresh of the drive list is not a sync, but the page's own Sync is
+      // unavailable during it, and the page gives one answer.
+      when(() => syncCubit.state).thenReturn(SyncLoadingDrives());
+      await openMenu(tester, isOwner: true);
+
+      expect(itemNamed(tester, 'Sync this drive').isDisabled, isTrue);
+      expect(entryNamed(tester, 'Sync this drive').onClick, isNull);
+    });
+
     testWidgets('and the other actions are untouched', (tester) async {
       // A running sync has nothing to do with renaming or sharing a drive.
       await openMenu(tester, isOwner: true, isSyncing: true);
@@ -182,6 +255,59 @@ void main() {
       expect(itemNamed(tester, 'Rename drive').isDisabled, isFalse);
       expect(itemNamed(tester, 'Share drive').isDisabled, isFalse);
       expect(entryNamed(tester, 'Share drive').onClick, isNotNull);
+    });
+  });
+
+  /// The menu button's target is centred in the row's end gutter, a few
+  /// pixels from the screen's edge. On a phone the menu keeps the 16 px gutter
+  /// rather than lining up with the target.
+  group('where the menu opens', () {
+    Future<Rect> menuAt(WidgetTester tester, Size size) async {
+      // Starts from nothing, so a menu left open by an earlier call is gone.
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+      // The view as well as the surface: the menu reads the screen's width
+      // from MediaQuery, which follows the view.
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.binding.setSurfaceSize(size);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        host(
+          Align(
+            alignment: Alignment.topRight,
+            child: Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: DriveActionsMenu(
+                isSynced: true,
+                drive: drive(),
+                isOwner: true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byType(DriveActionsMenu));
+      await tester.pumpAndSettle();
+
+      return tester.getRect(
+        find.widgetWithText(ArDriveDropdownItemTile, 'Share drive'),
+      );
+    }
+
+    testWidgets('keeps the 16 px gutter on a phone, not the button\'s edge',
+        (tester) async {
+      // The button's target ends 4 px from the edge here, as it does in a
+      // row's gutter. The menu card's own inset is the same on both screens,
+      // so the difference between them is the pull towards the gutter.
+      final wide = await menuAt(tester, const Size(1200, 900));
+      final phone = await menuAt(tester, const Size(390, 844));
+
+      final wideGap = (1200 - 4) - wide.right;
+      final phoneGap = (390 - 4) - phone.right;
+      expect(phoneGap - wideGap, 16 - 4);
     });
   });
 
@@ -213,12 +339,101 @@ void main() {
       expect(find.text('Unhide'), findsNothing);
     });
 
+    testWidgets(
+        'a drive of yours that is read-only here: no writes, and no detach '
+        'either, for it is still yours', (tester) async {
+      await openMenu(tester,
+          isOwner: false, ownerAddress: getTestUser().walletAddress);
+
+      expect(find.text('Sync this drive'), findsOneWidget);
+      expect(find.text('Share drive'), findsOneWidget);
+      expect(find.text('Rename drive'), findsNothing);
+      expect(find.text('Create snapshot'), findsNothing);
+      expect(find.text('Hide'), findsNothing);
+      expect(find.text('Detach drive'), findsNothing);
+    });
+
     testWidgets('a hidden drive is offered the other half of the pair',
         (tester) async {
       await openMenu(tester, isOwner: true, isHidden: true);
 
       expect(find.text('Unhide'), findsOneWidget);
       expect(find.text('Hide'), findsNothing);
+    });
+  });
+
+  // The menu is ArDriveDropdown. Its items were not buttons, so with the
+  // browser's accessibility tree on the web gave them no role and no name.
+  group('with a screen reader', () {
+    void expectButtons(
+      WidgetTester tester,
+      List<String> names, {
+      Set<String> disabled = const {},
+    }) {
+      for (final name in names) {
+        final item = find.bySemanticsLabel(name);
+        expect(item, findsOneWidget, reason: name);
+        expect(
+          tester.getSemantics(item),
+          containsSemantics(
+            label: name,
+            isButton: true,
+            hasEnabledState: true,
+            isEnabled: !disabled.contains(name),
+            hasTapAction: true,
+          ),
+          reason: name,
+        );
+      }
+    }
+
+    testWidgets('hears every item of a drive you own, each a button',
+        (tester) async {
+      final semantics = tester.ensureSemantics();
+      await openMenu(tester, isOwner: true);
+
+      expectButtons(tester, [
+        'Sync this drive',
+        'Rename drive',
+        'More info',
+        'Share drive',
+        'Create snapshot',
+        'Export drive',
+        'Download',
+        'Hide',
+      ]);
+
+      semantics.dispose();
+    });
+
+    testWidgets('and of a drive shared with you', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await openMenu(tester, isOwner: false);
+
+      expectButtons(tester, [
+        'Sync this drive',
+        'More info',
+        'Share drive',
+        'Export drive',
+        'Download',
+        'Detach drive',
+      ]);
+
+      semantics.dispose();
+    });
+
+    testWidgets('hears that the sync is unavailable while one runs',
+        (tester) async {
+      final semantics = tester.ensureSemantics();
+      await openMenu(tester, isOwner: true, isSyncing: true);
+
+      expectButtons(
+        tester,
+        ['Sync this drive', 'Rename drive'],
+        disabled: {'Sync this drive'},
+      );
+
+      semantics.dispose();
     });
   });
 
@@ -231,7 +446,8 @@ void main() {
         host(
           Align(
             alignment: Alignment.topLeft,
-            child: DriveActionsMenu(drive: drive(), isOwner: true),
+            child:
+                DriveActionsMenu(isSynced: true, drive: drive(), isOwner: true),
           ),
         ),
       );
@@ -251,7 +467,8 @@ void main() {
         host(
           Align(
             alignment: Alignment.topLeft,
-            child: DriveActionsMenu(drive: drive(), isOwner: true),
+            child:
+                DriveActionsMenu(isSynced: true, drive: drive(), isOwner: true),
           ),
         ),
       );
@@ -291,7 +508,8 @@ void main() {
                 drive: item(),
                 showsColumns: false,
                 onOpen: () {},
-                menu: DriveActionsMenu(drive: drive(), isOwner: true),
+                menu: DriveActionsMenu(
+                    isSynced: true, drive: drive(), isOwner: true),
               ),
             ),
           ),
@@ -344,7 +562,8 @@ void main() {
                   drive: item(),
                   showsColumns: true,
                   onOpen: () {},
-                  menu: DriveActionsMenu(drive: drive(), isOwner: true),
+                  menu: DriveActionsMenu(
+                      isSynced: true, drive: drive(), isOwner: true),
                 ),
               ],
             ),
@@ -381,7 +600,8 @@ void main() {
           host(
             Align(
               alignment: Alignment.topRight,
-              child: DriveActionsMenu(drive: drive(), isOwner: true),
+              child: DriveActionsMenu(
+                  isSynced: true, drive: drive(), isOwner: true),
             ),
             textScale: scale,
           ),

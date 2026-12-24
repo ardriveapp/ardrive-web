@@ -6,24 +6,28 @@ library ario;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:js_util';
+import 'dart:typed_data';
 
 import 'package:ario_sdk/ario_sdk.dart';
-import 'package:flutter/foundation.dart';
 import 'package:js/js.dart';
 
-class GetARNSRecordsForWalletException implements Exception {
-  final String message;
-
-  GetARNSRecordsForWalletException(this.message);
-
-  @override
-  String toString() => message;
-}
-
 class ArioSDKWeb implements ArioSDK {
-  Set<Gateway>? _cachedGateways;
+  ArioSDKWeb() {
+    try {
+      _setSolanaAccountListener(allowInterop((String address) {
+        _accountChanges.add(address.isEmpty ? null : address);
+      }));
+      _setSolanaWalletsListener(allowInterop((String walletsJson) {
+        _walletsChanges.add(_parseWallets(walletsJson));
+      }));
+    } catch (_) {
+      // The bridge script is not on this page (a publication): no wallets.
+    }
+  }
 
-  final Map<String, Set<ARNSUndername>> _cachedUndernames = {};
+  Set<Gateway>? _cachedGateways;
+  final _accountChanges = StreamController<String?>.broadcast();
+  final _walletsChanges = StreamController<List<SolanaWalletInfo>>.broadcast();
 
   @override
   Future<List<Gateway>> getGateways() async {
@@ -50,106 +54,11 @@ class ArioSDKWeb implements ArioSDK {
   }
 
   @override
-  Future setUndername({
-    required String jwtString,
-    required String txId,
-    required String domain,
-    String undername = '@',
-  }) {
-    final arnsUndername = ARNSUndernameFactory.create(
-      transactionId: txId,
-      name: undername,
-      domain: domain,
-    );
-
-    return _setARNSImpl(
-      jwtString,
-      arnsUndername,
-      false,
-    );
-  }
-
-  @override
-  Future<List<ARNSProcessData>> getAntRecordsForWallet(
-    String address,
-  ) async {
-    final processes = await _getARNSRecordsForWalletImpl(address);
-
-    return processes;
-  }
-
-  @override
-  Future<List<ARNSUndername>> getUndernames(String jwtString, ANTRecord record,
-      {bool update = false}) async {
-    if (!update &&
-        _cachedUndernames.containsKey(record.domain) &&
-        _cachedUndernames[record.domain]!.isNotEmpty) {
-      return _cachedUndernames[record.domain]!.toList();
-    }
-
-    _cachedUndernames[record.domain] =
-        (await _getUndernamesImpl(jwtString, record)).toSet();
-
-    return _cachedUndernames[record.domain]!.toList();
-  }
-
-  @override
-  Future setUndernameWithArConnect(
-      {required String txId,
-      required String domain,
-      String undername = '@'}) async {
-    final arnsUndername = ARNSUndernameFactory.create(
-      transactionId: txId,
-      name: undername,
-      domain: domain,
-    );
-
-    return _setARNSImpl('', arnsUndername, true);
-  }
-
-  @override
-  Future<List<ArNSNameModel>> getArNSNames(String address) async {
-    final processes = await _getARNSRecordsForWalletImpl(address);
-
-    List<ArNSNameModel> names = [];
-
-    for (var e in processes) {
-      final name = e.names[e.names.keys.first];
-      final undernameLimit = name?.undernameLimit;
-
-      if (undernameLimit == null) {
-        throw Exception('Under name limit is null');
-      }
-
-      e.state.records.removeWhere((key, value) => key == '@');
-
-      names.add(ArNSNameModel(
-        name: e.names.keys.first,
-        processId: e.names.keys.first,
-        records: e.state.records.length,
-        undernameLimit: undernameLimit,
-      ));
-    }
-
-    return names;
-  }
-
-  @override
   Future<PrimaryNameDetails> getPrimaryNameDetails(
       String address, bool getLogo) async {
     final primaryName = await _getPrimaryNameImpl(address, getLogo);
 
     return primaryName;
-  }
-
-  @override
-  Future createUndername({
-    required ARNSUndername undername,
-    required bool isArConnect,
-    required String txId,
-    String? jwtString,
-  }) {
-    return _setARNSImpl(jwtString, undername, isArConnect);
   }
 
   @override
@@ -168,33 +77,129 @@ class ArioSDKWeb implements ArioSDK {
       antProgramId,
     ));
     _cachedGateways = null;
-    _cachedUndernames.clear();
   }
-}
 
-@JS('setARNS')
-external Object _setARNS(String? jwtString, String txId, String domain,
-    String undername, bool useArConnect);
+  @override
+  Future<ArioNetworkConfig> getNetworkConfig() async =>
+      ArioNetworkConfig.fromJson(jsonDecode(_getArioConfig()));
 
-Future<dynamic> _setARNSImpl(
-    String? jwtString, ARNSUndername undername, bool useArConnect) async {
-  try {
-    debugPrint(
-        'undername.record.transactionId: ${undername.record.transactionId}');
+  @override
+  List<SolanaWalletInfo> listSolanaWallets() =>
+      _parseWallets(_listSolanaWallets());
 
-    final promise = _setARNS(
-      jwtString,
-      undername.record.transactionId,
-      undername.domain,
-      undername.name,
-      useArConnect,
+  static List<SolanaWalletInfo> _parseWallets(String json) => [
+        for (final item in jsonDecode(json) as List)
+          SolanaWalletInfo.fromJson(item as Map<String, dynamic>),
+      ];
+
+  @override
+  Stream<List<SolanaWalletInfo>> get solanaWalletsChanges =>
+      _walletsChanges.stream;
+
+  @override
+  Future<String?> connectSolanaWallet(String name,
+      {bool silent = false}) async {
+    final String address =
+        await promiseToFuture(_connectSolanaWallet(name, silent));
+    return address.isEmpty ? null : address;
+  }
+
+  @override
+  Future<void> disconnectSolanaWallet() =>
+      promiseToFuture(_disconnectSolanaWallet());
+
+  @override
+  String? get connectedSolanaAddress => _nonEmpty(_connectedSolanaAddress());
+
+  @override
+  String? get connectedSolanaWalletName =>
+      _nonEmpty(_connectedSolanaWalletName());
+
+  static String? _nonEmpty(String value) => value.isEmpty ? null : value;
+
+  @override
+  Stream<String?> get solanaAccountChanges => _accountChanges.stream;
+
+  @override
+  Future<Uint8List> solanaSignMessage(Uint8List message) async {
+    final String signature = await promiseToFuture(
+      _solanaSignMessage(base64Encode(message), 'base64'),
     );
+    return base64Decode(signature);
+  }
 
-    final stringified = await promiseToFuture(promise);
+  @override
+  Future<String> solanaSignTransaction(String transactionBase64) =>
+      promiseToFuture(_solanaSignTransaction(transactionBase64));
 
-    return stringified.toString();
-  } catch (e) {
-    throw Exception(e);
+  @override
+  Future<List<ArNSNameData>> getArNSNamesForAddress(String address) async {
+    final String json = await promiseToFuture(_getArNSNamesForAddress(address));
+    return [
+      for (final item in jsonDecode(json) as List)
+        ArNSNameData.fromJson(item as Map<String, dynamic>),
+    ];
+  }
+
+  @override
+  Future<Map<String, ANTSummary>> getANTSummaries(
+    List<String> processIds,
+  ) async {
+    final String json =
+        await promiseToFuture(_getANTSummaries(jsonEncode(processIds)));
+    return (jsonDecode(json) as Map<String, dynamic>).map(
+      (id, value) =>
+          MapEntry(id, ANTSummary.fromJson(value as Map<String, dynamic>)),
+    );
+  }
+
+  @override
+  Future<List<ANTUndernameRecord>> getANTRecords(String processId) async {
+    final String json = await promiseToFuture(_getANTRecords(processId));
+    return [
+      for (final item in jsonDecode(json) as List)
+        ANTUndernameRecord.fromJson(item as Map<String, dynamic>),
+    ];
+  }
+
+  @override
+  Future<String> setRecordAsController({
+    required String processId,
+    required String undername,
+    required String transactionId,
+    required int ttlSeconds,
+  }) =>
+      promiseToFuture(_setRecordAsController(
+        processId,
+        undername,
+        transactionId,
+        ttlSeconds,
+      ));
+
+  @override
+  Future<String> removeRecordAsController({
+    required String processId,
+    required String undername,
+  }) =>
+      promiseToFuture(_removeRecordAsController(processId, undername));
+
+  @override
+  Future<BigInt> getSolBalanceLamports(String address) async {
+    final String lamports =
+        await promiseToFuture(_getSolBalanceLamports(address));
+    return BigInt.parse(lamports);
+  }
+
+  @override
+  Future<ControllerFeeEstimate> estimateControllerFee({
+    required String processId,
+    required ControllerWrite write,
+    required String undername,
+  }) async {
+    final String json = await promiseToFuture(
+      _estimateControllerFee(processId, write.workflow, undername),
+    );
+    return ControllerFeeEstimate.fromJson(jsonDecode(json));
   }
 }
 
@@ -227,63 +232,6 @@ Future<dynamic> _getARIOTokensImpl(String address) async {
   return stringified.toString();
 }
 
-@JS('getUndernames')
-external Object _getUndernames(String jwtString, String domain);
-
-Future<List<ARNSUndername>> _getUndernamesImpl(
-    String jwtString, ANTRecord arnsRecord) async {
-  final promise = _getUndernames(jwtString, arnsRecord.processId);
-  final stringified = await promiseToFuture(promise);
-
-  final jsonParsed = jsonDecode(stringified) as Map<String, dynamic>;
-
-  final undernames = <ARNSUndername>[];
-
-  for (var item in jsonParsed.keys) {
-    final antRecord = ARNSRecord(
-      transactionId: jsonParsed[item]['transactionId'],
-      ttlSeconds: jsonParsed[item]['ttlSeconds'],
-    );
-
-    final undername = ARNSUndernameFactory.create(
-      transactionId: antRecord.transactionId,
-      name: item,
-      domain: arnsRecord.domain,
-    );
-
-    undernames.add(undername);
-  }
-
-  return undernames;
-}
-
-@JS('getARNSRecordsForWallet')
-external Object _getARNSRecordsForWallet(String address);
-
-Future<List<ARNSProcessData>> _getARNSRecordsForWalletImpl(
-    String address) async {
-  try {
-    final promise = _getARNSRecordsForWallet(address);
-    final stringified = await promiseToFuture(promise)
-        .timeout(const Duration(seconds: 60), onTimeout: () {
-      throw TimeoutException(
-          'Failed to get ARNS records: timeout after 60 seconds');
-    });
-
-    final object = ResponseObject.fromJson(jsonDecode(stringified));
-
-    return object.data.values.toList();
-  } catch (e) {
-    if (e is TimeoutException) {
-      throw GetARNSRecordsForWalletException(
-          'ARNS records fetch timed out: ${e.message}');
-    }
-
-    throw GetARNSRecordsForWalletException(
-        'Failed to get ARNS records: ${e.toString()}');
-  }
-}
-
 @JS('getPrimaryNameAndLogo')
 external Object _getPrimaryNameAndLogo(String address, bool getLogo);
 
@@ -313,4 +261,64 @@ external Object _reinitArioSDK(
   String? garProgramId,
   String? arnsProgramId,
   String? antProgramId,
+);
+
+@JS('getArioConfig')
+external String _getArioConfig();
+
+@JS('listSolanaWallets')
+external String _listSolanaWallets();
+
+@JS('connectSolanaWallet')
+external Object _connectSolanaWallet(String name, bool silent);
+
+@JS('disconnectSolanaWallet')
+external Object _disconnectSolanaWallet();
+
+@JS('connectedSolanaAddress')
+external String _connectedSolanaAddress();
+
+@JS('connectedSolanaWalletName')
+external String _connectedSolanaWalletName();
+
+@JS('setSolanaAccountListener')
+external void _setSolanaAccountListener(void Function(String) listener);
+
+@JS('setSolanaWalletsListener')
+external void _setSolanaWalletsListener(void Function(String) listener);
+
+@JS('solanaSignMessage')
+external Object _solanaSignMessage(String data, String encoding);
+
+@JS('solanaSignTransaction')
+external Object _solanaSignTransaction(String transactionBase64);
+
+@JS('getArNSNamesForAddress')
+external Object _getArNSNamesForAddress(String address);
+
+@JS('getANTSummaries')
+external Object _getANTSummaries(String processIdsJson);
+
+@JS('getANTRecords')
+external Object _getANTRecords(String processId);
+
+@JS('setRecordAsController')
+external Object _setRecordAsController(
+  String processId,
+  String undername,
+  String transactionId,
+  int ttlSeconds,
+);
+
+@JS('removeRecordAsController')
+external Object _removeRecordAsController(String processId, String undername);
+
+@JS('getSolBalanceLamports')
+external Object _getSolBalanceLamports(String address);
+
+@JS('estimateControllerFee')
+external Object _estimateControllerFee(
+  String processId,
+  String workflow,
+  String undername,
 );

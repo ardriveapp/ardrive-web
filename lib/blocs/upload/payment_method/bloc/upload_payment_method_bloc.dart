@@ -90,7 +90,17 @@ class UploadPaymentMethodBloc
 
     emit(UploadPaymentMethodLoading(isArConnect: isArConnect));
 
-    final walletMismatch = await _profileCubit.checkIfWalletMismatch();
+    final bool walletMismatch;
+    try {
+      walletMismatch = await _profileCubit.checkIfWalletMismatch();
+    } catch (e) {
+      // Wander couldn't be reached and the person chose Cancel: an error the
+      // sheet can show, not a spinner that never ends.
+      if (superseded()) return;
+      logger.w('Could not check the wallet before an upload: $e');
+      emit(UploadPaymentMethodError());
+      return;
+    }
 
     if (superseded()) {
       return;
@@ -147,6 +157,8 @@ class UploadPaymentMethodBloc
             turboCredits: literalTurboBalance,
             uploadMethod: paymentInfo.defaultPaymentMethod,
             paidBy: paymentInfo.turboBalance.paidBy,
+            turboBalanceWinc: paymentInfo.turboBalance.balance,
+            turboUnreachable: paymentInfo.turboUnreachable,
           ),
         ),
       );
@@ -239,6 +251,18 @@ class UploadPaymentMethodBloc
     return true;
   }
 
+  /// Reads the price and balance again, as after a top-up. Nothing to do
+  /// before the sheet was first prepared.
+  void refresh() {
+    final params = _params;
+    if (params == null || isClosed) return;
+    try {
+      add(PrepareUploadPaymentMethod(params: params));
+    } on StateError {
+      logger.d('Sheet closed before it could be read again after a top-up');
+    }
+  }
+
   /// Looks for the credits on the wallet the user signed in with.
   ///
   /// Nothing found here is spendable and nothing about the upload changes. It
@@ -304,8 +328,10 @@ class UploadPaymentMethodBloc
       final currentState = state as UploadPaymentMethodLoaded;
       final canUpload = _canUploadWithMethod(event.paymentMethod);
       emit(currentState.copyWith(
-        paymentMethodInfo: currentState.paymentMethodInfo
-            .copyWith(uploadMethod: event.paymentMethod),
+        paymentMethodInfo: currentState.paymentMethodInfo.copyWith(
+          uploadMethod: event.paymentMethod,
+          arChosen: event.paymentMethod == UploadMethod.ar,
+        ),
         canUpload: canUpload,
       ));
     }
@@ -316,9 +342,12 @@ class UploadPaymentMethodBloc
 
     final paymentInfo = uploadPreparation.uploadPaymentInfo;
 
+    // A price that could not be read stands in as zero, which any balance
+    // would cover. Neither way of paying is open on a price nobody knows.
     bool sufficientBalanceToPayWithAR =
-        profile.user.walletBalance >= paymentInfo.arCostEstimate.totalCost;
-    bool sufficientBalanceToPayWithTurbo =
+        paymentInfo.arCostEstimate.totalCost > BigInt.zero &&
+            profile.user.walletBalance >= paymentInfo.arCostEstimate.totalCost;
+    bool sufficientBalanceToPayWithTurbo = !paymentInfo.turboUnreachable &&
         paymentInfo.turboCostEstimate.totalCost <=
             uploadPreparation.uploadPaymentInfo.turboBalance.balance;
 

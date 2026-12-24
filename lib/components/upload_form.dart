@@ -1,14 +1,23 @@
+import 'package:ardrive/components/reactive_select_field.dart';
+import 'package:ardrive/arns/domain/arns_names.dart';
+import 'package:ardrive/arns/presentation/arns_wallet/arns_wallet_cubit.dart';
+import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog.dart';
+import 'package:ardrive/arns/presentation/name_dialog/arns_name_dialog_cubit.dart';
 import 'package:ardrive/turbo/services/credit_sharing_service.dart';
 import 'package:ardrive/turbo/services/payment_service.dart';
-import 'package:ardrive/components/turbo_free_status_message.dart';
 import 'package:ardrive/components/upload_options.dart';
 import 'package:ardrive/components/upload_review_cost.dart';
+import 'package:ardrive/components/turbo_credits_funding.dart';
+import 'package:ardrive/components/upload_review_dialog.dart';
+import 'package:ardrive/components/payment_method_selector_widget.dart';
+import 'package:ardrive/blocs/upload/models/payment_method_info.dart';
+import 'package:ardrive/blocs/upload/models/upload_review_summary.dart';
+import 'package:ardrive/components/file_share_dialog.dart';
+import 'package:ardrive/components/drive_share_dialog.dart';
 import 'dart:async';
 import 'dart:math';
 
-import 'package:ardrive/arns/domain/arns_repository.dart';
 import 'package:ardrive/turbo/topup/views/topup_modal.dart';
-import 'package:ardrive/arns/presentation/assign_name_modal.dart';
 import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
@@ -22,19 +31,17 @@ import 'package:ardrive/blocs/upload/upload_progress_summary.dart';
 import 'package:ardrive/blocs/upload/upload_handles/file_v2_upload_handle.dart';
 import 'package:ardrive/blocs/upload/upload_handles/upload_handle.dart';
 import 'package:ardrive/components/help_info_modals.dart';
-import 'package:ardrive/components/inline_warning.dart';
 import 'package:ardrive/components/license/cc_type_form.dart';
 import 'package:ardrive/components/license/udl_params_form.dart';
 import 'package:ardrive/components/license/view_license_definition.dart';
 import 'package:ardrive/components/license_details_popover.dart';
 import 'package:ardrive/components/private_drive_marks.dart';
-import 'package:ardrive/components/progress_dialog.dart';
 import 'package:ardrive/core/activity_tracker.dart';
-import 'package:ardrive/core/arfs/entities/arfs_entities.dart';
 import 'package:ardrive/core/arfs/repository/file_repository.dart';
 import 'package:ardrive/core/arfs/repository/folder_repository.dart';
 import 'package:ardrive/core/arfs/utils/arfs_revision_status_utils.dart';
 import 'package:ardrive/core/upload/domain/repository/upload_repository.dart';
+import 'package:ardrive/core/upload/cost_calculator.dart';
 import 'package:ardrive/core/upload/uploader.dart';
 import 'package:ardrive/core/upload/view/blocs/upload_manifest_options_bloc.dart';
 import 'package:ardrive/core/upload/view/manifest_options/manifest_options.dart';
@@ -46,17 +53,16 @@ import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/components/hover_widget.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/theme/theme.dart';
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/filesize.dart';
 import 'package:ardrive/utils/logger.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive/utils/show_general_dialog.dart';
 import 'package:ardrive/utils/upload_plan_utils.dart';
 import 'package:ardrive_io/ardrive_io.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:ardrive_uploader/ardrive_uploader.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
-import 'package:ario_sdk/ario_sdk.dart';
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -70,14 +76,34 @@ import 'package:responsive_builder/responsive_builder.dart';
 import '../blocs/upload/upload_handles/bundle_upload_handle.dart';
 import '../pages/drive_detail/components/drive_explorer_item_tile.dart';
 
+/// Picks files for [parentFolderId] and opens the upload dialog for them.
+///
+/// [drive] is the drive [driveId] names. Left out, it is the one the
+/// explorer's [DriveDetailCubit] has open; a page with no drive open (Names,
+/// Web pages) hands it in.
 Future<void> promptToUpload(
   BuildContext context, {
   required String driveId,
   required String parentFolderId,
   required bool isFolderUpload,
+  Drive? drive,
   List<IOFile>? files,
   bool autoReplaceConflicts = false,
 }) async {
+  // Every upload comes through here, so the last check is here: a drive can
+  // turn read-only after a picker listed it, or after Upload was pressed.
+  if (readOnlyDrivesOf(context)?.isReadOnly(driveId) ?? false) {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger != null) {
+      showArDriveToast(
+        messenger,
+        text: appLocalizationsOf(context).someFilesNeedAnotherPassword,
+        type: ArDriveStatusType.warning,
+      );
+    }
+    return;
+  }
+
   final driveDetailCubit = context.read<DriveDetailCubit>();
   final manifestRepository = ManifestRepositoryImpl(
     context.read<DriveDao>(),
@@ -97,19 +123,20 @@ Future<void> promptToUpload(
       folderRepository: context.read<FolderRepository>(),
     ),
     ARFSRevisionStatusUtils(context.read<FileRepository>()),
-    context.read<ARNSRepository>(),
     context.read<FileRepository>(),
   );
   final createManifestCubit = CreateManifestCubit(
     profileCubit: context.read<ProfileCubit>(),
-    arnsRepository: context.read<ARNSRepository>(),
     manifestRepository: manifestRepository,
-    drive: (driveDetailCubit.state as DriveDetailLoadSuccess).currentDrive,
+    drive: drive ??
+        (driveDetailCubit.state as DriveDetailLoadSuccess).currentDrive,
     auth: context.read<ArDriveAuth>(),
     folderRepository: context.read<FolderRepository>(),
   );
 
+  final readOnlyDrives = readOnlyDrivesOf(context);
   final cubit = UploadCubit(
+    isReadOnly: readOnlyDrives?.isReadOnly,
     activityTracker: context.read<ActivityTracker>(),
     arDriveUploadManager: context.read<ArDriveUploadPreparationManager>(),
     uploadFileSizeChecker: context.read<UploadFileSizeChecker>(),
@@ -120,7 +147,6 @@ Future<void> promptToUpload(
     uploadFolders: isFolderUpload,
     auth: context.read<ArDriveAuth>(),
     configService: context.read<ConfigService>(),
-    arnsRepository: context.read<ARNSRepository>(),
     uploadRepository: context.read<UploadRepository>(),
     manifestRepository: manifestRepository,
     createManifestCubit: createManifestCubit,
@@ -179,7 +205,18 @@ Future<void> _showUploadForm(
       ),
     ),
     barrierDismissible: false,
+    // The review fills a phone less a 16 margin.
+    insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
   );
+
+  // An upload that did not complete may have written some of its files while
+  // the drive view was dropping redraws; this draws what it missed. A
+  // completed upload already did, from the form.
+  if (cubit.startedUploading &&
+      cubit.state is! UploadComplete &&
+      !driveDetailCubit.isClosed) {
+    driveDetailCubit.refreshDriveDataTable();
+  }
 }
 
 class UploadForm extends StatefulWidget {
@@ -193,6 +230,138 @@ class UploadForm extends StatefulWidget {
 
 class _UploadFormState extends State<UploadForm> {
   bool _isShowingCancelDialog = false;
+
+  /// The name step for one public file (docs/NAMES.md): null while names
+  /// are off or for any other upload.
+  ArNSFlowNameCubit? _names;
+  bool _namesStarted = false;
+
+  ArNSFlowNameCubit? _nameStep(UploadReady state) {
+    if (_namesStarted) return _names;
+    if (!state.uploadIsPublic || state.numberOfFiles != 1) return null;
+    _namesStarted = true;
+    final names = _names = createArNSFlowNameCubit(context);
+    // A new version of a named file: the names on any of its versions move
+    // with it, read again first.
+    final existing = state.params.conflictingFiles.values.firstOrNull;
+    if (names != null && existing != null) {
+      names.follow(arnsFollowsFile(fileId: existing));
+    }
+    return names;
+  }
+
+  /// Runs the name step once the file exists, after the upload dialog has
+  /// closed, and says how it went. The upload stands either way.
+  void _applyNames(BuildContext navigatorContext, UploadComplete state) {
+    final names = _names;
+    _names = null;
+    if (names == null) return;
+    if (!names.hasWork || state.dataTxIds.length != 1) {
+      names.close();
+      return;
+    }
+    final dataTxId = state.dataTxIds.single;
+    final outcome = names.applyTo(dataTxId);
+    ArNSFlowOutcome? latest;
+    showArDriveDialog(
+      navigatorContext,
+      barrierDismissible: false,
+      content: FutureBuilder<ArNSFlowOutcome>(
+        future: outcome,
+        builder: (context, result) {
+          final strings = appLocalizationsOf(context);
+          if (!result.hasData) {
+            return ArDriveStandardModalNew(
+              title: strings.arnsSettingTheName,
+              content: const ArDriveLinearProgress(),
+            );
+          }
+          // Try again can change the title: held here, not in the result.
+          return StatefulBuilder(builder: (context, setState) {
+            final shown = latest ?? result.data!;
+            return ArDriveStandardModalNew(
+              title: shown.failed.isNotEmpty
+                  ? strings.arnsChangeNotMade
+                  : shown.unsure.isNotEmpty
+                      ? strings.arnsCheckYourNamesTitle
+                      : strings.arnsNameSaved,
+              content: ArNSFlowNameResult(
+                outcome: result.data!,
+                retry: (previous) => names.retry(dataTxId, previous),
+                onChanged: (next) => setState(() => latest = next),
+              ),
+              actions: [
+                ModalAction(
+                  title: strings.doneEmphasized,
+                  action: () => Navigator.of(context).pop(),
+                ),
+              ],
+            );
+          });
+        },
+      ),
+    ).whenComplete(() async {
+      // Open until the dialog is gone: Try again needs it. A dialog closed
+      // while the change runs waits for the change.
+      await outcome.catchError((_) => const ArNSFlowOutcome());
+      await names.close();
+    });
+  }
+
+  /// Says the files are saved, with a way to share them, once the dialog has
+  /// closed.
+  void _showSaved(BuildContext navigatorContext, UploadComplete state) {
+    final messenger = ScaffoldMessenger.maybeOf(navigatorContext);
+    final reviewed = context.read<UploadCubit>().lastReadyState;
+    final count = state.numberOfFiles;
+    if (messenger == null || count == 0) return;
+    final drive = reviewed?.params.targetDrive;
+    final folder = reviewed?.params.targetFolder;
+
+    VoidCallback? share;
+    if (drive != null && folder != null) {
+      switch (uploadSavedShare(
+        fileCount: count,
+        fileIds: state.fileIds,
+        inDriveRoot: folder.id == drive.rootFolderId,
+        drivePublic: drive.isPublic,
+      )) {
+        case UploadSavedShare.file:
+          share = () => promptToShareFile(
+                context: navigatorContext,
+                driveId: drive.id,
+                fileId: state.fileIds.single,
+              );
+        case UploadSavedShare.folder:
+          share = () => promptToShareDrive(
+                context: navigatorContext,
+                drive: drive,
+                folderId: folder.id,
+                folderName: folder.name,
+              );
+        case UploadSavedShare.drive:
+          share = () => promptToShareDrive(
+                context: navigatorContext,
+                drive: drive,
+              );
+        case UploadSavedShare.none:
+          share = null;
+      }
+    }
+
+    showUploadSavedToast(
+      messenger,
+      text: appLocalizationsOf(context).filesSavedForGood(count),
+      shareLabel: appLocalizationsOf(context).share,
+      onShare: share,
+    );
+  }
+
+  @override
+  void dispose() {
+    _names?.close();
+    super.dispose();
+  }
 
   @override
   initState() {
@@ -223,9 +392,12 @@ class _UploadFormState extends State<UploadForm> {
 
             if (state is UploadComplete || state is UploadWalletMismatch) {
               if (!_isShowingCancelDialog) {
+                final navigatorContext = Navigator.of(context).context;
                 Navigator.pop(context);
-                context.read<ActivityTracker>().setUploading(false);
-
+                if (state is UploadComplete) {
+                  _showSaved(navigatorContext, state);
+                  _applyNames(navigatorContext, state);
+                }
                 // The file is already in the local database, so nothing needs
                 // syncing for it to be *seen*. What it does need is
                 // confirming: this asks again every few minutes until the
@@ -279,26 +451,15 @@ class _UploadFormState extends State<UploadForm> {
                         .firstWhereOrNull((selectedManifest) =>
                             selectedManifest.manifest.id == e.entry.id);
 
-                    ANTRecord? antRecord;
-                    ARNSUndername? undername;
-
                     if (selectedManifest != null) {
-                      antRecord = selectedManifest.antRecord;
-                      undername = selectedManifest.undername;
                       selectedManifestIds.add(e.entry.id);
                     }
 
-                    return ManifestSelection(
-                      manifest: e.entry,
-                      antRecord: antRecord,
-                      undername: undername,
-                    );
+                    return ManifestSelection(manifest: e.entry);
                   }).toList();
 
                   return UploadManifestOptionsBloc(
                     manifestFiles: manifestSelections,
-                    arnsRepository: context.read<ARNSRepository>(),
-                    arDriveAuth: context.read<ArDriveAuth>(),
                     selectedManifestIds: selectedManifestIds,
                   );
                 },
@@ -317,17 +478,18 @@ class _UploadFormState extends State<UploadForm> {
                   child: _UploadReadyWidget(
                     state: state,
                     driveDetailCubit: widget.driveDetailCubit,
+                    names: _nameStep(state),
                   ),
                 ),
               );
             } else if (state is UploadConfiguringLicense) {
               return _UploadConfiguringLicenseWidget(state: state);
             } else if (state is UploadReview) {
-              return _UploadReviewWithArnsNameWidget(state: state);
+              return _UploadReviewWidget(state: state);
             } else if (state is UploadSigningInProgress) {
               return _UploadSigningInProgressWidget(state: state);
             } else if (state is UploadInProgress) {
-              return _UploadInProgressWidget(
+              return UploadInProgressWidget(
                 state: state,
                 onChangeCancelWarning: (value) {
                   _isShowingCancelDialog = value;
@@ -336,41 +498,20 @@ class _UploadFormState extends State<UploadForm> {
             } else if (state is UploadCanceled) {
               return const _UploadCanceledWidget();
             } else if (state is UploadFailure) {
-              return _UploadFailureWidget(state: state);
+              return UploadFailureWidget(state: state);
             } else if (state is UploadShowingWarning) {
               // TODO: Fix use of startUpload
               return _UploadShowingWarningWidget(state: state);
-            } else if (state is AssigningUndername) {
-              return const ProgressDialog(
-                  title: 'Assigning ArNS Name...', useNewArDriveUI: true);
             } else if (state is UploadingManifests) {
               return _UploadingManifestsWidget(state: state);
             } else if (state is UploadManifestSelectPaymentMethod) {
               return _SelectPaymentMethodManifestUpload(state: state);
             } else if (state is UploadReviewWithLicense) {
-              if (state.readyState.showArnsNameSelection) {
-                return AssignArNSNameModal(
-                  driveDetailCubit: widget.driveDetailCubit,
-                  justSelectName: true,
-                  onSelectionConfirmed: (name) {
-                    context.read<UploadCubit>().selectUndernameWithLicense(
-                          antRecord: ANTRecord(
-                            domain: name.selectedName.name,
-                            processId: name.selectedName.processId,
-                          ),
-                          undername: name.selectedUndername,
-                        );
-                  },
-                  canClose: false,
-                  onEmptySelection: (emptySelection) {
-                    context.read<UploadCubit>().cancelArnsNameSelection();
-                  },
-                );
-              }
-
               return _UploadReviewWithLicenseWidget(state: state);
             }
-            return const Center(child: CircularProgressIndicator());
+            return const Center(
+              child: ArDriveSpinner(size: ArDriveSpinnerSize.large),
+            );
           },
         ),
       );
@@ -386,7 +527,7 @@ class _UploadingManifestsWidget extends StatelessWidget {
     final typography = ArDriveTypographyNew.of(context);
 
     return ArDriveStandardModalNew(
-      title: 'Uploading deployments',
+      title: appLocalizationsOf(context).uploadingDeployments,
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 400),
         child: Column(
@@ -414,13 +555,7 @@ class _UploadingManifestsWidget extends StatelessWidget {
                           const Spacer(),
                           if (state.manifestFiles[index].isUploading) ...[
                             const SizedBox(width: 8),
-                            const SizedBox(
-                              height: 16,
-                              width: 16,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                              ),
-                            ),
+                            const ArDriveSpinner(),
                           ],
                           if (state.manifestFiles[index].isCompleted) ...[
                             const SizedBox(width: 8),
@@ -428,13 +563,6 @@ class _UploadingManifestsWidget extends StatelessWidget {
                           ],
                         ],
                       ),
-                      if (state.manifestFiles[index].isAssigningUndername) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          'Assigning ArNS Name...',
-                          style: typography.paragraphNormal(),
-                        ),
-                      ],
                     ],
                   );
                 },
@@ -448,11 +576,11 @@ class _UploadingManifestsWidget extends StatelessWidget {
         ),
       ),
       actions: [
-        ModalAction(
+        ModalAction.dismiss(
           action: () {
             context.read<UploadCubit>().cancelManifestsUpload();
           },
-          title: 'Cancel',
+          title: appLocalizationsOf(context).cancel,
         ),
       ],
     );
@@ -513,13 +641,6 @@ class _StatsScreenState extends State<StatsScreen> {
 
       files!.addAll(bundles);
     }
-
-    PlausibleEventTracker.trackUploadReview(
-      drivePrivacy: widget.readyState.uploadIsPublic
-          ? DrivePrivacy.public
-          : DrivePrivacy.private,
-      dragNDrop: widget.readyState.isDragNDrop,
-    );
 
     super.initState();
   }
@@ -598,7 +719,7 @@ class _StatsScreenState extends State<StatsScreen> {
       children: [
         if (rows == null)
           // TODO: Replace progress indicator with error view
-          const Center(child: CircularProgressIndicator())
+          const Center(child: ArDriveSpinner(size: ArDriveSpinnerSize.large))
         else if (collapsible && _showAllFiles)
           ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 156),
@@ -624,20 +745,13 @@ class _StatsScreenState extends State<StatsScreen> {
             child: Row(
               children: [
                 if (collapsible)
-                  ArDriveClickArea(
-                    child: GestureDetector(
-                      onTap: () =>
-                          setState(() => _showAllFiles = !_showAllFiles),
-                      child: Text(
-                        _showAllFiles
-                            ? l10n.showFewerFiles
-                            : l10n.moreFiles(rows.length - _collapsedRows),
-                        style: footerStyle.copyWith(
-                          color: colorTokens.textMid,
-                          decoration: TextDecoration.underline,
-                        ),
-                      ),
-                    ),
+                  ArDriveLink(
+                    text: _showAllFiles
+                        ? l10n.showFewerFiles
+                        : l10n.moreFiles(rows.length - _collapsedRows),
+                    isAction: true,
+                    style: footerStyle,
+                    onTap: () => setState(() => _showAllFiles = !_showAllFiles),
                   ),
                 const Spacer(),
                 Text(
@@ -679,8 +793,9 @@ class ConfiguringLicenseScreen extends StatelessWidget {
           children: [
             Text(
               headingText,
-              style: ArDriveTypography.body.smallBold(
-                color: ArDriveTheme.of(context).themeData.colors.themeFgDefault,
+              style: ArDriveTypographyNew.of(context).paragraphLarge(
+                color: ArDriveTheme.of(context).themeData.colorTokens.textHigh,
+                fontWeight: ArFontWeight.bold,
               ),
             ),
             const SizedBox(height: 16),
@@ -695,7 +810,7 @@ class ConfiguringLicenseScreen extends StatelessWidget {
       BuildContext context, UploadReady state, FormGroup form) {
     // The same width as the other upload screens' buttons. With no width
     // they stretched across the dialog.
-    final customWidth = state.arnsCheckboxChecked ? 160.0 : 100.0;
+    const customWidth = 100.0;
     final title = appLocalizationsOf(context).next;
     final typography = ArDriveTypographyNew.of(context);
 
@@ -708,13 +823,11 @@ class ConfiguringLicenseScreen extends StatelessWidget {
         variant: ButtonVariant.secondary,
         typography: typography,
         maxWidth: customWidth,
-        maxHeight: 40,
       ),
       ArDriveButtonNew(
         typography: typography,
         isDisabled: !form.valid,
         maxWidth: customWidth,
-        maxHeight: 40,
         onPressed: () {
           context.read<UploadCubit>().configuringLicenseNext();
         },
@@ -952,7 +1065,8 @@ class _UploadReadyModalBaseState extends State<UploadReadyModalBase> {
                                         CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        'Update deployments',
+                                        appLocalizationsOf(context)
+                                            .updateDeployments,
                                         style: typography.heading5(
                                           fontWeight: ArFontWeight.bold,
                                         ),
@@ -1149,14 +1263,17 @@ class LicenseReviewInfo extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          // TODO: Localize
-          'License',
+          appLocalizationsOf(context).licenseHeading,
           style: typography.paragraphNormal(
             fontWeight: ArFontWeight.semiBold,
             color: colorTokens.textLow,
           ),
         ),
-        Row(
+        // A wrap, so on a phone "View" drops below the name instead of
+        // running out past the dialog's padding.
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 16,
           children: [
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 300),
@@ -1179,9 +1296,6 @@ class LicenseReviewInfo extends StatelessWidget {
               Text.rich(
                 TextSpan(
                   children: [
-                    const WidgetSpan(
-                      child: SizedBox(width: 16),
-                    ),
                     viewLicenseDefinitionTextSpan(
                       context,
                       licenseState.meta.licenseDefinitionTxId,
@@ -1239,18 +1353,14 @@ class _LicenseNameWithPopoverButtonState
       ),
       child: HoverWidget(
         hoverScale: 1.0,
-        tooltip:
-            // TODO: Localize
-            // appLocalizations.of(context).licenseDetails,
-            'Show license configuration',
+        tooltip: appLocalizationsOf(context).showLicenseConfiguration,
         child: Text.rich(
           TextSpan(
             text: widget.licenseState.meta.nameWithShortName,
-            style: ArDriveTypography.body
-                .buttonLargeRegular(
-                  color:
-                      ArDriveTheme.of(context).themeData.colors.themeFgDefault,
-                )
+            style: ArDriveTypographyNew.of(context)
+                .paragraphLarge(
+                    color:
+                        ArDriveTheme.of(context).themeData.colorTokens.textHigh)
                 .copyWith(decoration: TextDecoration.underline),
             recognizer: TapGestureRecognizer()
               ..onTap = () {
@@ -1297,7 +1407,6 @@ class _UploadReadyModalState extends State<UploadReadyModal> {
                         text: appLocalizationsOf(context).cancel,
                         typography: typography,
                         maxWidth: 100,
-                        maxHeight: 40,
                         variant: ButtonVariant.secondary,
                       ),
                       ...getModalActions(context, state, licenseCategory),
@@ -1317,7 +1426,6 @@ class _UploadReadyModalState extends State<UploadReadyModal> {
                               params: state.params,
                             )),
                           child: UploadPaymentMethodView(
-                            useOptionCards: true,
                             onError: () {
                               context
                                   .read<UploadCubit>()
@@ -1330,7 +1438,6 @@ class _UploadReadyModalState extends State<UploadReadyModal> {
                                     isRetryingToPayWithTurbo: true,
                                   );
                             },
-                            useNewArDriveUI: true,
                             onUploadMethodChanged: (method, info, canUpload) {
                               context
                                   .read<UploadCubit>()
@@ -1403,19 +1510,16 @@ class _SelectPaymentMethodManifestUploadState
           }
         },
         child: ArDriveStandardModalNew(
-          title: 'Upload settings',
+          title: appLocalizationsOf(context).uploadSettings,
           width: kMediumDialogWidth,
           content: Column(
             children: [
               Text(
-                'One or more deployments are bigger than our free Turbo upload limit. You can select the payment method for each deployment below.',
-                style: typography.paragraphNormal(
-                  fontWeight: ArFontWeight.semiBold,
-                ),
+                appLocalizationsOf(context).deploymentsOverFreeLimit,
+                style: typography.paragraphNormal(color: colorTokens.textMid),
               ),
               const SizedBox(height: 16),
               UploadPaymentMethodView(
-                useOptionCards: true,
                 onUploadMethodChanged: (method, methodInfo, canUpload) {
                   context
                       .read<UploadCubit>()
@@ -1426,7 +1530,7 @@ class _SelectPaymentMethodManifestUploadState
                   child: Column(
                     children: [
                       Text(
-                        'Loading payment methods...',
+                        appLocalizationsOf(context).loadingPaymentMethods,
                         style: typography.paragraphLarge(
                           color: colorTokens.textHigh,
                           fontWeight: ArFontWeight.bold,
@@ -1435,14 +1539,11 @@ class _SelectPaymentMethodManifestUploadState
                       const Padding(
                         padding:
                             EdgeInsets.symmetric(vertical: 8.0, horizontal: 32),
-                        child: SizedBox(
-                          child: LinearProgressIndicator(),
-                        ),
+                        child: ArDriveLinearProgress(),
                       ),
                     ],
                   ),
                 ),
-                useNewArDriveUI: true,
               ),
             ],
           ),
@@ -1469,6 +1570,9 @@ class _SelectPaymentMethodManifestUploadState
   }
 }
 
+/// The upload's percentage ring. Drawn here rather than with ArDriveSpinner:
+/// a 40px ring in the brand red with the percentage inside is its own
+/// indicator, not a loading spinner.
 class CircularProgressWidget extends StatelessWidget {
   final double progress; // progress value from 0 to 100
 
@@ -1488,7 +1592,7 @@ class CircularProgressWidget extends StatelessWidget {
             value: progress,
             strokeWidth: 4,
             valueColor: AlwaysStoppedAnimation<Color>(colorTokens.strokeRed),
-            backgroundColor: Colors.grey[850], // or any other background color
+            backgroundColor: colorTokens.strokeMid,
           ),
         ),
         Center(
@@ -1525,26 +1629,21 @@ class _UploadFolderNameConflictWidget extends StatelessWidget {
               appLocalizationsOf(context).foldersWithTheSameNameAlreadyExists(
                 state.conflictingFileNames.length,
               ),
-              style: ArDriveTypography.body.buttonNormalRegular(),
+              style: ArDriveTypographyNew.of(context).paragraphNormal(
+                  color:
+                      ArDriveTheme.of(context).themeData.colorTokens.textMid),
             ),
-            const SizedBox(height: 16),
-            Text(appLocalizationsOf(context).conflictingFiles),
-            const SizedBox(height: 8),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 320),
-              child: SingleChildScrollView(
-                child: Text(
-                  state.conflictingFileNames.join(', \n'),
-                  style: ArDriveTypography.body.buttonNormalRegular(),
-                ),
-              ),
+            const SizedBox(height: ArDriveSpacing.md),
+            _ConflictingFilesList(
+              names: state.conflictingFileNames,
+              areFolders: true,
             ),
           ],
         ),
       ),
       // Cancel first, so that Skip, the way on, is the primary button.
       actions: [
-        ModalAction(
+        ModalAction.close(
           action: () => Navigator.of(context).pop(false),
           title: appLocalizationsOf(context).cancel,
         ),
@@ -1565,7 +1664,7 @@ class _UploadConflictWithFailedFilesWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ArDriveStandardModalNew(
-      title: 'Retry failed uploads?',
+      title: appLocalizationsOf(context).retryFailedUploadsTitle,
       content: SizedBox(
         width: kMediumDialogWidth,
         child: Column(
@@ -1573,37 +1672,16 @@ class _UploadConflictWithFailedFilesWidget extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'There are ${state.conflictingFileNamesForFailedFiles.length} file(s) marked with a red dot, indicating they failed to upload. Would you like to retry uploading these files by replacing the failed versions? This action will only affect the failed uploads and will not alter any successfully uploaded files. Alternatively, you can choose to skip these files and proceed with the others.',
-              style: ArDriveTypography.body.buttonNormalRegular(),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'Conflicting files',
-              style: ArDriveTypography.body.buttonNormalRegular(),
-            ),
-            const SizedBox(height: 8),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 320),
-              child: ListView.builder(
-                itemCount: state.conflictingFileNamesForFailedFiles.length,
-                shrinkWrap: true,
-                itemBuilder: (context, index) {
-                  final file = state.conflictingFileNamesForFailedFiles[index];
-                  final typography = ArDriveTypographyNew.of(context);
-                  final colorTokens =
-                      ArDriveTheme.of(context).themeData.colorTokens;
-
-                  return ListTile(
-                    title: Text(file,
-                        style: typography.paragraphNormal(
-                          color: colorTokens.textMid,
-                        )),
-                    leading: getIconForContentType(
-                      getFileExtensionFromFileName(fileName: file),
-                    ),
-                  );
-                },
+              appLocalizationsOf(context).retryFailedUploadsDescription(
+                state.conflictingFileNamesForFailedFiles.length,
               ),
+              style: ArDriveTypographyNew.of(context).paragraphNormal(
+                  color:
+                      ArDriveTheme.of(context).themeData.colorTokens.textMid),
+            ),
+            const SizedBox(height: ArDriveSpacing.md),
+            _ConflictingFilesList(
+              names: state.conflictingFileNamesForFailedFiles,
             ),
           ],
         ),
@@ -1620,9 +1698,68 @@ class _UploadConflictWithFailedFilesWidget extends StatelessWidget {
               .read<UploadCubit>()
               .prepareUploadPlanAndCostEstimates(
                   uploadAction: UploadActions.skipSuccessfulUploads),
-          title: 'Replace failed uploads',
-          customWidth: 160,
-          customHeight: 60,
+          title: appLocalizationsOf(context).replaceFailedUploads,
+        ),
+      ],
+    );
+  }
+}
+
+/// The names an upload clashes with, under their label: one row per name with
+/// its type's icon, scrolling past a dozen or so. The three conflict dialogs
+/// each drew this their own way.
+class _ConflictingFilesList extends StatelessWidget {
+  const _ConflictingFilesList({required this.names, this.areFolders = false});
+
+  final List<String> names;
+  final bool areFolders;
+
+  @override
+  Widget build(BuildContext context) {
+    final typography = ArDriveTypographyNew.of(context);
+    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          appLocalizationsOf(context).conflictingFiles,
+          style: typography.paragraphNormal(
+            color: colorTokens.textHigh,
+            fontWeight: ArFontWeight.semiBold,
+          ),
+        ),
+        const SizedBox(height: ArDriveSpacing.xs),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 320),
+          child: ListView.builder(
+            shrinkWrap: true,
+            itemCount: names.length,
+            itemBuilder: (context, index) => SizedBox(
+              height: 32,
+              child: Row(
+                children: [
+                  getIconForContentType(
+                    areFolders
+                        ? 'folder'
+                        : getFileExtensionFromFileName(fileName: names[index]),
+                    size: 16,
+                  ),
+                  const SizedBox(width: ArDriveSpacing.xs),
+                  Expanded(
+                    child: Text(
+                      names[index],
+                      overflow: TextOverflow.ellipsis,
+                      style: typography.paragraphNormal(
+                        color: colorTokens.textHigh,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
       ],
     );
@@ -1653,46 +1790,17 @@ class _UploadFileConflictWidget extends StatelessWidget {
               appLocalizationsOf(context).filesWithTheSameNameAlreadyExists(
                 state.conflictingFileNames.length,
               ),
-              style:
-                  typography.paragraphNormal(fontWeight: ArFontWeight.semiBold),
+              style: typography.paragraphNormal(color: colorTokens.textMid),
             ),
-            const SizedBox(height: 16),
-            Text(
-              appLocalizationsOf(context).conflictingFiles,
-              style:
-                  typography.paragraphNormal(fontWeight: ArFontWeight.semiBold),
-            ),
-            const SizedBox(height: 8),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 320),
-              child: ListView.builder(
-                shrinkWrap: true,
-                itemCount: state.conflictingFileNames.length,
-                itemBuilder: (context, index) {
-                  final file = state.conflictingFileNames[index];
-                  final typography = ArDriveTypographyNew.of(context);
-
-                  return ListTile(
-                    title: Text(
-                      file,
-                      style: typography.paragraphNormal(
-                        color: colorTokens.textMid,
-                      ),
-                    ),
-                    leading: getIconForContentType(
-                      getFileExtensionFromFileName(fileName: file),
-                    ),
-                  );
-                },
-              ),
-            ),
+            const SizedBox(height: ArDriveSpacing.md),
+            _ConflictingFilesList(names: state.conflictingFileNames),
           ],
         ),
       ),
       // Cancel first and the main action last, as in the other upload
       // dialogs: the last button is the primary one.
       actions: [
-        ModalAction(
+        ModalAction.close(
           action: () => Navigator.of(context).pop(false),
           title: appLocalizationsOf(context).cancel,
         ),
@@ -1740,23 +1848,30 @@ class _UploadFileTooLargeWidget extends StatelessWidget {
                       : appLocalizationsOf(context)
                           .filesTooLargeExplanationPublic)
                   : appLocalizationsOf(context).filesTooLargeExplanationMobile,
-              style: ArDriveTypography.body.buttonNormalRegular(),
+              style: ArDriveTypographyNew.of(context).paragraphNormal(
+                  color:
+                      ArDriveTheme.of(context).themeData.colorTokens.textMid),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: ArDriveSpacing.md),
             Text(
               appLocalizationsOf(context).tooLargeForUpload,
-              style: ArDriveTypography.body.buttonNormalRegular(),
+              style: ArDriveTypographyNew.of(context).paragraphNormal(
+                color: ArDriveTheme.of(context).themeData.colorTokens.textHigh,
+                fontWeight: ArFontWeight.semiBold,
+              ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: ArDriveSpacing.xs),
             Text(
               state.tooLargeFileNames.join(', '),
-              style: ArDriveTypography.body.buttonNormalRegular(),
+              style: ArDriveTypographyNew.of(context).paragraphNormal(
+                  color:
+                      ArDriveTheme.of(context).themeData.colorTokens.textHigh),
             ),
           ],
         ),
       ),
       actions: [
-        ModalAction(
+        ModalAction.close(
           action: () => Navigator.of(context).pop(false),
           title: appLocalizationsOf(context).cancel,
         ),
@@ -1785,19 +1900,18 @@ class _PreparingUploadWidget extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            const CircularProgressIndicator(),
-            const SizedBox(height: 16),
-            if (state is UploadPreparationInProgress &&
-                (state as UploadPreparationInProgress).isArConnect)
-              Text(
-                appLocalizationsOf(context).arConnectRemainOnThisTab,
-                style: ArDriveTypography.body.buttonNormalBold(),
-              )
-            else
-              Text(
-                appLocalizationsOf(context).thisMayTakeAWhile,
-                style: ArDriveTypography.body.buttonNormalBold(),
-              )
+            const ArDriveSpinner(size: ArDriveSpinnerSize.large),
+            const SizedBox(height: ArDriveSpacing.md),
+            Text(
+              state is UploadPreparationInProgress &&
+                      (state as UploadPreparationInProgress).isArConnect
+                  ? appLocalizationsOf(context).arConnectRemainOnThisTab
+                  : appLocalizationsOf(context).thisMayTakeAWhile,
+              style: ArDriveTypographyNew.of(context).paragraphNormal(
+                  color:
+                      ArDriveTheme.of(context).themeData.colorTokens.textMid),
+              textAlign: TextAlign.center,
+            )
           ],
         ),
       ),
@@ -1809,252 +1923,261 @@ class _UploadReadyWidget extends StatelessWidget {
   const _UploadReadyWidget({
     required this.state,
     required this.driveDetailCubit,
+    this.names,
   });
 
   final UploadReady state;
   final DriveDetailCubit driveDetailCubit;
+  final ArNSFlowNameCubit? names;
+
   @override
   Widget build(BuildContext context) {
-    if (state.showArnsNameSelection) {
-      return AssignArNSNameModal(
-        driveDetailCubit: driveDetailCubit,
-        justSelectName: true,
-        onSelectionConfirmed: (name) {
-          context.read<UploadCubit>().selectUndername(
-                ANTRecord(
-                  domain: name.selectedName.name,
-                  processId: name.selectedName.processId,
-                ),
-                name.selectedUndername,
-              );
-        },
-        canClose: false,
-        onEmptySelection: (emptySelection) {
-          context.read<UploadCubit>().cancelArnsNameSelection();
-        },
-      );
-    }
+    final names = this.names;
+    if (names == null) return _build(context);
+    // The upload button waits for the name step: priced, wallet ready.
+    return BlocBuilder<ArNSNameDialogCubit, ArNSNameDialogState>(
+      bloc: names,
+      builder: (context, _) => BlocBuilder<ArNSWalletCubit, ArNSWalletState>(
+        builder: (context, __) => _build(context),
+      ),
+    );
+  }
 
-    final typography = ArDriveTypographyNew.of(context);
-    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
+  Widget _build(BuildContext context) {
+    final paymentBloc = context.watch<UploadPaymentMethodBloc>();
+    final info = state.paymentInfo;
+    // Read again after Add credits or Try again: no price until it is back.
+    final summary = paymentBloc.state is UploadPaymentMethodLoading
+        ? null
+        : UploadReviewSummary.fromPaymentInfo(info);
+    final folderName = uploadDestinationName(state.params);
+
+    final uploadCubit = context.watch<UploadCubit>();
     return ReactiveForm(
-      formGroup: context.watch<UploadCubit>().licenseCategoryForm,
+      formGroup: uploadCubit.licenseCategoryForm,
       child: ReactiveFormConsumer(
         builder: (_, form, __) {
           final LicenseCategory? licenseCategory =
               form.control('licenseCategory').value;
-          return StatsScreen(
-            readyState: state,
-            // Don't show on first screen?
-            hasCloseButton: false,
-            showAdvancedLink: false,
-            modalActions: [
-              ArDriveButtonNew(
-                onPressed: () => Navigator.of(context).pop(false),
-                text: appLocalizationsOf(context).cancel,
-                typography: typography,
-                maxWidth: 100,
-                maxHeight: 40,
-                variant: ButtonVariant.secondary,
+          // The chosen license's own settings, inline under it: Upload waits
+          // for them to be complete.
+          final licenseSettings = switch (licenseCategory) {
+            LicenseCategory.udl => uploadCubit.licenseUdlParamsForm,
+            LicenseCategory.cc => uploadCubit.licenseCcTypeForm,
+            _ => uploadCubit.licenseCategoryForm,
+          };
+          return ReactiveForm(
+            formGroup: licenseSettings,
+            child: ReactiveFormConsumer(
+              builder: (_, __, ___) => _review(
+                context,
+                summary: summary,
+                folderName: folderName,
+                licenseCategory: licenseCategory,
               ),
-              ...getModalActions(context, state, licenseCategory),
-            ],
-            children: [
-              // What it costs and how to pay: the one choice every upload
-              // needs, so it comes first.
-              TurboFreeStatusMessage(
-                status: state.paymentInfo.freeStatus,
-                padding: const EdgeInsets.only(bottom: 16),
-              ),
-              if (!state.paymentInfo.isFreeThanksToTurbo)
-                RepositoryProvider.value(
-                  value: context.read<ArDriveUploadPreparationManager>(),
-                  child: UploadPaymentMethodView(
-                    useOptionCards: true,
-                    onError: () {
-                      context.read<UploadCubit>().emitErrorFromPreparation();
-                    },
-                    onTurboTopupSucess: () {
-                      context.read<UploadCubit>().startUploadPreparation(
-                          isRetryingToPayWithTurbo: true);
-                    },
-                    onUploadMethodChanged: (method, info, canUpload) {
-                      context
-                          .read<UploadCubit>()
-                          .setUploadMethod(method, info, canUpload);
-                    },
-                    useNewArDriveUI: true,
-                  ),
-                ),
-              const Divider(height: 32),
-              // Everything else is optional, and most uploads leave it as it
-              // is: one line saying what is set, opened on request.
-              UploadOptions(
-                key: const ValueKey('upload-options'),
-                // This upload's own choice, not the default it started from:
-                // coming back from the license screens must not undo it.
-                thumbnails: state
-                        .params.containsSupportedImageTypeForThumbnailGeneration
-                    ? context.read<UploadCubit>().uploadThumbnail
-                    : null,
-                onThumbnailsChanged: (value) => context
-                    .read<UploadCubit>()
-                    .changeUploadThumbnailOption(value),
-                summary: [
-                  if (licenseCategory == null)
-                    appLocalizationsOf(context).noLicense
-                  else
-                    appLocalizationsOf(context).namedLicense(
-                        _licenseShortNames[licenseCategory] ??
-                            licenseCategoryNames[licenseCategory]!),
-                  if (state.shouldShowCustomManifestCheckbox &&
-                      state.uploadFileAsCustomManifest)
-                    appLocalizationsOf(context).uploadAsManifest,
-                  if (state.selectedManifestSelections.isNotEmpty)
-                    appLocalizationsOf(context).manifestsToUpdate(
-                        state.selectedManifestSelections.length),
-                ],
-                children: [
-                  if (state.loadingArNSNamesError)
-                    Text(
-                      'Error loading ArNS names',
-                      style: typography.paragraphNormal(
-                        fontWeight: ArFontWeight.semiBold,
-                        color: colorTokens.textRed,
-                      ),
-                    ),
-                  if (state.loadingArNSNames)
-                    Row(
-                      children: [
-                        Text(
-                          'Loading ArNS names...',
-                          style: typography.paragraphNormal(
-                            fontWeight: ArFontWeight.semiBold,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        const SizedBox(
-                          height: 16,
-                          width: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      ],
-                    ),
-                  Row(
-                    children: [
-                      Text(
-                        appLocalizationsOf(context).licenseHeading,
-                        style: typography.paragraphNormal(
-                          fontWeight: ArFontWeight.semiBold,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      ArDriveClickArea(
-                        tooltip: 'Learn more about licenses',
-                        child: GestureDetector(
-                          onTap: () {
-                            showLicensingInfoModal(context: context);
-                          },
-                          // The same mark as the thumbnails option beside it.
-                          child: ArDriveIcons.info(
-                            color: colorTokens.textMid,
-                            size: 16,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  // Apart from the heading: the open menu lines its selected
-                  // item up with the field and reaches above it, and at the
-                  // usual spacing it covered "License".
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: ReactiveForm(
-                      formGroup:
-                          context.watch<UploadCubit>().licenseCategoryForm,
-                      child: ReactiveDropdownField<LicenseCategory?>(
-                        alignment: AlignmentDirectional.centerStart,
-                        isExpanded: true,
-                        formControlName: 'licenseCategory',
-                        decoration: InputDecoration(
-                          isDense: true,
-                          labelStyle: typography.paragraphNormal(
-                            fontWeight: ArFontWeight.semiBold,
-                          ),
-                          border: InputBorder.none,
-                          focusedBorder: InputBorder.none,
-                        ),
-                        showErrors: (control) =>
-                            control.dirty && control.invalid,
-                        validationMessages:
-                            kValidationMessages(appLocalizationsOf(context)),
-                        items: [null, ...LicenseCategory.values].map(
-                          (value) {
-                            return DropdownMenuItem(
-                              value: value,
-                              child: Text(
-                                licenseCategoryNames[value] ??
-                                    appLocalizationsOf(context).noLicense,
-                                style: typography.paragraphSmall(
-                                  fontWeight: ArFontWeight.semiBold,
-                                  color: colorTokens.textMid,
-                                ),
-                              ),
-                            );
-                          },
-                        ).toList(),
-                      ),
-                    ),
-                  ),
-                  if (state.shouldShowCustomManifestCheckbox)
-                    ArDriveCheckBox(
-                      title: 'Publish this manifest file as a deployment.',
-                      checked: state.uploadFileAsCustomManifest,
-                      useNewIcons: true,
-                      titleStyle: typography.paragraphNormal(
-                        fontWeight: ArFontWeight.semiBold,
-                      ),
-                      onChange: (value) {
-                        context
-                            .read<UploadCubit>()
-                            .setIsUploadingCustomManifest(value);
-                      },
-                    ),
-                  // Only where the panel can open: the phone layout has none,
-                  // and once it is open the link has nothing left to do.
-                  if (state.canShowSettings &&
-                      !state.showSettings &&
-                      getDeviceType(MediaQuery.sizeOf(context)) !=
-                          DeviceScreenType.mobile)
-                    ArDriveClickArea(
-                      child: GestureDetector(
-                        onTap: () => context.read<UploadCubit>().showSettings(),
-                        child: Text(
-                          appLocalizationsOf(context).updateManifests,
-                          style: typography
-                              .paragraphNormal(
-                                fontWeight: ArFontWeight.semiBold,
-                                color: colorTokens.textMid,
-                              )
-                              .copyWith(decoration: TextDecoration.underline),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ],
+            ),
           );
         },
       ),
     );
   }
-}
 
-/// Short names for the Options summary; the dropdown keeps the full ones.
-const _licenseShortNames = {
-  LicenseCategory.udl: 'UDL',
-  LicenseCategory.cc: 'CC',
-};
+  Widget _review(
+    BuildContext context, {
+    required UploadReviewSummary? summary,
+    required String folderName,
+    required LicenseCategory? licenseCategory,
+  }) {
+    final typography = ArDriveTypographyNew.of(context);
+    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
+    final l10n = appLocalizationsOf(context);
+    final paymentBloc = context.watch<UploadPaymentMethodBloc>();
+    final info = state.paymentInfo;
+    final cubit = context.read<UploadCubit>();
+    final licenseComplete = licenseCategory == null ||
+        cubit.configuredLicense(licenseCategory) != null;
+    final hasDeployments =
+        state.canShowSettings && state.manifestFiles.isNotEmpty;
+
+    // Only what Upload is waiting on; the rest is in the options themselves.
+    final optionsSummary = [
+      if (!licenseComplete)
+        // Only Creative Commons has a type to choose; an invalid UDL fee is
+        // a setting to check.
+        licenseCategory == LicenseCategory.cc
+            ? l10n.chooseALicenseType
+            : l10n.licenseCheckSettings,
+    ];
+
+    return UploadReviewDialog(
+      title: l10n.uploadNFiles(state.numberOfFiles),
+      destination: l10n.uploadReviewTo(folderName),
+      destinationIsPrivate: !state.uploadIsPublic,
+      files: uploadReviewFiles(info),
+      summary: summary,
+      primaryLabel: l10n.upload,
+      primaryEnabled: state.isNextButtonEnabled &&
+          licenseComplete &&
+          (names?.ready ?? true),
+      // The way the review showed is the way it is paid, whatever the
+      // payment sheet defaulted to.
+      onUpload: (method) => cubit.uploadFromReview(
+        method: method,
+        licenseCategory: licenseCategory,
+      ),
+      onCancel: () => Navigator.of(context).pop(false),
+      funding: TurboCreditsFunding(
+        context,
+        onRefresh: () =>
+            paymentBloc.add(PrepareUploadPaymentMethod(params: state.params)),
+      ),
+      paymentChoice: RepositoryProvider.value(
+        value: context.read<ArDriveUploadPreparationManager>(),
+        child: UploadPaymentMethodView(
+          // The review says what is short, above the choice; only the
+          // wallet-only case keeps the selector's own messages.
+          showBalanceMessages: summary?.usesLegacySelector ?? false,
+          walletOnlyWhenChosen: !(summary?.usesLegacySelector ?? false),
+          onError: cubit.emitErrorFromPreparation,
+          onTurboTopupSucess: () =>
+              cubit.startUploadPreparation(isRetryingToPayWithTurbo: true),
+          onUploadMethodChanged: (method, info, canUpload) =>
+              cubit.setUploadMethod(method, info, canUpload),
+        ),
+      ),
+      canShareInApp: paymentBloc.canShareSourceWalletCredits,
+      sourceWalletNotice: info.sourceWalletCredits == null
+          ? null
+          : SourceWalletCreditsNotice(
+              credits: info.sourceWalletCredits!,
+              onShare: paymentBloc.canShareSourceWalletCredits
+                  ? paymentBloc.shareSourceWalletCredits
+                  : null,
+            ),
+      costExtras: [
+        if (names != null) ArNSFlowNameCost(cubit: names!),
+      ],
+      rows: [
+        if (names != null) ArNSFlowNameSection(cubit: names!),
+        // Everything else is optional, and most uploads leave it as it is:
+        // one row saying what is set, opened on request.
+        UploadOptions(
+          key: const ValueKey('upload-options'),
+          // This upload's own choice, not the default it started from.
+          thumbnails:
+              state.params.containsSupportedImageTypeForThumbnailGeneration
+                  ? cubit.uploadThumbnail
+                  : null,
+          onThumbnailsChanged: cubit.changeUploadThumbnailOption,
+          // Never on by itself: the person's choice, off whenever a review
+          // opens.
+          compress: cubit.compressionOffered ? cubit.compressTextAndCode : null,
+          onCompressChanged: cubit.changeCompressTextAndCode,
+          compressIsPrivate: cubit.targetDriveIsPrivate,
+          summary: optionsSummary,
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    // A field's label, like the license's own fields under it.
+                    Text(
+                      l10n.licenseHeading,
+                      style: typography.paragraphNormal(
+                        fontWeight: ArFontWeight.semiBold,
+                        color: colorTokens.textLow,
+                      ),
+                    ),
+                    const SizedBox(width: ArDriveSpacing.xs),
+                    ArDriveFocusable(
+                      onActivate: () =>
+                          showLicensingInfoModal(context: context),
+                      child: Semantics(
+                        button: true,
+                        label: l10n.learnMoreAboutLicenses,
+                        child: ArDriveClickArea(
+                          tooltip: l10n.learnMoreAboutLicenses,
+                          child: GestureDetector(
+                            onTap: () =>
+                                showLicensingInfoModal(context: context),
+                            // The same mark as the thumbnails option.
+                            child: ArDriveIcons.info(
+                              color: colorTokens.textMid,
+                              size: 16,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: ArDriveSpacing.xs),
+                ReactiveForm(
+                  formGroup: cubit.licenseCategoryForm,
+                  child: ReactiveArDriveSelectField<LicenseCategory?>(
+                    formControlName: 'licenseCategory',
+                    showErrors: (control) => control.dirty && control.invalid,
+                    validationMessages: kValidationMessages(l10n),
+                    choices: [
+                      for (final value in [null, ...LicenseCategory.values])
+                        ArDriveChoice(
+                          value: value,
+                          label: licenseCategoryNames[value] ?? l10n.noLicense,
+                        ),
+                    ],
+                  ),
+                ),
+                // The license's settings, where its choice is: no step of
+                // their own before the upload.
+                if (licenseCategory == LicenseCategory.cc) ...[
+                  const SizedBox(height: ArDriveSpacing.md),
+                  CcTypeForm(formGroup: cubit.licenseCcTypeForm),
+                ] else if (licenseCategory == LicenseCategory.udl) ...[
+                  const SizedBox(height: ArDriveSpacing.md),
+                  UdlParamsForm(
+                    formGroup: cubit.licenseUdlParamsForm,
+                    onChangeLicenseFee: () {},
+                  ),
+                ],
+              ],
+            ),
+            if (state.shouldShowCustomManifestCheckbox)
+              ArDriveCheckBox(
+                title: l10n.publishManifestAsDeployment,
+                checked: state.uploadFileAsCustomManifest,
+                useNewIcons: true,
+                titleStyle: typography.paragraphNormal(
+                  fontWeight: ArFontWeight.semiBold,
+                ),
+                onChange: cubit.setIsUploadingCustomManifest,
+              ),
+            // The deployments in this folder that can take these files.
+            if (hasDeployments)
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    l10n.updateDeployments,
+                    style: typography.paragraphNormal(
+                      fontWeight: ArFontWeight.semiBold,
+                    ),
+                  ),
+                  const SizedBox(height: ArDriveSpacing.xs),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 200),
+                    child: const ManifestOptions(),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
 
 class _UploadConfiguringLicenseWidget extends StatelessWidget {
   const _UploadConfiguringLicenseWidget({required this.state});
@@ -2109,9 +2232,7 @@ class _UploadReviewWithLicenseWidget extends StatelessWidget {
       heightForManifestSelections = 175;
     }
 
-    if (readyState.params.arnsUnderName == null) {
-      heightForManifestSelections += 50;
-    }
+    heightForManifestSelections += 50;
 
     return StatsScreen(
       readyState: readyState,
@@ -2123,7 +2244,6 @@ class _UploadReviewWithLicenseWidget extends StatelessWidget {
           text: appLocalizationsOf(context).back,
           typography: typography,
           maxWidth: 100,
-          maxHeight: 40,
           variant: ButtonVariant.secondary,
         ),
         ArDriveButtonNew(
@@ -2137,37 +2257,11 @@ class _UploadReviewWithLicenseWidget extends StatelessWidget {
             uploadButtonLabel(context, state.readyState.numberOfFiles),
             minWidth: 100,
           ),
-          maxHeight: 40,
           variant: ButtonVariant.primary,
         ),
       ],
       children: [
         UploadReviewCost(paymentInfo: state.readyState.paymentInfo),
-        if (state.readyState.params.arnsUnderName != null) ...[
-          Padding(
-            padding: const EdgeInsets.only(bottom: 16.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'ArNS Name: ',
-                  style: typography.paragraphNormal(
-                    fontWeight: ArFontWeight.semiBold,
-                    color: colorTokens.textLow,
-                  ),
-                ),
-                Text(
-                  getLiteralARNSRecordName(
-                    state.readyState.params.arnsUnderName!,
-                  ),
-                  style: typography.paragraphNormal(
-                    fontWeight: ArFontWeight.semiBold,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
         LicenseReviewInfo(licenseState: state.licenseState),
         if (state.readyState.selectedManifestSelections.isNotEmpty) ...[
           Padding(
@@ -2183,7 +2277,7 @@ class _UploadReviewWithLicenseWidget extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.start,
                 children: [
                   Text(
-                    'Updated deployments:',
+                    appLocalizationsOf(context).updatedDeployments,
                     style: typography.paragraphNormal(
                       fontWeight: ArFontWeight.semiBold,
                       color: colorTokens.textLow,
@@ -2213,27 +2307,6 @@ class _UploadReviewWithLicenseWidget extends StatelessWidget {
                                   ),
                                 ],
                               ),
-                              if (e.antRecord != null ||
-                                  e.undername != null) ...[
-                                const SizedBox(height: 2),
-                                Row(
-                                  children: [
-                                    ArDriveIcons.arnsName(size: 16),
-                                    const SizedBox(width: 8),
-                                    Flexible(
-                                      child: Text(
-                                        getLiteralArNSName(
-                                            e.antRecord!, e.undername),
-                                        style: typography.paragraphNormal(
-                                          fontWeight: ArFontWeight.semiBold,
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
                             ],
                           ),
                         ),
@@ -2250,8 +2323,8 @@ class _UploadReviewWithLicenseWidget extends StatelessWidget {
   }
 }
 
-class _UploadReviewWithArnsNameWidget extends StatelessWidget {
-  const _UploadReviewWithArnsNameWidget({required this.state});
+class _UploadReviewWidget extends StatelessWidget {
+  const _UploadReviewWidget({required this.state});
 
   final UploadReview state;
 
@@ -2267,9 +2340,7 @@ class _UploadReviewWithArnsNameWidget extends StatelessWidget {
       heightForManifestSelections = 200;
     }
 
-    if (state.readyState.params.arnsUnderName == null) {
-      heightForManifestSelections += 50;
-    }
+    heightForManifestSelections += 50;
 
     return StatsScreen(
       readyState: state.readyState,
@@ -2281,7 +2352,6 @@ class _UploadReviewWithArnsNameWidget extends StatelessWidget {
           text: appLocalizationsOf(context).back,
           typography: typography,
           maxWidth: 100,
-          maxHeight: 40,
           variant: ButtonVariant.secondary,
         ),
         ArDriveButtonNew(
@@ -2295,32 +2365,11 @@ class _UploadReviewWithArnsNameWidget extends StatelessWidget {
             uploadButtonLabel(context, state.readyState.numberOfFiles),
             minWidth: 100,
           ),
-          maxHeight: 40,
           variant: ButtonVariant.primary,
         ),
       ],
       children: [
         UploadReviewCost(paymentInfo: state.readyState.paymentInfo),
-        if (state.readyState.params.arnsUnderName != null) ...[
-          Text(
-            'ArNS Name: ',
-            style: typography.paragraphNormal(
-              fontWeight: ArFontWeight.semiBold,
-              color: colorTokens.textLow,
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 16.0),
-            child: Text(
-              getLiteralARNSRecordName(
-                state.readyState.params.arnsUnderName!,
-              ),
-              style: typography.paragraphNormal(
-                fontWeight: ArFontWeight.semiBold,
-              ),
-            ),
-          ),
-        ],
         if (state.readyState.selectedManifestSelections.isNotEmpty) ...[
           Padding(
             padding: const EdgeInsets.only(bottom: 8.0),
@@ -2335,7 +2384,7 @@ class _UploadReviewWithArnsNameWidget extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.start,
                 children: [
                   Text(
-                    'Updated deployments:',
+                    appLocalizationsOf(context).updatedDeployments,
                     style: typography.paragraphNormal(
                       fontWeight: ArFontWeight.semiBold,
                       color: colorTokens.textLow,
@@ -2365,27 +2414,6 @@ class _UploadReviewWithArnsNameWidget extends StatelessWidget {
                                   ),
                                 ],
                               ),
-                              if (e.antRecord != null ||
-                                  e.undername != null) ...[
-                                const SizedBox(height: 2),
-                                Row(
-                                  children: [
-                                    ArDriveIcons.arnsName(size: 16),
-                                    const SizedBox(width: 8),
-                                    Flexible(
-                                      child: Text(
-                                        getLiteralArNSName(
-                                            e.antRecord!, e.undername),
-                                        style: typography.paragraphNormal(
-                                          fontWeight: ArFontWeight.semiBold,
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
                             ],
                           ),
                         ),
@@ -2416,16 +2444,17 @@ class _UploadSigningInProgressWidget extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            const CircularProgressIndicator(),
-            const SizedBox(height: 16),
-            if (state.isArConnect)
-              Text(
-                appLocalizationsOf(context).arConnectRemainOnThisTab,
-                style: ArDriveTypography.body.buttonNormalRegular(),
-              )
-            else
-              Text(appLocalizationsOf(context).thisMayTakeAWhile,
-                  style: ArDriveTypography.body.buttonNormalRegular()),
+            const ArDriveSpinner(size: ArDriveSpinnerSize.large),
+            const SizedBox(height: ArDriveSpacing.md),
+            Text(
+              state.isArConnect
+                  ? appLocalizationsOf(context).arConnectRemainOnThisTab
+                  : appLocalizationsOf(context).thisMayTakeAWhile,
+              style: ArDriveTypographyNew.of(context).paragraphNormal(
+                  color:
+                      ArDriveTheme.of(context).themeData.colorTokens.textMid),
+              textAlign: TextAlign.center,
+            ),
           ],
         ),
       ),
@@ -2433,8 +2462,9 @@ class _UploadSigningInProgressWidget extends StatelessWidget {
   }
 }
 
-class _UploadFailureWidget extends StatelessWidget {
-  const _UploadFailureWidget({required this.state});
+@visibleForTesting
+class UploadFailureWidget extends StatelessWidget {
+  const UploadFailureWidget({super.key, required this.state});
 
   final UploadFailure state;
 
@@ -2453,6 +2483,48 @@ class _UploadFailureWidget extends StatelessWidget {
       );
     }
 
+    if (state.error == UploadErrors.driveReadOnly ||
+        state.error == UploadErrors.drivePasswordChanged) {
+      return ArDriveStandardModalNew(
+        title: appLocalizationsOf(context).uploadFailed,
+        description: state.error == UploadErrors.driveReadOnly
+            ? appLocalizationsOf(context).someFilesNeedAnotherPassword
+            : appLocalizationsOf(context).uploadPasswordChanged,
+        actions: [
+          ModalAction(
+            action: () => Navigator.of(context).pop(false),
+            title: appLocalizationsOf(context).ok,
+          ),
+        ],
+      );
+    }
+
+    if (state.error == UploadErrors.cancelFailed) {
+      return ArDriveStandardModalNew(
+        title: appLocalizationsOf(context).uploadCancelFailedTitle,
+        description: appLocalizationsOf(context).uploadCancelFailedDescription,
+        actions: [
+          ModalAction(
+            action: () => Navigator.of(context).pop(false),
+            title: appLocalizationsOf(context).ok,
+          ),
+        ],
+      );
+    }
+
+    final reviewed = context.read<UploadCubit>().lastReadyState;
+    if (state.error == UploadErrors.turboPaymentRequired &&
+        state.controller != null &&
+        reviewed != null) {
+      // Turbo refused it: the review again, with Add credits, and Upload
+      // sends the files that were refused.
+      return _UploadPaymentRequiredWidget(
+        reviewed: reviewed,
+        lastTryStillFinishing: state.lastTryStillFinishing,
+        retryRefusedReadOnly: state.retryRefusedReadOnly,
+      );
+    }
+
     if (state.error == UploadErrors.turboPaymentRequired) {
       // Free allowance exhausted / insufficient credits: point the user at
       // the top-up flow instead of offering a re-upload that would 402 again.
@@ -2460,7 +2532,7 @@ class _UploadFailureWidget extends StatelessWidget {
         title: appLocalizationsOf(context).freeAllowanceUsedUpTitle,
         description: appLocalizationsOf(context).freeAllowanceUsedUpDescription,
         actions: [
-          ModalAction(
+          ModalAction.close(
             action: () => Navigator.of(context).pop(false),
             title: appLocalizationsOf(context).cancel,
           ),
@@ -2485,7 +2557,9 @@ class _UploadFailureWidget extends StatelessWidget {
       close: () => _close(context, isWalletPaid: isWalletPaid),
       width: state.failedTasks != null ? kLargeDialogWidth : kMediumDialogWidth,
       title: appLocalizationsOf(context).uploadProblemTitle,
-      description: appLocalizationsOf(context).yourUploadFailed,
+      description: state.retryRefusedReadOnly
+          ? appLocalizationsOf(context).someFilesNeedAnotherPassword
+          : appLocalizationsOf(context).yourUploadFailed,
       content: state.failedTasks != null
           ? _failedUploadList(context, state.failedTasks!, isWalletPaid)
           : null,
@@ -2553,6 +2627,7 @@ class _UploadFailureWidget extends StatelessWidget {
     List<UploadTask> tasks,
     bool isWalletPaid,
   ) {
+    final failedItems = [for (final task in tasks) ...?task.content];
     return ConstrainedBox(
       constraints: const BoxConstraints(
           maxHeight: 256 * 1.5, minWidth: kLargeDialogWidth),
@@ -2565,11 +2640,20 @@ class _UploadFailureWidget extends StatelessWidget {
                 isWalletPaid
                     ? appLocalizationsOf(context).uploadFailedWalletFiles
                     : appLocalizationsOf(context).uploadFailedPartial,
-                style: ArDriveTypography.body.buttonLargeBold()),
+                style: ArDriveTypographyNew.of(context).paragraphLarge(
+                  color:
+                      ArDriveTheme.of(context).themeData.colorTokens.textHigh,
+                  fontWeight: ArFontWeight.bold,
+                )),
             if (isWalletPaid) ...[
               const SizedBox(height: 12),
-              InlineWarning(
-                text: appLocalizationsOf(context).uploadFailedWalletKeepTabOpen,
+              SizedBox(
+                width: double.infinity,
+                child: ArDriveNotice(
+                  type: ArDriveNoticeType.warning,
+                  message:
+                      appLocalizationsOf(context).uploadFailedWalletKeepTabOpen,
+                ),
               ),
             ],
             const SizedBox(height: 8),
@@ -2579,74 +2663,70 @@ class _UploadFailureWidget extends StatelessWidget {
               child: ArDriveScrollBar(
                 child: ListView.builder(
                   shrinkWrap: true,
-                  itemCount: tasks.length,
+                  // Every file of every failed task: a task paid from the
+                  // wallet holds a whole bundle of them.
+                  itemCount: failedItems.length,
                   itemBuilder: (BuildContext context, int index) {
-                    final task = tasks[index];
-
-                    if (task.content != null) {
-                      for (var file in task.content!) {
-                        return ListTile(
-                          leading: file is ARFSFileUploadMetadata
+                    final file = failedItems[index];
+                    return ListTile(
+                      leading: file is ARFSFileUploadMetadata
+                          ? getIconForContentType(
+                              file.dataContentType,
+                              size: 16,
+                            )
+                          : file is ARFSFolderUploadMetatadata
                               ? getIconForContentType(
-                                  file.dataContentType,
+                                  'folder',
                                   size: 16,
                                 )
-                              : file is ARFSFolderUploadMetatadata
-                                  ? getIconForContentType(
-                                      'folder',
-                                      size: 16,
-                                    )
-                                  : null,
-                          contentPadding: EdgeInsets.zero,
-                          title: Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            mainAxisSize: MainAxisSize.max,
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Flexible(
-                                flex: 1,
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      file.name,
-                                      style: ArDriveTypography.body
-                                          .buttonNormalBold(
+                              : null,
+                      contentPadding: EdgeInsets.zero,
+                      title: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.max,
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Flexible(
+                            flex: 1,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  file.name,
+                                  style: ArDriveTypographyNew.of(context)
+                                      .paragraphNormal(
+                                    color: ArDriveTheme.of(context)
+                                        .themeData
+                                        .colorTokens
+                                        .textHigh,
+                                    fontWeight: ArFontWeight.semiBold,
+                                  ),
+                                ),
+                                AnimatedSwitcher(
+                                  duration: const Duration(seconds: 1),
+                                  child: Column(
+                                    children: [
+                                      if (file is ARFSFileUploadMetadata)
+                                        Text(
+                                          filesize(file.size),
+                                          style:
+                                              ArDriveTypographyNew.of(context)
+                                                  .paragraphSmall(
                                             color: ArDriveTheme.of(context)
                                                 .themeData
-                                                .colors
-                                                .themeFgDefault,
-                                          )
-                                          .copyWith(
-                                              fontWeight: FontWeight.bold),
-                                    ),
-                                    AnimatedSwitcher(
-                                      duration: const Duration(seconds: 1),
-                                      child: Column(
-                                        children: [
-                                          if (file is ARFSFileUploadMetadata)
-                                            Text(
-                                              filesize(file.size),
-                                              style: ArDriveTypography.body
-                                                  .buttonNormalBold(
-                                                color: ArDriveTheme.of(context)
-                                                    .themeData
-                                                    .colors
-                                                    .themeFgOnDisabled,
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
+                                                .colorTokens
+                                                .textLow,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                        );
-                      }
-                    }
-                    return const SizedBox();
+                        ],
+                      ),
+                    );
                   },
                 ),
               ),
@@ -2677,13 +2757,15 @@ class _UploadShowingWarningWidget extends StatelessWidget {
               appLocalizationsOf(context).weDontRecommendUploadsAboveASafeLimit(
                 filesize(fileSizeWarning),
               ),
-              style: ArDriveTypography.body.buttonNormalRegular(),
+              style: ArDriveTypographyNew.of(context).paragraphNormal(
+                  color:
+                      ArDriveTheme.of(context).themeData.colorTokens.textMid),
             ),
           ],
         ),
       ),
       actions: [
-        ModalAction(
+        ModalAction.close(
           action: () => Navigator.of(context).pop(false),
           title: appLocalizationsOf(context).cancel,
         ),
@@ -2711,8 +2793,8 @@ class _UploadCanceledWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ArDriveStandardModalNew(
-      title: 'Upload canceled',
-      description: 'Your upload was canceled',
+      title: appLocalizationsOf(context).uploadCanceledTitle,
+      description: appLocalizationsOf(context).uploadCanceledDescription,
       actions: [
         ModalAction(
           action: () => Navigator.of(context).pop(false),
@@ -2723,8 +2805,10 @@ class _UploadCanceledWidget extends StatelessWidget {
   }
 }
 
-class _UploadInProgressWidget extends StatelessWidget {
-  const _UploadInProgressWidget({
+@visibleForTesting
+class UploadInProgressWidget extends StatelessWidget {
+  const UploadInProgressWidget({
+    super.key,
     required this.state,
     required this.onChangeCancelWarning,
   });
@@ -2745,18 +2829,18 @@ class _UploadInProgressWidget extends StatelessWidget {
             action: () {
               onChangeCancelWarning(true);
               final cubit = context.read<UploadCubit>();
+              final paidWithCredits = state.uploadMethod == UploadMethod.turbo;
 
-              showAnimatedDialog(
+              showArDriveDialog(
                 context,
                 content: BlocBuilder<UploadCubit, UploadState>(
                   bloc: cubit,
                   builder: (context, state) {
                     if (state is UploadComplete) {
-                      // TODO: localize
                       return ArDriveStandardModalNew(
-                        title: 'Upload complete',
-                        description:
-                            'Your upload is complete. You can not cancel it anymore.',
+                        title: appLocalizationsOf(context).uploadCompleteTitle,
+                        description: appLocalizationsOf(context)
+                            .uploadCompleteCannotCancel,
                         actions: [
                           ModalAction(
                             action: () {
@@ -2767,31 +2851,37 @@ class _UploadInProgressWidget extends StatelessWidget {
 
                               onChangeCancelWarning(false);
                             },
-                            title: 'Ok',
+                            title: appLocalizationsOf(context).ok,
                           ),
                         ],
                       );
                     }
-                    // TODO: localize
                     return ArDriveStandardModalNew(
-                      title: 'Warning',
-                      description:
-                          'Cancelling this upload may still result in a charge to your wallet. Do you still wish to proceed?',
+                      title: appLocalizationsOf(context).cancelThisUploadTitle,
+                      // What a cancel costs depends on how the upload is
+                      // paid: credits for finished files are spent, while
+                      // AR already sent from the wallet may still be charged.
+                      description: paidWithCredits
+                          ? appLocalizationsOf(context)
+                              .cancelTurboUploadKeepsFinished
+                          : appLocalizationsOf(context)
+                              .cancelUploadMayStillCharge,
                       actions: [
-                        ModalAction(
-                          action: () {
-                            onChangeCancelWarning(false);
-                            Navigator.pop(context);
-                          },
-                          title: 'No',
-                        ),
+                        // The safe action is last, so it is the primary.
                         ModalAction(
                           action: () {
                             onChangeCancelWarning(false);
                             cubit.cancelUpload();
                             Navigator.pop(context);
                           },
-                          title: 'Yes',
+                          title: appLocalizationsOf(context).cancelUpload,
+                        ),
+                        ModalAction(
+                          action: () {
+                            onChangeCancelWarning(false);
+                            Navigator.pop(context);
+                          },
+                          title: appLocalizationsOf(context).keepUploading,
                         ),
                       ],
                     );
@@ -2799,9 +2889,8 @@ class _UploadInProgressWidget extends StatelessWidget {
                 ),
               );
             },
-            // TODO: localize
             title: state.isCanceling
-                ? 'Canceling...'
+                ? appLocalizationsOf(context).cancelingUpload
                 : appLocalizationsOf(context).cancel,
             // A lone action is primary by default, and Cancel is not the
             // main action here.
@@ -2809,8 +2898,12 @@ class _UploadInProgressWidget extends StatelessWidget {
           ),
       ],
       width: kLargeDialogWidth,
-      title:
-          '${appLocalizationsOf(context).uploadingNFiles(summary.numberOfFiles)} ${summary.percent}%',
+      title: summary.isPreparing
+          ? appLocalizationsOf(context).preparingNOfMFiles(
+              summary.numberOfPreparedFiles,
+              summary.numberOfFiles,
+            )
+          : '${appLocalizationsOf(context).uploadingNFiles(summary.numberOfFiles)} ${summary.percent}%',
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -2830,47 +2923,60 @@ class _UploadInProgressWidget extends StatelessWidget {
                       String? progressMessage;
                       String status = '';
 
-                      // TODO: localize
                       switch (task.status) {
                         case UploadStatus.notStarted:
-                          status = 'Not started';
+                          status = appLocalizationsOf(context)
+                              .uploadStatusNotStarted;
                           break;
                         case UploadStatus.inProgress:
-                          status = 'In progress';
+                          status = appLocalizationsOf(context)
+                              .uploadStatusInProgress;
                           break;
                         case UploadStatus.paused:
-                          status = 'Paused';
+                          status =
+                              appLocalizationsOf(context).uploadStatusPaused;
                           break;
                         case UploadStatus.creatingMetadata:
-                          status = 'Preparing';
+                          status =
+                              appLocalizationsOf(context).uploadStatusPreparing;
                           break;
                         case UploadStatus.encryting:
-                          status = 'Encrypting';
+                          status = appLocalizationsOf(context)
+                              .uploadStatusEncrypting;
                           break;
                         case UploadStatus.finalizing:
-                          status = 'Finalizing upload';
+                          status = appLocalizationsOf(context)
+                              .uploadStatusFinalizing;
                           break;
                         case UploadStatus.complete:
-                          status = 'Complete';
+                          status =
+                              appLocalizationsOf(context).uploadStatusComplete;
                           break;
                         case UploadStatus.failed:
-                          status = 'Failed';
+                          status =
+                              appLocalizationsOf(context).uploadStatusFailed;
                           break;
                         case UploadStatus.preparationDone:
-                          status = 'Preparation done';
+                          status = appLocalizationsOf(context)
+                              .uploadStatusPreparationDone;
                           break;
                         case UploadStatus.canceled:
-                          status = 'Canceled';
+                          status =
+                              appLocalizationsOf(context).uploadStatusCanceled;
                           break;
                         case UploadStatus.creatingBundle:
-                          status = 'Preparing';
+                          status =
+                              appLocalizationsOf(context).uploadStatusPreparing;
                         case UploadStatus.uploadingThumbnail:
-                          status = 'Uploading thumbnail...';
+                          status = appLocalizationsOf(context)
+                              .uploadStatusUploadingThumbnail;
                           break;
                         case UploadStatus.assigningUndername:
                           if (task is FileUploadTask) {
-                            status =
-                                'Assigning ArNS Name: ${task.metadata.assignedName}...';
+                            status = appLocalizationsOf(context)
+                                .uploadStatusAssigningArnsName(
+                              task.metadata.assignedName ?? '',
+                            );
                           }
                           break;
                       }
@@ -2883,10 +2989,19 @@ class _UploadInProgressWidget extends StatelessWidget {
 
                       if (!task.isProgressAvailable &&
                           task.status == UploadStatus.inProgress) {
-                        // TODO: localize
-                        progressMessage =
-                            'Your upload is in progress, but for large files the progress it not available. Please wait...';
+                        progressMessage = appLocalizationsOf(context)
+                            .uploadProgressNotAvailable;
                       }
+
+                      // A file of a bundle that is signed and waits for the
+                      // rest to be.
+                      // Signed rows stay done while the bundle is built
+                      // from them.
+                      bool isSigned(int index) =>
+                          task is FileBundleUploadTask &&
+                          (task.status == UploadStatus.creatingBundle ||
+                              (task.status == UploadStatus.creatingMetadata &&
+                                  index < task.preparedFiles));
 
                       // Each file at its own size, as on the confirm step. A
                       // folder has no size to show.
@@ -2908,7 +3023,7 @@ class _UploadInProgressWidget extends StatelessWidget {
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           if (task.content != null)
-                            for (var file in task.content!)
+                            for (final (index, file) in task.content!.indexed)
                               ListTile(
                                 leading: file is ARFSFileUploadMetadata
                                     ? getIconForContentType(
@@ -2950,7 +3065,11 @@ class _UploadInProgressWidget extends StatelessWidget {
                                                   children: [
                                                     Flexible(
                                                       child: Text(
-                                                        status,
+                                                        isSigned(index)
+                                                            ? appLocalizationsOf(
+                                                                    context)
+                                                                .uploadStatusPreparationDone
+                                                            : status,
                                                         style: typography
                                                             .paragraphNormal(
                                                           fontWeight:
@@ -2993,11 +3112,14 @@ class _UploadInProgressWidget extends StatelessWidget {
                                               progress: task.progress,
                                             ),
                                           ],
-                                          if (!task.isProgressAvailable ||
-                                              task.status ==
-                                                  UploadStatus.creatingBundle ||
-                                              task.status ==
-                                                  UploadStatus.creatingMetadata)
+                                          if (!isSigned(index) &&
+                                              (!task.isProgressAvailable ||
+                                                  task.status ==
+                                                      UploadStatus
+                                                          .creatingBundle ||
+                                                  task.status ==
+                                                      UploadStatus
+                                                          .creatingMetadata))
                                             Flexible(
                                               flex: 2,
                                               child: SizedBox(
@@ -3006,8 +3128,8 @@ class _UploadInProgressWidget extends StatelessWidget {
                                                   color:
                                                       ArDriveTheme.of(context)
                                                           .themeData
-                                                          .colors
-                                                          .themeFgDefault,
+                                                          .colorTokens
+                                                          .textHigh,
                                                   size: 40,
                                                 ),
                                               ),
@@ -3057,8 +3179,13 @@ class _UploadInProgressWidget extends StatelessWidget {
             ),
           if (state.uploadMethod == UploadMethod.ar) ...[
             const SizedBox(height: 12),
-            InlineWarning(
-              text: appLocalizationsOf(context).uploadInProgressKeepTabOpen,
+            SizedBox(
+              width: double.infinity,
+              child: ArDriveNotice(
+                type: ArDriveNoticeType.warning,
+                message:
+                    appLocalizationsOf(context).uploadInProgressKeepTabOpen,
+              ),
             ),
           ],
         ],
@@ -3093,21 +3220,26 @@ class _UploadLoadingFilesSuccessWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const ArDriveStandardModalNew(
-      title: 'All set!',
-      description: 'We are ready to start preparing your upload.',
-    );
+    // Shown for a frame or two before preparing starts; a card here only
+    // flashed at a size the next step then replaced. Stay as empty as
+    // [_UploadLoadingFilesWidget] is while it waits.
+    return const SizedBox();
   }
 }
 
 List<ArDriveButtonNew> getModalActions(
-    BuildContext context, UploadReady state, LicenseCategory? licenseCategory) {
+  BuildContext context,
+  UploadReady state,
+  LicenseCategory? licenseCategory, {
+  bool namesReady = true,
+}) {
   final typography = ArDriveTypographyNew.of(context);
+  final enabled = state.isNextButtonEnabled && namesReady;
 
   if (licenseCategory != null) {
     return [
       ArDriveButtonNew(
-        isDisabled: !state.isNextButtonEnabled,
+        isDisabled: !enabled,
         onPressed: () {
           context.read<UploadCubit>().initialScreenNext(
                 licenseCategory: licenseCategory,
@@ -3117,34 +3249,18 @@ List<ArDriveButtonNew> getModalActions(
         typography: typography,
         variant: ButtonVariant.primary,
         maxWidth: 140,
-        maxHeight: 40,
-      ),
-    ];
-  } else if (state.arnsCheckboxChecked) {
-    return [
-      ArDriveButtonNew(
-        isDisabled: !state.isNextButtonEnabled,
-        onPressed: () {
-          context.read<UploadCubit>().initialScreenUpload();
-        },
-        text: appLocalizationsOf(context).assignName,
-        typography: typography,
-        maxWidth: 140,
-        maxHeight: 40,
-        variant: ButtonVariant.primary,
       ),
     ];
   } else if (state.selectedManifestSelections.isNotEmpty) {
     return [
       ArDriveButtonNew(
-        isDisabled: !state.isNextButtonEnabled,
+        isDisabled: !enabled,
         onPressed: () {
           context.read<UploadCubit>().initialScreenUpload();
         },
         text: appLocalizationsOf(context).review,
         typography: typography,
         maxWidth: 140,
-        maxHeight: 40,
         variant: ButtonVariant.primary,
       ),
     ];
@@ -3152,7 +3268,7 @@ List<ArDriveButtonNew> getModalActions(
 
   return [
     ArDriveButtonNew(
-      isDisabled: !state.isNextButtonEnabled,
+      isDisabled: !enabled,
       onPressed: () {
         context.read<UploadCubit>().initialScreenUpload();
       },
@@ -3163,7 +3279,6 @@ List<ArDriveButtonNew> getModalActions(
         uploadButtonLabel(context, state.numberOfFiles),
         minWidth: 100,
       ),
-      maxHeight: 40,
       variant: ButtonVariant.primary,
     ),
   ];
@@ -3174,12 +3289,208 @@ String uploadButtonLabel(BuildContext context, int numberOfFiles) =>
     numberOfFiles > 0
         ? appLocalizationsOf(context).uploadNFiles(numberOfFiles)
         : appLocalizationsOf(context).upload;
+//
 
-String getLiteralArNSName(ANTRecord record, ARNSUndername? undername) {
-  if (undername != null) {
-    return getLiteralARNSRecordName(undername);
+/// Every file on [info]'s plan, taken out of its bundles, for the review.
+List<UploadReviewFile> uploadReviewFiles(UploadPaymentMethodInfo info) {
+  final plan = info.uploadPlanForAR;
+  if (plan == null) return const [];
+  return [
+    for (final file in plan.fileV2UploadHandles.values)
+      (
+        name: file.entity.name!,
+        size: file.size,
+        contentType: file.entity.dataContentType ?? '',
+      ),
+    for (final bundle in plan.bundleUploadHandles)
+      for (final entity in bundle.fileEntities)
+        (
+          name: entity.name!,
+          size: entity.size!,
+          contentType: entity.dataContentType ?? '',
+        ),
+  ];
+}
+
+/// After Turbo refused an upload as not paid for: the review again, with the
+/// balance read fresh, Add credits, and Upload sending the refused files.
+class _UploadPaymentRequiredWidget extends StatefulWidget {
+  const _UploadPaymentRequiredWidget({
+    required this.reviewed,
+    this.lastTryStillFinishing = false,
+    this.retryRefusedReadOnly = false,
+  });
+
+  final UploadReady reviewed;
+
+  /// Upload was pressed while the refused try was still finishing, and
+  /// nothing was sent.
+  final bool lastTryStillFinishing;
+
+  /// Retry was refused: the drive turned read-only.
+  final bool retryRefusedReadOnly;
+
+  @override
+  State<_UploadPaymentRequiredWidget> createState() =>
+      _UploadPaymentRequiredWidgetState();
+}
+
+class _UploadPaymentRequiredWidgetState
+    extends State<_UploadPaymentRequiredWidget> {
+  /// Null while it is read.
+  UploadReviewSummary? _summary;
+
+  @override
+  void initState() {
+    super.initState();
+    _read();
   }
 
-  return record.domain;
+  /// Reads the balance again, and Turbo's price too if it couldn't be read at
+  /// review: reading only the balance, Try again could never clear "no price".
+  Future<void> _read() async {
+    setState(() => _summary = null);
+    final payments = context.read<PaymentService>();
+    final wallet = context.read<ArDriveAuth>().currentUser.wallet;
+    final summary = await readRefusedUploadSummary(
+      widget.reviewed.paymentInfo,
+      readBalance: () => payments.getBalance(wallet: wallet),
+      readPrice: (bytes) async {
+        final winc = await payments.getPriceForBytes(byteSize: bytes);
+        final perDollar = await payments.getPriceForFiat(
+            wallet: null, amount: 100, currency: 'usd');
+        return UploadCostEstimate(
+          pstFee: BigInt.zero,
+          totalCost: winc,
+          totalSize: bytes,
+          usdUploadCost: winc / perDollar.winstonCredits,
+        );
+      },
+    );
+    if (mounted) setState(() => _summary = summary);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = appLocalizationsOf(context);
+    final reviewed = widget.reviewed;
+    final folderName = uploadDestinationName(reviewed.params);
+
+    return UploadReviewDialog(
+      title: l10n.uploadNFiles(reviewed.numberOfFiles),
+      destination: l10n.uploadReviewTo(folderName),
+      destinationIsPrivate: !reviewed.uploadIsPublic,
+      files: uploadReviewFiles(reviewed.paymentInfo),
+      summary: _summary,
+      primaryLabel: l10n.upload,
+      onUpload: (_) => context.read<UploadCubit>().retryUploads(),
+      extras: [
+        if (widget.lastTryStillFinishing)
+          SizedBox(
+            width: double.infinity,
+            child: ArDriveNotice(
+              type: ArDriveNoticeType.info,
+              message: l10n.uploadLastTryStillFinishing,
+            ),
+          ),
+        if (widget.retryRefusedReadOnly)
+          SizedBox(
+            width: double.infinity,
+            child: ArDriveNotice(
+              type: ArDriveNoticeType.warning,
+              message: l10n.someFilesNeedAnotherPassword,
+            ),
+          ),
+      ],
+      onCancel: () => Navigator.of(context).pop(false),
+      funding: TurboCreditsFunding(context, onRefresh: _read),
+    );
+  }
 }
-//
+
+/// Where an upload goes, as the review names it: the drive's name when the
+/// target is its root folder (whose own name is an internal one, such as
+/// "Bundled Drive 10-18"), else the folder's.
+String uploadDestinationName(UploadParams params) =>
+    params.targetFolder.parentFolderId == null
+        ? params.targetDrive.name
+        : params.targetFolder.name;
+
+/// The note after an upload: how many files are saved, and Share.
+void showUploadSavedToast(
+  ScaffoldMessengerState messenger, {
+  required String text,
+  required String shareLabel,
+  VoidCallback? onShare,
+}) {
+  showArDriveToast(
+    messenger,
+    text: text,
+    type: ArDriveStatusType.success,
+    duration: const Duration(seconds: 10),
+    actionLabel: shareLabel,
+    onAction: onShare,
+  );
+}
+
+/// What Share offers after an upload.
+enum UploadSavedShare { file, folder, drive, none }
+
+/// One file shares the file. Several files share where they went only in a
+/// public drive: the folder, or the drive from its root. In a private drive
+/// both of those shares carry the drive's key, which opens everything in it,
+/// far more than the files just saved, so several files offer no Share there.
+///
+/// [fileCount] is how many files the upload covered, the number the note
+/// says. [fileIds] can be fewer: after a retry, only the files it sent again.
+/// So one file shares the file only when the upload was one file.
+UploadSavedShare uploadSavedShare({
+  required int fileCount,
+  required List<String> fileIds,
+  required bool inDriveRoot,
+  required bool drivePublic,
+}) {
+  if (fileCount == 1) {
+    return fileIds.length == 1 ? UploadSavedShare.file : UploadSavedShare.none;
+  }
+  if (!drivePublic) return UploadSavedShare.none;
+  return inDriveRoot ? UploadSavedShare.drive : UploadSavedShare.folder;
+}
+
+/// The review after Turbo refused an upload, read again: the balance, and
+/// Turbo's price for its [UploadPaymentMethodInfo.totalSize] bytes when the
+/// price at review was the zero placeholder for one that couldn't be read.
+Future<UploadReviewSummary> readRefusedUploadSummary(
+  UploadPaymentMethodInfo reviewed, {
+  required Future<BigInt> Function() readBalance,
+  required Future<UploadCostEstimate> Function(int byteCount) readPrice,
+}) async {
+  BigInt? balance;
+  var balanceUnreadable = false;
+  try {
+    balance = await readBalance();
+  } on TurboUserNotFound {
+    balance = BigInt.zero;
+  } catch (e) {
+    logger.d('Could not read the balance after Turbo refused payment: $e');
+    balanceUnreadable = true;
+  }
+
+  var info = reviewed;
+  final price = reviewed.costEstimateTurbo?.totalCost ?? BigInt.zero;
+  if (price <= BigInt.zero && reviewed.totalSize > 0) {
+    try {
+      info = reviewed.copyWith(
+          costEstimateTurbo: await readPrice(reviewed.totalSize));
+    } catch (e) {
+      // Still no price: the summary says so, with Try again.
+      logger.d('Could not read the price after Turbo refused payment: $e');
+    }
+  }
+
+  return UploadReviewSummary.afterRefusal(
+    info,
+    creditsBalance: balance,
+    balanceUnreadable: balanceUnreadable,
+  );
+}

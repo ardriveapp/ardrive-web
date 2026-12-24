@@ -1,4 +1,6 @@
 import 'package:ardrive/blocs/blocs.dart';
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
+import 'package:ardrive/locked_drives/domain/drive_write_failure.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
@@ -33,15 +35,32 @@ class DriveRenameCubit extends Cubit<DriveRenameState> {
     }();
   }
 
+  /// Whether [submit] is running: the checks before the rename is posted
+  /// are awaited, so a second press lands here before the first shows
+  /// progress and must not post a second rename.
+  bool _submitting = false;
+
   Future<void> submit({
     required String newName,
     bool proceedIfHasConflicts = false,
   }) async {
+    if (_submitting) return;
+    _submitting = true;
+    try {
+      await _submit(newName, proceedIfHasConflicts);
+    } finally {
+      _submitting = false;
+    }
+  }
+
+  Future<void> _submit(String newName, bool proceedIfHasConflicts) async {
+    // The same failure twice would otherwise be one state, and not said again.
+    if (state is DriveRenameFailure) emit(DriveRenameInitial());
     try {
       final profile = _profileCubit.state as ProfileLoggedIn;
 
-      final driveKey =
-          await _driveDao.getDriveKey(driveId, profile.user.cipherKey);
+      final writeKey = await DriveWriteKeys(driveDao: _driveDao)
+          .forDrive(driveId, profileKey: profile.user.cipherKey);
 
       if (await _profileCubit.logoutIfWalletMismatch()) {
         emit(DriveRenameWalletMismatch());
@@ -49,7 +68,12 @@ class DriveRenameCubit extends Cubit<DriveRenameState> {
       }
 
       if (await _fileWithSameNameExistis(newName) && !proceedIfHasConflicts) {
-        final previousState = state;
+        // Not a failure or a clash said before: the dialog would say it
+        // again beside the clash it is showing now.
+        final previousState =
+            state is DriveRenameFailure || state is DriveNameAlreadyExists
+                ? DriveRenameInitial()
+                : state;
         emit(DriveNameAlreadyExists(newName));
         emit(previousState);
         return;
@@ -61,12 +85,13 @@ class DriveRenameCubit extends Cubit<DriveRenameState> {
         var drive = await _driveDao.driveById(driveId: driveId).getSingle();
         drive = drive.copyWith(name: newName, lastUpdated: DateTime.now());
         final driveEntity = drive.asEntity();
+        final driveKey = writeKey?.forDriveOrFolder(driveEntity);
 
         if (_turboUploadService.useTurboUpload) {
           final driveDataItem = await _arweave.prepareEntityDataItem(
             driveEntity,
             profile.user.wallet,
-            key: driveKey?.key,
+            key: driveKey,
           );
           await _turboUploadService.postDataItem(
             dataItem: driveDataItem,
@@ -77,7 +102,7 @@ class DriveRenameCubit extends Cubit<DriveRenameState> {
           final driveTx = await _arweave.prepareEntityTx(
             driveEntity,
             profile.user.wallet,
-            driveKey?.key,
+            driveKey,
           );
           await _arweave.postTx(driveTx);
           driveEntity.txId = driveTx.id;
@@ -107,7 +132,13 @@ class DriveRenameCubit extends Cubit<DriveRenameState> {
 
   @override
   void onError(Object error, StackTrace stackTrace) {
-    emit(DriveRenameFailure(isPaymentError: isTurboPaymentError(error)));
+    // Emitting after close throws, and that throw comes back here.
+    if (!isClosed) {
+      emit(DriveRenameFailure(
+        isPaymentError: isTurboPaymentError(error),
+        reason: DriveWriteFailure.of(error),
+      ));
+    }
 
     super.onError(error, stackTrace);
   }

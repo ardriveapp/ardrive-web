@@ -1342,6 +1342,85 @@ void main() {
     });
   });
 
+  group('the contents key (dk)', () {
+    // After a drive's password changes, a file renamed since keeps its
+    // contents under the earlier key: the link's `k` opens its details and
+    // `dk` its contents (docs/ArweaveFS.md, "Drive key versions").
+    SharedFileLinkKey keyOf(String raw) =>
+        SharedFileLinkKey.parse(raw, source: SharedFileLinkKeySource.query);
+
+    test('travels beside the key in the query, and reads back', () {
+      final location = buildSharedFileLinkLocation(
+        fileId: fileId,
+        payload: SharedFileLinkPayload(
+          dataTxId: dataTxId,
+          key: keyOf(fileKey),
+          dataKey: keyOf(otherFileKey),
+        ),
+      );
+
+      expect(location, contains('&k=$fileKey&dk=$otherFileKey'));
+      final parsed = SharedFileLinkPayload.tryParse(Uri.parse(location))!;
+      expect(parsed.key.raw, fileKey);
+      expect(parsed.dataKey.raw, otherFileKey);
+      expect(parsed.dataKey.secretKey, isNotNull);
+    });
+
+    test('travels beside the key in a fragment, and reads back', () {
+      final location = buildSharedFileLinkLocation(
+        fileId: fileId,
+        payload: const SharedFileLinkPayload(dataTxId: dataTxId),
+        rawFileKey: fileKey,
+        rawDataKey: otherFileKey,
+        keyPlacement: SharedFileLinkKeyPlacement.fragment,
+      );
+
+      expect(location, endsWith('#k=$fileKey&dk=$otherFileKey'));
+      expect(location.substring(0, location.indexOf('#')),
+          isNot(contains(otherFileKey)));
+      final parsed = SharedFileLinkPayload.tryParse(Uri.parse(location))!;
+      expect(parsed.dataKey.raw, otherFileKey);
+      expect(parsed.dataKey.source, SharedFileLinkKeySource.fragment);
+    });
+
+    test('never travels without the key', () {
+      final location = buildSharedFileLinkLocation(
+        fileId: fileId,
+        payload: const SharedFileLinkPayload(dataTxId: dataTxId),
+        rawDataKey: otherFileKey,
+      );
+
+      expect(location, isNot(contains(otherFileKey)));
+    });
+
+    test('is never part of the packed payload', () {
+      final payload = SharedFileLinkPayload(
+        dataTxId: dataTxId,
+        key: keyOf(fileKey),
+        dataKey: keyOf(otherFileKey),
+      );
+
+      expect(payload.encode(),
+          const SharedFileLinkPayload(dataTxId: dataTxId).encode());
+    });
+
+    test('a link without one has none, and a damaged one is no key', () {
+      final plain = SharedFileLinkPayload.tryParse(Uri.parse(
+          buildSharedFileLinkLocation(
+              fileId: fileId,
+              payload: const SharedFileLinkPayload(dataTxId: dataTxId),
+              rawFileKey: fileKey)))!;
+      expect(plain.dataKey, SharedFileLinkKey.absent);
+
+      final damaged = SharedFileLinkPayload.tryParse(Uri.parse(
+          '/file/$fileId/view?d=${const SharedFileLinkPayload(dataTxId: dataTxId).encode()}'
+          '&k=$fileKey&dk=tooShort'))!;
+      expect(damaged.dataKey.isDamaged, isTrue);
+      expect(damaged.dataKey.secretKey, isNull);
+      expect(damaged.key.raw, fileKey);
+    });
+  });
+
   group('the encoder writes only what the reader keeps', () {
     /// What a link actually carries, after a full round trip.
     SharedFileLinkPayload roundTrip(SharedFileLinkPayload payload) {

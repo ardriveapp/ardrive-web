@@ -1,10 +1,13 @@
 import 'dart:async';
 
 import 'package:ardrive/blocs/blocs.dart';
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/entities/entities.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/locked_drives/domain/drive_write_failure.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
+import 'package:ardrive/services/arconnect/arconnect_prompt.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 import 'package:ardrive/turbo/services/upload_service.dart';
@@ -55,8 +58,19 @@ class FsEntryMoveBloc extends Bloc<FsEntryMoveEvent, FsEntryMoveState> {
 
     on<FsEntryMoveEvent>(
       (event, emit) async {
-        if (await _profileCubit.logoutIfWalletMismatch()) {
-          emit(const FsEntryMoveWalletMismatch());
+        // Only before moving: browsing folders is a read, and checking means
+        // asking Wander, which a locked Wander answers with its unlock prompt.
+        final writes =
+            event is FsEntryMoveSubmit || event is FsEntryMoveSkipConflicts;
+        try {
+          if (writes && await _profileCubit.logoutIfWalletMismatch()) {
+            emit(const FsEntryMoveWalletMismatch());
+            return;
+          }
+        } on ArConnectUnavailableException catch (e) {
+          // Wander couldn't be reached and the person chose Cancel. Nothing
+          // moved: the folder stays in view, to try again or close.
+          logger.w('Could not check the wallet before moving: $e');
           return;
         }
 
@@ -87,6 +101,7 @@ class FsEntryMoveBloc extends Bloc<FsEntryMoveEvent, FsEntryMoveState> {
               logger.e('Error moving items', err, stacktrace);
               emit(FsEntryMoveFailure(
                 isPaymentError: err is TurboPaymentRequiredException,
+                reason: DriveWriteFailure.of(err),
               ));
             }
           } else {
@@ -120,6 +135,7 @@ class FsEntryMoveBloc extends Bloc<FsEntryMoveEvent, FsEntryMoveState> {
             logger.e('Error moving items', err, stacktrace);
             emit(FsEntryMoveFailure(
               isPaymentError: err is TurboPaymentRequiredException,
+              reason: DriveWriteFailure.of(err),
             ));
           }
         }
@@ -194,8 +210,8 @@ class FsEntryMoveBloc extends Bloc<FsEntryMoveEvent, FsEntryMoveState> {
     required ProfileLoggedIn profile,
     required bool showHiddenItems,
   }) async {
-    final driveKey =
-        await _driveDao.getDriveKey(driveId, profile.user.cipherKey);
+    final writeKey = await DriveWriteKeys(driveDao: _driveDao, crypto: _crypto)
+        .forDrive(driveId, profileKey: profile.user.cipherKey);
     final moveTxDataItems = <DataItem>[];
     final files = _selectedItems.whereType<FileDataTableItem>().toList();
 
@@ -238,11 +254,11 @@ class FsEntryMoveBloc extends Bloc<FsEntryMoveEvent, FsEntryMoveState> {
       var file = await _driveDao.fileById(fileId: fileToMove.id).getSingle();
       file = file.copyWith(
           parentFolderId: parentFolder.id, lastUpdated: DateTime.now());
-      final fileKey = driveKey != null
-          ? await _crypto.deriveFileKey(driveKey.key, file.id)
-          : null;
-
       final fileEntity = file.asEntity();
+      final fileKey = await writeKey?.forFileEdit(
+        fileEntity,
+        ids: (driveKeyId: file.driveKeyId, dataDriveKeyId: file.dataDriveKeyId),
+      );
 
       final fileDataItem = await _arweave.prepareEntityDataItem(
         fileEntity,
@@ -268,7 +284,7 @@ class FsEntryMoveBloc extends Bloc<FsEntryMoveEvent, FsEntryMoveState> {
       final folderDataItem = await _arweave.prepareEntityDataItem(
         folderEntity,
         profile.user.wallet,
-        key: driveKey?.key,
+        key: writeKey?.forDriveOrFolder(folderEntity),
       );
 
       moveTxDataItems.add(folderDataItem);
@@ -297,19 +313,21 @@ class FsEntryMoveBloc extends Bloc<FsEntryMoveEvent, FsEntryMoveState> {
     // Network accepted everything: commit the move locally.
     await _driveDao.transaction(() async {
       for (final prepared in preparedFileMoves) {
-        await _driveDao.writeToFile(prepared.key);
+        await _driveDao
+            .writeToFile(stampFileEntry(prepared.key, prepared.value));
         await _driveDao.insertFileRevision(prepared.value.toRevisionCompanion(
           performedAction: RevisionAction.move,
         ));
       }
 
       for (final prepared in preparedFolderMoves) {
-        await _driveDao.writeToFolder(prepared.key);
+        final folder = stampFolderEntry(prepared.key, prepared.value);
+        await _driveDao.writeToFolder(folder);
         await _driveDao.insertFolderRevision(prepared.value.toRevisionCompanion(
           performedAction: RevisionAction.move,
         ));
 
-        folderMap.addAll({prepared.key.id: prepared.key.toCompanion(false)});
+        folderMap.addAll({folder.id: folder.toCompanion(false)});
       }
     });
   }

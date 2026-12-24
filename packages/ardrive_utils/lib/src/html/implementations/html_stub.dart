@@ -25,7 +25,13 @@ StreamSubscription onTabGetsFocused(Function onFocus) {
   return emptyStream.listen((event) {});
 }
 
+Stream<bool> onTabFocusChanged() => const Stream.empty();
+
 Function() onWalletSwitch(Function onSwitch) {
+  return () => null;
+}
+
+Function() onWalletSwitchTo(void Function(String? address) onSwitch) {
   return () => null;
 }
 

@@ -24,7 +24,7 @@
       },
       {
         "name": "State-Version",
-        "value": "0.2"
+        "value": "0.3"
       },
       {
         "name": "Content-Type",
@@ -75,7 +75,7 @@
     "driveKey": null,
     "syncedToBlock": 0
   },
-  "payloadSha256": "eee942d0e5f2ebc4eaceec6beee89ba6f6784efb52a1c3bc924eac7f1b010557",
+  "payloadSha256": "c43779a92828664fe8abd18c02fe12b08cc8fb42fb6c0663ee3368dc7b437f9b",
   "expected": {
     "outcome": "integrityFailed",
     "detail": "the payload is not a readable drive state container: Bad state: Too many elements"

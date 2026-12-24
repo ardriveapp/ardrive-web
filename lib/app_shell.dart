@@ -1,20 +1,23 @@
-import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/blocs/prompt_to_snapshot/prompt_to_snapshot_bloc.dart';
 import 'package:ardrive/blocs/prompt_to_snapshot/prompt_to_snapshot_event.dart';
 import 'package:ardrive/components/migrate_private_drives_modal.dart';
 import 'package:ardrive/components/profile_card.dart';
 import 'package:ardrive/components/side_bar.dart';
 import 'package:ardrive/components/sync_failure_test_panel.dart';
+import 'package:ardrive/components/wander_unavailable_dialog.dart';
+import 'package:ardrive/locked_drives/presentation/changed_elsewhere_prompt.dart';
+import 'package:ardrive/publication/domain/publication_mode.dart';
+import 'package:ardrive/publication/presentation/publication_chrome.dart';
+import 'package:ardrive/publication/presentation/publication_loader_page.dart';
 import 'package:ardrive/misc/misc.dart';
 import 'package:ardrive/pages/drive_detail/components/hover_widget.dart';
 import 'package:ardrive/search/search_modal.dart';
+import 'package:ardrive/services/arconnect/arconnect_prompt.dart';
 import 'package:ardrive/shared/blocs/banner/app_banner_bloc.dart';
 import 'package:ardrive/shared/blocs/private_drive_migration/private_drive_migration_bloc.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 import 'package:ardrive/sync/presentation/sync_overlay.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
-import 'package:ardrive/utils/logger.dart';
-import 'package:ardrive/utils/show_general_dialog.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:flutter/foundation.dart';
@@ -26,7 +29,6 @@ import 'package:responsive_builder/responsive_builder.dart';
 import 'blocs/blocs.dart';
 import 'components/app_top_bar.dart';
 import 'components/banners/app_announcement_banner.dart';
-import 'components/wallet_switch_dialog.dart';
 
 class AppShell extends StatefulWidget {
   final Widget page;
@@ -42,43 +44,41 @@ class AppShell extends StatefulWidget {
 
 class AppShellState extends State<AppShell> {
   bool _showProfileOverlay = false;
-  bool _showWalletSwitchDialog = true;
+
+  /// Removes this shell's Wander prompt; see [ArConnectPrompt].
+  VoidCallback? _forgetWanderPrompt;
 
   @override
   void initState() {
-    onArConnectWalletSwitch(() {
-      logger.d('Wallet switch detected');
-      context.read<ProfileCubit>().isCurrentProfileArConnect().then(
-        (isCurrentProfileArConnect) {
-          if (_showWalletSwitchDialog) {
-            if (isCurrentProfileArConnect) {
-              context.read<ArDriveAuth>().isUserLoggedIn().then((isLoggedIn) {
-                context.read<ProfileCubit>().logoutIfWalletMismatch();
-                if (isLoggedIn) {
-                  logger.d('Wallet switch detected while logged in'
-                      ' to ArConnect. Showing wallet switch dialog.');
-                  showArDriveDialog(
-                    context,
-                    content: const WalletSwitchDialog(),
-                  );
-                }
-              });
-            } else {
-              logger.d('Wallet switch detected while not logged in'
-                  ' to ArConnect. Ignoring.');
-            }
-          }
-          // Used to prevent the dialog being shown multiple times.
-          _showWalletSwitchDialog = false;
-        },
-      );
-    });
+    // Where a write, or a private drive key, says Wander couldn't be reached
+    // and offers Try again. Writes only happen inside the shell.
+    _forgetWanderPrompt = ArConnectPrompt.registerRetryPrompt(
+      (reason, answered) async =>
+          mounted &&
+          await askToRetryWander(context, reason, answered: answered),
+    );
+    // Back from Wander's window with a request still waiting: say so now
+    // rather than at the deadline.
+    ArConnectPrompt.tabFocus = TabVisibilitySingleton().onTabFocusChanged;
+
+    // A Wander account switch is answered by ProfileCubit, which signs out
+    // and has the sign-in screen say why.
 
     super.initState();
   }
 
   @override
-  Widget build(BuildContext context) => BlocBuilder<DrivesCubit, DrivesState>(
+  void dispose() {
+    _forgetWanderPrompt?.call();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      ChangedElsewherePrompt(child: _buildShell(context));
+
+  Widget _buildShell(BuildContext context) =>
+      BlocBuilder<DrivesCubit, DrivesState>(
         builder: (context, drivesState) {
           // The page, and nothing wrapped around it for the sake of a sync.
           //
@@ -126,7 +126,8 @@ class AppShellState extends State<AppShell> {
                           context,
                           message: '', // Configure message when enabling banner
                         ),
-                        if (state is! PrivateDriveMigrationHidden)
+                        if (state is! PrivateDriveMigrationHidden &&
+                            !PublicationMode.isOn)
                           _updatePrivateDrivesBanner(context, true),
                         Flexible(
                           child: Row(
@@ -165,7 +166,8 @@ class AppShellState extends State<AppShell> {
                         context,
                         message: '', // Configure message when enabling banner
                       ),
-                      if (state is! PrivateDriveMigrationHidden)
+                      if (state is! PrivateDriveMigrationHidden &&
+                          !PublicationMode.isOn)
                         _updatePrivateDrivesBanner(context, false),
                       Flexible(
                         child: Row(
@@ -303,7 +305,6 @@ const double _mobileAppBarIconSize = 24;
 /// Exposed so a test can hold every control in the bar to it.
 const double mobileAppBarIconSize = _mobileAppBarIconSize;
 
-// TODO: add the gift icon
 /// Search, as an icon that opens the sheet the field used to open.
 ///
 /// The field it replaces did nothing until it was submitted - it opened this
@@ -328,7 +329,7 @@ class _MobileSearchButton extends StatelessWidget {
       icon: ArDriveIcon(
         icon: Icons.search,
         size: _mobileAppBarIconSize,
-        color: ArDriveTheme.of(context).themeData.colors.themeFgDefault,
+        color: ArDriveTheme.of(context).themeData.colorTokens.textHigh,
       ),
       tooltip: appLocalizationsOf(context).searchFiles,
       onPressed: () {
@@ -354,11 +355,11 @@ class MobileDrawerButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return ArDriveIconButton(
       icon: ArDriveIcons.menu(
-        // The size every other control in this bar is: the hide toggle, the
-        // sync indicator and the way home all take ArDriveIcon's default, and
-        // this was the only one at 20.
+        // The size every other control in this bar is: the sync indicator
+        // and the way home take ArDriveIcon's default, and this was the only
+        // one at 20.
         size: mobileAppBarIconSize,
-        color: ArDriveTheme.of(context).themeData.colors.themeFgDefault,
+        color: ArDriveTheme.of(context).themeData.colorTokens.textHigh,
       ),
       tooltip: appLocalizationsOf(context).showMenu,
       onPressed: () => Scaffold.of(context).openDrawer(),
@@ -411,7 +412,9 @@ class MobileAppBar extends StatelessWidget implements PreferredSizeWidget {
     final isLightMode = ArDriveTheme.of(context).themeData.name == 'light';
     return SafeArea(
       child: Container(
-        color: ArDriveTheme.of(context).themeData.tableTheme.cellColor,
+        // The page ground the desktop bar sits on, so the bar keeps its
+        // colour across the breakpoint. It was the table rows' colour.
+        color: ArDriveTheme.of(context).themeData.backgroundColor,
         child: SizedBox(
           height: _mobileAppBarRowHeight,
           child: Row(
@@ -420,11 +423,14 @@ class MobileAppBar extends StatelessWidget implements PreferredSizeWidget {
               Padding(
                 padding: const EdgeInsets.only(left: 7.0),
                 child: leading ??
-                    (showDrawerButton
+                    // A publication has no drawer.
+                    (showDrawerButton && !PublicationMode.isOn
                         ? const MobileDrawerButton()
                         : Container()),
               ),
-              if (!showDrawerButton)
+              if (PublicationMode.isOn)
+                const Expanded(child: _MobilePublicationTitle())
+              else if (!showDrawerButton)
                 Padding(
                   padding: const EdgeInsets.only(
                     left: 24.0,
@@ -439,10 +445,9 @@ class MobileAppBar extends StatelessWidget implements PreferredSizeWidget {
                     height: 28,
                   ),
                 ),
-              const Spacer(),
+              if (!PublicationMode.isOn) const Spacer(),
               // Search sits with the other controls that are about the whole
-              // view rather than one item in it - the hide toggle beside it is
-              // the same kind of thing. As a field it took a 60px band above
+              // view rather than one item in it. As a field it took a 60px band above
               // the file list on the screen with the least vertical room to
               // give; as an icon it takes the space that was already empty
               // here.
@@ -452,20 +457,48 @@ class MobileAppBar extends StatelessWidget implements PreferredSizeWidget {
                 ),
                 const SizedBox(width: 8),
               ],
-              const GlobalHideToggleButton(),
-              const SizedBox(width: 8),
-              const SyncButton(),
-              const SizedBox(width: 8),
-              const SizedBox(
-                width: 24,
-              ),
-              const Padding(
-                padding: EdgeInsets.only(right: 12.0),
-                child: ProfileCard(),
-              ),
+              if (PublicationMode.isOn)
+                const Padding(
+                  padding: EdgeInsets.only(right: 8.0),
+                  child: PublicationTopBarActions(compact: true),
+                )
+              else ...[
+                // One 8 px gap between every control, and no slot held for a
+                // sync indicator with nothing to report: the empty slot and
+                // the fixed gaps left an 80 px hole before the profile card.
+                // No hidden-items eye: that is a view option of the explorer
+                // now, in its menus.
+                const SyncButton(holdSlotWhenIdle: false, gap: 8),
+                // The phone's 16 px gutter.
+                const Padding(
+                  padding: EdgeInsets.only(right: ArDriveSpacing.md),
+                  child: ProfileCard(),
+                ),
+              ],
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// A publication's app bar on a phone: the publication's icon where the ArDrive
+/// logo would be, or nothing when it has none - ArDrive's mark is already at
+/// the right, as "Made with ArDrive". Its title is in the header beneath, over
+/// the files.
+class _MobilePublicationTitle extends StatelessWidget {
+  const _MobilePublicationTitle();
+
+  @override
+  Widget build(BuildContext context) {
+    final config = publicationConfigOf(context);
+    if (!PublicationIcon.hasOwn(config)) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(left: 12),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: PublicationIcon(config: config, size: 32, orArDrive: false),
       ),
     );
   }

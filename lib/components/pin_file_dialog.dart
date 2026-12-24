@@ -1,264 +1,280 @@
-import 'package:ardrive/blocs/drive_detail/drive_detail_cubit.dart';
-import 'package:ardrive/components/turbo_payment_required_dialog.dart';
+import 'package:ardrive/components/payment_required_notice.dart';
 import 'package:ardrive/blocs/pin_file/pin_file_bloc.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/models/daos/drive_dao/drive_dao.dart';
-import 'package:ardrive/pages/user_interaction_wrapper.dart';
+import 'package:ardrive/components/upload_review_dialog.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/theme/theme.dart';
 import 'package:ardrive/turbo/services/upload_service.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
-import 'package:ardrive/utils/show_general_dialog.dart';
+import 'package:ardrive/utils/filesize.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:http/http.dart';
 
-Future<void> showPinFileDialog({
-  required BuildContext context,
+/// Import's step for one file: its bloc, pinning [id] into [parentFolderId]
+/// of [driveId], which is called [destinationName]. [onBack] goes back to
+/// Import's first screen.
+Widget pinFileDialogContent(
+  BuildContext context, {
+  required String driveId,
+  required String parentFolderId,
+  required String destinationName,
+  required String id,
+  required VoidCallback onBack,
+  VoidCallback? onPinned,
 }) {
   final arweave = context.read<ArweaveService>();
   final driveDao = context.read<DriveDao>();
   final turboService = context.read<TurboUploadService>();
   final profileCubit = context.read<ProfileCubit>();
-  final driveDetailCubit = context.read<DriveDetailCubit>();
   final ConfigService configService = context.read<ConfigService>();
 
-  final stateAsLoggedIn = driveDetailCubit.state as DriveDetailLoadSuccess;
-  final currentDrive = stateAsLoggedIn.currentDrive;
-  final currentFolder = stateAsLoggedIn.folderInView;
-
-  return showModalDialog(
-    context,
-    () => showArDriveDialog(
-      context,
-      content: BlocProvider(
-        create: (context) {
-          final FileIdResolver fileIdResolver = NetworkFileIdResolver(
-            arweave: arweave,
-            httpClient: Client(),
-            configService: configService,
-          );
-          return PinFileBloc(
-            fileIdResolver: fileIdResolver,
-            arweave: arweave,
-            driveDao: driveDao,
-            turboUploadService: turboService,
-            profileCubit: profileCubit,
-            driveID: currentDrive.id,
-            parentFolderId: currentFolder.folder.id,
-            crypto: ArDriveCrypto(),
-          );
-        },
-        child: const PinFileDialog(),
+  return BlocProvider(
+    create: (context) => PinFileBloc(
+      fileIdResolver: NetworkFileIdResolver(
+        arweave: arweave,
+        httpClient: Client(),
+        configService: configService,
       ),
+      arweave: arweave,
+      driveDao: driveDao,
+      turboUploadService: turboService,
+      profileCubit: profileCubit,
+      driveID: driveId,
+      parentFolderId: parentFolderId,
+      crypto: ArDriveCrypto(),
+    ),
+    child: PinFileDialog(
+      id: id,
+      destinationName: destinationName,
+      onBack: onBack,
+      onPinned: onPinned,
     ),
   );
 }
 
-/// Whether the ID field says its text is not a valid ID.
+/// Review pin for one file, the way Import reviews a folder or a drive: where
+/// it goes, what the file is, the name it gets, and Pin.
 ///
-/// Not while it is still being typed: every ID starts out as an incomplete
-/// one, and the field said so from the first character. It says so once the
-/// text is as long as the longest ID, holds a character no ID has, or is
-/// [settled]: pasted, or left.
-@visibleForTesting
-bool showsInvalidIdError(String id, {required bool settled}) {
-  const transactionIdLength = 43;
-  final couldStillBecomeAnId = RegExp(r'^[\w\-+]*$').hasMatch(id);
-
-  return settled || id.length >= transactionIdLength || !couldStillBecomeAnId;
-}
-
-/// How many characters an edit from [before] to [after] put in: what is left
-/// of [after] once the text the two share at each end is taken away.
-///
-/// Typing puts in one, wherever the cursor is and whatever it replaces. A
-/// paste puts in many, even when it replaces text as long as itself.
-@visibleForTesting
-int insertedLength(String before, String after) {
-  var prefix = 0;
-  while (prefix < before.length &&
-      prefix < after.length &&
-      before[prefix] == after[prefix]) {
-    prefix++;
-  }
-  var suffix = 0;
-  while (suffix < before.length - prefix &&
-      suffix < after.length - prefix &&
-      before[before.length - 1 - suffix] == after[after.length - 1 - suffix]) {
-    suffix++;
-  }
-  return after.length - prefix - suffix;
-}
-
+/// The ID was given on Import's first screen, so it is looked up straight
+/// away and not asked for again. Arweave gives an ArDrive file's name, which
+/// fills Name; a bare transaction has none, so Name waits for one.
 class PinFileDialog extends StatefulWidget {
-  const PinFileDialog({super.key});
+  const PinFileDialog({
+    super.key,
+    required this.id,
+    required this.destinationName,
+    required this.onBack,
+    this.onPinned,
+  });
+
+  final String id;
+  final String destinationName;
+  final VoidCallback onBack;
+
+  /// Called once the file is pinned and the dialog is closing.
+  final VoidCallback? onPinned;
 
   @override
   State<PinFileDialog> createState() => _PinFileDialogState();
 }
 
 class _PinFileDialogState extends State<PinFileDialog> {
-  final _idFocusNode = FocusNode();
+  /// What went wrong when the pin could not be made, until the next try or an
+  /// edit. The bloc goes back to its valid state after it, so the fields stay
+  /// as they were and the notice carries the retry.
+  PinFileError? _createFailure;
 
-  /// Whether the reader is done with the ID: they pasted it, or left the
-  /// field. From then on an invalid ID is said to be one, until the field is
-  /// emptied and a new one is started.
-  bool _idSettled = false;
-  String _lastId = '';
+  /// Set when Pin is pressed, cleared when the bloc reports an error: a
+  /// second press before the bloc is busy would otherwise pin twice.
+  bool _submitted = false;
 
-  /// The field is disabled while the ID is looked up, which takes its focus.
-  /// That is not the reader leaving it.
-  bool _lookupRunning = false;
+  /// Set once the bloc has been asked to pin. Until then, waiting for the
+  /// name's check, Back still works.
+  bool _sent = false;
 
   @override
   void initState() {
     super.initState();
-    _idFocusNode.addListener(() {
-      if (!_idFocusNode.hasFocus && _lastId.isNotEmpty && !_lookupRunning) {
-        setState(() => _idSettled = true);
-      }
-    });
+    context.read<PinFileBloc>().add(FieldsChanged(id: widget.id, name: ''));
   }
 
-  @override
-  void dispose() {
-    _idFocusNode.dispose();
-    super.dispose();
+  bool _canPin(PinFileState state) =>
+      state is PinFileFieldsValid &&
+      state.nameValidation == NameValidationResult.valid;
+
+  void _submit() {
+    final state = context.read<PinFileBloc>().state;
+    if (_submitted || !_canPin(state)) return;
+    setState(() => _submitted = true);
+    _pinOnceChecked(state);
+  }
+
+  /// Pins once [state] is about the name in the field. Each keystroke is
+  /// checked against the folder in turn, so on a slow device the bloc can
+  /// still hold an earlier name, which is the one it would pin for good. The
+  /// listener calls this again as it catches up.
+  void _pinOnceChecked(PinFileState state) {
+    final bloc = context.read<PinFileBloc>();
+    if (_sent || state.name != bloc.nameTextController.text) return;
+    if (_canPin(state)) {
+      setState(() => _sent = true);
+      bloc.add(const PinFileSubmit());
+    } else {
+      setState(() => _submitted = false);
+    }
+  }
+
+  /// Leaving while Pin waits for the name's check: it must not pin after.
+  void _standDown() => setState(() => _submitted = false);
+
+  void _clearCreateFailure() {
+    if (_createFailure != null) setState(() => _createFailure = null);
   }
 
   @override
   Widget build(BuildContext context) {
     final pinFileBloc = context.read<PinFileBloc>();
+    final l10n = appLocalizationsOf(context);
+    final typography = ArDriveTypographyNew.of(context);
+    final colors = ArDriveTheme.of(context).themeData.colorTokens;
+
+    Widget figure(String label, String value) => Padding(
+          padding: const EdgeInsets.only(bottom: ArDriveSpacing.xs),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(label,
+                    style: typography.paragraphNormal(color: colors.textMid)),
+              ),
+              Text(value,
+                  style: typography.paragraphNormal(color: colors.textHigh)),
+            ],
+          ),
+        );
 
     return BlocConsumer<PinFileBloc, PinFileState>(
       listener: (context, state) {
         if (state is PinFileAbort || state is PinFileSuccess) {
           Navigator.of(context).pop();
+          if (state is PinFileSuccess) widget.onPinned?.call();
         } else if (state is PinFileError) {
-          if (state.isPaymentError) {
-            Navigator.of(context).pop(); // close the pin dialog
-            showTurboPaymentRequiredDialog(context);
-          } else {
-            showArDriveDialog(
-              context,
-              content: _errorDialog(
-                context,
-                errorText: appLocalizationsOf(context).pinFailedToUpload,
-                doublePop: true,
-              ),
-            );
-          }
-        } else if (state is PinFileFieldsValidationError) {
-          if (state.networkError) {
-            showArDriveDialog(
-              context,
-              content: _errorDialog(
-                context,
-                errorText:
-                    appLocalizationsOf(context).failedToRetrieveFileInfromation,
-                // FIXME: We've decided to force the user start over again
-                /// In the future there's gonna be a retry button
-                doublePop: true,
-              ),
-            );
-          }
+          setState(() {
+            _createFailure = state;
+            _submitted = false;
+            _sent = false;
+          });
+        } else if (state is PinFileCreating) {
+          setState(() => _createFailure = null);
+        } else if (_submitted && state is PinFileFieldsValid) {
+          _pinOnceChecked(state);
         }
       },
       builder: (context, state) {
-        if (state is PinFileError) {
-          return const SizedBox();
-        }
-
-        _lookupRunning = state is PinFileNetworkCheckRunning;
-        final idValidationError = _getIdValidationError(context, state);
-        final nameValidationError = _getNameValidationError(context, state);
+        final lookingUp =
+            state is PinFileNetworkCheckRunning || state is PinFileInitial;
+        final lookupError = _lookupError(context, state);
+        final nameError = _getNameValidationError(context, state);
+        final pinning = _sent || state is PinFileCreating;
+        final creating = _submitted || pinning;
+        final failure = _createFailure;
 
         return ArDriveStandardModalNew(
-          title: appLocalizationsOf(context).newFilePin,
-          content: SizedBox(
-            width: kMediumDialogWidth,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ArDriveTextFieldNew(
-                  isEnabled: state is! PinFileNetworkCheckRunning,
-                  label: appLocalizationsOf(context).enterTxIdOrFileId,
-                  isFieldRequired: true,
-                  errorMessage: idValidationError,
-                  showErrorMessage: idValidationError != null,
-                  focusNode: _idFocusNode,
-                  onChanged: (value) {
-                    if (value.isEmpty) {
-                      // A new ID is being started.
-                      _idSettled = false;
-                    } else if (insertedLength(_lastId, value) > 1) {
-                      // More than one character at once is a paste: the
-                      // reader has given the whole ID.
-                      _idSettled = true;
-                    }
-                    _lastId = value;
-                    pinFileBloc.add(
-                      FieldsChanged(id: value, name: state.name),
-                    );
-                  },
-                ),
-                // The field is disabled while the ID is looked up, which
-                // otherwise reads as the dialog having frozen. Beside the
-                // field, not in it: a label put inside the disabled field did
-                // not reach the semantics tree, so a screen reader missed it.
-                if (state is PinFileNetworkCheckRunning)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Row(
-                      children: [
-                        const SizedBox.square(
-                          dimension: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          appLocalizationsOf(context).lookingUpThisId,
-                          style:
-                              ArDriveTypographyNew.of(context).paragraphNormal(
-                            color: ArDriveTheme.of(context)
-                                .themeData
-                                .colorTokens
-                                .textMid,
-                          ),
-                        ),
-                      ],
+          width: kLargeDialogWidth,
+          // The X closes Import, as the folder review's does; Back is the
+          // way to the first screen.
+          hasCloseButton: !pinning,
+          close: () {
+            _standDown();
+            pinFileBloc.add(const PinFileCancel());
+          },
+          titleWidget: ReviewHeading(
+            title: l10n.pinTreeReviewTitle,
+            subtitle: widget.destinationName,
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (lookingUp)
+                // A row, not a disabled field: a screen reader reads it.
+                Row(
+                  children: [
+                    const ArDriveSpinner(),
+                    const SizedBox(width: ArDriveSpacing.xs),
+                    Text(
+                      l10n.lookingUpThisId,
+                      style: typography.paragraphNormal(color: colors.textMid),
                     ),
-                  ),
+                  ],
+                )
+              else if (lookupError != null)
+                // The ID was given on the first screen: Back goes there.
+                ArDriveNotice(
+                  type: ArDriveNoticeType.error,
+                  message: lookupError,
+                )
+              else ...[
+                // As the folder review: the figures, then that nothing is
+                // uploaded again, then what to do.
+                if (state case final PinFileFieldsValid valid)
+                  figure(l10n.size, filesize(valid.size)),
+                const SizedBox(height: ArDriveSpacing.xs),
+                Text(
+                  l10n.pinTreeNoReupload,
+                  style: typography.paragraphNormal(color: colors.textMid),
+                ),
+                const SizedBox(height: ArDriveSpacing.md),
                 ArDriveTextFieldNew(
-                  isEnabled: true,
-                  label: appLocalizationsOf(context).enterFileName,
-                  isFieldRequired: true,
-                  errorMessage: nameValidationError,
-                  showErrorMessage: nameValidationError != null,
+                  key: const Key('pinFileName'),
+                  isEnabled: !creating,
+                  // Only a name to type is focused: one Arweave filled in
+                  // leaves Pin as the next step, and a field focused as its
+                  // text is set shows a touch handle on the web.
+                  autofocus: state.name.isEmpty,
+                  label: l10n.fileName,
+                  hintText: l10n.pinFileNameHint,
+                  errorMessage: nameError,
+                  showErrorMessage: nameError != null,
                   onChanged: (value) {
-                    pinFileBloc.add(
-                      FieldsChanged(id: state.id, name: value),
-                    );
+                    _clearCreateFailure();
+                    pinFileBloc.add(FieldsChanged(id: state.id, name: value));
                   },
+                  onFieldSubmitted: (_) => _submit(),
                   controller: pinFileBloc.nameTextController,
                 ),
               ],
-            ),
+              if (failure != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: ArDriveSpacing.md),
+                  child: failure.isPaymentError
+                      ? const PaymentRequiredNotice()
+                      : ArDriveNotice(
+                          type: ArDriveNoticeType.error,
+                          message: l10n.failedToCreatePin,
+                          actionLabel: l10n.tryAgain,
+                          onAction: creating ? null : _submit,
+                        ),
+                ),
+            ],
           ),
           actions: [
-            ModalAction(
-              action: () => pinFileBloc.add(const PinFileCancel()),
-              title: appLocalizationsOf(context).cancel,
+            ModalAction.dismiss(
+              action: () {
+                _standDown();
+                widget.onBack();
+              },
+              title: l10n.back,
+              isEnable: !pinning,
             ),
             ModalAction(
-              action: () => pinFileBloc.add(const PinFileSubmit()),
-              title: appLocalizationsOf(context).createPin,
-              // FIXME: "isEnabled"
-              isEnable: state is PinFileFieldsValid &&
-                  state.nameValidation == NameValidationResult.valid,
+              action: _submit,
+              title: l10n.pinTreePin,
+              isLoading: creating,
+              isEnable: creating || _canPin(state),
             ),
           ],
         );
@@ -266,72 +282,28 @@ class _PinFileDialogState extends State<PinFileDialog> {
     );
   }
 
-  String? _getIdValidationError(BuildContext context, PinFileState state) {
+  /// Why the file can't be pinned, as found by the lookup.
+  String? _lookupError(BuildContext context, PinFileState state) {
+    final l10n = appLocalizationsOf(context);
     if (state.idValidation == IdValidationResult.invalid) {
-      return showsInvalidIdError(state.id, settled: _idSettled)
-          ? appLocalizationsOf(context).theIdProvidedIsNotValid
-          : null;
-    } else if (state.idValidation == IdValidationResult.required) {
-      return appLocalizationsOf(context).validationRequired;
+      return l10n.theIdProvidedIsNotValid;
     }
-
     if (state is PinFileFieldsValidationError) {
-      if (state.networkError) {
-        return appLocalizationsOf(context).failedToRetrieveFileInfromation;
-      } else if (!state.doesDataTransactionExist) {
-        return appLocalizationsOf(context).theIdProvidedDoesntExist;
-      }
-      // TODO: refactor the arweave method to let it distinguish between
-      /// these other cases
-      else if (!state.isArFsEntityValid) {
-        return appLocalizationsOf(context).fileDoesExistButIsInvalid;
-      } else if (!state.isArFsEntityPublic) {
-        return appLocalizationsOf(context).fileIsNotPublic;
-      }
+      if (state.networkError) return l10n.failedToRetrieveFileInfromation;
+      if (!state.doesDataTransactionExist) return l10n.theIdProvidedDoesntExist;
+      if (!state.isArFsEntityValid) return l10n.fileDoesExistButIsInvalid;
+      if (!state.isArFsEntityPublic) return l10n.fileIsNotPublic;
     }
-
     return null;
   }
 
   String? _getNameValidationError(BuildContext context, PinFileState state) {
+    // An empty name says nothing: Pin waits for one.
     if (state.nameValidation == NameValidationResult.invalid) {
       return appLocalizationsOf(context).validationInvalid;
-    } else if (state.nameValidation == NameValidationResult.required) {
-      return appLocalizationsOf(context).validationRequired;
     } else if (state.nameValidation == NameValidationResult.conflicting) {
-      return appLocalizationsOf(context).conflictingNameFound;
+      return appLocalizationsOf(context).pinFileNameTaken;
     }
     return null;
   }
-
-  ArDriveStandardModalNew _errorDialog(
-    BuildContext context, {
-    required String errorText,
-    bool doublePop = false,
-  }) =>
-      ArDriveStandardModalNew(
-        width: kMediumDialogWidth,
-        title: appLocalizationsOf(context).failedToCreatePin,
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              child: Text(errorText),
-            ),
-          ],
-        ),
-        actions: [
-          ModalAction(
-            action: () {
-              Navigator.pop(context);
-              if (doublePop) {
-                Navigator.pop(context);
-              }
-            },
-            title: appLocalizationsOf(context).okEmphasized,
-          ),
-        ],
-      );
 }

@@ -1,13 +1,10 @@
 import 'package:ardrive/arns/data/arns_dao.dart';
-import 'package:ardrive/core/arfs/repository/file_repository.dart';
-import 'package:ardrive/core/arfs/repository/folder_repository.dart';
 import 'package:ardrive/models/daos/drive_dao/drive_dao.dart';
 import 'package:ardrive/models/database/database.dart';
 import 'package:ardrive/search/domain/search_coverage.dart';
 import 'package:ardrive/search/search_result.dart';
 import 'package:ardrive/utils/compare_alphabetically_and_natural.dart';
 import 'package:ardrive/utils/logger.dart';
-import 'package:ario_sdk/ario_sdk.dart';
 
 abstract class SearchRepository {
   Future<List<SearchResult>> search(String query);
@@ -31,12 +28,13 @@ abstract class SearchRepository {
 
 class ArDriveSearchRepository implements SearchRepository {
   final DriveDao _driveDao;
-  final ARNSDao _arnsDao;
-  final FileRepository _fileRepository;
-  final FolderRepository _folderRepository;
 
-  ArDriveSearchRepository(this._driveDao, this._arnsDao, this._fileRepository,
-      this._folderRepository);
+  /// The cache of the ArNS wallet's names, to find files by name; null while
+  /// names are off (docs/NAMES.md, Q14).
+  final ARNSDao? _arnsDao;
+
+  ArDriveSearchRepository(this._driveDao, {ARNSDao? arnsDao})
+      : _arnsDao = arnsDao;
 
   @override
   Future<List<SearchResult>> search(String query) async {
@@ -45,22 +43,12 @@ class ArDriveSearchRepository implements SearchRepository {
 
     if (query.isEmpty) return Future.value([]);
 
-    // Start both searches in parallel
-    // An ArNS name whose file is not on this device, as when its drive has
-    // not been synced, fails its lookups. That loses the one ArNS row rather
-    // than every result.
-    final arnsSearchFuture = _searchArns(query).catchError((Object error) {
-      logger.w('ArNS search failed: $error');
-      return null;
-    });
-    final driveSearchFuture =
-        _driveDao.search(query: query, type: SearchQueryType.all);
-
-    // Wait for both searches to complete
-    final results = await Future.wait([arnsSearchFuture, driveSearchFuture]);
-
-    // Combine results and handle duplicates
-    final List<SearchResult> allResults = [...?results[0], ...results[1] ?? []];
+    final List<SearchResult> allResults = [
+      // First, so a file found by its name keeps the name's mark when it is
+      // also found by its file name.
+      ...await _searchByArNSName(query),
+      ...await _driveDao.search(query: query, type: SearchQueryType.all),
+    ];
 
     final Map<String, SearchResult> uniqueResults = {};
     final List<SearchResult> duplicates = [];
@@ -87,6 +75,49 @@ class ArDriveSearchRepository implements SearchRepository {
     return combinedResults;
   }
 
+  /// Files a cached name points to, matched on the name as typed in a
+  /// browser (`blog_ardrive`), with or without `.ar.io`.
+  Future<List<SearchResult>> _searchByArNSName(String query) async {
+    final dao = _arnsDao;
+    final needle = query.trim().toLowerCase().replaceFirst(
+          RegExp(r'\.ar\.io$'),
+          '',
+        );
+    if (dao == null || needle.isEmpty) return [];
+    try {
+      final escaped = needle
+          .replaceAll(r'\', r'\\')
+          .replaceAll('%', r'\%')
+          .replaceAll('_', r'\_');
+      final rows = await dao.filesNamedLike(pattern: '%$escaped%').get();
+      final results = <SearchResult>[];
+      final seen = <String>{};
+      for (final row in rows) {
+        if (!seen.add('${row.driveId}_${row.fileId}')) continue;
+        final file =
+            await _driveDao.fileById(fileId: row.fileId).getSingleOrNull();
+        final drive =
+            await _driveDao.driveById(driveId: row.driveId).getSingleOrNull();
+        if (file == null || drive == null) continue;
+        final parent = file.parentFolderId == drive.rootFolderId
+            ? null
+            : await _driveDao
+                .folderById(folderId: file.parentFolderId)
+                .getSingleOrNull();
+        results.add(SearchResult<FileEntry>(
+          result: file,
+          drive: drive,
+          parentFolder: parent,
+          hasArNSName: true,
+        ));
+      }
+      return results;
+    } catch (e) {
+      logger.w('Could not search names: $e');
+      return [];
+    }
+  }
+
   @override
   Future<SearchCoverage> coverage({required bool includeHiddenDrives}) async {
     final drives = await _driveDao.searchCoverageDrives().get();
@@ -104,32 +135,6 @@ class ArDriveSearchRepository implements SearchRepository {
 
   @override
   Stream<void> watchDrives() => _driveDao.allDrives().watch();
-
-  Future<List<SearchResult>?> _searchArns(String query) async {
-    final splitDomainAndName = extractNameAndDomain(query);
-
-    final arnsRecord = await _arnsDao
-        .getActiveARNSRecordByName(
-            domain: splitDomainAndName['domain'] ?? '',
-            name: splitDomainAndName['name'] ?? '@')
-        .getSingleOrNull();
-
-    if (arnsRecord == null) return null;
-
-    final file = await _fileRepository.getFileEntryById(arnsRecord.fileId);
-    final drive = await _driveDao.driveById(driveId: file.driveId).getSingle();
-    final parentFolder =
-        await _folderRepository.getFolderEntryById(file.parentFolderId);
-
-    return [
-      SearchResult(
-        drive: drive,
-        result: file,
-        parentFolder: parentFolder,
-        hasArNSName: true,
-      )
-    ];
-  }
 }
 
 /// The name a result is listed and matched by.

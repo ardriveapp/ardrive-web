@@ -29,7 +29,9 @@ class DrivesListCubit extends Cubit<DrivesListState> {
     required SyncCubit syncCubit,
     required DriveDao driveDao,
     required UserPreferencesRepository userPreferencesRepository,
+    DriveScope initialScope = DriveScope.all,
   })  : _drivesCubit = drivesCubit,
+        _scope = initialScope,
         _syncCubit = syncCubit,
         _driveDao = driveDao,
         _userPreferencesRepository = userPreferencesRepository,
@@ -148,8 +150,18 @@ class DrivesListCubit extends Cubit<DrivesListState> {
       // that failed made every walked drive report 0 files and 0 B. A figure
       // nobody could produce is exactly the confident wrong answer the dash
       // exists to avoid.
-      _emitDrives(drivesState, null, const {}, sequence);
+      _emitDrives(drivesState, null, const {}, null, sequence);
       return;
+    }
+
+    // Which drives this device has read, by the explorer's own test. Null when
+    // it could not be asked, and then the row falls back to what it used
+    // before: a block height or a recorded sync time.
+    Set<String>? readDriveIds;
+    try {
+      readDriveIds = await _driveDao.driveIdsSyncedHere();
+    } catch (e, stackTrace) {
+      logger.e('Could not read which drives have been synced', e, stackTrace);
     }
 
     Map<String, DateTime> lastSyncedAt = const {};
@@ -162,7 +174,7 @@ class DrivesListCubit extends Cubit<DrivesListState> {
           'Could not read when the drives were last synced', e, stackTrace);
     }
 
-    _emitDrives(drivesState, summaries, lastSyncedAt, sequence);
+    _emitDrives(drivesState, summaries, lastSyncedAt, readDriveIds, sequence);
   }
 
   /// Whether the local table holds any drive at all.
@@ -192,6 +204,10 @@ class DrivesListCubit extends Cubit<DrivesListState> {
     /// drive reporting itself as empty.
     Map<String, DriveContentSummary>? summaries,
     Map<String, DateTime> lastSyncedAt,
+
+    /// The drives whose root folder has been read on this device, or null
+    /// when that could not be asked. See [DriveDao.driveIdsSyncedHere].
+    Set<String>? readDriveIds,
     int sequence,
   ) {
     if (isClosed || sequence != _sequence) {
@@ -213,6 +229,7 @@ class DrivesListCubit extends Cubit<DrivesListState> {
     final runDriveIds = _syncCubit.syncingDriveIds;
     final completedDriveIds = _syncCubit.completedDriveIds.toSet();
     final unreadChanges = _syncCubit.drivesWithUnreadChanges;
+    final stoppedDriveIds = _syncCubit.stoppedDriveIds;
 
     // The top bar says "1 of 5 drives failed" and the list is where a reader
     // goes to find out which. The state has always carried the ids; nothing on
@@ -222,13 +239,22 @@ class DrivesListCubit extends Cubit<DrivesListState> {
         : const <String>{};
 
     final items = drives.map((drive) {
-      final syncedAt = lastSyncedAt[drive.id];
+      // Whether this device has read the drive. One answer for the row, the
+      // details panel, search and the explorer: a sync walked it, or its root
+      // folder has a revision. A recorded sync time alone could say "synced"
+      // of a drive nothing had read, so the row said "Synced 7 hours ago"
+      // with 0 files while the details panel said it had never been synced.
+      //
+      // Before the drive has been read, every number derived from the local
+      // tables is a zero standing in for "we have not looked".
+      final hasBeenWalked = readDriveIds != null
+          ? readDriveIds.contains(drive.id)
+          : (drive.lastBlockHeight ?? 0) > 0 || lastSyncedAt[drive.id] != null;
 
-      // Either the history was walked - which is what a block height means -
-      // or we watched a sync of it finish. Before either, every number derived
-      // from the local tables is a zero standing in for "we have not looked".
-      final hasBeenWalked =
-          (drive.lastBlockHeight ?? 0) > 0 || syncedAt != null;
+      // A time is only shown for a drive that has been read: "Synced 7 hours
+      // ago" beside a drive this device has not read is the claim the details
+      // panel contradicts.
+      final syncedAt = hasBeenWalked ? lastSyncedAt[drive.id] : null;
 
       // Unknown when the read failed; empty when it succeeded and this drive
       // simply has nothing in it.
@@ -250,7 +276,13 @@ class DrivesListCubit extends Cubit<DrivesListState> {
       // A zero from a walked drive still means empty, and a zero from an
       // unwalked one still means unknown. Only a non-zero count proves the
       // device knows something, which is why this asks for one.
-      final hasLocalContent = (summary?.fileCount ?? 0) > 0;
+      //
+      // Only when the synced-here test could not be asked. Creating a drive
+      // writes its root's revision, so that test already counts a drive made
+      // here; with it, files beside "Not synced on this device" would be the
+      // contradiction the row must not make.
+      final hasLocalContent =
+          readDriveIds == null && (summary?.fileCount ?? 0) > 0;
 
       final figuresAreKnown = hasBeenWalked || hasLocalContent;
 
@@ -282,24 +314,49 @@ class DrivesListCubit extends Cubit<DrivesListState> {
             // over, because its walk finishing is not the run finishing.
             (syncingDriveId != null || !completedDriveIds.contains(drive.id)),
         lastSyncFailed: failedDriveIds.contains(drive.id),
+        lastSyncStopped: stoppedDriveIds.contains(drive.id),
       );
     }).toList();
+
+    // Locked drives: listed, never opened, never counted as synced or not.
+    items.addAll([
+      for (final locked in drivesState.lockedDrives)
+        DriveListItem.locked(
+          id: locked.driveId,
+          dateCreated: locked.lastUpdated,
+        ),
+    ]);
 
     // Counted over everything, filtered to one scope. A scope reading zero is
     // exactly the fact a reader wants before clicking it, so the counts cannot
     // come from the filtered list.
+    final counts = DriveScopeCounts.of(items);
+
+    // The sidebar offers Hidden only while something is hidden, so unhiding
+    // the last hidden drive takes the row away. Staying on it would leave the
+    // page on a scope nothing in the sidebar names, so the page goes home.
+    if (_scope == DriveScope.hidden && counts[DriveScope.hidden] == 0) {
+      _scope = DriveScope.all;
+      _selected.clear();
+    }
+
     final shown = items.where(_scope.matches).toList()
       ..sort(_sort.comparator(ascending: _sortAscending));
 
     // A drive that has been detached or hidden since the tick was made is no
     // longer selectable, and must not be carried into a sync as though it
     // were.
-    _selected.retainAll(shown.map((drive) => drive.id).toSet());
+    // A locked drive is never selectable either: there is nothing a sync can
+    // do with it.
+    _selected.retainAll({
+      for (final drive in shown)
+        if (!drive.isLocked) drive.id,
+    });
 
     emit(DrivesListLoaded(
       drives: shown,
       scope: _scope,
-      counts: DriveScopeCounts.of(items),
+      counts: counts,
       sort: _sort,
       sortAscending: _sortAscending,
       selected: Set.unmodifiable(_selected),
@@ -347,7 +404,7 @@ class DrivesListCubit extends Cubit<DrivesListState> {
   }
 
   /// Which drives the list is showing. See [DriveScope].
-  DriveScope _scope = DriveScope.all;
+  DriveScope _scope;
 
   DriveScope get scope => _scope;
 
@@ -429,7 +486,10 @@ class DrivesListCubit extends Cubit<DrivesListState> {
       return;
     }
 
-    final shown = current.drives.map((drive) => drive.id).toSet();
+    final shown = {
+      for (final drive in current.drives)
+        if (!drive.isLocked) drive.id,
+    };
 
     if (shown.every(_selected.contains)) {
       _selected.removeAll(shown);
@@ -469,16 +529,11 @@ class DrivesListCubit extends Cubit<DrivesListState> {
     ));
   }
 
-  /// Re-reads only the drives the last sync could not read.
+  /// Syncs only the drives the probe found had changed, from the sync menu.
   ///
-  /// The same one-run subset walk a selection uses. Offered on the page rather
-  /// than only inside a menu because a partial failure is the moment a reader
-  /// most needs one button that fixes exactly the thing that broke.
-  /// Syncs only the drives the probe found had changed.
-  ///
-  /// A subset, not everything: the reader was told a number and pressed a
-  /// button naming it, so syncing more than that would be doing something they
-  /// did not ask for and were not warned about.
+  /// A subset, not everything: the menu item names how many, so syncing more
+  /// than that would be doing something the reader did not ask for and was
+  /// not warned about.
   void syncDrivesWithUnreadChanges() {
     final current = state;
 
@@ -493,22 +548,6 @@ class DrivesListCubit extends Cubit<DrivesListState> {
     }
 
     unawaited(_syncCubit.syncDrives(changed));
-  }
-
-  void retryFailedDrives() {
-    final current = state;
-
-    if (current is! DrivesListLoaded) {
-      return;
-    }
-
-    final failed = current.failedDriveIds;
-
-    if (failed.isEmpty) {
-      return;
-    }
-
-    unawaited(_syncCubit.syncDrives(failed));
   }
 
   /// Syncs the ticked drives in one run, then drops the selection.

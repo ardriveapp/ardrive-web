@@ -1,4 +1,5 @@
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/pages/app_route_information_parser.dart';
 import 'package:ardrive/pages/app_route_path.dart';
 import 'package:ardrive/utils/shared_file_link.dart';
@@ -47,6 +48,7 @@ sealed class DriveLinkInput {
         folderId: route.driveFolderId,
         driveKey: route.sharedDriveKey,
         rawDriveKey: route.sharedRawDriveKey,
+        driveKeyRing: route.sharedDriveKeyRing,
       );
     }
 
@@ -108,12 +110,17 @@ class DriveLinkInputDrive extends DriveLinkInput {
     this.folderId,
     this.driveKey,
     this.rawDriveKey,
+    this.driveKeyRing,
   });
 
   final String driveId;
   final String? folderId;
   final DriveKey? driveKey;
   final String? rawDriveKey;
+
+  /// Every key of the drive, when the link carried the earlier ones beside
+  /// [driveKey] (after a password change).
+  final DriveKeyRing? driveKeyRing;
 }
 
 /// A shared file or a raw transaction: pages the app already shows a visitor,

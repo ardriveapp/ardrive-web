@@ -1,20 +1,24 @@
+import 'package:ardrive/components/ardrive_wordmark.dart';
 import 'package:ardrive/authentication/components/lined_text_divider.dart';
 import 'package:ardrive/authentication/login/blocs/login_bloc.dart';
 import 'package:ardrive/authentication/login/views/modals/open_drive_modal.dart';
-import 'package:ardrive/components/app_version_widget.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
-import '../../../misc/resources.dart';
 import '../../components/login_card.dart';
 
 class LandingView extends StatefulWidget {
   const LandingView({
     super.key,
+    this.ready = true,
   });
+
+  /// False while the app is still checking for an account on this device
+  /// (`ProfileCubit.presence`): the landing is drawn, and its buttons wait
+  /// for the check, which could still find an account.
+  final bool ready;
 
   @override
   State<LandingView> createState() => _LandingViewState();
@@ -34,16 +38,12 @@ class _LandingViewState extends State<LandingView> {
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              ArDriveImage(
-                image: AssetImage(Resources.images.brand.logo1),
-                height: 50,
-              ),
+              const Center(child: ArDriveWordmark()),
               heightSpacing(),
               Align(
                 alignment: Alignment.topCenter,
                 child: Text(
-                  // FIXME: Add localization key
-                  'Welcome to ArDrive',
+                  appLocalizationsOf(context).landingWelcome,
                   textAlign: TextAlign.center,
                   style: typography.heading1(
                       color: colorTokens.textHigh,
@@ -51,69 +51,56 @@ class _LandingViewState extends State<LandingView> {
                 ),
               ),
               heightSpacing(),
-              //FIXME: Add localization key
-              Text('Are you an existing user or a new user?',
+              Text(appLocalizationsOf(context).landingTagline,
                   textAlign: TextAlign.center,
-                  style: typography.paragraphLarge(
-                      color: colorTokens.textLow,
-                      fontWeight: ArFontWeight.semiBold)),
-              const SizedBox(height: 72),
+                  style: typography.paragraphLarge(color: colorTokens.textMid)),
+              const SizedBox(height: 48),
               ArDriveButtonNew(
-                  text: 'Log in',
+                  size: ArDriveButtonSize.large,
+                  text: appLocalizationsOf(context).logIn,
                   typography: typography,
                   maxWidth: double.maxFinite,
+                  isDisabled: !widget.ready,
                   onPressed: () {
-                    PlausibleEventTracker.trackClickLogin();
-
                     context
                         .read<LoginBloc>()
                         .add(const SelectLoginFlow(existingUser: true));
                   }),
               const SizedBox(height: 16),
               ArDriveButtonNew(
-                  text: 'Sign up',
+                  size: ArDriveButtonSize.large,
+                  text: appLocalizationsOf(context).landingSignUp,
                   typography: typography,
                   maxWidth: double.maxFinite,
                   variant: ButtonVariant.primary,
+                  isDisabled: !widget.ready,
                   onPressed: () {
-                    PlausibleEventTracker.trackClickSignUp();
-
-                    context
-                        .read<LoginBloc>()
-                        .add(const SelectLoginFlow(existingUser: false));
+                    // A wallet in this browser is offered first; with none,
+                    // straight to making the account: no "you need a
+                    // wallet" step for someone who has none.
+                    // The bloc reports the choice panel's pageview, for
+                    // every way in.
+                    context.read<LoginBloc>().add(const StartSignUp());
                   }),
               const SizedBox(height: 40),
               const LinedTextDivider(),
               const SizedBox(height: 24),
               Center(
-                child: ArDriveClickArea(
-                  // An InkWell rather than a bare gesture, so the link takes
-                  // keyboard focus; the semantics say it is a button, which
-                  // an InkWell around plain text does not on its own.
-                  child: Semantics(
-                    button: true,
-                    child: InkWell(
-                      key: const Key('openDriveLandingLink'),
-                      onTap: () {
-                        PlausibleEventTracker.trackClickOpenDriveAsVisitor();
-                        showOpenDriveDialog(context);
-                      },
-                      child: Text(
-                        appLocalizationsOf(context).openDriveLandingAction,
-                        textAlign: TextAlign.center,
-                        style: typography.paragraphNormal(
-                          color: colorTokens.textLink,
-                          fontWeight: ArFontWeight.semiBold,
-                        ),
-                      ),
-                    ),
-                  ),
+                // Opens a dialog rather than a page, so it is announced as a
+                // button.
+                child: ArDriveLink(
+                  key: const Key('openDriveLandingLink'),
+                  text: appLocalizationsOf(context).openDriveLandingAction,
+                  isAction: true,
+                  onTap: widget.ready
+                      ? () {
+                          showOpenDriveDialog(context);
+                        }
+                      : null,
                 ),
               ),
+              // The version is in Help.
               const SizedBox(height: 40),
-              AppVersionWidget(
-                color: colorTokens.textLow,
-              ),
             ]),
       ),
     );

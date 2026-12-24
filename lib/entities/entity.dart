@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive_logger/ardrive_logger.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:arweave/arweave.dart';
@@ -30,6 +31,13 @@ abstract class Entity with TransactionPropertiesMixin {
   @JsonKey(includeFromJson: false, includeToJson: false)
   DateTime createdAt = DateTime.now();
 
+  /// Which of its drive's keys opened this entity: a `Drive-Key-Id`, or null
+  /// for the drive's original key and for a public entity. Set by the
+  /// reader (docs/ArweaveFS.md, "Drive key versions"), and by
+  /// `DriveWriteKeys` before a write, which tags the entity with it.
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  String? driveKeyId;
+
   Entity(this._crypto);
 
   /// Returns a [Transaction] with the entity's data along with the appropriate tags.
@@ -44,6 +52,7 @@ abstract class Entity with TransactionPropertiesMixin {
     final packageInfo = await PackageInfo.fromPlatform();
 
     addEntityTagsToTransaction(tx);
+    _addDriveKeyIdTag(tx, encrypted: key != null);
     tx.addApplicationTags(
       version: packageInfo.version,
       unixTime: createdAt,
@@ -64,11 +73,19 @@ abstract class Entity with TransactionPropertiesMixin {
     final packageInfo = await PackageInfo.fromPlatform();
 
     addEntityTagsToTransaction(item);
+    _addDriveKeyIdTag(item, encrypted: key != null);
     item.addApplicationTags(
       version: packageInfo.version,
     );
 
     return item;
+  }
+
+  /// The key an encrypted write is under, when it isn't the drive's
+  /// original: only ever from [driveKeyId], never copied from stored tags.
+  void _addDriveKeyIdTag(TransactionBase tx, {required bool encrypted}) {
+    final id = driveKeyId;
+    if (encrypted && id != null) tx.addTag(driveKeyIdTag, id);
   }
 
   @protected
@@ -130,6 +147,9 @@ abstract class EntityWithCustomMetadata extends Entity {
     EntityTag.contract,
     'Bundle-Format',
     'Bundle-Version',
+    // Set fresh on every write from [Entity.driveKeyId]; a stored copy is
+    // the key of a revision that is no longer the newest.
+    driveKeyIdTag,
   ];
 
   EntityWithCustomMetadata(super.crypto);
@@ -143,11 +163,14 @@ abstract class EntityWithCustomMetadata extends Entity {
     return tx;
   }
 
+  /// [customGqlTags] less the reserved ones: rows stored before a tag was
+  /// reserved can still hold it.
+  Iterable<Tag> get _customTagsToWrite => (customGqlTags ?? const <Tag>[])
+      .where((tag) => !reservedGqlTags.contains(tag.name));
+
   void _addCustomGqlTagsToTransaction(Transaction tx) {
-    if (customGqlTags != null) {
-      for (final tag in customGqlTags!) {
-        tx.addTag(tag.name, tag.value);
-      }
+    for (final tag in _customTagsToWrite) {
+      tx.addTag(tag.name, tag.value);
     }
   }
 
@@ -159,10 +182,8 @@ abstract class EntityWithCustomMetadata extends Entity {
   }
 
   void _addCustomGqlTagsToDataItem(DataItem item) {
-    if (customGqlTags != null) {
-      for (final tag in customGqlTags!) {
-        item.addTag(tag.name, tag.value);
-      }
+    for (final tag in _customTagsToWrite) {
+      item.addTag(tag.name, tag.value);
     }
   }
 
@@ -196,7 +217,19 @@ abstract class EntityWithCustomMetadata extends Entity {
 class EntityTransactionParseException implements UntrackedException {
   final String transactionId;
 
-  EntityTransactionParseException({required this.transactionId});
+  /// Why it failed, when known. [EntityKeyRejectedException] means another
+  /// drive key may open it.
+  final Object? cause;
+
+  EntityTransactionParseException({required this.transactionId, this.cause});
+
+  /// Its metadata is well formed and the drive key given did not open it.
+  bool get keyRejected => cause is EntityKeyRejectedException;
+
+  /// AES256-CTR metadata the key given did not open. Another key may, but
+  /// when none does it is unreadable, not held: see
+  /// [CtrEntityUnopenedException].
+  bool get ctrUnopened => cause is CtrEntityUnopenedException;
 }
 
 class EntityTransactionDataNetworkException implements Exception {

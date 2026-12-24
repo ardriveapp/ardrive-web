@@ -82,6 +82,29 @@ class SharedFileCubit extends Cubit<SharedFileState> {
   /// [retry] runs with the key that was last used.
   SecretKey? _lastAttemptedFileKey;
 
+  /// Contents keys by data transaction, where they aren't the key the file's
+  /// details open with: after the drive's password changed, a file renamed
+  /// since keeps its contents under the earlier key (docs/ArweaveFS.md,
+  /// "Drive key versions"). Learned from the link's `dk` and from each
+  /// revision's `dataKey`.
+  final _contentKeys = <String, SecretKey>{};
+
+  /// The key that opens the contents of [dataTxId]: its own when one is
+  /// known, else [detailsKey].
+  SecretKey? _contentKey(String? dataTxId, SecretKey? detailsKey) =>
+      (dataTxId == null ? null : _contentKeys[dataTxId]) ?? detailsKey;
+
+  /// Remembers [entity]'s `dataKey`, when it carries a usable one.
+  void _learnContentKey(FileEntity entity) {
+    final dataKey = entity.dataKey;
+    final dataTxId = entity.dataTxId;
+    if (dataKey == null || dataTxId == null) return;
+    final key =
+        SharedFileLinkKey.parse(dataKey, source: SharedFileLinkKeySource.none);
+    final secret = key.secretKey;
+    if (secret != null) _contentKeys[dataTxId] = secret;
+  }
+
   /// The v2 link payload, or null for a v1 link that must resolve over
   /// GraphQL exactly as it always has.
   final SharedFileLinkPayload? linkPayload;
@@ -169,6 +192,11 @@ class SharedFileCubit extends Cubit<SharedFileState> {
         // A v2 link can paint its skeleton with the real name and size before
         // a single byte has been fetched.
         super(SharedFileLoadInProgress(payload: linkPayload)) {
+    final linkDataKey = linkPayload?.dataKey.secretKey;
+    final linkDataTxId = linkPayload?.dataTxId;
+    if (linkDataKey != null && linkDataTxId != null) {
+      _contentKeys[linkDataTxId] = linkDataKey;
+    }
     loadFileDetails(fileKey);
   }
 
@@ -794,7 +822,7 @@ class SharedFileCubit extends Cubit<SharedFileState> {
 
     emit(SharedFileLoadSuccess(
       fileRevisions: [revision],
-      fileKey: fileKey,
+      fileKey: _contentKey(revision.dataTxId, fileKey),
       ownerAddress: entity.ownerAddress,
       payload: payload,
       // This metadata was fetched by id, so nothing has established yet that
@@ -908,6 +936,7 @@ class SharedFileCubit extends Cubit<SharedFileState> {
           ownerAddress = allEntities.first.ownerAddress;
         }
 
+        allEntities.forEach(_learnContentKey);
         final revisions = await computeRevisionsFromEntities(allEntities);
 
         if (_isStale(resolution)) {
@@ -947,7 +976,7 @@ class SharedFileCubit extends Cubit<SharedFileState> {
           // still does. A v2 link keeps its target at `first` and takes the
           // history through the lazy activity load instead.
           fileRevisions: linkPayload == null ? revisions : [target],
-          fileKey: fileKey,
+          fileKey: _contentKey(target.dataTxId, fileKey),
           latestLicense: latestLicense,
           ownerAddress: ownerAddress,
           payload: linkPayload,
@@ -1614,7 +1643,7 @@ class SharedFileCubit extends Cubit<SharedFileState> {
 
       emit(SharedFileLoadSuccess(
         fileRevisions: [revision],
-        fileKey: fileKey,
+        fileKey: _contentKey(revision.dataTxId, fileKey),
         ownerAddress: entity!.ownerAddress,
         payload: linkPayload,
         verification: LinkVerification.mismatch,
@@ -1738,7 +1767,11 @@ class SharedFileCubit extends Cubit<SharedFileState> {
   }) =>
       SharedFileLoadSuccess(
         fileRevisions: [revision],
-        fileKey: current.fileKey,
+        // Each revision's contents open with their own key.
+        fileKey: _contentKey(
+          revision.dataTxId,
+          _lastAttemptedFileKey ?? current.fileKey,
+        ),
         // A license belongs to the revision that asserted it, so it does not
         // survive the swap; the caller fetches the new target's own. This is
         // why the state is built field by field: `copyWith` cannot un-set it.
@@ -1772,7 +1805,7 @@ class SharedFileCubit extends Cubit<SharedFileState> {
   ) =>
       SharedFileLoadSuccess(
         fileRevisions: [_revisionFromPayload(payload)],
-        fileKey: fileKey,
+        fileKey: _contentKey(payload.dataTxId, fileKey),
         ownerAddress: payload.ownerAddress,
         payload: payload,
         // A link without `mtx` can never be checked against anything.
@@ -1810,6 +1843,7 @@ class SharedFileCubit extends Cubit<SharedFileState> {
       );
 
   FileRevision? _toRevision(FileEntity entity) {
+    _learnContentKey(entity);
     try {
       entity.parentFolderId ??= rootPath;
 

@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:ardrive/arns/domain/arns_repository.dart';
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/blocs/create_manifest/create_manifest_cubit.dart';
@@ -8,6 +8,7 @@ import 'package:ardrive/blocs/upload/models/models.dart';
 import 'package:ardrive/blocs/upload/models/payment_method_info.dart';
 import 'package:ardrive/blocs/upload/upload_file_checker.dart';
 import 'package:ardrive/core/activity_tracker.dart';
+import 'package:ardrive/core/upload/compression_offer.dart';
 import 'package:ardrive/core/upload/domain/repository/upload_repository.dart';
 import 'package:ardrive/core/upload/uploader.dart';
 import 'package:ardrive/core/upload/view/blocs/upload_manifest_options_bloc.dart';
@@ -16,6 +17,7 @@ import 'package:ardrive/manifest/domain/manifest_repository.dart';
 import 'package:ardrive/models/forms/cc.dart';
 import 'package:ardrive/models/forms/udl.dart';
 import 'package:ardrive/models/models.dart';
+import 'package:ardrive/services/arconnect/arconnect_prompt.dart';
 import 'package:ardrive/services/config/config.dart';
 import 'package:ardrive/services/config/config_service.dart';
 import 'package:ardrive/services/license/license.dart';
@@ -24,14 +26,13 @@ import 'package:ardrive/utils/constants.dart';
 import 'package:ardrive/utils/is_custom_manifest.dart';
 import 'package:ardrive/utils/leave_page_guard/leave_page_guard.dart';
 import 'package:ardrive/utils/logger.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_custom_event_properties.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive/utils/upload_plan_utils.dart';
 import 'package:ardrive_io/ardrive_io.dart';
 import 'package:ardrive_uploader/ardrive_uploader.dart'
     hide TurboUploadTimeoutException, TurboRateLimitException;
-import 'package:ario_sdk/ario_sdk.dart';
+import 'package:cryptography/cryptography.dart';
 import 'package:equatable/equatable.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:reactive_forms/reactive_forms.dart';
@@ -55,15 +56,14 @@ class UploadCubit extends Cubit<UploadState> {
     required ArDriveUploadPreparationManager arDriveUploadManager,
     required ActivityTracker activityTracker,
     required ConfigService configService,
-    required ARNSRepository arnsRepository,
     required UploadRepository uploadRepository,
     required ManifestRepository manifestRepository,
     required CreateManifestCubit createManifestCubit,
     bool uploadFolders = false,
-    bool isDragNDrop = false,
     bool autoReplaceConflicts = false,
+    bool Function(String driveId)? isReadOnly,
   })  : _isUploadFolders = uploadFolders,
-        _isDragNDrop = isDragNDrop,
+        _isReadOnly = isReadOnly,
         _parentFolderId = parentFolderId,
         _driveId = driveId,
         _profileCubit = profileCubit,
@@ -71,9 +71,9 @@ class UploadCubit extends Cubit<UploadState> {
         _driveDao = driveDao,
         _auth = auth,
         _activityTracker = activityTracker,
-        _arnsRepository = arnsRepository,
         _uploadRepository = uploadRepository,
         _uploadThumbnail = configService.config.uploadThumbnails,
+        _compressDeployments = configService.config.compressDeployments,
         _manifestRepository = manifestRepository,
         _createManifestCubit = createManifestCubit,
         _arDriveUploadManager = arDriveUploadManager,
@@ -87,15 +87,40 @@ class UploadCubit extends Cubit<UploadState> {
   final UploadFileSizeChecker _uploadFileSizeChecker;
   final ArDriveAuth _auth;
   final ActivityTracker _activityTracker;
-  final ARNSRepository _arnsRepository;
   final ManifestRepository _manifestRepository;
   final CreateManifestCubit _createManifestCubit;
   final ArDriveUploadPreparationManager _arDriveUploadManager;
 
+  /// `AppConfig.compressDeployments` (whether to offer the option), read once
+  /// like [_uploadThumbnail].
+  final bool _compressDeployments;
+
+  /// Whether the review offers "Compress text and code": a public drive, the
+  /// config switch on, and a file the policy would compress. Set when the
+  /// upload is prepared.
+  bool _compressionOffered = false;
+
+  /// The person's choice for this upload. Off every time a review opens: it
+  /// is not remembered, and it is never on unless offered.
+  bool _compressTextAndCode = false;
+
   final String _driveId;
   final String _parentFolderId;
-  final bool _isDragNDrop;
   final bool _autoReplaceConflicts;
+
+  /// Whether a drive is read-only now (`ReadOnlyDrives.isReadOnly`): it can
+  /// turn so while the review is open, or while Upload waits on the wallet.
+  final bool Function(String driveId)? _isReadOnly;
+
+  /// Refuses a new upload when the drive is read-only now. Nothing has been
+  /// sent; uploads already sending are left to finish.
+  bool _refusedAsReadOnly() {
+    if (!(_isReadOnly?.call(_driveId) ?? false)) return false;
+    logger.w('Not uploading: the drive is read-only');
+    _uploadIsInProgress = false;
+    emit(UploadFailure(error: UploadErrors.driveReadOnly));
+    return true;
+  }
 
   /// Utils for test
   @visibleForTesting
@@ -150,13 +175,12 @@ class UploadCubit extends Cubit<UploadState> {
     final freeAllowance = await _arDriveUploadManager.getFreeAllowance();
     final maxFreeItemBytes = _arDriveUploadManager.getMaxFreeItemBytes();
 
-    final manifestModels = _selectedManifestModels
+    // The deployments ticked when Upload was pressed.
+    final manifestModels = _pressedManifests
         .map((e) => UploadManifestModel(
               entry: e.manifest,
               freeThanksToTurbo: false,
               existingManifestFileId: e.manifest.id,
-              antRecord: e.antRecord,
-              undername: e.undername,
             ))
         .toList();
 
@@ -255,67 +279,22 @@ class UploadCubit extends Cubit<UploadState> {
 
       await _createManifestCubit.uploadManifest(method: _manifestUploadMethod);
 
-      final manifestFile = await _driveDao
-          .fileById(fileId: manifestModels[i].existingManifestFileId)
-          .getSingleOrNull();
-
-      if (manifestFile == null) {
-        throw StateError('Manifest file not found');
-      }
-
-      if (manifestModels[i].antRecord != null) {
-        ARNSUndername undername;
-
-        if (manifestModels[i].undername == null) {
-          undername = ARNSUndernameFactory.createDefaultUndername(
-            transactionId: manifestFile.dataTxId,
-            domain: manifestModels[i].antRecord!.domain,
-          );
-        } else {
-          undername = ARNSUndernameFactory.create(
-            name: manifestModels[i].undername!.name,
-            transactionId: manifestFile.dataTxId,
-            domain: manifestModels[i].antRecord!.domain,
-          );
-        }
-
-        manifestModels[i] = manifestModels[i].copyWith(
-            isCompleted: false, isUploading: false, isAssigningUndername: true);
-        emit(UploadingManifests(
-          manifestFiles: manifestModels,
-          completedCount: ++completedCount,
-        ));
-
-        try {
-          await _arnsRepository.setUndernamesToFile(
-            undername: undername,
-            driveId: _driveId,
-            fileId: manifestModels[i].existingManifestFileId,
-            processId: manifestModels[i].antRecord!.processId,
-          );
-        } catch (e) {
-          // The manifest already uploaded; a failed name assignment (e.g. a
-          // payment rejection on the name data item) must not hang the flow.
-          // The name can be reassigned later from the details panel.
-          logger.e('Failed to assign name to uploaded manifest', e);
-        }
-
-        manifestModels[i] = manifestModels[i].copyWith(
-            isCompleted: true, isUploading: false, isAssigningUndername: false);
-
-        emit(UploadingManifests(
-          manifestFiles: manifestModels,
-          completedCount: completedCount,
-        ));
-      }
+      // Marked done here: only the name branch used to do it, so with no
+      // name each deployment kept its spinner and the count stayed at 0.
+      manifestModels[i] =
+          manifestModels[i].copyWith(isUploading: false, isCompleted: true);
+      emit(UploadingManifests(
+        manifestFiles: manifestModels,
+        completedCount: ++completedCount,
+      ));
     }
 
-    emit(UploadComplete());
+    emit(UploadComplete(numberOfFiles: _files.length));
   }
 
   void cancelManifestsUpload() {
     _isManifestsUploadCancelled = true;
-    emit(UploadComplete());
+    emit(UploadComplete(numberOfFiles: _files.length));
   }
 
   /// License forms
@@ -336,8 +315,16 @@ class UploadCubit extends Cubit<UploadState> {
   List<UploadFile> _files = [];
   Map<String, WebFolder> _foldersByPath = {};
   UploadMethod? _uploadMethod;
+
+  /// How the upload pressed is paid, who pays, and the deployments it
+  /// updates, as the
+  /// review showed them when Upload was pressed. The review stays on screen
+  /// while the wallet is checked, and a change made there in that time is
+  /// not what the person confirmed: everything after the press reads these.
+  UploadMethod? _pressedUploadMethod;
+  List<String> _pressedPaidBy = const [];
+  List<ManifestSelection> _pressedManifests = const [];
   bool _uploadThumbnail;
-  bool _showArnsNameSelectionCheckBoxValue = false;
   bool? _containsLargeTurboUpload;
   List<String> _paidBy = [];
 
@@ -345,11 +332,6 @@ class UploadCubit extends Cubit<UploadState> {
   final Map<String, String> _conflictingFiles = {};
   final List<String> _conflictingFolders = [];
   final List<String> _failedFiles = [];
-
-  /// ArNS
-  ANTRecord? _selectedAntRecord;
-  List<ANTRecord> _ants = [];
-  ARNSUndername? _selectedUndername;
 
   /// Thumbnail upload
   void changeUploadThumbnailOption(bool uploadThumbnail) {
@@ -359,6 +341,19 @@ class UploadCubit extends Cubit<UploadState> {
   /// Whether this upload will make thumbnails for its images.
   bool get uploadThumbnail => _uploadThumbnail;
 
+  /// Whether the review shows the "Compress text and code" option.
+  bool get compressionOffered => _compressionOffered;
+
+  /// Whether the files go to a private drive.
+  bool get targetDriveIsPrivate => _targetDrive.isPrivate;
+
+  /// Whether this upload will be sent with its text and code compressed.
+  bool get compressTextAndCode => _compressionOffered && _compressTextAndCode;
+
+  void changeCompressTextAndCode(bool compress) {
+    _compressTextAndCode = compress;
+  }
+
   /// Settings
   void showSettings() {
     emit((state as UploadReady).copyWith(showSettings: true));
@@ -366,82 +361,6 @@ class UploadCubit extends Cubit<UploadState> {
 
   void hideSettings() {
     emit((state as UploadReady).copyWith(showSettings: false));
-  }
-
-  /// ArNS name selection
-  void selectUndernameWithLicense({
-    ANTRecord? antRecord,
-    ARNSUndername? undername,
-  }) {
-    _selectedAntRecord = antRecord;
-    _selectedUndername = undername;
-
-    final reviewWithLicense = state as UploadReviewWithLicense;
-
-    final params = reviewWithLicense.readyState.params.copyWith(
-      arnsUnderName: _getSelectedUndername(),
-    );
-
-    final readyState = reviewWithLicense.readyState.copyWith(
-      params: params,
-      showArnsNameSelection: false,
-    );
-
-    emit(reviewWithLicense.copyWith(readyState: readyState));
-  }
-
-  void selectUndername(ANTRecord? antRecord, ARNSUndername? undername) {
-    _selectedAntRecord = antRecord;
-    _selectedUndername = undername;
-
-    final readyState = (state as UploadReady).copyWith(
-      params: (state as UploadReady).params.copyWith(
-            arnsUnderName: _getSelectedUndername(),
-          ),
-    );
-
-    emit(UploadReview(readyState: readyState));
-  }
-
-  void changeShowArnsNameSelection(bool showArnsNameSelection) {
-    _showArnsNameSelectionCheckBoxValue = showArnsNameSelection;
-
-    if (state is UploadReady) {
-      final readyState = state as UploadReady;
-      emit(readyState.copyWith(arnsCheckboxChecked: showArnsNameSelection));
-    }
-  }
-
-  void showArnsNameSelection(UploadReady readyState) {
-    emit(readyState.copyWith(showArnsNameSelection: true));
-  }
-
-  void hideArnsNameSelection(UploadReady readyState) {
-    emit(readyState.copyWith(showArnsNameSelection: false));
-  }
-
-  void cancelArnsNameSelection() {
-    if (state is UploadReady) {
-      logger.d('Cancelling ARNS name selection');
-
-      final readyState = state as UploadReady;
-
-      emit(readyState.copyWith(
-        showArnsNameSelection: false,
-        loadingArNSNames: false,
-        loadingArNSNamesError: false,
-        showArnsCheckbox: true,
-      ));
-    } else if (state is UploadReviewWithLicense) {
-      final reviewWithLicense = state as UploadReviewWithLicense;
-      final readyState = reviewWithLicense.readyState.copyWith(
-        showArnsNameSelection: false,
-        loadingArNSNames: false,
-        loadingArNSNamesError: false,
-        showArnsCheckbox: true,
-      );
-      emit(readyState);
-    }
   }
 
   /// Upload method
@@ -467,8 +386,6 @@ class UploadCubit extends Cubit<UploadState> {
         isNextButtonEnabled: canUpload,
       ));
     } else if (state is UploadReadyToPrepare) {
-      bool showArnsCheckbox = false;
-
       if (_targetDrive.isPublic && _files.length == 1) {
         final fileIsACustomManifest =
             await isCustomManifest(_files.first.ioFile);
@@ -481,48 +398,18 @@ class UploadCubit extends Cubit<UploadState> {
             paymentInfo: paymentInfo,
             numberOfFiles: _files.length,
             uploadIsPublic: !_targetDrive.isPrivate,
-            isDragNDrop: _isDragNDrop,
             isNextButtonEnabled: canUpload,
             isArConnect: (state as UploadReadyToPrepare).isArConnect,
-            showArnsCheckbox: showArnsCheckbox,
-            showArnsNameSelection: false,
-            loadingArNSNames: true,
-            arnsCheckboxChecked: _showArnsNameSelectionCheckBoxValue,
             totalSize: await _getTotalSize(),
             showSettings: showSettings,
             canShowSettings: showSettings,
             manifestFiles: _manifestFiles.values.toList(),
-            arnsRecords: _ants,
             showReviewButtonText: false,
             selectedManifestSelections: _selectedManifestModels,
             shouldShowCustomManifestCheckbox: fileIsACustomManifest,
             uploadFileAsCustomManifest: false,
           ),
         );
-
-        try {
-          final hasUndernames = (await _arnsRepository
-                  .getAntRecordsForWallet(_auth.currentUser.walletAddress))
-              .isNotEmpty;
-
-          showArnsCheckbox = hasUndernames;
-
-          if (state is! UploadReady) {
-            logger.d('State is not UploadReady');
-            return;
-          }
-
-          final readyState = state as UploadReady;
-
-          emit(readyState.copyWith(
-              loadingArNSNames: false, showArnsCheckbox: showArnsCheckbox));
-        } catch (e) {
-          if (state is UploadReady) {
-            final readyState = state as UploadReady;
-            emit(readyState.copyWith(
-                loadingArNSNamesError: true, loadingArNSNames: false));
-          }
-        }
       } else {
         emit(
           UploadReady(
@@ -532,16 +419,11 @@ class UploadCubit extends Cubit<UploadState> {
             paymentInfo: paymentInfo,
             numberOfFiles: _files.length,
             uploadIsPublic: !_targetDrive.isPrivate,
-            isDragNDrop: _isDragNDrop,
             isNextButtonEnabled: canUpload,
             isArConnect: (state as UploadReadyToPrepare).isArConnect,
-            showArnsCheckbox: showArnsCheckbox,
-            showArnsNameSelection: false,
-            arnsCheckboxChecked: _showArnsNameSelectionCheckBoxValue,
             totalSize: await _getTotalSize(),
             showSettings: showSettings,
             manifestFiles: _manifestFiles.values.toList(),
-            arnsRecords: _ants,
             canShowSettings: showSettings,
             showReviewButtonText: false,
             selectedManifestSelections: _selectedManifestModels,
@@ -556,9 +438,7 @@ class UploadCubit extends Cubit<UploadState> {
 
   void initialScreenUpload() {
     if (state is UploadReady) {
-      if (_showArnsNameSelectionCheckBoxValue) {
-        showArnsNameSelection(state as UploadReady);
-      } else if (_selectedManifestModels.isNotEmpty) {
+      if (_selectedManifestModels.isNotEmpty) {
         emit(UploadReview(readyState: state as UploadReady));
       } else {
         final readyState = state as UploadReady;
@@ -593,6 +473,26 @@ class UploadCubit extends Cubit<UploadState> {
     }
   }
 
+  /// The license [category] records, from its settings: null while they
+  /// are not complete, as when no CC type is picked yet.
+  LicenseState? configuredLicense(LicenseCategory category) {
+    switch (category) {
+      case LicenseCategory.udl:
+        if (!_licenseUdlParamsForm.valid) return null;
+        return LicenseState(
+          meta: udlLicenseDefault,
+          params: udlFormToLicenseParams(_licenseUdlParamsForm),
+        );
+      case LicenseCategory.cc:
+        final LicenseMeta? licenseMeta =
+            _licenseCcTypeForm.control('ccTypeField').value;
+        if (licenseMeta == null) return null;
+        return LicenseState(meta: licenseMeta);
+      default:
+        throw StateError('Invalid license category: $category');
+    }
+  }
+
   /// License Settings
   void configuringLicenseBack() {
     if (state is UploadConfiguringLicense) {
@@ -606,31 +506,14 @@ class UploadCubit extends Cubit<UploadState> {
     if (state is UploadConfiguringLicense) {
       final configuringLicense = state as UploadConfiguringLicense;
 
-      late LicenseState licenseState;
-      switch (configuringLicense.licenseCategory) {
-        case LicenseCategory.udl:
-          licenseState = LicenseState(
-            meta: udlLicenseDefault,
-            params: udlFormToLicenseParams(_licenseUdlParamsForm),
-          );
-        case LicenseCategory.cc:
-          final LicenseMeta? licenseMeta =
-              _licenseCcTypeForm.control('ccTypeField').value;
-          // No type is preselected, and Next stays disabled until one is
-          // picked. If this is reached anyway, stay on this step.
-          if (licenseMeta == null) return;
-          licenseState = LicenseState(meta: licenseMeta);
-        default:
-          throw StateError(
-              'Invalid license category: ${configuringLicense.licenseCategory}');
-      }
-
-      final readyState = configuringLicense.readyState.copyWith(
-        showArnsNameSelection: _showArnsNameSelectionCheckBoxValue,
-      );
+      final licenseState =
+          configuredLicense(configuringLicense.licenseCategory);
+      // No CC type is preselected, and Next stays disabled until one is
+      // picked. If this is reached anyway, stay on this step.
+      if (licenseState == null) return;
 
       emit(UploadReviewWithLicense(
-        readyState: readyState,
+        readyState: configuringLicense.readyState,
         licenseCategory: configuringLicense.licenseCategory,
         licenseState: licenseState,
       ));
@@ -648,12 +531,7 @@ class UploadCubit extends Cubit<UploadState> {
       );
       emit(prevState);
     } else if (state is UploadReview) {
-      final reviewWithArnsName = state as UploadReview;
-      final readyState = reviewWithArnsName.readyState.copyWith(
-        showArnsNameSelection: false,
-      );
-
-      emit(readyState);
+      emit((state as UploadReview).readyState);
     }
   }
 
@@ -668,7 +546,7 @@ class UploadCubit extends Cubit<UploadState> {
         licenseStateConfigured: reviewWithLicense.licenseState,
       );
     } else if (state is UploadReview) {
-      startUploadWithArnsName();
+      _startReviewedUpload();
     }
   }
 
@@ -933,27 +811,9 @@ class UploadCubit extends Cubit<UploadState> {
     emit(UploadLoadingFilesSuccess());
   }
 
-  Future<List<ARNSUndername>> getARNSUndernames(
-    ANTRecord antRecord,
-  ) async {
-    return _arnsRepository.getARNSUndernames(antRecord);
-  }
-
   Future<void> startUploadPreparation({
     bool isRetryingToPayWithTurbo = false,
   }) async {
-    final walletAddress = await _auth.getWalletAddress();
-    _arnsRepository.getAntRecordsForWallet(walletAddress!).then((value) {
-      _ants = value;
-      if (state is UploadReady) {
-        emit((state as UploadReady).copyWith(arnsRecords: value));
-      }
-    }).catchError((e) {
-      logger.e(
-          'Error getting ant records for wallet. Proceeding with the upload...',
-          e);
-    });
-
     _files
         .removeWhere((file) => filesNamesToExclude.contains(file.ioFile.name));
     _targetDrive = await _driveDao.driveById(driveId: _driveId).getSingle();
@@ -969,6 +829,13 @@ class UploadCubit extends Cubit<UploadState> {
       for (var i = 0; i < _files.length; i++)
         _files[i].getIdentifier(): lengths[i],
     };
+
+    _compressionOffered = offersCompression(
+      switchOn: _compressDeployments,
+      files: _files,
+      lengths: _fileLengthCache,
+    );
+    if (!_compressionOffered) _compressTextAndCode = false;
 
     // TODO: check if the backend refreshed the balance instead of a timer
     if (isRetryingToPayWithTurbo) {
@@ -1051,7 +918,17 @@ class UploadCubit extends Cubit<UploadState> {
   Future<void> prepareUploadPlanAndCostEstimates({
     UploadActions? uploadAction,
   }) async {
-    if (await _profileCubit.checkIfWalletMismatch()) {
+    final bool walletMismatch;
+    try {
+      walletMismatch = await _profileCubit.checkIfWalletMismatch();
+    } on ArConnectUnavailableException catch (e) {
+      // Wander couldn't be reached and the person chose Cancel. The form may
+      // be on its spinner, which can't be closed: a failure it can close.
+      logger.w('Could not check the wallet before preparing an upload: $e');
+      emit(UploadFailure(error: UploadErrors.unknown));
+      return;
+    }
+    if (walletMismatch) {
       emit(UploadWalletMismatch());
       return;
     }
@@ -1067,6 +944,15 @@ class UploadCubit extends Cubit<UploadState> {
     } else if (uploadAction == UploadActions.skipSuccessfulUploads) {
       _removeSuccessfullyUploadedFiles();
     }
+
+    // Skipping files can leave nothing the option would compress: offer it
+    // only for the files that will actually be sent.
+    _compressionOffered = offersCompression(
+      switchOn: _compressDeployments,
+      files: _files,
+      lengths: _fileLengthCache,
+    );
+    if (!_compressionOffered) _compressTextAndCode = false;
 
     logger.d(
       'Upload preparation started. UploadMethod: $_uploadMethod',
@@ -1109,17 +995,6 @@ class UploadCubit extends Cubit<UploadState> {
         _uploadThumbnail = false;
       }
 
-      if (manifestFileEntries.isNotEmpty && _ants.isEmpty) {
-        try {
-          _ants = await _arnsRepository
-              .getAntRecordsForWallet(_auth.currentUser.walletAddress);
-        } catch (e) {
-          logger.e(
-              'Error getting ant records for wallet. Proceeding with the upload...',
-              e);
-        }
-      }
-
       emit(
         UploadReadyToPrepare(
           params: UploadParams(
@@ -1146,14 +1021,12 @@ class UploadCubit extends Cubit<UploadState> {
   }
 
   /// Upload
-  void startUploadWithArnsName() {
-    final reviewWithArnsName = state as UploadReview;
+  void _startReviewedUpload() {
+    final review = state as UploadReview;
 
     startUpload(
-      uploadPlanForAr:
-          reviewWithArnsName.readyState.paymentInfo.uploadPlanForAR!,
-      uploadPlanForTurbo:
-          reviewWithArnsName.readyState.paymentInfo.uploadPlanForTurbo,
+      uploadPlanForAr: review.readyState.paymentInfo.uploadPlanForAR!,
+      uploadPlanForTurbo: review.readyState.paymentInfo.uploadPlanForTurbo,
     );
   }
 
@@ -1165,14 +1038,37 @@ class UploadCubit extends Cubit<UploadState> {
     if (_uploadIsInProgress) {
       return;
     }
+    if (_refusedAsReadOnly()) return;
+
+    // Taken before anything is awaited, so a second press while the first is
+    // still reading the manifest finds it taken. Every way out below that
+    // sends nothing gives it back.
+    _uploadIsInProgress = true;
+    // A new run is not a canceled one, and has dropped no files.
+    _uploadCanceled = false;
+    _retryLeftOldKeyFiles = false;
+    _pressedUploadMethod = _uploadMethod;
+    _pressedPaidBy = List.unmodifiable(_paidBy);
+    _pressedManifests = List.unmodifiable(_selectedManifestModels);
 
     if (_uploadFileAsCustomManifest) {
-      final fileWithCustomContentType = await IOFile.fromData(
-        await _files.first.ioFile.readAsBytes(),
-        name: _files.first.ioFile.name,
-        lastModifiedDate: _files.first.ioFile.lastModifiedDate,
-        contentType: ContentType.manifest,
-      );
+      final IOFile fileWithCustomContentType;
+      try {
+        final bytes = await _files.first.ioFile.readAsBytes();
+        fileWithCustomContentType = await IOFile.fromData(
+          bytes,
+          name: _files.first.ioFile.name,
+          lastModifiedDate: _files.first.ioFile.lastModifiedDate,
+          contentType: ContentType.manifest,
+        );
+      } catch (e) {
+        // The file can't be read any more, such as when it changed after it
+        // was chosen. Nothing was sent: a failure the form can close.
+        logger.e('Could not read the file to upload as a manifest', e);
+        _uploadIsInProgress = false;
+        emit(UploadFailure(error: UploadErrors.unknown));
+        return;
+      }
 
       _files.first = UploadFile(
         ioFile: fileWithCustomContentType,
@@ -1181,11 +1077,9 @@ class UploadCubit extends Cubit<UploadState> {
       );
     }
 
-    _uploadIsInProgress = true;
-
     UploadPlan uploadPlan;
 
-    if (_uploadMethod == UploadMethod.ar || uploadPlanForTurbo == null) {
+    if (_pressedUploadMethod == UploadMethod.ar || uploadPlanForTurbo == null) {
       uploadPlan = uploadPlanForAr;
     } else {
       uploadPlan = uploadPlanForTurbo;
@@ -1197,10 +1091,22 @@ class UploadCubit extends Cubit<UploadState> {
     logger.i('Starting upload...');
 
     //Check if the same wallet it being used before starting upload.
-    if (await _profileCubit.checkIfWalletMismatch()) {
+    final bool walletMismatch;
+    try {
+      walletMismatch = await _profileCubit.checkIfWalletMismatch();
+    } on ArConnectUnavailableException catch (e) {
+      // Wander couldn't be reached and the person chose Cancel. Nothing was
+      // sent: the form stays where Upload was pressed, and Upload works again.
+      logger.w('Could not check the wallet before an upload: $e');
+      _uploadIsInProgress = false;
+      return;
+    }
+    if (walletMismatch) {
       emit(UploadWalletMismatch());
       return;
     }
+    // Again after that wait.
+    if (_refusedAsReadOnly()) return;
 
     emit(
       UploadSigningInProgress(
@@ -1209,22 +1115,10 @@ class UploadCubit extends Cubit<UploadState> {
       ),
     );
 
-    final type =
-        _uploadMethod == UploadMethod.ar ? UploadType.d2n : UploadType.turbo;
-    final UploadContains contains = _isUploadFolders
-        ? UploadContains.folder
-        : _files.length == 1
-            ? UploadContains.singleFile
-            : UploadContains.multipleFiles;
-    PlausibleEventTracker.trackUploadConfirm(
-      uploadType: type,
-      uploadContains: contains,
-    );
-
     logger.d(
         'Wallet verified. Starting bundle preparation.... Number of bundles: ${uploadPlanForAr.bundleUploadHandles.length}. Number of V2 files: ${uploadPlanForAr.fileV2UploadHandles.length}');
 
-    if (_uploadMethod == UploadMethod.turbo) {
+    if (_pressedUploadMethod == UploadMethod.turbo) {
       await _verifyIfUploadContainsLargeFilesUsingTurbo();
       if ((_containsLargeTurboUpload ?? false) && !_hasEmittedWarning) {
         emit(
@@ -1234,39 +1128,226 @@ class UploadCubit extends Cubit<UploadState> {
           ),
         );
         _hasEmittedWarning = true;
+        // Nothing was sent: "Upload anyway" calls this again, and must not
+        // find an upload in progress. The warning is shown only once.
+        _uploadIsInProgress = false;
         return;
       }
     } else {
       _containsLargeTurboUpload = false;
     }
+    // And last before anything is signed or sent.
+    if (_refusedAsReadOnly()) return;
 
-    if (_isUploadFolders) {
-      await _uploadFolders(
-        licenseStateConfigured: licenseStateConfigured,
-      );
+    try {
+      if (_isUploadFolders) {
+        await _uploadFolders(
+          licenseStateConfigured: licenseStateConfigured,
+        );
+      } else {
+        await _uploadFiles(
+          licenseStateConfigured: licenseStateConfigured,
+        );
+      }
+    } catch (e, stackTrace) {
+      // It never started (the drive password was changed on another device,
+      // say): nothing was sent, and the form must not be left on "signing".
+      logger.e('The upload could not start', e, stackTrace);
+      _uploadIsInProgress = false;
+      if (!isClosed) _emitError(e);
+    }
+  }
+
+  /// Whether a retry is starting, so a second press does nothing.
+  bool _retrying = false;
+
+  /// Set once the drive's password was found changed since the upload began.
+  /// The failed files are sealed with the key it began with, so they are not
+  /// sent again even after an Unlock: a new upload is.
+  bool _uploadHasOldKey = false;
+
+  /// Set when a retry sends only the signed transactions of an upload whose
+  /// other files have an old drive key: once those are done, the upload ends
+  /// saying the password was changed, not that it is complete. Cleared by a
+  /// new upload.
+  bool _retryLeftOldKeyFiles = false;
+
+  /// Signed and paid from the wallet, it can be on chain under its key
+  /// already, and only this tab can finish it.
+  static bool _isSignedTransaction(UploadTask task) =>
+      task.type == UploadType.d2n && task.uploadItem is TransactionUploadItem;
+
+  Future<bool> _retryHasOldKey(List<UploadTask>? tasks) async {
+    if (_uploadHasOldKey) return true;
+    final profileKey = _auth.currentUser.cipherKey;
+    try {
+      await DriveWriteKeys.refuseOldKey(_driveId, profileKey: profileKey);
+    } on DriveWriteKeyException catch (e) {
+      logger.w('Not retrying the upload: $e');
+      return _uploadHasOldKey = true;
+    }
+    // The change may be known here already, from a sync or an Unlock since:
+    // the drive's key is then current, and the files' is not.
+    final filesKey =
+        tasks?.map((t) => t.encryptionKey).whereType<SecretKey>().firstOrNull;
+    if (filesKey == null) return false;
+    final current = await DriveWriteKeys(driveDao: _driveDao)
+        .forDrive(_driveId, profileKey: profileKey);
+    if (current != null &&
+        listEquals(
+          await current.key.extractBytes(),
+          await filesKey.extractBytes(),
+        )) {
+      return false;
+    }
+    logger.w('Not retrying the upload: its files have an earlier drive key');
+    return _uploadHasOldKey = true;
+  }
+
+  /// Sends the failed files again. It waits for whatever is left of the
+  /// attempt before to stop, so nothing is sent or paid for twice, and a
+  /// second press while it starts is ignored.
+  Future<void> retryUploads() async {
+    final current = state;
+    if (_retrying || current is! UploadFailure) return;
+    final controller = current.controller;
+    if (controller == null) return;
+    // Nothing new is sent to a drive that turned read-only, paid transfers
+    // included: the failed files and their controller are kept, so Retry
+    // works again once the drive is writable.
+    if (_isReadOnly?.call(_driveId) ?? false) {
+      logger.w('Not retrying the upload: the drive is read-only');
+      emit(UploadFailure(
+        error: current.error,
+        failedTasks: current.failedTasks,
+        controller: controller,
+        retryRefusedReadOnly: true,
+      ));
       return;
     }
+    _retrying = true;
+    // The failure lowered the flag; the retry writes files again.
+    _holdUploadingFlag();
+    emit(UploadPreparationInProgress());
+    final failed = current.failedTasks ?? const <UploadTask>[];
+    // Under an old key only signed transactions are finished: the rest
+    // would be new data anyone with the old password could read.
+    final signed = failed.where(_isSignedTransaction).toList();
+    var oldKey = false;
+    // Whether the retry may send under the key known now.
+    bool mayRetry() {
+      final may = !oldKey || signed.isNotEmpty;
+      // Kept for the rest of the upload: a later retry of the signed ones
+      // alone no longer lists the files dropped here.
+      if (may && oldKey && signed.length < failed.length) {
+        _retryLeftOldKeyFiles = true;
+      }
+      return may;
+    }
 
-    await _uploadFiles(
-      licenseStateConfigured: licenseStateConfigured,
-    );
-
-    return;
-  }
-
-  void retryUploads() {
-    if (state is UploadFailure) {
-      final controller = (state as UploadFailure).controller!;
-
-      controller.retryFailedTasks(_auth.currentUser.wallet);
+    try {
+      oldKey = await _retryHasOldKey(failed);
+      if (!mayRetry()) {
+        // No files and no controller: there is nothing to retry, only Close.
+        emit(UploadFailure(error: UploadErrors.drivePasswordChanged));
+        return;
+      }
+      await controller.retryFailedTasks(
+        _auth.currentUser.wallet,
+        // Again once the attempt before has stopped: that wait can be long,
+        // and the password may have been changed meanwhile.
+        mayProceed: () async {
+          if (_isReadOnly?.call(_driveId) ?? false) return false;
+          if (!oldKey) oldKey = await _retryHasOldKey(failed);
+          // It may have turned read-only during that check.
+          if (_isReadOnly?.call(_driveId) ?? false) return false;
+          return mayRetry();
+        },
+        only: (task) => !oldKey || _isSignedTransaction(task),
+      );
+    } on RetryRefused {
+      if (oldKey && signed.isEmpty) {
+        logger.w('Not retrying the upload: the drive password was changed');
+        emit(UploadFailure(error: UploadErrors.drivePasswordChanged));
+        return;
+      }
+      logger.w('Not retrying the upload: the drive turned read-only');
+      emit(UploadFailure(
+        error: current.error,
+        failedTasks: current.failedTasks,
+        controller: controller,
+        retryRefusedReadOnly: true,
+      ));
+    } on PreviousAttemptStillRunning {
+      // Nothing was sent. Back to where the person pressed Upload, with Upload
+      // still there and a word on why nothing happened.
+      emit(UploadFailure(
+        error: current.error,
+        failedTasks: current.failedTasks,
+        controller: controller,
+        lastTryStillFinishing: true,
+      ));
+    } catch (e, stackTrace) {
+      // Such as a drive locked since. Nothing was sent: the failed files are
+      // kept, and the form must not be left preparing.
+      logger.e('The retry could not start', e, stackTrace);
+      if (!isClosed) {
+        emit(UploadFailure(
+          error: current.error,
+          failedTasks: current.failedTasks,
+          controller: controller,
+        ));
+      }
+    } finally {
+      _retrying = false;
     }
   }
 
-  Future<void> cancelUpload() async {
-    if (state is UploadInProgress) {
-      try {
-        final state = this.state as UploadInProgress;
+  /// Upload, pressed on the review: paid the way the review showed, whatever
+  /// the payment sheet last defaulted to, which can be the wallet when credits
+  /// are short or Turbo is down. Goes on to the license step when there is
+  /// one, the manifest review when manifests are chosen, or the upload.
+  /// Upload on the review, which holds everything the upload needs: the
+  /// license's settings sit in its options and the deployments to update in
+  /// them too, so it starts the upload with no step after it.
+  void uploadFromReview({
+    required UploadMethod method,
+    LicenseCategory? licenseCategory,
+  }) {
+    _uploadMethod = method;
+    final ready = state;
+    if (ready is! UploadReady) return;
+    LicenseState? license;
+    if (licenseCategory != null) {
+      license = configuredLicense(licenseCategory);
+      // The review holds Upload back until the settings are complete.
+      if (license == null) return;
+    }
+    startUpload(
+      uploadPlanForAr: ready.paymentInfo.uploadPlanForAR!,
+      uploadPlanForTurbo: ready.paymentInfo.uploadPlanForTurbo,
+      licenseStateConfigured: license,
+    );
+  }
 
+  /// How this upload will be paid for.
+  @visibleForTesting
+  UploadMethod? get uploadMethod => _uploadMethod;
+
+  /// The deployments the upload pressed will update.
+  @visibleForTesting
+  List<ManifestSelection> get pressedManifests => _pressedManifests;
+
+  /// Set once the person cancels. A canceled upload is never reported
+  /// complete, so it never says the files are saved.
+  bool _uploadCanceled = false;
+
+  Future<void> cancelUpload() async {
+    // A second cancel while the first stops the upload does nothing more.
+    if (state case final UploadInProgress state when !_uploadCanceled) {
+      _uploadCanceled = true;
+      try {
+        // Stopping can take a while: the button says so meanwhile.
         emit(
           UploadInProgress(
             controller: state.controller,
@@ -1274,26 +1355,19 @@ class UploadCubit extends Cubit<UploadState> {
             progress: state.progress,
             totalProgress: state.totalProgress,
             isCanceling: true,
-            uploadMethod: _uploadMethod!,
+            uploadMethod: state.uploadMethod,
           ),
         );
 
         await state.controller.cancel();
 
-        emit(
-          UploadInProgress(
-            controller: state.controller,
-            equatableBust: state.equatableBust,
-            progress: state.progress,
-            totalProgress: state.totalProgress,
-            isCanceling: false,
-            uploadMethod: _uploadMethod!,
-          ),
-        );
-
         emit(UploadCanceled());
       } catch (e) {
         logger.e('Error canceling upload', e);
+        // The upload was not stopped, so it may still finish: let it report
+        // that, and tell the person the cancel did not work.
+        _uploadCanceled = false;
+        emit(UploadFailure(error: UploadErrors.cancelFailed));
       }
     }
   }
@@ -1301,22 +1375,20 @@ class UploadCubit extends Cubit<UploadState> {
   Future<void> _uploadFolders({
     LicenseState? licenseStateConfigured,
   }) async {
-    _activityTracker.setUploading(true);
+    _holdUploadingFlag();
 
     final uploadController = await _uploadRepository.uploadFolders(
       files: _files,
       targetDrive: _targetDrive,
       conflictingFiles: _conflictingFiles,
       targetFolder: _targetFolder,
-      uploadMethod: _uploadMethod!,
+      uploadMethod: _pressedUploadMethod!,
       conflictingFolders: _conflictingFolders,
       foldersByPath: _foldersByPath,
       licenseStateConfigured: licenseStateConfigured,
       uploadThumbnail: _uploadThumbnail,
-      assignedName: _files.length == 1 && _getSelectedUndername() != null
-          ? getLiteralARNSRecordName(_getSelectedUndername()!)
-          : null,
-      paidBy: _paidBy,
+      paidBy: _pressedPaidBy,
+      compressTextAndCode: compressTextAndCode,
     );
 
     uploadController.onError((tasks) {
@@ -1333,13 +1405,15 @@ class UploadCubit extends Cubit<UploadState> {
 
     uploadController.onProgressChange(
       (progress) {
+        // Canceling flushes a last update, after the cancel is shown.
+        if (_uploadCanceled) return;
         emit(
           UploadInProgress(
             totalProgress: progress.progressInPercentage,
             equatableBust: UniqueKey(),
             progress: progress,
             controller: uploadController,
-            uploadMethod: _uploadMethod!,
+            uploadMethod: _pressedUploadMethod!,
           ),
         );
       },
@@ -1347,20 +1421,13 @@ class UploadCubit extends Cubit<UploadState> {
 
     uploadController.onDone(
       (tasks) async {
-        /// If there is only one file in the upload, we assign the undername if any assigned
-        if (tasks.whereType<FileUploadTask>().length == 1) {
-          final task = tasks.whereType<FileUploadTask>().first;
-          await _postUploadFile(
-            task: task,
-            uploadController: uploadController,
-          );
-        }
-
-        if (_selectedManifestModels.isNotEmpty) {
+        if (_uploadCanceled) return;
+        if (_endedWithOldKeyFilesLeft()) return;
+        if (_pressedManifests.isNotEmpty) {
           await prepareManifestUpload();
         }
 
-        emit(UploadComplete());
+        emit(UploadComplete(numberOfFiles: _files.length));
 
         unawaited(_profileCubit.refreshBalance());
       },
@@ -1370,7 +1437,7 @@ class UploadCubit extends Cubit<UploadState> {
   Future<void> _uploadFiles({
     LicenseState? licenseStateConfigured,
   }) async {
-    _activityTracker.setUploading(true);
+    _holdUploadingFlag();
 
     /// Creates the uploader and starts the upload.
     final uploadController = await _uploadRepository.uploadFiles(
@@ -1379,12 +1446,10 @@ class UploadCubit extends Cubit<UploadState> {
       conflictingFiles: _conflictingFiles,
       licenseStateConfigured: licenseStateConfigured,
       targetFolder: _targetFolder,
-      uploadMethod: _uploadMethod!,
+      uploadMethod: _pressedUploadMethod!,
       uploadThumbnail: _uploadThumbnail,
-      paidBy: _paidBy,
-      assignedName: _getSelectedUndername() != null
-          ? getLiteralARNSRecordName(_getSelectedUndername()!)
-          : null,
+      paidBy: _pressedPaidBy,
+      compressTextAndCode: compressTextAndCode,
     );
 
     uploadController.onError((tasks) {
@@ -1404,13 +1469,15 @@ class UploadCubit extends Cubit<UploadState> {
 
     uploadController.onProgressChange(
       (progress) async {
+        // Canceling flushes a last update, after the cancel is shown.
+        if (_uploadCanceled) return;
         emit(
           UploadInProgress(
             progress: progress,
             totalProgress: progress.progressInPercentage,
             controller: uploadController,
             equatableBust: UniqueKey(),
-            uploadMethod: _uploadMethod!,
+            uploadMethod: _pressedUploadMethod!,
           ),
         );
       },
@@ -1419,87 +1486,40 @@ class UploadCubit extends Cubit<UploadState> {
     // TODO: implement on the upload repository
     uploadController.onDone(
       (tasks) async {
-        /// If there is only one file in the upload, we assign the undername if any assigned
-        if (tasks.length == 1) {
-          if (tasks.first is FileUploadTask) {
-            await _postUploadFile(
-              task: tasks.first as FileUploadTask,
-              uploadController: uploadController,
-            );
-          }
-        }
-
+        if (_uploadCanceled) return;
         unawaited(_profileCubit.refreshBalance());
+        if (_endedWithOldKeyFilesLeft()) return;
 
         logger.i(
           'Upload finished with success. Number of tasks: ${tasks.length}',
         );
 
-        if (_selectedManifestModels.isNotEmpty) {
+        if (_pressedManifests.isNotEmpty) {
           await prepareManifestUpload();
         }
 
-        emit(UploadComplete());
-
-        PlausibleEventTracker.trackUploadSuccess();
+        final uploaded = [
+          for (final task in tasks)
+            for (final item in task.content ?? const [])
+              if (item is ARFSFileUploadMetadata) item,
+        ];
+        emit(UploadComplete(
+          dataTxIds: [for (final item in uploaded) item.dataTxId!],
+          fileIds: [for (final item in uploaded) item.id],
+          numberOfFiles: _files.length,
+        ));
       },
     );
   }
 
-  Future<void> _postUploadFile({
-    required FileUploadTask task,
-    required UploadController uploadController,
-  }) async {
-    if (task.status != UploadStatus.canceled) {
-      final metadata = task.metadata;
-      if (_selectedAntRecord != null || _selectedUndername != null) {
-        final updatedTask = task.copyWith(
-          status: UploadStatus.assigningUndername,
-        );
-
-        /// Emits
-        emit(
-          UploadInProgress(
-            progress: UploadProgress(
-              progressInPercentage: 1,
-              numberOfItems: 1,
-              numberOfUploadedItems: 1,
-              tasks: {task.id: updatedTask},
-              totalSize: task.uploadItem!.size,
-              totalUploaded: task.uploadItem!.size,
-              hasUploadInProgress: false,
-            ),
-            totalProgress: 1,
-            controller: uploadController,
-            equatableBust: UniqueKey(),
-            uploadMethod: _uploadMethod!,
-          ),
-        );
-
-        final undername = _getSelectedUndername()!;
-
-        final newUndername = ARNSUndernameFactory.create(
-          name: undername.name,
-          domain: undername.domain,
-          transactionId: metadata.dataTxId!,
-        );
-
-        try {
-          await _arnsRepository.setUndernamesToFile(
-            undername: newUndername,
-            driveId: _targetDrive.id,
-            fileId: metadata.id,
-            processId: _selectedAntRecord!.processId,
-            uploadNewRevision: false,
-          );
-        } catch (e) {
-          // The file already uploaded; a failed name assignment (e.g. a
-          // payment rejection on the name data item) must not hang the
-          // upload. The name can be reassigned later from the details panel.
-          logger.e('Failed to assign name to uploaded file', e);
-        }
-      }
-    }
+  /// After a retry that finished only the signed transactions
+  /// ([_retryLeftOldKeyFiles]): the other files were not sent, and no
+  /// manifest is updated. Only Close is left.
+  bool _endedWithOldKeyFilesLeft() {
+    if (!_retryLeftOldKeyFiles) return false;
+    _retryLeftOldKeyFiles = false;
+    emit(UploadFailure(error: UploadErrors.drivePasswordChanged));
+    return true;
   }
 
   Future<void> _verifyIfUploadContainsLargeFilesUsingTurbo() async {
@@ -1511,21 +1531,6 @@ class UploadCubit extends Cubit<UploadState> {
         return;
       }
     }
-  }
-
-  ARNSUndername? _getSelectedUndername() {
-    if (_selectedUndername != null) {
-      return _selectedUndername;
-    }
-
-    if (_selectedAntRecord != null) {
-      return ARNSUndernameFactory.createDefaultUndername(
-        domain: _selectedAntRecord!.domain,
-        transactionId: 'to_assign',
-      );
-    }
-
-    return null;
   }
 
   void _removeFilesWithFileNameConflicts() {
@@ -1565,6 +1570,12 @@ class UploadCubit extends Cubit<UploadState> {
       return;
     }
 
+    if (error is DriveWriteKeyException && error.passwordChanged) {
+      emit(UploadFailure(error: UploadErrors.drivePasswordChanged));
+
+      return;
+    }
+
     emit(UploadFailure(error: UploadErrors.unknown));
   }
 
@@ -1584,10 +1595,54 @@ class UploadCubit extends Cubit<UploadState> {
   /// transaction before sending its data, and only this tab holds what is
   /// needed to send the data, so closing it then leaves a paid transaction
   /// with nothing in it.
+  /// The upload as it was last reviewed, for asking for Turbo Credits after
+  /// Turbo refused it: the files, and what they cost.
+  UploadReady? get lastReadyState => _lastReadyState;
+  UploadReady? _lastReadyState;
+
+  /// Whether this upload raised [ActivityTracker.isUploading]. It is up while
+  /// files are being written, and the drive view drops its redraws meanwhile,
+  /// so every way out of an upload must lower it: complete, canceled, failed,
+  /// or the dialog closed. Only the form's complete handler used to, so after
+  /// a cancel or a failure no drive opened again until a reload.
+  bool _holdsUploadingFlag = false;
+
+  /// Whether files started uploading at any point, for redrawing the drive
+  /// once the dialog closes.
+  bool get startedUploading => _startedUploading;
+  bool _startedUploading = false;
+
+  void _holdUploadingFlag() {
+    _holdsUploadingFlag = true;
+    _startedUploading = true;
+    _activityTracker.setUploading(true);
+  }
+
+  void _releaseUploadingFlag() {
+    if (!_holdsUploadingFlag) return;
+    _holdsUploadingFlag = false;
+    _activityTracker.setUploading(false);
+  }
+
   @override
   void onChange(Change<UploadState> change) {
     super.onChange(change);
-    if (isWalletPaidUploadAtRisk(change.nextState)) {
+    final next = change.nextState;
+    // A cancel that failed, or a retry refused because the try before is
+    // still finishing, leaves an upload running, so the flag stays up until it
+    // reports how it ended, or the dialog closes.
+    if (next is UploadComplete ||
+        next is UploadCanceled ||
+        (next is UploadFailure &&
+            next.error != UploadErrors.cancelFailed &&
+            !next.lastTryStillFinishing)) {
+      _releaseUploadingFlag();
+    }
+    if (next is UploadReady) _lastReadyState = next;
+    // Held through a retry's checks too: a signed transaction it is about to
+    // finish still needs this tab.
+    if (isWalletPaidUploadAtRisk(change.nextState) ||
+        (_retrying && next is UploadPreparationInProgress)) {
       holdLeavePageGuard(this);
     } else {
       releaseLeavePageGuard(this);
@@ -1597,6 +1652,7 @@ class UploadCubit extends Cubit<UploadState> {
   @override
   Future<void> close() {
     releaseLeavePageGuard(this);
+    _releaseUploadingFlag();
     return super.close();
   }
 }

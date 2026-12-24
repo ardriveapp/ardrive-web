@@ -3,6 +3,7 @@ import 'package:ardrive/sync/domain/sync_trigger.dart';
 import 'package:ardrive/user/repositories/user_preferences_repository.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/format_date.dart';
+import 'package:ardrive/utils/opaque_error_text.dart';
 import 'package:ardrive/utils/show_general_dialog.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
@@ -53,11 +54,15 @@ class _SyncHistoryPanelState extends State<SyncHistoryPanel> {
       key: syncHistoryPanelKey,
       future: _history,
       builder: (context, snapshot) {
-        // A local key-value read, so this is a frame at most. Nothing is drawn
-        // in the meantime rather than a spinner or a premature "nothing yet",
-        // either of which would be a claim the panel cannot make yet.
+        // A local key-value read, so this is a frame at most. A spinner
+        // rather than a premature "nothing yet", which is a claim the panel
+        // cannot make yet, and rather than nothing, which left the dialog
+        // looking empty.
         if (snapshot.connectionState != ConnectionState.done) {
-          return const SizedBox.shrink();
+          return const Padding(
+            padding: EdgeInsets.symmetric(vertical: ArDriveSpacing.md),
+            child: Center(child: ArDriveSpinner()),
+          );
         }
 
         final runs = snapshot.data ?? const <SyncRun>[];
@@ -72,7 +77,7 @@ class _SyncHistoryPanelState extends State<SyncHistoryPanel> {
           children: [
             for (final run in runs)
               Padding(
-                padding: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.only(bottom: ArDriveSpacing.sm),
                 child: SyncRunTile(run: run, now: widget.now),
               ),
           ],
@@ -103,7 +108,7 @@ class _NothingYet extends StatelessWidget {
           appLocalizationsOf(context).syncHistoryEmpty,
           style: typography.paragraphNormal(color: colorTokens.textHigh),
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: ArDriveSpacing.xxs),
         Text(
           appLocalizationsOf(context).syncHistoryEmptyDescription,
           style: typography.paragraphSmall(color: colorTokens.textMid),
@@ -116,57 +121,83 @@ class _NothingYet extends StatelessWidget {
 /// One finished sync.
 ///
 /// Four lines at most, and each of them is a different fact: what was synced,
-/// when and for how long, what it found, and - only when there is one - what
-/// went wrong, in the words the sync layer used.
-class SyncRunTile extends StatelessWidget {
+/// when and for how long, what it found, and what to do when it went wrong.
+/// The words the sync layer used for a failure are behind "Show details",
+/// verbatim, for support: raw exception text is not something a reader can
+/// act on, and printed in red it read as the whole message.
+class SyncRunTile extends StatefulWidget {
   const SyncRunTile({super.key, required this.run, this.now});
 
   final SyncRun run;
   final DateTime? now;
 
   @override
+  State<SyncRunTile> createState() => _SyncRunTileState();
+}
+
+class _SyncRunTileState extends State<SyncRunTile> {
+  bool _showDetails = false;
+
+  @override
   Widget build(BuildContext context) {
     final typography = ArDriveTypographyNew.of(context);
     final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
     final localizations = appLocalizationsOf(context);
+    final run = widget.run;
 
-    final isProblem = run.outcome != SyncRunOutcome.completed;
+    // A run that failed is an error. One that was stopped, or that finished
+    // with items it could not read, is a warning: it did work, with holes in
+    // it. A clean run carries no icon.
+    final ArDriveStatusType? status = switch (run.outcome) {
+      SyncRunOutcome.failed ||
+      SyncRunOutcome.completedWithErrors =>
+        ArDriveStatusType.error,
+      SyncRunOutcome.cancelled => ArDriveStatusType.warning,
+      SyncRunOutcome.completed =>
+        run.skippedEntityCount > 0 ? ArDriveStatusType.warning : null,
+    };
+
+    // Except what says nothing, which an older version could have saved:
+    // "minified:Xy" is searchable by nobody. A message that is nothing else is
+    // left out; one with a drive's name keeps the name.
+    final messages = [
+      for (final message in run.errorMessages.values)
+        if (!isOpaqueErrorText(message)) withoutOpaqueParts(message),
+    ];
+
+    final title = run.driveName ??
+        (run.scopedDriveCount != null
+            ? localizations.syncHistorySomeDrives(run.scopedDriveCount!)
+            : localizations.syncHistoryAllDrives);
+    final titleStyle = typography.paragraphNormal(
+      fontWeight: ArFontWeight.semiBold,
+      color: colorTokens.textHigh,
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (isProblem) ...[
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: ArDriveIcons.triangle(
-                  size: 14,
-                  color: colorTokens.strokeRed,
-                ),
-              ),
-              const SizedBox(width: 6),
-            ],
-            Expanded(
-              child: Text(
-                // The drive it was for, by name, or the fact that it was all
-                // of them. Never a drive id: an id is not a thing a user
-                // recognises.
-                run.driveName ?? localizations.syncHistoryAllDrives,
-                style: typography.paragraphNormal(
-                  fontWeight: ArFontWeight.semiBold,
-                  color: colorTokens.textHigh,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 2),
+        // The drive it was for, by name, how many when it was some of them, or
+        // the fact that it was all of them. Never a drive id: an id is not a
+        // thing a user recognises.
+        if (status != null)
+          ArDriveStatusText(
+            text: title,
+            type: status,
+            style: titleStyle,
+            // The title stays in the text colour; the icon says the status.
+            color: colorTokens.textHigh,
+            iconColor: status == ArDriveStatusType.error
+                ? colorTokens.statusErrorFg
+                : colorTokens.statusWarningFg,
+          )
+        else
+          Text(title, style: titleStyle),
+        const SizedBox(height: ArDriveSpacing.xxs),
         Text(
           localizations.syncHistoryRunSummary(
-            formatSyncRunStartedAt(context, run, now: now),
+            formatSyncRunStartedAt(context, run, now: widget.now),
             formatSyncRunTrigger(context, run),
             formatSyncRunDuration(context, run),
           ),
@@ -174,25 +205,39 @@ class SyncRunTile extends StatelessWidget {
         ),
         for (final line in syncRunOutcomeLines(localizations, run))
           Padding(
-            padding: const EdgeInsets.only(top: 2),
+            padding: const EdgeInsets.only(top: ArDriveSpacing.xxs),
             child: Text(
               line,
-              style: typography.paragraphSmall(
-                color: isProblem ? colorTokens.textRed : colorTokens.textMid,
-              ),
+              style: typography.paragraphSmall(color: colorTokens.textMid),
             ),
           ),
         // Verbatim, and never shortened. The user reading this is one button
         // away from sending the logs beside it to support, and a message this
         // panel paraphrased is a message support cannot search for.
-        for (final message in run.errorMessages.values)
+        if (messages.isNotEmpty) ...[
           Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Text(
-              message,
-              style: typography.paragraphSmall(color: colorTokens.textRed),
+            padding: const EdgeInsets.only(top: ArDriveSpacing.xxs),
+            child: ArDriveLink(
+              text: _showDetails
+                  ? localizations.syncHistoryHideDetails
+                  : localizations.syncHistoryShowDetails,
+              isAction: true,
+              style: typography.paragraphSmall(
+                fontWeight: ArFontWeight.semiBold,
+              ),
+              onTap: () => setState(() => _showDetails = !_showDetails),
             ),
           ),
+          if (_showDetails)
+            for (final message in messages)
+              Padding(
+                padding: const EdgeInsets.only(top: ArDriveSpacing.xxs),
+                child: SelectableText(
+                  message,
+                  style: typography.paragraphSmall(color: colorTokens.textMid),
+                ),
+              ),
+        ],
       ],
     );
   }
@@ -300,28 +345,23 @@ Future<void> showSyncHistoryModal(BuildContext context) {
       // phone, and the record is the thing being read rather than a preamble
       // to a button.
       scrollableContent: true,
-      content: SizedBox(
-        width: 384,
-        child: Builder(
-          builder: (context) => Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // What the record covers, and what it does not: it is this
-              // device's, it is capped, and logging out takes it. Said here
-              // because this modal is the record's own surface now.
-              Text(
-                appLocalizationsOf(context)
-                    .syncHistoryDescription(syncHistoryLimit),
-                style: ArDriveTypographyNew.of(context).paragraphSmall(
-                  color: ArDriveTheme.of(context).themeData.colorTokens.textMid,
-                ),
-              ),
-              const SizedBox(height: 12),
-              const SyncHistoryPanel(),
-            ],
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // What the record covers, and what it does not: it is this
+          // device's, it is capped, and logging out takes it. Said here
+          // because this modal is the record's own surface now.
+          Text(
+            appLocalizationsOf(context)
+                .syncHistoryDescription(syncHistoryLimit),
+            style: ArDriveTypographyNew.of(context).paragraphNormal(
+              color: ArDriveTheme.of(context).themeData.colorTokens.textMid,
+            ),
           ),
-        ),
+          const SizedBox(height: ArDriveSpacing.sm),
+          const SyncHistoryPanel(),
+        ],
       ),
     ),
   );

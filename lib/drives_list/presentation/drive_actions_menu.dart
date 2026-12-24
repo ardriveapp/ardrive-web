@@ -1,6 +1,6 @@
-import 'package:ardrive/download/multiple_file_download_modal.dart';
-import 'package:ardrive/components/csv_export_dialog.dart';
-import 'package:ardrive/components/create_snapshot_dialog.dart';
+import 'package:ardrive/authentication/components/breakpoint_layout_builder.dart';
+import 'package:ardrive/components/list_page/list_table.dart';
+import 'package:ardrive/pages/drive_detail/components/item_menus.dart';
 import 'package:ardrive/blocs/drives/drives_cubit.dart';
 import 'package:provider/provider.dart';
 import 'package:ardrive/pages/app_router_delegate.dart';
@@ -9,9 +9,7 @@ import 'package:ardrive/components/drive_rename_form.dart';
 import 'package:ardrive/components/drive_share_dialog.dart';
 import 'package:ardrive/components/hide_dialog.dart';
 import 'package:ardrive/drives_list/presentation/drive_list_row.dart';
-import 'package:ardrive/pages/drive_detail/components/dropdown_item.dart';
 import 'package:ardrive/models/models.dart';
-import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
@@ -21,6 +19,10 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 /// The icon inside the tap target, which is [driveListMenuTapTarget] - a
 /// layout constant, kept with the rest of the row's geometry.
 const double _menuIconSize = 20;
+
+/// How far the menu button's target sits in from the row's end: it is
+/// centred in the gutter the row reserves for it.
+const double _targetInset = (listMenuGutter - driveListMenuTapTarget) / 2;
 
 /// The drive-wide actions, offered where the drives are listed.
 ///
@@ -45,15 +47,21 @@ const double _menuIconSize = 20;
 /// when it reports the drive loaded, which is where a side panel belongs and
 /// where its Activity and Snapshots tabs work.
 ///
-/// An action that does not apply is absent rather than disabled: renaming and
-/// hiding belong to the owner, detaching belongs to somebody else's drive, and
-/// hide and unhide are one item that says which of the two it is.
+/// The items, their order and when each appears are the drive's one menu,
+/// [driveMenuItems], the same as in the explorer. An action that does not
+/// apply is absent rather than disabled.
 class DriveActionsMenu extends StatelessWidget {
   const DriveActionsMenu({
     super.key,
     required this.drive,
     required this.isOwner,
+    required this.isSynced,
+    this.onShowDetails,
   });
+
+  /// Opens the drive's details beside the list, where the page has a panel
+  /// for them (desktop). Null on a phone, where More info opens the drive.
+  final void Function(String driveId)? onShowDetails;
 
   /// The drive as stored, not the row's view of it: [promptToShareDrive] and
   /// the hide dialog both take the record itself.
@@ -62,13 +70,45 @@ class DriveActionsMenu extends StatelessWidget {
   /// Whether this wallet owns the drive, which decides three of the items.
   final bool isOwner;
 
+  /// Whether this device has the drive's contents. Until it does, the menu
+  /// leaves out what reads them, as the drive's other menus do.
+  final bool isSynced;
+
+  /// More info, the way this page can show it.
+  ///
+  /// On desktop the list's own details panel, for this row, without leaving
+  /// the page. On a phone the drive opens with its details asked for, which
+  /// the explorer honours once the drive has loaded; a drive not synced on
+  /// this device never loads, so the request lingered and opened the panel by
+  /// itself days later. There it is left out.
+  VoidCallback? _moreInfo(BuildContext context) {
+    final onShowDetails = this.onShowDetails;
+    if (onShowDetails != null) {
+      return () => onShowDetails(drive.id);
+    }
+
+    if (!isSynced) {
+      return null;
+    }
+
+    return () {
+      // Order matters: the request has to be standing before the selection
+      // reaches the explorer, or the drive loads with nothing asked of it.
+      context.read<AppRouterDelegate>().requestDriveInfo(drive.id);
+      context.read<DrivesCubit>().selectDrive(drive.id);
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     // The cubit refuses a second sync outright, so this item has to say so.
     // `isDisabled` as well as a null callback: [ArDriveDropdownItemTile] picks
     // its colours off the flag alone, and an item that looks live and does
     // nothing is the present-and-inert failure this series keeps removing.
-    final isSyncing = context.watch<SyncCubit>().state is SyncInProgress;
+    //
+    // Unavailable while the drive list refreshes too, as the page's own Sync
+    // is, so the page gives one answer to "can I sync now?".
+    final isSyncing = driveSyncUnavailable(context.watch<SyncCubit>().state);
 
     return ArDriveDropdown(
       // Without this the menu only ever opens downward, so on a phone the
@@ -77,143 +117,31 @@ class DriveActionsMenu extends StatelessWidget {
       // callback is supplied; the file explorer's row menu does the same.
       calculateVerticalAlignment: (isBelowHalfScreen) =>
           isBelowHalfScreen ? Alignment.bottomRight : Alignment.topRight,
-      anchor: const Aligned(
+      anchor: Aligned(
         follower: Alignment.topRight,
         target: Alignment.bottomRight,
+        // On a phone the button's target runs to within a few pixels of the
+        // screen's edge, so the menu is pulled in to the phone's 16 px
+        // gutter rather than lining up with it.
+        offset: Offset(
+          MediaQuery.sizeOf(context).width < TABLET
+              ? -(ArDriveSpacing.md - _targetInset)
+              : 0,
+          0,
+        ),
         // The button is at the row's trailing edge and the menu is wider than
         // the room left of it on a phone, so without this it opens past the
         // screen's left edge and takes every item's icon with it.
-        shiftToWithinBound: AxisFlag(x: true),
+        shiftToWithinBound: const AxisFlag(x: true),
       ),
-      items: [
-        ArDriveDropdownItem(
-          // Nothing at all rather than a call that returns immediately.
-          onClick: isSyncing
-              ? null
-              : () {
-                  // Somebody pressed Sync, so it is theirs: the history has
-                  // to say Manual, and the result is theirs to be told about.
-                  // It ran as `background` to keep the old blocking modal off
-                  // the list - but that modal is gone, and the summary that
-                  // replaced it neither scrims nor takes a click, so the
-                  // reason no longer holds and the record was simply wrong.
-                  context.read<SyncCubit>().startSyncForDrive(
-                        driveId: drive.id,
-                      );
-                },
-          content: ArDriveDropdownItemTile(
-            name: appLocalizationsOf(context).syncThisDrive,
-            isDisabled: isSyncing,
-            icon: ArDriveIcons.refresh(size: _menuIconSize),
-          ),
-        ),
-        if (isOwner)
-          ArDriveDropdownItem(
-            onClick: () => promptToRenameDrive(
-              context,
-              driveId: drive.id,
-              driveName: drive.name,
-            ),
-            content: ArDriveDropdownItemTile(
-              name: appLocalizationsOf(context).renameDrive,
-              icon: ArDriveIcons.edit(size: _menuIconSize),
-            ),
-          ),
-        ArDriveDropdownItem(
-          onClick: () {
-            // Order matters: the request has to be standing before the
-            // selection reaches the explorer, or the drive loads with nothing
-            // asked of it.
-            context.read<AppRouterDelegate>().requestDriveInfo(drive.id);
-            context.read<DrivesCubit>().selectDrive(drive.id);
-          },
-          content: ArDriveDropdownItemTile(
-            name: appLocalizationsOf(context).moreInfo,
-            icon: ArDriveIcons.info(size: _menuIconSize),
-          ),
-        ),
-        ArDriveDropdownItem(
-          onClick: () => promptToShareDrive(context: context, drive: drive),
-          content: ArDriveDropdownItemTile(
-            name: appLocalizationsOf(context).shareDrive,
-            icon: ArDriveIcons.share(size: _menuIconSize),
-          ),
-        ),
-        // The rest of what a drive's own menu offers. Every one of these is
-        // drive-wide, so a reader who can do it from inside the drive should be
-        // able to do it from the list of drives - and having to open a drive to
-        // act on it is the thing this page exists to remove.
-        if (isOwner)
-          ArDriveDropdownItem(
-            onClick: () => promptToCreateSnapshot(context, drive),
-            content: ArDriveDropdownItemTile(
-              name: appLocalizationsOf(context).createSnapshot,
-              icon: ArDriveIcons.iconCreateSnapshot(size: _menuIconSize),
-            ),
-          ),
-        ArDriveDropdownItem(
-          onClick: () => promptToExportCSVData(
-            context: context,
-            driveId: drive.id,
-          ),
-          content: ArDriveDropdownItemTile(
-            name: appLocalizationsOf(context).exportDriveContents,
-            icon: ArDriveIcons.download(size: _menuIconSize),
-          ),
-        ),
-        ArDriveDropdownItem(
-          onClick: () {
-            final item = DriveDataTableItemMapper.fromDrive(
-              drive,
-              (_) => null,
-              0,
-              isOwner,
-            );
-
-            promptToDownloadMultipleFiles(
-              context,
-              selectedItems: [item],
-              zipName: item.name,
-            );
-          },
-          content: ArDriveDropdownItemTile(
-            name: appLocalizationsOf(context).download,
-            icon: ArDriveIcons.arrowDownload(size: _menuIconSize),
-          ),
-        ),
-        if (isOwner)
-          ArDriveDropdownItem(
-            onClick: () => promptToToggleHideState(
-              context,
-              item: DriveDataTableItemMapper.fromDrive(
-                drive,
-                (_) => null,
-                0,
-                isOwner,
-              ),
-            ),
-            content: ArDriveDropdownItemTile(
-              name: drive.isHidden
-                  ? appLocalizationsOf(context).unhide
-                  : appLocalizationsOf(context).hide,
-              icon: drive.isHidden
-                  ? ArDriveIcons.eyeOpen(size: _menuIconSize)
-                  : ArDriveIcons.eyeClosed(size: _menuIconSize),
-            ),
-          ),
-        if (!isOwner)
-          ArDriveDropdownItem(
-            onClick: () => showDetachDriveDialog(
-              context: context,
-              driveID: drive.id,
-              driveName: drive.name,
-            ),
-            content: ArDriveDropdownItemTile(
-              name: appLocalizationsOf(context).detachDriveAction,
-              icon: ArDriveIcons.detach(size: _menuIconSize),
-            ),
-          ),
-      ],
+      items: driveMenuItems(
+        context,
+        drive: drive,
+        isOwner: isOwner,
+        isSynced: isSynced,
+        isSyncing: isSyncing,
+        onMoreInfo: _moreInfo(context),
+      ),
       // The name once. The tooltip carries its message to a screen reader as
       // well, so with a label of its own inside it the button was announced
       // as "Show menu Show menu".

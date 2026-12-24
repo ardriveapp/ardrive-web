@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:ardrive/entities/license_assertion.dart';
 import 'package:ardrive/entities/license_composed.dart';
+import 'package:ardrive/publication/domain/publication_mode.dart';
+import 'package:ardrive/publication/domain/publication_scope.dart';
 import 'package:ardrive/models/license.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
@@ -40,10 +42,17 @@ class FsEntryInfoCubit extends Cubit<FsEntryInfoState> {
               .getFolderTree(driveId, selectedItem.id)
               .asStream()
               .listen(
-            (f) async {
+            (tree) async {
               if (isClosed) {
                 return;
               }
+
+              // A publication counts what the publication shows, not the hidden
+              // items in the drive behind it.
+              final f = PublicationMode.isOn
+                  ? PublicationContents.open?.prune(tree)
+                  : tree;
+              if (f == null) return;
 
               final metadataTxId = await _driveDao
                   .latestFolderRevisionByFolderId(
@@ -86,8 +95,10 @@ class FsEntryInfoCubit extends Cubit<FsEntryInfoState> {
               if (license != null) {
                 final companion = license.toCompanion(true);
                 licenseState = _licenseService.fromCompanion(companion);
-              } else {
-                // 2. Or fetch on-demand from network and cache to DB
+              } else if (!PublicationMode.isOn) {
+                // 2. Or fetch on-demand from network and cache to DB. Not on
+                // a publication, which makes no GraphQL request: its
+                // snapshot carries the licenses it has.
                 licenseState = await _fetchAndCacheLicense(latestRevision);
               }
             }
@@ -138,10 +149,15 @@ class FsEntryInfoCubit extends Cubit<FsEntryInfoState> {
                   return;
                 }
 
-                // The explorer's own test for a drive that has been read: its
-                // root folder has a revision. Reading the drive list stores
-                // only a placeholder for it.
-                if (rootFolderRevision == null) {
+                // The explorer's own test for a drive that has been read
+                // (`DriveDetailCubit._hasRootFolderMetadata`): a sync walked
+                // it, or its root folder has a revision. Reading the drive
+                // list stores only a placeholder root and no block height. A
+                // walked drive whose root revision never landed is still
+                // synced: the explorer opens it, and so the panel describes
+                // it.
+                if (rootFolderRevision == null &&
+                    (d.lastBlockHeight ?? 0) == 0) {
                   emit(FsEntryUnsyncedDriveInfo(d));
                   return;
                 }
@@ -180,7 +196,10 @@ class FsEntryInfoCubit extends Cubit<FsEntryInfoState> {
 
   @override
   void onError(Object error, StackTrace stackTrace) {
-    emit(FsEntryInfoFailure());
+    // Emitting after close throws, and that throw comes back here.
+    if (!isClosed) {
+      emit(FsEntryInfoFailure());
+    }
     super.onError(error, stackTrace);
 
     logger.e('Failed to load entity info', error, stackTrace);

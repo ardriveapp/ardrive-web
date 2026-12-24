@@ -1,39 +1,32 @@
-import 'package:ardrive/authentication/ardrive_auth.dart';
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/authentication/login/views/modals/open_drive_modal.dart';
 import 'package:ardrive/blocs/blocs.dart';
-import 'package:ardrive/blocs/bulk_import/bulk_import_bloc.dart';
+import 'package:ardrive/publication/presentation/publish_to_web.dart'
+    show offersPublishToWeb;
 import 'package:ardrive/components/components.dart';
 import 'package:ardrive/components/create_snapshot_dialog.dart';
-import 'package:ardrive/components/pin_file_dialog.dart';
-import 'package:ardrive/core/arfs/repository/file_repository.dart';
-import 'package:ardrive/core/arfs/repository/folder_repository.dart';
-import 'package:ardrive/core/arfs/use_cases/bulk_import_files.dart';
-import 'package:ardrive/core/arfs/use_cases/check_folder_conflicts.dart';
-import 'package:ardrive/core/download_service.dart';
 import 'package:ardrive/models/daos/daos.dart';
 import 'package:ardrive/models/database/database.dart';
 import 'package:ardrive/models/enums.dart';
 import 'package:ardrive/pages/app_router_delegate.dart';
-import 'package:ardrive/pages/drive_detail/components/bulk_import_modal.dart';
+import 'package:ardrive/pages/drive_detail/components/show_import_dialog.dart';
 import 'package:ardrive/pages/drive_detail/components/dropdown_item.dart';
-import 'package:ardrive/services/arweave/arweave.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 import 'package:ardrive/upload_entry/domain/drive_wait.dart';
 import 'package:ardrive/upload_entry/domain/upload_start.dart';
 import 'package:ardrive/upload_entry/presentation/start_upload.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
-import 'package:ardrive/utils/dependency_injection.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_custom_event_properties.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
-import 'package:ardrive/utils/show_general_dialog.dart';
 import 'package:ardrive/utils/size_constants.dart';
-import 'package:ardrive/utils/user_utils.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:responsive_builder/responsive_builder.dart';
 
-import '../../manifests/data/repositories/manifest_repository_impl.dart';
+/// The deployment and file pin glyphs fill their whole box in the icon font,
+/// where the menu's other icons leave a margin. Drawn at this size they come
+/// out as big as the rest, and the box stays [defaultIconSize] so the labels
+/// stay in line.
+const double _edgeToEdgeGlyphSize = 16;
 
 class NewButton extends StatelessWidget {
   const NewButton({
@@ -62,6 +55,9 @@ class NewButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // The sidebar's menu is built before the drives are known: without this
+    // it kept Upload and Import greyed after they were.
+    context.select((DrivesCubit cubit) => cubit.state is DrivesLoadSuccess);
     if (isBottomNavigationButton) {
       return _buildPlusButton(context);
     } else {
@@ -70,22 +66,17 @@ class NewButton extends StatelessWidget {
   }
 
   Widget _buildPlusButton(BuildContext context) {
+    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
     return ArDriveFAB(
-        backgroundColor:
-            ArDriveTheme.of(context).themeData.colors.themeAccentBrand,
+        backgroundColor: colorTokens.buttonPrimaryDefault,
         child: ArDriveIcons.plus(
-          color: Colors.white,
+          color: colorTokens.textOnPrimary,
         ),
         onPressed: () {
-          final ScrollController scrollController = ScrollController();
           final List<ArDriveNewButtonComponent> items =
               _getPlusButtonItems(context);
 
-          _displayPlusModal(context, scrollController, items);
-
-          PlausibleEventTracker.trackNewButton(
-            location: NewButtonLocation.bottom,
-          );
+          _displayPlusModal(context, items);
         });
   }
 
@@ -97,11 +88,7 @@ class NewButton extends StatelessWidget {
           padding: const EdgeInsets.only(top: 8),
           child: _HoverableNewButton(
             tooltip: appLocalizationsOf(context).createNew,
-            onPressed: () {
-              PlausibleEventTracker.trackNewButton(
-                location: NewButtonLocation.sidebar,
-              );
-            },
+            onPressed: () {},
           ),
         );
 
@@ -109,20 +96,10 @@ class NewButton extends StatelessWidget {
 
     return ScreenTypeLayout.builder(
       mobile: (_) => ArDriveSubmenu(
-        onOpen: () {
-          PlausibleEventTracker.trackNewButton(
-            location: NewButtonLocation.sidebar,
-          );
-        },
         menuChildren: menuItems,
         child: subMenuChild,
       ),
       desktop: (_) => ArDriveSubmenu(
-        onOpen: () {
-          PlausibleEventTracker.trackNewButton(
-            location: NewButtonLocation.sidebar,
-          );
-        },
         alignmentOffset: offset,
         menuChildren: menuItems,
         child: subMenuChild,
@@ -132,89 +109,69 @@ class NewButton extends StatelessWidget {
 
   void _displayPlusModal(
     BuildContext context,
-    ScrollController scrollController,
     List<ArDriveNewButtonComponent> items,
   ) {
-    showModalBottomSheet(
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.only(
-          topLeft: Radius.circular(8),
-          topRight: Radius.circular(8),
-        ),
-      ),
-      context: context,
+    showArDriveBottomSheet(
+      context,
       builder: (context) {
-        return ClipRRect(
-          borderRadius: const BorderRadius.only(
-            topLeft: Radius.circular(8),
-            topRight: Radius.circular(8),
-          ),
-          child: Container(
-            color:
-                ArDriveTheme.of(context).themeData.tableTheme.backgroundColor,
-            padding: const EdgeInsets.only(bottom: 8),
-            child: ArDriveScrollBar(
-              controller: scrollController,
-              alwaysVisible: true,
-              child: ListView(
-                shrinkWrap: true,
-                controller: scrollController,
-                children: List.generate(
-                  items.length,
-                  (index) {
-                    final item = items[index];
-
-                    if (item is ArDriveNewButtonItem) {
-                      return item.display
-                          ? Column(
-                              children: [
-                                GestureDetector(
-                                  behavior: HitTestBehavior.opaque,
-                                  onTap: () {
-                                    if (!item.isDisabled) {
-                                      Navigator.pop(context);
-                                      item.onClick();
-                                    }
-                                  },
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 8,
-                                      horizontal: 16,
-                                    ),
-                                    child: ArDriveHoverWidget(
-                                      hoverColor: ArDriveTheme.of(context)
-                                          .themeData
-                                          .dropdownTheme
-                                          .hoverColor,
-                                      defaultColor: null,
-                                      showMouseCursor: !item.isDisabled,
-                                      child: ArDriveDropdownItemTile(
-                                        iconAlignment: item.iconAlignment,
-                                        icon: item.icon.copyWith(size: 24),
-                                        name: item.name,
-                                        isDisabled: item.isDisabled,
-                                        fontStyle: ArDriveTypography.body
-                                            .buttonLargeBold(),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            )
-                          : const SizedBox();
-                    } else {
-                      return Divider(
-                        color: ArDriveTheme.of(context)
-                            .themeData
-                            .colors
-                            .themeFgSubtle,
-                        height: 8,
-                      );
-                    }
-                  },
-                ),
-              ),
-            ),
+        final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
+        return ArDriveBottomSheet(
+          contentPadding: EdgeInsets.zero,
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final item in items)
+                if (item is ArDriveNewButtonItem)
+                  if (item.display)
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        if (!item.isDisabled) {
+                          Navigator.pop(context);
+                          item.onClick();
+                        }
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: ArDriveSpacing.xs,
+                        ),
+                        child: _withDisabledTooltip(
+                          item,
+                          ArDriveHoverWidget(
+                            hoverColor: ArDriveTheme.of(context)
+                                .themeData
+                                .dropdownTheme
+                                .hoverColor,
+                            defaultColor: null,
+                            showMouseCursor: !item.isDisabled,
+                            child: ArDriveDropdownItemTile(
+                              iconAlignment: item.iconAlignment,
+                              // Scaled, so a smaller glyph keeps its share
+                              // of the larger box.
+                              icon: item.icon.scaledTo(24),
+                              name: item.name,
+                              isDisabled: item.isDisabled,
+                              fontStyle: ArDriveTypographyNew.of(context)
+                                  .paragraphLarge(
+                                fontWeight: ArFontWeight.semiBold,
+                                color: item.isDisabled
+                                    ? colorTokens.textXLow
+                                    : colorTokens.textHigh,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    const SizedBox.shrink()
+                else
+                  Divider(
+                    color: colorTokens.strokeLow,
+                    height: ArDriveSpacing.md,
+                  ),
+            ],
           ),
         );
       },
@@ -240,8 +197,10 @@ class NewButton extends StatelessWidget {
               child: Column(
                 children: [
                   Divider(
-                    color:
-                        ArDriveTheme.of(context).themeData.colors.themeFgSubtle,
+                    color: ArDriveTheme.of(context)
+                        .themeData
+                        .colorTokens
+                        .strokeLow,
                     height: 8,
                   ),
                 ],
@@ -279,6 +238,7 @@ class NewButton extends StatelessWidget {
             showMouseCursor: true,
             child: ArDriveDropdownItemTile(
               name: appLocalizationsOf(context).advanced,
+              alignLabelWithIcons: true,
               icon: ArDriveIcons.carretRight(size: defaultIconSize),
               isDisabled: false,
               iconAlignment: ArDriveArDriveDropdownItemTileIconAlignment.right,
@@ -302,25 +262,36 @@ class NewButton extends StatelessWidget {
           item.onClick();
         }
       },
-      widget: ArDriveHoverWidget(
-        hoverColor: ArDriveTheme.of(context).themeData.dropdownTheme.hoverColor,
-        defaultColor:
-            ArDriveTheme.of(context).themeData.dropdownTheme.backgroundColor,
-        showMouseCursor: !item.isDisabled,
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(right: 24.0),
-              child: ArDriveDropdownItemTile(
-                icon: item.icon,
-                name: item.name,
-                isDisabled: item.isDisabled,
+      widget: _withDisabledTooltip(
+        item,
+        ArDriveHoverWidget(
+          hoverColor:
+              ArDriveTheme.of(context).themeData.dropdownTheme.hoverColor,
+          defaultColor:
+              ArDriveTheme.of(context).themeData.dropdownTheme.backgroundColor,
+          showMouseCursor: !item.isDisabled,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(right: 24.0),
+                child: ArDriveDropdownItemTile(
+                  icon: item.icon,
+                  name: item.name,
+                  isDisabled: item.isDisabled,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
+  }
+
+  Widget _withDisabledTooltip(ArDriveNewButtonItem item, Widget child) {
+    final message = item.disabledTooltip;
+    if (!item.isDisabled || message == null) return child;
+
+    return ArDriveTooltip(message: message, child: child);
   }
 
   List<ArDriveNewButtonItem> _getAdvancedItems(BuildContext context) {
@@ -337,7 +308,10 @@ class NewButton extends StatelessWidget {
 
       return [
         if (driveDetailState is DriveDetailLoadSuccess && drive != null) ...[
-          if (driveDetailState.currentDrive.privacy == 'public')
+          // A private drive's deployment is a private app: Publish to web,
+          // where publishing is on.
+          if (driveDetailState.currentDrive.privacy == 'public' ||
+              offersPublishToWeb(context, drive))
             ArDriveNewButtonItem(
               onClick: () {
                 // wait 100 ms before creating manifest
@@ -363,7 +337,9 @@ class NewButton extends StatelessWidget {
                   driveDetailState.driveIsEmpty ||
                   !canUpload,
               name: appLocalizations.createManifest,
-              icon: ArDriveIcons.manifest(size: defaultIconSize),
+              icon: ArDriveIcons.manifest(
+                size: defaultIconSize,
+              ).copyWith(glyphSize: _edgeToEdgeGlyphSize),
             ),
           ArDriveNewButtonItem(
             onClick: () {
@@ -377,11 +353,6 @@ class NewButton extends StatelessWidget {
             name: appLocalizations.newSnapshot,
             icon: ArDriveIcons.iconCreateSnapshot(size: defaultIconSize),
           ),
-          if (driveDetailState.currentDrive.privacy == 'public')
-            _getImportFromManifestItem(
-              context,
-              !driveDetailState.hasWritePermissions || !canUpload,
-            ),
         ]
       ];
     }
@@ -395,9 +366,12 @@ class NewButton extends StatelessWidget {
 
     return decideUploadStart(
       detailState: context.read<DriveDetailCubit>().state,
-      showingDrivesList: router.showingDrivesList,
+      showingDrivesList: router.showsDrivesListIn(context),
+      showingFolderlessPage: router.showingFolderlessPageIn(context),
       openDriveId: router.driveId,
+      openFolderId: router.driveFolderId,
       drivesState: context.read<DrivesCubit>().state,
+      readOnlyDriveIds: readOnlyDrivesOf(context)?.current ?? const {},
     );
   }
 
@@ -429,6 +403,7 @@ class NewButton extends StatelessWidget {
     final appLocalizations = appLocalizationsOf(context);
 
     final bool isDisabled;
+    var readingDrives = false;
     if (driveDetailState is DriveDetailLoadSuccess && drive != null) {
       isDisabled = !driveDetailState.hasWritePermissions || !canUpload;
     } else if (driveDetailState is DriveDetailLoadUnsynced) {
@@ -436,17 +411,21 @@ class NewButton extends StatelessWidget {
       // syncing it first would only lead to the same answer. A drive whose
       // sync found nothing on chain has no folder to upload into yet; its
       // card already says so and offers to look again.
-      isDisabled = !isDriveOwner(
-            context.read<ArDriveAuth>(),
-            driveDetailState.drive.ownerAddress,
+      isDisabled = !canWriteToDrive(
+            context,
+            driveId: driveDetailState.drive.id,
+            ownerAddress: driveDetailState.drive.ownerAddress,
           ) ||
           !canUpload ||
           driveDetailState.syncFoundNothing;
     } else {
       // Greyed in the moment before the drive list is known, when there is
       // nowhere yet for it to lead.
-      isDisabled = !canUpload || _uploadStart(context) is UploadNotYet;
+      readingDrives = canUpload && _uploadStart(context) is UploadNotYet;
+      isDisabled = !canUpload || readingDrives;
     }
+    final disabledTooltip =
+        readingDrives ? appLocalizations.readingYourDrives : null;
 
     void upload({required bool isFolderUpload}) {
       if (driveDetailState is DriveDetailLoadSuccess && drive != null) {
@@ -465,12 +444,14 @@ class NewButton extends StatelessWidget {
       ArDriveNewButtonItem(
         onClick: () => upload(isFolderUpload: false),
         isDisabled: isDisabled,
+        disabledTooltip: disabledTooltip,
         name: appLocalizations.uploadFiles,
         icon: ArDriveIcons.iconUploadFiles(size: defaultIconSize),
       ),
       ArDriveNewButtonItem(
         onClick: () => upload(isFolderUpload: true),
         isDisabled: isDisabled,
+        disabledTooltip: disabledTooltip,
         name: appLocalizations.uploadFolder,
         icon: ArDriveIcons.iconUploadFolder1(size: defaultIconSize),
       ),
@@ -495,8 +476,9 @@ class NewButton extends StatelessWidget {
   ///
   /// Nothing is remembered: see [DriveWait].
   ///
-  /// Empty with no drive in view. On the drives list there is no folder for
-  /// any of them to go into.
+  /// With no drive in view, as on the drives list, there is no folder for a
+  /// new folder or note to go into. Import is still offered there, and asks
+  /// where to.
   List<ArDriveNewButtonComponent> _folderItems(
     BuildContext context, {
     required bool canUpload,
@@ -513,9 +495,10 @@ class NewButton extends StatelessWidget {
       pinIsDisabled = !driveDetailState.hasWritePermissions;
       whenRead = (action) => action();
     } else if (driveDetailState is DriveDetailLoadUnsynced) {
-      final readOnly = !isDriveOwner(
-            context.read<ArDriveAuth>(),
-            driveDetailState.drive.ownerAddress,
+      final readOnly = !canWriteToDrive(
+            context,
+            driveId: driveDetailState.drive.id,
+            ownerAddress: driveDetailState.drive.ownerAddress,
           ) ||
           driveDetailState.syncFoundNothing;
 
@@ -533,7 +516,18 @@ class NewButton extends StatelessWidget {
       pinIsDisabled = !syncing;
       whenRead = (_) => readDriveForMenuAction(context, driveId: driveId);
     } else {
-      return const [];
+      // Greyed, as Upload is, until the drives to choose from are known.
+      final readingDrives =
+          context.read<DrivesCubit>().state is! DrivesLoadSuccess;
+      return [
+        _importItem(
+          context,
+          onClick: () => chooseWhereToImport(context),
+          isDisabled: readingDrives,
+          disabledTooltip:
+              readingDrives ? appLocalizations.readingYourDrives : null,
+        ),
+      ];
     }
 
     return [
@@ -564,17 +558,33 @@ class NewButton extends StatelessWidget {
         // TODO: Create dedicated note icon (document/text icon)
         icon: ArDriveIcons.edit(size: defaultIconSize),
       ),
-      ArDriveNewButtonItem(
-        name: appLocalizations.newFilePin,
-        icon: ArDriveIcons.pinWithCircle(size: defaultIconSize),
-        // The pin dialog reads the loaded drive straight off the cubit, so it
-        // only ever runs once the drive is open. Not gated on the balance, as
-        // it never was.
-        onClick: () => whenRead(() => showPinFileDialog(context: context)),
+      // The dialog reads the loaded drive straight off the cubit, so it
+      // only ever runs once the drive is open. Not gated on the balance, as
+      // pinning never was. Takes an ID, a link or a file, and pins it into
+      // the folder in view.
+      _importItem(
+        context,
+        onClick: () => whenRead(() => showImportDialog(context)),
         isDisabled: pinIsDisabled,
       ),
     ];
   }
+
+  ArDriveNewButtonItem _importItem(
+    BuildContext context, {
+    required VoidCallback onClick,
+    bool isDisabled = false,
+    String? disabledTooltip,
+  }) =>
+      ArDriveNewButtonItem(
+        name: appLocalizationsOf(context).pinOrImport,
+        icon: ArDriveIcons.pinWithCircle(
+          size: defaultIconSize,
+        ).copyWith(glyphSize: _edgeToEdgeGlyphSize),
+        onClick: onClick,
+        isDisabled: isDisabled,
+        disabledTooltip: disabledTooltip,
+      );
 
   List<ArDriveNewButtonComponent> _getTopItems(BuildContext context) {
     final appLocalizations = appLocalizationsOf(context);
@@ -682,11 +692,7 @@ class NewButton extends StatelessWidget {
             icon: ArDriveIcons.carretRight(size: defaultIconSize),
             isDisabled: false,
             onClick: () {
-              _displayPlusModal(
-                context,
-                ScrollController(),
-                _getAdvancedItems(context),
-              );
+              _displayPlusModal(context, _getAdvancedItems(context));
             },
           ),
         ],
@@ -704,42 +710,10 @@ class NewButton extends StatelessWidget {
     }
   }
 
-  ArDriveNewButtonItem _getImportFromManifestItem(
-    BuildContext context,
-    bool isDisabled,
-  ) {
-    return ArDriveNewButtonItem(
-      onClick: () {
-        showArDriveDialog(
-          context,
-          barrierDismissible: false,
-          content: MultiRepositoryProvider(
-            providers: setupBulkImportDependencies(context),
-            child: BlocProvider(
-              create: (context) => BulkImportBloc(
-                  bulkImportFiles: context.read<BulkImportFiles>(),
-                  ardriveAuth: context.read<ArDriveAuth>(),
-                  checkFolderConflicts: CheckFolderConflicts(
-                    context.read<FolderRepository>(),
-                    context.read<FileRepository>(),
-                  ),
-                  manifestRepository: ManifestRepositoryImpl(
-                    context.read<ArweaveService>(),
-                    DownloadService(context.read<ArweaveService>()),
-                  )),
-              child: BulkImportModal(
-                driveId: drive!.id,
-                parentFolderId: currentFolder!.folder.id,
-              ),
-            ),
-          ),
-        );
-      },
-      isDisabled: isDisabled,
-      name: 'Import from manifest',
-      icon: ArDriveIcons.manifest(size: defaultIconSize),
-    );
-  }
+  /// "Import", into the folder in view of the open drive. A manifest
+  /// or CSV pins through the bulk importer, which writes public entities, so
+  /// it has a target only when the open drive is a public one that can be
+  /// added to; drives, folders and files pin into any drive.
 }
 
 abstract class ArDriveNewButtonComponent {
@@ -754,10 +728,14 @@ class ArDriveNewButtonItem extends ArDriveNewButtonComponent {
     this.isDisabled = false,
     this.iconAlignment = ArDriveArDriveDropdownItemTileIconAlignment.left,
     this.display = true,
+    this.disabledTooltip,
   });
 
   final String name;
   final ArDriveIcon icon;
+
+  /// Says why the item is greyed, shown while [isDisabled].
+  final String? disabledTooltip;
   final VoidCallback onClick;
   final bool isDisabled;
   final ArDriveArDriveDropdownItemTileIconAlignment iconAlignment;
@@ -787,9 +765,9 @@ class _HoverableNewButtonState extends State<_HoverableNewButton> {
 
   @override
   Widget build(BuildContext context) {
-    final baseColor =
-        ArDriveTheme.of(context).themeData.colors.themeAccentBrand;
-    final hoverColor = Color.lerp(baseColor, Colors.black, 0.15)!;
+    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
+    final baseColor = colorTokens.buttonPrimaryDefault;
+    final hoverColor = colorTokens.buttonPrimaryHover;
 
     return ArDriveTooltip(
       message: widget.tooltip,
@@ -806,7 +784,9 @@ class _HoverableNewButtonState extends State<_HoverableNewButton> {
             shape: BoxShape.circle,
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withOpacity(_isHovering ? 0.3 : 0.2),
+                color: _isHovering
+                    ? colorTokens.primitives.transparent900_32
+                    : colorTokens.primitives.transparent900_16,
                 blurRadius: _isHovering ? 8 : 6,
                 offset: Offset(0, _isHovering ? 4 : 2),
               ),
@@ -819,7 +799,7 @@ class _HoverableNewButtonState extends State<_HoverableNewButton> {
               customBorder: const CircleBorder(),
               child: Center(
                 child: ArDriveIcons.plus(
-                  color: Colors.white,
+                  color: colorTokens.textOnPrimary,
                 ),
               ),
             ),

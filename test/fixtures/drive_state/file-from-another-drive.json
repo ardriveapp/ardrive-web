@@ -24,7 +24,7 @@
       },
       {
         "name": "State-Version",
-        "value": "0.2"
+        "value": "0.3"
       },
       {
         "name": "Content-Type",
@@ -75,7 +75,7 @@
     "driveKey": null,
     "syncedToBlock": 0
   },
-  "payloadSha256": "f56a4963b5b7e023521fb159476b7cc3f09b883c3d98978c81a001dbe1f93394",
+  "payloadSha256": "809ead289d047f09b61b360795e7a37b02cee39ace43617d01ccbc2e2d2a8466",
   "expected": {
     "outcome": "integrityFailed",
     "detail": "the payload for 6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b carries rows belonging to 11111111-2222-4333-8444-555555555555"

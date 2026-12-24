@@ -28,7 +28,7 @@ class _SyncFailureTestPanelState extends State<SyncFailureTestPanel> {
     }
 
     final themeData = ArDriveTheme.of(context).themeData;
-    
+
     return Positioned(
       bottom: 20,
       right: 20,
@@ -36,9 +36,11 @@ class _SyncFailureTestPanelState extends State<SyncFailureTestPanel> {
         duration: const Duration(milliseconds: 200),
         width: _isExpanded ? 360 : 56,
         child: ArDriveCard(
-          backgroundColor: themeData.colors.themeBgCanvas,
+          backgroundColor: themeData.colorTokens.containerL0,
           contentPadding: EdgeInsets.zero,
-          content: _isExpanded ? _buildExpandedPanel(context) : _buildCollapsedPanel(context),
+          content: _isExpanded
+              ? _buildExpandedPanel(context)
+              : _buildCollapsedPanel(context),
           boxShadow: BoxShadowCard.shadow80,
         ),
       ),
@@ -53,9 +55,9 @@ class _SyncFailureTestPanelState extends State<SyncFailureTestPanel> {
         child: IconButton(
           icon: Icon(
             Icons.bug_report,
-            color: _simulator.isEnabled 
-                ? themeData.colors.themeErrorDefault
-                : themeData.colors.themeFgDefault,
+            color: _simulator.isEnabled
+                ? themeData.colorTokens.statusErrorFg
+                : themeData.colorTokens.textHigh,
             size: 24,
           ),
           onPressed: () => setState(() => _isExpanded = true),
@@ -68,7 +70,7 @@ class _SyncFailureTestPanelState extends State<SyncFailureTestPanel> {
   Widget _buildExpandedPanel(BuildContext context) {
     final themeData = ArDriveTheme.of(context).themeData;
     final typography = ArDriveTypographyNew.of(context);
-    
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -77,21 +79,21 @@ class _SyncFailureTestPanelState extends State<SyncFailureTestPanel> {
         Container(
           height: 4,
           decoration: BoxDecoration(
-            color: _simulator.isEnabled 
-                ? themeData.colors.themeErrorDefault
-                : themeData.colors.themeFgMuted,
+            color: _simulator.isEnabled
+                ? themeData.colorTokens.statusErrorFg
+                : themeData.colorTokens.textMid,
             borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
           ),
         ),
-        
+
         // Title Bar
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           decoration: BoxDecoration(
-            color: themeData.colors.themeBgSurface,
+            color: themeData.colorTokens.containerL1,
             border: Border(
               bottom: BorderSide(
-                color: themeData.colors.themeBorderDefault,
+                color: themeData.colorTokens.strokeMid,
                 width: 1,
               ),
             ),
@@ -100,9 +102,9 @@ class _SyncFailureTestPanelState extends State<SyncFailureTestPanel> {
             children: [
               Icon(
                 Icons.bug_report,
-                color: _simulator.isEnabled 
-                    ? themeData.colors.themeErrorDefault
-                    : themeData.colors.themeFgDefault,
+                color: _simulator.isEnabled
+                    ? themeData.colorTokens.statusErrorFg
+                    : themeData.colorTokens.textHigh,
                 size: 20,
               ),
               const SizedBox(width: 8),
@@ -111,14 +113,14 @@ class _SyncFailureTestPanelState extends State<SyncFailureTestPanel> {
                   'Sync Failure Simulator',
                   style: typography.heading6(
                     fontWeight: ArFontWeight.semiBold,
-                    color: themeData.colors.themeFgDefault,
+                    color: themeData.colorTokens.textHigh,
                   ),
                 ),
               ),
               IconButton(
                 icon: ArDriveIcons.x(
                   size: 16,
-                  color: themeData.colors.themeFgMuted,
+                  color: themeData.colorTokens.textMid,
                 ),
                 onPressed: () => setState(() => _isExpanded = false),
                 padding: EdgeInsets.zero,
@@ -127,7 +129,7 @@ class _SyncFailureTestPanelState extends State<SyncFailureTestPanel> {
             ],
           ),
         ),
-        
+
         // Content
         Padding(
           padding: const EdgeInsets.all(16),
@@ -138,10 +140,10 @@ class _SyncFailureTestPanelState extends State<SyncFailureTestPanel> {
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: themeData.colors.themeBgSubtle,
+                  color: themeData.colorTokens.containerL2,
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(
-                    color: themeData.colors.themeBorderDefault,
+                    color: themeData.colorTokens.strokeMid,
                     width: 1,
                   ),
                 ),
@@ -152,7 +154,7 @@ class _SyncFailureTestPanelState extends State<SyncFailureTestPanel> {
                         'Simulator Status',
                         style: typography.paragraphNormal(
                           fontWeight: ArFontWeight.semiBold,
-                          color: themeData.colors.themeFgDefault,
+                          color: themeData.colorTokens.textHigh,
                         ),
                       ),
                     ),
@@ -162,7 +164,8 @@ class _SyncFailureTestPanelState extends State<SyncFailureTestPanel> {
                       onChanged: (value) {
                         setState(() {
                           if (value) {
-                            _simulator.enable(_selectedMode, failureRate: _failureRate);
+                            _simulator.enable(_selectedMode,
+                                failureRate: _failureRate);
                           } else {
                             _simulator.disable();
                           }
@@ -171,25 +174,26 @@ class _SyncFailureTestPanelState extends State<SyncFailureTestPanel> {
                     ),
                     const SizedBox(width: 8),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 4),
                       decoration: BoxDecoration(
-                        color: _simulator.isEnabled 
-                            ? themeData.colors.themeErrorSubtle
-                            : themeData.colors.themeBgSubtle,
+                        color: _simulator.isEnabled
+                            ? themeData.colorTokens.statusErrorContainer
+                            : themeData.colorTokens.containerL2,
                         borderRadius: BorderRadius.circular(4),
                         border: Border.all(
-                          color: _simulator.isEnabled 
-                              ? themeData.colors.themeErrorDefault
-                              : themeData.colors.themeBorderDefault,
+                          color: _simulator.isEnabled
+                              ? themeData.colorTokens.statusErrorFg
+                              : themeData.colorTokens.strokeMid,
                           width: 1,
                         ),
                       ),
                       child: Text(
                         _simulator.isEnabled ? 'ON' : 'OFF',
                         style: typography.paragraphSmall(
-                          color: _simulator.isEnabled 
-                              ? themeData.colors.themeErrorDefault
-                              : themeData.colors.themeFgMuted,
+                          color: _simulator.isEnabled
+                              ? themeData.colorTokens.statusErrorFg
+                              : themeData.colorTokens.textMid,
                           fontWeight: ArFontWeight.bold,
                         ),
                       ),
@@ -197,25 +201,25 @@ class _SyncFailureTestPanelState extends State<SyncFailureTestPanel> {
                   ],
                 ),
               ),
-              
+
               const SizedBox(height: 16),
-              
+
               // Failure Mode Selection
               Text(
                 'Failure Mode',
                 style: typography.paragraphNormal(
                   fontWeight: ArFontWeight.semiBold,
-                  color: themeData.colors.themeFgDefault,
+                  color: themeData.colorTokens.textHigh,
                 ),
               ),
               const SizedBox(height: 8),
-              
+
               Container(
                 decoration: BoxDecoration(
-                  color: themeData.colors.themeBgSubtle,
+                  color: themeData.colorTokens.containerL2,
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(
-                    color: themeData.colors.themeBorderDefault,
+                    color: themeData.colorTokens.strokeMid,
                     width: 1,
                   ),
                 ),
@@ -227,18 +231,21 @@ class _SyncFailureTestPanelState extends State<SyncFailureTestPanel> {
                         setState(() {
                           _selectedMode = mode;
                           if (_simulator.isEnabled) {
-                            _simulator.enable(_selectedMode, failureRate: _failureRate);
+                            _simulator.enable(_selectedMode,
+                                failureRate: _failureRate);
                           }
                         });
                       },
                       borderRadius: BorderRadius.circular(8),
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 10),
                         decoration: BoxDecoration(
-                          color: isSelected 
-                              ? themeData.colors.themeAccentSubtle
+                          color: isSelected
+                              ? themeData.colorTokens.buttonSecondaryHover
                               : Colors.transparent,
-                          borderRadius: BorderRadius.circular(6),
+                          borderRadius:
+                              BorderRadius.circular(ArDriveRadius.control),
                         ),
                         child: Row(
                           children: [
@@ -248,9 +255,10 @@ class _SyncFailureTestPanelState extends State<SyncFailureTestPanel> {
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
                                 border: Border.all(
-                                  color: isSelected 
-                                      ? themeData.colors.themeAccentDefault
-                                      : themeData.colors.themeBorderDefault,
+                                  color: isSelected
+                                      ? themeData
+                                          .colorTokens.buttonPrimaryDefault
+                                      : themeData.colorTokens.strokeMid,
                                   width: 2,
                                 ),
                               ),
@@ -261,7 +269,8 @@ class _SyncFailureTestPanelState extends State<SyncFailureTestPanel> {
                                         height: 8,
                                         decoration: BoxDecoration(
                                           shape: BoxShape.circle,
-                                          color: themeData.colors.themeAccentDefault,
+                                          color: themeData
+                                              .colorTokens.buttonPrimaryDefault,
                                         ),
                                       ),
                                     )
@@ -271,8 +280,10 @@ class _SyncFailureTestPanelState extends State<SyncFailureTestPanel> {
                             Text(
                               _getModeLabel(mode),
                               style: typography.paragraphSmall(
-                                color: themeData.colors.themeFgDefault,
-                                fontWeight: isSelected ? ArFontWeight.semiBold : ArFontWeight.book,
+                                color: themeData.colorTokens.textHigh,
+                                fontWeight: isSelected
+                                    ? ArFontWeight.semiBold
+                                    : ArFontWeight.book,
                               ),
                             ),
                           ],
@@ -282,17 +293,17 @@ class _SyncFailureTestPanelState extends State<SyncFailureTestPanel> {
                   }).toList(),
                 ),
               ),
-              
+
               // Failure Rate Slider (only for random mode)
               if (_selectedMode == FailureMode.randomFailures) ...[
                 const SizedBox(height: 16),
                 Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: themeData.colors.themeBgSubtle,
+                    color: themeData.colorTokens.containerL2,
                     borderRadius: BorderRadius.circular(8),
                     border: Border.all(
-                      color: themeData.colors.themeBorderDefault,
+                      color: themeData.colorTokens.strokeMid,
                       width: 1,
                     ),
                   ),
@@ -306,16 +317,17 @@ class _SyncFailureTestPanelState extends State<SyncFailureTestPanel> {
                             'Failure Rate',
                             style: typography.paragraphNormal(
                               fontWeight: ArFontWeight.semiBold,
-                              color: themeData.colors.themeFgDefault,
+                              color: themeData.colorTokens.textHigh,
                             ),
                           ),
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 4),
                             decoration: BoxDecoration(
-                              color: themeData.colors.themeBgCanvas,
+                              color: themeData.colorTokens.containerL0,
                               borderRadius: BorderRadius.circular(4),
                               border: Border.all(
-                                color: themeData.colors.themeBorderDefault,
+                                color: themeData.colorTokens.strokeMid,
                                 width: 1,
                               ),
                             ),
@@ -323,7 +335,7 @@ class _SyncFailureTestPanelState extends State<SyncFailureTestPanel> {
                               '${(_failureRate * 100).toInt()}%',
                               style: typography.paragraphSmall(
                                 fontWeight: ArFontWeight.bold,
-                                color: themeData.colors.themeFgDefault,
+                                color: themeData.colorTokens.textHigh,
                               ),
                             ),
                           ),
@@ -332,10 +344,14 @@ class _SyncFailureTestPanelState extends State<SyncFailureTestPanel> {
                       const SizedBox(height: 8),
                       SliderTheme(
                         data: SliderThemeData(
-                          activeTrackColor: themeData.colors.themeAccentDefault,
-                          inactiveTrackColor: themeData.colors.themeBorderDefault,
-                          thumbColor: themeData.colors.themeAccentDefault,
-                          overlayColor: themeData.colors.themeAccentDefault.withOpacity(0.2),
+                          activeTrackColor:
+                              themeData.colorTokens.buttonPrimaryDefault,
+                          inactiveTrackColor: themeData.colorTokens.strokeMid,
+                          thumbColor:
+                              themeData.colorTokens.buttonPrimaryDefault,
+                          overlayColor: themeData
+                              .colorTokens.buttonPrimaryDefault
+                              .withOpacity(0.2),
                         ),
                         child: Slider(
                           value: _failureRate,
@@ -346,7 +362,8 @@ class _SyncFailureTestPanelState extends State<SyncFailureTestPanel> {
                             setState(() {
                               _failureRate = value;
                               if (_simulator.isEnabled) {
-                                _simulator.enable(_selectedMode, failureRate: _failureRate);
+                                _simulator.enable(_selectedMode,
+                                    failureRate: _failureRate);
                               }
                             });
                           },
@@ -356,21 +373,22 @@ class _SyncFailureTestPanelState extends State<SyncFailureTestPanel> {
                   ),
                 ),
               ],
-              
+
               const SizedBox(height: 16),
-              
+
               // Test Actions
               Text(
                 'Quick Actions',
                 style: typography.paragraphNormal(
                   fontWeight: ArFontWeight.semiBold,
-                  color: themeData.colors.themeFgDefault,
+                  color: themeData.colorTokens.textHigh,
                 ),
               ),
               const SizedBox(height: 8),
-              
+
               // Trigger Sync Button
               ArDriveButtonNew(
+                maxWidth: double.infinity,
                 text: 'Trigger Sync Now',
                 onPressed: () {
                   context.read<SyncCubit>().startSync();
@@ -378,16 +396,16 @@ class _SyncFailureTestPanelState extends State<SyncFailureTestPanel> {
                 },
                 variant: ButtonVariant.primary,
                 typography: typography,
-                maxHeight: 40,
               ),
-              
+
               const SizedBox(height: 8),
-              
+
               // Cancel Sync Button
               BlocBuilder<SyncCubit, SyncState>(
                 builder: (context, state) {
                   final canCancel = state is SyncInProgress;
                   return ArDriveButtonNew(
+                    maxWidth: double.infinity,
                     text: 'Cancel Current Sync',
                     onPressed: canCancel
                         ? () {
@@ -398,7 +416,6 @@ class _SyncFailureTestPanelState extends State<SyncFailureTestPanel> {
                     variant: ButtonVariant.secondary,
                     typography: typography,
                     isDisabled: !canCancel,
-                    maxHeight: 40,
                   );
                 },
               ),

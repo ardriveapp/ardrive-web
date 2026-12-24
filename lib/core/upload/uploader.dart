@@ -20,7 +20,8 @@ import 'package:ardrive/utils/filesize.dart';
 import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive/utils/size_utils.dart';
 import 'package:ardrive/utils/upload_plan_utils.dart';
-import 'package:ario_sdk/ario_sdk.dart';
+import 'package:ardrive_uploader/ardrive_uploader.dart'
+    show d2nThumbnailAllowance;
 import 'package:arweave/arweave.dart';
 import 'package:tuple/tuple.dart';
 
@@ -365,6 +366,10 @@ class UploadPaymentEvaluator {
 
     TurboBalanceInterface turboBalance;
 
+    // Each preparation asks again: one failed lookup must not leave Turbo off
+    // for the rest of the session.
+    _isTurboAvailableToUploadAllFiles = true;
+
     // Only needs the wallet, so start it now and let it run concurrently with
     // the balance and cost round-trips below — it is awaited where the free
     // status is computed. getFreeAllowance never throws (see its wrapper), so
@@ -399,6 +404,9 @@ class UploadPaymentEvaluator {
       isSizeEligible: dataItemSize <= allowedDataItemSizeForTurbo,
       byteCount: dataItemSize,
       allowance: freeAllowance,
+      // An allowance that could not be read is not a promise of free: the
+      // price shows instead.
+      unknownIsFree: false,
     );
 
     uploadMethod = await _determineUploadMethod(
@@ -407,6 +415,7 @@ class UploadPaymentEvaluator {
       allowedDataItemSizeForTurbo,
       _isTurboAvailableToUploadAllFiles,
       freeAllowance,
+      unknownAllowanceIsFree: false,
     );
 
     return UploadPaymentInfo(
@@ -431,6 +440,15 @@ class UploadPaymentEvaluator {
 
     TurboBalanceInterface turboBalance;
 
+    // Each preparation asks again. This used to stay false for the rest of the
+    // session after one failed price or balance request, so trying again
+    // could never bring Turbo back.
+    _isTurboAvailableToUploadAllFiles = true;
+
+    // Whether Turbo's price or the balance could not be read, for this
+    // preparation only: preparations can overlap, so it is not a field.
+    var turboUnreachable = false;
+
     // Only needs the wallet, so start it now and let it run concurrently with
     // the balance, size and cost round-trips below — it is awaited where the
     // free status is computed. getFreeAllowance never throws (see its
@@ -442,13 +460,15 @@ class UploadPaymentEvaluator {
     // independent operations (1 network call + 2 local computations). If the
     // balance call fails turbo is marked unavailable inside _getTurboBalance.
     final parallelResults = await Future.wait([
-      _getTurboBalance(canUseTurbo: _canUseTurbo),
-      sizeUtils.getSizeOfAllBundles(uploadPlanForAR.bundleUploadHandles),
-      sizeUtils.getSizeOfAllV2Files(uploadPlanForAR.fileV2UploadHandles),
+      _getTurboBalance(
+        canUseTurbo: _canUseTurbo,
+        onFailure: () => turboUnreachable = true,
+      ),
+      d2nTransactionSizes(uploadPlanForAR),
     ]);
     turboBalance = parallelResults[0] as TurboBalanceInterface;
-    final arBundleSizes = parallelResults[1] as int;
-    final arFileSizes = parallelResults[2] as int;
+    final arTransactionSizes = parallelResults[1] as List<int>;
+    final arSize = arTransactionSizes.fold(0, (sum, size) => sum + size);
 
     bool isUploadEligibleToTurbo =
         uploadPlanForTurbo.fileV2UploadHandles.isEmpty &&
@@ -461,9 +481,11 @@ class UploadPaymentEvaluator {
     // Calculate AR and Turbo costs in parallel — they're independent.
     final arCostFuture = () async {
       try {
-        return await _uploadCostEstimateCalculatorForAR.calculateCost(
-          totalSize: arBundleSizes + arFileSizes,
-        );
+        // Each transaction on its own, as each is paid for. A price that
+        // cannot be read leaves the whole estimate at zero, which the wallet
+        // cannot pay: never a total that is missing a transaction.
+        return await _uploadCostEstimateCalculatorForAR
+            .calculateCostOfTransactions(arTransactionSizes);
       } catch (e) {
         logger.e('Failed to get AR cost estimate, falling back to zero', e);
         return UploadCostEstimate.zero();
@@ -480,7 +502,9 @@ class UploadPaymentEvaluator {
             totalSize: turboBundleSizes,
           );
         } catch (e) {
+          logger.w('Could not get the Turbo price for this upload: $e');
           _isTurboAvailableToUploadAllFiles = false;
+          turboUnreachable = true;
           return UploadCostEstimate.zero();
         }
       }();
@@ -514,6 +538,10 @@ class UploadPaymentEvaluator {
         ),
         byteCount: turboBundleSizes,
         allowance: freeAllowance,
+        // An allowance that could not be read is not a promise: the upload
+        // review shows the price instead, and never starts an upload that
+        // is neither free nor paid for.
+        unknownIsFree: false,
       );
     }
 
@@ -532,12 +560,13 @@ class UploadPaymentEvaluator {
             _maxFreeItemBytes,
             _isTurboAvailableToUploadAllFiles,
             freeAllowance,
+            unknownAllowanceIsFree: false,
           );
 
     if (uploadMethod == UploadMethod.turbo) {
       totalSize = turboBundleSizes;
     } else if (uploadMethod == UploadMethod.ar) {
-      totalSize = arBundleSizes + arFileSizes;
+      totalSize = arSize;
     }
 
     logger.d('Upload payment info prepared with method: $uploadMethod, '
@@ -551,6 +580,7 @@ class UploadPaymentEvaluator {
       freeStatus: freeStatus,
       totalSize: totalSize,
       turboBalance: turboBalance,
+      turboUnreachable: isUploadEligibleToTurbo && turboUnreachable,
     );
   }
 
@@ -574,6 +604,7 @@ class UploadPaymentEvaluator {
 
   Future<TurboBalanceInterface> _getTurboBalance({
     required bool canUseTurbo,
+    void Function()? onFailure,
   }) async {
     if (!canUseTurbo) {
       _isTurboAvailableToUploadAllFiles = false;
@@ -593,6 +624,7 @@ class UploadPaymentEvaluator {
         stacktrace,
       );
       _isTurboAvailableToUploadAllFiles = false;
+      onFailure?.call();
       return TurboBalanceInterface(
         balance: BigInt.zero,
         paidBy: [],
@@ -605,10 +637,12 @@ class UploadPaymentEvaluator {
     int turboBundleSizes,
     int allowedSizeForTurbo,
     bool isTurboAvailableToUploadAllFiles,
-    TurboFreeAllowance freeAllowance,
-  ) async {
+    TurboFreeAllowance freeAllowance, {
+    bool unknownAllowanceIsFree = true,
+  }) async {
     bool isFreeUploadPossibleUsingTurbo =
         turboBundleSizes <= allowedSizeForTurbo &&
+            (freeAllowance.isKnown || unknownAllowanceIsFree) &&
             freeAllowance.covers(turboBundleSizes);
 
     if (isFreeUploadPossibleUsingTurbo) {
@@ -645,6 +679,30 @@ class UploadPreparation {
   });
 }
 
+/// The size of each network transaction an upload paid from the wallet
+/// sends, as [plan] has them: each bundle, with what the quote allows for its
+/// images' thumbnails (see [d2nThumbnailAllowance]), then each file too large
+/// to bundle, as its data and its metadata.
+Future<List<int>> d2nTransactionSizes(UploadPlan plan) async => [
+      for (final bundle in plan.bundleUploadHandles)
+        await bundle.computeBundleSize() +
+            [
+              for (final file in bundle.fileDataItemUploadHandles)
+                _thumbnailBytes(file.entity.dataContentType),
+            ].fold(0, (sum, bytes) => sum + bytes),
+      for (final file in plan.fileV2UploadHandles.values) ...[
+        file.getFileDataSize(),
+        file.getMetadataJSONSize(),
+      ],
+    ];
+
+/// The bytes a file's thumbnails add to its bundle: their data, and an entry
+/// in the bundle's header for each of the two.
+int _thumbnailBytes(String? contentType) {
+  final allowance = d2nThumbnailAllowance(contentType);
+  return allowance == 0 ? 0 : allowance + 2 * 64;
+}
+
 class UploadPaymentInfo {
   final UploadMethod defaultPaymentMethod;
   final bool isUploadEligibleToTurbo;
@@ -658,6 +716,11 @@ class UploadPaymentInfo {
   /// for the booleans below, which cannot therefore contradict each other.
   final FreeUploadStatus freeStatus;
 
+  /// Turbo's price for this upload, or the wallet's balance, could not be
+  /// read. [turboCostEstimate] is then a zero placeholder and
+  /// [turboBalance] may be one too, so neither may be shown or compared.
+  final bool turboUnreachable;
+
   UploadPaymentInfo({
     required this.defaultPaymentMethod,
     required this.isUploadEligibleToTurbo,
@@ -667,6 +730,7 @@ class UploadPaymentInfo {
     required this.totalSize,
     required this.isTurboAvailable,
     required this.turboBalance,
+    this.turboUnreachable = false,
   });
 
   bool get isFreeUploadPossibleUsingTurbo =>
@@ -748,7 +812,6 @@ class UploadParams {
   final Map<String, String> conflictingFiles;
   final Map<String, WebFolder> foldersByPath;
   final bool containsSupportedImageTypeForThumbnailGeneration;
-  final ARNSUndername? arnsUnderName;
   final List<String>? paidBy;
 
   UploadParams({
@@ -760,11 +823,9 @@ class UploadParams {
     required this.foldersByPath,
     required this.containsSupportedImageTypeForThumbnailGeneration,
     this.paidBy,
-    this.arnsUnderName,
   });
 
   UploadParams copyWith({
-    ARNSUndername? arnsUnderName,
     List<String>? paidBy,
   }) {
     return UploadParams(
@@ -776,7 +837,6 @@ class UploadParams {
       foldersByPath: foldersByPath,
       containsSupportedImageTypeForThumbnailGeneration:
           containsSupportedImageTypeForThumbnailGeneration,
-      arnsUnderName: arnsUnderName,
       paidBy: paidBy,
     );
   }

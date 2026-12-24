@@ -32,6 +32,7 @@ import 'dart:async';
 // ignore: avoid_web_libraries_in_flutter
 import 'dart:js_util' as js_util;
 
+import 'package:ardrive/models/database/older_stores_cleanup.dart';
 import 'package:ardrive/models/database/web_artifact_vfs.dart';
 import 'package:ardrive/models/database/web_worker/web_database_worker.dart';
 import 'package:ardrive/utils/logger.dart';
@@ -74,6 +75,7 @@ LazyDatabase openConnection() {
     // Claimed once, for the life of the tab, and shared by both paths below:
     // a second request from the same tab would find the lock taken.
     final isWriter = await claimWriterLock(_writerLockName);
+    webDatabaseIsWriter = isWriter;
 
     final viaWorker = await openThroughWorker(
       scriptUrl: _workerScript,
@@ -82,11 +84,28 @@ LazyDatabase openConnection() {
       isWriter: isWriter,
       readMigrationSource: readMigrationSource,
       log: (message) => logger.i('[web-db] $message'),
+      // Kept until the older stores are gone, so a start that falls back
+      // after moving the database still has them deleted later.
+      onMigrated: () => _setOlderStoresPending(true),
     );
     if (viaWorker != null) {
       webDatabaseWorker = viaWorker.worker;
+      webDatabaseIsStored = viaWorker.writes;
       logger.i('[web-db] the database is on OPFS, in a worker '
-          '(${isWriter ? 'writer' : 'session copy'})');
+          '(${viaWorker.writes ? 'writer' : 'session copy'})');
+      // The store it came from is now a stale copy, with the drive keys of
+      // its day: a Forget or a password change never reaches it. It goes
+      // now, not once per profile: a session on the IndexedDB path before
+      // this start already marked the profile cleared while that store was
+      // still the database.
+      unawaited(deleteOlderStoresIfPending(
+        // Not the lock: a writer whose OPFS database would not open works on
+        // a session copy.
+        ownsOpfsDatabase: viaWorker.writes,
+        isPending: _olderStoresPending,
+        setPending: _setOlderStoresPending,
+        deleteStores: deleteLegacyLocalStores,
+      ));
       return viaWorker.connection;
     }
 
@@ -109,6 +128,138 @@ LazyDatabase openConnection() {
       path: _vfsDatabasePath,
       fileSystem: fs is IndexedDbFileSystem ? fs : null,
     );
+  });
+}
+
+/// Set when an older store became the OPFS database, until it is deleted.
+const _olderStoresPendingKey = 'ardrive-db-older-stores-pending';
+
+Object? get _localStorage =>
+    js_util.getProperty<Object?>(js_util.globalThis, 'localStorage');
+
+bool _olderStoresPending() {
+  try {
+    final storage = _localStorage;
+    return storage != null &&
+        js_util.callMethod<Object?>(
+                storage, 'getItem', [_olderStoresPendingKey]) !=
+            null;
+  } catch (_) {
+    return false;
+  }
+}
+
+void _setOlderStoresPending(bool pending) {
+  try {
+    final storage = _localStorage;
+    if (storage == null) return;
+    if (pending) {
+      js_util
+          .callMethod<void>(storage, 'setItem', [_olderStoresPendingKey, '1']);
+    } else {
+      js_util.callMethod<void>(storage, 'removeItem', [_olderStoresPendingKey]);
+    }
+  } catch (e) {
+    logger.w('[web-db] could not note the older stores: $e');
+  }
+}
+
+/// The IndexedDB database the sql.js backend kept every named store in.
+const _legacyIndexedDbName = 'moor_databases';
+
+/// An older IndexedDB store would not delete (another tab held it open).
+class OlderStoresNotDeleted implements Exception {
+  const OlderStoresNotDeleted(this.count);
+
+  final int count;
+
+  @override
+  String toString() => 'OlderStoresNotDeleted($count)';
+}
+
+/// Whether this tab holds the `ardrive-database` Web Lock, so no other tab is
+/// using the stored database or an older store. It does not say that what this
+/// tab writes is stored: see [webDatabaseIsStored].
+bool webDatabaseIsWriter = false;
+
+/// Whether what this tab writes is stored. False before the database opens and
+/// in a tab that works on a session copy, which can be the tab holding the
+/// lock: one whose OPFS database would not open, or whose sql.js copy failed.
+/// There the older store may be the only stored copy of the profile, so a
+/// sign-in must not delete it. A sign-out still does ([webDatabaseIsWriter]):
+/// the user asked for it to go.
+bool webDatabaseIsStored = false;
+
+/// Deletes the copies of the database that earlier builds left in this
+/// browser, after sign-out (docs/WEB_DATABASE.md, "Signing out"):
+///
+/// - the sql.js store (IndexedDB `moor_databases`), which every user who
+///   started on sql.js still has;
+/// - #2197's store (IndexedDB `ardrive_sqlite3`), when the database is on
+///   OPFS: on the IndexedDB path it *is* the database, which sign-out has
+///   just emptied;
+/// - the `ardrive-reset-<time>` copies of the OPFS file that the database
+///   error screen's reset made while it existed.
+///
+/// Each held an encrypted copy of the wallet. Only the tab that owns the
+/// database deletes anything: another tab may be mid-start, reading one of
+/// them. Returns what it deleted, by name. Throws [OlderStoresNotDeleted]
+/// after trying them all if an IndexedDB store would not go.
+Future<List<String>> deleteLegacyLocalStores({
+  String opfsName = _opfsDatabaseName,
+  String indexedDbName = _indexedDbName,
+  String legacyIndexedDbName = _legacyIndexedDbName,
+  bool? isWriter,
+  bool? onOpfs,
+}) async {
+  if (!(isWriter ?? webDatabaseIsWriter)) {
+    logger.i('[web-db] not the tab that owns the database; '
+        'older stores left to it');
+    return const [];
+  }
+  final deleted = <String>[];
+  var failed = 0;
+  final stores = [
+    legacyIndexedDbName,
+    if (onOpfs ?? webDatabaseWorker != null) indexedDbName,
+  ];
+  for (final name in stores) {
+    // No `continue` in the `try`: see test/dart2js_try_exit_guard_test.dart.
+    try {
+      if (await indexedDbExists(name)) {
+        await IndexedDbFileSystem.deleteDatabase(name)
+            .timeout(const Duration(seconds: 10));
+        deleted.add(name);
+      }
+    } catch (e) {
+      logger.w('[web-db] could not delete IndexedDB $name: $e');
+      failed++;
+    }
+  }
+  deleted.addAll(await removeOpfsResetCopies(opfsName));
+  if (deleted.isNotEmpty) {
+    logger.i('[web-db] deleted older stores: ${deleted.join(', ')}');
+  }
+  if (failed > 0) throw OlderStoresNotDeleted(failed);
+  return deleted;
+}
+
+/// A publication's database (`PublicationMode`): in memory on this page, filled
+/// from the page's snapshot on every load and gone when the tab closes.
+///
+/// None of [openConnection]'s machinery applies. A publication shares its
+/// origin with no ArDrive database, so there is no Web Lock to claim, no
+/// worker or OPFS file to open, nothing in IndexedDB to read and no sql.js
+/// database to migrate; and it keeps nothing, so a visitor never finds a
+/// stale copy. [webSqlite] is still set: the drive state importer attaches
+/// the snapshot through it.
+LazyDatabase openPublicationConnection() {
+  return LazyDatabase(() async {
+    final sqlite3 = await WasmSqlite3.loadFromUrl(Uri.parse('sqlite3.wasm'));
+    final vfs = _sessionFileSystem(sqlite3, 'ardrive-publication', seed: null);
+    webSqlite = (sqlite3: sqlite3, vfs: vfs);
+    logger.i('[web-db] publication: the database is in memory');
+    return WasmDatabase(sqlite3: sqlite3, path: _vfsDatabasePath);
   });
 }
 
@@ -138,6 +289,8 @@ Future<VirtualFileSystem> openDatabaseFileSystem(
   required Future<bool> Function() claimWriter,
   Future<void> Function(IndexedDbFileSystem fs, Uint8List bytes)? promote,
 }) async {
+  // Every early return below is a session copy: nothing it writes is stored.
+  webDatabaseIsStored = false;
   final fs = await IndexedDbFileSystem.open(dbName: indexedDbName);
 
   if (!await claimWriter()) {
@@ -163,6 +316,7 @@ Future<VirtualFileSystem> openDatabaseFileSystem(
   }
 
   sqlite3.registerVirtualFileSystem(fs, makeDefault: true);
+  webDatabaseIsStored = true;
   return fs;
 }
 

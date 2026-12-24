@@ -38,6 +38,7 @@ class _ARFSFactory implements ARFSFactory {
       pinnedDataOwnerAddress: file.pinnedDataOwnerAddress,
       originalOwner: file.originalOwner,
       importSource: file.importSource,
+      dataContentEncoding: dataContentEncodingOf(file.customJsonMetadata),
     );
   }
 
@@ -63,6 +64,7 @@ class _ARFSFactory implements ARFSFactory {
       assignedNames: parseAssignedNamesFromString(file.assignedNames),
       originalOwner: file.originalOwner,
       importSource: file.importSource,
+      dataContentEncoding: dataContentEncodingOf(file.customJsonMetadata),
     );
   }
 
@@ -104,6 +106,7 @@ class _ARFSFactory implements ARFSFactory {
       pinnedDataOwnerAddress: file.pinnedDataOwnerAddress,
       originalOwner: file.originalOwner,
       importSource: file.importSource,
+      dataContentEncoding: file.dataContentEncoding,
     );
   }
 
@@ -128,6 +131,8 @@ class _ARFSFactory implements ARFSFactory {
       assignedNames: parseAssignedNamesFromString(fileRevision.assignedNames),
       originalOwner: fileRevision.originalOwner,
       importSource: fileRevision.importSource,
+      dataContentEncoding:
+          dataContentEncodingOf(fileRevision.customJsonMetadata),
     );
   }
 }

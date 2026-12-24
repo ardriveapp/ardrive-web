@@ -786,6 +786,12 @@ List<GeneratedColumn> driveStateWithheldColumns(TableInfo table) =>
 /// column can only go missing from both if the two are written in different
 /// places.
 ///
+/// `driveKeyId` and `dataDriveKeyId` (which of a drive's keys a row was
+/// encrypted with, docs/ArweaveFS.md "Drive key versions") are withheld from
+/// every table. They are not secret: the same id is a public tag on the
+/// row's transaction. They stay off this projection until the readers of
+/// key versions exist and the artifact's format says how it carries them.
+///
 /// Refusing an unlisted table is the point of this function, not an accident
 /// of falling off the end of it: `profiles`, `network_transactions` and every
 /// other table in the schema throw here.
@@ -800,27 +806,33 @@ List<GeneratedColumn> driveStateWithheldColumns(TableInfo table) =>
       );
     }
     if (table is FolderEntries) {
-      return (exported: _exportedFolderEntryColumns(table), withheld: const []);
+      return (
+        exported: _exportedFolderEntryColumns(table),
+        withheld: [table.driveKeyId],
+      );
     }
     if (table is FileEntries) {
-      return (exported: _exportedFileEntryColumns(table), withheld: const []);
+      return (
+        exported: _exportedFileEntryColumns(table),
+        withheld: [table.driveKeyId, table.dataDriveKeyId],
+      );
     }
     if (table is DriveRevisions) {
       return (
         exported: _exportedDriveRevisionColumns(table),
-        withheld: const [],
+        withheld: [table.driveKeyId],
       );
     }
     if (table is FolderRevisions) {
       return (
         exported: _exportedFolderRevisionColumns(table),
-        withheld: const [],
+        withheld: [table.driveKeyId],
       );
     }
     if (table is FileRevisions) {
       return (
         exported: _exportedFileRevisionColumns(table),
-        withheld: const [],
+        withheld: [table.driveKeyId, table.dataDriveKeyId],
       );
     }
     if (table is Licenses) {
@@ -838,6 +850,8 @@ List<GeneratedColumn> _withheldDriveColumns(Drives t) => [
       t.encryptedKey,
       t.driveKeyGenerated,
       t.keyEncryptionIv,
+      // Which of the drive's keys the device stored: local, like the key.
+      t.currentKeyId,
       // Not secret, but not portable, and unsafe to adopt.
       //
       // `syncCursor` is an opaque GraphQL cursor issued by one gateway's
@@ -889,6 +903,7 @@ List<GeneratedColumn> _exportedFolderEntryColumns(FolderEntries t) => [
       t.customJsonMetadata,
       t.customGQLTags,
       t.isHidden,
+      t.bundledIn,
     ];
 
 List<GeneratedColumn> _exportedFileEntryColumns(FileEntries t) => [
@@ -959,6 +974,7 @@ List<GeneratedColumn> _exportedFolderRevisionColumns(FolderRevisions t) => [
       t.customJsonMetadata,
       t.customGQLTags,
       t.isHidden,
+      t.bundledIn,
     ];
 
 /// `file_revisions` in full.
@@ -1130,6 +1146,14 @@ class ExportedFolderEntry extends Equatable {
   final String? customGQLTags;
   final bool isHidden;
 
+  /// The bundle the folder's metadata sits in, when sync found it.
+  final String? bundledIn;
+
+  /// Which of the drive's keys the folder's metadata is under, taken out of
+  /// an artifact's `customGQLTags` on import (artifact_key_ids.dart). Not
+  /// part of the JSON form, which never carries it.
+  final String? driveKeyId;
+
   const ExportedFolderEntry({
     required this.id,
     required this.driveId,
@@ -1142,6 +1166,8 @@ class ExportedFolderEntry extends Equatable {
     required this.customJsonMetadata,
     required this.customGQLTags,
     required this.isHidden,
+    this.bundledIn,
+    this.driveKeyId,
   });
 
   factory ExportedFolderEntry._fromRow(TypedResult row, FolderEntries t) =>
@@ -1157,6 +1183,7 @@ class ExportedFolderEntry extends Equatable {
         customJsonMetadata: row.read(t.customJsonMetadata),
         customGQLTags: row.read(t.customGQLTags),
         isHidden: row.read(t.isHidden)!,
+        bundledIn: row.read(t.bundledIn),
       );
 
   Map<String, dynamic> toJson() => {
@@ -1171,6 +1198,7 @@ class ExportedFolderEntry extends Equatable {
         'customJsonMetadata': customJsonMetadata,
         'customGQLTags': customGQLTags,
         'isHidden': isHidden,
+        'bundledIn': bundledIn,
       };
 
   factory ExportedFolderEntry.fromJson(Map<String, dynamic> json) =>
@@ -1186,6 +1214,7 @@ class ExportedFolderEntry extends Equatable {
         customJsonMetadata: _optional(json, 'customJsonMetadata'),
         customGQLTags: _optional(json, 'customGQLTags'),
         isHidden: _required(json, 'isHidden'),
+        bundledIn: _optional(json, 'bundledIn'),
       );
 
   @override
@@ -1201,6 +1230,8 @@ class ExportedFolderEntry extends Equatable {
         customJsonMetadata,
         customGQLTags,
         isHidden,
+        bundledIn,
+        driveKeyId,
       ];
 }
 
@@ -1464,6 +1495,7 @@ class ExportedFolderRevision extends Equatable {
   final String? customJsonMetadata;
   final String? customGQLTags;
   final bool isHidden;
+  final String? bundledIn;
 
   const ExportedFolderRevision({
     required this.folderId,
@@ -1476,6 +1508,7 @@ class ExportedFolderRevision extends Equatable {
     required this.customJsonMetadata,
     required this.customGQLTags,
     required this.isHidden,
+    this.bundledIn,
   });
 
   factory ExportedFolderRevision._fromRow(TypedResult row, FolderRevisions t) =>
@@ -1490,6 +1523,7 @@ class ExportedFolderRevision extends Equatable {
         customJsonMetadata: row.read(t.customJsonMetadata),
         customGQLTags: row.read(t.customGQLTags),
         isHidden: row.read(t.isHidden)!,
+        bundledIn: row.read(t.bundledIn),
       );
 
   Map<String, dynamic> toJson() => {
@@ -1503,6 +1537,7 @@ class ExportedFolderRevision extends Equatable {
         'customJsonMetadata': customJsonMetadata,
         'customGQLTags': customGQLTags,
         'isHidden': isHidden,
+        'bundledIn': bundledIn,
       };
 
   factory ExportedFolderRevision.fromJson(Map<String, dynamic> json) =>
@@ -1517,6 +1552,7 @@ class ExportedFolderRevision extends Equatable {
         customJsonMetadata: _optional(json, 'customJsonMetadata'),
         customGQLTags: _optional(json, 'customGQLTags'),
         isHidden: _required(json, 'isHidden'),
+        bundledIn: _optional(json, 'bundledIn'),
       );
 
   @override
@@ -1531,6 +1567,7 @@ class ExportedFolderRevision extends Equatable {
         customJsonMetadata,
         customGQLTags,
         isHidden,
+        bundledIn,
       ];
 }
 

@@ -1,3 +1,5 @@
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
+import 'package:ardrive/utils/drive_link_keys.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/utils/app_url_strategy.dart';
 import 'package:ardrive/utils/link_generators.dart';
@@ -157,7 +159,8 @@ void main() {
         );
       });
 
-      test('a private file link puts the key in the fragment under path '
+      test(
+          'a private file link puts the key in the fragment under path '
           'routing', () async {
         // `?fileKey=` is safe on the hash route and only there: on a path
         // route the query is sent to the server.
@@ -219,6 +222,45 @@ void main() {
 
         expect(link.toString(), startsWith('https://app.ardrive.io/#/drives/'));
         expect(link.toString(), endsWith('?driveKey=$driveKeyBase64'));
+      });
+
+      test('after a password change it carries the earlier keys too', () async {
+        const keyId = '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10';
+        final newest = List<int>.filled(32, 2);
+        final original = List<int>.filled(32, 1);
+        final ring = DriveKeyRing.stored(
+          current: DriveKeyVersion(keyId, newest),
+          earlier: [DriveKeyVersion(originalDriveKeyId, original)],
+        );
+
+        final link = await generatePrivateDriveShareLink(
+          driveId: 'driveId',
+          driveKey: SecretKey(newest),
+          includeKey: true,
+          ring: ring,
+        );
+
+        final query = Uri.parse(link.fragment).queryParameters;
+        expect(query['driveKey'], encodeBytesToBase64(newest));
+        expect(query[driveKeyIdQueryParamName], keyId);
+        expect(query[driveKeysQueryParamName],
+            'original.${encodeBytesToBase64(original)}');
+
+        // Never a ring whose newest key isn't the link's, and never without
+        // the key.
+        final other = await generatePrivateDriveShareLink(
+          driveId: 'driveId',
+          driveKey: SecretKey(original),
+          includeKey: true,
+          ring: ring,
+        );
+        expect(other.toString(), isNot(contains(driveKeysQueryParamName)));
+        final keyless = await generatePrivateDriveShareLink(
+          driveId: 'driveId',
+          driveKey: SecretKey(newest),
+          ring: ring,
+        );
+        expect(keyless.toString(), isNot(contains(driveKeysQueryParamName)));
       });
 
       test('a private drive link is keyless unless asked otherwise', () async {

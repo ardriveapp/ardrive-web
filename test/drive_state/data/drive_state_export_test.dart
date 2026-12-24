@@ -174,21 +174,25 @@ void main() {
       );
     });
 
-    /// The tables carry no key material, so there is nothing to withhold —
-    /// but "nothing withheld" has to be a decision that was taken, not a list
+    /// The tables carry no key material, so there is no secret to withhold -
+    /// but what is withheld has to be a decision that was taken, not a list
     /// nobody wrote. The projection test above proves every column is
     /// classified; this proves the classification is the deliberate one.
-    test('withholds nothing from them, and reads all of them', () {
-      for (final table in <TableInfo>[
-        db.driveRevisions,
-        db.folderRevisions,
-        db.fileRevisions,
-        db.licenses,
-      ]) {
-        expect(driveStateWithheldColumns(table), isEmpty);
+    test('withholds only which drive key a row used, and reads the rest', () {
+      // The key ids are the one thing kept back, until the artifact's format
+      // says how it carries drive key versions.
+      final withheld = <TableInfo, Set<String>>{
+        db.driveRevisions: {'driveKeyId'},
+        db.folderRevisions: {'driveKeyId'},
+        db.fileRevisions: {'driveKeyId', 'dataDriveKeyId'},
+        db.licenses: {},
+      };
+      for (final MapEntry(key: table, value: kept) in withheld.entries) {
+        expect(
+            driveStateWithheldColumns(table).map((c) => c.name).toSet(), kept);
         expect(
           driveStateExportedColumns(table).map((c) => c.name).toSet(),
-          table.$columns.map((c) => c.name).toSet(),
+          table.$columns.map((c) => c.name).toSet().difference(kept),
         );
       }
     });

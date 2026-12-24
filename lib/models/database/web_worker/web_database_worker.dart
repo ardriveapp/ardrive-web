@@ -253,6 +253,64 @@ Future<Uint8List?> readOpfsCopy(String name) async {
   }
 }
 
+/// Whether this browser has an IndexedDB database called [name]. Browsers
+/// without `indexedDB.databases()` answer true, so a delete is tried.
+Future<bool> indexedDbExists(String name) async {
+  final factory = js_util.getProperty<Object?>(html.window, 'indexedDB');
+  if (factory == null) return false;
+  if (!js_util.hasProperty(factory, 'databases')) return true;
+  try {
+    final list = await js_util.promiseToFuture<List<Object?>>(
+        js_util.callMethod(factory, 'databases', []));
+    return list.any(
+        (db) => db != null && js_util.getProperty<Object?>(db, 'name') == name);
+  } catch (_) {
+    return true;
+  }
+}
+
+/// Removes the `<name>-reset-<time>` copies the database error screen's reset
+/// kept beside the OPFS database, and returns their names. Never throws.
+Future<List<String>> removeOpfsResetCopies(String name) async {
+  final removed = <String>[];
+  final navigator = js_util.getProperty<Object?>(html.window, 'navigator');
+  final storage = js_util.getProperty<Object?>(navigator!, 'storage');
+  if (storage == null || !js_util.hasProperty(storage, 'getDirectory')) {
+    return removed;
+  }
+  final Object parent;
+  try {
+    final root = await js_util.promiseToFuture<Object>(
+        js_util.callMethod(storage, 'getDirectory', []));
+    parent = await js_util.promiseToFuture<Object>(
+        js_util.callMethod(root, 'getDirectoryHandle', ['ardrive-db']));
+  } catch (_) {
+    return removed; // OPFS never held a database here.
+  }
+  final prefix = '$name-reset-';
+  final names = <String>[];
+  try {
+    final iterator = js_util.callMethod<Object>(parent, 'keys', []);
+    while (true) {
+      final step = await js_util
+          .promiseToFuture<Object>(js_util.callMethod(iterator, 'next', []));
+      if (js_util.getProperty<bool>(step, 'done')) break;
+      final entry = js_util.getProperty<Object?>(step, 'value');
+      if (entry is String && entry.startsWith(prefix)) names.add(entry);
+    }
+  } catch (_) {
+    return removed;
+  }
+  for (final entry in names) {
+    try {
+      await js_util.promiseToFuture<Object?>(
+          js_util.callMethod(parent, 'removeEntry', [entry]));
+      removed.add(entry);
+    } catch (_) {}
+  }
+  return removed;
+}
+
 /// How long a tab holding the writer lock waits, between attempts, for files
 /// a departed worker still holds. About five seconds in all.
 const _releaseWaits = [
@@ -271,14 +329,25 @@ const _releaseWaits = [
 /// reads the store an OPFS database is first filled from; if it throws, the
 /// worker is given up and null returned, so the IndexedDB path, which has its
 /// own retries, takes this start.
-Future<({DatabaseConnection connection, WebDatabaseWorker worker})?>
-    openThroughWorker({
+///
+/// [onMigrated]: the older store's bytes are now the OPFS database, so the
+/// older store is only a stale copy (docs/WEB_DATABASE.md §4).
+///
+/// `writes` is true only when this tab writes the OPFS database itself, not
+/// when it holds the writer lock but got a session copy.
+Future<
+    ({
+      DatabaseConnection connection,
+      WebDatabaseWorker worker,
+      bool writes
+    })?> openThroughWorker({
   required String scriptUrl,
   required String name,
   required String sqlite3Url,
   required bool isWriter,
   required Future<Uint8List?> Function() readMigrationSource,
   void Function(String message)? log,
+  void Function()? onMigrated,
 }) async {
   // Whatever goes wrong here, the IndexedDB path still opens the database:
   // nothing in the worker is allowed to keep the app from starting.
@@ -292,6 +361,7 @@ Future<({DatabaseConnection connection, WebDatabaseWorker worker})?>
       isWriter: isWriter,
       readMigrationSource: readMigrationSource,
       log: log,
+      onMigrated: onMigrated,
     );
   } catch (e) {
     log?.call('the database worker failed: $e');
@@ -300,14 +370,19 @@ Future<({DatabaseConnection connection, WebDatabaseWorker worker})?>
   }
 }
 
-Future<({DatabaseConnection connection, WebDatabaseWorker worker})?>
-    _openThroughWorker(
+Future<
+    ({
+      DatabaseConnection connection,
+      WebDatabaseWorker worker,
+      bool writes
+    })?> _openThroughWorker(
   WebDatabaseWorker worker, {
   required String name,
   required String sqlite3Url,
   required bool isWriter,
   required Future<Uint8List?> Function() readMigrationSource,
   void Function(String message)? log,
+  void Function()? onMigrated,
 }) async {
   var opfsHasData = false;
 
@@ -333,13 +408,14 @@ Future<({DatabaseConnection connection, WebDatabaseWorker worker})?>
           return null;
         }
         final result = await worker.migrate(bytes);
+        if (result.migrated) onMigrated?.call();
         log?.call(result.migrated
             ? 'migrated ${bytes!.length} bytes into OPFS'
             : result.rejected
                 ? 'the older store is not a sound database; starting fresh'
                 : 'no older store; starting fresh');
       }
-      return (connection: await worker.serve(), worker: worker);
+      return (connection: await worker.serve(), worker: worker, writes: true);
     }
     log?.call('the OPFS database did not open: ${opened.failure?.name} '
         '${opened.error ?? ''}');
@@ -365,7 +441,7 @@ Future<({DatabaseConnection connection, WebDatabaseWorker worker})?>
     final opened =
         await worker.openReader(name: name, sqlite3Url: sqlite3Url, seed: copy);
     if (opened.isOpen) {
-      return (connection: await worker.serve(), worker: worker);
+      return (connection: await worker.serve(), worker: worker, writes: false);
     }
     log?.call('the copy of the OPFS database was not sound '
         '(attempt $attempt): ${opened.failure?.name}');
@@ -379,5 +455,5 @@ Future<({DatabaseConnection connection, WebDatabaseWorker worker})?>
     return null;
   }
   log?.call('opened an empty session database');
-  return (connection: await worker.serve(), worker: worker);
+  return (connection: await worker.serve(), worker: worker, writes: false);
 }

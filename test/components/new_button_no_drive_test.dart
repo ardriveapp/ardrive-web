@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/blocs/blocs.dart';
+import 'package:ardrive/components/drive_picker/drive_picker_dialog.dart';
 import 'package:ardrive/components/new_button/new_button.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/app_router_delegate.dart';
+import 'package:ardrive/core/activity_tracker.dart';
 import 'package:ardrive/pages/drive_detail/components/dropdown_item.dart';
 import 'package:ardrive/services/config/config.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
@@ -96,8 +100,10 @@ void main() {
     DriveDetailState? state,
     String? openDriveId,
     DrivesState? drivesState,
+    Stream<DrivesState> drivesStates = const Stream.empty(),
     Drive? drive,
     FolderWithContents? currentFolder,
+    bool webPages = false,
   }) async {
     // No drive open, unless a test says otherwise: what the drives list
     // route provides.
@@ -109,7 +115,7 @@ void main() {
     );
     whenListen(
       drivesCubit,
-      const Stream<DrivesState>.empty(),
+      drivesStates,
       initialState: drivesState ??
           DrivesLoadSuccess(
             selectedDriveId: null,
@@ -123,8 +129,17 @@ void main() {
     final inDrive = state is DriveDetailLoadUnsynced ||
         state is DriveDetailLoadSuccess ||
         openDriveId != null;
+    if (webPages) {
+      // The page is only there with publishing on.
+      when(() => configService.config).thenReturn(AppConfig(
+        allowedDataItemSizeForTurbo: 0,
+        stripePublishableKey: '',
+        enableDriveStatePublishing: true,
+      ));
+    }
     router
-      ..showingDrivesList = !inDrive
+      ..showingDrivesList = !inDrive && !webPages
+      ..showingWebPages = webPages
       ..driveId = openDriveId ??
           (state is DriveDetailLoadUnsynced ? state.drive.id : null);
 
@@ -147,10 +162,12 @@ void main() {
             child: MultiProvider(
               providers: [
                 ListenableProvider<AppRouterDelegate>.value(value: router),
+                ChangeNotifierProvider(create: (_) => ActivityTracker()),
                 BlocProvider<ProfileCubit>.value(value: profileCubit),
                 BlocProvider<DriveDetailCubit>.value(value: driveDetailCubit),
                 BlocProvider<DrivesCubit>.value(value: drivesCubit),
                 BlocProvider<SyncCubit>.value(value: syncCubit),
+                RepositoryProvider<DriveDao>.value(value: MockDriveDao()),
                 // Read by the drive state publishing entry, which stays hidden
                 // here: its flag ships off, as it does in production.
                 RepositoryProvider<ConfigService>.value(value: configService),
@@ -191,12 +208,54 @@ void main() {
   double top(WidgetTester tester, Finder finder) =>
       tester.getTopLeft(finder).dy;
 
+  // The sidebar menu is ArDriveSubmenu. Its items were not buttons, so with
+  // the browser's accessibility tree on the web gave them no role and no name.
+  group('with a screen reader', () {
+    testWidgets('a visitor hears "Open another drive" as a button',
+        (tester) async {
+      final semantics = tester.ensureSemantics();
+      when(() => profileCubit.state).thenReturn(ProfilePromptAdd());
+      await pumpMenu(tester);
+      // The signed-out menu, which offers nothing else.
+      expect(find.text('Upload folder'), findsNothing);
+
+      expect(
+        tester.getSemantics(find.bySemanticsLabel('Open another drive')),
+        containsSemantics(
+          label: 'Open another drive',
+          isButton: true,
+          hasEnabledState: true,
+          isEnabled: true,
+          hasTapAction: true,
+        ),
+      );
+
+      semantics.dispose();
+    });
+
+    testWidgets('and a signed-in reader hears the upload items as buttons',
+        (tester) async {
+      final semantics = tester.ensureSemantics();
+      await pumpMenu(tester);
+
+      for (final name in ['Upload files', 'Upload folder']) {
+        expect(
+          tester.getSemantics(find.bySemanticsLabel(name)),
+          containsSemantics(isButton: true, hasTapAction: true),
+          reason: name,
+        );
+      }
+
+      semantics.dispose();
+    });
+  });
+
   group('with no drive open', () {
     /// The one thing most people open this menu for.
     testWidgets('offers uploading', (tester) async {
       await pumpMenu(tester);
 
-      expect(tile(tester, 'Upload file(s)').isDisabled, isFalse);
+      expect(tile(tester, 'Upload files').isDisabled, isFalse);
       expect(tile(tester, 'Upload folder').isDisabled, isFalse);
     });
 
@@ -255,7 +314,7 @@ void main() {
     testWidgets('offers the same actions', (tester) async {
       await pumpMenu(tester, bottomNavigation: true);
 
-      expect(find.text('Upload file(s)'), findsOneWidget);
+      expect(find.text('Upload files'), findsOneWidget);
       expect(find.text('Upload folder'), findsOneWidget);
       expect(find.text('New drive'), findsOneWidget);
       expect(find.text('Attach drive'), findsOneWidget);
@@ -268,7 +327,7 @@ void main() {
       await pumpMenu(tester, bottomNavigation: true);
 
       expect(
-        top(tester, find.text('Upload file(s)')),
+        top(tester, find.text('Upload files')),
         lessThan(top(tester, find.byType(Divider).first)),
       );
     });
@@ -286,7 +345,7 @@ void main() {
         ),
       );
 
-      for (final action in ['New folder', 'New note', 'New file pin']) {
+      for (final action in ['New folder', 'New note', 'Import']) {
         expect(tile(tester, action).isDisabled, isFalse, reason: action);
       }
     });
@@ -298,7 +357,21 @@ void main() {
 
       expect(find.text('New folder'), findsNothing);
       expect(find.text('New note'), findsNothing);
-      expect(find.text('New file pin'), findsNothing);
+    });
+
+    /// Import is the exception: it asks for the folder.
+    testWidgets('Import on the drives list asks where to, a new drive first',
+        (tester) async {
+      await pumpMenu(tester);
+
+      await tester.tap(find.text('Import'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Import to'), findsOneWidget);
+      final rows = tester
+          .widgetList<DrivePickerRow>(find.byType(DrivePickerRow))
+          .map((row) => row.title);
+      expect(rows, ['New drive', 'Photos']);
     });
 
     /// Uploading there leads to its sync first, so it is offered.
@@ -310,7 +383,7 @@ void main() {
         ),
       );
 
-      expect(tile(tester, 'Upload file(s)').isDisabled, isFalse);
+      expect(tile(tester, 'Upload files').isDisabled, isFalse);
     });
 
     /// Syncing somebody else's drive would only arrive at the same answer.
@@ -322,7 +395,7 @@ void main() {
         ),
       );
 
-      expect(tile(tester, 'Upload file(s)').isDisabled, isTrue);
+      expect(tile(tester, 'Upload files').isDisabled, isTrue);
       expect(tile(tester, 'Upload folder').isDisabled, isTrue);
     });
 
@@ -374,19 +447,18 @@ void main() {
       );
 
       for (final action in [
-        'Upload file(s)',
+        'Upload files',
         'Upload folder',
         'New folder',
         'New note',
-        'New file pin',
+        'Import',
       ]) {
         expect(tile(tester, action).isDisabled, isTrue, reason: action);
       }
     });
 
     /// Pinning a file never needed a balance, and still does not.
-    testWidgets('offers New File Pin to a wallet that cannot pay',
-        (tester) async {
+    testWidgets('offers Import to a wallet that cannot pay', (tester) async {
       when(() => profileCubit.state).thenReturn(
         ProfileLoggedIn(user: fakeUserJson, useTurbo: false),
       );
@@ -398,7 +470,7 @@ void main() {
       );
 
       expect(tile(tester, 'New folder').isDisabled, isTrue);
-      expect(tile(tester, 'New file pin').isDisabled, isFalse);
+      expect(tile(tester, 'Import').isDisabled, isFalse);
     });
   });
 
@@ -414,11 +486,11 @@ void main() {
         openDriveId: 'photos',
       );
 
-      for (final action in ['New folder', 'New note', 'New file pin']) {
+      for (final action in ['New folder', 'New note', 'Import']) {
         expect(tile(tester, action).isDisabled, isTrue, reason: action);
       }
       expect(
-        tile(tester, 'Upload file(s)').isDisabled,
+        tile(tester, 'Upload files').isDisabled,
         isFalse,
         reason: 'an upload waits the second or two a drive takes to open',
       );
@@ -443,17 +515,87 @@ void main() {
     });
   });
 
+  /// Web pages holds no folder, and its explorer cubit stays loading with
+  /// the last drive still selected underneath. That read as a drive opening:
+  /// Upload queued an upload for an explorer that never came, and did
+  /// nothing. Upload now asks where; the folder actions, with no folder to
+  /// go into, are left out as on the drives list.
+  group('on Web pages', () {
+    testWidgets(
+        'offers uploading and Import, which ask where to, and no '
+        'folder actions', (tester) async {
+      await pumpMenu(
+        tester,
+        webPages: true,
+        openDriveId: 'photos',
+        state: DriveDetailLoadInProgress(),
+      );
+
+      expect(tile(tester, 'Upload files').isDisabled, isFalse);
+      expect(tile(tester, 'Upload folder').isDisabled, isFalse);
+      expect(tile(tester, 'Import').isDisabled, isFalse);
+      for (final action in ['New folder', 'New note']) {
+        expect(find.text(action), findsNothing, reason: action);
+      }
+    });
+  });
+
   /// There is nowhere yet for Upload to lead.
   testWidgets('Upload is greyed until the drive list is known', (tester) async {
     await pumpMenu(tester, drivesState: DrivesLoadInProgress());
 
-    expect(tile(tester, 'Upload file(s)').isDisabled, isTrue);
+    expect(tile(tester, 'Upload files').isDisabled, isTrue);
     expect(tile(tester, 'Upload folder').isDisabled, isTrue);
   });
 
-  /// It sat at the top of the plus menu and inside Advanced, so a public
-  /// drive listed it twice. Advanced is where the sidebar menu keeps it.
-  testWidgets('the plus menu lists Import from manifest only under Advanced',
+  Finder readingTooltip() => find.byWidgetPredicate(
+        (w) => w is ArDriveTooltip && w.message == 'Reading your drives',
+      );
+
+  testWidgets('and says why while it is greyed', (tester) async {
+    await pumpMenu(tester, drivesState: DrivesLoadInProgress());
+
+    // Upload files, Upload folder and Import.
+    expect(readingTooltip(), findsNWidgets(3));
+  });
+
+  testWidgets('and stops being greyed when the drive list arrives',
+      (tester) async {
+    final states = StreamController<DrivesState>.broadcast();
+    addTearDown(states.close);
+    await pumpMenu(
+      tester,
+      drivesState: DrivesLoadInProgress(),
+      drivesStates: states.stream,
+    );
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+
+    states.add(DrivesLoadSuccess(
+      selectedDriveId: null,
+      userDrives: [_drive(ownerAddress: fakeUserJson.walletAddress)],
+      sharedDrives: const [],
+      drivesWithAlerts: const [],
+      canCreateNewDrive: true,
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('open me'));
+    await tester.pumpAndSettle();
+
+    for (final action in ['Upload files', 'Upload folder', 'Import']) {
+      expect(tile(tester, action).isDisabled, isFalse, reason: action);
+    }
+  });
+
+  testWidgets('and offers no such tooltip once Upload works', (tester) async {
+    await pumpMenu(tester);
+
+    expect(readingTooltip(), findsNothing);
+  });
+
+  /// Pinning and importing are one item, Import (Phil, 2026-12-21: what
+  /// Google calls it): New pin is gone, and it isn't an Advanced item.
+  testWidgets('the plus menu lists Import once, and no New pin',
       (tester) async {
     final website = _drive(
       ownerAddress: fakeUserJson.walletAddress,
@@ -478,6 +620,70 @@ void main() {
     );
 
     expect(find.text('Advanced'), findsOneWidget);
-    expect(find.text('Import from manifest'), findsNothing);
+    expect(find.text('Import'), findsOneWidget);
+    expect(find.text('New pin'), findsNothing);
+    expect(find.text('Pin or import'), findsNothing);
+  });
+
+  /// The deployment and file pin glyphs fill their font box, so at the menu's
+  /// 20 px they drew about 20 px across while the rest drew 14 to 17. And
+  /// Import (once Import from manifest) wore the deployment icon.
+  testWidgets(
+      'the New menu draws its icons at one size, and pinning has its own icon',
+      (tester) async {
+    final website = _drive(
+      ownerAddress: fakeUserJson.walletAddress,
+      privacy: 'public',
+    );
+    final entry = _FolderEntry();
+    when(() => entry.id).thenReturn('root-photos');
+    final folder = _Folder();
+    when(() => folder.folder).thenReturn(entry);
+    final loaded = _Loaded();
+    when(() => loaded.currentDrive).thenReturn(website);
+    when(() => loaded.hasWritePermissions).thenReturn(true);
+    when(() => loaded.driveIsEmpty).thenReturn(false);
+    when(() => loaded.folderInView).thenReturn(folder);
+
+    await pumpMenu(
+      tester,
+      state: loaded,
+      drive: website,
+      currentFolder: folder,
+    );
+    await tester.tap(find.text('Advanced'));
+    await tester.pumpAndSettle();
+
+    Finder iconOf(String name) => find.descendant(
+          of: find.widgetWithText(ArDriveDropdownItemTile, name),
+          matching: find.byType(ArDriveIcon),
+        );
+    IconData glyphOf(String name) =>
+        tester.widget<ArDriveIcon>(iconOf(name)).icon;
+    double drawnSizeOf(String name) => tester
+        .widget<Icon>(
+            find.descendant(of: iconOf(name), matching: find.byType(Icon)))
+        .size!;
+
+    expect(glyphOf('Import'), isNot(glyphOf('New deployment')));
+
+    const edgeToEdge = ['New deployment', 'Import'];
+    final names = [
+      for (final t in tester.widgetList<ArDriveDropdownItemTile>(
+          find.byType(ArDriveDropdownItemTile)))
+        if (t.name != 'Advanced' && t.icon != null) t.name,
+    ];
+    expect(names, containsAll([...edgeToEdge, 'New folder']));
+
+    final labelLefts = <double>{};
+    for (final name in names) {
+      expect(tester.getSize(iconOf(name)), const Size(20, 20), reason: name);
+      expect(drawnSizeOf(name), edgeToEdge.contains(name) ? 16 : 20,
+          reason: name);
+      labelLefts.add(tester.getTopLeft(find.text(name)).dx -
+          tester.getTopLeft(iconOf(name)).dx);
+    }
+    expect(labelLefts, hasLength(1),
+        reason: 'every label sits the same distance from its icon');
   });
 }

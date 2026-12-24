@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="data:,">
+<!-- The publisher writes the title and the optional card meta here, so a link preview works. -->
+<title>Private app</title>
+<!-- Style first, so the page never paints bare. On a root origin the stylesheet is at /_pa/; in a path-form link the bootstrap below finds the manifest root and adds it. -->
+<script>
+(function () {
+  if (/^\/[A-Za-z0-9_-]{43}\//.test(location.pathname)) return;
+  var css = document.createElement('link');
+  css.rel = 'stylesheet';
+  css.href = '/_pa/unlock.css';
+  css.id = 'pa-css';
+  document.head.appendChild(css);
+})();
+</script>
+<noscript><link rel="stylesheet" href="/_pa/unlock.css"></noscript>
+</head>
+<body>
+<!--
+  DOM hooks (loader.js sets data-pa-state on <html>, and `hidden` on the parts):
+    data-pa-state  starting | password | linkonly | link | new-password | new-link | network | broken | unsupported | opening
+    The layout is the viewer's private page screen: ArDrive's mark, the owner's title, one centred column on the page background.
+    data-pa-reason (unsupported) why: no-service-worker, no-crypto, register-<Error>, never-active, not-controlled
+  Every text is set with textContent from the STRINGS table in loader.js.
+-->
+<main id="pa-root">
+  <div class="pa-col">
+    <div class="pa-mark" aria-hidden="true"></div>
+    <h1 id="pa-title" hidden></h1>
+    <div class="pa-gate">
+      <noscript><p id="pa-noscript">This app needs JavaScript to open.</p></noscript>
+
+      <h2 id="pa-heading"></h2>
+      <p id="pa-detail"></p>
+
+      <form id="pa-form" hidden novalidate>
+        <label for="pa-password" id="pa-password-label" class="pa-sr">Password</label>
+        <div class="pa-field">
+          <input id="pa-password" type="password" autocomplete="current-password" aria-describedby="pa-message">
+          <button id="pa-reveal" type="button" aria-label="Show password" aria-pressed="false"><svg class="pa-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><svg class="pa-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 3l18 18M10.6 6.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4.2M6.6 6.7C3.9 8.4 2 12 2 12s3.6 7 10 7a9.7 9.7 0 0 0 4.4-1M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg></button>
+        </div>
+        <p id="pa-message" role="alert"></p>
+        <label class="pa-check" for="pa-remember"><input id="pa-remember" type="checkbox" aria-describedby="pa-remember-hint"> <span id="pa-remember-label">Remember on this device</span></label>
+        <p id="pa-remember-hint" hidden></p>
+        <div id="pa-forget-link-row" aria-live="polite" hidden><button id="pa-forget-link" type="button">Copy forget link</button></div>
+        <button id="pa-submit" type="submit" class="pa-btn pa-primary">Open</button>
+        <p id="pa-footnote"></p>
+      </form>
+
+      <div id="pa-busy" role="status" hidden>
+        <span class="pa-spinner" aria-hidden="true"></span>
+        <span id="pa-busy-label"></span>
+      </div>
+
+      <div id="pa-network" hidden><button id="pa-retry" type="button" class="pa-btn pa-primary">Try again</button></div>
+      <div id="pa-forget-row" hidden><button id="pa-forget" type="button">Forget on this device</button></div>
+      <div id="pa-failed" hidden><button id="pa-reload" type="button" class="pa-btn pa-primary" onclick="location.reload()">Reload</button></div>
+      <div id="pa-unsupported" hidden><button id="pa-copy" type="button" class="pa-btn pa-primary">Copy link</button></div>
+      <div id="pa-copy-fallback" hidden><textarea id="pa-copy-url" rows="4" readonly spellcheck="false" aria-describedby="pa-copy-hint"></textarea><p id="pa-copy-hint"></p></div>
+      <div id="pa-details-row" hidden><button id="pa-details" type="button">Copy details</button></div>
+    </div>
+    <footer id="pa-footer" hidden><a id="pa-footer-link" href="https://ardrive.io" target="_blank" rel="noopener noreferrer"></a></footer>
+  </div>
+</main>
+<script>
+// Where the loader's files are. In a path-form link the manifest is under
+// /<txid>/; on a name or sandbox origin it is the root, and a route of the app
+// may itself start with 43 characters. Only the first has no loader at the root.
+(function () {
+  var seg = location.pathname.match(/^\/([A-Za-z0-9_-]{43})\//);
+  function fail() {
+    // Works without loader.js: plain DOM, its own words.
+    var set = function (id, t) { var e = document.getElementById(id); if (e) e.textContent = t; };
+    set('pa-heading', 'This app could not start');
+    set('pa-detail', 'Reload to try again.');
+    set('pa-footer-link', 'Private on ArDrive');
+    var b = document.getElementById('pa-failed');
+    if (b) b.hidden = false;
+    var f = document.getElementById('pa-footer');
+    if (f) f.hidden = false;
+    var u = document.getElementById('pa-unsupported');
+    if (u) u.hidden = true;
+    var busy = document.getElementById('pa-busy');
+    if (busy) busy.hidden = true;
+    document.documentElement.dataset.paState = 'unsupported';
+    document.documentElement.dataset.paReason = 'loader-missing';
+  }
+  function start(base) {
+    window.__paBase = base;
+    window.__paShared = base !== '/';
+    if (!document.getElementById('pa-css')) {
+      var css = document.createElement('link');
+      css.rel = 'stylesheet';
+      css.href = base + '_pa/unlock.css';
+      document.head.appendChild(css);
+    }
+    ['_pa/core.js', '_pa/loader.js'].forEach(function (src) {
+      var s = document.createElement('script');
+      s.src = base + src;
+      s.async = false;
+      s.onerror = fail;
+      document.head.appendChild(s);
+    });
+    setTimeout(function () { if (!window.__paLoaded) fail(); }, 15000);
+  }
+  if (!seg) return start('/');
+  // Ask under the transaction's own path, never at the root (a gateway has no loader there: a 404 on every load).
+  //  - a script: a path-form link, the base is /<txid>/;
+  //  - a 200 that is not a script (the unlock page answering a route of the app), or a 404 or 410 (nothing at that path):
+  //    a root origin, the base is /;
+  //  - anything else (429, 5xx, another status, a network error) says nothing about which it is: the probe is asked again
+  //    (three tries, 0.4 s and 1.2 s apart), and if it still does not answer the page shows its reload state, never a guess.
+  var tries = 0;
+  function probe() {
+    fetch('/' + seg[1] + '/_pa/loader.js', { method: 'HEAD', cache: 'no-store' }).then(
+      function (r) {
+        if (r.ok) return start(/javascript/i.test(r.headers.get('content-type') || '') ? '/' + seg[1] + '/' : '/');
+        if (r.status === 404 || r.status === 410) return start('/');
+        again();
+      },
+      again
+    );
+  }
+  probe();
+  function again() {
+    if (++tries >= 3) return fail();
+    setTimeout(probe, tries === 1 ? 400 : 1200);
+  }
+})();
+</script>
+</body>
+</html>

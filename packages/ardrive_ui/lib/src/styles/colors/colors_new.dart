@@ -91,10 +91,13 @@ class Primitives {
         solidRed900: const Color(0xffc0151e),
         solidRed1000: const Color(0xff4d080c),
         solidRed1100: const Color(0xff150203),
-        solidGrey50: const Color(0xFFF7F7F7),
-        solidGrey100: const Color(0xFFEBEBEB),
-        solidGrey200: const Color(0xFFDEDEDE),
-        solidGrey300: const Color(0xFFCECECE),
+        // 50 to 300 are surface greys (containers, inputs, disabled fills),
+        // warmed toward the brand red as in the 2021 styleguide's Gallery
+        // (#F1EFF0). The text and icon greys, 400 and up, stay neutral.
+        solidGrey50: const Color(0xFFF8F6F7),
+        solidGrey100: const Color(0xFFEDEAEB),
+        solidGrey200: const Color(0xFFE0DCDE),
+        solidGrey300: const Color(0xFFD1CBCE),
         solidGrey400: const Color(0xFFBABABA),
         solidGrey500: const Color(0xFF8A8A8A),
         solidGrey600: const Color(0xFF666666),
@@ -111,10 +114,13 @@ class Primitives {
         transparent100_4: const Color(0x0abababa),
         transparent900_64: const Color(0xa3080808),
         transparent900_32: const Color(0x51080808),
-        transparent900_16: const Color(0x28080808),
-        transparent900_12: const Color(0x1e080808),
-        transparent900_8: const Color(0x14080808),
-        transparent900_4: const Color(0x0a080808));
+        // Fills and edges laid over light surfaces (secondary buttons,
+        // strokes) share that warmth through a warm base. The scrims, 32 and
+        // 64, stay neutral.
+        transparent900_16: const Color(0x281e000a),
+        transparent900_12: const Color(0x1e1e000a),
+        transparent900_8: const Color(0x141e000a),
+        transparent900_4: const Color(0x0a1e000a));
   }
 
   final Color solidRed100;
@@ -157,6 +163,12 @@ class Primitives {
   final Color transparent900_4;
 }
 
+/// The brand kit's Success colour (https://ardrive.io/brand-kit/). Notices
+/// are neutral boxes: only errors get a coloured box, from the brand reds, the
+/// solidRed primitives. Success keeps its green for the icon and small
+/// accents, such as a copy button's tick.
+const _brandSuccess = Color(0xff18a957);
+
 class ArDriveColorTokens {
   ArDriveColorTokens({
     required this.primitives,
@@ -165,6 +177,9 @@ class ArDriveColorTokens {
     required this.containerL2,
     required this.containerL3,
     required this.containerRed,
+    required this.containerRaised,
+    required this.shadow,
+    required this.scrim,
     required this.textHigh,
     required this.textMid,
     required this.textLow,
@@ -191,48 +206,101 @@ class ArDriveColorTokens {
     required this.iconLow,
     required this.iconMid,
     required this.iconHigh,
+    required this.statusInfoFg,
+    required this.statusInfoContainer,
+    required this.statusInfoStroke,
+    required this.statusWarningFg,
+    required this.statusWarningContainer,
+    required this.statusWarningStroke,
+    required this.statusErrorFg,
+    required this.statusErrorContainer,
+    required this.statusErrorStroke,
+    required this.statusSuccessFg,
+    required this.statusSuccessContainer,
+    required this.statusSuccessStroke,
   });
 
   factory ArDriveColorTokens.darkMode() {
     var primitives = Primitives.darkMode();
+    const containerRaised = Color(0xff1f1f1f);
+    final textHigh = primitives.solidGrey100;
+    final strokeHigh = primitives.transparent100_16;
+    // Text must read at 4.5:1 (WCAG AA) on every surface it can sit on, up to
+    // a selected table row (#2C2C2C), the lightest. text-low was #7D7D7D
+    // (3.39:1 there, 4.36:1 on a dialog) and the reds were #D42C35 and
+    // #DF565D (2.80:1 and 3.74:1). One red for all text: errors, failures
+    // and destructive actions alike.
+    const textLow = Color(0xff939393);
+    final textRed = primitives.solidRed1000;
+    // Placeholders and disabled text: dimmer than text-low, but still read
+    // on a disabled button (2.4:1). #424241 was 1.35:1 there.
+    const textXLow = Color(0xff666666);
 
     return ArDriveColorTokens(
-        primitives: primitives,
-        containerL0: primitives.solidGrey1000,
-        containerL1: primitives.solidGrey900,
-        containerL2: primitives.solidGrey800,
-        containerL3: primitives.solidGrey700,
-        containerRed: primitives.solidRed700,
-        textHigh: primitives.solidGrey100,
-        textMid: primitives.solidGrey200,
-        textLow: primitives.solidGrey300,
-        textXLow: primitives.solidGrey500,
-        textLink: primitives.solidGrey200,
-        textOnPrimary: primitives.solidGrey50,
-        textRed: primitives.solidRed800,
-        strokeLow: primitives.transparent100_8,
-        strokeMid: primitives.transparent100_12,
-        strokeHigh: primitives.transparent100_16,
-        strokeRed: primitives.solidRed600,
-        buttonPrimaryDefault: primitives.solidRed700,
-        buttonPrimaryHover: primitives.solidRed600,
-        buttonPrimaryPress: primitives.solidRed500,
-        buttonDisabled: primitives.solidGrey600,
-        buttonSecondaryDefault: primitives.solidGrey700,
-        buttonSecondaryHover: primitives.solidGrey600,
-        buttonSecondaryPress: primitives.solidGrey500,
-        buttonOutlineDefault: Colors.transparent,
-        buttonOutlineHover: primitives.solidGrey600,
-        buttonOutlinePress: primitives.solidGrey500,
-        inputDefault: primitives.solidGrey900,
-        inputDisabled: primitives.solidGrey800,
-        iconLow: primitives.solidGrey400,
-        iconMid: primitives.solidGrey200,
-        iconHigh: primitives.solidGrey50);
+      primitives: primitives,
+      containerL0: primitives.solidGrey1000,
+      containerL1: primitives.solidGrey900,
+      containerL2: primitives.solidGrey800,
+      containerL3: primitives.solidGrey700,
+      containerRed: primitives.solidRed700,
+      containerRaised: containerRaised,
+      shadow: const Color(0xe60d0d0d),
+      scrim: const Color(0x80000000),
+      textHigh: textHigh,
+      textMid: primitives.solidGrey200,
+      textLow: textLow,
+      textXLow: textXLow,
+      textLink: primitives.solidGrey200,
+      textOnPrimary: primitives.solidGrey50,
+      textRed: textRed,
+      strokeLow: primitives.transparent100_8,
+      strokeMid: primitives.transparent100_12,
+      strokeHigh: strokeHigh,
+      strokeRed: primitives.solidRed600,
+      buttonPrimaryDefault: primitives.solidRed700,
+      buttonPrimaryHover: primitives.solidRed600,
+      buttonPrimaryPress: primitives.solidRed500,
+      buttonDisabled: primitives.solidGrey600,
+      // Translucent, so a secondary button is a shade lighter than whatever
+      // it sits on. It was a solid grey700: the colour of a dialog
+      // (containerL3), where Cancel had no edge at all.
+      buttonSecondaryDefault: primitives.transparent100_8,
+      buttonSecondaryHover: primitives.transparent100_12,
+      buttonSecondaryPress: primitives.transparent100_16,
+      buttonOutlineDefault: Colors.transparent,
+      buttonOutlineHover: primitives.solidGrey600,
+      buttonOutlinePress: primitives.solidGrey500,
+      inputDefault: primitives.solidGrey900,
+      inputDisabled: primitives.solidGrey800,
+      iconLow: primitives.solidGrey400,
+      iconMid: primitives.solidGrey200,
+      iconHigh: primitives.solidGrey50,
+      statusInfoFg: textHigh,
+      statusInfoContainer: containerRaised,
+      statusInfoStroke: strokeHigh,
+      statusWarningFg: textHigh,
+      statusWarningContainer: containerRaised,
+      statusWarningStroke: strokeHigh,
+      statusErrorFg: textRed,
+      statusErrorContainer: primitives.solidRed200,
+      statusErrorStroke: primitives.solidRed400,
+      statusSuccessFg: _brandSuccess,
+      statusSuccessContainer: containerRaised,
+      statusSuccessStroke: strokeHigh,
+    );
   }
 
   factory ArDriveColorTokens.lightMode() {
     var primitives = Primitives.lightMode();
+    const containerRaised = Color(0xffffffff);
+    final textHigh = primitives.solidGrey800;
+    final strokeHigh = primitives.solidGrey300;
+    // Text must read at 4.5:1 (WCAG AA) on every surface it can sit on, down
+    // to a dialog or a selected row (#E0DCDE), the darkest. text-low was
+    // #666666 (4.23:1 there) and text-red #D42C35 (3.67:1). One red for all
+    // text: errors, failures and destructive actions alike.
+    const textLow = Color(0xff616161);
+    final textRed = primitives.solidRed900;
 
     return ArDriveColorTokens(
       primitives: primitives,
@@ -241,22 +309,28 @@ class ArDriveColorTokens {
       containerL2: primitives.solidGrey200,
       containerL3: primitives.solidGrey200,
       containerRed: primitives.solidRed700,
-      textHigh: primitives.solidGrey800,
+      containerRaised: containerRaised,
+      shadow: const Color(0x1a303133),
+      scrim: const Color(0x80000000),
+      textHigh: textHigh,
       textMid: primitives.solidGrey700,
-      textLow: primitives.solidGrey600,
+      textLow: textLow,
       textXLow: primitives.solidGrey500,
       textLink: primitives.solidGrey700,
       textOnPrimary: primitives.solidGrey50,
-      textRed: primitives.solidRed800,
+      textRed: textRed,
       strokeLow: primitives.transparent900_12,
       strokeMid: primitives.transparent900_16,
-      strokeHigh: primitives.solidGrey300,
+      strokeHigh: strokeHigh,
       strokeRed: primitives.solidRed600,
       buttonPrimaryDefault: primitives.solidRed700,
       buttonPrimaryHover: primitives.solidRed600,
       buttonPrimaryPress: primitives.solidRed500,
       buttonDisabled: primitives.solidGrey300,
-      buttonSecondaryDefault: primitives.solidGrey100,
+      // Translucent, so a secondary button is a shade darker than whatever
+      // it sits on. It was a solid grey100: the colour of a card
+      // (containerL1), where the button disappeared.
+      buttonSecondaryDefault: primitives.transparent900_8,
       buttonSecondaryHover: primitives.transparent900_12,
       buttonSecondaryPress: primitives.transparent900_16,
       buttonOutlineDefault: Colors.transparent,
@@ -267,6 +341,20 @@ class ArDriveColorTokens {
       iconLow: primitives.solidGrey500,
       iconMid: primitives.solidGrey600,
       iconHigh: primitives.solidGrey700,
+      statusInfoFg: textHigh,
+      statusInfoContainer: containerRaised,
+      statusInfoStroke: strokeHigh,
+      statusWarningFg: textHigh,
+      statusWarningContainer: containerRaised,
+      statusWarningStroke: strokeHigh,
+      statusErrorFg: textRed,
+      statusErrorContainer: primitives.solidRed100,
+      statusErrorStroke: primitives.solidRed300,
+      // A darker shade of the brand Success hue: the brand value itself is
+      // too light to read on a light container.
+      statusSuccessFg: const Color(0xff11763d),
+      statusSuccessContainer: containerRaised,
+      statusSuccessStroke: strokeHigh,
     );
   }
 
@@ -276,10 +364,29 @@ class ArDriveColorTokens {
   final Color containerL2;
   final Color containerL3;
   final Color containerRed;
+
+  /// A card raised one step above the panel or page it sits on, in both
+  /// themes: white in light, a lifted grey in dark. The L0-L3 levels can't
+  /// say that - L0 is the lightest in the light theme and the darkest in the
+  /// dark one.
+  final Color containerRaised;
+
+  /// A shadow's colour, and the shade under a card's footer: near-black at
+  /// 90% in dark, a grey at 10% in light. The values the old colour set had.
+  final Color shadow;
+
+  /// Dims the page behind a dialog or a bottom sheet: black at 50%, in both
+  /// themes.
+  final Color scrim;
   final Color textHigh;
   final Color textMid;
   final Color textLow;
   final Color textXLow;
+
+  /// The keyboard focus ring. text-mid, which holds 3:1 (WCAG's bar for a
+  /// focus indicator) on every surface up to a selected row; stroke-high,
+  /// a 16% white in dark, read as a faint tint.
+  Color get focusRing => textMid;
   final Color textLink;
   final Color textOnPrimary;
   final Color textRed;
@@ -302,4 +409,26 @@ class ArDriveColorTokens {
   final Color iconLow;
   final Color iconMid;
   final Color iconHigh;
+
+  /// Status colours, for notices and other messages that carry a meaning:
+  /// info, warning, error and success. Fg colours the icon and any emphasis,
+  /// Container fills the surface behind it and Stroke draws its edge. Body
+  /// text on a status container stays [textHigh].
+  ///
+  /// Only error has a coloured box, from the brand reds. Info, warning and
+  /// success are neutral boxes, a raised surface with its edge, and each
+  /// type's icon carries the meaning. Success keeps the brand Success green
+  /// as its Fg, for its icon and small accents.
+  final Color statusInfoFg;
+  final Color statusInfoContainer;
+  final Color statusInfoStroke;
+  final Color statusWarningFg;
+  final Color statusWarningContainer;
+  final Color statusWarningStroke;
+  final Color statusErrorFg;
+  final Color statusErrorContainer;
+  final Color statusErrorStroke;
+  final Color statusSuccessFg;
+  final Color statusSuccessContainer;
+  final Color statusSuccessStroke;
 }

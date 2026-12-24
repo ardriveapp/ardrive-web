@@ -285,13 +285,21 @@ class CryptoTopupPaymentSucceeded extends CryptoTopupEvent {
   final String txId;
   final BigInt creditsAdded;
 
+  /// What was paid with, and the quote it was paid at when known (a resumed
+  /// payment may not have one). They travel with the event because the
+  /// flow's own fields can change while a payment is in flight.
+  final CryptoToken token;
+  final CryptoQuote? quote;
+
   const CryptoTopupPaymentSucceeded({
     required this.txId,
     required this.creditsAdded,
+    required this.token,
+    this.quote,
   });
 
   @override
-  List<Object?> get props => [txId, creditsAdded];
+  List<Object?> get props => [txId, creditsAdded, token, quote];
 }
 
 /// Payment failed
@@ -301,15 +309,20 @@ class CryptoTopupPaymentFailed extends CryptoTopupEvent {
   final bool canRetry;
   final bool isUserRejected;
 
+  /// Set when the failure is known to be something other than a failed
+  /// transaction, such as a quote that expired before anything was sent.
+  final CryptoTopupErrorType? errorType;
+
   const CryptoTopupPaymentFailed({
     required this.error,
     this.txId,
     this.canRetry = true,
     this.isUserRejected = false,
+    this.errorType,
   });
 
   @override
-  List<Object?> get props => [error, txId, canRetry, isUserRejected];
+  List<Object?> get props => [error, txId, canRetry, isUserRejected, errorType];
 }
 
 /// Retry a pending transaction

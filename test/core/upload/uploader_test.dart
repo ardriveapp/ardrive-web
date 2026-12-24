@@ -7,6 +7,7 @@ import 'package:ardrive/blocs/upload/upload_handles/handles.dart';
 import 'package:ardrive/core/upload/cost_calculator.dart';
 import 'package:ardrive/core/upload/uploader.dart';
 import 'package:ardrive/turbo/models/turbo_free_allowance.dart';
+import 'package:ardrive/entities/file_entity.dart';
 import 'package:ardrive/entities/profile_types.dart';
 import 'package:ardrive/models/database/database.dart';
 import 'package:ardrive/services/config/selected_gateway.dart';
@@ -29,6 +30,8 @@ class MockBundleUploader extends Mock implements BundleUploader {}
 class MockFileV2Uploader extends Mock implements FileV2Uploader {}
 
 class MockBundleUploadHandle extends Mock implements BundleUploadHandle {}
+
+class MockDataItem extends Mock implements DataItem {}
 
 class MockFileV2UploadHandle extends Mock implements FileV2UploadHandle {}
 
@@ -275,6 +278,9 @@ void main() {
       when(() => uploadCostEstimateCalculatorForAR.calculateCost(
               totalSize: any(named: 'totalSize')))
           .thenAnswer((_) async => mockUploadCostEstimateAR);
+      registerFallbackValue(<int>[]);
+      when(() => uploadCostEstimateCalculatorForAR.calculateCostOfTransactions(
+          any())).thenAnswer((_) async => mockUploadCostEstimateAR);
       when(() => turboUploadCostCalculator.calculateCost(
               totalSize: any(named: 'totalSize')))
           .thenAnswer((_) async => mockUploadCostEstimateTurbo);
@@ -296,6 +302,10 @@ void main() {
           mockFile,
           mockFile2,
         ]);
+        when(() => mockFile.entity)
+            .thenReturn(FileEntity(dataContentType: 'text/plain'));
+        when(() => mockFile2.entity)
+            .thenReturn(FileEntity(dataContentType: 'text/plain'));
 
         when(() => uploadPlan.bundleUploadHandles).thenReturn([mockBundle]);
 
@@ -478,8 +488,8 @@ void main() {
         });
 
         test(
-            'falls back to size-only free when the allowance is unknown, so an '
-            'unreachable endpoint never forces the user to pay', () async {
+            'is not free when the allowance is unknown: the review shows the '
+            'price rather than promise free on a guess', () async {
           when(() => turboBalanceRetriever.getFreeAllowance(any()))
               .thenAnswer((_) async => const TurboFreeAllowance.unknown());
 
@@ -489,9 +499,69 @@ void main() {
             uploadPlanForTurbo: uploadPlan,
           );
 
-          expect(result.isFreeUploadPossibleUsingTurbo, isTrue);
+          expect(result.isFreeUploadPossibleUsingTurbo, isFalse);
+          expect(result.freeStatus, FreeUploadStatus.unknown);
           expect(result.isFreeAllowanceExhausted, isFalse,
               reason: '"could not check" must not be reported as "used up"');
+          // 500 credits cover the 400 it costs, so Turbo still pays.
+          expect(result.defaultPaymentMethod, UploadMethod.turbo);
+        });
+
+        test('a data item asks Turbo again after a failed lookup', () async {
+          final dataItem = MockDataItem();
+          when(dataItem.getSize).thenReturn(100);
+          when(() => turboBalanceRetriever.getBalanceAndPaidBy(any()))
+              .thenThrow(Exception('error'));
+          final failed = await uploadPaymentEvaluator
+              .getUploadPaymentInfoForEntities(dataItem: dataItem);
+          expect(failed.isTurboAvailable, isFalse);
+
+          when(() => turboBalanceRetriever.getBalanceAndPaidBy(any()))
+              .thenAnswer((_) async =>
+                  TurboBalanceInterface(paidBy: [], balance: BigInt.from(500)));
+          final again = await uploadPaymentEvaluator
+              .getUploadPaymentInfoForEntities(dataItem: dataItem);
+          expect(again.isTurboAvailable, isTrue);
+        });
+
+        group('a single data item (manifest)', () {
+          Future<UploadPaymentInfo> info() {
+            final dataItem = MockDataItem();
+            when(dataItem.getSize).thenReturn(100);
+            return uploadPaymentEvaluator.getUploadPaymentInfoForEntities(
+              dataItem: dataItem,
+            );
+          }
+
+          test('is not free when the allowance is unknown', () async {
+            when(() => turboBalanceRetriever.getFreeAllowance(any()))
+                .thenAnswer((_) async => const TurboFreeAllowance.unknown());
+
+            final result = await info();
+
+            expect(result.freeStatus, FreeUploadStatus.unknown);
+            expect(result.isFreeUploadPossibleUsingTurbo, isFalse);
+            expect(result.isFreeAllowanceExhausted, isFalse);
+          });
+
+          test('is free when a known allowance covers it', () async {
+            when(() => turboBalanceRetriever.getFreeAllowance(any()))
+                .thenAnswer((_) async => TurboFreeAllowance.bytes(1000000));
+
+            final result = await info();
+
+            expect(result.freeStatus, FreeUploadStatus.free);
+          });
+
+          test('is used up when the known allowance is gone', () async {
+            when(() => turboBalanceRetriever.getFreeAllowance(any()))
+                .thenAnswer((_) async => const TurboFreeAllowance.disabled());
+
+            final result = await info();
+
+            expect(result.freeStatus, FreeUploadStatus.allowanceUsedUp);
+            expect(result.isFreeAllowanceExhausted, isTrue);
+          });
         });
 
         test(
@@ -696,6 +766,13 @@ void main() {
 
           // the payment method must be AR
           expect(result.defaultPaymentMethod, equals(UploadMethod.ar));
+
+          // A balance nobody could read is not a zero balance.
+          expect(result.turboUnreachable, isTrue);
+
+          when(() => turboBalanceRetriever.getBalanceAndPaidBy(any()))
+              .thenAnswer((_) async =>
+                  TurboBalanceInterface(paidBy: [], balance: BigInt.from(500)));
         });
 
         test('isTurboAvailable returns false when calculateCost throws',
@@ -720,6 +797,25 @@ void main() {
 
           // the payment method must be AR
           expect(result.defaultPaymentMethod, equals(UploadMethod.ar));
+
+          // The zero estimate stands in for a price nobody could read.
+          expect(result.turboUnreachable, isTrue);
+
+          // Trying again once Turbo answers brings it back: a failure used
+          // to keep Turbo off for the rest of the session.
+          when(() => turboUploadCostCalculator.calculateCost(
+                  totalSize: any(named: 'totalSize')))
+              .thenAnswer((_) async => mockUploadCostEstimateTurbo);
+
+          final again =
+              await uploadPaymentEvaluator.getUploadPaymentInfoForUploadPlans(
+            uploadPlanForAR: uploadPlan,
+            uploadPlanForTurbo: uploadPlan,
+          );
+
+          expect(again.isTurboAvailable, isTrue);
+          expect(again.turboUnreachable, isFalse);
+          expect(again.turboCostEstimate, mockUploadCostEstimateTurbo);
         });
       });
 
@@ -737,6 +833,10 @@ void main() {
           when(() => uploadPlan.bundleUploadHandles).thenReturn([mockBundle]);
 
           when(() => mockFile.size).thenReturn(501);
+          when(() => mockFile.entity)
+              .thenReturn(FileEntity(dataContentType: 'text/plain'));
+          when(() => mockFile2.entity)
+              .thenReturn(FileEntity(dataContentType: 'text/plain'));
 
           // limit of 500
           when(() => mockBundle.computeBundleSize())
@@ -763,6 +863,9 @@ void main() {
           // balance 100
           when(() => turboBalanceRetriever.getBalance(any()))
               .thenAnswer((_) async => BigInt.from(500));
+          when(() => turboBalanceRetriever.getBalanceAndPaidBy(any()))
+              .thenAnswer((_) async =>
+                  TurboBalanceInterface(paidBy: [], balance: BigInt.from(500)));
 
           final result =
               await uploadPaymentEvaluator.getUploadPaymentInfoForUploadPlans(
@@ -793,6 +896,9 @@ void main() {
           // balance 100
           when(() => turboBalanceRetriever.getBalance(any()))
               .thenAnswer((_) async => BigInt.from(100));
+          when(() => turboBalanceRetriever.getBalanceAndPaidBy(any()))
+              .thenAnswer((_) async =>
+                  TurboBalanceInterface(paidBy: [], balance: BigInt.from(100)));
 
           when(() => turboUploadCostCalculator.calculateCost(
                   totalSize: any(named: 'totalSize')))
@@ -819,6 +925,59 @@ void main() {
           expect(result.isFreeUploadPossibleUsingTurbo, isFalse);
         });
 
+        test(
+            'prices each transaction paid from the wallet on its own, never '
+            'their total as one', () async {
+          final other = MockBundleUploadHandle();
+          when(() => other.fileDataItemUploadHandles).thenReturn([]);
+          when(() => other.computeBundleSize()).thenAnswer((_) async => 400);
+          when(() => mockBundle.computeBundleSize())
+              .thenAnswer((_) async => 300);
+          when(() => uploadPlan.bundleUploadHandles)
+              .thenReturn([mockBundle, other]);
+          when(() => uploadPlan.fileV2UploadHandles).thenReturn({});
+          clearInteractions(uploadCostEstimateCalculatorForAR);
+
+          final result =
+              await uploadPaymentEvaluator.getUploadPaymentInfoForUploadPlans(
+            uploadPlanForAR: uploadPlan,
+            uploadPlanForTurbo: uploadPlan,
+          );
+
+          final priced = verify(() => uploadCostEstimateCalculatorForAR
+              .calculateCostOfTransactions(captureAny())).captured.single;
+          expect(priced, [300, 400]);
+          verifyNever(() => uploadCostEstimateCalculatorForAR.calculateCost(
+              totalSize: any(named: 'totalSize')));
+          expect(result.arCostEstimate, mockUploadCostEstimateAR);
+        });
+
+        test(
+            'has no wallet price when any transaction cannot be priced, '
+            'never a total missing one', () async {
+          when(() => mockBundle.computeBundleSize())
+              .thenAnswer((_) async => 300);
+          when(() => uploadPlan.bundleUploadHandles).thenReturn([mockBundle]);
+          when(() => uploadPlan.fileV2UploadHandles).thenReturn({});
+          when(() => uploadCostEstimateCalculatorForAR
+                  .calculateCostOfTransactions(any()))
+              .thenThrow(Exception('gateway down'));
+
+          try {
+            final result =
+                await uploadPaymentEvaluator.getUploadPaymentInfoForUploadPlans(
+              uploadPlanForAR: uploadPlan,
+              uploadPlanForTurbo: uploadPlan,
+            );
+
+            expect(result.arCostEstimate.totalCost, BigInt.zero);
+          } finally {
+            when(() => uploadCostEstimateCalculatorForAR
+                    .calculateCostOfTransactions(any()))
+                .thenAnswer((_) async => mockUploadCostEstimateAR);
+          }
+        });
+
         test('returns the expected UploadPaymentInfo', () async {
           when(() => uploadCostEstimateCalculatorForAR.calculateCost(
                   totalSize: any(named: 'totalSize')))
@@ -830,6 +989,9 @@ void main() {
           when(() => uploadPlan.bundleUploadHandles).thenReturn([mockBundle]);
           when(() => turboBalanceRetriever.getBalance(any()))
               .thenAnswer((_) async => BigInt.from(500));
+          when(() => turboBalanceRetriever.getBalanceAndPaidBy(any()))
+              .thenAnswer((_) async =>
+                  TurboBalanceInterface(paidBy: [], balance: BigInt.from(500)));
 
           final result =
               await uploadPaymentEvaluator.getUploadPaymentInfoForUploadPlans(
@@ -857,6 +1019,9 @@ void main() {
           // balance 100
           when(() => turboBalanceRetriever.getBalance(any()))
               .thenAnswer((_) async => BigInt.from(100));
+          when(() => turboBalanceRetriever.getBalanceAndPaidBy(any()))
+              .thenAnswer((_) async =>
+                  TurboBalanceInterface(paidBy: [], balance: BigInt.from(100)));
 
           when(() => turboUploadCostCalculator.calculateCost(
                   totalSize: any(named: 'totalSize')))
@@ -1117,7 +1282,6 @@ AppConfig getFakeConfig() => AppConfig(
       allowedDataItemSizeForTurbo: 500,
       stripePublishableKey: '',
       useTurboUpload: true,
-      useTurboPayment: true,
       arweaveGatewayForDataRequest: const SelectedGateway(
         label: 'Turbo Gateway',
         url: 'https://turbo-gateway.com',
@@ -1128,7 +1292,6 @@ AppConfig getFakeConfigForDisabledTurbo() => AppConfig(
       allowedDataItemSizeForTurbo: 500,
       stripePublishableKey: '',
       useTurboUpload: false,
-      useTurboPayment: false,
       arweaveGatewayForDataRequest: const SelectedGateway(
         label: 'Turbo Gateway',
         url: 'https://turbo-gateway.com',

@@ -50,20 +50,26 @@ class _FakeRetry extends GraphQLRetry {
   }
 }
 
-_Tx _tx(String id, {required String size, String? contentType}) => _Tx()
-  ..id = id
-  ..owner =
-      (InfoOfTransactionsToBePinned$Query$TransactionConnection$TransactionEdge$Transaction$Owner()
-        ..address = 'owner')
-  ..tags = [
-    if (contentType != null)
-      InfoOfTransactionsToBePinned$Query$TransactionConnection$TransactionEdge$Transaction$Tag()
-        ..name = 'Content-Type'
-        ..value = contentType,
-  ]
-  ..data =
-      (InfoOfTransactionsToBePinned$Query$TransactionConnection$TransactionEdge$Transaction$MetaData()
-        ..size = size);
+_Tx _tx(String id,
+        {required String size, String? contentType, String? cipher}) =>
+    _Tx()
+      ..id = id
+      ..owner =
+          (InfoOfTransactionsToBePinned$Query$TransactionConnection$TransactionEdge$Transaction$Owner()
+            ..address = 'owner')
+      ..tags = [
+        if (contentType != null)
+          InfoOfTransactionsToBePinned$Query$TransactionConnection$TransactionEdge$Transaction$Tag()
+            ..name = 'Content-Type'
+            ..value = contentType,
+        if (cipher != null)
+          InfoOfTransactionsToBePinned$Query$TransactionConnection$TransactionEdge$Transaction$Tag()
+            ..name = 'Cipher'
+            ..value = cipher,
+      ]
+      ..data =
+          (InfoOfTransactionsToBePinned$Query$TransactionConnection$TransactionEdge$Transaction$MetaData()
+            ..size = size);
 
 /// Importing from a manifest needs each file's size and content type. The
 /// gateway's index can refuse the GraphQL that asks for them (#2222); the data
@@ -126,6 +132,18 @@ void main() {
     expect(batches.single['a']?.contentType, 'text/html');
     expect(batches.single['b']?.size, 20);
     expect(batches.single['b']?.contentType, isNull);
+    expect(batches.single['a']?.encrypted, isFalse);
+  });
+
+  test('data with a Cipher tag is encrypted', () async {
+    final service = serviceWith(
+      _FakeRetry((ids) => [_tx('a', size: '10', cipher: 'AES256-GCM')]),
+      neverAsked,
+    );
+
+    final batches = await service.getSizeAndTypeOfDataTxs(['a']).toList();
+
+    expect(batches.single['a']?.encrypted, isTrue);
   });
 
   test('a batch GraphQL refuses is answered from the gateway headers',

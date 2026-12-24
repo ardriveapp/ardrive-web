@@ -1,0 +1,12 @@
+-- Where each item lives on Arweave: its bundle, the transaction at the top of
+-- its chain and its offsets. One row per item ID, for every kind of item, shared
+-- by all drives. A hint, never trusted: docs/drive-state/ITEM_LOCATIONS.md.
+CREATE TABLE item_locations (
+    id TEXT NOT NULL PRIMARY KEY,
+    bundledIn TEXT,
+    rootTxId TEXT NOT NULL,
+    rootOffset INTEGER NOT NULL,
+    size INTEGER NOT NULL,
+    weaveOffset INTEGER,
+    verified BOOLEAN NOT NULL DEFAULT FALSE
+) As ItemLocation;

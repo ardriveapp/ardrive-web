@@ -1,15 +1,17 @@
+import 'package:ardrive/account/presentation/account_page.dart';
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:ardrive/authentication/ardrive_auth.dart';
+import 'package:ardrive/device_unlock/data/device_tabs.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
-import 'package:ardrive/components/copy_button.dart';
 import 'package:ardrive/models/daos/daos.dart';
-import 'package:ardrive/components/graphql_endpoint_dialog.dart';
-import 'package:ardrive/components/turbo_url_dialog.dart';
+import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive/components/icon_theme_switcher.dart';
 import 'package:ardrive/components/wallet_gradient_avatar.dart';
-import 'package:ardrive/components/truncated_address.dart';
 import 'package:ardrive/entities/profile_types.dart';
-import 'package:ardrive/gar/domain/repositories/gar_repository.dart';
-import 'package:ardrive/gar/presentation/widgets/gateway_input_modal.dart';
+import 'package:ardrive/locked_drives/domain/drive_unlock_session.dart';
+import 'package:ardrive/locked_drives/domain/locked_drive.dart';
 import 'package:ardrive/pages/drive_detail/components/hover_widget.dart';
 import 'package:ardrive/permanence/permanence_cache.dart';
 import 'package:ardrive/permanence/permanence_panel.dart';
@@ -18,30 +20,21 @@ import 'package:ardrive/services/arweave/arweave_service.dart';
 import 'package:ardrive/utils/local_key_value_store.dart';
 import 'package:ardrive/services/config/config.dart';
 import 'package:ardrive/services/config/config_service.dart';
-import 'package:ardrive/utils/constants.dart';
 import 'package:ardrive/turbo/services/payment_service.dart';
-import 'package:ardrive/components/help_info_modals.dart';
-import 'package:ardrive/utils/show_general_dialog.dart';
 import 'package:ardrive/turbo/topup/blocs/turbo_balance/turbo_balance_cubit.dart';
 import 'package:ardrive/turbo/topup/views/topup_modal.dart';
 import 'package:ardrive/turbo/utils/utils.dart';
 import 'package:ardrive/user/user.dart';
 import 'package:ardrive/user/balance/user_balance_bloc.dart';
-import 'package:ardrive/user/download_wallet/download_wallet_modal.dart';
 import 'package:ardrive/user/name/presentation/bloc/profile_name_bloc.dart';
-import 'package:ardrive/user/repositories/user_preferences_repository.dart';
-import 'package:ardrive/user/user_preferences.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/open_urls.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive/utils/truncate_string.dart';
-import 'package:ardrive_http/ardrive_http.dart';
-import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
-import 'package:ario_sdk/ario_sdk.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:responsive_builder/responsive_builder.dart';
+import 'package:rxdart/rxdart.dart';
 import 'package:ardrive/pages/app_router_delegate.dart';
 
 class ProfileCard extends StatefulWidget {
@@ -70,14 +63,114 @@ class _ProfileCardState extends State<ProfileCard> {
   /// this, rather than a scan of every revision.
   _AccountStats? _countedStats;
   String? _countedStatsKey;
+  String? _countedVersion;
+
+  /// Raised each time the watch reports a change. The version alone can't
+  /// say whether the cache is current: it can come back to a value it had
+  /// before while what it counts has changed, so a count started before a
+  /// change must not be kept.
+  int _statsGeneration = 0;
+
+  /// Counts again while the card is open, whenever what it counts changes.
+  /// Opening the card alone was not enough: a sync can say it is done while
+  /// the gateway is still confirming its files, and the card went on reading
+  /// "0 files" until it was closed and opened again.
+  StreamSubscription<String>? _permanentDataChanges;
+
+  /// What the totals wait on besides the data itself: which drives are
+  /// synced here, and which are locked. Either can change with no write the
+  /// permanent-data watch sees, such as an empty drive's first sync.
+  StreamSubscription<Object>? _coverageChanges;
+
+  @override
+  void dispose() {
+    _permanentDataChanges?.cancel();
+    _coverageChanges?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     return BlocBuilder<ProfileCubit, ProfileState>(
-      builder: (context, state) => state is ProfileLoggedIn
-          ? _loggedInView(context)
-          : _notLoggedInView(context),
+      builder: (context, state) {
+        _followPermanentData(state is ProfileLoggedIn && _showProfileCard);
+
+        return state is ProfileLoggedIn
+            ? _loggedInView(context)
+            : _notLoggedInView(context);
+      },
     );
+  }
+
+  /// Watches only while the card is open: the version is re-read on every
+  /// write to the tables it reads, which during a sync is every batch.
+  void _followPermanentData(bool follow) {
+    if (!follow) {
+      _permanentDataChanges?.cancel();
+      _permanentDataChanges = null;
+      _coverageChanges?.cancel();
+      _coverageChanges = null;
+      return;
+    }
+
+    if (_permanentDataChanges != null) return;
+
+    DriveUnlockSession? session;
+    try {
+      session = context.read<DriveUnlockSession>();
+    } catch (_) {
+      // No session provided: no drive is known to be locked.
+    }
+    // Each stream's first value is what the card is counting from as it
+    // opens; only a change after that recounts.
+    _coverageChanges = Rx.merge<Object>([
+      context
+          .read<DriveDao>()
+          .watchDriveIdsSyncedHere()
+          .map((ids) => (ids.toList()..sort()).join('|'))
+          .distinct()
+          .skip(1),
+      if (session != null) session.lockedDrives.skip(1),
+    ])
+        .throttleTime(
+          const Duration(seconds: 1),
+          leading: true,
+          trailing: true,
+        )
+        .listen((_) => _recount());
+
+    var isFirst = true;
+    _permanentDataChanges = context
+        .read<DriveDao>()
+        .watchPermanentDataVersion()
+        .distinct()
+        // A recount scans every revision, so at most one a second, and
+        // always one after the last change.
+        .throttleTime(
+          const Duration(seconds: 1),
+          leading: true,
+          trailing: true,
+        )
+        .listen((version) {
+      // The first value is what the card counted from when it opened, unless
+      // a change landed in between: skipping it then lost the only notice of
+      // that change.
+      final isOpeningValue = isFirst && version == _countedVersion;
+      isFirst = false;
+      if (isOpeningValue) return;
+      _recount();
+    });
+  }
+
+  /// Drops the counted statistics, so the open card counts them again.
+  void _recount() {
+    if (!mounted) return;
+    setState(() {
+      _statsGeneration++;
+      _countedStats = null;
+      _countedStatsKey = null;
+      _accountStatsFuture = null;
+    });
   }
 
   Widget _notLoggedInView(BuildContext context) {
@@ -127,6 +220,7 @@ class _ProfileCardState extends State<ProfileCard> {
     final walletAddress = state.user.displayAddress;
 
     return ArDriveOverlay(
+      animate: true,
       onVisibleChange: (visible) {
         if (!visible) {
           setState(() {
@@ -135,6 +229,11 @@ class _ProfileCardState extends State<ProfileCard> {
         }
       },
       visible: _showProfileCard,
+      // On a phone the card is a full-height sheet over the page, so the page
+      // dims behind it as behind any sheet.
+      barrierColor: isMobile
+          ? ArDriveTheme.of(context).themeData.colorTokens.scrim
+          : null,
       anchor: Aligned(
         follower: Alignment.topRight,
         target: isMobile ? Alignment.bottomRight : Alignment.topRight,
@@ -161,6 +260,7 @@ class _ProfileCardState extends State<ProfileCard> {
       width: 281,
       height: isMobile ? double.infinity : null,
       borderRadius: isMobile ? 0 : null,
+      border: isMobile ? null : ArDriveCard.menuEdge(context),
       boxShadow: BoxShadowCard.shadow80,
       content: Container(
         color: ArDriveTheme.of(context).themeData.dropdownTheme.backgroundColor,
@@ -192,230 +292,71 @@ class _ProfileCardState extends State<ProfileCard> {
             _buildBalanceSection(context, state),
             const SizedBox(height: 8),
             const Divider(height: 1, indent: 16, endIndent: 16),
-            ArDriveAccordion(
-              backgroundColor: Colors.transparent,
-              automaticallyCloseWhenOpenAnotherItem: true,
-              children: [
-                ArDriveAccordionItem(
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        state.user.sourceWalletAddress != null
-                            ? 'Wallets'
-                            : 'Wallet',
-                        style: typography.paragraphNormal(
-                          fontWeight: ArFontWeight.semiBold,
-                        ),
-                      ),
-                      if (state.user.sourceWalletAddress != null) ...[
-                        const SizedBox(width: 4),
-                        GestureDetector(
-                          onTap: () {
-                            setState(() {
-                              _showProfileCard = false;
-                            });
-                            showArDriveDialog(
-                              context,
-                              content: ArDriveStandardModalNew(
-                                hasCloseButton: true,
-                                title: 'About your wallets',
-                                description:
-                                    'Your ${state.user.sourceWalletAddress!.startsWith('0x') ? 'Ethereum' : 'Solana'} wallet is used to sign in. '
-                                    'A unique Arweave wallet is automatically derived from it to store your data permanently on the Arweave network.\n\n'
-                                    'Your Arweave wallet is deterministic — it will always be the same when you sign in with the same ${state.user.sourceWalletAddress!.startsWith('0x') ? 'Ethereum' : 'Solana'} wallet.\n\n'
-                                    'Never share your wallet private keys with anyone.',
-                              ),
-                            );
-                          },
-                          child: MouseRegion(
-                            cursor: SystemMouseCursors.click,
-                            child: Icon(
-                              Icons.info_outline,
-                              size: 14,
-                              color: colorTokens.textLow,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  _buildWalletSettingsItems(context, state),
-                ),
-                ArDriveAccordionItem(
+            _ProfileMenuRow(
+              key: const Key('profileAccountAndSecurity'),
+              label: appLocalizationsOf(context).accountAndSecurity,
+              icon: ArDriveIcons.carretRight(
+                size: 21,
+                color: colorTokens.iconMid,
+              ),
+              onTap: () {
+                setState(() {
+                  _showProfileCard = false;
+                });
+                context.read<AppRouterDelegate>().showAccount();
+              },
+            ),
+            const Divider(height: 1, indent: 16, endIndent: 16),
+            _ProfileMenuRow(
+              key: const Key('profileBilling'),
+              label: appLocalizationsOf(context).billing,
+              icon: ArDriveIcons.carretRight(
+                size: 21,
+                color: colorTokens.iconMid,
+              ),
+              onTap: () {
+                setState(() {
+                  _showProfileCard = false;
+                });
+                context.read<AppRouterDelegate>().showBilling();
+              },
+            ),
+            const Divider(height: 1, indent: 16, endIndent: 16),
+            _ProfileMenuRow(
+              key: const Key('profileSettings'),
+              label: appLocalizationsOf(context).settingsPageTitle,
+              icon: ArDriveIcons.carretRight(
+                size: 21,
+                color: colorTokens.iconMid,
+              ),
+              onTap: () {
+                setState(() {
+                  _showProfileCard = false;
+                });
+                context.read<AppRouterDelegate>().showSettings();
+              },
+            ),
+            const Divider(height: 1, indent: 16, endIndent: 16),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
                   Text(
-                    'Settings',
+                    appLocalizationsOf(context).settingsTheme,
                     style: typography.paragraphNormal(
                       fontWeight: ArFontWeight.semiBold,
                     ),
                   ),
-                  [
-                    const SizedBox(height: 8),
-                    _ProfileMenuAccordionItem(
-                      text: 'Switch gateway',
-                      onTap: () {
-                        setState(() {
-                          _showProfileCard = false;
-                        });
-                        _showGatewayInputDialog(
-                          context,
-                          onSave: (newGatewayUrl) async {
-                            final cs = context.read<ConfigService>();
-                            final garRepository = GarRepositoryImpl(
-                              configService: cs,
-                              arweave: context.read<ArweaveService>(),
-                              arioSDK: ArioSDKFactory().create(),
-                              http: ArDriveHTTP(),
-                            );
-                            await garRepository
-                                .updateCustomGateway(newGatewayUrl);
-                          },
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 8),
-                    _ProfileMenuAccordionItem(
-                      text: 'Switch GraphQL server',
-                      onTap: () {
-                        setState(() {
-                          _showProfileCard = false;
-                        });
-                        _showGQLServerDialog(context);
-                      },
-                    ),
-                    const SizedBox(height: 8),
-                    _ProfileMenuAccordionItem(
-                      text: 'Switch Turbo services',
-                      onTap: () {
-                        setState(() {
-                          _showProfileCard = false;
-                        });
-                        _showTurboUrlDialog(context);
-                      },
-                    ),
-                    const SizedBox(height: 8),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: ArDriveToggleSwitch(
-                        alignRight: true,
-                        value: context.read<ConfigService>().config.autoSync,
-                        text: 'Automatic sync',
-                        textStyle: typography.paragraphNormal(
-                          fontWeight: ArFontWeight.semiBold,
-                          color: colorTokens.textMid,
-                        ),
-                        onChanged: (value) {
-                          final config = context.read<ConfigService>().config;
-                          context.read<ConfigService>().updateAppConfig(
-                                config.copyWith(autoSync: value),
-                              );
-                        },
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: StreamBuilder<UserPreferences>(
-                        stream:
-                            context.read<UserPreferencesRepository>().watch(),
-                        builder: (context, snapshot) {
-                          final repo =
-                              context.read<UserPreferencesRepository>();
-                          final syncAllDrivesOnLogin = snapshot
-                                  .data?.syncAllDrivesOnLogin ??
-                              repo.currentPreferences?.syncAllDrivesOnLogin ??
-                              false;
-                          return ArDriveToggleSwitch(
-                            alignRight: true,
-                            value: syncAllDrivesOnLogin,
-                            text: appLocalizationsOf(context)
-                                .syncAllDrivesOnLogin,
-                            textStyle: typography.paragraphNormal(
-                              fontWeight: ArFontWeight.semiBold,
-                              color: colorTokens.textMid,
-                            ),
-                            onChanged: (value) {
-                              context
-                                  .read<UserPreferencesRepository>()
-                                  .saveSyncAllDrivesOnLogin(value);
-                            },
-                          );
-                        },
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: ArDriveToggleSwitch(
-                        alignRight: true,
-                        value: context
-                            .read<ConfigService>()
-                            .config
-                            .uploadThumbnails,
-                        text: 'Upload with thumbnails',
-                        textStyle: typography.paragraphNormal(
-                          fontWeight: ArFontWeight.semiBold,
-                          color: colorTokens.textMid,
-                        ),
-                        onChanged: (value) {
-                          final config = context.read<ConfigService>().config;
-                          context.read<ConfigService>().updateAppConfig(
-                                config.copyWith(uploadThumbnails: value),
-                              );
-                        },
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: ArDriveToggleSwitch(
-                        alignRight: true,
-                        value: context
-                            .read<ConfigService>()
-                            .config
-                            .enableSyncFromSnapshot,
-                        text: 'Sync from snapshots',
-                        textStyle: typography.paragraphNormal(
-                          fontWeight: ArFontWeight.semiBold,
-                          color: colorTokens.textMid,
-                        ),
-                        onChanged: (value) {
-                          final config = context.read<ConfigService>().config;
-                          context.read<ConfigService>().updateAppConfig(
-                                config.copyWith(enableSyncFromSnapshot: value),
-                              );
-                        },
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            'Theme',
-                            style: typography.paragraphNormal(
-                              fontWeight: ArFontWeight.semiBold,
-                              color: colorTokens.textMid,
-                            ),
-                          ),
-                          IconThemeSwitcher(
-                            color: colorTokens.iconHigh,
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                ),
-              ],
+                  IconThemeSwitcher(
+                    color: colorTokens.iconHigh,
+                  ),
+                ],
+              ),
             ),
-            // Help, then logout — the two things that are about the account
-            // rather than about a drive. Help moved here from the top bar,
-            // whose slot the way home now holds: that slot is the only one
-            // present on both breakpoints, and the drives list had no door at
-            // all on a phone once the sidebar entry came out.
+            // Help, then logout: about the account rather than a drive. Help
+            // moved here from the top bar, whose slot the way home now holds.
+            // Forget all on this device moved to Account and security.
             const Divider(height: 1, indent: 16, endIndent: 16),
             _ProfileMenuRow(
               label: appLocalizationsOf(context).help,
@@ -468,7 +409,13 @@ class _ProfileCardState extends State<ProfileCard> {
     if (_accountStatsFuture == null ||
         _accountStatsForWallet != walletAddress) {
       _accountStatsForWallet = walletAddress;
-      _accountStatsFuture = _getAccountStats(driveDao, walletAddress);
+      DriveUnlockSession? session;
+      try {
+        session = context.read<DriveUnlockSession>();
+      } catch (_) {
+        // No session provided: no drive is known to be locked.
+      }
+      _accountStatsFuture = _getAccountStats(driveDao, walletAddress, session);
     }
 
     return FutureBuilder<_AccountStats>(
@@ -497,12 +444,19 @@ class _ProfileCardState extends State<ProfileCard> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Text(
-                  [
+                _StatsLine(
+                  parts: [
                     permanenceCount(stats.driveCount, 'drive'),
-                    permanenceCount(stats.fileCount, 'file'),
-                    formatPermanenceSize(stats.permanentBytes),
-                  ].join(permanenceSeparator),
+                    // This line counts what this device has walked and had
+                    // confirmed. With a drive not synced here (or files still
+                    // landing) the true totals are not known, and it read
+                    // "42 files" or "0 files, 0 KiB" depending on what had
+                    // been synced this session. It waits for all of them.
+                    if (!stats.isStillLanding && stats.allSynced) ...[
+                      permanenceCount(stats.fileCount, 'file'),
+                      formatPermanenceSize(stats.permanentBytes),
+                    ],
+                  ],
                   style: typography.caption(
                     color: colorTokens.textLow,
                     fontWeight: ArFontWeight.book,
@@ -511,150 +465,158 @@ class _ProfileCardState extends State<ProfileCard> {
                 // A way in, not a figure: the panel says what it costs.
                 if (permanentBytes > 0) ...[
                   const SizedBox(height: 4),
-                  ArDriveClickArea(
-                    child: GestureDetector(
-                      onTap: () async {
-                        // Everything below is asked for here, when the panel
-                        // opens, and shown as it arrives - never on the card.
-                        // What was read lately is reused, not asked again.
-                        final cache = context.read<PermanenceCache>();
-                        final paymentUrl = context
-                                .read<ConfigService>()
-                                .config
-                                .defaultTurboPaymentUrl ??
-                            'https://payment.ardrive.io';
-                        final paymentService = context.read<PaymentService>();
-                        final arweave = context.read<ArweaveService>();
-                        final wallet =
-                            context.read<ArDriveAuth>().currentUser.wallet;
+                  // A button of its own, named by its text: without the flag
+                  // the web gave the link no role and no name.
+                  Semantics(
+                    container: true,
+                    button: true,
+                    child: ArDriveClickArea(
+                      child: GestureDetector(
+                        onTap: () async {
+                          // Everything below is asked for here, when the panel
+                          // opens, and shown as it arrives - never on the card.
+                          // What was read lately is reused, not asked again.
+                          final cache = context.read<PermanenceCache>();
+                          final paymentUrl = context
+                                  .read<ConfigService>()
+                                  .config
+                                  .defaultTurboPaymentUrl ??
+                              'https://payment.ardrive.io';
+                          final paymentService = context.read<PaymentService>();
+                          final arweave = context.read<ArweaveService>();
+                          final wallet =
+                              context.read<ArDriveAuth>().currentUser.wallet;
 
-                        // A signed request. A keyfile, or the wallet an
-                        // Ethereum or Solana sign-in derives, signs without
-                        // a word, so it is read as the panel opens. A browser
-                        // extension shows its owner a prompt instead, so
-                        // there it waits until they ask.
-                        Future<SpendLookup> readSpend() => loadCreditsSpent(
-                              paymentService: paymentService,
-                              wallet: wallet,
-                            );
-                        final signsSilently = context
-                                .read<ArDriveAuth>()
-                                .currentUser
-                                .profileType !=
-                            ProfileType.arConnect;
+                          // A signed request. A keyfile, or the wallet an
+                          // Ethereum or Solana sign-in derives, signs without
+                          // a word, so it is read as the panel opens. A browser
+                          // extension shows its owner a prompt instead, so
+                          // there it waits until they ask.
+                          Future<SpendLookup> readSpend() => loadCreditsSpent(
+                                paymentService: paymentService,
+                                wallet: wallet,
+                              );
+                          final signsSilently = context
+                                  .read<ArDriveAuth>()
+                                  .currentUser
+                                  .profileType !=
+                              ProfileType.arConnect;
 
-                        // Public, so no signature: what this wallet paid in
-                        // AR to upload directly, counted a page at a time and
-                        // remembered. See [tallyArSpend].
-                        final owner = context
-                            .read<ArDriveAuth>()
-                            .currentUser
-                            .walletAddress;
-                        // Which transactions this wallet's synced drives
-                        // are made of: what makes one of its payments ArDrive
-                        // storage when its tags don't say. Asked only about
-                        // those, never for the whole set. See
-                        // [isArDriveTransaction].
-                        final driveDao = context.read<DriveDao>();
-                        Future<Set<String>> knownAmong(Set<String> txIds) =>
-                            driveDao.arDriveTransactionsAmong(
-                              stats.driveIds,
-                              txIds,
-                            );
-                        final arSpend = cache.arSpend(
-                          owner: owner,
-                          count: (onFailure) =>
-                              LocalKeyValueStore.getInstance().then(
-                            (store) async => countArSpend(
-                              onFailure: onFailure,
-                              // v4: counts made without the tips direct
-                              // uploads sent, or before the drives' own
-                              // transactions decided what is ArDrive's.
-                              storageKey: 'permanenceArSpend_v4_$owner',
-                              read: store.getString,
-                              write: (key, value) =>
-                                  store.putString(key, value),
-                              knownAmong: knownAmong,
-                              fetchPage: ({required minHeight, after}) async =>
-                                  arweave.getArDriveFeesPage(
-                                owner: owner,
-                                minHeight: minHeight,
-                                knownAmong: knownAmong,
-                                after: after,
-                              ),
-                            ),
-                          ),
-                        );
-
-                        // What the network charges today for the same size,
-                        // from the configured gateway, with AR's dollar price.
-                        final costToday = cache.costToday(
-                          bytes: permanentBytes,
-                          price: () =>
-                              arweave.getPrice(byteSize: permanentBytes),
-                          usdPerAr: () => fetchUsdPerAr(paymentUrl),
-                        );
-
-                        final signInChain = switch (walletTypeOfSourceAddress(
-                          context
+                          // Public, so no signature: what this wallet paid in
+                          // AR to upload directly, counted a page at a time and
+                          // remembered. See [tallyArSpend].
+                          final owner = context
                               .read<ArDriveAuth>()
                               .currentUser
-                              .sourceWalletAddress,
-                        )) {
-                          WalletType.ethereum => 'Ethereum',
-                          WalletType.solana => 'Solana',
-                          _ => null,
-                        };
-
-                        final spendPlan = await cache.planSpend(
-                          owner: owner,
-                          signsSilently: signsSilently,
-                          fetch: readSpend,
-                        );
-
-                        if (!context.mounted) {
-                          return;
-                        }
-
-                        setState(() {
-                          _showProfileCard = false;
-                        });
-
-                        showPermanencePanel(
-                          context,
-                          PermanenceSummary(
-                            totalBytes: permanentBytes,
-                            fileCount: stats.fileCount,
-                            driveCount: stats.driveCount,
-                            bytesByYear: {
-                              for (final year in stats.permanentByYear.entries)
-                                year.key: year.value.bytes,
-                            },
-                            costToday: costToday,
-                            spend: spendPlan.spend,
-                            loadSpend: spendPlan.loadSpend,
-                            cachedSpend: spendPlan.shown,
-                            signInChain: signInChain,
-                            arSpend: arSpend,
-                          ),
-                        );
-                      },
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            'Your permanence',
-                            style: typography.caption(
-                              color: colorTokens.textRed,
-                              fontWeight: ArFontWeight.semiBold,
+                              .walletAddress;
+                          // Which transactions this wallet's synced drives
+                          // are made of: what makes one of its payments ArDrive
+                          // storage when its tags don't say. Asked only about
+                          // those, never for the whole set. See
+                          // [isArDriveTransaction].
+                          final driveDao = context.read<DriveDao>();
+                          Future<Set<String>> knownAmong(Set<String> txIds) =>
+                              driveDao.arDriveTransactionsAmong(
+                                stats.driveIds,
+                                txIds,
+                              );
+                          final arSpend = cache.arSpend(
+                            owner: owner,
+                            count: (onFailure) =>
+                                LocalKeyValueStore.getInstance().then(
+                              (store) async => countArSpend(
+                                onFailure: onFailure,
+                                // v4: counts made without the tips direct
+                                // uploads sent, or before the drives' own
+                                // transactions decided what is ArDrive's.
+                                storageKey: 'permanenceArSpend_v4_$owner',
+                                read: store.getString,
+                                write: (key, value) =>
+                                    store.putString(key, value),
+                                knownAmong: knownAmong,
+                                fetchPage: (
+                                        {required minHeight, after}) async =>
+                                    arweave.getArDriveFeesPage(
+                                  owner: owner,
+                                  minHeight: minHeight,
+                                  knownAmong: knownAmong,
+                                  after: after,
+                                ),
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 2),
-                          ArDriveIcons.carretRight(
-                            size: 14,
-                            color: colorTokens.textRed,
-                          ),
-                        ],
+                          );
+
+                          // What the network charges today for the same size,
+                          // from the configured gateway, with AR's dollar price.
+                          final costToday = cache.costToday(
+                            bytes: permanentBytes,
+                            price: () =>
+                                arweave.getPrice(byteSize: permanentBytes),
+                            usdPerAr: () => fetchUsdPerAr(paymentUrl),
+                          );
+
+                          final signInChain = switch (walletTypeOfSourceAddress(
+                            context
+                                .read<ArDriveAuth>()
+                                .currentUser
+                                .sourceWalletAddress,
+                          )) {
+                            WalletType.ethereum => 'Ethereum',
+                            WalletType.solana => 'Solana',
+                            _ => null,
+                          };
+
+                          final spendPlan = await cache.planSpend(
+                            owner: owner,
+                            signsSilently: signsSilently,
+                            fetch: readSpend,
+                          );
+
+                          if (!context.mounted) {
+                            return;
+                          }
+
+                          setState(() {
+                            _showProfileCard = false;
+                          });
+
+                          showPermanencePanel(
+                            context,
+                            PermanenceSummary(
+                              totalBytes: permanentBytes,
+                              fileCount: stats.fileCount,
+                              driveCount: stats.driveCount,
+                              bytesByYear: {
+                                for (final year
+                                    in stats.permanentByYear.entries)
+                                  year.key: year.value.bytes,
+                              },
+                              costToday: costToday,
+                              spend: spendPlan.spend,
+                              loadSpend: spendPlan.loadSpend,
+                              cachedSpend: spendPlan.shown,
+                              signInChain: signInChain,
+                              arSpend: arSpend,
+                            ),
+                          );
+                        },
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              appLocalizationsOf(context).profileYourPermanence,
+                              style: typography.caption(
+                                color: colorTokens.textRed,
+                                fontWeight: ArFontWeight.semiBold,
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            ArDriveIcons.carretRight(
+                              size: 14,
+                              color: colorTokens.textRed,
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -681,7 +643,10 @@ class _ProfileCardState extends State<ProfileCard> {
   Future<_AccountStats> _getAccountStats(
     DriveDao driveDao,
     String walletAddress,
+    DriveUnlockSession? session,
   ) async {
+    final generation = _statsGeneration;
+
     // Only the drives this wallet owns, and only the ones it is showing.
     //
     // A drive shared with the account is somebody else's storage, readable
@@ -704,10 +669,27 @@ class _ProfileCardState extends State<ProfileCard> {
         .toList();
 
     final driveIds = [for (final drive in drives) drive.id];
+    final version = await driveDao.permanentDataVersion();
+    final syncedHere = await driveDao.driveIdsSyncedHere();
+    // A private drive whose key this device does not have (see
+    // [DriveUnlockSession]) can never be synced here, so it must not hold the
+    // totals back for good. They then cover the other drives, while the drive
+    // count still counts every drive, locked ones included.
+    final lockedIds = {
+      for (final locked
+          in session?.currentLockedDrives ?? const <LockedDrive>[])
+        if (locked.ownerAddress == walletAddress) locked.driveId,
+    };
+    final lockedWithoutRow = lockedIds.difference(driveIds.toSet()).length;
+    final allSynced = driveIds
+        .where((id) => !lockedIds.contains(id))
+        .every(syncedHere.contains);
     final key = [
       walletAddress,
       ...driveIds,
-      await driveDao.permanentDataVersion(),
+      version,
+      allSynced,
+      lockedWithoutRow
     ].join('|');
 
     if (key == _countedStatsKey && _countedStats != null) {
@@ -718,13 +700,18 @@ class _ProfileCardState extends State<ProfileCard> {
     final fileCount = await driveDao.permanentFileCount(driveIds);
 
     final stats = _AccountStats(
-      driveCount: drives.length,
+      driveCount: drives.length + lockedWithoutRow,
       fileCount: fileCount,
       permanentByYear: permanentByYear,
       driveIds: driveIds,
+      isStillLanding: fileCount == 0 && await driveDao.hasPendingData(driveIds),
+      allSynced: allSynced,
     );
-    _countedStats = stats;
-    _countedStatsKey = key;
+    if (generation == _statsGeneration) {
+      _countedStats = stats;
+      _countedStatsKey = key;
+      _countedVersion = version;
+    }
 
     return stats;
   }
@@ -742,27 +729,60 @@ class _ProfileCardState extends State<ProfileCard> {
             child: WalletGradientAvatar(
               address: state.user.displayAddress,
               size: 48,
-              ringColor: getWalletIndicatorColor(state.user),
+              ringColor: getWalletIndicatorColor(
+                state.user,
+                ArDriveTheme.of(context).themeData.colorTokens,
+              ),
             ),
           ),
           const SizedBox(height: 8),
-          Center(
-            child: BlocBuilder<ProfileNameBloc, ProfileNameState>(
-              builder: (context, nameState) {
-                final name = nameState is ProfileNameLoaded
-                    ? nameState.primaryNameDetails.primaryName
-                    : truncateString(state.user.displayAddress,
-                        offsetStart: 6, offsetEnd: 4);
-                return Text(
-                  name,
-                  style: typography.paragraphLarge(
-                    fontWeight: ArFontWeight.bold,
-                    color: colorTokens.textHigh,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                );
-              },
-            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              // The copy button's width on the left too, so the address
+              // stays centred under the avatar.
+              const SizedBox(width: AddressCopyButton.targetSize),
+              Flexible(
+                child: BlocBuilder<ProfileNameBloc, ProfileNameState>(
+                  builder: (context, nameState) {
+                    if (nameState is ProfileNameLoaded) {
+                      return Text(
+                        nameState.primaryNameDetails.primaryName,
+                        style: typography.paragraphLarge(
+                          fontWeight: ArFontWeight.bold,
+                          color: colorTokens.textHigh,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      );
+                    }
+
+                    // An address, so monospace, at its final width from the
+                    // first frame: the face loads on demand.
+                    final address = shortenId(state.user.displayAddress);
+                    return SizedBox(
+                      width: ArDriveMonospace.widthOf(address, 15,
+                          textScaler: MediaQuery.textScalerOf(context)),
+                      child: Text(
+                        address,
+                        maxLines: 1,
+                        softWrap: false,
+                        textAlign: TextAlign.center,
+                        style: typography.code(
+                          fontSize: 15,
+                          color: colorTokens.textHigh,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              // A 40 px target, however small the icon.
+              AddressCopyButton(
+                key: const Key('profileCopyAddress'),
+                address: state.user.displayAddress,
+                label: appLocalizationsOf(context).accountCopyShortAddress,
+              ),
+            ],
           ),
           const SizedBox(height: 12),
         ],
@@ -770,69 +790,7 @@ class _ProfileCardState extends State<ProfileCard> {
     );
   }
 
-  /// Builds wallet address rows for the Settings accordion.
-  List<Widget> _buildWalletSettingsItems(
-      BuildContext context, ProfileLoggedIn state) {
-    final typography = ArDriveTypographyNew.of(context);
-    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
-    final sourceAddress = state.user.sourceWalletAddress;
-    final arweaveAddress = state.user.walletAddress;
-
-    return [
-      const SizedBox(height: 8),
-      if (sourceAddress != null) ...[
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: _WalletAddressLine(
-            label: sourceAddress.startsWith('0x') ? 'ETH' : 'SOL',
-            address: sourceAddress,
-            explorerUrl: sourceAddress.startsWith('0x')
-                ? 'https://etherscan.io/address/$sourceAddress'
-                : 'https://solscan.io/account/$sourceAddress',
-          ),
-        ),
-        const SizedBox(height: 4),
-      ],
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: _WalletAddressLine(
-          label: 'AR',
-          address: arweaveAddress,
-          explorerUrl: 'https://viewblock.io/arweave/address/$arweaveAddress',
-        ),
-      ),
-      if (state.user.profileType != ProfileType.arConnect &&
-          state.user.sourceWalletAddress == null) ...[
-        const SizedBox(height: 4),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: GestureDetector(
-              onTap: () => showDownloadWalletModal(context),
-              child: MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: Text(
-                  'Download wallet backup',
-                  style: typography.paragraphSmall(
-                    color: colorTokens.textLow,
-                    fontWeight: ArFontWeight.semiBold,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
-    ];
-  }
-
   Widget _buildBalanceSection(BuildContext context, ProfileLoggedIn state) {
-    final typography = ArDriveTypographyNew.of(context);
-    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
-    final walletBalance = state.user.walletBalance;
-    final hasArBalance = walletBalance > BigInt.zero;
-
     return BlocProvider(
       create: (context) => TurboBalanceCubit(
         paymentService: context.read<PaymentService>(),
@@ -840,124 +798,32 @@ class _ProfileCardState extends State<ProfileCard> {
       )..getBalance(),
       child: BlocBuilder<TurboBalanceCubit, TurboBalanceState>(
         builder: (context, turboState) {
-          final creditsText = turboState is TurboBalanceSuccessState
-              ? convertWinstonToLiteralString(turboState.balance)
-              : turboState is TurboBalanceLoading
-                  ? '...'
-                  : '0.0000';
+          // No credits: the one thing to do about it, said in words. A new
+          // account has no balance at all, which is the same thing.
+          final hasNoCredits = (turboState is TurboBalanceSuccessState &&
+                  turboState.balance == BigInt.zero) ||
+              turboState is NewTurboUserState;
 
-          return Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Column(
-              children: [
-                // Credits row — always visible
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          'Credits',
-                          style: typography.paragraphNormal(
-                            fontWeight: ArFontWeight.semiBold,
-                            color: colorTokens.textMid,
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        GestureDetector(
-                          onTap: () {
-                            setState(() {
-                              _showProfileCard = false;
-                            });
-                            showTurboInfoModal(context: context);
-                          },
-                          child: MouseRegion(
-                            cursor: SystemMouseCursors.click,
-                            child: Icon(
-                              Icons.info_outline,
-                              size: 14,
-                              color: colorTokens.textLow,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          creditsText,
-                          style: typography.paragraphNormal(
-                            color: colorTokens.textHigh,
-                            fontWeight: ArFontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        GestureDetector(
-                          onTap: () {
-                            setState(() {
-                              _showProfileCard = false;
-                            });
-                            showTurboTopupModal(
-                              context,
-                              onSuccess: () {
-                                // Refresh AR balance (in case user paid with AR)
-                                if (context.mounted) {
-                                  context.read<ProfileCubit>().refreshBalance();
-                                }
-                              },
-                            );
-                          },
-                          child: MouseRegion(
-                            cursor: SystemMouseCursors.click,
-                            child: Container(
-                              width: 18,
-                              height: 18,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: colorTokens.textMid,
-                                  width: 1,
-                                ),
-                              ),
-                              child: Icon(
-                                Icons.add,
-                                size: 12,
-                                color: colorTokens.textMid,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-                // AR Balance — only if non-zero
-                if (hasArBalance) ...[
-                  const SizedBox(height: 4),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        'AR Balance',
-                        style: typography.paragraphNormal(
-                          fontWeight: ArFontWeight.semiBold,
-                          color: colorTokens.textMid,
-                        ),
-                      ),
-                      Text(
-                        convertWinstonToLiteralString(walletBalance),
-                        style: typography.paragraphNormal(
-                          color: colorTokens.textHigh,
-                          fontWeight: ArFontWeight.bold,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ],
-            ),
+          void openTopUp() {
+            setState(() {
+              _showProfileCard = false;
+            });
+            showTurboTopupModal(
+              context,
+              onSuccess: () {
+                // Refresh AR balance (in case user paid with AR)
+                if (context.mounted) {
+                  context.read<ProfileCubit>().refreshBalance();
+                }
+              },
+            );
+          }
+
+          return ProfileCreditsRow(
+            state: turboState,
+            hasNoCredits: hasNoCredits,
+            onTopUp: openTopUp,
+            onRetry: () => context.read<TurboBalanceCubit>().getBalance(),
           );
         },
       ),
@@ -984,7 +850,7 @@ class _ProfileCardState extends State<ProfileCard> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'ARIO Tokens',
+                    appLocalizationsOf(context).profileArioTokens,
                     style: typography.paragraphNormal(
                       fontWeight: ArFontWeight.semiBold,
                       color: colorTokens.textHigh,
@@ -993,8 +859,8 @@ class _ProfileCardState extends State<ProfileCard> {
                   if (state is UserBalanceLoadingIOTokens &&
                       !state.errorFetchingIOTokens)
                     const Padding(
-                      padding: EdgeInsets.only(top: 8),
-                      child: LinearProgressIndicator(),
+                      padding: EdgeInsets.only(top: ArDriveSpacing.xs),
+                      child: ArDriveLinearProgress(),
                     ),
                   if (ioTokens != null)
                     Text(
@@ -1009,13 +875,13 @@ class _ProfileCardState extends State<ProfileCard> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text(
-                          'Error fetching ARIO balance',
+                          appLocalizationsOf(context).profileArioBalanceError,
                           style: typography.paragraphNormal(
                             fontWeight: ArFontWeight.semiBold,
                             color: ArDriveTheme.of(context)
                                 .themeData
-                                .colors
-                                .themeErrorDefault,
+                                .colorTokens
+                                .statusErrorFg,
                           ),
                         ),
                         ArDriveIconButton(
@@ -1039,72 +905,14 @@ class _ProfileCardState extends State<ProfileCard> {
     );
   }
 
-  void _showGatewayInputDialog(BuildContext context,
-      {required Function(String) onSave}) {
-    final configService = context.read<ConfigService>();
-    final currentGateway =
-        configService.config.arweaveGatewayForDataRequest.url;
-
-    showGatewayInputModal(
-      context,
-      initialGateway: currentGateway,
-      onSave: onSave,
-    );
-  }
-
-  Future<void> _showGQLServerDialog(BuildContext context) async {
-    await showAnimatedDialogWithBuilder(
-      context,
-      builder: (context) => GraphQLEndpointDialog(
-        initialEndpoint:
-            context.read<ConfigService>().config.arweaveGatewayUrl ??
-                defaultGraphqlGateway,
-        onSave: (newEndpoint) {
-          const graphqlSuffix = '/graphql';
-          final normalizedEndpoint = newEndpoint.endsWith(graphqlSuffix)
-              ? newEndpoint.substring(
-                  0, newEndpoint.length - graphqlSuffix.length)
-              : newEndpoint;
-          final configService = context.read<ConfigService>();
-          configService.updateAppConfig(
-            configService.config.copyWith(
-              arweaveGatewayUrl: normalizedEndpoint,
-            ),
-          );
-          context
-              .read<ArweaveService>()
-              .updateGraphQLEndpoint(normalizedEndpoint);
-        },
-      ),
-    );
-  }
-
-  Future<void> _showTurboUrlDialog(BuildContext context) async {
-    final configService = context.read<ConfigService>();
-    final config = configService.config;
-    await showAnimatedDialogWithBuilder(
-      context,
-      builder: (context) => TurboUrlDialog(
-        initialUploadUrl: config.defaultTurboUploadUrl ?? '',
-        initialPaymentUrl: config.defaultTurboPaymentUrl ?? '',
-        onSave: (uploadUrl, paymentUrl) async {
-          await configService.updateAppConfig(
-            config.copyWith(
-              defaultTurboUploadUrl: uploadUrl,
-              defaultTurboPaymentUrl: paymentUrl,
-            ),
-          );
-          triggerHTMLPageReload();
-        },
-      ),
-    );
-  }
-
   Widget _buildProfileCardHeader(
       BuildContext context, String walletAddress, User user) {
     return ProfileCardHeader(
       walletAddress: walletAddress,
-      walletIndicatorColor: getWalletIndicatorColor(user),
+      walletIndicatorColor: getWalletIndicatorColor(
+        user,
+        ArDriveTheme.of(context).themeData.colorTokens,
+      ),
       onPressed: () {
         setState(() {
           _showProfileCard = !_showProfileCard;
@@ -1127,6 +935,7 @@ class _ProfileCardState extends State<ProfileCard> {
 /// like a different kind of thing.
 class _ProfileMenuRow extends StatefulWidget {
   const _ProfileMenuRow({
+    super.key,
     required this.label,
     required this.icon,
     required this.onTap,
@@ -1148,29 +957,39 @@ class _ProfileMenuRowState extends State<_ProfileMenuRow> {
     final typography = ArDriveTypographyNew.of(context);
     final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
 
-    return MouseRegion(
-      onExit: (_) => setState(() => _isHovering = false),
-      onHover: (_) => setState(() => _isHovering = true),
-      child: InkWell(
-        onTap: widget.onTap,
-        child: Container(
-          color: _isHovering
-              ? ArDriveTheme.of(context).themeData.colors.themeGbMuted
-              : Colors.transparent,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 14),
-            child: Row(
-              children: [
-                Text(
-                  widget.label,
-                  style: typography.paragraphNormal(
-                    color: colorTokens.textMid,
-                    fontWeight: ArFontWeight.semiBold,
+    // A button to a screen reader, named by its label; Tab reaches it.
+    return Semantics(
+      button: true,
+      child: MouseRegion(
+        onExit: (_) => setState(() => _isHovering = false),
+        onHover: (_) => setState(() => _isHovering = true),
+        child: InkWell(
+          onTap: widget.onTap,
+          child: Container(
+            color: _isHovering
+                ? ArDriveTheme.of(context)
+                    .themeData
+                    .colorTokens
+                    .buttonSecondaryHover
+                : Colors.transparent,
+            child: Padding(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 16.0, vertical: 14),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.label,
+                      style: typography.paragraphNormal(
+                        color: colorTokens.textMid,
+                        fontWeight: ArFontWeight.semiBold,
+                      ),
+                    ),
                   ),
-                ),
-                const Spacer(),
-                widget.icon,
-              ],
+                  const SizedBox(width: 8),
+                  ExcludeSemantics(child: widget.icon),
+                ],
+              ),
             ),
           ),
         ),
@@ -1218,14 +1037,18 @@ class __LogoutButtonState extends State<_LogoutButton> {
           arDriveAuth.logout().then(
             (value) {
               profileCubit.logoutProfile();
-              PlausibleEventTracker.trackPageview(
-                  page: PlausiblePageView.logout);
             },
-          );
+          ).catchError((Object e, StackTrace st) {
+            // The cover has gone and the toast says it failed.
+            logger.e('Could not sign out', e, st);
+          });
         },
         child: Container(
           color: _isHovering
-              ? ArDriveTheme.of(context).themeData.colors.themeGbMuted
+              ? ArDriveTheme.of(context)
+                  .themeData
+                  .colorTokens
+                  .buttonSecondaryHover
               : Colors.transparent,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 14),
@@ -1249,45 +1072,10 @@ class __LogoutButtonState extends State<_LogoutButton> {
   }
 }
 
-class _ProfileMenuAccordionItem extends StatelessWidget {
-  const _ProfileMenuAccordionItem({
-    required this.text,
-    required this.onTap,
-  });
-
-  final String text;
-  final Function() onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final typography = ArDriveTypographyNew.of(context);
-    final colors = ArDriveTheme.of(context).themeData.colorTokens;
-
-    return ArDriveClickArea(
-      child: GestureDetector(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Text(
-            text,
-            style: typography.paragraphNormal(
-              fontWeight: ArFontWeight.semiBold,
-              color: colors.textMid,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class ProfileCardHeader extends StatelessWidget {
   final String walletAddress;
   final VoidCallback onPressed;
   final bool isExpanded;
-  final bool hasLogoutButton;
-  final Function()? onClickLogout;
-  final String? logoutTooltip;
 
   /// Colored indicator dot for wallet type.
   final Color? walletIndicatorColor;
@@ -1297,9 +1085,6 @@ class ProfileCardHeader extends StatelessWidget {
     required this.walletAddress,
     required this.onPressed,
     this.isExpanded = false,
-    this.hasLogoutButton = false,
-    this.onClickLogout,
-    this.logoutTooltip,
     this.walletIndicatorColor,
   });
 
@@ -1314,22 +1099,26 @@ class ProfileCardHeader extends StatelessWidget {
         }
 
         final primaryName = _getPrimaryName(state, walletAddress);
-        final maxWidth = _calculateMaxWidth(primaryName, state);
-        final truncatedWalletAddress = getTruncatedWalletAddress(
-            primaryName, walletAddress,
-            isExpanded: isExpanded);
+        // The address's one short form, as every other place shows it.
+        final truncatedWalletAddress = shortenId(walletAddress);
+        final maxWidth = _calculateMaxWidth(
+            context, primaryName, truncatedWalletAddress, state);
         final tooltipMessage = primaryName.length > 20 ? primaryName : null;
         return ArDriveTooltip(
           message: tooltipMessage ?? '',
-          child: ArDriveButtonNew(
-            text: primaryName,
-            typography: typography,
-            variant: ButtonVariant.outline,
-            content: _buildLoadedContent(
-                context, state, primaryName, truncatedWalletAddress, maxWidth),
-            maxWidth: maxWidth,
-            maxHeight: state is ProfileNameLoaded ? 60 : 46,
-            onPressed: onPressed,
+          // The account chip, not one of the button sizes: a loaded profile
+          // shows its name over its address, which needs the extra height.
+          child: SizedBox(
+            height: state is ProfileNameLoaded ? 60 : 46,
+            child: ArDriveButtonNew(
+              text: primaryName,
+              typography: typography,
+              variant: ButtonVariant.outline,
+              content: _buildLoadedContent(context, state, primaryName,
+                  truncatedWalletAddress, maxWidth),
+              maxWidth: maxWidth,
+              onPressed: onPressed,
+            ),
           ),
         );
       },
@@ -1341,17 +1130,30 @@ class ProfileCardHeader extends StatelessWidget {
       return state.primaryNameDetails.primaryName;
     }
 
-    return truncateString(walletAddress, offsetStart: 6, offsetEnd: 4);
+    return shortenId(walletAddress);
   }
 
-  double _calculateMaxWidth(String primaryName, ProfileNameState state) {
+  double _calculateMaxWidth(
+    BuildContext context,
+    String primaryName,
+    String address,
+    ProfileNameState state,
+  ) {
     if (state is! ProfileNameLoaded && !isExpanded) {
       return 200;
     }
 
-    double width = primaryName.length * 20;
+    // Never narrower than the address under the name: it scales down to fit,
+    // so a button sized to a short name squeezed it to about 6 px. The
+    // button's padding (10 a side), the avatar and its gap (34 + 8), and the
+    // address at 12 px.
+    final addressRow = 20 +
+        42 +
+        ArDriveMonospace.widthOf(address, 12,
+            textScaler: MediaQuery.textScalerOf(context));
+    final forName = (primaryName.length * 20.0).clamp(110.0, 230.0);
 
-    return width.clamp(110, 230);
+    return math.max(forName, addressRow);
   }
 
   Widget? _buildProfileIcon(ProfileNameLoaded state) {
@@ -1405,48 +1207,33 @@ class ProfileCardHeader extends StatelessWidget {
                   ringColor: walletIndicatorColor,
                 ),
               ),
+              // The address's one short form, in a sign-in dialog too, where
+              // the whole address used to run on and lose its end to "...".
+              // Already shortened to its start and its end, so it is scaled
+              // down rather than cut: an address of wide letters overran the
+              // button and lost its end. At Roboto Mono's width from the
+              // first frame, so the button doesn't change size when the face
+              // arrives.
               Flexible(
-                child: isExpanded
-                    ? Text(
-                        walletAddress,
-                        softWrap: true,
-                        overflow: TextOverflow.ellipsis,
-                        maxLines: 1,
-                        style: typography.paragraphNormal(
-                          fontWeight: ArFontWeight.semiBold,
-                          color: colorTokens.textLow,
-                        ),
-                      )
-                    // Already shortened to its start and its end, so an
-                    // ellipsis here shortened it a second time: an address of
-                    // wide letters overran the button and lost its end to
-                    // "...". Scaled down instead, so the end always shows.
-                    : FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          truncatedWalletAddress,
-                          maxLines: 1,
-                          style: typography.paragraphNormal(
-                            fontWeight: ArFontWeight.semiBold,
-                            color: colorTokens.textHigh,
-                          ),
-                        ),
-                      ),
-              ),
-              if (hasLogoutButton)
-                Padding(
-                  padding: const EdgeInsets.only(left: 16.0),
-                  child: GestureDetector(
-                    onTap: onClickLogout,
-                    child: ArDriveClickArea(
-                      tooltip: logoutTooltip,
-                      child: ArDriveIcons.closeCircle(
-                        size: 21,
-                        color: colorTokens.iconLow,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: SizedBox(
+                    width: ArDriveMonospace.widthOf(truncatedWalletAddress, 14,
+                        textScaler: MediaQuery.textScalerOf(context)),
+                    child: Text(
+                      truncatedWalletAddress,
+                      maxLines: 1,
+                      softWrap: false,
+                      style: typography.code(
+                        fontSize: 14,
+                        color: isExpanded
+                            ? colorTokens.textLow
+                            : colorTokens.textHigh,
                       ),
                     ),
                   ),
                 ),
+              ),
             ],
           ),
         ),
@@ -1498,17 +1285,42 @@ class ProfileCardHeader extends StatelessWidget {
                             ),
                           ),
                         ),
+                        // The name stays in Wavehaus; the address under it is
+                        // monospace, like every address.
                         Flexible(
-                          child: Text(
-                            isExpanded ? walletAddress : truncatedWalletAddress,
-                            overflow: TextOverflow.ellipsis,
-                            softWrap: true,
-                            maxLines: 1,
-                            style: typography.paragraphSmall(
-                              fontWeight: ArFontWeight.book,
-                              color: colorTokens.textLow,
-                            ),
-                          ),
+                          child: isExpanded
+                              ? Text(
+                                  walletAddress,
+                                  overflow: TextOverflow.ellipsis,
+                                  softWrap: true,
+                                  maxLines: 1,
+                                  style: typography.code(
+                                    fontSize: 12,
+                                    color: colorTokens.textLow,
+                                  ),
+                                )
+                              // Scaled down rather than cut short, as in the
+                              // button with no name: a long name leaves less
+                              // room, and an ellipsis took the address's end.
+                              : FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: SizedBox(
+                                    width: ArDriveMonospace.widthOf(
+                                        truncatedWalletAddress, 12,
+                                        textScaler:
+                                            MediaQuery.textScalerOf(context)),
+                                    child: Text(
+                                      truncatedWalletAddress,
+                                      softWrap: false,
+                                      maxLines: 1,
+                                      style: typography.code(
+                                        fontSize: 12,
+                                        color: colorTokens.textLow,
+                                      ),
+                                    ),
+                                  ),
+                                ),
                         ),
                       ],
                     ),
@@ -1517,183 +1329,17 @@ class ProfileCardHeader extends StatelessWidget {
               ],
             ),
           ),
-          if (hasLogoutButton)
-            Padding(
-              padding: const EdgeInsets.only(left: 8.0),
-              child: GestureDetector(
-                onTap: onClickLogout,
-                child: ArDriveClickArea(
-                  tooltip: logoutTooltip,
-                  child: ArDriveIcons.closeCircle(
-                    size: 21,
-                    color: colorTokens.iconLow,
-                  ),
-                ),
-              ),
-            ),
         ],
       ),
     );
   }
 }
 
-String getTruncatedWalletAddress(
-  String primaryName,
-  String walletAddress, {
-  bool isExpanded = false,
-}) {
-  if (primaryName.length > 20 || isExpanded) {
-    // replace the hyphen with a unicode minus to avoid truncation in the middle of the text
-    return truncateString(walletAddress.replaceAll('-', '−'),
-        offsetStart: 12, offsetEnd: 12);
-  }
-
-  var offsetStart = primaryName.length ~/ 2;
-  var offsetEnd = primaryName.length ~/ 2;
-
-  if (offsetStart < 6) {
-    offsetStart = 3;
-  }
-
-  if (offsetEnd < 6) {
-    offsetEnd = 3;
-  }
-
-  return truncateString(
-    walletAddress,
-    offsetStart: offsetStart,
-    offsetEnd: offsetEnd,
-  );
-}
-
-class _ArweaveWalletDisclosure extends StatefulWidget {
-  final String arweaveAddress;
-  final bool isEthereum;
-
-  const _ArweaveWalletDisclosure({
-    required this.arweaveAddress,
-    required this.isEthereum,
-  });
-
-  @override
-  State<_ArweaveWalletDisclosure> createState() =>
-      _ArweaveWalletDisclosureState();
-}
-
-class _ArweaveWalletDisclosureState extends State<_ArweaveWalletDisclosure> {
-  bool _expanded = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final typography = ArDriveTypographyNew.of(context);
-    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
-    final chainName = widget.isEthereum ? 'Ethereum' : 'Solana';
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        GestureDetector(
-          onTap: () => setState(() => _expanded = !_expanded),
-          child: MouseRegion(
-            cursor: SystemMouseCursors.click,
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 32,
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Icon(
-                      _expanded
-                          ? Icons.keyboard_arrow_down
-                          : Icons.keyboard_arrow_right,
-                      size: 16,
-                      color: colorTokens.textLow,
-                    ),
-                  ),
-                ),
-                Text(
-                  'Arweave wallet',
-                  style: typography.paragraphSmall(
-                    color: colorTokens.textLow,
-                    fontWeight: ArFontWeight.semiBold,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        if (_expanded) ...[
-          const SizedBox(height: 4),
-          Padding(
-            padding: const EdgeInsets.only(left: 4, right: 4, bottom: 6),
-            child: Text(
-              'Your $chainName wallet derives a unique Arweave '
-              'wallet used to store your data permanently.',
-              style: typography.caption(
-                color: colorTokens.textLow,
-                fontWeight: ArFontWeight.book,
-              ),
-            ),
-          ),
-          _WalletAddressLine(
-            label: 'AR',
-            address: widget.arweaveAddress,
-            explorerUrl:
-                'https://viewblock.io/arweave/address/${widget.arweaveAddress}',
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-class _WalletAddressLine extends StatelessWidget {
-  final String label;
-  final String address;
-  final String explorerUrl;
-
-  const _WalletAddressLine({
-    required this.label,
-    required this.address,
-    required this.explorerUrl,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final typography = ArDriveTypographyNew.of(context);
-    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
-
-    return Row(
-      children: [
-        SizedBox(
-          width: 32,
-          child: Text(
-            label,
-            style: typography.paragraphSmall(
-              color: colorTokens.textLow,
-              fontWeight: ArFontWeight.bold,
-            ),
-          ),
-        ),
-        Expanded(
-          child: TruncatedAddress(
-            walletAddress: address,
-            explorerUrl: explorerUrl,
-          ),
-        ),
-        CopyButton(
-          size: 18,
-          text: address,
-          showCopyText: false,
-        ),
-      ],
-    );
-  }
-}
-
 /// Returns the wallet indicator color based on the user's profile.
-/// Purple for Solana, blue for Ethereum, white for Arweave.
-Color getWalletIndicatorColor(User user) {
+/// Purple for Solana and blue for Ethereum, their brand colours; an Arweave
+/// wallet takes the text colour, which shows in both themes (white vanished
+/// on the light theme's surfaces).
+Color getWalletIndicatorColor(User user, ArDriveColorTokens colorTokens) {
   final source = user.sourceWalletAddress;
   if (source != null) {
     if (source.startsWith('0x')) {
@@ -1704,7 +1350,7 @@ Color getWalletIndicatorColor(User user) {
     return const Color(0xFF9945FF);
   }
   // Arweave (ArConnect, JSON file)
-  return const Color(0xFFFFFFFF);
+  return colorTokens.textHigh;
 }
 
 class _AccountStats {
@@ -1721,6 +1367,14 @@ class _AccountStats {
   /// [DriveDao.permanentFileCount].
   final int fileCount;
 
+  /// No file counted yet, but some are waiting for their data to be
+  /// confirmed. See [DriveDao.hasPendingData].
+  final bool isStillLanding;
+
+  /// Every counted drive has been synced on this device. Otherwise its files
+  /// are not in the totals and they are not the account's.
+  final bool allSynced;
+
   int get permanentBytes =>
       permanentByYear.values.fold(0, (sum, year) => sum + year.bytes);
 
@@ -1729,5 +1383,273 @@ class _AccountStats {
     this.fileCount = 0,
     this.permanentByYear = const {},
     this.driveIds = const [],
+    this.isStillLanding = false,
+    this.allSynced = true,
   });
+}
+
+/// Figures separated by a drawn middot. The face sets its "·" glyph on the
+/// baseline, where it reads as a full stop between the figures.
+class _StatsLine extends StatelessWidget {
+  const _StatsLine({required this.parts, required this.style});
+
+  final List<String> parts;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = style.color ?? Colors.transparent;
+    return Text.rich(
+      TextSpan(
+        children: [
+          for (var i = 0; i < parts.length; i++) ...[
+            if (i > 0)
+              WidgetSpan(
+                alignment: PlaceholderAlignment.middle,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: Container(
+                    width: 3,
+                    height: 3,
+                    decoration:
+                        BoxDecoration(color: color, shape: BoxShape.circle),
+                  ),
+                ),
+              ),
+            TextSpan(text: parts[i]),
+          ],
+        ],
+      ),
+      style: style,
+      textAlign: TextAlign.center,
+    );
+  }
+}
+
+/// "Forget all on this device" once the confirmation is in: only
+/// [confirmed] true forgets [user]'s remembered drive keys, and tells the
+/// other tabs which.
+Future<void> forgetAllIfConfirmed({
+  required bool? confirmed,
+  required DriveDao driveDao,
+  required User user,
+  required DeviceTabs tabs,
+}) async {
+  if (confirmed != true) return;
+  final ids =
+      await driveDao.rememberedDriveIds(ownerAddress: user.walletAddress);
+  await driveDao.forgetAllDriveKeys(
+    user.cipherKey,
+    ownerAddress: user.walletAddress,
+  );
+  tabs.announceForgotten(ids);
+}
+
+/// "Forget N drives on this device?": Forget pops true, Cancel false.
+class ForgetAllOnThisDeviceDialog extends StatelessWidget {
+  const ForgetAllOnThisDeviceDialog({super.key, required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = appLocalizationsOf(context);
+    return ArDriveStandardModalNew(
+      key: const Key('forgetAllOnThisDeviceDialog'),
+      title: strings.forgetDrivesConfirmTitle(count),
+      description: strings.forgetDrivesConfirmBody,
+      actions: [
+        ModalAction.close(
+          action: () => Navigator.of(context).pop(false),
+          title: strings.cancelEmphasized,
+        ),
+        ModalAction(
+          action: () => Navigator.of(context).pop(true),
+          title: strings.forget,
+        ),
+      ],
+    );
+  }
+}
+
+/// The "Credits" line of the profile card: the label, then the balance and a
+/// way to top up. The label never shrinks (it once wrapped a letter per line
+/// in the narrow card), and a balance that could not be read goes on its own
+/// line below, where its message and retry have room.
+class ProfileCreditsRow extends StatelessWidget {
+  const ProfileCreditsRow({
+    super.key,
+    required this.state,
+    required this.hasNoCredits,
+    required this.onTopUp,
+    required this.onRetry,
+  });
+
+  final TurboBalanceState state;
+  final bool hasNoCredits;
+  final VoidCallback onTopUp;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final typography = ArDriveTypographyNew.of(context);
+    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
+    final turboState = state;
+    final openTopUp = onTopUp;
+    final failed = !hasNoCredits && turboState is TurboBalanceErrorState;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Flexible(
+                child: Text(
+                  appLocalizationsOf(context).credits,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                  style: typography.paragraphNormal(
+                    fontWeight: ArFontWeight.semiBold,
+                    color: colorTokens.textMid,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (hasNoCredits)
+                ArDriveButtonNew(
+                  key: const Key('profileAddCredits'),
+                  text: appLocalizationsOf(context).addCredits,
+                  typography: typography,
+                  variant: ButtonVariant.primary,
+                  size: ArDriveButtonSize.compact,
+                  onPressed: openTopUp,
+                )
+              else
+                Flexible(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      if (!failed) ...[
+                        Flexible(
+                          child: ProfileCreditsValue(
+                            state: turboState,
+                            onRetry: onRetry,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      Semantics(
+                        button: true,
+                        label: appLocalizationsOf(context).addCredits,
+                        onTap: openTopUp,
+                        excludeSemantics: true,
+                        child: ArDriveFocusable(
+                          onActivate: openTopUp,
+                          radius: ArDriveRadius.control,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: openTopUp,
+                            child: MouseRegion(
+                              cursor: SystemMouseCursors.click,
+                              // The circle stays 18; the press area is 40.
+                              child: SizedBox(
+                                width: 40,
+                                height: 40,
+                                child: Center(
+                                  child: Container(
+                                    width: 18,
+                                    height: 18,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: colorTokens.textMid,
+                                        width: 1,
+                                      ),
+                                    ),
+                                    child: Icon(
+                                      Icons.add,
+                                      size: 12,
+                                      color: colorTokens.textMid,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+          if (failed) ProfileCreditsValue(state: turboState, onRetry: onRetry),
+        ],
+      ),
+    );
+  }
+}
+
+/// The credits figure in the profile card. Only a balance that was read is
+/// shown as a number: while it loads there is a spinner, and when it could not
+/// be read it says so with a way to try again, so an outage never looks like
+/// an empty account.
+class ProfileCreditsValue extends StatelessWidget {
+  const ProfileCreditsValue({
+    super.key,
+    required this.state,
+    required this.onRetry,
+  });
+
+  final TurboBalanceState state;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final typography = ArDriveTypographyNew.of(context);
+    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
+    final state = this.state;
+
+    if (state is TurboBalanceSuccessState) {
+      return Text(
+        convertWinstonToLiteralString(state.balance),
+        key: const Key('profileCreditsBalance'),
+        style: typography.paragraphNormal(
+          color: colorTokens.textHigh,
+          fontWeight: ArFontWeight.bold,
+        ),
+      );
+    }
+    if (state is TurboBalanceErrorState) {
+      return Row(
+        key: const Key('profileCreditsError'),
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Text(
+              appLocalizationsOf(context).couldNotLoadCredits,
+              style: typography.paragraphNormal(color: colorTokens.textMid),
+            ),
+          ),
+          const SizedBox(width: 8),
+          ArDriveButtonNew(
+            key: const Key('profileCreditsRetry'),
+            text: appLocalizationsOf(context).tryAgain,
+            typography: typography,
+            variant: ButtonVariant.secondary,
+            size: ArDriveButtonSize.compact,
+            onPressed: onRetry,
+          ),
+        ],
+      );
+    }
+    return const ArDriveSpinner(
+      key: Key('profileCreditsLoading'),
+      size: ArDriveSpinnerSize.small,
+    );
+  }
 }

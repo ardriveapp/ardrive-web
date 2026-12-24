@@ -1,3 +1,4 @@
+import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/services/config/config_service.dart';
 import 'package:ardrive/utils/constants.dart';
@@ -10,8 +11,10 @@ import 'package:ardrive/turbo/services/ethereum_wallet_service.dart';
 import 'package:ardrive/turbo/services/solana_wallet_service.dart';
 import 'package:ardrive/turbo/services/wallet_signer_cache.dart';
 import 'package:ardrive/turbo/topup/blocs/crypto_topup/crypto_topup_bloc.dart';
+import 'package:ardrive/turbo/topup/components/turbo_topup_scaffold.dart';
 import 'package:ardrive/turbo/topup/models/crypto_token.dart';
 import 'package:ardrive/turbo/topup/views/unified/crypto_confirmation_view.dart';
+import 'package:ardrive/turbo/topup/views/unified/crypto_notice_view.dart';
 import 'package:ardrive/turbo/topup/views/unified/crypto_processing_view.dart';
 import 'package:ardrive/turbo/topup/views/unified/crypto_result_view.dart';
 import 'package:ardrive/turbo/topup/views/unified/inline_crypto_payment.dart';
@@ -105,17 +108,9 @@ class _UnifiedCryptoFlowState extends State<UnifiedCryptoFlow> {
     final auth = context.read<ArDriveAuth>();
     final configService = context.read<ConfigService>();
 
-    // Determine environment for network config
-    final environment =
-        configService.config.useTurboUpload ? 'production' : 'development';
     final gatewayUrl =
         configService.config.arweaveGatewayUrl ?? defaultGraphqlGateway;
-    final networkConfig = CryptoNetworkConfig.fromEnvironment(
-      environment,
-      arweaveGatewayUrl: gatewayUrl,
-      turboUploadUrl: configService.config.defaultTurboUploadUrl,
-      turboPaymentUrl: configService.config.defaultTurboPaymentUrl,
-    );
+    final networkConfig = CryptoNetworkConfig.forApp(configService);
 
     // Create services
     final httpClient = ArDriveHTTP();
@@ -142,6 +137,7 @@ class _UnifiedCryptoFlowState extends State<UnifiedCryptoFlow> {
 
     // Create the BLoC with balance data for checkout display
     _bloc = CryptoTopupBloc(
+      networkConfig: networkConfig,
       paymentService: cryptoPaymentService,
       ethereumWalletService: _ethereumWalletService!,
       solanaWalletService: _solanaWalletService!,
@@ -184,7 +180,7 @@ class _UnifiedCryptoFlowState extends State<UnifiedCryptoFlow> {
   @override
   Widget build(BuildContext context) {
     if (!_isInitialized || _bloc == null) {
-      return const Center(child: CircularProgressIndicator());
+      return CryptoFlowLoading(onClose: widget.onCancel);
     }
 
     return BlocProvider.value(
@@ -229,11 +225,21 @@ class _UnifiedCryptoFlowState extends State<UnifiedCryptoFlow> {
       // Amount entry - automatically proceed to confirmation
       // (we already have the amount from the unified pay view)
       if (state is CryptoTopupAmountEntry) {
+        // No quote is coming: say so, with a way out, not a spinner.
+        if (state.error != null &&
+            state.quote == null &&
+            !state.isLoadingQuote) {
+          return CryptoErrorView(
+            key: const ValueKey('quote_error'),
+            onRetry: () => _bloc!.add(const CryptoTopupRetry()),
+            onClose: widget.onCancel,
+          );
+        }
         // Trigger proceed to confirmation
         WidgetsBinding.instance.addPostFrameCallback((_) {
           _bloc!.add(const CryptoTopupProceedToConfirmation());
         });
-        return const Center(child: CircularProgressIndicator());
+        return CryptoFlowLoading(onClose: widget.onCancel);
       }
     } else {
       // No preselected token - show full inline crypto payment flow
@@ -287,7 +293,9 @@ class _UnifiedCryptoFlowState extends State<UnifiedCryptoFlow> {
 
           // Format the data for the success dialog
           final amountPaid = _formatAmountPaid(state);
-          final creditsReceived = _formatCredits(state.creditsAdded);
+          // The number alone: the success screen adds "credits added".
+          final creditsReceived =
+              convertWinstonToLiteralString(state.creditsAdded);
           final newBalanceCredits = state.newBalance != null
               ? _formatCredits(state.newBalance!)
               : null;
@@ -305,7 +313,7 @@ class _UnifiedCryptoFlowState extends State<UnifiedCryptoFlow> {
         }
 
         // Show a brief loading indicator while transitioning
-        return const Center(child: CircularProgressIndicator());
+        return CryptoFlowLoading(onClose: widget.onCancel);
       }
 
       // Fallback: render CryptoSuccessView inline (old behavior)
@@ -327,8 +335,24 @@ class _UnifiedCryptoFlowState extends State<UnifiedCryptoFlow> {
       );
     }
 
+    // Warnings that stop the flow. Each says what happened and offers a way
+    // out; without them these states fell through to the spinner below.
+    final notice = cryptoNoticeFor(state, appLocalizationsOf(context));
+    if (notice != null) {
+      final closeEvent = notice.closeEvent;
+      return CryptoNoticeView(
+        key: ValueKey(notice.key),
+        title: notice.title,
+        message: notice.message,
+        actionTitle: notice.actionTitle,
+        onAction: () => _bloc!.add(notice.action),
+        onClose:
+            closeEvent == null ? widget.onCancel : () => _bloc!.add(closeEvent),
+      );
+    }
+
     // Default loading
-    return const Center(child: CircularProgressIndicator());
+    return CryptoFlowLoading(onClose: widget.onCancel);
   }
 
   /// Format amount paid for display (e.g., "100 ARIO ($25.00)")
@@ -357,85 +381,27 @@ class _UnifiedCryptoFlowState extends State<UnifiedCryptoFlow> {
   String _formatCredits(BigInt credits) => formatCreditsFromWinc(credits);
 }
 
-/// A full-screen modal wrapper for the unified crypto flow.
+/// Between screens: the standard dialog with a spinner, so the flow never
+/// shows a bare spinner over the page.
 ///
-/// Use this when you want to show the crypto flow as a modal dialog
-/// rather than embedded in the main top-up view.
-class UnifiedCryptoModal extends StatelessWidget {
-  final double fiatAmount;
-  final CryptoToken? preselectedToken;
-  final VoidCallback? onClose;
-  final VoidCallback? onBackToPaymentMethods;
+/// Nothing has been paid on these screens, so it can always be closed: a flow
+/// that never leaves it (a wallet that never answers) must not trap the buyer.
+class CryptoFlowLoading extends StatelessWidget {
+  const CryptoFlowLoading({super.key, this.onClose});
 
-  const UnifiedCryptoModal({
-    super.key,
-    required this.fiatAmount,
-    this.preselectedToken,
-    this.onClose,
-    this.onBackToPaymentMethods,
-  });
+  final VoidCallback? onClose;
 
   @override
   Widget build(BuildContext context) {
-    return ArDriveModal(
-      constraints: const BoxConstraints(
-        maxWidth: 480,
-        maxHeight: 640,
-      ),
-      content: SizedBox(
-        width: 480,
-        height: 560,
-        child: UnifiedCryptoFlow(
-          fiatAmount: fiatAmount,
-          preselectedToken: preselectedToken,
-          onSuccess: () {
-            Navigator.of(context).pop();
-            onClose?.call();
-          },
-          onCancel: () {
-            Navigator.of(context).pop();
-            onClose?.call();
-          },
-          onBack: () {
-            Navigator.of(context).pop();
-            // If we have a callback to go back to payment methods, call it
-            if (onBackToPaymentMethods != null) {
-              onBackToPaymentMethods!();
-            } else {
-              onClose?.call();
-            }
-          },
+    return TurboTopupScaffold(
+      canClose: onClose != null,
+      onClose: onClose,
+      child: const SizedBox(
+        height: 200,
+        child: Center(
+          child: ArDriveSpinner(size: ArDriveSpinnerSize.large),
         ),
       ),
     );
   }
-}
-
-/// Shows the unified crypto modal
-Future<void> showUnifiedCryptoModal(
-  BuildContext context, {
-  required double fiatAmount,
-  CryptoToken? preselectedToken,
-  VoidCallback? onClose,
-  VoidCallback? onBackToPaymentMethods,
-}) async {
-  final themeColors = ArDriveTheme.of(context).themeData.colors;
-
-  await showAnimatedDialog(
-    context,
-    barrierDismissible: false,
-    barrierColor: themeColors.shadow.withOpacity(0.9),
-    content: MultiRepositoryProvider(
-      providers: [
-        RepositoryProvider.value(value: context.read<ArDriveAuth>()),
-        RepositoryProvider.value(value: context.read<ConfigService>()),
-      ],
-      child: UnifiedCryptoModal(
-        fiatAmount: fiatAmount,
-        preselectedToken: preselectedToken,
-        onClose: onClose,
-        onBackToPaymentMethods: onBackToPaymentMethods,
-      ),
-    ),
-  );
 }

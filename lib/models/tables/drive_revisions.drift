@@ -19,6 +19,9 @@ CREATE TABLE drive_revisions (
 
     customJsonMetadata TEXT,
     customGQLTags TEXT,
+    -- The drive key this was encrypted with: null for the drive's original
+    -- key, else a Drive-Key-Id (docs/ArweaveFS.md, "Drive key versions").
+    driveKeyId TEXT,
 
     isHidden BOOLEAN NOT NULL DEFAULT FALSE,
 

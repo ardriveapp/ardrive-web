@@ -7,18 +7,40 @@ class ArDriveIcon extends StatelessWidget {
     this.color,
     this.size = 24,
     required this.icon,
+    this.glyphSize,
   });
 
   final double? size;
   final Color? color;
   final IconData icon;
 
+  /// Draws the glyph at this size, centred in a [size] box. For a glyph drawn
+  /// edge to edge in its font, which looks bigger than the icons around it
+  /// at the same [size]; the box keeps what sits beside it where it was.
+  final double? glyphSize;
+
   @override
   Widget build(BuildContext context) {
-    return Icon(
+    final drawn = Icon(
       icon,
-      size: size,
-      color: color ?? ArDriveTheme.of(context).themeData.colors.themeFgDefault,
+      size: glyphSize ?? size,
+      color: color ?? ArDriveTheme.of(context).themeData.colorTokens.iconHigh,
+    );
+    final box = size;
+    if (glyphSize == null || box == null) return drawn;
+    return SizedBox.square(dimension: box, child: Center(child: drawn));
+  }
+
+  /// The same icon in a [newSize] box, its glyph scaled with it, so a
+  /// [glyphSize] keeps its share of the box.
+  ArDriveIcon scaledTo(double newSize) {
+    final glyph = glyphSize;
+    final box = size;
+    return ArDriveIcon(
+      icon: icon,
+      color: color,
+      size: newSize,
+      glyphSize: glyph == null || box == null ? null : glyph * newSize / box,
     );
   }
 
@@ -26,11 +48,13 @@ class ArDriveIcon extends StatelessWidget {
     double? size,
     Color? color,
     IconData? icon,
+    double? glyphSize,
   }) {
     return ArDriveIcon(
       icon: icon ?? this.icon,
       size: size ?? this.size,
       color: color ?? this.color,
+      glyphSize: glyphSize ?? this.glyphSize,
     );
   }
 }
@@ -195,6 +219,12 @@ class ArDriveIcons {
 
   static ArDriveIcon copy({double? size, Color? color}) => ArDriveIcon(
         icon: ArDriveIconsData.copy_1,
+        size: size,
+        color: color,
+      );
+
+  static ArDriveIcon qrCode({double? size, Color? color}) => ArDriveIcon(
+        icon: ArDriveIconsData.qr_code,
         size: size,
         color: color,
       );
@@ -400,6 +430,15 @@ class ArDriveIcons {
         color: color,
       );
 
+  /// A padlock: a private drive this session can't open yet. The same glyph
+  /// as the Private drives heading in the nav, so "private" and "locked"
+  /// read as one family.
+  static ArDriveIcon lock({double? size, Color? color}) => ArDriveIcon(
+        icon: Icons.lock_outline,
+        size: size,
+        color: color,
+      );
+
   // keypad
   static ArDriveIcon keypad({double? size, Color? color}) => ArDriveIcon(
         icon: ArDriveIconsData.keypad,
@@ -417,6 +456,62 @@ class ArDriveIcons {
   // pin with circle
   static ArDriveIcon pinWithCircle({double? size, Color? color}) => ArDriveIcon(
         icon: ArDriveIconsData.pin_circle,
+        size: size,
+        color: color,
+      );
+
+  /// A JSON file, keyfiles included: braces, as code editors draw one. The
+  /// icon font has no JSON or code glyph.
+  static ArDriveIcon json({double? size, Color? color}) => ArDriveIcon(
+        icon: Icons.data_object,
+        size: size,
+        color: color,
+      );
+
+  /// Columns side by side: the view that shows folders as Finder's columns.
+  static ArDriveIcon columns({double? size, Color? color}) => ArDriveIcon(
+        icon: Icons.view_column_outlined,
+        size: size,
+        color: color,
+      );
+
+  /// Sliders: the chooser for which columns a table shows. Not [columns],
+  /// which is the columns view next to it; a bare plus read as "add an item".
+  static ArDriveIcon tableColumns({double? size, Color? color}) => ArDriveIcon(
+        icon: Icons.tune,
+        size: size,
+        color: color,
+      );
+
+  /// Rows of a list: the view that shows files as a table.
+  static ArDriveIcon listView({double? size, Color? color}) => ArDriveIcon(
+        icon: Icons.view_list_outlined,
+        size: size,
+        color: color,
+      );
+
+  /// A grid of photos: the gallery view. From the same Material "view" set
+  /// as [listView] and [columns], so the three read as one size and weight
+  /// side by side; grid_view's thin open squares looked smaller.
+  static ArDriveIcon galleryGrid({double? size, Color? color}) => ArDriveIcon(
+        icon: Icons.view_module_outlined,
+        size: size,
+        color: color,
+      );
+
+  /// A table of rows: a drive's file list exported as a spreadsheet. Not the
+  /// download arrow, because the export is a list of the files, not the
+  /// files themselves.
+  static ArDriveIcon table({double? size, Color? color}) => ArDriveIcon(
+        icon: Icons.table_view_outlined,
+        size: size,
+        color: color,
+      );
+
+  /// A clock turning back: a record of what happened, such as past syncs.
+  /// Not the info glyph, which More info uses.
+  static ArDriveIcon history({double? size, Color? color}) => ArDriveIcon(
+        icon: Icons.history,
         size: size,
         color: color,
       );
@@ -451,20 +546,42 @@ class ArDriveIcons {
         color: color,
       );
 
+  /// Material's sun, not the ArDriveIcons font's: that font's sun
+  /// glyph (0xe802) is a plain filled disc, so it read as a dot beside the
+  /// moon.
   static ArDriveIcon sun({double? size, Color? color}) => ArDriveIcon(
-        icon: ArDriveIconsData.sun,
+        icon: Icons.light_mode,
         size: size ?? 26,
         color: color,
       );
 
-  // private drive
-  static ArDriveIcon privateDrive({double? size, Color? color}) => ArDriveIcon(
-        icon: ArDriveIconsData.private_drive,
+  /// A drive, in a list of them: one plain archive box whatever its kind,
+  /// as Google Drive draws every drive alike. Its kind is marked only where
+  /// it matters, by a lock after a private drive's name.
+  static ArDriveIcon drive({double? size, Color? color}) => ArDriveIcon(
+        icon: ArDriveIconsData.drive,
         size: size,
         color: color,
       );
+
+  /// Private, said with a plain lock: the mark after a private drive's name,
+  /// and the Private heading.
+  static ArDriveIcon privateDrive({double? size, Color? color}) => ArDriveIcon(
+        icon: Icons.lock_outline,
+        size: size,
+        color: color,
+      );
+
+  /// Public, said with a plain globe.
   static ArDriveIcon publicDrive({double? size, Color? color}) => ArDriveIcon(
-        icon: ArDriveIconsData.public_drive,
+        icon: Icons.language,
+        size: size,
+        color: color,
+      );
+
+  /// Shared with me, said with plain people.
+  static ArDriveIcon sharedDrive({double? size, Color? color}) => ArDriveIcon(
+        icon: Icons.people_outline,
         size: size,
         color: color,
       );
@@ -481,6 +598,13 @@ class ArDriveIcons {
       );
   static ArDriveIcon arnsName({double? size, Color? color}) => ArDriveIcon(
         icon: ArDriveIconsData.arns_name,
+        size: size,
+        color: color,
+      );
+
+  /// A browser window with an upward arrow: put this on the web as a page.
+  static ArDriveIcon publishToWeb({double? size, Color? color}) => ArDriveIcon(
+        icon: ArDriveIconsData.publish_to_web,
         size: size,
         color: color,
       );

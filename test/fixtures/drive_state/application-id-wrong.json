@@ -24,7 +24,7 @@
       },
       {
         "name": "State-Version",
-        "value": "0.2"
+        "value": "0.3"
       },
       {
         "name": "Content-Type",
@@ -75,7 +75,7 @@
     "driveKey": null,
     "syncedToBlock": 0
   },
-  "payloadSha256": "306ae2abc102a6adf1b9e157c4bfafa7d578074c86aec82b911add4f7062abf8",
+  "payloadSha256": "7532f91b0520a73a1b9207e18fff177f4017fe9660a6950692c8668a1c211c5c",
   "expected": {
     "outcome": "integrityFailed",
     "detail": "application_id is 1, not an ArDrive drive state artifact"

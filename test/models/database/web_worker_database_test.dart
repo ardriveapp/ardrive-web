@@ -19,6 +19,8 @@ import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:sqlite3/wasm.dart';
 import 'package:test/test.dart';
 
+import '../../test_utils/schema_statements.dart';
+
 /// The web database in a dedicated worker, on OPFS (docs/WEB_DATABASE.md),
 /// exercised in a real browser.
 ///
@@ -292,6 +294,42 @@ void main() {
       expect(reopened.needsMigration, isFalse);
     }, timeout: const Timeout(Duration(minutes: 2)));
 
+    test(
+        'tells the page when an older store became the database, so the '
+        'stale copy can go; not when there was nothing to move', () async {
+      final bytes = await appDatabaseBytes('$name-source');
+      var told = 0;
+      final opened = await openThroughWorker(
+        scriptUrl: workerUrl(),
+        name: name,
+        sqlite3Url: sqlite3Url,
+        isWriter: true,
+        readMigrationSource: () async => bytes,
+        onMigrated: () => told++,
+      );
+      expect(opened, isNotNull);
+      workers.add(opened!.worker);
+      final db = Database(opened.connection);
+      databases.add(db);
+      expect(await driveCount(db), 1);
+      expect(told, 1);
+      await db.close();
+
+      name = '$name-empty';
+      final fresh = await openThroughWorker(
+        scriptUrl: workerUrl(),
+        name: name,
+        sqlite3Url: sqlite3Url,
+        isWriter: true,
+        readMigrationSource: () async => null,
+        onMigrated: () => told++,
+      );
+      expect(fresh, isNotNull);
+      workers.add(fresh!.worker);
+      databases.add(Database(fresh.connection));
+      expect(told, 1, reason: 'nothing was moved, so nothing is stale');
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
     test('refuses bytes that are not a sound database, and starts fresh',
         () async {
       final worker = startWorker();
@@ -357,7 +395,8 @@ void main() {
       readMigrationSource: () async => null,
     );
     expect(opened, isNotNull);
-    workers.add(opened!.worker);
+    expect(opened!.writes, isFalse);
+    workers.add(opened.worker);
     final copy = Database(opened.connection);
     databases.add(copy);
     expect(await driveCount(copy), 1);
@@ -365,6 +404,26 @@ void main() {
     await addDrive(copy, 'only-in-the-copy');
     expect(await driveCount(writer), 1,
         reason: 'a session copy never writes to the real database');
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test(
+      'a tab with the writer lock whose OPFS database stays held works on a '
+      'copy, and is not told it writes', () async {
+    final holder = await openWriter(startWorker());
+    await addDrive(holder, 'held');
+
+    final opened = await openThroughWorker(
+      scriptUrl: workerUrl(),
+      name: name,
+      sqlite3Url: sqlite3Url,
+      isWriter: true,
+      readMigrationSource: () async => null,
+    );
+    expect(opened, isNotNull);
+    expect(opened!.writes, isFalse,
+        reason: 'holding the lock is not writing the OPFS database');
+    workers.add(opened.worker);
+    databases.add(Database(opened.connection));
   }, timeout: const Timeout(Duration(minutes: 2)));
 
   test('a copy that is not a sound database is refused, not served', () async {
@@ -398,7 +457,8 @@ void main() {
       readMigrationSource: () async => null,
     );
     expect(opened, isNotNull);
-    workers.add(opened!.worker);
+    expect(opened!.writes, isTrue);
+    workers.add(opened.worker);
     final db = Database(opened.connection);
     await addDrive(db, 'written-after-the-reload');
     await db.close();
@@ -444,6 +504,163 @@ void main() {
     expect(await driveCount(again), anyOf(1, 300002),
         reason: 'all of the transaction or none of it');
   }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test(
+      'a worker killed while it creates the schema leaves a database the '
+      'next start opens', () async {
+    // How many schema statements a first start issues.
+    final counter = SchemaStatements();
+    final first = startWorker();
+    await first.openWriter(name: name, sqlite3Url: sqlite3Url);
+    await first.migrate(null);
+    final counted = Database((await first.serve()).interceptWith(counter));
+    databases.add(counted);
+    await counted.customSelect('SELECT 1').get();
+    final statements = counter.count;
+    expect(statements, greaterThan(10));
+
+    final base = name;
+    // The first table, an index part way through, and the last statement.
+    for (final n in [2, statements ~/ 2, statements]) {
+      name = '$base-cut-$n';
+      final worker = startWorker();
+      final opened =
+          await worker.openWriter(name: name, sqlite3Url: sqlite3Url);
+      await worker.migrate(null);
+      expect(opened.needsMigration, isTrue);
+      final killed = Completer<void>();
+      final cut = Database((await worker.serve()).interceptWith(
+        SchemaStatements(
+          at: n,
+          instead: (_) {
+            // A reload: the worker goes, with no chance to finish or roll
+            // back, before statement n reaches it.
+            worker.terminate();
+            killed.complete();
+            return Completer<void>().future;
+          },
+        ),
+      ));
+      unawaited(
+          cut.customSelect('SELECT 1').get().then((_) {}, onError: (_) {}));
+      await killed.future.timeout(const Duration(seconds: 30));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+
+      final reopened = await openThroughWorker(
+        scriptUrl: workerUrl(),
+        name: name,
+        sqlite3Url: sqlite3Url,
+        isWriter: true,
+        readMigrationSource: () async => null,
+      );
+      expect(reopened, isNotNull);
+      workers.add(reopened!.worker);
+      final again = Database(reopened.connection);
+      databases.add(again);
+      // Throws, on the unfinished schema, where this start would have hung.
+      await again.customSelect('SELECT 1').get();
+      await addDrive(again, 'after-the-cut');
+      expect(await driveCount(again), 1);
+      final indexes = await again
+          .customSelect("SELECT name FROM sqlite_master WHERE type = 'index' "
+              "AND name = 'idx_network_transactions_status'")
+          .get();
+      expect(indexes, hasLength(1));
+      await again.close();
+      databases.remove(again);
+      await removeOpfs(name);
+    }
+    name = base;
+  }, timeout: const Timeout(Duration(minutes: 4)));
+
+  /// Opens [bytes] on their own, in memory, without drift or a migration.
+  Future<CommonDatabase> inspect(Uint8List bytes) async {
+    final sqlite3 = await WasmSqlite3.loadFromUrl(Uri.parse(sqlite3Url));
+    final memory = InMemoryFileSystem(name: 'inspect-${counter++}');
+    sqlite3.registerVirtualFileSystem(memory);
+    memory.fileData['/inspect'] = bytes;
+    return sqlite3.open('/inspect', vfs: memory.name);
+  }
+
+  test('a worker killed inside an upgrade leaves the database as it was',
+      () async {
+    // A version 28 database holding a drive: what schema 29 to 31 changed,
+    // taken back out of a fresh one.
+    final first = await openWriter(startWorker());
+    await addDrive(first, 'drive-id');
+    for (final statement in [
+      'DROP INDEX idx_file_revisions_data_tx_id',
+      'DROP INDEX idx_network_transactions_status',
+      'ALTER TABLE drives DROP COLUMN importedArtifactTxId',
+      'DROP TABLE arns_records',
+      'DROP TABLE ant_records',
+      'CREATE TABLE arns_records (transaction_id TEXT NOT NULL, '
+          'file_id TEXT NOT NULL, ttl INTEGER NOT NULL, name TEXT NOT NULL, '
+          'domain TEXT NOT NULL, id TEXT NOT NULL PRIMARY KEY, '
+          'is_active BOOLEAN)',
+      'CREATE TABLE ant_records (domain TEXT NOT NULL PRIMARY KEY, '
+          'process_id TEXT NOT NULL)',
+      'PRAGMA user_version = 28',
+    ]) {
+      await first.customStatement(statement);
+    }
+    await first.close();
+    databases.remove(first);
+
+    Future<({DatabaseConnection connection, WebDatabaseWorker worker})>
+        reopen() async {
+      final opened = await openThroughWorker(
+        scriptUrl: workerUrl(),
+        name: name,
+        sqlite3Url: sqlite3Url,
+        isWriter: true,
+        readMigrationSource: () async => null,
+      );
+      expect(opened, isNotNull);
+      workers.add(opened!.worker);
+      return (connection: opened.connection, worker: opened.worker);
+    }
+
+    // Statements 1 to 3 are the two indexes and the new column; the worker
+    // goes before statement 4, the first DROP TABLE, reaches it.
+    final upgrading = await reopen();
+    final killed = Completer<void>();
+    final cut = Database(upgrading.connection.interceptWith(SchemaStatements(
+      at: 4,
+      instead: (_) {
+        upgrading.worker.terminate();
+        killed.complete();
+        return Completer<void>().future;
+      },
+    )));
+    unawaited(cut.customSelect('SELECT 1').get().then((_) {}, onError: (_) {}));
+    await killed.future.timeout(const Duration(seconds: 30));
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+
+    // The file as the cut left it, before any start migrates it again.
+    final left = await inspect((await readOpfsCopy(name))!);
+    expect(left.userVersion, 28);
+    expect(
+        left
+            .select('PRAGMA table_info(drives)')
+            .map((r) => r['name'])
+            .contains('importedArtifactTxId'),
+        isFalse,
+        reason: 'the column went with the rest of the upgrade');
+    expect(left.select('SELECT id FROM drives').single['id'], 'drive-id');
+    left.dispose();
+
+    final again = Database((await reopen()).connection);
+    databases.add(again);
+    expect(await again.openFailure(), isNull);
+    expect(await driveCount(again), 1);
+    expect(
+        (await again.customSelect('PRAGMA user_version').getSingle())
+            .data
+            .values
+            .single,
+        again.schemaVersion);
+  }, timeout: const Timeout(Duration(minutes: 3)));
 
   test('a worker script that does not load leaves the IndexedDB path',
       () async {

@@ -1,5 +1,5 @@
-import 'package:ardrive/pages/shared_file/shared_file_colors.dart';
 import 'package:ardrive/pages/shared_file/shared_file_identity.dart';
+import 'package:ardrive/publication/presentation/publication_chrome.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/shared_file_link.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
@@ -20,6 +20,10 @@ import 'package:flutter/material.dart';
 /// 2. A key that was tried and failed leaves the recipient exactly where they
 ///    were - same page, same text in the field, an error underneath it. Never
 ///    a modal, never "the file does not exist".
+///
+/// A private drive or folder page uses the same gate ([gate]): its frame
+/// already shows the page's icon and title, and a page with a password takes
+/// the password in the same field, so rule 1 applies only to a key.
 class SharedFileLockedView extends StatefulWidget {
   const SharedFileLockedView({
     super.key,
@@ -30,7 +34,11 @@ class SharedFileLockedView extends StatefulWidget {
     this.rememberKey = false,
     this.onRememberChanged,
     this.isBusy = false,
+    this.gate = SharedFileGate.file,
   });
+
+  /// What is behind the gate.
+  final SharedFileGate gate;
 
   /// Owned by the page, not by this widget: the gate is torn down and rebuilt
   /// while a key is being checked, and the recipient's typing has to survive
@@ -96,108 +104,81 @@ class _SharedFileLockedViewState extends State<SharedFileLockedView> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    // The key field is the most prominent thing on this card, and the design
-    // system paints it white in both themes - a white slab in the middle of a
-    // near-black card. Overridden here rather than in the token, which every
-    // text field in the app shares; see [_keyFieldTheme].
-    //
-    // The gate is built under a [Builder] so that it reads the overridden
-    // theme rather than the one this method was handed.
-    return ArDriveTheme(
-      themeData: _keyFieldTheme(context),
-      child: Builder(builder: _buildGate),
-    );
-  }
-
-  /// This card's own text field styling.
-  ///
-  /// Three of the design system's input tokens are one colour in both themes:
-  /// `themeInputBackground` is `white`, `themeInputText` is `grey.800` and
-  /// `themeInputBorderDisabled` is `grey.200`. That is a deliberate pairing on
-  /// the light theme and an unreadable one on the dark theme, where it puts a
-  /// pure white rectangle - the brightest thing on the page - in the middle of
-  /// a `#1F1F1F` card.
-  ///
-  /// Restyling the tokens would restyle every text field in the app, so this
-  /// follows what the top-up, gift and review forms already do: copy the theme
-  /// for this subtree and pick, per theme, the token that works. Nothing
-  /// outside this card changes.
-  ArDriveThemeData _keyFieldTheme(BuildContext context) {
-    final theme = ArDriveTheme.of(context).themeData;
-    final colors = theme.colors;
-    final isLight = ArDriveTheme.of(context).isLight();
-
-    return theme.copyWith(
-      textFieldTheme: theme.textFieldTheme.copyWith(
-        // An inset well: one step back from the card in either theme.
-        inputBackgroundColor: colors.themeBgCanvas,
-        // The eye toggle takes this one as well as the text.
-        inputTextColor: isLight ? colors.themeInputText : colors.themeFgDefault,
-        inputTextStyle: theme.textFieldTheme.inputTextStyle.copyWith(
-          color: isLight ? colors.themeInputText : colors.themeFgDefault,
-        ),
-        // `grey.500` is ~2.8:1 on the light card.
-        inputPlaceholderColor:
-            isLight ? colors.themeFgMuted : colors.themeInputPlaceholder,
-        // `red.400` is ~3.4:1 on white, and the message under this field is
-        // the one string on this page a recipient has to be able to read.
-        errorColor: isLight ? colors.themeErrorFg : colors.themeErrorDefault,
-        // `grey.200` is a near-white border on a near-black card.
-        inputDisabledBorderColor: colors.themeBorderDefault,
-      ),
-    );
-  }
+  Widget build(BuildContext context) => _buildGate(context);
 
   Widget _buildGate(BuildContext context) {
-    final colors = ArDriveTheme.of(context).themeData.colors;
+    final colors = ArDriveTheme.of(context).themeData.colorTokens;
+    final strings = appLocalizationsOf(context);
     final payload = widget.payload;
     final detailsAreHidden = payload?.detailsAreHidden ?? false;
     final showEmbeddedDetails = payload != null && !detailsAreHidden;
+    final isPage = widget.gate != SharedFileGate.file;
+    final takesPassword = widget.gate == SharedFileGate.pageWithPassword;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SharedFileIdentity(
-          name: showEmbeddedDetails ? payload.name : null,
-          size: showEmbeddedDetails ? payload.size : null,
-          contentType: showEmbeddedDetails ? payload.contentType : null,
-          isPrivate: true,
-        ),
-        if (detailsAreHidden) ...[
-          const SizedBox(height: 12),
-          Text(
-            appLocalizationsOf(context).sharedFileDetailsHiddenBySender,
-            style: ArDriveTypography.body.captionRegular(
-              color: SharedFileColors.subtle(context),
-            ),
+        // A page's frame shows its own icon and title above the gate.
+        if (!isPage) ...[
+          SharedFileIdentity(
+            name: showEmbeddedDetails ? payload.name : null,
+            size: showEmbeddedDetails ? payload.size : null,
+            contentType: showEmbeddedDetails ? payload.contentType : null,
+            isPrivate: true,
           ),
+          if (detailsAreHidden) ...[
+            const SizedBox(height: 12),
+            Text(
+              strings.sharedFileDetailsHiddenBySender,
+              style: ArDriveTypographyNew.of(context).paragraphNormal(
+                color: ArDriveTheme.of(context).themeData.colorTokens.textMid,
+              ),
+            ),
+          ],
+          const SizedBox(height: 24),
         ],
-        const SizedBox(height: 24),
         Text(
-          appLocalizationsOf(context).sharedFileProtectedWithAccessKey,
-          style: ArDriveTypography.body.bodyBold(
-            color: colors.themeFgDefault,
+          isPage
+              ? strings.publicationPrivateHeading
+              : strings.sharedFileProtectedWithAccessKey,
+          textAlign: isPage ? TextAlign.center : TextAlign.start,
+          style: ArDriveTypographyNew.of(context).paragraphXLarge(
+            fontWeight: ArFontWeight.semiBold,
+            color: colors.textHigh,
           ),
         ),
         const SizedBox(height: 6),
         Text(
-          appLocalizationsOf(context).sharedFileAccessKeySentSeparately,
-          style: ArDriveTypography.body.captionRegular(
-            color: SharedFileColors.subtle(context),
+          switch (widget.gate) {
+            SharedFileGate.pageWithPassword =>
+              strings.publicationPrivateKeyOrPasswordSentSeparately,
+            SharedFileGate.page => strings.publicationPrivateKeySentSeparately,
+            // A published file page was not sent to anyone: its key comes in
+            // the link the owner gives out.
+            SharedFileGate.file => publicationConfigOf(context) != null
+                ? strings.publicationFileLocked
+                : strings.sharedFileAccessKeySentSeparately,
+          },
+          textAlign: isPage ? TextAlign.center : TextAlign.start,
+          style: ArDriveTypographyNew.of(context).paragraphNormal(
+            color: ArDriveTheme.of(context).themeData.colorTokens.textMid,
           ),
         ),
         const SizedBox(height: 16),
-        ArDriveTextField(
+        ArDriveTextFieldNew(
           controller: widget.controller,
+          // A key, so monospace, like every key in the app.
+          textStyle: ArDriveTypographyNew.of(context).code(),
           focusNode: _keyFieldFocus,
           autofocus: true,
           autocorrect: false,
           obscureText: true,
           showObfuscationToggle: true,
           isEnabled: !widget.isBusy,
-          hintText: appLocalizationsOf(context).sharedFilePasteAccessKey,
+          hintText: takesPassword
+              ? strings.publicationAccessKeyOrPassword
+              : strings.sharedFilePasteAccessKey,
           errorMessage: _shapeError ?? widget.errorMessage,
           onChanged: _onChanged,
           onFieldSubmitted: (_) => _submit(),
@@ -208,22 +189,29 @@ class _SharedFileLockedViewState extends State<SharedFileLockedView> {
           onChanged: (value) => widget.onRememberChanged?.call(value),
         ),
         const SizedBox(height: 16),
-        ArDriveButton(
+        ArDriveButtonNew(
+          variant: ButtonVariant.primary,
+          size: ArDriveButtonSize.large,
+          typography: ArDriveTypographyNew.of(context),
           maxWidth: double.infinity,
           isDisabled: widget.isBusy || widget.controller.text.trim().isEmpty,
           onPressed: _submit,
-          text: appLocalizationsOf(context).sharedFileUnlockFile,
+          text: isPage
+              ? strings.publicationOpenPage
+              : strings.sharedFileUnlockFile,
         ),
         if (widget.isBusy) ...[
           const SizedBox(height: 8),
-          const LinearProgressIndicator(minHeight: 2),
+          const ArDriveLinearProgress(),
         ],
         const SizedBox(height: 12),
         Text(
-          appLocalizationsOf(context).sharedFileAccessKeyStaysOnThisDevice,
+          takesPassword
+              ? strings.publicationKeyOrPasswordStaysOnThisDevice
+              : strings.sharedFileAccessKeyStaysOnThisDevice,
           textAlign: TextAlign.center,
-          style: ArDriveTypography.body.captionRegular(
-            color: SharedFileColors.subtle(context),
+          style: ArDriveTypographyNew.of(context).paragraphNormal(
+            color: ArDriveTheme.of(context).themeData.colorTokens.textMid,
           ),
         ),
       ],
@@ -262,7 +250,9 @@ class _SharedFileLockedViewState extends State<SharedFileLockedView> {
 
     // The shape check is the whole point of this branch: a mistyped or
     // truncated key fails here, in microseconds, with the field untouched.
-    if (!SharedFileLinkKey.isWellFormed(rawKey)) {
+    // A password can be anything, so a page that takes one skips it.
+    if (widget.gate != SharedFileGate.pageWithPassword &&
+        !SharedFileLinkKey.isWellFormed(rawKey)) {
       setState(() {
         _shapeError = appLocalizationsOf(context).sharedFileAccessKeyMalformed;
       });
@@ -274,22 +264,34 @@ class _SharedFileLockedViewState extends State<SharedFileLockedView> {
       _shapeError = null;
     });
 
-    widget.onSubmit(rawKey);
+    // A password is exactly what was typed: spaces at either end are part
+    // of it. Whoever takes it trims a pasted key itself.
+    widget.onSubmit(widget.gate == SharedFileGate.pageWithPassword
+        ? widget.controller.text
+        : rawKey);
   }
 }
 
-/// "Remember this key for this tab", made reachable without a mouse.
+/// What a [SharedFileLockedView] opens.
+enum SharedFileGate {
+  /// A shared file, or a private file page: its access key.
+  file,
+
+  /// A private drive or folder page: its access key.
+  page,
+
+  /// A private drive or folder page with a password: its access key or the
+  /// password.
+  pageWithPassword,
+}
+
+/// "Remember this key for this tab".
 ///
-/// [ArDriveCheckBox] is a bare [GestureDetector]: it is not in the focus order,
-/// it cannot be toggled from the keyboard, and it announces nothing to a screen
-/// reader. That is a design system gap this page cannot close on its own, so it
-/// closes it here - a hole in the middle of the only form a recipient ever
-/// fills in is not something to leave for later.
-///
-/// The checkbox keeps its own internal state and only reads `checked` in its
-/// `initState`, which is why the key on it matters: toggling from out here
-/// rebuilds it with the new value rather than fighting it.
-class _RememberKeyCheckBox extends StatefulWidget {
+/// [ArDriveCheckBox] is reachable by keyboard and screen reader itself now:
+/// one Tab stop, Space ticks it, a focus ring shows where the keyboard
+/// is, and it is announced once, as a checkbox with this label. It follows
+/// [isChecked] as it changes, so it needs no key.
+class _RememberKeyCheckBox extends StatelessWidget {
   const _RememberKeyCheckBox({
     required this.isChecked,
     required this.onChanged,
@@ -299,54 +301,13 @@ class _RememberKeyCheckBox extends StatefulWidget {
   final ValueChanged<bool> onChanged;
 
   @override
-  State<_RememberKeyCheckBox> createState() => _RememberKeyCheckBoxState();
-}
-
-class _RememberKeyCheckBoxState extends State<_RememberKeyCheckBox> {
-  bool _isFocused = false;
-
-  @override
   Widget build(BuildContext context) {
-    final colors = ArDriveTheme.of(context).themeData.colors;
-    final label = appLocalizationsOf(context).sharedFileRememberKeyForThisTab;
-
-    return Semantics(
-      checked: widget.isChecked,
-      label: label,
-      onTap: () => widget.onChanged(!widget.isChecked),
-      child: FocusableActionDetector(
-        onShowFocusHighlight: (isFocused) =>
-            setState(() => _isFocused = isFocused),
-        actions: {
-          ActivateIntent: CallbackAction<ActivateIntent>(
-            onInvoke: (_) {
-              widget.onChanged(!widget.isChecked);
-
-              return null;
-            },
-          ),
-        },
-        child: Container(
-          // A keyboard user has to be able to see where they are.
-          decoration: BoxDecoration(
-            border: Border.all(
-              color: _isFocused ? colors.themeFgDefault : Colors.transparent,
-            ),
-            borderRadius: BorderRadius.circular(4),
-          ),
-          padding: const EdgeInsets.all(2),
-          child: ExcludeSemantics(
-            child: ArDriveCheckBox(
-              key: ValueKey(widget.isChecked),
-              title: label,
-              checked: widget.isChecked,
-              onChange: widget.onChanged,
-              titleStyle: ArDriveTypography.body.captionRegular(
-                color: SharedFileColors.subtle(context),
-              ),
-            ),
-          ),
-        ),
+    return ArDriveCheckBox(
+      title: appLocalizationsOf(context).sharedFileRememberKeyForThisTab,
+      checked: isChecked,
+      onChange: onChanged,
+      titleStyle: ArDriveTypographyNew.of(context).paragraphNormal(
+        color: ArDriveTheme.of(context).themeData.colorTokens.textMid,
       ),
     );
   }

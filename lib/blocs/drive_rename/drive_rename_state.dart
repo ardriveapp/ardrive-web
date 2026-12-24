@@ -15,10 +15,14 @@ class DriveRenameSuccess extends DriveRenameState {}
 
 class DriveRenameFailure extends DriveRenameState {
   final bool isPaymentError;
-  const DriveRenameFailure({this.isPaymentError = false});
+  final DriveWriteFailure reason;
+  const DriveRenameFailure({
+    this.isPaymentError = false,
+    this.reason = DriveWriteFailure.other,
+  });
 
   @override
-  List<Object> get props => [isPaymentError];
+  List<Object> get props => [isPaymentError, reason];
 }
 
 class DriveRenameWalletMismatch extends DriveRenameState {}

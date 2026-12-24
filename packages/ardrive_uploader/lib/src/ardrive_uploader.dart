@@ -2,11 +2,13 @@ import 'dart:async';
 
 import 'package:ardrive_io/ardrive_io.dart';
 import 'package:ardrive_uploader/ardrive_uploader.dart';
+import 'package:ardrive_uploader/src/data_bundler.dart';
 import 'package:ardrive_uploader/src/upload_dispatcher.dart';
 import 'package:ardrive_uploader/src/utils/logger.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:arweave/arweave.dart';
 import 'package:cryptography/cryptography.dart' hide Cipher;
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:pst/pst.dart';
 import 'package:uuid/uuid.dart';
 
@@ -87,6 +89,23 @@ abstract class ArDriveUploader {
       getArweaveForD2n: getArweaveForD2n,
     );
 
+    return _ArDriveUploader(
+      dataBundlerFactory: dataBundlerFactory,
+      uploadFileStrategyFactory:
+          UploadFileStrategyFactory(dataBundlerFactory, streamedUploadFactory),
+      metadataGenerator: metadataGenerator,
+      streamedUploadFactory: streamedUploadFactory,
+    );
+  }
+
+  /// An uploader made of the given parts, so a test can stand in for the
+  /// bundler and the network.
+  @visibleForTesting
+  factory ArDriveUploader.fromParts({
+    required DataBundlerFactory dataBundlerFactory,
+    required ARFSUploadMetadataGenerator metadataGenerator,
+    required StreamedUploadFactory streamedUploadFactory,
+  }) {
     return _ArDriveUploader(
       dataBundlerFactory: dataBundlerFactory,
       uploadFileStrategyFactory:
@@ -201,14 +220,39 @@ class _ArDriveUploader implements ArDriveUploader {
       uploadThumbnailStrategy: UploadThumbnailStrategy(
           streamedUploadFactory: _streamedUploadFactory,
           dataBundler: dataBundler),
+      uploadFileBundleStrategy: _fileBundleStrategy(type, dataBundler),
     );
 
-    final uploadController = UploadController(
-      StreamController<UploadProgress>(),
-      uploadSender,
-      numOfWorkers: driveKey != null ? 2 : 5,
-      maxTasksPerWorker: 3,
-    );
+    final uploadController = type == UploadType.d2n
+        ? _d2nController(uploadSender)
+        : UploadController(
+            StreamController<UploadProgress>(),
+            uploadSender,
+            numOfWorkers: driveKey != null ? 2 : 5,
+            maxTasksPerWorker: 3,
+          );
+
+    if (type == UploadType.d2n) {
+      final withMetadata = <(IOFile, ARFSFileUploadMetadata)>[];
+      for (final (args, file) in files) {
+        final metadata = await _metadataGenerator.generateMetadata(
+          file,
+          arguments: args,
+        );
+        withMetadata.add((file, metadata as ARFSFileUploadMetadata));
+      }
+
+      _addFileBundleTasks(
+        uploadController,
+        withMetadata,
+        driveKey: driveKey,
+        uploadThumbnails: uploadThumbnail,
+      );
+
+      uploadController.updateProgress();
+      uploadController.sendTasks(wallet);
+      return uploadController;
+    }
 
     for (var f in files) {
       final ARFSUploadMetadataArgs metadataArgs = f.$1;
@@ -271,6 +315,7 @@ class _ArDriveUploader implements ArDriveUploader {
         dataBundler: dataBundler,
         streamedUploadFactory: _streamedUploadFactory,
       ),
+      uploadFileBundleStrategy: _fileBundleStrategy(type, dataBundler),
     );
 
     final filesWitMetadatas = <(ARFSFileUploadMetadata, IOFile)>[];
@@ -292,12 +337,14 @@ class _ArDriveUploader implements ArDriveUploader {
       }
     }
 
-    final uploadController = UploadController(
-      StreamController<UploadProgress>(),
-      uploadSender,
-      numOfWorkers: driveKey != null ? 3 : 5,
-      maxTasksPerWorker: driveKey != null ? 1 : 5,
-    );
+    final uploadController = type == UploadType.d2n
+        ? _d2nController(uploadSender)
+        : UploadController(
+            StreamController<UploadProgress>(),
+            uploadSender,
+            numOfWorkers: driveKey != null ? 3 : 5,
+            maxTasksPerWorker: driveKey != null ? 1 : 5,
+          );
 
     if (folderMetadatas.isNotEmpty) {
       folderUploadTask = FolderUploadTask(
@@ -310,19 +357,28 @@ class _ArDriveUploader implements ArDriveUploader {
       uploadController.addTask(folderUploadTask);
     }
 
-    for (var f in filesWitMetadatas) {
-      final fileTask = FileUploadTask(
-        file: f.$2,
-        metadata: f.$1,
-        encryptionKey: driveKey,
-        content: [f.$1],
-        type: type,
-        uploadThumbnail:
-            supportedImageTypesForThumbnails.contains(f.$2.contentType) &&
-                uploadThumbnail,
+    if (type == UploadType.d2n) {
+      _addFileBundleTasks(
+        uploadController,
+        [for (final (metadata, file) in filesWitMetadatas) (file, metadata)],
+        driveKey: driveKey,
+        uploadThumbnails: uploadThumbnail,
       );
+    } else {
+      for (var f in filesWitMetadatas) {
+        final fileTask = FileUploadTask(
+          file: f.$2,
+          metadata: f.$1,
+          encryptionKey: driveKey,
+          content: [f.$1],
+          type: type,
+          uploadThumbnail:
+              supportedImageTypesForThumbnails.contains(f.$2.contentType) &&
+                  uploadThumbnail,
+        );
 
-      uploadController.addTask(fileTask);
+        uploadController.addTask(fileTask);
+      }
     }
 
     if (folderUploadTask != null) {
@@ -345,6 +401,46 @@ class _ArDriveUploader implements ArDriveUploader {
     }
 
     return uploadController;
+  }
+
+  /// Sends files paid from the wallet together, in bundles.
+  UploadFileBundleStrategy? _fileBundleStrategy(
+    UploadType type,
+    DataBundler dataBundler,
+  ) =>
+      type == UploadType.d2n
+          ? UploadFileBundleStrategy(
+              dataBundler: dataBundler,
+              streamedUploadFactory: _streamedUploadFactory,
+            )
+          : null;
+
+  /// One bundle sending while the next is prepared: each transaction sends
+  /// its chunks many at a time already.
+  UploadController _d2nController(UploadDispatcher dispatcher) =>
+      UploadController(
+        StreamController<UploadProgress>(),
+        dispatcher,
+        numOfWorkers: 1,
+        maxTasksPerWorker: 2,
+      );
+
+  /// Adds [files] to [controller] in the bundles they are sent in, one task
+  /// each. See [groupFilesIntoD2nBundles].
+  void _addFileBundleTasks(
+    UploadController controller,
+    List<(IOFile, ARFSFileUploadMetadata)> files, {
+    required SecretKey? driveKey,
+    required bool uploadThumbnails,
+  }) {
+    final bundles = groupFilesIntoD2nBundles(files, (f) => f.$2.size);
+    for (final bundle in bundles) {
+      controller.addTask(FileBundleUploadTask(
+        files: bundle,
+        uploadThumbnails: uploadThumbnails,
+        encryptionKey: driveKey,
+      ));
+    }
   }
 
   @override

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:ardrive/blocs/activity/activity_cubit.dart';
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/core/activity_tracker.dart';
+import 'package:ardrive/publication/domain/publication_mode.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 import 'package:ardrive/sync/domain/repositories/sync_repository.dart';
 import 'package:ardrive/sync/domain/sync_progress.dart';
@@ -70,6 +71,8 @@ void main() {
           wallet: any(named: 'wallet'),
           password: any(named: 'password'),
           cipherKey: any(named: 'cipherKey'),
+          askWalletAgain: any(named: 'askWalletAgain'),
+          askWalletAgainFor: any(named: 'askWalletAgainFor'),
         )).thenAnswer((_) async {});
     when(() => tabVisibility.isTabFocused()).thenReturn(true);
     when(() => tabVisibility.onTabGetsFocused(any()))
@@ -273,5 +276,167 @@ void main() {
         )).called(1);
 
     await cubit.close();
+  });
+
+  group('wallet prompts cancelled earlier', () {
+    void allDrivesSyncAtOnce() {
+      when(() => syncRepository.syncAllDrives(
+            syncDeep: any(named: 'syncDeep'),
+            wallet: any(named: 'wallet'),
+            password: any(named: 'password'),
+            cipherKey: any(named: 'cipherKey'),
+            cancellationToken: any(named: 'cancellationToken'),
+            onlyDriveIds: any(named: 'onlyDriveIds'),
+            txFechedCallback: any(named: 'txFechedCallback'),
+          )).thenAnswer((_) => Stream.value(SyncProgress.emptySyncCompleted()));
+    }
+
+    /// What the last drive-list refresh was told about asking again.
+    ({bool? all, Iterable<String>? only}) lastAsk() {
+      final captured = verify(() => syncRepository.updateUserDrives(
+            wallet: any(named: 'wallet'),
+            password: any(named: 'password'),
+            cipherKey: any(named: 'cipherKey'),
+            askWalletAgain: captureAny(named: 'askWalletAgain'),
+            askWalletAgainFor: captureAny(named: 'askWalletAgainFor'),
+          )).captured;
+      return (
+        all: captured[captured.length - 2] as bool?,
+        only: captured.last as Iterable<String>?,
+      );
+    }
+
+    test('a sync the user starts asks again for every drive', () async {
+      allDrivesSyncAtOnce();
+      final cubit = buildCubit();
+      await settled();
+
+      await cubit.startSync();
+
+      expect(lastAsk().all, isTrue);
+      await cubit.close();
+    });
+
+    test(
+        'the sync after an unlock does not: unlocking one drive is not a '
+        'request to be prompted for the others', () async {
+      allDrivesSyncAtOnce();
+      final cubit = buildCubit();
+      await settled();
+
+      await cubit.syncDrives(['unlocked'], askWalletAgain: false);
+
+      expect(lastAsk().all, isFalse);
+      await cubit.close();
+    });
+
+    test('syncing one drive asks again for that drive only', () async {
+      when(() => syncRepository.syncSingleDrive(
+            driveId: any(named: 'driveId'),
+            wallet: any(named: 'wallet'),
+            password: any(named: 'password'),
+            cipherKey: any(named: 'cipherKey'),
+            syncDeep: any(named: 'syncDeep'),
+            cancellationToken: any(named: 'cancellationToken'),
+            txFechedCallback: any(named: 'txFechedCallback'),
+          )).thenAnswer((_) => Stream.value(SyncProgress.emptySyncCompleted()));
+      final cubit = buildCubit();
+      await settled();
+
+      await cubit.startSyncForDrive(driveId: 'drive-a');
+
+      final ask = lastAsk();
+      expect(ask.all, isFalse);
+      expect(ask.only, ['drive-a']);
+      await cubit.close();
+    });
+
+    // Try again after some drives failed. A drive whose prompt was cancelled
+    // but which did not fail is not part of what the user asked for, so its
+    // prompt stays away: no wallet spam.
+    test('retrying the drives that failed asks again for those only', () async {
+      allDrivesSyncAtOnce();
+      final cubit = buildCubit();
+      await settled();
+
+      await cubit.retryFailedDrives(['failed-a', 'failed-b']);
+
+      final ask = lastAsk();
+      expect(ask.all, isFalse,
+          reason: 'every cancelled prompt, failed or not, would come back');
+      expect(ask.only, ['failed-a', 'failed-b']);
+      expect(ask.only, isNot(contains('cancelled-not-failed')));
+      await cubit.close();
+    });
+
+    test('and a sync the user starts with no drives named still asks for all',
+        () async {
+      allDrivesSyncAtOnce();
+      final cubit = buildCubit();
+      await settled();
+
+      await cubit.startSync(onlyDriveIds: ['a', 'b']);
+
+      final ask = lastAsk();
+      expect(ask.all, isTrue);
+      expect(ask.only, isNull);
+      await cubit.close();
+    });
+  });
+
+  /// The drive picker says why a sync did not start, so each refusal has its
+  /// own reason and a sync that ran has none.
+  group('why a single-drive sync was refused', () {
+    tearDown(() => PublicationMode.debugSet(null));
+
+    test('another sync is running', () async {
+      final finish = aSingleDriveSyncThatHangs();
+      final cubit = buildCubit();
+      await settled();
+
+      final first = cubit.startSyncForDrive(driveId: 'drive-a');
+      await Future<void>.delayed(Duration.zero);
+      expect(await cubit.startSyncForDrive(driveId: 'drive-b'), isFalse);
+      expect(cubit.lastSingleSyncRefusal, SyncRefusal.anotherSync);
+
+      finish.complete();
+      await first;
+      expect(await cubit.startSyncForDrive(driveId: 'drive-b'), isTrue);
+      expect(cubit.lastSingleSyncRefusal, isNull,
+          reason: 'a sync that ran was not refused, whatever came before');
+      await cubit.close();
+    });
+
+    test('publication mode', () async {
+      final cubit = buildCubit();
+      await settled();
+      PublicationMode.debugSet('publication.json');
+
+      expect(await cubit.startSyncForDrive(driveId: 'drive-a'), isFalse);
+      expect(cubit.lastSingleSyncRefusal, SyncRefusal.publicationMode);
+      await cubit.close();
+    });
+
+    test('an ArConnect tab without focus', () async {
+      when(() => profileCubit.isCurrentProfileArConnect())
+          .thenAnswer((_) async => true);
+      when(() => tabVisibility.isTabFocused()).thenReturn(false);
+      final cubit = buildCubit();
+      await settled();
+
+      expect(await cubit.startSyncForDrive(driveId: 'drive-a'), isFalse);
+      expect(cubit.lastSingleSyncRefusal, SyncRefusal.tabHidden);
+      await cubit.close();
+    });
+
+    test('an activity that must not be interrupted', () async {
+      when(() => activityCubit.state).thenReturn(ActivityInProgress());
+      final cubit = buildCubit();
+      await settled();
+
+      expect(await cubit.startSyncForDrive(driveId: 'drive-a'), isFalse);
+      expect(cubit.lastSingleSyncRefusal, SyncRefusal.activityInProgress);
+      await cubit.close();
+    });
   });
 }

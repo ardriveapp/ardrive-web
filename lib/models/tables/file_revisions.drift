@@ -23,6 +23,14 @@ CREATE TABLE file_revisions (
 
     customJsonMetadata TEXT,
     customGQLTags TEXT,
+    -- The drive key this was encrypted with: null for the drive's original
+    -- key, else a Drive-Key-Id (docs/ArweaveFS.md, "Drive key versions").
+    driveKeyId TEXT,
+    -- The drive key the file's data was encrypted with. Null: the same key
+    -- as its metadata, the one driveKeyId names. Otherwise a Drive-Key-Id,
+    -- or 'original' for the drive's original key (the metadata then carries
+    -- `dataKey`). Never read as "the original key" when null.
+    dataDriveKeyId TEXT,
 
     [action] TEXT NOT NULL,
 

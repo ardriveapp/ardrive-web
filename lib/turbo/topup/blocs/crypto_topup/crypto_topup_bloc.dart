@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:ardrive/permanence/permanence_cache.dart';
+import 'package:ardrive/turbo/config/crypto_network_config.dart';
 import 'package:ardrive/turbo/services/crypto_payment_service.dart';
 import 'package:ardrive/turbo/services/crypto_transaction_storage.dart';
 import 'package:ardrive/turbo/services/ethereum_wallet_service.dart';
@@ -10,9 +11,12 @@ import 'package:ardrive/turbo/topup/models/crypto_payment_result.dart';
 import 'package:ardrive/turbo/topup/models/crypto_quote.dart';
 import 'package:ardrive/turbo/topup/models/crypto_token.dart';
 import 'package:ardrive/turbo/topup/models/pending_transaction.dart';
+import 'package:ardrive/turbo/topup/models/session_lock.dart';
 import 'package:ardrive/turbo/topup/models/wallet_connection_state.dart';
+import 'package:ardrive/turbo/topup/models/wallet_decline.dart';
 import 'package:ardrive/turbo/utils/utils.dart';
 import 'package:ardrive/utils/logger.dart';
+import 'package:ardrive/utils/opaque_error_text.dart';
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -38,6 +42,10 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
   final String arweaveWalletAddress;
 
   // Session management
+  /// The chain last added to the wallet, so a switch that still fails after
+  /// adding it isn't followed by another add.
+  int? _chainAddedFor;
+
   Timer? _sessionTimer;
   Timer? _quoteTimer;
   Timer? _balanceRefreshTimer;
@@ -53,6 +61,8 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
   int? _connectedChainId;
   String? _connectedSolAddress;
   double _currentAmountUsd = 0;
+  static const _lockStatePaying = 'processing';
+  CryptoToken? _tokenPickedUnderWarning;
   bool _isCurrentAmountInTokens = false; // True if amount is in token units
   String? _promoCode;
 
@@ -74,7 +84,18 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
   /// Used for ARIO on AO tokens to avoid redundant JS calls
   final String? arioBalance;
 
+  /// The chains this app pays on: testnets on the development flavor.
+  final CryptoNetworkConfig networkConfig;
+
+  /// How long a wallet may take to answer a connect, sign or network-switch
+  /// request before the flow gives up. None of these moves money, so giving up
+  /// is safe; a lost wallet popup would otherwise leave the dialog waiting
+  /// forever.
+  final Duration walletPromptTimeout;
+
   CryptoTopupBloc({
+    required this.networkConfig,
+    this.walletPromptTimeout = const Duration(minutes: 3),
     required CryptoPaymentService paymentService,
     required EthereumWalletService ethereumWalletService,
     required SolanaWalletService solanaWalletService,
@@ -97,62 +118,62 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
   }
 
   void _registerEventHandlers() {
-    on<CryptoTopupStarted>(_onStarted);
-    on<CryptoTopupBackPressed>(_onBackPressed);
-    on<CryptoTopupTokenSelected>(_onTokenSelected);
-    on<CryptoTopupWalletConnectionRequested>(_onWalletConnectionRequested);
-    on<CryptoTopupConnectWallet>(_onConnectWallet);
-    on<CryptoTopupWalletConnected>(_onWalletConnected);
-    on<CryptoTopupWalletConnectionFailed>(_onWalletConnectionFailed);
-    on<CryptoTopupWalletDisconnected>(_onWalletDisconnected);
-    on<CryptoTopupAccountChanged>(_onAccountChanged);
-    on<CryptoTopupAOConnectSignatureRequested>(_onAOConnectSignatureRequested);
-    on<CryptoTopupAOConnectSignatureCompleted>(_onAOConnectSignatureCompleted);
-    on<CryptoTopupAOConnectSignatureFailed>(_onAOConnectSignatureFailed);
-    on<CryptoTopupAmountChanged>(_onAmountChanged);
-    on<CryptoTopupInputModeChanged>(_onInputModeChanged);
-    on<CryptoTopupPromoCodeSubmitted>(_onPromoCodeSubmitted);
-    on<CryptoTopupPromoCodeCleared>(_onPromoCodeCleared);
-    on<CryptoTopupQuoteRefreshRequested>(_onQuoteRefreshRequested);
-    on<CryptoTopupQuoteRefreshed>(_onQuoteRefreshed);
-    on<CryptoTopupProceedToConfirmation>(_onProceedToConfirmation);
-    on<CryptoTopupNetworkSwitchRequested>(_onNetworkSwitchRequested);
-    on<CryptoTopupNetworkSwitchCompleted>(_onNetworkSwitchCompleted);
-    on<CryptoTopupNetworkSwitchFailed>(_onNetworkSwitchFailed);
-    on<CryptoTopupNetworkAddRequested>(_onNetworkAddRequested);
-    on<CryptoTopupNetworkAddCompleted>(_onNetworkAddCompleted);
-    on<CryptoTopupNetworkAddFailed>(_onNetworkAddFailed);
-    on<CryptoTopupManualNetworkCheckRequested>(_onManualNetworkCheckRequested);
-    on<CryptoTopupPaymentConfirmed>(_onPaymentConfirmed);
-    on<CryptoTopupPaymentSucceeded>(_onPaymentSucceeded);
-    on<CryptoTopupPaymentFailed>(_onPaymentFailed);
-    on<CryptoTopupRetryTransaction>(_onRetryTransaction);
-    on<CryptoTopupPriceVolatilityAccepted>(_onPriceVolatilityAccepted);
-    on<CryptoTopupPriceVolatilityRejected>(_onPriceVolatilityRejected);
-    on<CryptoTopupSessionExpired>(_onSessionExpired);
-    on<CryptoTopupConcurrentSessionDetected>(_onConcurrentSessionDetected);
-    on<CryptoTopupTakeOverSession>(_onTakeOverSession);
-    on<CryptoTopupBalanceFetched>(_onBalanceFetched);
-    on<CryptoTopupRefreshBalance>(_onRefreshBalance);
+    _on<CryptoTopupStarted>(_onStarted);
+    _on<CryptoTopupBackPressed>(_onBackPressed);
+    _on<CryptoTopupTokenSelected>(_onTokenSelected);
+    _on<CryptoTopupWalletConnectionRequested>(_onWalletConnectionRequested);
+    _on<CryptoTopupConnectWallet>(_onConnectWallet);
+    _on<CryptoTopupWalletConnected>(_onWalletConnected);
+    _on<CryptoTopupWalletConnectionFailed>(_onWalletConnectionFailed);
+    _on<CryptoTopupWalletDisconnected>(_onWalletDisconnected);
+    _on<CryptoTopupAccountChanged>(_onAccountChanged);
+    _on<CryptoTopupAOConnectSignatureRequested>(_onAOConnectSignatureRequested);
+    _on<CryptoTopupAOConnectSignatureCompleted>(_onAOConnectSignatureCompleted);
+    _on<CryptoTopupAOConnectSignatureFailed>(_onAOConnectSignatureFailed);
+    _on<CryptoTopupAmountChanged>(_onAmountChanged);
+    _on<CryptoTopupInputModeChanged>(_onInputModeChanged);
+    _on<CryptoTopupPromoCodeSubmitted>(_onPromoCodeSubmitted);
+    _on<CryptoTopupPromoCodeCleared>(_onPromoCodeCleared);
+    _on<CryptoTopupQuoteRefreshRequested>(_onQuoteRefreshRequested);
+    _on<CryptoTopupQuoteRefreshed>(_onQuoteRefreshed);
+    _on<CryptoTopupProceedToConfirmation>(_onProceedToConfirmation);
+    _on<CryptoTopupNetworkSwitchRequested>(_onNetworkSwitchRequested);
+    _on<CryptoTopupNetworkSwitchCompleted>(_onNetworkSwitchCompleted);
+    _on<CryptoTopupNetworkSwitchFailed>(_onNetworkSwitchFailed);
+    _on<CryptoTopupNetworkAddRequested>(_onNetworkAddRequested);
+    _on<CryptoTopupNetworkAddCompleted>(_onNetworkAddCompleted);
+    _on<CryptoTopupNetworkAddFailed>(_onNetworkAddFailed);
+    _on<CryptoTopupManualNetworkCheckRequested>(_onManualNetworkCheckRequested);
+    _on<CryptoTopupPaymentConfirmed>(_onPaymentConfirmed);
+    _on<CryptoTopupPaymentSucceeded>(_onPaymentSucceeded);
+    _on<CryptoTopupPaymentFailed>(_onPaymentFailed);
+    _on<CryptoTopupRetryTransaction>(_onRetryTransaction);
+    _on<CryptoTopupPriceVolatilityAccepted>(_onPriceVolatilityAccepted);
+    _on<CryptoTopupPriceVolatilityRejected>(_onPriceVolatilityRejected);
+    _on<CryptoTopupSessionExpired>(_onSessionExpired);
+    _on<CryptoTopupConcurrentSessionDetected>(_onConcurrentSessionDetected);
+    _on<CryptoTopupTakeOverSession>(_onTakeOverSession);
+    _on<CryptoTopupBalanceFetched>(_onBalanceFetched);
+    _on<CryptoTopupRefreshBalance>(_onRefreshBalance);
 
     // UI-friendly event aliases
-    on<CryptoTopupSelectToken>(_onSelectToken);
-    on<CryptoTopupGoBack>(_onGoBack);
-    on<CryptoTopupUpdateAmount>(_onUpdateAmount);
-    on<CryptoTopupToggleAmountMode>(_onToggleAmountMode);
-    on<CryptoTopupRefreshQuote>(_onRefreshQuote);
-    on<CryptoTopupApplyPromoCode>(_onApplyPromoCode);
-    on<CryptoTopupRemovePromoCode>(_onRemovePromoCode);
-    on<CryptoTopupConfirmPayment>(_onConfirmPayment);
-    on<CryptoTopupSwitchNetwork>(_onSwitchNetwork);
-    on<CryptoTopupShowManualNetworkSwitch>(_onShowManualNetworkSwitch);
-    on<CryptoTopupRetry>(_onRetry);
-    on<CryptoTopupClose>(_onClose);
-    on<CryptoTopupResumePendingTransaction>(_onResumePendingTransaction);
-    on<CryptoTopupCancelAccountChange>(_onCancelAccountChange);
-    on<CryptoTopupAcceptAccountChange>(_onAcceptAccountChange);
-    on<CryptoTopupRejectNewQuote>(_onRejectNewQuote);
-    on<CryptoTopupAcceptNewQuote>(_onAcceptNewQuote);
+    _on<CryptoTopupSelectToken>(_onSelectToken);
+    _on<CryptoTopupGoBack>(_onGoBack);
+    _on<CryptoTopupUpdateAmount>(_onUpdateAmount);
+    _on<CryptoTopupToggleAmountMode>(_onToggleAmountMode);
+    _on<CryptoTopupRefreshQuote>(_onRefreshQuote);
+    _on<CryptoTopupApplyPromoCode>(_onApplyPromoCode);
+    _on<CryptoTopupRemovePromoCode>(_onRemovePromoCode);
+    _on<CryptoTopupConfirmPayment>(_onConfirmPayment);
+    _on<CryptoTopupSwitchNetwork>(_onSwitchNetwork);
+    _on<CryptoTopupShowManualNetworkSwitch>(_onShowManualNetworkSwitch);
+    _on<CryptoTopupRetry>(_onRetry);
+    _on<CryptoTopupClose>(_onClose);
+    _on<CryptoTopupResumePendingTransaction>(_onResumePendingTransaction);
+    _on<CryptoTopupCancelAccountChange>(_onCancelAccountChange);
+    _on<CryptoTopupAcceptAccountChange>(_onAcceptAccountChange);
+    _on<CryptoTopupRejectNewQuote>(_onRejectNewQuote);
+    _on<CryptoTopupAcceptNewQuote>(_onAcceptNewQuote);
   }
 
   /// Calculates storage values based on the current quote.
@@ -339,6 +360,7 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
           balance: balance,
           quote: _currentQuote,
           currentAmount: _currentAmountUsd,
+          isUsdMode: !_isCurrentAmountInTokens,
           promoCode: _promoCode,
           promoCodeState:
               _promoCode != null ? PromoCodeState.valid : PromoCodeState.none,
@@ -355,6 +377,7 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
           balance: balance,
           quote: _currentQuote,
           currentAmount: _currentAmountUsd,
+          isUsdMode: !_isCurrentAmountInTokens,
         ));
       }
     }
@@ -412,18 +435,18 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
 
     try {
       if (event.walletType == WalletType.ethereum) {
-        final walletState = await _ethereumWalletService.connect(
-          provider: event.ethereumProvider,
-        );
+        final walletState = await _ethereumWalletService
+            .connect(provider: event.ethereumProvider)
+            .timeout(walletPromptTimeout);
         add(CryptoTopupWalletConnected(
           address: walletState.address,
           chainId: walletState.chainId,
           walletType: WalletType.ethereum,
         ));
       } else if (event.walletType == WalletType.solana) {
-        final walletState = await _solanaWalletService.connect(
-          provider: event.solanaProvider,
-        );
+        final walletState = await _solanaWalletService
+            .connect(provider: event.solanaProvider)
+            .timeout(walletPromptTimeout);
         add(CryptoTopupWalletConnected(
           address: walletState.address,
           walletType: WalletType.solana,
@@ -441,8 +464,13 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
         isUserRejected: e.isUserRejected,
         isNotInstalled: e.isNoProvider,
       ));
-    } catch (e) {
-      add(CryptoTopupWalletConnectionFailed(error: e.toString()));
+    } on TimeoutException {
+      add(const CryptoTopupWalletConnectionFailed(error: _walletDidNotAnswer));
+    } catch (e, s) {
+      logger.e('Could not connect the wallet', e, s);
+      add(CryptoTopupWalletConnectionFailed(
+        error: _readableOr(e, _couldNotConnectWallet),
+      ));
     }
   }
 
@@ -480,7 +508,7 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
 
     // For EVM tokens, check if on correct chain and switch if needed
     if (event.walletType == WalletType.ethereum) {
-      final requiredChainId = _selectedToken!.chainId;
+      final requiredChainId = networkConfig.getChainIdForToken(_selectedToken!);
       if (requiredChainId != null && event.chainId != requiredChainId) {
         // Automatically request network switch
         logger.d(
@@ -521,6 +549,8 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
     CryptoTopupWalletDisconnected event,
     Emitter<CryptoTopupState> emit,
   ) {
+    if (_paymentInFlight('the wallet disconnected')) return;
+
     // Return to token selection with warning
     _selectedToken = null;
     _currentQuote = null;
@@ -538,6 +568,8 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
     CryptoTopupAccountChanged event,
     Emitter<CryptoTopupState> emit,
   ) {
+    if (_paymentInFlight('the wallet account changed')) return;
+
     // Clear all payment state and AO signature cache
     _signerCache.clearAll();
     _currentQuote = null;
@@ -570,17 +602,24 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
     ));
 
     try {
-      final signatureData = await _signerCache.signAndCacheAOConnect(
-        _ethereumWalletService,
-      );
+      final signatureData = await _signerCache
+          .signAndCacheAOConnect(_ethereumWalletService)
+          .timeout(walletPromptTimeout);
       add(CryptoTopupAOConnectSignatureCompleted(signatureData.publicKey));
     } on EthereumWalletException catch (e) {
       add(CryptoTopupAOConnectSignatureFailed(
         error: e.userMessage,
         isUserRejected: e.isUserRejected,
       ));
-    } catch (e) {
-      add(CryptoTopupAOConnectSignatureFailed(error: e.toString()));
+    } on TimeoutException {
+      add(const CryptoTopupAOConnectSignatureFailed(
+        error: _walletDidNotAnswer,
+      ));
+    } catch (e, s) {
+      logger.e('Could not sign for AO', e, s);
+      add(CryptoTopupAOConnectSignatureFailed(
+        error: _readableOr(e, _couldNotSign),
+      ));
     }
   }
 
@@ -635,7 +674,10 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
       return;
     }
 
-    _currentAmountUsd = event.isUsd ? amount : 0;
+    // The amount and its mode are kept as entered: a refresh re-quotes the
+    // same amount, in tokens or in dollars.
+    _currentAmountUsd = amount;
+    _isCurrentAmountInTokens = !event.isUsd;
 
     // Show loading state
     emit(currentState.copyWith(
@@ -706,7 +748,7 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
     try {
       final validation = await _paymentService.validatePromoCode(
         code: event.code,
-        usdAmount: _currentAmountUsd,
+        usdAmount: _currentAmountInUsd,
         destinationAddress: arweaveWalletAddress,
       );
 
@@ -719,7 +761,7 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
         // Refresh quote with promo code
         add(CryptoTopupAmountChanged(
           amount: _currentAmountUsd,
-          isUsd: true,
+          isUsd: !_isCurrentAmountInTokens,
         ));
       } else {
         emit(currentState.copyWith(
@@ -752,9 +794,31 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
     if (_currentAmountUsd > 0) {
       add(CryptoTopupAmountChanged(
         amount: _currentAmountUsd,
-        isUsd: true,
+        isUsd: !_isCurrentAmountInTokens,
       ));
     }
+  }
+
+  /// The dollar value of the amount, for the calls that only take dollars.
+  double get _currentAmountInUsd => _isCurrentAmountInTokens
+      ? (_currentQuote?.usdValue ?? 0)
+      : _currentAmountUsd;
+
+  /// Quotes [amount] the way it was entered: in dollars or in tokens.
+  Future<CryptoQuote> _quoteCurrentAmount(CryptoToken token) {
+    return _isCurrentAmountInTokens
+        ? _paymentService.getQuoteByTokenAmount(
+            token: token,
+            tokenAmount: _currentAmountUsd,
+            promoCode: _promoCode,
+            destinationAddress: arweaveWalletAddress,
+          )
+        : _paymentService.getQuote(
+            token: token,
+            usdAmount: _currentAmountUsd,
+            promoCode: _promoCode,
+            destinationAddress: arweaveWalletAddress,
+          );
   }
 
   Future<void> _onQuoteRefreshRequested(
@@ -767,16 +831,12 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
 
     // If we're in the confirmation state, refresh the quote directly
     if (currentState is CryptoTopupConfirmation) {
+      if (currentState.isRefreshingQuote) return;
       // Emit loading state (update the confirmation with a loading indicator)
       emit(currentState.copyWith(isRefreshingQuote: true));
 
       try {
-        final quote = await _paymentService.getQuote(
-          token: _selectedToken!,
-          usdAmount: _currentAmountUsd,
-          promoCode: _promoCode,
-          destinationAddress: arweaveWalletAddress,
-        );
+        final quote = await _quoteCurrentAmount(_selectedToken!);
 
         _currentQuote = quote;
         _startQuoteTimer();
@@ -797,7 +857,7 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
           currentTurboBalance: currentTurboBalance,
           currentBalanceStorage: storageValues.currentStorage,
           newBalanceStorage: storageValues.newStorage,
-          tokenBalance: balance.balanceDisplay,
+          tokenBalance: balance.knownBalanceDisplay,
         ));
       } catch (e) {
         logger.e('Error refreshing quote: $e');
@@ -812,7 +872,7 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
     // Otherwise, use the standard amount changed flow for amount entry state
     add(CryptoTopupAmountChanged(
       amount: _currentAmountUsd,
-      isUsd: true,
+      isUsd: !_isCurrentAmountInTokens,
     ));
   }
 
@@ -820,6 +880,7 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
     CryptoTopupQuoteRefreshed event,
     Emitter<CryptoTopupState> emit,
   ) {
+    if (_paymentInFlight('a quote refresh finished')) return;
     // Check for price volatility (>5% change)
     if (_originalQuote != null) {
       final originalCredits = _originalQuote!.creditsDisplay;
@@ -872,7 +933,7 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
     double? tokenBalance;
     final currentState = state;
     if (currentState is CryptoTopupAmountEntry) {
-      tokenBalance = currentState.balance.balanceDisplay;
+      tokenBalance = currentState.balance.knownBalanceDisplay;
     }
 
     // Calculate storage values dynamically based on the quote
@@ -910,7 +971,7 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
       return;
     }
 
-    final requiredChainId = token.chainId;
+    final requiredChainId = networkConfig.getChainIdForToken(token);
     if (requiredChainId == null) {
       emit(currentState.copyWith(networkState: NetworkState.correct));
       return;
@@ -951,16 +1012,30 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
     }
 
     try {
-      await _ethereumWalletService.switchChain(event.targetChainId);
+      await _ethereumWalletService
+          .switchChain(event.targetChainId)
+          .timeout(walletPromptTimeout);
+      _chainAddedFor = null;
       add(CryptoTopupNetworkSwitchCompleted(event.targetChainId));
     } on EthereumWalletException catch (e) {
-      if (e.isChainNotAdded && _selectedToken != null) {
+      // The chain is added once. A wallet that takes the chain and still
+      // won't switch to it gets the manual instructions, rather than adding
+      // and switching in a loop that never ends.
+      if (e.isChainNotAdded &&
+          _selectedToken != null &&
+          _chainAddedFor != event.targetChainId) {
+        _chainAddedFor = event.targetChainId;
         add(CryptoTopupNetworkAddRequested(_selectedToken!));
       } else {
         add(CryptoTopupNetworkSwitchFailed(e.userMessage));
       }
-    } catch (e) {
-      add(CryptoTopupNetworkSwitchFailed(e.toString()));
+    } on TimeoutException {
+      add(const CryptoTopupNetworkSwitchFailed(_walletDidNotAnswer));
+    } catch (e, s) {
+      logger.e('Could not switch the network', e, s);
+      add(CryptoTopupNetworkSwitchFailed(
+        _readableOr(e, _couldNotSwitchNetwork),
+      ));
     }
   }
 
@@ -992,7 +1067,7 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
           currentTurboBalance: currentTurboBalance,
           currentBalanceStorage: storageValues.currentStorage,
           newBalanceStorage: storageValues.newStorage,
-          tokenBalance: balance.balanceDisplay,
+          tokenBalance: balance.knownBalanceDisplay,
         ));
       }
     } else if (currentState is CryptoTopupWalletConnection &&
@@ -1021,7 +1096,7 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
       emit(CryptoTopupNetworkSwitch(
         token: _selectedToken!,
         currentChainId: _connectedChainId ?? 0,
-        requiredChainId: _selectedToken!.chainId ?? 0,
+        requiredChainId: networkConfig.getChainIdForToken(_selectedToken!) ?? 0,
         showManualInstructions: true,
         error: event.error,
       ));
@@ -1041,8 +1116,11 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
     try {
       await _ethereumWalletService.addChain(event.token);
       add(const CryptoTopupNetworkAddCompleted());
-    } catch (e) {
-      add(CryptoTopupNetworkAddFailed(e.toString()));
+    } on EthereumWalletException catch (e) {
+      add(CryptoTopupNetworkAddFailed(e.userMessage));
+    } catch (e, s) {
+      logger.e('Could not add the network', e, s);
+      add(CryptoTopupNetworkAddFailed(_readableOr(e, _couldNotAddNetwork)));
     }
   }
 
@@ -1052,7 +1130,7 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
   ) {
     // Try switching again after adding
     if (_selectedToken != null) {
-      final chainId = _selectedToken!.chainId;
+      final chainId = networkConfig.getChainIdForToken(_selectedToken!);
       if (chainId != null) {
         add(CryptoTopupNetworkSwitchRequested(chainId));
       }
@@ -1063,11 +1141,13 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
     CryptoTopupNetworkAddFailed event,
     Emitter<CryptoTopupState> emit,
   ) {
+    // Nothing was added, so the next switch may offer it again.
+    _chainAddedFor = null;
     if (_selectedToken != null) {
       emit(CryptoTopupNetworkSwitch(
         token: _selectedToken!,
         currentChainId: _connectedChainId ?? 0,
-        requiredChainId: _selectedToken!.chainId ?? 0,
+        requiredChainId: networkConfig.getChainIdForToken(_selectedToken!) ?? 0,
         showManualInstructions: true,
         error: event.error,
       ));
@@ -1084,7 +1164,7 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
       _connectedChainId = chainId;
 
       if (_selectedToken != null &&
-          chainId == _selectedToken!.chainId &&
+          chainId == networkConfig.getChainIdForToken(_selectedToken!) &&
           _currentQuote != null) {
         final balance = await _getTokenBalance(_selectedToken!);
         final storageValues = _calculateStorageValues(_currentQuote!);
@@ -1099,7 +1179,7 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
           currentTurboBalance: currentTurboBalance,
           currentBalanceStorage: storageValues.currentStorage,
           newBalanceStorage: storageValues.newStorage,
-          tokenBalance: balance.balanceDisplay,
+          tokenBalance: balance.knownBalanceDisplay,
         ));
       } else {
         // Still wrong network
@@ -1119,10 +1199,54 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
     CryptoTopupPaymentConfirmed event,
     Emitter<CryptoTopupState> emit,
   ) async {
-    if (_selectedToken == null || _currentQuote == null) return;
+    // A payment starts from the screen that asked for it, and only once: a
+    // second confirm (a double click) finds the payment already processing.
+    final confirming = state;
+    if (confirming is! CryptoTopupConfirmation) return;
 
-    final token = _selectedToken!;
-    final quote = _currentQuote!;
+    final token = confirming.token;
+    final quote = confirming.quote;
+
+    // A quote that ran out is never paid: get a fresh one to confirm.
+    if (quote.isExpired) {
+      add(const CryptoTopupQuoteRefreshRequested());
+      return;
+    }
+
+    // Tell the other tabs first: from here on this session is not to be taken
+    // over. The screen follows at once; only a lock write sits before it.
+    CryptoTopupSessionLock? takenOver;
+    try {
+      final marked =
+          await _transactionStorage.updateSessionLockState(_lockStatePaying);
+      if (!marked) {
+        final lock = await _transactionStorage.getSessionLock();
+        if (lock != null &&
+            lock.isValid &&
+            lock.isDifferentTab(_transactionStorage.tabId)) {
+          takenOver = lock;
+        }
+      }
+    } catch (e) {
+      logger.w('Could not mark the session lock as paying: $e');
+    }
+    // A second confirm (a double click) passed the first check while the lock
+    // was being written: only the first finds the confirmation still here.
+    if (state is! CryptoTopupConfirmation) return;
+
+    // Another tab took this top-up over while the confirmation sat here:
+    // paying from both would pay twice.
+    if (takenOver != null) {
+      _cancelAllTimers();
+      // Kept for "Use this tab", which starts the flow again.
+      _tokenPickedUnderWarning = token;
+      emit(CryptoTopupConcurrentSessionWarning(
+        otherSessionStartedAt: takenOver.timestamp,
+        otherTabId: takenOver.tabId,
+        otherTabPaying: takenOver.state == _lockStatePaying,
+      ));
+      return;
+    }
 
     emit(CryptoTopupProcessing(
       token: token,
@@ -1184,6 +1308,8 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
         add(CryptoTopupPaymentSucceeded(
           txId: txId,
           creditsAdded: BigInt.from((quote.creditsDisplay * 1e12).toInt()),
+          token: token,
+          quote: quote,
         ));
       } else {
         add(CryptoTopupPaymentFailed(
@@ -1191,14 +1317,25 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
           txId: result.transactionId,
           canRetry: result.canRetry,
           isUserRejected: result.status == CryptoPaymentStatus.userRejected,
+          errorType: result.status == CryptoPaymentStatus.quoteExpired
+              ? CryptoTopupErrorType.quoteExpired
+              : null,
         ));
       }
-    } catch (e) {
-      logger.e('Payment error: $e');
-      add(CryptoTopupPaymentFailed(
-        error: e.toString(),
-        canRetry: true,
-      ));
+    } catch (e, s) {
+      logger.e('Payment error', e, s);
+      // Declined in the wallet: nothing was sent.
+      if (isWalletDecline(e)) {
+        add(const CryptoTopupPaymentFailed(
+          error: '',
+          canRetry: true,
+          isUserRejected: true,
+        ));
+        return;
+      }
+      // The screen's own notice says the payment failed; the details line
+      // shows the error only when it can be read.
+      add(CryptoTopupPaymentFailed(error: _readableOr(e, ''), canRetry: true));
     }
   }
 
@@ -1215,15 +1352,19 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
     // Calculate new balance from current + credits added
     final newBalance = currentTurboBalance + event.creditsAdded;
 
+    // What was paid travels with the event: the flow's fields may have been
+    // cleared while the payment was in flight.
+    final quote = event.quote;
+
     // Get storage estimates from the quote
     String? storageEstimate;
     String? newBalanceStorageEstimate;
 
-    if (_currentQuote != null) {
-      storageEstimate = _currentQuote!.formattedStorage;
+    if (quote != null) {
+      storageEstimate = quote.formattedStorage;
 
       // Calculate new balance storage using the same method as confirmation
-      final storageValues = _calculateStorageValues(_currentQuote!);
+      final storageValues = _calculateStorageValues(quote);
       newBalanceStorageEstimate = storageValues.newStorage;
     }
 
@@ -1233,43 +1374,54 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
     emit(CryptoTopupSuccess(
       txId: event.txId,
       creditsAdded: event.creditsAdded,
-      token: _selectedToken!,
-      tokenAmountSpent: _currentQuote?.tokenAmountDisplay ?? 0,
-      usdValue: _currentQuote?.usdValue,
+      token: event.token,
+      tokenAmountSpent: quote?.tokenAmountDisplay ?? 0,
+      usdValue: quote?.usdValue,
       newBalance: newBalance,
       storageEstimate: storageEstimate,
       newBalanceStorage: newBalanceStorageEstimate,
     ));
   }
 
-  void _onPaymentFailed(
+  Future<void> _onPaymentFailed(
     CryptoTopupPaymentFailed event,
     Emitter<CryptoTopupState> emit,
-  ) {
+  ) async {
     // Cancel timers when payment fails - user will need to retry or restart
     _cancelQuoteTimer();
     _balanceRefreshTimer?.cancel();
 
     emit(CryptoTopupError(
-      errorType: event.isUserRejected
-          ? CryptoTopupErrorType.transactionRejected
-          : CryptoTopupErrorType.transactionFailed,
+      errorType: event.errorType ??
+          (event.isUserRejected
+              ? CryptoTopupErrorType.transactionRejected
+              : CryptoTopupErrorType.transactionFailed),
       message: event.error,
       txId: event.txId,
       canRetry: event.canRetry,
       token: _selectedToken,
     ));
+
+    // Nothing was sent: the session may be taken over again.
+    if (event.txId == null) {
+      try {
+        await _transactionStorage.updateSessionLockState('token_selection');
+      } catch (e) {
+        logger.w('Could not reset the session lock: $e');
+      }
+    }
   }
 
   Future<void> _onRetryTransaction(
     CryptoTopupRetryTransaction event,
     Emitter<CryptoTopupState> emit,
   ) async {
-    if (_selectedToken == null) return;
+    final token = _selectedToken;
+    if (token == null || state is CryptoTopupProcessing) return;
 
     emit(CryptoTopupProcessing(
       txId: event.txId,
-      token: _selectedToken!,
+      token: token,
       isSubmitting: true,
     ));
 
@@ -1288,12 +1440,11 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
 
       final result = await _paymentService.submitPendingTransaction(
         pendingTx,
-        ethereumWallet: _selectedToken!.walletType == WalletType.ethereum
+        ethereumWallet: token.walletType == WalletType.ethereum
             ? _ethereumWalletService
             : null,
-        solanaWallet: _selectedToken!.walletType == WalletType.solana
-            ? _solanaWalletService
-            : null,
+        solanaWallet:
+            token.walletType == WalletType.solana ? _solanaWalletService : null,
       );
 
       if (result.success) {
@@ -1301,12 +1452,14 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
           txId: event.txId,
           creditsAdded:
               BigInt.from(((result.creditsAdded ?? 0) * 1e12).toInt()),
+          token: token,
+          quote: _currentQuote,
         ));
       } else if (result.status == CryptoPaymentStatus.pending ||
           result.status == CryptoPaymentStatus.confirmationTimeout) {
         emit(CryptoTopupProcessing(
           txId: event.txId,
-          token: _selectedToken!,
+          token: token,
           isSubmitting: false,
         ));
       } else {
@@ -1316,9 +1469,10 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
           canRetry: true,
         ));
       }
-    } catch (e) {
+    } catch (e, s) {
+      logger.e('Payment retry error', e, s);
       add(CryptoTopupPaymentFailed(
-        error: e.toString(),
+        error: _readableOr(e, ''),
         txId: event.txId,
         canRetry: true,
       ));
@@ -1360,6 +1514,8 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
     CryptoTopupSessionExpired event,
     Emitter<CryptoTopupState> emit,
   ) {
+    if (_paymentInFlight('the session expired')) return;
+
     _cancelAllTimers();
     emit(const CryptoTopupSessionTimeout());
   }
@@ -1368,6 +1524,7 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
     CryptoTopupConcurrentSessionDetected event,
     Emitter<CryptoTopupState> emit,
   ) async {
+    if (_paymentInFlight('another tab opened a session')) return;
     _cancelAllTimers(); // Cancel all timers when concurrent session detected
     final lock = await _transactionStorage.getSessionLock();
     if (lock != null) {
@@ -1382,12 +1539,31 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
     CryptoTopupTakeOverSession event,
     Emitter<CryptoTopupState> emit,
   ) async {
+    // A tab that is paying keeps its session: taking over would cut it off.
+    final lock = await _transactionStorage.getSessionLock();
+    if (lock != null &&
+        lock.isValid &&
+        lock.isDifferentTab(_transactionStorage.tabId) &&
+        lock.state == _lockStatePaying) {
+      emit(CryptoTopupConcurrentSessionWarning(
+        otherSessionStartedAt: lock.timestamp,
+        otherTabId: lock.tabId,
+        otherTabPaying: true,
+      ));
+      return;
+    }
+
     // Force release old lock and acquire new one
     await _transactionStorage.forceReleaseSessionLock();
     await _transactionStorage.acquireSessionLock('token_selection');
 
-    // Start fresh
-    add(const CryptoTopupStarted());
+    // Start fresh, with the token the screen had asked for.
+    await _onStarted(const CryptoTopupStarted(), emit);
+    final token = _tokenPickedUnderWarning;
+    _tokenPickedUnderWarning = null;
+    if (token != null && state is CryptoTopupTokenSelection) {
+      await _onTokenSelected(CryptoTopupTokenSelected(token), emit);
+    }
   }
 
   void _onBalanceFetched(
@@ -1513,6 +1689,58 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
     });
   }
 
+  /// Registers [handler] for [E] with an emitter that keeps the payment
+  /// rule in [_leavesPaymentEarly], so every handler, including one added
+  /// later, keeps it.
+  void _on<E extends CryptoTopupEvent>(
+    EventHandler<E, CryptoTopupState> handler,
+  ) {
+    on<E>((event, emit) {
+      // The notice that another tab has the top-up stands until "Use this
+      // tab" or Close: nothing else may start a flow under it. A token the
+      // screen picked meanwhile is kept for when this tab takes over.
+      if (state is CryptoTopupConcurrentSessionWarning &&
+          !_mayRunUnderWarning(event)) {
+        if (event is CryptoTopupSelectToken) {
+          _tokenPickedUnderWarning = event.token;
+        }
+        return Future<void>.value();
+      }
+      return handler(event, _PaymentKeepingEmitter(emit, this));
+    });
+  }
+
+  /// The events that may act while the other-tab notice shows. The amount
+  /// only stores a field (it emits nothing outside amount entry), and the
+  /// flow needs it once this tab takes over.
+  bool _mayRunUnderWarning(CryptoTopupEvent event) =>
+      event is CryptoTopupUpdateAmount ||
+      event is CryptoTopupStarted ||
+      event is CryptoTopupTakeOverSession ||
+      event is CryptoTopupClose ||
+      event is CryptoTopupConcurrentSessionDetected;
+
+  /// Follow-up events from a payment can land after the dialog has closed
+  /// it; they have nothing left to do.
+  @override
+  void add(CryptoTopupEvent event) {
+    if (isClosed) return;
+    super.add(event);
+  }
+
+  /// Whether a payment is in flight, so [why] must leave it alone.
+  ///
+  /// From confirm to success or failure the money is moving whatever the
+  /// wallet or the clock does next, so the screen stays on the payment and
+  /// its data stays put. A payment that fails offers a retry of the same
+  /// transaction, and starting over reads the connected wallets afresh.
+  bool _paymentInFlight(String why) {
+    if (state is! CryptoTopupProcessing) return false;
+    logger.w('[crypto top-up] $why while a payment was in flight; '
+        'it finishes first');
+    return true;
+  }
+
   void _startQuoteTimer() {
     _cancelQuoteTimer();
     _quoteTimer = Timer(_quoteExpiration, () {
@@ -1628,7 +1856,7 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
       emit(CryptoTopupNetworkSwitch(
         token: _selectedToken!,
         currentChainId: _connectedChainId ?? 0,
-        requiredChainId: _selectedToken!.chainId ?? 0,
+        requiredChainId: networkConfig.getChainIdForToken(_selectedToken!) ?? 0,
         showManualInstructions: true,
       ));
     }
@@ -1642,12 +1870,12 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
     if (currentState is CryptoTopupError && currentState.txId != null) {
       add(CryptoTopupRetryTransaction(currentState.txId!));
     } else {
-      // Clear state and restart - emit token selection directly to avoid
-      // async gaps that can leave the UI in an unhandled state
-      _selectedToken = null;
+      // Clear the quote and restart - emit token selection directly to avoid
+      // async gaps that can leave the UI in an unhandled state. The token and
+      // the amount stay: a flow that opened with its token chosen shows the
+      // wallet connect screen again, and connecting needs both.
       _currentQuote = null;
       _originalQuote = null;
-      _currentAmountUsd = 0;
 
       // Start session timer
       _startSessionTimer();
@@ -1759,4 +1987,79 @@ class CryptoTopupBloc extends Bloc<CryptoTopupEvent, CryptoTopupState> {
     await _transactionStorage.releaseSessionLock();
     return super.close();
   }
+}
+
+// What the top-up shows when something other than the wallet failed and its
+// error can't be read: in a release build an exception without its own
+// toString reads "Instance of 'minified:Xy'".
+const _walletDidNotAnswer =
+    'Your wallet did not answer. No payment was made. Try again.';
+const _couldNotConnectWallet = 'Could not connect your wallet. Try again.';
+const _couldNotSign = 'Could not sign. Try again.';
+const _couldNotSwitchNetwork = 'Could not switch networks. Try again.';
+const _couldNotAddNetwork = 'Could not add the network. Try again.';
+
+/// [error]'s own message when a person can read it, else [fallback].
+String _readableOr(Object error, String fallback) {
+  final text = error.toString();
+  if (isOpaqueErrorText(text)) return fallback;
+  return withoutOpaqueParts(
+    text.startsWith('Exception: ')
+        ? text.substring('Exception: '.length)
+        : text,
+  );
+}
+
+/// From [CryptoTopupProcessing] the only way out is the payment's outcome.
+///
+/// Handlers that started on the confirmation screen (a quote refresh, a
+/// network check, Back) can finish after the person has confirmed. Their late
+/// state would put the confirmation screen back over a payment in flight, and
+/// a second confirm from it would pay twice.
+bool _leavesPaymentEarly(CryptoTopupState current, CryptoTopupState next) =>
+    current is CryptoTopupProcessing &&
+    next is! CryptoTopupProcessing &&
+    next is! CryptoTopupSuccess &&
+    next is! CryptoTopupError;
+
+/// The emitter every [CryptoTopupBloc] handler gets: it drops a state that
+/// would leave a payment in flight before its outcome.
+class _PaymentKeepingEmitter implements Emitter<CryptoTopupState> {
+  _PaymentKeepingEmitter(this._emit, this._bloc);
+
+  final Emitter<CryptoTopupState> _emit;
+  final CryptoTopupBloc _bloc;
+
+  @override
+  void call(CryptoTopupState next) {
+    if (_leavesPaymentEarly(_bloc.state, next)) {
+      logger.w('[crypto top-up] ${next.runtimeType} arrived while a payment '
+          'was in flight; the payment finishes first');
+      return;
+    }
+    _emit(next);
+  }
+
+  @override
+  bool get isDone => _emit.isDone;
+
+  @override
+  Future<void> onEach<T>(
+    Stream<T> stream, {
+    required void Function(T data) onData,
+    void Function(Object error, StackTrace stackTrace)? onError,
+  }) =>
+      _emit.onEach(stream, onData: onData, onError: onError);
+
+  @override
+  Future<void> forEach<T>(
+    Stream<T> stream, {
+    required CryptoTopupState Function(T data) onData,
+    CryptoTopupState Function(Object error, StackTrace stackTrace)? onError,
+  }) =>
+      _emit.onEach(
+        stream,
+        onData: (data) => call(onData(data)),
+        onError: onError == null ? null : (e, s) => call(onError(e, s)),
+      );
 }

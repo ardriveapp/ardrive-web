@@ -52,9 +52,16 @@ final artifactFormatVersion = DriveStateFormatVersion.current.toString();
 /// staging build being read by a later one that changed the format underneath
 /// it. It is also the stricter of the two rules, and strictness is cheap here:
 /// the cost of refusing is one ordinary sync.
+///
+/// One older version is readable too: `0.2`, the layout published from 2.90
+/// until 3.0. `0.3` only added to it, so a `0.2` file in exactly its own
+/// layout is brought to the current one as it is opened
+/// ([upgradeAttachedArtifactSql]) and then read like any other. Without it,
+/// every drive snapshotted before 3.0 would sync from its whole history again.
 bool artifactVersionIsReadable(String version) {
   try {
-    return DriveStateFormatVersion.parse(version).isReadableByThisBuild;
+    final parsed = DriveStateFormatVersion.parse(version);
+    return parsed.isReadableByThisBuild || parsed == artifactUpgradableVersion;
   } catch (_) {
     // A version string that cannot be parsed is not a version this build
     // implements. Refusing is a fallback, so there is nothing to report but
@@ -62,6 +69,36 @@ bool artifactVersionIsReadable(String version) {
     return false;
   }
 }
+
+/// The one older format this build reads, by upgrading it as it is opened.
+const artifactUpgradableVersion = DriveStateFormatVersion(0, 2);
+
+/// The tables of a `0.2` artifact, exactly: [artifactSchema] without
+/// `item_locations`, and its folder tables without their last column,
+/// `bundledIn`. Derived rather than restated so the two cannot drift apart:
+/// `0.3` changed nothing else.
+final Map<String, String> artifactSchemaV02 = {
+  for (final MapEntry(:key, :value) in artifactSchema.entries)
+    if (key != 'item_locations')
+      key: _v03FolderTables.contains(key)
+          ? value.replaceFirst(_bundledInLast, ')')
+          : value,
+};
+
+const _v03FolderTables = {'folder_entries', 'folder_revisions'};
+const _bundledInLast = ', bundledIn TEXT)';
+
+/// What brings an attached `0.2` artifact to the current layout. SQLite's
+/// `ADD COLUMN` writes the column at the end of the stored `CREATE TABLE`
+/// text as `, bundledIn TEXT`, so the result matches [artifactSchema] byte
+/// for byte, and every check after this one runs unchanged. The file keeps
+/// `version = '0.2'`, which still agrees with its `State-Version` tag.
+List<String> upgradeAttachedArtifactSql(String alias) => [
+      for (final table in _v03FolderTables)
+        'ALTER TABLE $alias.$table ADD COLUMN bundledIn TEXT',
+      artifactSchema['item_locations']!
+          .replaceFirst('CREATE TABLE ', 'CREATE TABLE $alias.'),
+    ];
 
 /// The SQLite `application_id` every artifact carries in its file header:
 /// `ArDS` in ASCII. It identifies the file as an ArDrive drive state artifact
@@ -124,7 +161,8 @@ const artifactSchema = <String, String>{
       'lastUpdated INTEGER NOT NULL, '
       'customJsonMetadata TEXT, '
       'customGQLTags TEXT, '
-      'isHidden INTEGER NOT NULL)',
+      'isHidden INTEGER NOT NULL, '
+      'bundledIn TEXT)',
   'file_entries': 'CREATE TABLE file_entries ('
       'id TEXT NOT NULL, '
       'driveId TEXT NOT NULL, '
@@ -170,7 +208,8 @@ const artifactSchema = <String, String>{
       'action TEXT NOT NULL, '
       'customJsonMetadata TEXT, '
       'customGQLTags TEXT, '
-      'isHidden INTEGER NOT NULL)',
+      'isHidden INTEGER NOT NULL, '
+      'bundledIn TEXT)',
   'file_revisions': 'CREATE TABLE file_revisions ('
       'fileId TEXT NOT NULL, '
       'driveId TEXT NOT NULL, '
@@ -207,6 +246,14 @@ const artifactSchema = <String, String>{
   'transaction_statuses': 'CREATE TABLE transaction_statuses ('
       'id TEXT NOT NULL, '
       'status TEXT NOT NULL)',
+  'item_locations': 'CREATE TABLE item_locations ('
+      'id TEXT NOT NULL PRIMARY KEY, '
+      'bundledIn TEXT, '
+      'rootTxId TEXT NOT NULL, '
+      'rootOffset INTEGER NOT NULL, '
+      'size INTEGER NOT NULL, '
+      'weaveOffset INTEGER, '
+      'verified INTEGER NOT NULL)',
 };
 
 /// The columns copied out of the local database, per table.
@@ -251,6 +298,7 @@ const artifactProjection = <String, List<String>>{
     'customJsonMetadata',
     'customGQLTags',
     'isHidden',
+    'bundledIn',
   ],
   'file_entries': [
     'id',
@@ -300,6 +348,7 @@ const artifactProjection = <String, List<String>>{
     'customJsonMetadata',
     'customGQLTags',
     'isHidden',
+    'bundledIn',
   ],
   'file_revisions': [
     'fileId',
@@ -337,6 +386,69 @@ const artifactProjection = <String, List<String>>{
     'customGQLTags',
   ],
 };
+
+/// The columns of `item_locations`, in the artifact's order. Not in
+/// [artifactProjection]: that map copies a table's rows whole by `driveId`, and
+/// this table has none. Its rows are chosen by ID, from what the artifact's own
+/// rows reference (docs/drive-state/ITEM_LOCATIONS.md section 2).
+const artifactItemLocationColumns = <String>[
+  'id',
+  'bundledIn',
+  'rootTxId',
+  'rootOffset',
+  'size',
+  'weaveOffset',
+  'verified',
+];
+
+/// Fills `temp.location_ids` with every ID the artifact's rows reference,
+/// except thumbnail variants, which sit in JSON and are added in Dart.
+///
+/// Read from the artifact's own tables, not from the producer's, so a
+/// scoped export (a private page's catalog) carries locations only for the
+/// rows it carries, and a record can never name an ID its own rows don't.
+String locationIdsSql(String artifactAlias) =>
+    'INSERT OR IGNORE INTO temp.location_ids (id) '
+    'SELECT x.id FROM ('
+    'SELECT metadataTxId AS id FROM $artifactAlias.drive_revisions '
+    'UNION SELECT metadataTxId FROM $artifactAlias.folder_revisions '
+    'UNION SELECT metadataTxId FROM $artifactAlias.file_revisions '
+    'UNION SELECT dataTxId FROM $artifactAlias.file_revisions '
+    'UNION SELECT licenseTxId FROM $artifactAlias.file_revisions '
+    'UNION SELECT licenseTxId FROM $artifactAlias.licenses'
+    ") x WHERE x.id IS NOT NULL AND x.id != ''";
+
+/// Copies the producer's records for the IDs in `temp.location_ids` into the
+/// artifact. `verified` is written as 0 or 1 whatever the app stored.
+String exportItemLocationsSql(String artifactAlias) =>
+    'INSERT INTO $artifactAlias.item_locations '
+    '(${artifactItemLocationColumns.join(', ')}) '
+    'SELECT l.id, l.bundledIn, l.rootTxId, l.rootOffset, l.size, '
+    'l.weaveOffset, CASE WHEN l.verified != 0 THEN 1 ELSE 0 END '
+    'FROM main.item_locations l '
+    'WHERE l.id IN (SELECT id FROM temp.location_ids) ORDER BY l.id';
+
+/// Upserts the artifact's records into the app's table.
+///
+/// A record is a hint, so a reader keeps what it already holds when that is
+/// verified and the incoming record is not: an unchecked claim never
+/// replaces a checked one. Otherwise the incoming record wins, which fills
+/// a `weaveOffset` the reader did not have yet.
+///
+/// [unverified] records every incoming record as unverified, for records from
+/// a file nothing authenticates: they stay hints, and never replace a
+/// verified record.
+String importItemLocationsSql(String artifactAlias,
+        {bool unverified = false}) =>
+    'INSERT INTO main.item_locations '
+    '(${artifactItemLocationColumns.join(', ')}) '
+    'SELECT ${artifactItemLocationColumns.map((c) => unverified && c == 'verified' ? '0' : c).join(', ')} '
+    'FROM $artifactAlias.item_locations WHERE true '
+    'ON CONFLICT(id) DO UPDATE SET '
+    'bundledIn = excluded.bundledIn, rootTxId = excluded.rootTxId, '
+    'rootOffset = excluded.rootOffset, size = excluded.size, '
+    'weaveOffset = excluded.weaveOffset, verified = excluded.verified '
+    'WHERE excluded.verified >= main.item_locations.verified';
 
 /// The conflict target for each table on import — its primary key.
 ///
@@ -418,6 +530,8 @@ const withheldDriveColumns = <String>{
   'encryptedKey',
   'driveKeyGenerated',
   'keyEncryptionIv',
+  // Which of the drive's keys this device stored: local, like the key.
+  'currentKeyId',
   'syncCursor',
   'lastBlockHeight',
   'importedArtifactTxId',

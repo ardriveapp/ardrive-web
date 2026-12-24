@@ -1,12 +1,15 @@
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/blocs/upload/upload_cubit.dart' show UploadMethod;
 import 'package:ardrive/drive_state/domain/drive_state_creation_service.dart';
 import 'package:ardrive/drive_state/domain/drive_state_uploader.dart';
+import 'package:ardrive/services/arconnect/arconnect_prompt.dart';
 import 'package:ardrive/services/arweave/arweave_service.dart';
 import 'package:ardrive/turbo/services/upload_service.dart';
 import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:arweave/arweave.dart';
+import 'package:arweave/utils.dart' show decodeBase64ToString;
 
 /// Chooses what sits behind the confirm button, and is the rail that decides
 /// whether publishing is possible at all.
@@ -86,15 +89,36 @@ class ArweaveDriveStateUploader implements DriveStateUploader {
   final ProfileCubit _profileCubit;
   final TabVisibilitySingleton _tabVisibility;
 
+  /// Whether a drive is read-only now (`ReadOnlyDrives.isReadOnly`). Asked
+  /// again after the wallet check and after signing, the waits a drive can
+  /// turn read-only in; nothing is posted for one that did.
+  final bool Function(String driveId)? _isReadOnly;
+
   ArweaveDriveStateUploader({
     required ArweaveService arweave,
     required TurboUploadService turboUploadService,
     required ProfileCubit profileCubit,
     required TabVisibilitySingleton tabVisibility,
-  })  : _arweave = arweave,
+    bool Function(String driveId)? isReadOnly,
+  })  : _isReadOnly = isReadOnly,
+        _arweave = arweave,
         _turboUploadService = turboUploadService,
         _profileCubit = profileCubit,
         _tabVisibility = tabVisibility;
+
+  bool _readOnly(PreparedDriveStateArtifact artifact) {
+    final readOnly = _isReadOnly?.call(artifact.driveId) ?? false;
+    if (readOnly) {
+      logger.w('[drive-state] refusing to publish: the drive is read-only');
+    }
+    return readOnly;
+  }
+
+  static const _refusedAsReadOnly = DriveStateUploadResult.failed(
+    'Some of this drive needs another password, so it is read-only. '
+    'Nothing was uploaded and nothing was spent.',
+    failure: DriveStateUploadFailure.driveReadOnly,
+  );
 
   @override
   Future<DriveStateUploadResult> publish(
@@ -106,6 +130,7 @@ class ArweaveDriveStateUploader implements DriveStateUploader {
       return const DriveStateUploadResult.failed(
         'You are no longer logged in. Nothing was uploaded and nothing was '
         'spent.',
+        failure: DriveStateUploadFailure.notLoggedIn,
       );
     }
 
@@ -113,13 +138,24 @@ class ArweaveDriveStateUploader implements DriveStateUploader {
     // the artifact and confirming it. Readers only accept an artifact the
     // drive's owner uploaded, so publishing under a different wallet would
     // pay for an artifact no importer accepts.
-    if (await _profileCubit.logoutIfWalletMismatch()) {
-      logger.w('[drive-state] refusing to publish: wallet mismatch');
+    try {
+      if (await _profileCubit.logoutIfWalletMismatch()) {
+        logger.w('[drive-state] refusing to publish: wallet mismatch');
+        return const DriveStateUploadResult.failed(
+          'Your wallet changed while this snapshot was being prepared. '
+          'Nothing was uploaded and nothing was spent.',
+          failure: DriveStateUploadFailure.walletChanged,
+        );
+      }
+    } on ArConnectUnavailableException catch (e) {
+      logger.w('[drive-state] could not check the wallet: $e');
       return const DriveStateUploadResult.failed(
-        'Your wallet changed while this snapshot was being prepared. Nothing '
-        'was uploaded and nothing was spent.',
+        "Wander didn't answer. Nothing was uploaded and nothing was spent.",
+        failure: DriveStateUploadFailure.walletUnavailable,
       );
     }
+
+    if (_readOnly(artifact)) return _refusedAsReadOnly;
 
     final wallet = profile.user.wallet;
     final isArConnectProfile = await _profileCubit.isCurrentProfileArConnect();
@@ -130,6 +166,7 @@ class ArweaveDriveStateUploader implements DriveStateUploader {
     /// paid for, so no failure after this point may be reported as one that
     /// spent nothing. See [DriveStateUploadResult.uncertain].
     String? postedTxId;
+    Transaction? postedTx;
 
     try {
       if (useTurbo) {
@@ -139,6 +176,7 @@ class ArweaveDriveStateUploader implements DriveStateUploader {
           isArConnectProfile,
         );
         await _signDataItem(dataItem, wallet, isArConnectProfile);
+        if (_readOnly(artifact)) return _refusedAsReadOnly;
 
         logger.i('[drive-state] posting artifact ${dataItem.id} to Turbo');
         await _turboUploadService.postDataItem(
@@ -146,11 +184,15 @@ class ArweaveDriveStateUploader implements DriveStateUploader {
           wallet: wallet,
         );
 
-        return DriveStateUploadResult.published(dataItem.id);
+        return DriveStateUploadResult.published(
+          dataItem.id,
+          tags: decodedTags(dataItem.tags),
+        );
       }
 
       final tx = await _prepareTx(artifact, wallet, isArConnectProfile);
       await _signTx(tx, wallet, isArConnectProfile);
+      if (_readOnly(artifact)) return _refusedAsReadOnly;
 
       logger.i('[drive-state] posting artifact ${tx.id} to Arweave');
       // Chunked, one request at a time, exactly as a snapshot is posted: an
@@ -164,10 +206,16 @@ class ArweaveDriveStateUploader implements DriveStateUploader {
       await _arweave.uploadTx(
         tx,
         maxConcurrentUploadCount: 1,
-        onTransactionPosted: () => postedTxId = tx.id,
+        onTransactionPosted: () {
+          postedTxId = tx.id;
+          postedTx = tx;
+        },
       );
 
-      return DriveStateUploadResult.published(tx.id);
+      return DriveStateUploadResult.published(
+        tx.id,
+        tags: decodedTags(tx.tags),
+      );
     } catch (e, stackTrace) {
       logger.e('[drive-state] publishing an artifact failed', e, stackTrace);
 
@@ -181,8 +229,11 @@ class ArweaveDriveStateUploader implements DriveStateUploader {
           '[drive-state] artifact transaction $txId was posted before the '
           'upload failed; it is paid for and its data may be incomplete',
         );
+        final tx = postedTx!;
         return DriveStateUploadResult.uncertain(
           txId: txId,
+          tags: decodedTags(tx.tags),
+          resume: () => _resumeUpload(tx),
           reason: 'The transaction for this snapshot ($txId) reached the '
               'network before the upload failed, so it has been paid for, but '
               'its data may be incomplete. Look it up on a gateway before '
@@ -191,16 +242,45 @@ class ArweaveDriveStateUploader implements DriveStateUploader {
         );
       }
 
+      if (e is DriveReadOnlyException) {
+        // Refused before anything was signed or posted.
+        return _refusedAsReadOnly;
+      }
+
       if (isTurboPaymentError(e)) {
         return const DriveStateUploadResult.failed(
           'Turbo declined the payment for this snapshot. Add credits or '
           'pay with AR, then try again.',
+          failure: DriveStateUploadFailure.paymentDeclined,
         );
       }
 
       return const DriveStateUploadResult.failed(
         'The snapshot could not be created. If nothing was posted, nothing '
         'was spent. Check your drive before trying again.',
+      );
+    }
+  }
+
+  /// Sends [tx]'s data again after its header was accepted and a chunk
+  /// failed. The transaction is the same one, paid for once: a header the
+  /// network already has is answered 208, and chunks are idempotent.
+  Future<DriveStateUploadResult> _resumeUpload(Transaction tx) async {
+    try {
+      await _arweave.uploadTx(tx, maxConcurrentUploadCount: 1);
+      return DriveStateUploadResult.published(
+        tx.id,
+        tags: decodedTags(tx.tags),
+      );
+    } catch (e, stackTrace) {
+      logger.e('[drive-state] resuming ${tx.id} failed', e, stackTrace);
+      return DriveStateUploadResult.uncertain(
+        txId: tx.id,
+        tags: decodedTags(tx.tags),
+        resume: () => _resumeUpload(tx),
+        reason: 'The data of transaction ${tx.id} still did not finish '
+            'uploading. It is paid for; trying again sends the rest without '
+            'paying again.',
       );
     }
   }
@@ -312,7 +392,10 @@ class ArweaveDriveStateUploader implements DriveStateUploader {
   ) async {
     final isTabFocused = _tabVisibility.isTabFocused();
 
-    if (!isArConnectProfile || isTabFocused) {
+    // A read-only refusal is not a wallet waiting for the tab: never retried.
+    if (error is DriveReadOnlyException ||
+        !isArConnectProfile ||
+        isTabFocused) {
       logger.e(
         '[drive-state] $step the artifact transaction failed - '
         'isArConnectProfile: $isArConnectProfile, isTabFocused: $isTabFocused',
@@ -333,4 +416,17 @@ class ArweaveDriveStateUploader implements DriveStateUploader {
 
     return result;
   }
+}
+
+/// [tags] by name, decoded; the first of a repeated name wins, as GraphQL
+/// readers take it.
+Map<String, String> decodedTags(List<Tag> tags) {
+  final decoded = <String, String>{};
+  for (final tag in tags) {
+    decoded.putIfAbsent(
+      decodeBase64ToString(tag.name),
+      () => decodeBase64ToString(tag.value),
+    );
+  }
+  return decoded;
 }

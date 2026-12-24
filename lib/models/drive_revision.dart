@@ -50,6 +50,7 @@ extension DriveEntityExtensions on DriveEntity {
         customGQLTags: Value(customGqlTagsAsString),
         customJsonMetadata: Value(customJsonMetadataAsString),
         isHidden: Value(isHidden ?? false),
+        driveKeyId: Value(driveKeyId),
       );
 
   /// Returns the action performed on the Drive that lead to the new revision.

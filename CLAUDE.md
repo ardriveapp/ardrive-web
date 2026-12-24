@@ -88,7 +88,7 @@ Example: `fix: properly manage snapshot transaction IDs lifecycle`
 
 - Use single quotes for strings (`prefer_single_quotes` lint rule is enabled)
 - Generated files (`**.g.dart`), GraphQL files (`lib/services/arweave/graphql/`), and ario_sdk models (`packages/ario_sdk/lib/src/models/`) are excluded from analysis
-- Platform-specific directories (`macos/`, `ios/`, `android/`, `web/`), `drift_schemas/`, `docs/`, and `scripts/` are also excluded from analysis
+- Platform-specific directories (`macos/`, `ios/`, `android/`, `web/`), `docs/`, and `scripts/` are also excluded from analysis
 
 ## Architecture Overview
 
@@ -99,6 +99,35 @@ The app uses Flutter BLoC extensively:
 - **Blocs** for event-driven complex workflows (e.g., `BulkImportBloc`, `FsEntryMoveBloc`)
 
 Dependencies are injected via constructor. Streams are combined using `Rx.combineLatest()` from RxDart.
+
+### State machines
+
+Every cubit and bloc is a state machine, and the bugs live where its states are
+implicit. Bloc drops a state equal to the last one, and a late event (a wallet
+switch, a timer, a callback after an `await`) can arrive in any state. The rules:
+
+1. **Equality covers every field.** A field missing from `props` is a rebuild
+   that never happens. A state that must re-emit an equal value carries a
+   sequence or revision field in `props`, not `[UniqueKey()]`.
+2. **A transition checks the state it starts from.** Write
+   `if (state case final UploadReady ready)`, not `state as UploadReady`, so a
+   late event does nothing instead of throwing. Re-check the state (or an
+   attempt token) after every `await` before emitting.
+3. **A flow's data travels in its state.** What a later step needs (the token,
+   the quote, the payment in flight) is a field of the state that step starts
+   from, not a mutable field of the cubit that anything can clear. One-shot
+   flags become states.
+4. **A family of states is `sealed`,** and the UI `switch`es over it, so adding
+   a state fails to compile wherever it is not handled.
+
+`test/state_machine_guard_test.dart` scans `lib/` for the common forms of rules
+1, 2 and 4: `state as X`, `UniqueKey()` or `equatableBust` in equality, `*State`
+classes whose `props` leave out a `final` field, and abstract `*State` bases that
+extend Equatable without being sealed. It can't see rule 3, or a cast spelled
+differently, so those are for review. Code from before the test is listed with
+counts that may only go down, and a deliberate exception goes in
+`_propsExceptions` with its reason. When you fix one, lower its entry; the test
+fails until you do.
 
 ### Main Directory Structure
 
@@ -121,11 +150,13 @@ lib/
 └── utils/                 # Helpers including dependency_injection_utils.dart
 ```
 
-Not all features live under `blocs/`. Newer, self-contained features are top-level
-directories under `lib/` that bundle their own bloc + repository + UI — e.g. `arns/`
-(data/domain/presentation), `sync/`, `turbo/`, `download/`, `sharing/`, `search/`,
-`manifest/`, `drive_explorer/`, `gift/`, `gar/`, `user/`. Follow the layout of the
-nearest comparable feature rather than defaulting to `blocs/`.
+Not all features live under `blocs/`. Most newer features are top-level directories
+under `lib/` (`ls lib/`) that bundle their own bloc + repository + UI, e.g. `arns/`
+(data/domain/presentation), `sync/`, `drive_state/`, `locked_drives/`, `publication/`.
+Model a new feature on the nearest comparable one. Two pairs of names to keep apart:
+`lib/manifest/` and `lib/manifests/` are both live, and the login UI (`LoginBloc`,
+landing, tiles, modals) is in `lib/authentication/login/`, while
+`lib/services/authentication/` holds only the biometrics pieces.
 
 Note: `lib/l10n/` holds the ARB translation files; `lib/l11n/` is unrelated to
 localization despite the name — it holds validation message helpers.
@@ -146,13 +177,12 @@ localization despite the name — it holds validation message helpers.
 | `pst` | Profit Sharing Token operations |
 | `file_saver` | File saving abstraction |
 | `flutter_file_picker` | File picker fork |
-| `build` | Build utilities |
 
 Note: The `ario_sdk` package requires separate code generation - `scr setup` handles this automatically.
 
 ### Database (Drift ORM)
 
-- Main database: `lib/models/database/database.dart` (currently `schemaVersion => 30`)
+- Main database: `lib/models/database/database.dart` (its `schemaVersion` is the current version)
 - Table definitions: `lib/models/tables/*.drift`
 - DAOs: `DriveDao`, `ProfileDao`, `ARNSDao`
 - Drift codegen options live in `build.yaml` (`named_parameters: true`); the same file
@@ -161,9 +191,9 @@ Note: The `ario_sdk` package requires separate code generation - `scr setup` han
 - Pre-push hook (`lefthook/database_checker.sh`) compares `lib/models/tables` against
   the upstream branch and fails if `schemaVersion` was not incremented. It diffs
   `@{u}...HEAD`, so it only works with an upstream tracking branch set.
-- Migration test fixtures in `drift_schemas/` and `test/generated_migrations/` only
-  cover v17–v19 — they were not kept current with later schema versions. Don't assume
-  a schema bump is covered by migration tests.
+- There are no migration test fixtures (the stale v17–v19 `drift_schemas/` and
+  `test/generated_migrations/` were removed), so a schema bump is not covered by
+  migration tests.
 - Pre-commit hook validates the correct Flutter version is installed
 
 ### Web Database
@@ -234,11 +264,32 @@ Consequence worth remembering: **editing `assets/config/*.json` has no effect fo
 
 For first-time users with no stored config, `ConfigFetcher` also probes whether the app is being served from an AR.IO gateway and, if so, points `arweaveGatewayForDataRequest` at it. The detection result is cached in local storage per hostname (`arIOGatewayDetectionResult_<host>`), so it runs once, not per load.
 
-Notable `AppConfig` flags: `useTurboUpload` / `useTurboPayment`, `allowedDataItemSizeForTurbo`, `enableSyncFromSnapshot`, `autoSync` + `autoSyncIntervalInSeconds`, `uploadThumbnails`, `maxConcurrentDataFetches`.
+Notable `AppConfig` flags: `useTurboUpload`, `allowedDataItemSizeForTurbo`, `enableSyncFromSnapshot`, `autoSync` + `autoSyncIntervalInSeconds`, `uploadThumbnails`, `maxConcurrentDataFetches`.
 
 ### Localization
 
 The app supports multiple languages via ARB files in `lib/l10n/`: English, Spanish, Hindi, Japanese, Chinese (Simplified and HK). Strings are accessed via Flutter's generated `AppLocalizations`.
+
+### Design System
+
+UI is built from `ardrive_ui` (`ArDriveButtonNew`, `ArDriveStandardModalNew`,
+`ArDriveTypographyNew`, `colorTokens`, plus `ArDriveLink`, `ArDriveNotice`, `ArDriveEmptyState`,
+`ArDriveSpinner`, `ArDriveBottomSheet`, `ArDriveCopyField`, `ArDriveSpacing`/`ArDriveRadius`).
+The `New` suffix is historical: the older components it replaced are deleted.
+`test/design_system_guard_test.dart` fails on a literal or Material colour, or a raw
+spinner or progress bar, outside `ardrive_ui`'s style files, except where its lists give a reason.
+`packages/ardrive_ui/README.md` says which piece to use where, including the three button sizes.
+Don't draw a one-off version of something the design system has; if it falls short, fix it there.
+Menus are `ArDriveDropdown`, `ArDriveSubmenu`, `ArDriveMenuAnchor`, `ArDriveChoiceMenu` or
+`ArDriveSelectField`, not Material's, reactive_forms' or flutter_portal's (clicks miss them
+with the accessibility tree on, and the guard test fails on them). They build in the
+navigator's overlay, so their content can't read a page's own providers; see the README's
+Menus section.
+
+The cross-platform standard behind `ardrive_ui`, in values, is published at
+`https://ardrive.io/brand-kit/design-system.md` from the public-site repo, with
+a machine summary at `https://ardrive.io/brand-kit/agents.json`. A change to a
+token, the type scale or a component's look updates both.
 
 ## Key Patterns
 
@@ -260,6 +311,11 @@ transports — `turbo_streamed_upload.dart` (Turbo bundler service) and
 carry progress and cancellation back to the UI. Changing upload behavior usually means
 editing the package, not `lib/blocs/upload/`.
 
+Text and code are gzipped in `prepareDataItems` only when the uploader turns on **Compress text and code**
+in the upload review's Options (public drives only, off every time; `AppConfig.compressDeployments` means
+"offer the checkbox"); see
+`docs/DEPLOYMENT_COMPRESSION.md` before touching `ArDriveDownloader`'s resume path.
+
 Note the cipher used is size-dependent: files under `maxSizeSupportedByGCMEncryption`
 (100 MiB, `packages/ardrive_uploader/lib/src/constants.dart`) are AES256-GCM, larger
 ones AES256-CTR. That boundary shapes the download and decryption paths too.
@@ -279,7 +335,31 @@ injecting failures when testing recovery paths.
 - Unit tests use `mocktail` for mocking
 - BLoC tests use `bloc_test` package
 - Test utilities in `test/test_utils/` (fake data generators, mock users, custom matchers, mocked dependencies, fake implementations)
-- `scr test` runs `flutter test` on the main app plus discovers and runs tests in `packages/*/test` directories, also running `flutter analyze` on each package
+- `scr test` (`scripts/run_tests.sh`) runs `flutter test` on the app, then `flutter analyze` and
+  the tests of every `packages/*` with a `test/` directory, `TEST_JOBS` at a time (default 3).
+  `SKIP_APP=1` runs the packages only; `bash tool/ci_test_shard.sh INDEX TOTAL` runs one CI shard.
+
+### Guard tests
+
+Some rules are enforced by tests that scan `lib/` and keep a ratchet: existing exceptions are
+listed with counts that may only go down, each with its reason. When one fails, follow the rule
+rather than adding an exception; when you remove an exception, lower its count.
+
+- `test/state_machine_guard_test.dart`: the state-machine rules above.
+- `test/design_system_guard_test.dart`: colours, spinners and menus come from `ardrive_ui`.
+- `test/core/crypto/drive_write_keys_guard_test.dart`: every write to a private drive takes its
+  key from `DriveWriteKeys` (`lib/core/crypto/drive_write_keys.dart`), which picks the newest
+  drive key, tags the write with `Drive-Key-Id` and keeps the file's `dataKey`. A writer that
+  calls `DriveDao.getDriveKey` itself writes neither, and after a password change can leave a
+  file's contents unreadable.
+- `test/core/crypto/file_keys_guard_test.dart`: every read of a private file's data takes its
+  key from `FileKeys` (`lib/core/crypto/file_keys.dart`). A private page (version 3) carries
+  file keys without a drive key, so a reader that derives a file key itself fails to open its
+  files, or opens more than the page shares.
+- `test/dart2js_try_exit_guard_test.dart`: in async code, leave a `try` that awaits by falling
+  out of it or returning. dart2js miscompiles a `continue` or `break` out of such a `try`: later
+  errors land in its old `catch`. VM tests and `flutter test --platform chrome` pass anyway, so
+  only the web build is wrong.
 
 ### End-user testing in the browser
 `docs/WEB_E2E_TESTING.md` covers testing a real web build in headless Chromium, logged in with the
@@ -294,7 +374,9 @@ only in `~/.config/ardrive-e2e/env`. Never commit, print or upload them, or any 
 password.
 
 ### CI Pipeline
-CI (`.github/workflows/test.yml`) runs `scr setup` → `flutter analyze` → `scr test` → `bash tool/browser_tests.sh`. Ensure these all pass locally before pushing.
+CI (`.github/workflows/test.yml`) generates code once (`generate`), then runs `flutter analyze`, the app's tests in four shards (`tool/ci_test_shard.sh`), the packages' tests (`SKIP_APP=1 scripts/run_tests.sh`), `bash tool/browser_tests.sh`, and the Node tests of `tool/publication` and `tool/private_app` (`node --test`) in parallel. The final `test-and-lint` job is green only when all of them are. Locally, `scr test`, `bash tool/browser_tests.sh` and those `node --test` runs cover the same ground (the exact commands are in the workflow). A new push to a PR cancels the run for the push before it, and a closed PR's Firebase preview is deleted (`pr-closed.yaml`).
+
+The deploy workflows build the web app with `--dart2js-optimization=O2`, which minifies: a class's name in a release build is not its source name, so never compare `runtimeType.toString()` or a default `toString()` against a string. `docs/WEB_LOAD_TIME.md` covers that and the start-up path (what may run before the first frame, the sign-in panel drawn before the database answers).
 
 ### Git Hooks (Lefthook)
 - **Pre-commit**: Validates Flutter version matches 3.19.6
@@ -302,11 +384,13 @@ CI (`.github/workflows/test.yml`) runs `scr setup` → `flutter analyze` → `sc
 
 ## Design Documents
 
-The `docs/` directory contains internal design documents, including `ArweaveFS.md` (the ArFS file system protocol specification — entity types, transaction tags, privacy model) and implementation plans for sync and upload improvements. Consult these before making changes to sync, ArFS entities, or transaction handling.
+The `docs/` directory contains internal design documents, including `ArweaveFS.md` (the ArFS file system protocol specification — entity types, transaction tags, privacy model) and implementation plans for sync and upload improvements. Consult these before making changes to sync, ArFS entities, or transaction handling. Private-drive keys are versioned (ArFS 0.17: the Drive Key entity, the `Drive-Key-Id` tag, the optional `dataKey` in File metadata), which is how a drive password changes; read the "Drive key versions" section of `docs/ArweaveFS.md` before touching private-drive crypto, password change or locked drives. `docs/BROWSER_WALLET_IDENTITIES.md` holds the Ethereum and Solana sign-in derivations; it is an ArDrive client convention, not part of ArFS.
 
 The drive state artifact (a published SQLite file of a drive's parsed state, imported in bulk instead of replaying history; additive to snapshots) is specified in `docs/DRIVE_STATE_ARTIFACT.md`, with bound decisions in `docs/drive-state/DECISIONS.md`, cross-repo status in `docs/drive-state/DELIVERY_PLAN.md`, and the SQLite-format proposal and measurements in `docs/drive-state/SQLITE_ARTIFACT.md`. Users see the word "snapshot" for both the old JSON snapshots and drive state artifacts.
 
 Users see "deployment" for an Arweave manifest the app creates or updates (New deployment, Update deployments, the file type), while code, docs and the ArFS spec keep saying manifest. The word "manifest" stays in front of users only where it means any manifest: Import from manifest, and the one-line explanation that a deployment is stored as an Arweave manifest.
+
+ArNS names (naming deployments, public files and publications; the Names page; record changes paid in Turbo credits and approved by a linked Solana wallet) are specified in `docs/NAMES.md`, which is also the terminology standard for names across ArDrive apps. The feature is behind the `enableArNS` config flag.
 
 ## Deployment
 
@@ -322,8 +406,27 @@ Users see "deployment" for an Arweave manifest the app creates or updates (New d
   `master` get no CI (`pr.yaml` ignores `master`), so `dev` is where a change is validated.
 - Merge release PRs (`dev` → `master`) with a merge commit, never a squash: squashing
   breaks the shared history and makes the next release PR conflict.
+- **No rollback below 3.0.** From 3.0 the local profile is in format 2, and the older
+  database stores a rollback build would fall back to are deleted (`docs/WEB_DATABASE.md`
+  §4). A build before 3.0 can't read a format 2 profile: it reports a wrong password, and
+  its *Use a different account* deletes the wallet saved on the device. Fix forward instead.
+  A newer format than a build knows shows "saved by a newer version", with Reload only.
 - `dev`'s `pubspec.yaml` version is not bumped after releases, so staging reports an
   older version than production.
+- Production also puts the build on Arweave **gzipped** (`--compress gzip`: each file is
+  stored compressed with a `Content-Encoding: gzip` tag, about 20 MB instead of 77) and
+  without source maps, with `ar-io/ar-io-deploy` (pinned by commit), and moves the ArNS
+  name. Pushes to `dev` never touch Arweave. To try publication mode on Arweave before a
+  release, run *Staging build to Arweave* (`staging-arweave.yaml`) by hand on a branch: it
+  uploads a staging build the same way, paid by the deploy wallet, with no ArNS name, and
+  puts the manifest ID in the job summary (`docs/PUBLICATIONS.md`).
+  Each upload then reads every path through turbo-gateway.com and ardrive.net with
+  `tool/warm_arweave_manifest.sh <manifest-id>`, which also fails on a gateway sending gzip
+  bytes without the header. A new upload can 404 on a gateway other than
+  turbo-gateway.com for a while after it lands: that's propagation, not a broken deploy.
+- `scr deploy-to-arweave` (`deploy/`) is an older manual upload that nothing in CI calls: it
+  pushes `build/web` and moves an ArNS name with whatever wallet the shell supplies. Releases
+  go through `production.yaml`.
 
 ## Working alongside other agents
 

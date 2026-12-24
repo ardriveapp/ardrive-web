@@ -66,9 +66,11 @@ Everything except `k` is non-secret. `c`/`iv` are public on-chain tags (`docs/Ar
 | `thn` | txid of thumbnail, record tag 2 | payload | no | no | Type icon instead of thumbnail image |
 | `hid` | 1 bit (name/size hidden by sharer) | payload | no | no | Absent = fields were embedded or link is legacy; presence only tunes locked-page copy ("The sender chose to hide the file's details until unlocked") |
 | `k` | base64url file key (43 ch) | **fragment** `#k=` | never | **YES** | **The normal case** (decision 4: key-in-link is opt-in, default off) → Locked state (§2, `LOCKED`) |
+| `dk` | base64url file key (43 ch) | beside `k`, placed like it | never | **YES** | The file's contents open with `k`, or with the `dataKey` in its details once they load. Written only when the contents key differs from `k`: after the drive's password changed, a file renamed since has its details under the newer key and its contents under the earlier one (`docs/ArweaveFS.md`, "Drive key versions"). Added 2026-12; builds before it ignore it |
 
 Rules:
 
+- `dk` follows every rule of `k`, and travels only beside it: it is just as secret, and means nothing alone. A damaged `dk` is no key; the page falls back as if it were absent.
 - `k` may **never** appear in path or query, and is **never** part of `d`. The share dialog writes it only into the fragment (or, on the hash route, into the hash query, which no server sees), and only when the opt-in checkbox is set. Keeping it out of the payload is what makes it independently placeable.
 - Unknown parameters are ignored, and so are unknown payload records; every field degrades independently (the table's last column is normative).
 - All fields are copied from the local Drift DB at share time (see review §4.1) except `c`/`iv`, which cost one `getTransactionDetails` GQL in `FileShareCubit` — the sharer is online in-app, non-blocking for the dialog (populate link when it resolves; the dialog already has an async load state, `file_share_dialog.dart:69-70`).

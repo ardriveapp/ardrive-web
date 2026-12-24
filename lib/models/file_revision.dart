@@ -33,6 +33,8 @@ extension FileRevisionsCompanionExtensions on FileRevisionsCompanion {
         fallbackTxId: fallbackTxId,
         originalOwner: originalOwner,
         importSource: importSource,
+        driveKeyId: driveKeyId,
+        dataDriveKeyId: dataDriveKeyId,
       );
 
   /// Returns a list of [NetworkTransactionsCompanion] representing the metadata and data transactions
@@ -87,6 +89,8 @@ extension FileEntityExtensions on FileEntity {
       fallbackTxId: Value(fallbackTxId),
       originalOwner: Value(originalOwner),
       importSource: Value(importSource),
+      driveKeyId: Value(driveKeyId),
+      dataDriveKeyId: Value(dataDriveKeyId),
     );
   }
 
@@ -125,6 +129,8 @@ extension FileEntityExtensions on FileEntity {
       isHidden: isHidden ?? false,
       thumbnail: thumbnailData,
       assignedNames: assignedNamesData,
+      driveKeyId: driveKeyId,
+      dataDriveKeyId: dataDriveKeyId,
     );
   }
 

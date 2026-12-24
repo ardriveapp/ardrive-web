@@ -54,6 +54,41 @@ class FileEntity extends EntityWithCustomMetadata {
   @JsonKey(includeIfNull: false)
   String? importSource;
 
+  /// The file key of the data, base64url, when the metadata was written
+  /// under a newer drive key than the data (docs/ArweaveFS.md, "Drive key
+  /// versions"). Absent, the key that opened the metadata opens the data.
+  /// Never on a public file.
+  @JsonKey(includeIfNull: false)
+  String? dataKey;
+
+  /// Which of the drive's keys the data is under, when [dataKey] names one:
+  /// a `Drive-Key-Id` or `original`. Null when the data is under the key of
+  /// the metadata ([driveKeyId]). [dataKeyUnmatched] when no key on the
+  /// reader's ring makes [dataKey]. Set by the reader.
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  String? dataDriveKeyId;
+
+  /// [dataDriveKeyId] for a [dataKey] that no key on the ring makes: the
+  /// data can't be opened, and must not be opened with the metadata's key.
+  static const dataKeyUnmatched = 'unmatched';
+
+  /// How the stored data is encoded (`gzip` for compressed text and code
+  /// on a public drive), from the optional `dataContentEncoding` metadata field; null when
+  /// the field is absent or not a string.
+  ///
+  /// The field is deliberately not in [reservedJsonMetadataKeys]: it is kept
+  /// with the custom JSON metadata, which is stored with the file and written
+  /// back by every later revision (rename, move, hide), so those keep saying
+  /// the data is encoded without a column of their own. [size] stays the
+  /// original length either way.
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  String? get dataContentEncoding {
+    final value = customJsonMetadata?[dataContentEncodingKey];
+    return value is String && value.isNotEmpty ? value : null;
+  }
+
+  static const String dataContentEncodingKey = 'dataContentEncoding';
+
   @override
   @JsonKey(includeFromJson: false, includeToJson: false)
   List<String> reservedGqlTags = [
@@ -72,6 +107,8 @@ class FileEntity extends EntityWithCustomMetadata {
     'licenseTxId',
     'dataContentType',
     'isHidden',
+    // A key: never custom metadata, which is stored and shown as text.
+    'dataKey',
   ];
 
   FileEntity({
@@ -148,7 +185,8 @@ class FileEntity extends EntityWithCustomMetadata {
       return file;
     } catch (e, s) {
       logger.e('Failed to parse transaction: ${transaction.id}', e, s);
-      throw EntityTransactionParseException(transactionId: transaction.id);
+      throw EntityTransactionParseException(
+          transactionId: transaction.id, cause: e);
     }
   }
 

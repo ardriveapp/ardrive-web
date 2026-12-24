@@ -1,3 +1,4 @@
+import 'package:ardrive/components/list_page/list_page_state_card.dart';
 import 'package:ardrive/drives_list/domain/drive_scope.dart';
 import 'package:ardrive/drives_list/domain/drive_list_item.dart';
 import 'package:ardrive/drives_list/presentation/drive_list_row.dart';
@@ -177,6 +178,18 @@ void main() {
       expect(find.text('Getting started'), findsNothing);
       expect(find.text('Create new public drive'), findsNothing);
     });
+
+    testWidgets('waits the way setting up My files waits', (tester) async {
+      await pumpBody(tester, const DrivesListLoading());
+
+      // One layout for both waits on this page, with the spinner at its size
+      // on its own (README, Loaders), not a logo loader the system has no
+      // size for.
+      expect(find.byType(ListPageWaiting), findsOneWidget);
+      final spinner =
+          tester.widget<ArDriveSpinner>(find.byType(ArDriveSpinner));
+      expect(spinner.size, ArDriveSpinnerSize.large);
+    });
   });
 
   group('empty', () {
@@ -291,8 +304,8 @@ void main() {
     });
 
     testWidgets(
-        'says nothing has been synced yet, and leaves the offer to the '
-        'page\'s sync button', (tester) async {
+        'before anything has synced, the rows say so and no card sits above '
+        'the table', (tester) async {
       await pumpBody(
         tester,
         DrivesListLoaded(
@@ -303,31 +316,13 @@ void main() {
         ),
       );
 
-      expect(find.text('Nothing has been synced yet'), findsOneWidget);
-      // The page's split button, above it, is the one place sync lives; the
-      // card used to carry a second red button saying the same.
-      expect(find.text('Sync all drives'), findsNothing);
+      expect(find.text('Not synced on this device'), findsNWidgets(2));
+      expect(find.text('Nothing has been synced yet'), findsNothing);
+      // The page's split button is the one place sync lives.
       expect(find.byType(ArDriveButtonNew), findsNothing);
     });
 
-    testWidgets('and stops offering it once one drive has been synced',
-        (tester) async {
-      await pumpBody(
-        tester,
-        DrivesListLoaded(
-          drives: [
-            drive(id: 'a', name: 'Photos', hasBeenWalked: true),
-            drive(id: 'b', name: 'Work', hasBeenWalked: false),
-          ],
-        ),
-      );
-
-      // The per-drive answer is on the row by then; a banner over the top of
-      // it would be a nag, not information.
-      expect(find.text('Nothing has been synced yet'), findsNothing);
-    });
-
-    testWidgets('the never-synced card fits a 320px screen', (tester) async {
+    testWidgets('a never-synced list fits a 320px screen', (tester) async {
       await pumpBody(
         tester,
         DrivesListLoaded(
@@ -336,7 +331,7 @@ void main() {
         width: 320,
       );
 
-      expect(find.text('Nothing has been synced yet'), findsOneWidget);
+      expect(find.text('Not synced on this device'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
@@ -427,8 +422,10 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('the list does not stretch across a 1920 monitor',
-        (tester) async {
+    /// Every list page fills its width, as Web pages and Names do. The cap
+    /// at 1200px left a band of empty page beside the list on a wide
+    /// monitor, and the four pages did not line up.
+    testWidgets('the list fills a 1920 monitor', (tester) async {
       await pumpBody(
         tester,
         DrivesListLoaded(drives: [drive(id: 'a', name: 'Photos')]),
@@ -436,10 +433,7 @@ void main() {
       );
 
       expect(tester.getSize(find.byType(DrivesListBody)).width, 1920);
-      expect(
-        tester.getSize(find.byType(DriveListRow)).width,
-        lessThanOrEqualTo(driveListMaxContentWidth),
-      );
+      expect(tester.getSize(find.byType(DriveListRow)).width, 1920);
     });
   });
 
@@ -501,23 +495,6 @@ void main() {
           'network.',
         ),
         findsNothing,
-      );
-    });
-
-    testWidgets('the offer says what each of its two ways out does',
-        (tester) async {
-      await pumpBody(
-        tester,
-        DrivesListLoaded(
-          drives: [drive(id: 'a', name: 'Photos', hasBeenWalked: false)],
-        ),
-      );
-
-      expect(
-        find.text(
-          'Sync your drives to see their files and folders.',
-        ),
-        findsOneWidget,
       );
     });
   });

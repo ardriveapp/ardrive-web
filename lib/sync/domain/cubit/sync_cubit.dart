@@ -3,19 +3,23 @@ import 'dart:math';
 
 import 'package:ardrive/blocs/activity/activity_cubit.dart';
 import 'package:ardrive/blocs/blocs.dart';
+import 'package:ardrive/services/arconnect/arconnect_prompt.dart';
 import 'package:ardrive/blocs/prompt_to_snapshot/prompt_to_snapshot_bloc.dart';
 import 'package:ardrive/blocs/prompt_to_snapshot/prompt_to_snapshot_event.dart';
 import 'package:ardrive/core/activity_tracker.dart';
+import 'package:ardrive/publication/domain/publication_mode.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/sync/constants.dart';
 import 'package:ardrive/sync/domain/ghost_folder.dart';
 import 'package:ardrive/sync/domain/repositories/sync_repository.dart';
 import 'package:ardrive/sync/domain/sync_cancellation_token.dart';
 import 'package:ardrive/sync/domain/sync_progress.dart';
+import 'package:ardrive/sync/domain/sync_refusal.dart';
 import 'package:ardrive/sync/domain/sync_run.dart';
 import 'package:ardrive/sync/domain/sync_trigger.dart';
 import 'package:ardrive/user/repositories/user_preferences_repository.dart';
 import 'package:ardrive/utils/logger.dart';
+import 'package:ardrive/utils/opaque_error_text.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:arweave/arweave.dart';
 import 'package:cryptography/cryptography.dart';
@@ -29,11 +33,18 @@ import 'package:rxdart/rxdart.dart';
 /// records it and must not depend on the cubit.
 export 'package:ardrive/sync/domain/sync_trigger.dart';
 
+export 'package:ardrive/sync/domain/sync_refusal.dart';
+
 part 'sync_state.dart';
 
 // TODO: PE-2782: Abstract auto-generated GQL types
 typedef DriveHistoryTransaction
     = DriveEntityHistory$Query$TransactionConnection$TransactionEdge$Transaction;
+
+/// What the sync reports between Stop being pressed and the run having
+/// stopped: the drives in flight finish the request they are on, and nothing
+/// else starts.
+const syncStoppingStatus = 'Stopping...';
 
 /// The [SyncCubit] periodically syncs the user's owned and attached drives and their contents.
 /// It also checks the status of unconfirmed transactions made by revisions.
@@ -76,6 +87,30 @@ class SyncCubit extends Cubit<SyncState> {
   Set<String>? _runDriveIds;
 
   Set<String>? get syncingDriveIds => _runDriveIds;
+
+  /// Drives whose last sync on this device stopped before it had read them to
+  /// the end: it was cancelled, or ended with an error, part way through.
+  ///
+  /// Kept until a later sync reads the drive to the end, so the drives list can
+  /// say "Sync stopped" rather than state a half-read drive's figures as fact.
+  /// In memory only: a reload forgets it.
+  final Set<String> _stoppedDriveIds = {};
+
+  Set<String> get stoppedDriveIds => Set.unmodifiable(_stoppedDriveIds);
+
+  /// Marks the drives [progress] opened and did not finish as stopped, and
+  /// clears the mark from every drive it did finish.
+  void _noteStoppedDrives(SyncProgress progress, {required bool stopped}) {
+    _stoppedDriveIds.removeAll(progress.syncedDriveIds);
+    if (!stopped) return;
+    _stoppedDriveIds.addAll(
+      progress.examinedDriveIds.difference(progress.syncedDriveIds.toSet()),
+    );
+  }
+
+  /// What the failure [onError] is about to report was, set by the sync that
+  /// is handing it the error. See [SyncFailure.kind].
+  SyncFailure Function(Object error, StackTrace stackTrace)? _describeFailure;
 
   /// The drives this run has finished walking, in the order they finished.
   ///
@@ -152,6 +187,14 @@ class SyncCubit extends Cubit<SyncState> {
   SyncProgress _syncProgress = SyncProgress.initial();
   SyncCancellationToken? _currentSyncToken;
 
+  /// [work], or [SyncCancelledException] as soon as [token] is cancelled:
+  /// Stop releases this sync at once. [work] itself goes on (drive
+  /// discovery is shared, and a password change it continues isn't
+  /// abandoned mid-post).
+  static Future<void> _untilStopped(
+          Future<void> work, SyncCancellationToken? token) =>
+      token == null ? work : token.orStop(work);
+
   /// What the last sync to **examine** each drive reported for it: the
   /// transaction ids it could not read, empty when it read everything.
   ///
@@ -180,6 +223,21 @@ class SyncCubit extends Cubit<SyncState> {
   void _publishProgress() {
     if (syncProgressController.isClosed) return;
 
+    // Once Stop has been pressed, every report says so until the run has
+    // actually stopped. The drives still in flight go on reporting their own
+    // phase for the second or two they take to reach a point where they can
+    // stop, and without this the header went back to "Reading 412 files..."
+    // as if the press had not registered.
+    // The fetch count goes with it: the header puts a running count ahead of
+    // any status, so left set it would go on reading "Reading 346 files...".
+    if (_currentSyncToken?.isCancelled ?? false) {
+      _syncProgress = _syncProgress.copyWith(
+        statusMessage: syncStoppingStatus,
+        metadataFetchesCompleted: 0,
+        metadataFetchesTotal: 0,
+      );
+    }
+
     syncProgressController.add(_syncProgress);
   }
 
@@ -198,9 +256,8 @@ class SyncCubit extends Cubit<SyncState> {
   /// terminal state — so it survives a plain [SyncIdle] completion, which is
   /// the common case when items are skipped but no drive outright fails.
   ///
-  /// This is currently the only record that anything was dropped. A later pass
-  /// renders it as "failed files"; persisting and retrying these across syncs
-  /// is described in `docs/SYNC_SKIPPED_ENTITY_PERSISTENCE.md`.
+  /// The next sync of those drives reads them again: their positions stay
+  /// below them (`docs/SYNC_SKIPPED_ENTITY_PERSISTENCE.md`).
   Map<String, List<String>> get lastSyncSkippedEntityTxIdsByDrive => {
         for (final entry in _skipsByExaminedDrive.entries)
           if (entry.value.isNotEmpty) entry.key: entry.value,
@@ -397,6 +454,28 @@ class SyncCubit extends Cubit<SyncState> {
     }
   }
 
+  /// Finishes confirming, outside the sync, what the sync's status pass ran
+  /// out of time on.
+  ///
+  /// The sync does not wait for it and the UI is not blocked: the watch below
+  /// is the existing timer-driven refresh, which runs one pass at a time, asks
+  /// the gateway through the same batched query, defers while a sync runs and
+  /// stops on close. Rows update as each batch lands.
+  void _finishTimedOutStatusPass() {
+    if (_syncProgress.statusPassTimedOut) {
+      watchForPendingConfirmations();
+    }
+  }
+
+  /// Stops a standalone status refresh that is in flight. A sync ends with
+  /// its own status pass, so one starting must not run beside a refresh; the
+  /// confirmation watch asks again once the sync is over.
+  void _stopStatusRefresh() {
+    _statusRefreshToken?.cancel();
+    _statusRefreshToken?.dispose();
+    _statusRefreshToken = null;
+  }
+
   /// The token for the standalone status refresh above.
   ///
   /// Its own, not [_currentSyncToken]: that one is cancelled and replaced by
@@ -410,7 +489,7 @@ class SyncCubit extends Cubit<SyncState> {
   /// is: a sync answers this question far better than a probe can, and asking
   /// during one races the answer it is about to produce.
   Future<void> checkForUnreadChanges() async {
-    if (isClosed || state is SyncInProgress) {
+    if (isClosed || state is SyncInProgress || PublicationMode.isOn) {
       return;
     }
 
@@ -497,6 +576,12 @@ class SyncCubit extends Cubit<SyncState> {
     required ActivityTracker activityTracker,
     required SyncRepository syncRepository,
     required UserPreferencesRepository userPreferencesRepository,
+
+    /// Drives locked because their password was changed in another tab
+    /// ([ProfileCubit.lockedForChangedKey]) or on another device
+    /// ([DriveUnlocker.lockedByWrite]). Each time, a sync shows them as
+    /// they now are: read only, with Unlock.
+    Stream<List<String>>? lockedForChangedKey,
   })  : _profileCubit = profileCubit,
         _activityCubit = activityCubit,
         _promptToSnapshotBloc = promptToSnapshotBloc,
@@ -507,12 +592,52 @@ class SyncCubit extends Cubit<SyncState> {
         // Initialize with SyncLoadingDrives (not SyncIdle) to prevent race conditions
         // where DriveDetailCubit's waitCurrentSync() returns early before sync starts.
         super(SyncLoadingDrives()) {
+    // A publication is exactly its snapshot (docs/PUBLICATIONS.md): nothing
+    // ever syncs, and nothing is waiting for a sync to finish.
+    if (PublicationMode.isOn) {
+      emit(SyncIdle());
+      return;
+    }
+
+    // A password changed in another tab: its drives are locked here, and a
+    // sync shows them as they now are (read only, with Unlock).
+    _lockedForChangedKeySub =
+        lockedForChangedKey?.listen((_) => _syncAfterKeyChange());
+
     // Sync the user's drives on start and periodically.
     createSyncStream();
     restartSyncOnFocus();
     // Sync ArConnect
     createArConnectSyncStream();
     restartArConnectSyncOnFocus();
+  }
+
+  StreamSubscription<List<String>>? _lockedForChangedKeySub;
+
+  /// Set when [close] begins, before [isClosed] is.
+  bool _closing = false;
+
+  /// A sync that began before the drives were locked may have read them with
+  /// the old keys, so one more runs after it. One refused (an upload
+  /// running, say) is tried again once it can start, as after an unlock.
+  Future<void> _syncAfterKeyChange({int attempts = 3}) async {
+    await waitCurrentSync();
+    for (var attempt = 0; attempt < attempts; attempt++) {
+      if (attempt > 0) await waitUntilSyncCanStart();
+      // From the start of close(): a sync started while it tears down
+      // would have no token left to cancel it.
+      if (_closing || isClosed) return;
+      if (await startSync(
+        trigger: SyncTrigger.background,
+        skipTabVisibilityCheck: true,
+        askWalletAgain: false,
+      )) {
+        return;
+      }
+      if (!lastStartWasRefused) return;
+    }
+    logger.w('The sync after a password change elsewhere was refused; '
+        'the next sync shows the drives as they are.');
   }
 
   /// Waits for the current sync to finish.
@@ -581,7 +706,13 @@ class SyncCubit extends Cubit<SyncState> {
   /// then `SyncIdle` in the same turn - so it means precisely "the drive-list
   /// refresh could not be done", which is what the explorer needs to know
   /// before it claims the user has no drives.
-  bool get driveListRefreshFailed => state is SyncFailure;
+  ///
+  /// Only a failure to read the drive list counts. A sync that read the list
+  /// and then stopped on a drive's contents leaves the list as true as it was.
+  bool get driveListRefreshFailed {
+    final state = this.state;
+    return state is SyncFailure && state.kind == SyncFailureKind.driveList;
+  }
 
   void createSyncStream() async {
     logger.d('Creating sync stream to periodically call sync automatically');
@@ -648,11 +779,11 @@ class SyncCubit extends Cubit<SyncState> {
   /// was created or renamed elsewhere still appears. Not syncing must not mean
   /// not noticing drives.
   ///
-  /// Then, and only then, the one case where a full sync is still owed: an
-  /// upload whose transaction has not been resolved yet. Nothing but a sync
-  /// resolves it, so a sync that finishes work the user already started is the
-  /// only one this path will run. It is a local read and makes no network
-  /// request.
+  /// Then, and only then, the one thing still owed: an upload whose
+  /// transaction has not been resolved yet. That is answered by
+  /// [refreshPendingStatuses] and [watchForPendingConfirmations], which ask
+  /// the gateway about those transactions and walk no drive, so this path
+  /// never starts a sync. Whether anything is pending is a local read.
   ///
   /// Deliberately NOT "and sync when the database is empty". A first login
   /// with this setting off shows the drive list with no contents, and each
@@ -696,16 +827,20 @@ class SyncCubit extends Cubit<SyncState> {
       return;
     }
 
-    logger.i('Syncing on login: transactions are still pending');
+    logger.i('Resolving pending transactions on login without a sync');
 
-    await startSync(
-      skipTabVisibilityCheck: true,
-      trigger: SyncTrigger.background,
-    );
+    // Asks the gateway about the transactions already known to be waiting.
+    // It walks no drive, so "only the drive you open is read" stays true, and
+    // it covers every pending row the full sync's own status pass did: data,
+    // metadata and snapshot transactions, and the drives and folders written
+    // locally.
+    await refreshPendingStatuses();
 
-    // One sync is not enough to confirm an upload. A transaction takes several
-    // blocks to mine, so the sync that runs the moment a login notices
-    // something pending will usually find it still pending.
+    if (isClosed) return;
+
+    // One check is not enough to confirm an upload. A transaction takes
+    // several blocks to mine, so the check that runs the moment a login
+    // notices something pending will usually find it still pending.
     watchForPendingConfirmations();
   }
 
@@ -761,7 +896,7 @@ class SyncCubit extends Cubit<SyncState> {
   /// their drive is still being read: it used to run a sync of every drive
   /// they own to answer a question about one transaction.
   void watchForPendingConfirmations() {
-    if (isClosed) {
+    if (isClosed || PublicationMode.isOn) {
       return;
     }
 
@@ -849,6 +984,7 @@ class SyncCubit extends Cubit<SyncState> {
   }
 
   void _restartSync() {
+    if (PublicationMode.isOn) return;
     logger.d(
       'Attempting to create a sync subscription when the window regains focus.'
       ' Is Cubit active? ${!isClosed}',
@@ -892,9 +1028,13 @@ class SyncCubit extends Cubit<SyncState> {
   }
 
   Future<void> arconnectSync() async {
+    if (PublicationMode.isOn) return;
     final isTabFocused = _tabVisibility.isTabFocused();
     logger.i('[ArConnect SYNC] isTabFocused: $isTabFocused');
-    if (isTabFocused && await _profileCubit.logoutIfWalletMismatch()) {
+    // Quietly: a sync is no reason to bring up Wander's unlock prompt. See
+    // [ProfileCubit.logoutIfWalletMismatchInBackground].
+    if (isTabFocused &&
+        await _profileCubit.logoutIfWalletMismatchInBackground()) {
       _emitIfOpen(SyncWalletMismatch());
       return;
     }
@@ -919,6 +1059,7 @@ class SyncCubit extends Cubit<SyncState> {
   /// Used when syncAllDrivesOnLogin is disabled to populate the sidebar.
   /// Emits SyncLoadingDrives for UI feedback but doesn't block waitCurrentSync().
   Future<void> syncMetadataOnly() async {
+    if (PublicationMode.isOn) return;
     logger.d('Starting metadata-only sync');
     final profile = _profileCubit.state;
     if (profile is ProfileLoggedIn) {
@@ -969,7 +1110,11 @@ class SyncCubit extends Cubit<SyncState> {
         logger.d('Metadata-only sync completed successfully');
       } catch (e, stackTrace) {
         logger.e('Error fetching drive metadata', e, stackTrace);
-        _finishMetadataSync(SyncFailure(error: e, stackTrace: stackTrace));
+        _finishMetadataSync(SyncFailure(
+          error: e,
+          stackTrace: stackTrace,
+          wasDriveListRefresh: true,
+        ));
         return;
       }
       _finishMetadataSync(SyncIdle());
@@ -1014,12 +1159,40 @@ class SyncCubit extends Cubit<SyncState> {
     _emitIfOpen(state);
   }
 
+  SyncRefusal? _lastSingleRefusal;
+
+  /// Why the last [startSyncForDrive] was refused, or null when it was not:
+  /// it ran (and may have failed or been stopped), or was never called.
+  SyncRefusal? get lastSingleSyncRefusal => _lastSingleRefusal;
+
+  bool _lastStartRefused = false;
+
+  /// Whether the last [startSync] was refused before it ran: another sync
+  /// was running, the tab had no focus, or an activity was in the way. Not a
+  /// sync that ran and was stopped or failed, which also returns false and
+  /// must not be started again behind the person's back.
+  bool get lastStartWasRefused => _lastStartRefused;
+
   Future<bool> startSync({
     bool deepSync = false,
     bool skipTabVisibilityCheck = false,
     List<String>? onlyDriveIds,
     SyncTrigger trigger = SyncTrigger.userInitiated,
+
+    /// Whether drives whose wallet prompt was cancelled this session are
+    /// asked again. By default only a sync the user started asks; the sync
+    /// that follows an unlock passes false, because the user acted on the
+    /// drives they unlocked, not on every other one.
+    bool? askWalletAgain,
+
+    /// Asks again for these drives only, as syncing one drive does. Retrying
+    /// the drives that failed passes them: the user asked for those, not for
+    /// every drive whose prompt they cancelled. Given this, the default for
+    /// [askWalletAgain] is false.
+    Iterable<String>? askWalletAgainFor,
   }) async {
+    _lastStartRefused = true;
+    if (PublicationMode.isOn) return false;
     logger.i('Starting Sync');
 
     if (state is SyncInProgress) {
@@ -1027,14 +1200,23 @@ class SyncCubit extends Cubit<SyncState> {
       return false;
     }
 
+    _lastStartRefused = false;
     _syncProgress = SyncProgress.initial();
     _syncGeneration++;
+
+    // A sync the person started may ask them to reconnect Wander again after
+    // an earlier Cancel.
+    if (trigger == SyncTrigger.userInitiated) ArConnectPrompt.personActed();
 
     // What this run covers, for every surface that has to tell a drive in the
     // run from one merely sitting beside it. Null means all of them.
     _runDriveIds = (onlyDriveIds != null && onlyDriveIds.isNotEmpty)
         ? onlyDriveIds.toSet()
         : null;
+
+    /// How many drives this run was asked to cover, when it was not all of
+    /// them, so its history entry says "3 drives" rather than "All drives".
+    final scopedDriveCount = _runDriveIds?.length;
 
     /// Whether this sync actually ran to the end, for a logged-in profile.
     ///
@@ -1059,11 +1241,16 @@ class SyncCubit extends Cubit<SyncState> {
     // Create a new cancellation token for this sync
     _currentSyncToken?.dispose(); // Clean up any previous token
     _currentSyncToken = SyncCancellationToken();
+    _stopStatusRefresh();
 
     /// Set only where the progress stream ran to its natural end. Everything
     /// after the `catch` below runs for a failed sync as well as a successful
     /// one, so this is what tells the two apart. See [_recordExaminedDrives].
     var reachedTheEnd = false;
+
+    /// Whether the drive list was read, so a failure can say which part of
+    /// the sync failed. See [SyncFailure.kind].
+    var driveListRead = false;
 
     try {
       final profile = _profileCubit.state;
@@ -1086,8 +1273,10 @@ class SyncCubit extends Cubit<SyncState> {
       // already listening to the stream when we emit
       _publishProgress();
 
-      // Only sync in drives owned by the user if they're logged in.
+      // Only sync in drives owned by the user if they're logged in. A visitor
+      // has no drive list to read, so any failure is in the drive itself.
       logger.d('Checking if user is logged in...');
+      driveListRead = profile is! ProfileLoggedIn;
 
       if (profile is ProfileLoggedIn) {
         logger.d('User is logged in');
@@ -1109,12 +1298,14 @@ class SyncCubit extends Cubit<SyncState> {
             !skipTabVisibilityCheck &&
             !_tabVisibility.isTabFocused()) {
           logger.d('Tab hidden for ArConnect user, skipping sync...');
+          _lastStartRefused = true;
           _emitIfOpen(SyncIdle());
           return false;
         }
 
         if (_activityCubit.state is ActivityInProgress) {
           logger.d('Uninterruptible activity in progress, skipping sync...');
+          _lastStartRefused = true;
           _emitIfOpen(SyncIdle());
           return false;
         }
@@ -1127,11 +1318,23 @@ class SyncCubit extends Cubit<SyncState> {
         );
         _publishProgress();
 
-        await _syncRepository.updateUserDrives(
-          wallet: wallet,
-          password: password,
-          cipherKey: profile.user.cipherKey,
-        );
+        // One drive's trouble no longer fails this: a cancelled wallet
+        // prompt or an unreadable signature leaves that drive locked or
+        // skipped and the rest sync. A sync the user started may ask the
+        // wallet again for drives whose prompt was cancelled earlier; a
+        // background one never brings a dismissed prompt back.
+        await _untilStopped(
+            _syncRepository.updateUserDrives(
+              wallet: wallet,
+              password: password,
+              cipherKey: profile.user.cipherKey,
+              askWalletAgain: askWalletAgain ??
+                  (askWalletAgainFor == null &&
+                      trigger == SyncTrigger.userInitiated),
+              askWalletAgainFor: askWalletAgainFor,
+            ),
+            _currentSyncToken);
+        driveListRead = true;
 
         // Clear status message after discovery completes
         _syncProgress = _syncProgress.copyWith(
@@ -1193,7 +1396,12 @@ class SyncCubit extends Cubit<SyncState> {
         // other. Cancellation is a *user's* choice, but the state it leaves
         // behind is not.
         _recordExaminedDrives(_syncProgress, reachedTheEnd: false);
-        unawaited(_recordSyncRun(SyncRunOutcome.cancelled, trigger));
+        _noteStoppedDrives(_syncProgress, stopped: true);
+        unawaited(_recordSyncRun(
+          SyncRunOutcome.cancelled,
+          trigger,
+          scopedDriveCount: scopedDriveCount,
+        ));
         _promptToSnapshotBloc.add(const SyncRunning(isRunning: false));
         return false; // Exit early for cancellation - nothing may be reported
       }
@@ -1204,7 +1412,17 @@ class SyncCubit extends Cubit<SyncState> {
       // failed rather than falling through as one that quietly did nothing.
       threw = true;
       thrownError = err;
-      addError(err);
+      // Said to [onError] before it reports the failure: what failed, and
+      // what Try again has to repeat.
+      final listRead = driveListRead;
+      _describeFailure = (error, stackTrace) => SyncFailure(
+            error: error,
+            stackTrace: stackTrace,
+            kind: listRead ? SyncFailureKind.sync : SyncFailureKind.driveList,
+            driveIds: onlyDriveIds,
+            deep: deepSync,
+          );
+      addError(err, stackTrace);
     } finally {
       // Clean up the cancellation token (for non-cancellation cases)
       if (_currentSyncToken != null) {
@@ -1236,8 +1454,9 @@ class SyncCubit extends Cubit<SyncState> {
     // request for every drive is answered by the activity probe with a
     // subset.
     _recordExaminedDrives(_syncProgress, reachedTheEnd: reachedTheEnd);
+    _noteStoppedDrives(_syncProgress, stopped: threw);
 
-    unawaited(_recordDrivesSynced());
+    unawaited(_recordDrivesSynced(reachedTheEnd: reachedTheEnd));
 
     // Check if sync completed with errors (only for non-cancelled syncs)
     if (_syncProgress.hasErrors) {
@@ -1251,11 +1470,19 @@ class SyncCubit extends Cubit<SyncState> {
         skippedEntityTxIdsByDrive: _syncProgress.skippedEntityTxIdsByDrive,
         trigger: trigger,
       ));
-      unawaited(_recordSyncRun(SyncRunOutcome.completedWithErrors, trigger));
+      unawaited(_recordSyncRun(
+        SyncRunOutcome.completedWithErrors,
+        trigger,
+        scopedDriveCount: scopedDriveCount,
+      ));
     } else if (ranToCompletion) {
       _forgetUnreadChangesFor(_syncProgress.syncedDriveIds);
       _emitIfOpen(_syncComplete(trigger, deep: deepSync));
-      unawaited(_recordSyncRun(SyncRunOutcome.completed, trigger));
+      unawaited(_recordSyncRun(
+        SyncRunOutcome.completed,
+        trigger,
+        scopedDriveCount: scopedDriveCount,
+      ));
     } else if (threw) {
       // The failure stands. `onError` has already emitted `SyncFailure`, and
       // this used to drop `SyncIdle` on top of it in the same turn - so the
@@ -1269,12 +1496,15 @@ class SyncCubit extends Cubit<SyncState> {
         SyncRunOutcome.failed,
         trigger,
         error: thrownError,
+        scopedDriveCount: scopedDriveCount,
       ));
     } else {
       // Nothing to report, so nothing is claimed - exactly what this path
       // emitted before results existed.
       _emitIfOpen(SyncIdle());
     }
+
+    if (!threw) _finishTimedOutStatusPass();
 
     // See the single-drive path below: whether a sync actually ran.
     return !threw;
@@ -1296,6 +1526,11 @@ class SyncCubit extends Cubit<SyncState> {
     bool deepSync = false,
     SyncTrigger trigger = SyncTrigger.userInitiated,
   }) async {
+    _lastSingleRefusal = null;
+    if (PublicationMode.isOn) {
+      _lastSingleRefusal = SyncRefusal.publicationMode;
+      return false;
+    }
     logger.i('Starting Sync for drive: $driveId, deepSync: $deepSync');
 
     // One sync at a time, and no queue behind it. This used to await the
@@ -1311,6 +1546,7 @@ class SyncCubit extends Cubit<SyncState> {
     // menus.
     if (state is SyncInProgress) {
       logger.d('A sync is already running; refusing single drive sync');
+      _lastSingleRefusal = SyncRefusal.anotherSync;
       return false;
     }
 
@@ -1336,6 +1572,7 @@ class SyncCubit extends Cubit<SyncState> {
     // Create a new cancellation token for this sync
     _currentSyncToken?.dispose();
     _currentSyncToken = SyncCancellationToken();
+    _stopStatusRefresh();
 
     /// See [_recordExaminedDrives] - the same reason as in [startSync].
     var reachedTheEnd = false;
@@ -1372,6 +1609,7 @@ class SyncCubit extends Cubit<SyncState> {
           _emitIfOpen(SyncIdle());
           // Skipped, not run: nothing was fetched, so there is no result for
           // anyone to report.
+          _lastSingleRefusal = SyncRefusal.tabHidden;
           return false;
         }
 
@@ -1379,15 +1617,22 @@ class SyncCubit extends Cubit<SyncState> {
           logger.d(
               'Uninterruptible activity in progress, skipping single drive sync...');
           _emitIfOpen(SyncIdle());
+          _lastSingleRefusal = SyncRefusal.activityInProgress;
           return false;
         }
 
-        // Load drive keys so private drives can be decrypted
-        await _syncRepository.updateUserDrives(
-          wallet: wallet,
-          password: password,
-          cipherKey: cipherKey,
-        );
+        // Load drive keys so private drives can be decrypted. The user asked
+        // for this drive, so its wallet prompt may come back if it was
+        // cancelled - this drive's only.
+        await _untilStopped(
+            _syncRepository.updateUserDrives(
+              wallet: wallet,
+              password: password,
+              cipherKey: cipherKey,
+              askWalletAgainFor:
+                  trigger == SyncTrigger.userInitiated ? [driveId] : null,
+            ),
+            _currentSyncToken);
       }
 
       _promptToSnapshotBloc.add(const SyncRunning(isRunning: true));
@@ -1438,6 +1683,7 @@ class SyncCubit extends Cubit<SyncState> {
         ));
         // See the same branch in [startSync] - this one returns early too.
         _recordExaminedDrives(_syncProgress, reachedTheEnd: false);
+        _noteStoppedDrives(_syncProgress, stopped: true);
         _promptToSnapshotBloc.add(const SyncRunning(isRunning: false));
         // False, exactly as [startSync] answers the same question. The two
         // used to disagree, and a caller that believed this one emitted a
@@ -1453,7 +1699,16 @@ class SyncCubit extends Cubit<SyncState> {
       // Noted, not handled - see the same line in [startSync].
       threw = true;
       thrownError = err;
-      addError(err);
+      final driveName = _syncProgress.driveName;
+      _describeFailure = (error, stackTrace) => SyncFailure(
+            error: error,
+            stackTrace: stackTrace,
+            kind: SyncFailureKind.sync,
+            singleDriveId: driveId,
+            driveName: driveName,
+            deep: deepSync,
+          );
+      addError(err, stackTrace);
     } finally {
       if (_currentSyncToken != null) {
         _currentSyncToken?.dispose();
@@ -1477,8 +1732,9 @@ class SyncCubit extends Cubit<SyncState> {
     // Not `{driveId}`: a drive that is not in the database is never opened,
     // and the repository's report says so.
     _recordExaminedDrives(_syncProgress, reachedTheEnd: reachedTheEnd);
+    _noteStoppedDrives(_syncProgress, stopped: threw);
 
-    unawaited(_recordDrivesSynced());
+    unawaited(_recordDrivesSynced(reachedTheEnd: reachedTheEnd));
 
     // Check if sync completed with errors
     if (_syncProgress.hasErrors) {
@@ -1508,6 +1764,8 @@ class SyncCubit extends Cubit<SyncState> {
       _emitIfOpen(SyncIdle());
     }
 
+    if (!threw) _finishTimedOutStatusPass();
+
     // What the contract says: whether a sync actually ran. A sync that threw
     // before fetching anything did not, and returning true for it told
     // `DriveAttachCubit` its drive was synced when nothing had been read.
@@ -1524,8 +1782,17 @@ class SyncCubit extends Cubit<SyncState> {
   /// Fire and forget, and never allowed to take a finished sync down with it.
   /// The sync has already succeeded by the time this runs; a preferences write
   /// that fails is worth a log line and nothing more.
-  Future<void> _recordDrivesSynced() async {
-    final syncedDriveIds = _syncProgress.syncedDriveIds;
+  ///
+  /// A sync that ran to the end also vouches for the drives the activity probe
+  /// found unchanged: they are as current as the ones it walked. Leaving them
+  /// out is how a row read a bare "Synced" straight after Sync all drives.
+  Future<void> _recordDrivesSynced({bool reachedTheEnd = false}) async {
+    final failed = _syncProgress.failedDriveIds.toSet();
+    final syncedDriveIds = {
+      ..._syncProgress.syncedDriveIds,
+      if (reachedTheEnd)
+        ..._syncProgress.unchangedDriveIds.where((id) => !failed.contains(id)),
+    }.toList();
 
     if (syncedDriveIds.isEmpty) {
       return;
@@ -1567,6 +1834,7 @@ class SyncCubit extends Cubit<SyncState> {
     SyncRunOutcome outcome,
     SyncTrigger trigger, {
     Object? error,
+    int? scopedDriveCount,
   }) async {
     // Every caller fires this `unawaited`, and a sync cancelled by [close] only
     // notices its token at the repository's next checkpoint - a network round
@@ -1589,17 +1857,20 @@ class SyncCubit extends Cubit<SyncState> {
           // has no drive to name, and the trigger already says what it was.
           driveName:
               _syncProgress.isSingleDriveSync ? _syncProgress.driveName : null,
+          scopedDriveCount:
+              _syncProgress.isSingleDriveSync ? null : scopedDriveCount,
           outcome: outcome,
           itemsFound: _syncProgress.entitiesSynced,
           skippedEntityCount: _syncProgress.skippedEntityCount,
           failedDrives: _syncProgress.failedQueries,
           totalDrives: _syncProgress.drivesCount,
           // A sync that threw before reaching a drive has no per-drive
-          // messages, so its own error is what there is to report.
+          // messages, so its own error is what there is to report, when it
+          // says something: in a release build many read only "minified:Xy".
           errorMessages: _syncProgress.errorMessages.isNotEmpty
               ? _syncProgress.errorMessages
-              : error != null
-                  ? {'': error.toString()}
+              : error != null && !isOpaqueErrorText(error.toString())
+                  ? {'': withoutOpaqueParts(error.toString())}
                   : const <String, String>{},
         ),
       );
@@ -1640,14 +1911,75 @@ class SyncCubit extends Cubit<SyncState> {
     if (state is SyncInProgress && _currentSyncToken != null) {
       logger.i('Requesting sync cancellation');
       _currentSyncToken!.cancel();
+      // Said at once, not when the next report happens to arrive.
+      _publishProgress();
     }
   }
 
-  /// Clear the cancelled state and return to idle
+  /// Clear the cancelled state and return to rest.
+  ///
+  /// To [SyncStopped], which is a [SyncIdle] to everything waiting on one, so
+  /// the top bar can go on saying the sync was stopped until the next one.
   void clearCancelledState() {
+    final state = this.state;
     if (state is SyncCancelled) {
-      emit(SyncIdle());
+      emit(SyncStopped(
+        drivesCompleted: state.drivesCompleted,
+        totalDrives: state.totalDrives,
+        stoppedAt: state.cancelledAt,
+      ));
     }
+  }
+
+  List<String> get _drivesWithSkippedItems => [
+        for (final entry in _skipsByExaminedDrive.entries)
+          if (entry.value.isNotEmpty) entry.key,
+      ];
+
+  /// How many drives [retrySkippedItems] would resync, for the confirmation
+  /// that asks first.
+  int get drivesWithSkippedItemsCount => _drivesWithSkippedItems.length;
+
+  /// Reads again the items the last sync could not read: a full resync of
+  /// the drives they are in, and of no other drive.
+  ///
+  /// Full, which also reads again what a drive state file or snapshot gave.
+  /// An ordinary sync reads them too (their drives' positions stay below
+  /// them). Returns false when nothing is waiting to be read again.
+  Future<bool> retrySkippedItems() async {
+    final driveIds = _drivesWithSkippedItems;
+    if (driveIds.isEmpty) return false;
+    return startSync(onlyDriveIds: driveIds, deepSync: true);
+  }
+
+  /// Runs again what the last failed sync was doing, and only that: the
+  /// drive-list refresh, the one drive, the chosen drives, or every drive.
+  Future<void> retryFailure() async {
+    final state = this.state;
+    if (state is! SyncFailure) return;
+
+    if (state.wasDriveListRefresh) {
+      await syncMetadataOnly();
+      return;
+    }
+
+    final singleDriveId = state.singleDriveId;
+    if (singleDriveId != null) {
+      await startSyncForDrive(driveId: singleDriveId, deepSync: state.deep);
+      return;
+    }
+
+    final driveIds = state.driveIds;
+    if (driveIds != null && driveIds.isNotEmpty) {
+      await startSync(
+        onlyDriveIds: driveIds,
+        deepSync: state.deep,
+        askWalletAgainFor: driveIds,
+      );
+      return;
+    }
+
+    await startSync(deepSync: state.deep);
   }
 
   /// Clear the error state and return to idle
@@ -1662,7 +1994,9 @@ class SyncCubit extends Cubit<SyncState> {
     if (driveIds.isEmpty) return;
 
     logger.i('Retrying ${driveIds.length} failed drives');
-    await startSync(onlyDriveIds: driveIds);
+    // A cancelled wallet prompt comes back for these drives only: the user
+    // asked to retry what failed, not to be asked about every other drive.
+    await startSync(onlyDriveIds: driveIds, askWalletAgainFor: driveIds);
   }
 
   /// Sync a chosen few drives, in one run.
@@ -1672,7 +2006,16 @@ class SyncCubit extends Cubit<SyncState> {
   /// only thing missing was a way to say which. One run, not several: the
   /// standing rule that a second sync is refused rather than queued is
   /// unchanged, and four drives in one run is one run.
-  Future<bool> syncDrives(List<String> driveIds, {bool deep = false}) async {
+  Future<bool> syncDrives(
+    List<String> driveIds, {
+    bool deep = false,
+
+    /// See [startSync]'s `askWalletAgain`.
+    bool? askWalletAgain,
+
+    /// See [startSync].
+    bool skipTabVisibilityCheck = false,
+  }) async {
     if (driveIds.isEmpty) {
       return false;
     }
@@ -1684,7 +2027,35 @@ class SyncCubit extends Cubit<SyncState> {
     // and the subset decides *which* drives are walked at all. Neither changes
     // the completion bookkeeping, so everything built on syncedDriveIds holds
     // for a deep run too.
-    return startSync(onlyDriveIds: driveIds, deepSync: deep);
+    return startSync(
+      onlyDriveIds: driveIds,
+      deepSync: deep,
+      askWalletAgain: askWalletAgain,
+      skipTabVisibilityCheck: skipTabVisibilityCheck,
+    );
+  }
+
+  /// Waits until nothing that refuses a sync is running: another sync, or
+  /// an activity a sync may not interrupt (an upload, say). Returns at once
+  /// if neither is. Ends early if this cubit closes.
+  Future<void> waitUntilSyncCanStart() async {
+    while (!isClosed) {
+      if (state is SyncInProgress) {
+        await waitCurrentSync();
+        continue;
+      }
+      if (_activityCubit.state is ActivityInProgress) {
+        try {
+          await _activityCubit.stream
+              .firstWhere((activity) => activity is! ActivityInProgress);
+        } on StateError {
+          // The activity cubit closed: nothing more will end.
+          return;
+        }
+        continue;
+      }
+      return;
+    }
   }
 
   /// Get the current sync progress
@@ -1707,7 +2078,14 @@ class SyncCubit extends Cubit<SyncState> {
     // someone whose drives simply had not loaded.
     //
     // Every waiter uses [syncHasFinished], which counts this as over.
-    emit(SyncFailure(error: error, stackTrace: stackTrace));
+    //
+    // Described by the sync that raised it when it was one, so the top bar
+    // can say what failed and Try again can repeat it.
+    final describe = _describeFailure;
+    _describeFailure = null;
+    emit(describe != null
+        ? describe(error, stackTrace)
+        : SyncFailure(error: error, stackTrace: stackTrace));
 
     super.onError(error, stackTrace);
   }
@@ -1737,6 +2115,7 @@ class SyncCubit extends Cubit<SyncState> {
   @override
   Future<void> close() async {
     logger.i('Closing SyncCubit instance');
+    _closing = true;
 
     // A timer that fires after a logout would sync the previous wallet's
     // drives into a database that has just been emptied.
@@ -1745,9 +2124,7 @@ class SyncCubit extends Cubit<SyncState> {
 
     // Same argument as the sync token below: logout empties the tables before
     // this runs, so anything still writing has to be told to stop.
-    _statusRefreshToken?.cancel();
-    _statusRefreshToken?.dispose();
-    _statusRefreshToken = null;
+    _stopStatusRefresh();
 
     // First, so the sync begins unwinding while the subscriptions below are
     // being torn down rather than after.
@@ -1761,6 +2138,7 @@ class SyncCubit extends Cubit<SyncState> {
 
     await _syncSub?.cancel();
     await _arconnectSyncSub?.cancel();
+    await _lockedForChangedKeySub?.cancel();
     await _restartOnFocusStreamSubscription?.cancel();
     await _restartArConnectOnFocusStreamSubscription?.cancel();
 

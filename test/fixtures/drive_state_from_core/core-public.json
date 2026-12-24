@@ -20,7 +20,7 @@
       },
       {
         "name": "State-Version",
-        "value": "0.2"
+        "value": "0.3"
       },
       {
         "name": "Content-Type",
@@ -71,13 +71,13 @@
     "driveKey": null,
     "syncedToBlock": 0
   },
-  "payloadSha256": "d5728f08f09ffce403f8d2d0bd688e1613a159ad351e99f387ed4a16ac11248e",
+  "payloadSha256": "743dc1a53ed6845655cf0c10f1cb2386b6180e26197ff8dc98d3641b7a8a54be",
   "expected": {
     "outcome": "used",
     "tables": {
       "meta": [
         {
-          "version": "0.2",
+          "version": "0.3",
           "driveId": "7c1d2e3f-4a5b-4c6d-8e7f-001122334455",
           "ownerAddress": "CoreJsDriveStateFixtureOwner000000000000000",
           "privacy": "public",
@@ -94,7 +94,7 @@
           "ownerAddress": "CoreJsDriveStateFixtureOwner000000000000000",
           "name": "Core drive renamed",
           "privacy": "public",
-          "bundledIn": "CoreJsFixtureTx0000000000000000000000000003",
+          "bundledIn": "Q29yZUpzRml4dHVyZVR4MwAAAAAAAAAAAAAAAAAAAAA",
           "customJsonMetadata": "{}",
           "customGQLTags": "[]",
           "isHidden": 0,
@@ -113,7 +113,8 @@
           "lastUpdated": 1700000001,
           "customJsonMetadata": "{}",
           "customGQLTags": "[]",
-          "isHidden": 0
+          "isHidden": 0,
+          "bundledIn": "Q29yZUpzRml4dHVyZVR4NQAAAAAAAAAAAAAAAAAAAAA"
         },
         {
           "id": "7c1d2e3f-0001-4000-8000-0000000000bb",
@@ -124,7 +125,8 @@
           "lastUpdated": 1700000003,
           "customJsonMetadata": "{}",
           "customGQLTags": "[]",
-          "isHidden": 1
+          "isHidden": 1,
+          "bundledIn": "Q29yZUpzRml4dHVyZVR4OQAAAAAAAAAAAAAAAAAAAAA"
         }
       ],
       "file_entries": [
@@ -136,12 +138,12 @@
           "size": 2048,
           "lastModifiedDate": 1699999999,
           "dataContentType": "application/pdf",
-          "dataTxId": "CoreJsFixtureData0000000000000000000000001",
+          "dataTxId": "Q29yZUpzRml4dHVyZURhdGExAAAAAAAAAAAAAAAAAAA",
           "licenseTxId": null,
-          "bundledIn": "CoreJsFixtureTx0000000000000000000000000013",
-          "thumbnail": "{\"variants\":[{\"name\":\"thumbnail\",\"txId\":\"CoreJsFixtureThumb000000000000000000000001\",\"size\":10,\"width\":4,\"height\":4}]}",
+          "bundledIn": "Q29yZUpzRml4dHVyZVR4MTMAAAAAAAAAAAAAAAAAAAA",
+          "thumbnail": "{\"variants\":[{\"name\":\"thumbnail\",\"txId\":\"Q29yZUpzRml4dHVyZVRodW1iMQAAAAAAAAAAAAAAAAA\",\"size\":10,\"width\":4,\"height\":4}]}",
           "pinnedDataOwnerAddress": null,
-          "customJsonMetadata": "{\"thumbnail\":{\"variants\":[{\"name\":\"thumbnail\",\"txId\":\"CoreJsFixtureThumb000000000000000000000001\",\"size\":10,\"width\":4,\"height\":4}]},\"assignedNames\":[\"core_report\"]}",
+          "customJsonMetadata": "{\"thumbnail\":{\"variants\":[{\"name\":\"thumbnail\",\"txId\":\"Q29yZUpzRml4dHVyZVRodW1iMQAAAAAAAAAAAAAAAAA\",\"size\":10,\"width\":4,\"height\":4}]},\"assignedNames\":[\"core_report\"]}",
           "customGQLTags": "[]",
           "isHidden": 0,
           "dateCreated": 1700000010,
@@ -159,9 +161,9 @@
           "size": 99,
           "lastModifiedDate": 1700000030,
           "dataContentType": null,
-          "dataTxId": "CoreJsFixturePinnedData00000000000000000002",
+          "dataTxId": "Q29yZUpzRml4dHVyZVBpbm5lZERhdGEyAAAAAAAAAAA",
           "licenseTxId": null,
-          "bundledIn": "CoreJsFixtureTx0000000000000000000000000015",
+          "bundledIn": "Q29yZUpzRml4dHVyZVR4MTUAAAAAAAAAAAAAAAAAAAA",
           "thumbnail": null,
           "pinnedDataOwnerAddress": "CoreJsFixturePinnedOwner000000000000000000",
           "customJsonMetadata": "{\"pinnedDataOwner\":\"CoreJsFixturePinnedOwner000000000000000000\"}",
@@ -182,9 +184,9 @@
           "size": 5,
           "lastModifiedDate": 1700000040,
           "dataContentType": null,
-          "dataTxId": "CoreJsFixtureData0000000000000000000000003",
+          "dataTxId": "Q29yZUpzRml4dHVyZURhdGEzAAAAAAAAAAAAAAAAAAA",
           "licenseTxId": "CoreJsFixtureLicence000000000000000000003",
-          "bundledIn": "CoreJsFixtureTx0000000000000000000000000017",
+          "bundledIn": "Q29yZUpzRml4dHVyZVR4MTcAAAAAAAAAAAAAAAAAAAA",
           "thumbnail": null,
           "pinnedDataOwnerAddress": null,
           "customJsonMetadata": "{\"fallbackTxId\":\"CoreJsFixtureFallback00000000000000000003\"}",
@@ -205,10 +207,10 @@
           "ownerAddress": "CoreJsDriveStateFixtureOwner000000000000000",
           "name": "Core drive",
           "privacy": "public",
-          "metadataTxId": "CoreJsFixtureTx0000000000000000000000000000",
+          "metadataTxId": "Q29yZUpzRml4dHVyZVR4MAAAAAAAAAAAAAAAAAAAAAA",
           "dateCreated": 1700000000,
           "action": "create",
-          "bundledIn": "CoreJsFixtureTx0000000000000000000000000001",
+          "bundledIn": "Q29yZUpzRml4dHVyZVR4MQAAAAAAAAAAAAAAAAAAAAA",
           "customJsonMetadata": "{}",
           "customGQLTags": "[]",
           "isHidden": 0
@@ -219,10 +221,10 @@
           "ownerAddress": "CoreJsDriveStateFixtureOwner000000000000000",
           "name": "Core drive renamed",
           "privacy": "public",
-          "metadataTxId": "CoreJsFixtureTx0000000000000000000000000002",
+          "metadataTxId": "Q29yZUpzRml4dHVyZVR4MgAAAAAAAAAAAAAAAAAAAAA",
           "dateCreated": 1700000100,
           "action": "rename",
-          "bundledIn": "CoreJsFixtureTx0000000000000000000000000003",
+          "bundledIn": "Q29yZUpzRml4dHVyZVR4MwAAAAAAAAAAAAAAAAAAAAA",
           "customJsonMetadata": "{}",
           "customGQLTags": "[]",
           "isHidden": 0
@@ -234,36 +236,39 @@
           "driveId": "7c1d2e3f-4a5b-4c6d-8e7f-001122334455",
           "name": "Core drive",
           "parentFolderId": null,
-          "metadataTxId": "CoreJsFixtureTx0000000000000000000000000004",
+          "metadataTxId": "Q29yZUpzRml4dHVyZVR4NAAAAAAAAAAAAAAAAAAAAAA",
           "dateCreated": 1700000001,
           "action": "create",
           "customJsonMetadata": "{}",
           "customGQLTags": "[]",
-          "isHidden": 0
+          "isHidden": 0,
+          "bundledIn": "Q29yZUpzRml4dHVyZVR4NQAAAAAAAAAAAAAAAAAAAAA"
         },
         {
           "folderId": "7c1d2e3f-0001-4000-8000-0000000000bb",
           "driveId": "7c1d2e3f-4a5b-4c6d-8e7f-001122334455",
           "name": "Docs",
           "parentFolderId": "7c1d2e3f-0000-4000-8000-0000000000aa",
-          "metadataTxId": "CoreJsFixtureTx0000000000000000000000000006",
+          "metadataTxId": "Q29yZUpzRml4dHVyZVR4NgAAAAAAAAAAAAAAAAAAAAA",
           "dateCreated": 1700000002,
           "action": "create",
           "customJsonMetadata": "{\"topic\":\"q3\"}",
           "customGQLTags": "[]",
-          "isHidden": 0
+          "isHidden": 0,
+          "bundledIn": "Q29yZUpzRml4dHVyZVR4NwAAAAAAAAAAAAAAAAAAAAA"
         },
         {
           "folderId": "7c1d2e3f-0001-4000-8000-0000000000bb",
           "driveId": "7c1d2e3f-4a5b-4c6d-8e7f-001122334455",
           "name": "Docs",
           "parentFolderId": "7c1d2e3f-0000-4000-8000-0000000000aa",
-          "metadataTxId": "CoreJsFixtureTx0000000000000000000000000008",
+          "metadataTxId": "Q29yZUpzRml4dHVyZVR4OAAAAAAAAAAAAAAAAAAAAAA",
           "dateCreated": 1700000003,
           "action": "hide",
           "customJsonMetadata": "{}",
           "customGQLTags": "[]",
-          "isHidden": 1
+          "isHidden": 1,
+          "bundledIn": "Q29yZUpzRml4dHVyZVR4OQAAAAAAAAAAAAAAAAAAAAA"
         }
       ],
       "file_revisions": [
@@ -275,11 +280,11 @@
           "size": 2048,
           "lastModifiedDate": 1699999999,
           "dataContentType": "application/pdf",
-          "metadataTxId": "CoreJsFixtureTx0000000000000000000000000010",
-          "dataTxId": "CoreJsFixtureData0000000000000000000000001",
+          "metadataTxId": "Q29yZUpzRml4dHVyZVR4MTAAAAAAAAAAAAAAAAAAAAA",
+          "dataTxId": "Q29yZUpzRml4dHVyZURhdGExAAAAAAAAAAAAAAAAAAA",
           "licenseTxId": null,
           "thumbnail": null,
-          "bundledIn": "CoreJsFixtureTx0000000000000000000000000011",
+          "bundledIn": "Q29yZUpzRml4dHVyZVR4MTEAAAAAAAAAAAAAAAAAAAA",
           "dateCreated": 1700000010,
           "customJsonMetadata": "{\"department\":\"finance\"}",
           "customGQLTags": "[{\"name\":\"Topic\",\"value\":\"reports\"}]",
@@ -299,13 +304,13 @@
           "size": 2048,
           "lastModifiedDate": 1699999999,
           "dataContentType": "application/pdf",
-          "metadataTxId": "CoreJsFixtureTx0000000000000000000000000012",
-          "dataTxId": "CoreJsFixtureData0000000000000000000000001",
+          "metadataTxId": "Q29yZUpzRml4dHVyZVR4MTIAAAAAAAAAAAAAAAAAAAA",
+          "dataTxId": "Q29yZUpzRml4dHVyZURhdGExAAAAAAAAAAAAAAAAAAA",
           "licenseTxId": null,
-          "thumbnail": "{\"variants\":[{\"name\":\"thumbnail\",\"txId\":\"CoreJsFixtureThumb000000000000000000000001\",\"size\":10,\"width\":4,\"height\":4}]}",
-          "bundledIn": "CoreJsFixtureTx0000000000000000000000000013",
+          "thumbnail": "{\"variants\":[{\"name\":\"thumbnail\",\"txId\":\"Q29yZUpzRml4dHVyZVRodW1iMQAAAAAAAAAAAAAAAAA\",\"size\":10,\"width\":4,\"height\":4}]}",
+          "bundledIn": "Q29yZUpzRml4dHVyZVR4MTMAAAAAAAAAAAAAAAAAAAA",
           "dateCreated": 1700000020,
-          "customJsonMetadata": "{\"thumbnail\":{\"variants\":[{\"name\":\"thumbnail\",\"txId\":\"CoreJsFixtureThumb000000000000000000000001\",\"size\":10,\"width\":4,\"height\":4}]},\"assignedNames\":[\"core_report\"]}",
+          "customJsonMetadata": "{\"thumbnail\":{\"variants\":[{\"name\":\"thumbnail\",\"txId\":\"Q29yZUpzRml4dHVyZVRodW1iMQAAAAAAAAAAAAAAAAA\",\"size\":10,\"width\":4,\"height\":4}]},\"assignedNames\":[\"core_report\"]}",
           "customGQLTags": "[]",
           "action": "move",
           "pinnedDataOwnerAddress": null,
@@ -323,11 +328,11 @@
           "size": 99,
           "lastModifiedDate": 1700000030,
           "dataContentType": null,
-          "metadataTxId": "CoreJsFixtureTx0000000000000000000000000014",
-          "dataTxId": "CoreJsFixturePinnedData00000000000000000002",
+          "metadataTxId": "Q29yZUpzRml4dHVyZVR4MTQAAAAAAAAAAAAAAAAAAAA",
+          "dataTxId": "Q29yZUpzRml4dHVyZVBpbm5lZERhdGEyAAAAAAAAAAA",
           "licenseTxId": null,
           "thumbnail": null,
-          "bundledIn": "CoreJsFixtureTx0000000000000000000000000015",
+          "bundledIn": "Q29yZUpzRml4dHVyZVR4MTUAAAAAAAAAAAAAAAAAAAA",
           "dateCreated": 1700000030,
           "customJsonMetadata": "{\"pinnedDataOwner\":\"CoreJsFixturePinnedOwner000000000000000000\"}",
           "customGQLTags": "[]",
@@ -347,11 +352,11 @@
           "size": 5,
           "lastModifiedDate": 1700000040,
           "dataContentType": null,
-          "metadataTxId": "CoreJsFixtureTx0000000000000000000000000016",
-          "dataTxId": "CoreJsFixtureData0000000000000000000000003",
+          "metadataTxId": "Q29yZUpzRml4dHVyZVR4MTYAAAAAAAAAAAAAAAAAAAA",
+          "dataTxId": "Q29yZUpzRml4dHVyZURhdGEzAAAAAAAAAAAAAAAAAAA",
           "licenseTxId": "CoreJsFixtureLicence000000000000000000003",
           "thumbnail": null,
-          "bundledIn": "CoreJsFixtureTx0000000000000000000000000017",
+          "bundledIn": "Q29yZUpzRml4dHVyZVR4MTcAAAAAAAAAAAAAAAAAAAA",
           "dateCreated": 1700000040,
           "customJsonMetadata": "{\"fallbackTxId\":\"CoreJsFixtureFallback00000000000000000003\"}",
           "customGQLTags": "[{\"name\":\"Import-Source\",\"value\":\"arweave\"}]",
@@ -367,8 +372,118 @@
       "licenses": [],
       "transaction_statuses": [
         {
-          "id": "CoreJsFixtureData0000000000000000000000003",
+          "id": "Q29yZUpzRml4dHVyZURhdGEzAAAAAAAAAAAAAAAAAAA",
           "status": "pending"
+        }
+      ],
+      "item_locations": [
+        {
+          "id": "Q29yZUpzRml4dHVyZVR4MAAAAAAAAAAAAAAAAAAAAAA",
+          "bundledIn": "Q29yZUpzRml4dHVyZVR4MQAAAAAAAAAAAAAAAAAAAAA",
+          "rootTxId": "Q29yZUpzRml4dHVyZVJvb3QAAAAAAAAAAAAAAAAAAAA",
+          "rootOffset": 100096,
+          "size": 1000,
+          "weaveOffset": 500000100096,
+          "verified": 1
+        },
+        {
+          "id": "Q29yZUpzRml4dHVyZVR4MgAAAAAAAAAAAAAAAAAAAAA",
+          "bundledIn": "Q29yZUpzRml4dHVyZVR4MwAAAAAAAAAAAAAAAAAAAAA",
+          "rootTxId": "Q29yZUpzRml4dHVyZVJvb3QAAAAAAAAAAAAAAAAAAAA",
+          "rootOffset": 200096,
+          "size": 1001,
+          "weaveOffset": null,
+          "verified": 1
+        },
+        {
+          "id": "Q29yZUpzRml4dHVyZVR4NAAAAAAAAAAAAAAAAAAAAAA",
+          "bundledIn": "Q29yZUpzRml4dHVyZVR4NQAAAAAAAAAAAAAAAAAAAAA",
+          "rootTxId": "Q29yZUpzRml4dHVyZVJvb3QAAAAAAAAAAAAAAAAAAAA",
+          "rootOffset": 300096,
+          "size": 1002,
+          "weaveOffset": 500000300096,
+          "verified": 1
+        },
+        {
+          "id": "Q29yZUpzRml4dHVyZVR4NgAAAAAAAAAAAAAAAAAAAAA",
+          "bundledIn": "Q29yZUpzRml4dHVyZVR4NwAAAAAAAAAAAAAAAAAAAAA",
+          "rootTxId": "Q29yZUpzRml4dHVyZVJvb3QAAAAAAAAAAAAAAAAAAAA",
+          "rootOffset": 400096,
+          "size": 1003,
+          "weaveOffset": null,
+          "verified": 1
+        },
+        {
+          "id": "Q29yZUpzRml4dHVyZVR4OAAAAAAAAAAAAAAAAAAAAAA",
+          "bundledIn": "Q29yZUpzRml4dHVyZVR4OQAAAAAAAAAAAAAAAAAAAAA",
+          "rootTxId": "Q29yZUpzRml4dHVyZVJvb3QAAAAAAAAAAAAAAAAAAAA",
+          "rootOffset": 500096,
+          "size": 1004,
+          "weaveOffset": 500000500096,
+          "verified": 1
+        },
+        {
+          "id": "Q29yZUpzRml4dHVyZVR4MTAAAAAAAAAAAAAAAAAAAAA",
+          "bundledIn": "Q29yZUpzRml4dHVyZVR4MTEAAAAAAAAAAAAAAAAAAAA",
+          "rootTxId": "Q29yZUpzRml4dHVyZVJvb3QAAAAAAAAAAAAAAAAAAAA",
+          "rootOffset": 600096,
+          "size": 1005,
+          "weaveOffset": null,
+          "verified": 1
+        },
+        {
+          "id": "Q29yZUpzRml4dHVyZVR4MTIAAAAAAAAAAAAAAAAAAAA",
+          "bundledIn": "Q29yZUpzRml4dHVyZVR4MTMAAAAAAAAAAAAAAAAAAAA",
+          "rootTxId": "Q29yZUpzRml4dHVyZVJvb3QAAAAAAAAAAAAAAAAAAAA",
+          "rootOffset": 700224,
+          "size": 1006,
+          "weaveOffset": 500000700224,
+          "verified": 1
+        },
+        {
+          "id": "Q29yZUpzRml4dHVyZURhdGExAAAAAAAAAAAAAAAAAAA",
+          "bundledIn": "Q29yZUpzRml4dHVyZVR4MTMAAAAAAAAAAAAAAAAAAAA",
+          "rootTxId": "Q29yZUpzRml4dHVyZVJvb3QAAAAAAAAAAAAAAAAAAAA",
+          "rootOffset": 701230,
+          "size": 3000,
+          "weaveOffset": 500000701230,
+          "verified": 1
+        },
+        {
+          "id": "Q29yZUpzRml4dHVyZVRodW1iMQAAAAAAAAAAAAAAAAA",
+          "bundledIn": "Q29yZUpzRml4dHVyZVR4MTMAAAAAAAAAAAAAAAAAAAA",
+          "rootTxId": "Q29yZUpzRml4dHVyZVJvb3QAAAAAAAAAAAAAAAAAAAA",
+          "rootOffset": 704230,
+          "size": 900,
+          "weaveOffset": 500000704230,
+          "verified": 1
+        },
+        {
+          "id": "Q29yZUpzRml4dHVyZVR4MTQAAAAAAAAAAAAAAAAAAAA",
+          "bundledIn": "Q29yZUpzRml4dHVyZVR4MTUAAAAAAAAAAAAAAAAAAAA",
+          "rootTxId": "Q29yZUpzRml4dHVyZVJvb3QAAAAAAAAAAAAAAAAAAAA",
+          "rootOffset": 800160,
+          "size": 1007,
+          "weaveOffset": null,
+          "verified": 1
+        },
+        {
+          "id": "Q29yZUpzRml4dHVyZVBpbm5lZERhdGEyAAAAAAAAAAA",
+          "bundledIn": "Q29yZUpzRml4dHVyZVR4MTUAAAAAAAAAAAAAAAAAAAA",
+          "rootTxId": "Q29yZUpzRml4dHVyZVJvb3QAAAAAAAAAAAAAAAAAAAA",
+          "rootOffset": 801167,
+          "size": 1500,
+          "weaveOffset": null,
+          "verified": 1
+        },
+        {
+          "id": "Q29yZUpzRml4dHVyZVR4MTYAAAAAAAAAAAAAAAAAAAA",
+          "bundledIn": "Q29yZUpzRml4dHVyZVR4MTcAAAAAAAAAAAAAAAAAAAA",
+          "rootTxId": "Q29yZUpzRml4dHVyZVJvb3QAAAAAAAAAAAAAAAAAAAA",
+          "rootOffset": 900096,
+          "size": 1008,
+          "weaveOffset": 500000900096,
+          "verified": 1
         }
       ]
     }

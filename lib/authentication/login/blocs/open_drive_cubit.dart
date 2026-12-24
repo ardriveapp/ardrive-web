@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:ardrive/core/arfs/entities/arfs_entities.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/entities/drive_entity.dart';
 import 'package:ardrive/models/models.dart';
@@ -8,7 +7,6 @@ import 'package:ardrive/pages/app_route_path.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/utils/drive_link_input.dart';
 import 'package:ardrive/utils/logger.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:arweave/utils.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:equatable/equatable.dart';
@@ -155,10 +153,15 @@ class OpenDriveCubit extends Cubit<OpenDriveState> {
         profileKey: null,
       );
 
-      unawaited(PlausibleEventTracker.trackOpenDriveAsVisitor(
-        drivePrivacy:
-            _driveKey == null ? DrivePrivacy.public : DrivePrivacy.private,
-      ));
+      // A link made after a password change carries the earlier keys too,
+      // so the whole drive opens. Kept only beside the key it was made with.
+      final ring = target.driveKeyRing;
+      final key = _driveKey;
+      if (ring != null &&
+          key != null &&
+          ring.holdsAsCurrent(await key.key.extractBytes())) {
+        await _driveDao.putDriveKeyRing(driveId: target.driveId, ring: ring);
+      }
 
       if (isClosed) return;
 
@@ -277,9 +280,13 @@ class OpenDriveCubit extends Cubit<OpenDriveState> {
 
       if (entity == null) {
         _driveKey = null;
+        final isOld =
+            await _arweave.driveKeyPredatesChange(current.driveId, key.key);
+        if (_isStale(generation)) return;
         emit(current.copyWith(
           name: null,
           keyRejected: true,
+          keyIsFromBeforeChange: isOld,
           validating: false,
         ));
         return;

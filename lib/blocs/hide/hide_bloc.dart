@@ -1,20 +1,21 @@
-import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/blocs/hide/hide_event.dart';
 import 'package:ardrive/blocs/hide/hide_state.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/blocs/upload/upload_cubit.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
-import 'package:ardrive/core/upload/uploader.dart';
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
+import 'package:ardrive/core/upload/metadata_write_cost.dart';
 import 'package:ardrive/entities/drive_entity.dart';
 import 'package:ardrive/entities/entity.dart';
 import 'package:ardrive/entities/file_entity.dart';
 import 'package:ardrive/entities/folder_entity.dart';
+import 'package:ardrive/locked_drives/domain/drive_write_failure.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/turbo/services/upload_service.dart';
 import 'package:ardrive/utils/logger.dart';
 import 'package:arweave/arweave.dart';
-import 'package:cryptography/cryptography.dart';
+import 'package:bloc_concurrency/bloc_concurrency.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -24,7 +25,7 @@ class HideBloc extends Bloc<HideEvent, HideState> {
   final TurboUploadService _turboUploadService;
   final DriveDao _driveDao;
   final ProfileCubit _profileCubit;
-  final ArDriveUploadPreparationManager _uploadPreparationManager;
+  final MetadataWriteCostReader _costReader;
 
   HideBloc({
     required ArweaveService arweaveService,
@@ -32,26 +33,28 @@ class HideBloc extends Bloc<HideEvent, HideState> {
     required TurboUploadService turboUploadService,
     required DriveDao driveDao,
     required ProfileCubit profileCubit,
-    required ArDriveAuth auth,
-    required ArDriveUploadPreparationManager uploadPreparationManager,
+    required MetadataWriteCostReader costReader,
   })  : _arweave = arweaveService,
         _crypto = crypto,
         _turboUploadService = turboUploadService,
         _driveDao = driveDao,
         _profileCubit = profileCubit,
-        _uploadPreparationManager = uploadPreparationManager,
+        _costReader = costReader,
         super(const InitialHideState()) {
     on<HideFileEvent>(_onHideFileEvent);
     on<HideFolderEvent>(_onHideFolderEvent);
     on<UnhideFileEvent>(_onUnhideFileEvent);
     on<UnhideFolderEvent>(_onUnhideFolderEvent);
-    on<ConfirmUploadEvent>(_onConfirmUploadEvent);
+    // A second Confirm while one is under way is dropped, not queued.
+    on<ConfirmUploadEvent>(_onConfirmUploadEvent, transformer: droppable());
+    on<HideCostRefreshEvent>(_onCostRefreshEvent);
     on<HideDriveEvent>(_onHideDriveEvent);
     on<UnhideDriveEvent>(_onUnhideDriveEvent);
     on<ErrorEvent>(_onErrorEvent);
   }
 
-  bool _useTurboUpload = false;
+  /// A write is under way.
+  var _writing = false;
 
   Future<void> _onHideFileEvent(
     HideFileEvent event,
@@ -157,12 +160,6 @@ class HideBloc extends Bloc<HideEvent, HideState> {
 
     final dataItems = [hideEntitySettings.dataItem];
 
-    final paymentInfo =
-        await _uploadPreparationManager.getUploadPaymentInfoForEntityUpload(
-            dataItem: hideEntitySettings.dataItem);
-
-    _useTurboUpload = paymentInfo.isFreeUploadPossibleUsingTurbo;
-
     HideAction action;
 
     if (entryIsFile) {
@@ -173,14 +170,60 @@ class HideBloc extends Bloc<HideEvent, HideState> {
       action = isHidden ? HideAction.hideFolder : HideAction.unhideFolder;
     }
 
-    emit(
-      ConfirmingHideState(
-        uploadMethod: UploadMethod.turbo,
-        hideAction: action,
-        dataItems: dataItems,
-        hideEntitySettings: hideEntitySettings,
-      ),
+    final confirming = ConfirmingHideState(
+      uploadMethod:
+          _costReader.usesTurbo ? UploadMethod.turbo : UploadMethod.ar,
+      hideAction: action,
+      dataItems: dataItems,
+      hideEntitySettings: hideEntitySettings,
     );
+    emit(await _withCost(confirming));
+  }
+
+  /// [state] with the cost of its write read: Turbo's free upload allowance,
+  /// or its price in Turbo Credits, the way a license is priced. The wallet
+  /// pays only when Turbo uploads are off.
+  Future<ConfirmingHideState> _withCost(ConfirmingHideState state) async {
+    MetadataWriteCost cost;
+    try {
+      final profile = _profileCubit.state as ProfileLoggedIn;
+      cost = await _costReader.read(
+        itemSizes: [
+          for (final item in state.dataItems) signedDataItemSize(item),
+        ],
+        wallet: profile.user.wallet,
+        walletBalance: profile.user.walletBalance,
+        refusedByTurbo: state.refused,
+      );
+    } catch (e) {
+      logger.e('Could not price the hide', e);
+      cost = MetadataWriteCost(MetadataWriteCostReader.unavailable());
+    }
+    return ConfirmingHideState(
+      uploadMethod: state.uploadMethod,
+      hideAction: state.hideAction,
+      dataItems: state.dataItems,
+      hideEntitySettings: state.hideEntitySettings,
+      cost: cost,
+      refused: state.refused,
+    );
+  }
+
+  Future<void> _onCostRefreshEvent(
+    HideCostRefreshEvent event,
+    Emitter<HideState> emit,
+  ) async {
+    final state = this.state;
+    if (_writing || state is! ConfirmingHideState) return;
+    final reading = ConfirmingHideState(
+      uploadMethod: state.uploadMethod,
+      hideAction: state.hideAction,
+      dataItems: state.dataItems,
+      hideEntitySettings: state.hideEntitySettings,
+      refused: state.refused,
+    );
+    emit(reading);
+    emit(await _withCost(reading));
   }
 
   Future<HideEntitySettings<FolderEntry>> _getFolderHideEntitySettings(
@@ -196,27 +239,22 @@ class HideBloc extends Bloc<HideEvent, HideState> {
 
     final profile = _profileCubit.state as ProfileLoggedIn;
 
-    final driveKey = await _driveDao.getDriveKey(
-        currentEntry.driveId, profile.user.cipherKey);
-    DriveKey? entityKey;
-
-    if (driveKey != null) {
-      entityKey = driveKey;
-    }
-
-    final dataItem = await _arweave.prepareEntityDataItem(
-      newFolderEntry.asEntity(),
-      profile.user.wallet,
-      key: entityKey?.key,
-    );
+    final writeKey = await DriveWriteKeys(driveDao: _driveDao, crypto: _crypto)
+        .forDrive(currentEntry.driveId, profileKey: profile.user.cipherKey);
 
     final newEntryEntity = newFolderEntry.asEntity();
+
+    final dataItem = await _arweave.prepareEntityDataItem(
+      newEntryEntity,
+      profile.user.wallet,
+      key: writeKey?.forDriveOrFolder(newEntryEntity),
+    );
 
     newEntryEntity.txId = dataItem.id;
 
     return HideEntitySettings<FolderEntry>(
       isHidden: isHidden,
-      entry: newFolderEntry,
+      entry: stampFolderEntry(newFolderEntry, newEntryEntity),
       entity: newEntryEntity,
       dataItem: dataItem,
     );
@@ -235,30 +273,29 @@ class HideBloc extends Bloc<HideEvent, HideState> {
 
     final profile = _profileCubit.state as ProfileLoggedIn;
 
-    final driveKey = await _driveDao.getDriveKey(
-        currentEntry.driveId, profile.user.cipherKey);
-    SecretKey? entityKey;
+    final writeKey = await DriveWriteKeys(driveDao: _driveDao, crypto: _crypto)
+        .forDrive(currentEntry.driveId, profileKey: profile.user.cipherKey);
 
-    if (driveKey != null) {
-      entityKey = await _crypto.deriveFileKey(
-        driveKey.key,
-        currentEntry.id,
-      );
-    }
+    final newEntryEntity = newFileEntry.asEntity();
+    final entityKey = await writeKey?.forFileEdit(
+      newEntryEntity,
+      ids: (
+        driveKeyId: currentEntry.driveKeyId,
+        dataDriveKeyId: currentEntry.dataDriveKeyId,
+      ),
+    );
 
     final dataItem = await _arweave.prepareEntityDataItem(
-      newFileEntry.asEntity(),
+      newEntryEntity,
       profile.user.wallet,
       key: entityKey,
     );
-
-    final newEntryEntity = newFileEntry.asEntity();
 
     newEntryEntity.txId = dataItem.id;
 
     return HideEntitySettings<FileEntry>(
       isHidden: isHidden,
-      entry: newFileEntry,
+      entry: stampFileEntry(newFileEntry, newEntryEntity),
       entity: newEntryEntity,
       dataItem: dataItem,
     );
@@ -280,15 +317,9 @@ class HideBloc extends Bloc<HideEvent, HideState> {
 
     newEntryEntity.ownerAddress = profile.user.walletAddress;
 
-    final driveKey =
-        await _driveDao.getDriveKey(currentEntry.id, profile.user.cipherKey);
-    final SecretKey? entityKey;
-
-    if (driveKey != null) {
-      entityKey = driveKey.key;
-    } else {
-      entityKey = null;
-    }
+    final writeKey = await DriveWriteKeys(driveDao: _driveDao, crypto: _crypto)
+        .forDrive(currentEntry.id, profileKey: profile.user.cipherKey);
+    final entityKey = writeKey?.forDriveOrFolder(newEntryEntity);
 
     final dataItem = await _arweave.prepareEntityDataItem(
       newEntryEntity,
@@ -310,45 +341,91 @@ class HideBloc extends Bloc<HideEvent, HideState> {
     ConfirmUploadEvent event,
     Emitter<HideState> emit,
   ) async {
+    final state = this.state;
+    // Only what is free, or paid for the way the review showed: never with
+    // no price, or credits short, and never twice.
+    if (_writing || state is! ConfirmingHideState) return;
+    final cost = state.cost;
+    if (cost == null || !cost.summary.isCovered) return;
+    _writing = true;
+
     try {
-      final state = this.state as ConfirmingHideState;
       final profile = _profileCubit.state as ProfileLoggedIn;
       final dataItems = state.dataItems;
+      // Signed when the review opened: the drive may have turned read-only
+      // while it was open.
+      _arweave.refuseReadOnlyWrite(state.hideEntitySettings.entity);
+      await _refuseOldKey(state.hideEntitySettings, profile);
 
       emit(UploadingHideState(hideAction: state.hideAction));
 
-      await _driveDao.transaction(() async {
-        final dataBundle = await DataBundle.fromDataItems(
-          items: dataItems,
-        );
-
-        if (_useTurboUpload) {
-          final hideTx = await _arweave.prepareBundledDataItem(
-            dataBundle,
-            profile.user.wallet,
-          );
+      if (_turboUploadService.useTurboUpload) {
+        // Through Turbo, like every other change: free under the allowance,
+        // Turbo Credits after it. Never the wallet as a fallback.
+        for (final item in dataItems) {
           await _turboUploadService.postDataItem(
-            dataItem: hideTx,
+            dataItem: item,
             wallet: profile.user.wallet,
+            headers: cost.headers,
           );
-        } else {
-          final hideTx = await _arweave.prepareDataBundleTx(
-            dataBundle,
-            profile.user.wallet,
-          );
-          await _arweave.postTx(hideTx);
         }
+      } else {
+        final hideTx = await _arweave.prepareDataBundleTx(
+          await DataBundle.fromDataItems(items: dataItems),
+          profile.user.wallet,
+        );
+        // The wallet may have taken a while to sign.
+        _arweave.refuseReadOnlyWrite(state.hideEntitySettings.entity);
+        await _arweave.postTx(hideTx);
+      }
 
-        await _saveNewRevision(state.hideEntitySettings);
-
-        emit(SuccessHideState(hideAction: state.hideAction));
-      });
+      await _saveNewRevision(state.hideEntitySettings);
+      _writing = false;
+      emit(SuccessHideState(hideAction: state.hideAction));
     } catch (e) {
+      _writing = false;
       logger.e('Error while hiding', e);
+      if (isTurboPaymentError(e)) {
+        // Not paid for after all: the review, with the balance read again
+        // and Add credits.
+        final refused = ConfirmingHideState(
+          uploadMethod: state.uploadMethod,
+          hideAction: state.hideAction,
+          dataItems: state.dataItems,
+          hideEntitySettings: state.hideEntitySettings,
+          refused: true,
+        );
+        emit(refused);
+        emit(await _withCost(refused));
+        return;
+      }
       emit(FailureHideState(
         hideAction: state.hideAction,
-        isPaymentError: isTurboPaymentError(e),
+        reason: DriveWriteFailure.of(e),
       ));
+    }
+  }
+
+  /// The item was sealed when the review opened: refused when the drive's
+  /// password has changed since, here or on another device.
+  Future<void> _refuseOldKey(
+    HideEntitySettings settings,
+    ProfileLoggedIn profile,
+  ) async {
+    final entry = settings.entry;
+    final driveId = switch (entry) {
+      Drive(:final id) => id,
+      FolderEntry(:final driveId) => driveId,
+      FileEntry(:final driveId) => driveId,
+      _ => throw StateError('Not an item that can be hidden: $entry'),
+    };
+    final writeKey = await DriveWriteKeys(driveDao: _driveDao, crypto: _crypto)
+        .forDrive(driveId, profileKey: profile.user.cipherKey);
+    if (writeKey != null && writeKey.keyId != settings.entity.driveKeyId) {
+      throw const DriveWriteKeyException(
+        'the drive password changed while the review was open',
+        passwordChanged: true,
+      );
     }
   }
 
@@ -421,16 +498,22 @@ class HideBloc extends Bloc<HideEvent, HideState> {
     ErrorEvent event,
     Emitter<HideState> emit,
   ) {
-    emit(FailureHideState(hideAction: event.hideAction));
+    emit(FailureHideState(
+      hideAction: event.hideAction,
+      reason: DriveWriteFailure.of(event.error),
+    ));
   }
 
   @override
   void onError(Object error, StackTrace stackTrace) {
-    add(ErrorEvent(
-      error: error,
-      stackTrace: stackTrace,
-      hideAction: state.hideAction,
-    ));
+    // Adding after close throws, and that throw comes back here.
+    if (!isClosed) {
+      add(ErrorEvent(
+        error: error,
+        stackTrace: stackTrace,
+        hideAction: state.hideAction,
+      ));
+    }
     super.onError(error, stackTrace);
   }
 }

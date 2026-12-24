@@ -1,10 +1,13 @@
+import 'package:ardrive/utils/truncate_string.dart';
 import 'package:ardrive/misc/resources.dart';
 import 'package:ardrive/turbo/topup/blocs/crypto_topup/crypto_topup_bloc.dart';
+import 'package:ardrive/turbo/topup/components/quote_timer.dart';
+import 'package:ardrive/turbo/topup/components/turbo_topup_scaffold.dart';
 import 'package:ardrive/turbo/topup/models/crypto_token.dart';
 import 'package:ardrive/turbo/utils/utils.dart';
 import 'package:ardrive/utils/open_url.dart';
+import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -27,230 +30,149 @@ class CryptoConfirmationView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final themeData = ArDriveTheme.of(context).themeData;
-    final colors = themeData.colors;
-    final colorTokens = themeData.colorTokens;
+    final colors = ArDriveTheme.of(context).themeData.colorTokens;
     final typography = ArDriveTypographyNew.of(context);
+    final onBack = this.onBack;
 
     return BlocBuilder<CryptoTopupBloc, CryptoTopupState>(
       builder: (context, state) {
         if (state is! CryptoTopupConfirmation) {
-          return const Center(child: CircularProgressIndicator());
+          return TurboTopupScaffold(
+            title: appLocalizationsOf(context).turboConfirmPayment,
+            onClose: onClose,
+            canClose: onClose != null,
+            child: const SizedBox(
+              height: 200,
+              child: Center(
+                child: ArDriveSpinner(size: ArDriveSpinnerSize.large),
+              ),
+            ),
+          );
         }
 
         final bloc = context.read<CryptoTopupBloc>();
 
-        return Stack(
-          children: [
-            Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // Red top line (ArDrive modal pattern)
-                Container(
-                  height: 6,
-                  decoration: BoxDecoration(
-                    color: colorTokens.containerRed,
-                    borderRadius: const BorderRadius.only(
-                      topLeft: Radius.circular(8),
-                      topRight: Radius.circular(8),
-                    ),
-                  ),
-                ),
-                // Main content
-                Flexible(
-                  child: Container(
-                    color: colors.themeBgCanvas,
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const SizedBox(height: 24),
-                          // Header with timer
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                'Confirm payment',
-                                style: typography.heading5(
-                                  fontWeight: ArFontWeight.bold,
-                                  color: colors.themeFgDefault,
-                                ),
-                              ),
-                              _QuoteTimerBar(
-                                expiresAt: state.quote.expiresAt,
-                                isLoading: state.isRefreshingQuote,
-                                onRefresh: () {
-                                  bloc.add(
-                                      const CryptoTopupQuoteRefreshRequested());
-                                },
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 16),
-
-                          // Section 1: Paying With
-                          _PayingWithSection(
-                            token: state.token,
-                            walletAddress: state.fromAddress,
-                            amount: state.quote.tokenAmountDisplay,
-                            usdEquivalent: state.quote.usdValue,
-                            promoCode: state.promoCode,
-                            discountPercent: state.quote.hasDiscount
-                                ? state.quote.discountPercentage.round()
-                                : null,
-                            tokenBalance: state.tokenBalance,
-                            tokenBalanceAfter: state.tokenBalanceAfter,
-                          ),
-                          const SizedBox(height: 16),
-
-                          // Section 2: You'll Receive
-                          _YoullReceiveSection(
-                            creditsToReceive: state.quote.wincAmount,
-                            storageEstimate: state.quote.formattedStorage,
-                            newBalance: state.newTurboBalance,
-                            newBalanceStorage: state.newBalanceStorage,
-                          ),
-                          const SizedBox(height: 12),
-
-                          // Network status (for EVM tokens, only when not correct)
-                          if (state.token.requiresGasEstimation &&
-                              state.networkState != NetworkState.correct) ...[
-                            const SizedBox(height: 12),
-                            _NetworkStatusBanner(
-                              networkState: state.networkState,
-                              token: state.token,
-                              onSwitchNetwork: () {
-                                final chainId = state.token.chainId;
-                                if (chainId != null) {
-                                  bloc.add(CryptoTopupSwitchNetwork(chainId));
-                                }
-                              },
-                            ),
-                          ],
-                          const SizedBox(height: 16),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                // Footer with terms and buttons
-                Container(
-                  color: colors.themeBgCanvas,
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // Divider
-                      Divider(color: colors.themeBorderDefault, height: 1),
-                      const SizedBox(height: 16),
-                      // Terms notice
-                      Text.rich(
-                        TextSpan(
-                          children: [
-                            TextSpan(
-                              text: 'By continuing, you agree to the ',
-                              style: typography.paragraphSmall(
-                                color: colors.themeFgMuted,
-                              ),
-                            ),
-                            TextSpan(
-                              text: 'Terms of Service',
-                              style: typography
-                                  .paragraphSmall(
-                                    color: colors.themeFgMuted,
-                                  )
-                                  .copyWith(
-                                    decoration: TextDecoration.underline,
-                                  ),
-                              recognizer: TapGestureRecognizer()
-                                ..onTap = () => openUrl(
-                                      url: Resources.agreementLink,
-                                    ),
-                            ),
-                            TextSpan(
-                              text: '.',
-                              style: typography.paragraphSmall(
-                                color: colors.themeFgMuted,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      // Buttons
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          if (onBack != null)
-                            ArDriveClickArea(
-                              child: GestureDetector(
-                                onTap: onBack,
-                                child: Text(
-                                  'Back',
-                                  style: typography.paragraphLarge(
-                                    fontWeight: ArFontWeight.bold,
-                                    color: colors.themeFgMuted,
-                                  ),
-                                ),
-                              ),
-                            )
-                          else
-                            const SizedBox.shrink(),
-                          SizedBox(
-                            height: 48,
-                            child: ArDriveButton(
-                              isDisabled: !state.canConfirm ||
-                                  state.quote.isExpired ||
-                                  state.networkState == NetworkState.checking ||
-                                  state.networkState ==
-                                      NetworkState.switching ||
-                                  state.isRefreshingQuote,
-                              text: _getButtonText(state),
-                              onPressed: () {
-                                bloc.add(const CryptoTopupConfirmPayment());
-                              },
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+        return TurboTopupScaffold(
+          title: appLocalizationsOf(context).turboConfirmPayment,
+          onClose: onClose,
+          canClose: onClose != null,
+          actions: [
+            if (onBack != null)
+              ModalAction.dismiss(
+                  title: appLocalizationsOf(context).back, action: onBack),
+            ModalAction(
+              title: _getButtonText(context, state),
+              isEnable: state.canConfirm &&
+                  !state.quote.isExpired &&
+                  state.networkState != NetworkState.checking &&
+                  state.networkState != NetworkState.switching &&
+                  !state.isRefreshingQuote,
+              action: () => bloc.add(const CryptoTopupConfirmPayment()),
             ),
-            // Close button in top right
-            if (onClose != null)
-              Positioned(
-                right: 20,
-                top: 20,
-                child: ArDriveClickArea(
-                  child: GestureDetector(
-                    onTap: onClose,
-                    child: ArDriveIcons.x(),
-                  ),
+          ],
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Align(
+                alignment: Alignment.centerRight,
+                child: QuoteTimer(
+                  expiresAt: state.quote.expiresAt,
+                  isLoading: state.isRefreshingQuote,
+                  onExpired: () {
+                    bloc.add(const CryptoTopupQuoteRefreshRequested());
+                  },
+                  onRefresh: () {
+                    bloc.add(const CryptoTopupQuoteRefreshRequested());
+                  },
                 ),
               ),
-          ],
+              const SizedBox(height: 16),
+
+              // Section 1: Paying With
+              _PayingWithSection(
+                token: state.token,
+                walletAddress: state.fromAddress,
+                amount: state.quote.tokenAmountDisplay,
+                usdEquivalent: state.quote.usdValue,
+                promoCode: state.promoCode,
+                discountPercent: state.quote.hasDiscount
+                    ? state.quote.discountPercentage.round()
+                    : null,
+                tokenBalance: state.tokenBalance,
+                tokenBalanceAfter: state.tokenBalanceAfter,
+              ),
+              const SizedBox(height: 16),
+
+              // Section 2: You'll Receive
+              _YoullReceiveSection(
+                creditsToReceive: state.quote.wincAmount,
+                storageEstimate: state.quote.formattedStorage,
+                newBalance: state.newTurboBalance,
+                newBalanceStorage: state.newBalanceStorage,
+              ),
+
+              // Network status (for EVM tokens, only when not correct)
+              if (state.token.requiresGasEstimation &&
+                  state.networkState != NetworkState.correct) ...[
+                const SizedBox(height: 16),
+                _NetworkStatusBanner(
+                  networkState: state.networkState,
+                  token: state.token,
+                  onSwitchNetwork: () {
+                    final chainId =
+                        bloc.networkConfig.getChainIdForToken(state.token);
+                    if (chainId != null) {
+                      bloc.add(CryptoTopupSwitchNetwork(chainId));
+                    }
+                  },
+                ),
+              ],
+              const SizedBox(height: 16),
+
+              // Terms notice
+              Text.rich(
+                TextSpan(
+                  style: typography.paragraphSmall(color: colors.textMid),
+                  children: [
+                    TextSpan(
+                        text: appLocalizationsOf(context).turboTermsPrefix),
+                    ArDriveLink.span(
+                      text: appLocalizationsOf(context).turboTermsLink,
+                      style: typography.paragraphSmall(),
+                      color: colors.textMid,
+                      external: true,
+                      onTap: () => openUrl(url: Resources.agreementLink),
+                    ),
+                    const TextSpan(text: '.'),
+                  ],
+                ),
+              ),
+            ],
+          ),
         );
       },
     );
   }
 
-  String _getButtonText(CryptoTopupConfirmation state) {
+  String _getButtonText(BuildContext context, CryptoTopupConfirmation state) {
+    final strings = appLocalizationsOf(context);
     if (state.quote.isExpired) {
-      return 'Quote expired';
+      return strings.turboQuoteExpired;
     }
     if (state.networkState == NetworkState.checking) {
-      return 'Checking Network...';
+      return strings.turboCheckingNetwork;
     }
     if (state.networkState == NetworkState.switching) {
-      return 'Switching Network...';
+      return strings.turboSwitchingNetwork;
     }
     if (state.networkState == NetworkState.needsSwitch) {
-      return 'Switch network first';
+      return strings.turboSwitchNetworkFirst;
     }
-    return 'Confirm & Pay';
+    if (state.hasInsufficientBalance) {
+      return strings.turboNotEnoughToken(state.token.symbol);
+    }
+    return strings.pay;
   }
 }
 
@@ -281,25 +203,25 @@ class _PayingWithSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ArDriveTheme.of(context).themeData.colors;
+    final colors = ArDriveTheme.of(context).themeData.colorTokens;
     final typography = ArDriveTypographyNew.of(context);
 
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: colors.themeBgSubtle,
+        color: colors.containerRaised,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: colors.themeBorderDefault),
+        border: Border.all(color: colors.strokeMid),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // Section label
           Text(
-            'PAYING WITH',
+            appLocalizationsOf(context).turboPayingWithLabel,
             style: typography.paragraphSmall(
               fontWeight: ArFontWeight.semiBold,
-              color: colors.themeFgMuted,
+              color: colors.textMid,
             ),
           ),
           const SizedBox(height: 12),
@@ -319,15 +241,13 @@ class _PayingWithSection extends StatelessWidget {
                       token.displayName,
                       style: typography.paragraphNormal(
                         fontWeight: ArFontWeight.semiBold,
-                        color: colors.themeFgDefault,
+                        color: colors.textHigh,
                       ),
                     ),
                     const SizedBox(height: 2),
                     Text(
                       _truncateAddress(walletAddress),
-                      style: typography.paragraphSmall(
-                        color: colors.themeFgMuted,
-                      ),
+                      style: typography.code(color: colors.textMid),
                     ),
                   ],
                 ),
@@ -337,40 +257,41 @@ class _PayingWithSection extends StatelessWidget {
           const SizedBox(height: 16),
 
           // Divider
-          Divider(color: colors.themeBorderDefault, height: 1),
+          Divider(color: colors.strokeMid, height: 1),
           const SizedBox(height: 16),
 
           // Amount (big and prominent)
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
-                children: [
-                  Text(
-                    _formatAmount(amount),
-                    style: typography.heading4(
-                      fontWeight: ArFontWeight.bold,
-                      color: colors.themeFgDefault,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    token.symbol,
-                    style: typography.paragraphNormal(
-                      fontWeight: ArFontWeight.semiBold,
-                      color: colors.themeFgMuted,
-                    ),
-                  ),
-                ],
+              // The amount paid is this card's figure.
+              // One text, so the unit wraps under the figure rather than
+              // overflowing a narrow column.
+              Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(
+                        text: _formatAmount(amount),
+                        style: typography.heading2(
+                          color: colors.textHigh,
+                          fontWeight: ArFontWeight.light,
+                        )),
+                    const TextSpan(text: ' '),
+                    TextSpan(
+                        text: token.symbol,
+                        style: typography.paragraphNormal(
+                          fontWeight: ArFontWeight.semiBold,
+                          color: colors.textMid,
+                        )),
+                  ],
+                ),
               ),
               if (usdEquivalent != null) ...[
                 const SizedBox(height: 2),
                 Text(
                   '~\$${NumberFormat('#,##0.00').format(usdEquivalent)}',
                   style: typography.paragraphSmall(
-                    color: colors.themeFgMuted,
+                    color: colors.textMid,
                   ),
                 ),
               ],
@@ -380,47 +301,27 @@ class _PayingWithSection extends StatelessWidget {
           // Promo/discount badge
           if (promoCode != null && promoCode!.isNotEmpty) ...[
             const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                color: colors.themeSuccessSubtle,
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.local_offer,
-                    size: 14,
-                    color: colors.themeSuccessDefault,
-                  ),
-                  const SizedBox(width: 4),
-                  Text(
-                    discountPercent != null
-                        ? '$promoCode ($discountPercent% off)'
-                        : promoCode!,
-                    style: typography.paragraphSmall(
-                      fontWeight: ArFontWeight.semiBold,
-                      color: colors.themeSuccessDefault,
-                    ),
-                  ),
-                ],
-              ),
+            ArDriveTag(
+              type: ArDriveTagType.success,
+              icon: Icons.local_offer,
+              text: discountPercent != null
+                  ? '$promoCode ($discountPercent% off)'
+                  : promoCode!,
             ),
           ],
 
           // Wallet balance (before → after)
           if (tokenBalance != null) ...[
             const SizedBox(height: 16),
-            Divider(color: colors.themeBorderDefault, height: 1),
+            Divider(color: colors.strokeMid, height: 1),
             const SizedBox(height: 12),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  'Wallet balance',
+                  appLocalizationsOf(context).turboWalletBalance,
                   style: typography.paragraphSmall(
-                    color: colors.themeFgMuted,
+                    color: colors.textMid,
                   ),
                 ),
                 Row(
@@ -428,7 +329,7 @@ class _PayingWithSection extends StatelessWidget {
                     Text(
                       '${_formatAmount(tokenBalance!)} ${token.symbol}',
                       style: typography.paragraphSmall(
-                        color: colors.themeFgMuted,
+                        color: colors.textMid,
                       ),
                     ),
                     Padding(
@@ -436,14 +337,14 @@ class _PayingWithSection extends StatelessWidget {
                       child: Icon(
                         Icons.arrow_forward,
                         size: 12,
-                        color: colors.themeFgMuted,
+                        color: colors.textMid,
                       ),
                     ),
                     Text(
                       '${_formatAmount(tokenBalanceAfter ?? 0)} ${token.symbol}',
                       style: typography.paragraphSmall(
                         fontWeight: ArFontWeight.semiBold,
-                        color: colors.themeFgDefault,
+                        color: colors.textHigh,
                       ),
                     ),
                   ],
@@ -468,7 +369,7 @@ class _PayingWithSection extends StatelessWidget {
 
   String _truncateAddress(String address) {
     if (address.length <= 12) return address;
-    return '${address.substring(0, 6)}...${address.substring(address.length - 4)}';
+    return shortenId(address);
   }
 }
 
@@ -491,17 +392,18 @@ class _YoullReceiveSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ArDriveTheme.of(context).themeData.colors;
+    final colors = ArDriveTheme.of(context).themeData.colorTokens;
     final typography = ArDriveTypographyNew.of(context);
 
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: colors.themeBgSubtle,
+        color: colors.containerRaised,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: colors.themeBorderDefault),
+        border: Border.all(color: colors.strokeMid),
       ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // Credits to receive (left side)
           Expanded(
@@ -509,38 +411,39 @@ class _YoullReceiveSection extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  "YOU'LL RECEIVE",
+                  appLocalizationsOf(context).turboYoullReceive,
                   style: typography.paragraphSmall(
                     fontWeight: ArFontWeight.semiBold,
-                    color: colors.themeFgMuted,
+                    color: colors.textMid,
                   ),
                 ),
                 const SizedBox(height: 4),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: [
-                    Text(
-                      convertWinstonToLiteralString(creditsToReceive),
-                      style: typography.heading5(
-                        fontWeight: ArFontWeight.bold,
-                        color: colors.themeSuccessDefault,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      'credits',
-                      style: typography.paragraphSmall(
-                        fontWeight: ArFontWeight.semiBold,
-                        color: colors.themeFgMuted,
-                      ),
-                    ),
-                  ],
+                // The credits bought are this card's figure.
+                // One text, so the unit wraps under the figure rather than
+                // overflowing a narrow column.
+                Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(
+                          text: convertWinstonToLiteralString(creditsToReceive),
+                          style: typography.heading2(
+                            color: colors.textHigh,
+                            fontWeight: ArFontWeight.light,
+                          )),
+                      const TextSpan(text: ' '),
+                      TextSpan(
+                          text: 'credits',
+                          style: typography.paragraphSmall(
+                            fontWeight: ArFontWeight.semiBold,
+                            color: colors.textMid,
+                          )),
+                    ],
+                  ),
                 ),
                 Text(
                   storageEstimate,
                   style: typography.paragraphSmall(
-                    color: colors.themeFgMuted,
+                    color: colors.textMid,
                   ),
                 ),
               ],
@@ -550,7 +453,7 @@ class _YoullReceiveSection extends StatelessWidget {
           Container(
             width: 1,
             height: 50,
-            color: colors.themeBorderDefault,
+            color: colors.strokeMid,
             margin: const EdgeInsets.symmetric(horizontal: 12),
           ),
           // New balance (right side)
@@ -559,10 +462,10 @@ class _YoullReceiveSection extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'NEW BALANCE',
+                  appLocalizationsOf(context).turboNewBalance,
                   style: typography.paragraphSmall(
                     fontWeight: ArFontWeight.semiBold,
-                    color: colors.themeFgMuted,
+                    color: colors.textMid,
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -570,13 +473,13 @@ class _YoullReceiveSection extends StatelessWidget {
                   '${convertWinstonToLiteralString(newBalance)} credits',
                   style: typography.paragraphNormal(
                     fontWeight: ArFontWeight.semiBold,
-                    color: colors.themeFgDefault,
+                    color: colors.textHigh,
                   ),
                 ),
                 Text(
                   newBalanceStorage,
                   style: typography.paragraphSmall(
-                    color: colors.themeFgMuted,
+                    color: colors.textMid,
                   ),
                 ),
               ],
@@ -641,12 +544,14 @@ class _TokenIcon extends StatelessWidget {
         style: TextStyle(
           fontSize: size * 0.35,
           fontWeight: FontWeight.bold,
+          // On the token's brand colour, below.
           color: Colors.white,
         ),
       ),
     );
   }
 
+  // The tokens' own brand colours, not ArDrive's.
   Color _getTokenColor(CryptoToken token) {
     return switch (token) {
       CryptoToken.arioAO ||
@@ -677,7 +582,7 @@ class _NetworkStatusBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ArDriveTheme.of(context).themeData.colors;
+    final colors = ArDriveTheme.of(context).themeData.colorTokens;
     final typography = ArDriveTypographyNew.of(context);
 
     // Only show banner for non-correct states (checking, switching, needsSwitch)
@@ -689,19 +594,12 @@ class _NetworkStatusBanner extends StatelessWidget {
     if (networkState == NetworkState.checking) {
       return Row(
         children: [
-          SizedBox(
-            width: 14,
-            height: 14,
-            child: CircularProgressIndicator(
-              strokeWidth: 2,
-              color: colors.themeFgMuted,
-            ),
-          ),
+          ArDriveSpinner(color: colors.textMid),
           const SizedBox(width: 6),
           Text(
-            'Checking network...',
+            appLocalizationsOf(context).turboCheckingNetwork,
             style: typography.paragraphSmall(
-              color: colors.themeFgMuted,
+              color: colors.textMid,
             ),
           ),
         ],
@@ -711,19 +609,13 @@ class _NetworkStatusBanner extends StatelessWidget {
     if (networkState == NetworkState.switching) {
       return Row(
         children: [
-          SizedBox(
-            width: 14,
-            height: 14,
-            child: CircularProgressIndicator(
-              strokeWidth: 2,
-              color: colors.themeFgMuted,
-            ),
-          ),
+          ArDriveSpinner(color: colors.textMid),
           const SizedBox(width: 6),
           Text(
-            'Switching to ${token.networkDisplayName}...',
+            appLocalizationsOf(context)
+                .turboSwitchingTo(token.networkDisplayName),
             style: typography.paragraphSmall(
-              color: colors.themeFgMuted,
+              color: colors.textMid,
             ),
           ),
         ],
@@ -731,117 +623,12 @@ class _NetworkStatusBanner extends StatelessWidget {
     }
 
     // Needs switch - show warning banner
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: colors.themeWarningSubtle,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.warning_amber, color: colors.themeWarningFg, size: 18),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              'Switch to ${token.networkDisplayName}',
-              style: typography.paragraphSmall(
-                color: colors.themeWarningFg,
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          GestureDetector(
-            onTap: onSwitchNetwork,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: colors.themeWarningFg,
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Text(
-                'Switch',
-                style: typography.paragraphSmall(
-                  fontWeight: ArFontWeight.bold,
-                  color: Colors.white,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ============================================
-// Quote Timer Bar
-// ============================================
-
-class _QuoteTimerBar extends StatelessWidget {
-  final DateTime? expiresAt;
-  final bool isLoading;
-  final VoidCallback onRefresh;
-
-  const _QuoteTimerBar({
-    required this.expiresAt,
-    required this.isLoading,
-    required this.onRefresh,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = ArDriveTheme.of(context).themeData.colors;
-    final typography = ArDriveTypographyNew.of(context);
-
-    if (expiresAt == null) return const SizedBox.shrink();
-
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Icon(
-          Icons.schedule,
-          size: 14,
-          color: colors.themeFgMuted,
-        ),
-        const SizedBox(width: 6),
-        StreamBuilder(
-          stream: Stream.periodic(const Duration(seconds: 1)),
-          builder: (context, snapshot) {
-            final remaining = expiresAt!.difference(DateTime.now());
-            final isExpired = remaining.isNegative;
-            final minutes = remaining.inMinutes.abs();
-            final seconds = (remaining.inSeconds % 60).abs();
-
-            return Text(
-              isExpired
-                  ? 'Quote expired'
-                  : 'Price valid for ${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}',
-              style: typography.paragraphSmall(
-                color:
-                    isExpired ? colors.themeErrorDefault : colors.themeFgMuted,
-              ),
-            );
-          },
-        ),
-        const SizedBox(width: 8),
-        GestureDetector(
-          onTap: isLoading ? null : onRefresh,
-          child: isLoading
-              ? SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: colors.themeFgMuted,
-                  ),
-                )
-              : Icon(
-                  Icons.refresh,
-                  size: 16,
-                  color: colors.themeFgMuted,
-                ),
-        ),
-      ],
+    return ArDriveNotice(
+      type: ArDriveNoticeType.warning,
+      message: appLocalizationsOf(context)
+          .turboSwitchToNetwork(token.networkDisplayName),
+      actionLabel: appLocalizationsOf(context).turboSwitch,
+      onAction: onSwitchNetwork,
     );
   }
 }

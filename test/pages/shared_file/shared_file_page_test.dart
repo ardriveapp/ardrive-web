@@ -1,7 +1,13 @@
 import 'dart:async';
 
+import 'package:ardrive/core/crypto/file_keys.dart';
+import 'package:ardrive/publication/presentation/publication_chrome.dart';
+import 'package:cryptography/cryptography.dart';
+import 'package:ardrive/publication/presentation/publication_loader/publication_loader_cubit.dart';
+import 'package:ardrive/publication/domain/publication_config.dart';
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/models/models.dart';
+import 'package:ardrive/pages/shared_file/shared_file_identity.dart';
 import 'package:ardrive/pages/shared_file/shared_file_key_session.dart';
 import 'package:ardrive/pages/shared_file/shared_file_page.dart';
 import 'package:ardrive/services/config/selected_gateway.dart';
@@ -71,6 +77,9 @@ final fileRevisionFallback = FileRevision(
 /// The row height `shared_file_ready_view.dart` lays its lists out on.
 const double _rowHeight = 44;
 
+class _MockPublicationLoaderCubit extends MockCubit<PublicationLoaderState>
+    implements PublicationLoaderCubit {}
+
 void main() {
   const fileId = 'file-id';
 
@@ -134,6 +143,7 @@ void main() {
     bool showsLatestRevision = false,
     LinkVerification verification = LinkVerification.verified,
     SharedFileLinkPayload? payload,
+    SecretKey? fileKey,
     FileRevision? revision,
     FileRevision? linkRevision,
     List<FileRevision> activityRevisions = const [],
@@ -142,7 +152,7 @@ void main() {
   }) {
     return SharedFileLoadSuccess(
       fileRevisions: [revision ?? fileRevision()],
-      fileKey: null,
+      fileKey: fileKey,
       latestLicense: null,
       ownerAddress: 'Zvp8dEkO3nQ2wX9yV8uT7sR6qP5oN4mL3kJ2iH1gF0e',
       payload: payload,
@@ -199,6 +209,7 @@ void main() {
     return MultiRepositoryProvider(
       providers: [
         RepositoryProvider<DriveDao>.value(value: driveDao),
+        RepositoryProvider<FileKeys>.value(value: FileKeys(driveDao: driveDao)),
         RepositoryProvider<ArweaveService>.value(value: arweave),
         RepositoryProvider<ConfigService>.value(value: configService),
       ],
@@ -225,6 +236,8 @@ void main() {
     WidgetTester tester,
     SharedFileState initialState, {
     SharedFileKeySession? keySession,
+    // A published file page's loader, which puts the page's head on top.
+    PublicationLoaderCubit? publication,
     // Tall enough that the whole card is laid out and tappable, and narrower
     // than the 950px the desktop fork needs, so every test that is not about
     // the layout gets the phone column.
@@ -236,12 +249,18 @@ void main() {
 
     whenListen(cubit, states.stream, initialState: initialState);
 
+    final page = BlocProvider<SharedFileCubit>.value(
+      value: cubit,
+      child: SharedFilePage(keySession: keySession),
+    );
     await tester.pumpWidget(
       wrap(
-        BlocProvider<SharedFileCubit>.value(
-          value: cubit,
-          child: SharedFilePage(keySession: keySession),
-        ),
+        publication == null
+            ? page
+            : BlocProvider<PublicationLoaderCubit>.value(
+                value: publication,
+                child: page,
+              ),
       ),
     );
     await tester.pump();
@@ -286,6 +305,41 @@ void main() {
   });
 
   group('LOCKED', () {
+    testWidgets(
+        'a published file page is headed by its page, and says how '
+        'its key comes', (tester) async {
+      final loader = _MockPublicationLoaderCubit();
+      when(() => loader.state).thenReturn(const PublicationReady(
+        PublicationConfig(
+          version: 2,
+          driveId: 'c863be1f-a725-4554-9a9e-18268ed8a035',
+          rootFolderId: '41520b33-28c1-4892-886b-b845a5709085',
+          scope: PublicationFileScope(fileId),
+          privacy: 'private',
+          owner: 'iKryOeZQMONi2965nKz528htMMN_sBcjlhc-VncoRjA',
+          snapshot: null,
+          file: PublicationFile(
+            dataTxId: 'FILEdata00000000000000000000000000000000000',
+            metadataTxId: 'FILEmeta00000000000000000000000000000000000',
+            cipher: 'AES256-GCM',
+            cipherIv: 'aXZpdml2aXZpdml2',
+          ),
+          title: 'Plans for the lake',
+          description: 'Opens with the key in its link.',
+          images: PublicationImages(),
+          publishedAt: null,
+          viewer: null,
+        ),
+        ownerVerified: true,
+      ));
+      await pumpPage(tester, locked(), publication: loader);
+
+      expect(find.text('Plans for the lake'), findsOneWidget);
+      expect(find.text('Opens with the key in its link.'), findsOneWidget);
+      expect(find.textContaining('link that includes its key'), findsOneWidget);
+      expect(find.textContaining('sent you the key separately'), findsNothing);
+    });
+
     testWidgets('shows what the link says is behind the key', (tester) async {
       await pumpPage(
         tester,
@@ -334,7 +388,7 @@ void main() {
         (tester) async {
       await pumpPage(tester, locked());
 
-      await tester.enterText(find.byType(ArDriveTextField), 'not-a-key');
+      await tester.enterText(find.byType(ArDriveTextFieldNew), 'not-a-key');
       await tester.pump();
       await tester.tap(find.text('Unlock file'));
       await tester.pump();
@@ -347,7 +401,7 @@ void main() {
         (tester) async {
       await pumpPage(tester, locked());
 
-      await tester.enterText(find.byType(ArDriveTextField), wellFormedKey);
+      await tester.enterText(find.byType(ArDriveTextFieldNew), wellFormedKey);
       await tester.pump();
 
       verify(() => cubit.submit(wellFormedKey)).called(1);
@@ -357,14 +411,14 @@ void main() {
         (tester) async {
       await pumpPage(tester, locked());
 
-      await tester.enterText(find.byType(ArDriveTextField), wellFormedKey);
+      await tester.enterText(find.byType(ArDriveTextFieldNew), wellFormedKey);
       await tester.pump();
 
       states.add(keyInvalid());
       await tester.pump();
 
-      final field = tester.widget<ArDriveTextField>(
-        find.byType(ArDriveTextField),
+      final field = tester.widget<ArDriveTextFieldNew>(
+        find.byType(ArDriveTextFieldNew),
       );
 
       expect(field.controller?.text, wellFormedKey);
@@ -386,7 +440,7 @@ void main() {
       expect(find.textContaining('damaged'), findsOneWidget);
       expect(find.textContaining('Check for missing characters'), findsNothing);
       // The recovery path is the same gate either way.
-      expect(find.byType(ArDriveTextField), findsOneWidget);
+      expect(find.byType(ArDriveTextFieldNew), findsOneWidget);
       expect(find.text('Unlock file'), findsOneWidget);
     });
 
@@ -438,7 +492,7 @@ void main() {
         ),
       );
 
-      await tester.enterText(find.byType(ArDriveTextField), wellFormedKey);
+      await tester.enterText(find.byType(ArDriveTextFieldNew), wellFormedKey);
       await tester.pump();
 
       states.add(success());
@@ -462,7 +516,7 @@ void main() {
       await tester.tap(find.byType(ArDriveCheckBox));
       await tester.pump();
 
-      await tester.enterText(find.byType(ArDriveTextField), wellFormedKey);
+      await tester.enterText(find.byType(ArDriveTextFieldNew), wellFormedKey);
       await tester.pump();
 
       states.add(success());
@@ -489,7 +543,7 @@ void main() {
 
       // Pasting a whole key submits it, so from here the page is holding the
       // key it will write *if* it works.
-      await tester.enterText(find.byType(ArDriveTextField), wellFormedKey);
+      await tester.enterText(find.byType(ArDriveTextFieldNew), wellFormedKey);
       await tester.pump();
 
       // Second thoughts, while the unlock is still in flight. Un-ticking
@@ -519,7 +573,7 @@ void main() {
         keySession: GatedKeySession(gate, wellFormedKey),
       );
 
-      await tester.enterText(find.byType(ArDriveTextField), typedKey);
+      await tester.enterText(find.byType(ArDriveTextFieldNew), typedKey);
       await tester.pump();
 
       verify(() => cubit.submit(typedKey)).called(1);
@@ -529,8 +583,8 @@ void main() {
 
       verifyNever(() => cubit.submit(wellFormedKey));
 
-      final field = tester.widget<ArDriveTextField>(
-        find.byType(ArDriveTextField),
+      final field = tester.widget<ArDriveTextFieldNew>(
+        find.byType(ArDriveTextFieldNew),
       );
 
       expect(field.controller?.text, typedKey);
@@ -559,6 +613,18 @@ void main() {
       expect(find.text('Download'), findsOneWidget);
     });
   });
+
+  /// The card's own "Shared by <address>" line. The details drawer's
+  /// "Shared by" label is a different widget and stays.
+  final sharedByLine = find.byWidgetPredicate((w) =>
+      w is Text &&
+      (w.textSpan?.toPlainText().startsWith('Shared by ') ?? false));
+
+  /// [name] as the file's card writes it, not the head or the preview.
+  Finder nameInCard(String name) => find.descendant(
+        of: find.byType(SharedFileIdentity),
+        matching: find.text(name),
+      );
 
   group('READY', () {
     testWidgets('leads with Download and keeps transaction ids in the drawer',
@@ -686,6 +752,44 @@ void main() {
       expect(find.byType(CircularProgressIndicator), findsNothing);
     });
 
+    group('Download waits for the metadata of a private link', () {
+      ArDriveButtonNew downloadButton(WidgetTester tester) =>
+          tester.widget<ArDriveButtonNew>(
+            find.byKey(const ValueKey('sharedFileDownload_data-tx-newest')),
+          );
+
+      SharedFileLoadSuccess named({
+        required bool resolved,
+        SecretKey? fileKey,
+      }) =>
+          SharedFileLoadSuccess(
+            fileRevisions: [fileRevision()],
+            fileKey: fileKey,
+            verification: LinkVerification.pending,
+            detailsAreResolved: resolved,
+          );
+
+      testWidgets(
+          'is disabled while the details resolve, then enabled, so a file '
+          'stored gzipped is never saved as gzip', (tester) async {
+        final key = SecretKey(List.filled(32, 1));
+        await pumpPage(tester, named(resolved: false, fileKey: key));
+
+        expect(downloadButton(tester).isDisabled, isTrue);
+
+        states.add(named(resolved: true, fileKey: key));
+        await tester.pump();
+
+        expect(downloadButton(tester).isDisabled, isFalse);
+      });
+
+      testWidgets('a public link with a name is not held back', (tester) async {
+        await pumpPage(tester, named(resolved: false));
+
+        expect(downloadButton(tester).isDisabled, isFalse);
+      });
+    });
+
     testWidgets('never offers a download it cannot name', (tester) async {
       // The v2 fast path paints before the metadata resolves; a link that hid
       // the file's details leaves the revision a placeholder until then.
@@ -698,7 +802,7 @@ void main() {
         ),
       );
 
-      final download = tester.widget<ArDriveButton>(
+      final download = tester.widget<ArDriveButtonNew>(
         find.byKey(const ValueKey('sharedFileDownload_data-tx-newest')),
       );
 
@@ -1044,6 +1148,16 @@ void main() {
       expect(find.text('Verified'), findsOneWidget);
     });
 
+    testWidgets(
+        'a standalone link still has the name, who shared it and '
+        'Verified in the card', (tester) async {
+      await pumpPage(tester, success(verification: LinkVerification.verified));
+
+      expect(nameInCard('Q3 Report.pdf'), findsOneWidget);
+      expect(sharedByLine, findsOneWidget);
+      expect(find.text('Verified'), findsOneWidget);
+    });
+
     testWidgets('warns, without alarming, when the link cannot be checked',
         (tester) async {
       await pumpPage(
@@ -1074,7 +1188,7 @@ void main() {
       );
       expect(
         tester
-            .widget<ArDriveButton>(
+            .widget<ArDriveButtonNew>(
               find.byKey(const ValueKey('sharedFileDownload_data-tx-newest')),
             )
             .isDisabled,
@@ -1134,14 +1248,16 @@ void main() {
       await tester.tap(find.text('Get latest'));
       await tester.pump();
 
-      final action = tester.widget<ArDriveButton>(
+      final action = tester.widget<ArDriveButtonNew>(
         find.ancestor(
           of: find.text('Get latest'),
-          matching: find.byType(ArDriveButton),
+          matching: find.byType(ArDriveButtonNew),
         ),
       );
 
-      expect(action.isDisabled, isTrue);
+      // The notice withdraws its action's callback while a change is in
+      // flight, which disables the button.
+      expect(action.onPressed, isNull);
 
       await tester.tap(find.text('Get latest'), warnIfMissed: false);
       await tester.pump();
@@ -1323,6 +1439,192 @@ void main() {
     });
   });
 
+  group('ON A FILE PAGE', () {
+    const ownerAddress = 'Zvp8dEkO3nQ2wX9yV8uT7sR6qP5oN4mL3kJ2iH1gF0e';
+
+    _MockPublicationLoaderCubit filePage({
+      String privacy = 'public',
+      String title = 'Q3 Report.pdf',
+    }) {
+      final loader = _MockPublicationLoaderCubit();
+      when(() => loader.state).thenReturn(PublicationReady(
+        PublicationConfig(
+          version: 2,
+          driveId: 'c863be1f-a725-4554-9a9e-18268ed8a035',
+          rootFolderId: '41520b33-28c1-4892-886b-b845a5709085',
+          scope: const PublicationFileScope(fileId),
+          privacy: privacy,
+          owner: ownerAddress,
+          ownerName: 'ArDrive QA',
+          snapshot: null,
+          file: const PublicationFile(
+            dataTxId: 'FILEdata00000000000000000000000000000000000',
+            metadataTxId: 'FILEmeta00000000000000000000000000000000000',
+          ),
+          title: title,
+          description: '',
+          images: const PublicationImages(),
+          publishedAt: DateTime.utc(2026, 11, 14),
+          viewer: null,
+        ),
+        ownerVerified: true,
+      ));
+      return loader;
+    }
+
+    testWidgets(
+        'names the file and its owner once, and says Verified in the '
+        'byline', (tester) async {
+      await pumpPage(tester, success(), publication: filePage());
+
+      // The file's name is the page's title: once, not also in the card.
+      expect(nameInCard('Q3 Report.pdf'), findsNothing);
+      expect(find.text('Q3 Report.pdf'), findsWidgets);
+      // The owner is in the byline; the card has no "Shared by" line.
+      expect(sharedByLine, findsNothing);
+      expect(find.textContaining('By ArDrive QA'), findsOneWidget);
+      // Verified is in the head, beside the byline, and only once.
+      expect(find.text('Verified'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(PublicationFileHead),
+          matching: find.text('Verified'),
+        ),
+        findsOneWidget,
+      );
+      // The rest of the card is untouched.
+      expect(find.textContaining('PDF'), findsWidgets);
+      expect(
+        find.byKey(const ValueKey('sharedFileDownload_data-tx-newest')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets(
+        'drops the name when the title is the name without its '
+        'extension, ignoring case', (tester) async {
+      await pumpPage(
+        tester,
+        success(),
+        publication: filePage(title: ' q3 REPORT '),
+      );
+
+      expect(nameInCard('Q3 Report.pdf'), findsNothing);
+      expect(sharedByLine, findsNothing);
+    });
+
+    testWidgets('keeps the name when the owner typed a different title',
+        (tester) async {
+      await pumpPage(
+        tester,
+        success(),
+        publication: filePage(title: 'Quarterly numbers'),
+      );
+
+      expect(find.text('Quarterly numbers'), findsOneWidget);
+      expect(nameInCard('Q3 Report.pdf'), findsOneWidget);
+      expect(sharedByLine, findsNothing);
+      expect(find.text('Verified'), findsOneWidget);
+    });
+
+    test(
+        'titleNamesFile compares trimmed, case-insensitive, with or without '
+        'the extension', () {
+      expect(titleNamesFile('Spring launch', 'Spring launch.pdf'), isTrue);
+      expect(
+          titleNamesFile(' SPRING LAUNCH.PDF ', 'Spring launch.pdf'), isTrue);
+      expect(titleNamesFile('Spring', 'Spring launch.pdf'), isFalse);
+      expect(titleNamesFile('', ''), isFalse);
+      expect(titleNamesFile('.pdf', '.pdf'), isTrue);
+      expect(titleNamesFile('Launch', 'Spring launch'), isFalse);
+    });
+
+    testWidgets('centres the facts line on the icon when the name is hidden',
+        (tester) async {
+      await pumpPage(tester, success(), publication: filePage());
+
+      final icon = find.descendant(
+        of: find.byType(SharedFileIdentity),
+        matching: find.byWidgetPredicate(
+            (w) => w is SizedBox && w.width == 44 && w.height == 44),
+      );
+      final facts = find.descendant(
+        of: find.byType(SharedFileIdentity),
+        matching: find.textContaining('MiB'),
+      );
+      expect(nameInCard('Q3 Report.pdf'), findsNothing);
+      expect(
+          tester.getCenter(facts).dy, closeTo(tester.getCenter(icon).dy, 1.0));
+    });
+
+    for (final (verification, text) in [
+      (LinkVerification.pending, 'Checking'),
+      (LinkVerification.unavailable, 'Not checked'),
+      (LinkVerification.verified, 'Verified'),
+    ]) {
+      testWidgets('the byline shows "$text" for $verification, once',
+          (tester) async {
+        await pumpPage(
+          tester,
+          success(verification: verification),
+          publication: filePage(),
+        );
+
+        expect(
+          find.descendant(
+            of: find.byType(PublicationFileHead),
+            matching: find.textContaining(text),
+          ),
+          findsOneWidget,
+        );
+        expect(find.textContaining(text), findsOneWidget);
+        expect(sharedByLine, findsNothing);
+        if (verification != LinkVerification.verified) {
+          expect(find.text('Verified'), findsNothing);
+        }
+      });
+    }
+
+    testWidgets('still warns, in the card, when the details do not match',
+        (tester) async {
+      await pumpPage(
+        tester,
+        success(verification: LinkVerification.mismatch),
+        publication: filePage(),
+      );
+
+      expect(find.textContaining('don’t match'), findsOneWidget);
+      expect(find.text('Verified'), findsNothing);
+    });
+
+    testWidgets('keeps the newer version banner', (tester) async {
+      await pumpPage(
+        tester,
+        success(newerVersionAvailable: true),
+        publication: filePage(),
+      );
+
+      expect(find.textContaining('newer version'), findsOneWidget);
+      expect(find.text('Get latest'), findsOneWidget);
+    });
+
+    testWidgets(
+        'a private file keeps its name in the card once unlocked, '
+        'with no Shared by line', (tester) async {
+      await pumpPage(
+        tester,
+        success(fileKey: SecretKey(List.filled(32, 1))),
+        publication: filePage(privacy: 'private', title: 'Plans for the lake'),
+      );
+
+      // The head carries the owner's title, which is not the file's name.
+      expect(find.text('Plans for the lake'), findsOneWidget);
+      expect(nameInCard('Q3 Report.pdf'), findsOneWidget);
+      expect(sharedByLine, findsNothing);
+      expect(find.text('Verified'), findsOneWidget);
+    });
+  });
+
   group('RESOLVING', () {
     testWidgets('fills the skeleton with what the link already knows',
         (tester) async {
@@ -1417,7 +1719,7 @@ void main() {
       expect(find.textContaining('link looks incomplete'), findsOneWidget);
       // Nothing to retry and nothing to unlock: only the sender can fix it.
       expect(find.text('Retry'), findsNothing);
-      expect(find.byType(ArDriveTextField), findsNothing);
+      expect(find.byType(ArDriveTextFieldNew), findsNothing);
     });
   });
 

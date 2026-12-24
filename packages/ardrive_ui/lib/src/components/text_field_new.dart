@@ -59,7 +59,7 @@ class ArDriveFormNewState extends State<ArDriveFormNew> {
 
   Future<void> _waitValidations() async {
     context.visitChildElements((element) async {
-      if (element is! ArDriveTextField) {
+      if (element is! ArDriveTextFieldNew) {
         return await _findAndValidateTextFieldAsync(element);
       }
     });
@@ -67,7 +67,7 @@ class ArDriveFormNewState extends State<ArDriveFormNew> {
 
   Future<void> _findAndValidateTextFieldAsync(Element e) async {
     e.visitChildElements((element) async {
-      if (element.widget is! ArDriveTextField) {
+      if (element.widget is! ArDriveTextFieldNew) {
         return _findAndValidateTextFieldAsync(element);
       }
 
@@ -102,7 +102,7 @@ class ArDriveFormNewState extends State<ArDriveFormNew> {
 
   void _findTextFields(Element e) {
     e.visitChildElements((element) {
-      if (element.widget is! ArDriveTextField) {
+      if (element.widget is! ArDriveTextFieldNew) {
         return _findTextFields(element);
       }
 
@@ -195,6 +195,7 @@ class ArDriveTextFieldNew extends StatefulWidget {
     this.autovalidateMode = AutovalidateMode.disabled,
     this.successMessage,
     this.autocorrect = true,
+    this.enableSuggestions = true,
     this.autofocus = false,
     this.controller,
     this.initialValue,
@@ -233,6 +234,10 @@ class ArDriveTextFieldNew extends StatefulWidget {
   final AutovalidateMode? autovalidateMode;
   final String? successMessage;
   final bool autocorrect;
+
+  /// Whether the keyboard offers word suggestions. Off for a secret that
+  /// isn't a password, such as a recovery phrase.
+  final bool enableSuggestions;
   final bool autofocus;
   final String? initialValue;
   final TextEditingController? controller;
@@ -277,7 +282,10 @@ class ArDriveTextFieldStateNew extends State<ArDriveTextFieldNew> {
   void initState() {
     textFieldState = TextFieldStateNew.unfocused;
     _isObscureText = widget.obscureText;
-    if (widget.maxLines != null && widget.maxLines! > 1) {
+    // Only an obscured field needs the multiline controller: Flutter's own
+    // obscured field is one line. A plain multiline field, such as a
+    // description, failed this in debug builds.
+    if (widget.obscureText && widget.maxLines != null && widget.maxLines! > 1) {
       assert(widget.controller is ArDriveMultilineObscureTextControllerNew);
     }
     super.initState();
@@ -285,8 +293,25 @@ class ArDriveTextFieldStateNew extends State<ArDriveTextFieldNew> {
 
   late bool _isObscureText;
 
+  @override
+  void didUpdateWidget(covariant ArDriveTextFieldNew oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // A parent that hides or shows the text itself (one eye for a password
+    // and its confirmation, say) is followed.
+    if (oldWidget.obscureText != widget.obscureText) {
+      _isObscureText = widget.obscureText;
+    }
+  }
+
   String? _errorMessage;
   String? _currentText;
+
+  static Widget? _withGap(Widget? suffix) => suffix == null
+      ? null
+      : Padding(
+          padding: const EdgeInsets.only(left: ArDriveSpacing.xs),
+          child: suffix,
+        );
 
   @override
   Widget build(BuildContext context) {
@@ -296,6 +321,28 @@ class ArDriveTextFieldStateNew extends State<ArDriveTextFieldNew> {
     final controller = widget.controller;
     final isMultline = (controller is ArDriveMultilineObscureTextControllerNew);
     final obscureText = isMultline ? false : _isObscureText;
+
+    // An ID or a key passes a code() style as [textStyle] for its face. It
+    // takes the field's colour for its enabled state unless it names one,
+    // and its line stays the height of the field's own, so the field is the
+    // same height as the others in the form whatever size the text is.
+    //
+    // Not merged over the field's style: the field's style names the
+    // package its face comes from, and a merge prefixed the passed family
+    // with it, naming a face that isn't registered.
+    final baseStyle = typography.paragraphNormal(
+      color: widget.isEnabled ? colorTokens.textMid : colorTokens.textXLow,
+      fontWeight: ArFontWeight.semiBold,
+    );
+    final textStyle = widget.textStyle;
+    final fieldStyle = textStyle == null
+        ? baseStyle
+        : textStyle.copyWith(
+            color: textStyle.color ?? baseStyle.color,
+            height: baseStyle.fontSize! *
+                baseStyle.height! /
+                (textStyle.fontSize ?? baseStyle.fontSize!),
+          );
 
     if (isMultline) {
       (controller).isObscured = _isObscureText;
@@ -318,6 +365,7 @@ class ArDriveTextFieldStateNew extends State<ArDriveTextFieldNew> {
             onTapOutside: widget.onTapOutside,
             controller: controller,
             autocorrect: widget.autocorrect,
+            enableSuggestions: widget.enableSuggestions,
             autofocus: widget.autofocus,
             initialValue: widget.initialValue,
             keyboardType: widget.keyboardType,
@@ -330,13 +378,7 @@ class ArDriveTextFieldStateNew extends State<ArDriveTextFieldNew> {
             key: widget.key,
             textInputAction: widget.textInputAction,
             obscureText: obscureText,
-            // style: widget.textStyle ??
-            style: typography.paragraphNormal(
-              color:
-                  widget.isEnabled ? colorTokens.textMid : colorTokens.textXLow,
-              // colorTokens.textRed,
-              fontWeight: ArFontWeight.semiBold,
-            ),
+            style: fieldStyle,
             autovalidateMode: widget.autovalidateMode,
             minLines: widget.minLines,
             maxLines: widget.maxLines,
@@ -357,7 +399,9 @@ class ArDriveTextFieldStateNew extends State<ArDriveTextFieldNew> {
             decoration: InputDecoration(
               prefix: widget.prefix,
               prefixIcon: widget.prefixIcon,
-              suffix: widget.showObfuscationToggle
+              // A gap before the suffix, so the end of a long value and its
+              // caret don't run into it: an eye sat flush on the last letter.
+              suffix: _withGap(widget.showObfuscationToggle
                   ? GestureDetector(
                       onTap: () {
                         setState(() {
@@ -379,7 +423,7 @@ class ArDriveTextFieldStateNew extends State<ArDriveTextFieldNew> {
                         ),
                       ),
                     )
-                  : widget.suffixIcon,
+                  : widget.suffixIcon),
               errorStyle: const TextStyle(height: 0),
               hintText: widget.hintText,
               hintStyle: widget.hintStyle ??
@@ -418,14 +462,21 @@ class ArDriveTextFieldStateNew extends State<ArDriveTextFieldNew> {
   Widget _errorMessageLabel(
       ArDriveColorTokens colorTokens, ArdriveTypographyNew typography) {
     final err = widget.errorMessage ?? _errorMessage;
-    return AnimatedTextFieldLabelNew(
-      text: err,
-      showing: err != null,
-      style: typography.paragraphNormal(
-        color: colorTokens.strokeRed,
-        fontWeight: ArFontWeight.semiBold,
+    // Read out when it appears, so a screen reader hears "Wrong password"
+    // and every other field error without hunting for it.
+    return Semantics(
+      liveRegion: true,
+      child: AnimatedTextFieldLabelNew(
+        text: err,
+        showing: err != null,
+        // The error text colour, not the red of the field's edge: that one is
+        // for a border and measures under 3:1 as text.
+        style: typography.paragraphNormal(
+          color: colorTokens.statusErrorFg,
+          fontWeight: ArFontWeight.semiBold,
+        ),
+        useLabelOffset: widget.useErrorMessageOffset,
       ),
-      useLabelOffset: widget.useErrorMessageOffset,
     );
   }
 
@@ -433,14 +484,18 @@ class ArDriveTextFieldStateNew extends State<ArDriveTextFieldNew> {
       ArdriveTypographyNew typography) {
     return Row(
       children: [
-        TextFieldLabelNew(
-          text: message,
-          style: typography.paragraphNormal(
-            // color: widget.isFieldRequired
-            //     ? theme.requiredLabelColor
-            //     : theme.labelColor,
-            color: colorTokens.textLow,
-            fontWeight: ArFontWeight.semiBold,
+        // Flexible, so a label longer than the field (a narrow dialog, a
+        // long translation) wraps instead of overflowing.
+        Flexible(
+          child: TextFieldLabelNew(
+            text: message,
+            style: typography.paragraphNormal(
+              // color: widget.isFieldRequired
+              //     ? theme.requiredLabelColor
+              //     : theme.labelColor,
+              color: colorTokens.textLow,
+              fontWeight: ArFontWeight.semiBold,
+            ),
           ),
         ),
         if (widget.isFieldRequired)
@@ -468,7 +523,7 @@ class ArDriveTextFieldStateNew extends State<ArDriveTextFieldNew> {
 
   InputBorder _getBorder(Color color) {
     return OutlineInputBorder(
-      borderRadius: BorderRadius.circular(6),
+      borderRadius: BorderRadius.circular(ArDriveRadius.control),
       borderSide: BorderSide(color: color, width: 1),
     );
   }
@@ -478,7 +533,10 @@ class ArDriveTextFieldStateNew extends State<ArDriveTextFieldNew> {
     // if (textFieldState == TextFieldState.success) {
     //   return _getSuccessBorder(colorTokens);
     // } else
-    if (textFieldState == TextFieldStateNew.error) {
+    // An error handed in from outside (a server's rejection) gets the same
+    // edge as one the validator found.
+    if (textFieldState == TextFieldStateNew.error ||
+        widget.errorMessage != null) {
       return _getErrorBorder(colorTokens);
     }
     return _getBorder(colorTokens.strokeMid);
@@ -488,14 +546,14 @@ class ArDriveTextFieldStateNew extends State<ArDriveTextFieldNew> {
     // if (textFieldState == TextFieldState.success) {
     //   return _getSuccessBorder(colorTokens);
     // } else
-    if (textFieldState == TextFieldStateNew.error) {
+    // An error handed in from outside (a server's rejection) gets the same
+    // edge as one the validator found.
+    if (textFieldState == TextFieldStateNew.error ||
+        widget.errorMessage != null) {
       return _getErrorBorder(colorTokens);
     }
 
-    return _getBorder(
-      colorTokens.strokeHigh,
-      // ArDriveTheme.of(context).themeData.colors.themeFgDefault,
-    );
+    return _getBorder(colorTokens.strokeHigh);
   }
 
   InputBorder _getDisabledBorder(ArDriveColorTokens colorTokens) {
@@ -618,8 +676,10 @@ class AnimatedTextFieldLabelNewState extends State<AnimatedTextFieldLabelNew> {
             );
           },
           child: widget.showing
-              ? SizedBox(
-                  height: 22,
+              // At least a line tall, and as tall as the message needs: a
+              // fixed 22 clipped a message that wraps in a narrow field.
+              ? ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 22),
                   key: const ValueKey(true),
                   child: TextFieldLabelNew(
                     style: widget.style,

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:ardrive/blocs/blocs.dart';
+import 'package:ardrive/drives_list/domain/drive_scope.dart';
 import 'package:ardrive/drives_list/presentation/drives_list_cubit.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
@@ -56,6 +57,7 @@ void main() {
     // for the whole of a real session until it does - and forever when it
     // cannot. Every one of these expectations must hold in that state.
     when(() => syncCubit.drivesWithUnreadChanges).thenReturn(const {});
+    when(() => syncCubit.stoppedDriveIds).thenReturn(const {});
     when(() => syncCubit.unreadChangesStream)
         .thenAnswer((_) => const Stream<Set<String>>.empty());
     when(() => preferences.currentPreferences).thenReturn(prefs());
@@ -63,23 +65,39 @@ void main() {
 
   tearDown(() async => db.close());
 
+  /// [read] gives the drive's root folder a revision, which is what this
+  /// device having read the drive means: the explorer's and the details
+  /// panel's own test, and so the row's.
   Future<void> addDrive(
     String id, {
     String? name,
     int lastBlockHeight = 0,
     String owner = 'me',
     String privacy = DrivePrivacyTag.public,
-  }) =>
-      db.into(db.drives).insert(
-            DrivesCompanion.insert(
-              id: id,
-              rootFolderId: '$id-root',
-              ownerAddress: owner,
+    bool read = false,
+  }) async {
+    await db.into(db.drives).insert(
+          DrivesCompanion.insert(
+            id: id,
+            rootFolderId: '$id-root',
+            ownerAddress: owner,
+            name: name ?? id,
+            privacy: privacy,
+            lastBlockHeight: Value(lastBlockHeight),
+          ),
+        );
+    if (read) {
+      await db.into(db.folderRevisions).insert(
+            FolderRevisionsCompanion.insert(
+              folderId: '$id-root',
+              driveId: id,
               name: name ?? id,
-              privacy: privacy,
-              lastBlockHeight: Value(lastBlockHeight),
+              metadataTxId: '$id-root-tx',
+              action: 'create',
             ),
           );
+    }
+  }
 
   Future<void> addFile(String driveId, String fileId, int size) =>
       db.into(db.fileEntries).insert(
@@ -158,6 +176,62 @@ void main() {
         canCreateNewDrive: true,
       );
 
+  /// The sidebar offers Hidden only while something is hidden. Unhiding the
+  /// last hidden drive takes the row away, and the page must not stay on a
+  /// scope nothing in the sidebar names.
+  group('the Hidden scope', () {
+    test('goes home once its last drive is unhidden', () async {
+      await addDrive('drive-a');
+      await addDrive('drive-b');
+      final drives = await drivesNamed(['drive-a', 'drive-b']);
+      final hidden = drives.first.copyWith(isHidden: true);
+
+      final states = StreamController<DrivesState>();
+      addTearDown(states.close);
+      whenListen(drivesCubit, states.stream,
+          initialState: loaded([hidden, drives.last]));
+      whenListen(syncCubit, const Stream<SyncState>.empty(),
+          initialState: const _Idle());
+
+      final cubit = buildCubit();
+      addTearDown(cubit.close);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      cubit.showScope(DriveScope.hidden);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect((cubit.state as DrivesListLoaded).scope, DriveScope.hidden);
+      expect((cubit.state as DrivesListLoaded).drives.single.id, 'drive-a');
+
+      states.add(loaded(drives));
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      final state = cubit.state as DrivesListLoaded;
+      expect(state.scope, DriveScope.all);
+      expect(cubit.scope, DriveScope.all);
+      expect(state.drives.map((d) => d.id), ['drive-a', 'drive-b']);
+    });
+
+    test('stays while something is still hidden', () async {
+      await addDrive('drive-a');
+      await addDrive('drive-b');
+      final drives = await drivesNamed(['drive-a', 'drive-b']);
+
+      final cubit = await settleLive(loaded([
+        drives.first.copyWith(isHidden: true),
+        drives.last.copyWith(isHidden: true),
+      ]));
+      cubit.showScope(DriveScope.hidden);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      expect((cubit.state as DrivesListLoaded).scope, DriveScope.hidden);
+    });
+  });
+
   group('the four answers', () {
     test('a drives cubit that has not answered is still loading', () async {
       expect(await settle(DrivesLoadInProgress()), isA<DrivesListLoading>());
@@ -192,7 +266,7 @@ void main() {
 
   group('what each row is told', () {
     test('a walked drive publishes its count and its size', () async {
-      await addDrive('drive-a', lastBlockHeight: 100);
+      await addDrive('drive-a', lastBlockHeight: 100, read: true);
       await addFile('drive-a', 'f1', 200);
       await addFile('drive-a', 'f2', 150);
 
@@ -216,9 +290,9 @@ void main() {
       expect(state.drives.single.totalSize, isNull);
     });
 
-    test('a recorded sync counts as having walked it, block height or not',
+    test('a read drive with a recorded sync says when, block height or not',
         () async {
-      await addDrive('drive-a');
+      await addDrive('drive-a', read: true);
       when(() => preferences.currentPreferences).thenReturn(
         prefs(lastSynced: {'drive-a': DateTime(2026, 8, 1)}),
       );
@@ -230,6 +304,72 @@ void main() {
       expect(state.drives.single.hasBeenWalked, isTrue);
       expect(state.drives.single.fileCount, 0);
       expect(state.drives.single.lastSyncedAt, DateTime(2026, 8, 1));
+    });
+
+    // A recorded time alone is not a read: the details panel says a drive
+    // with no block height and no root revision has not been synced on this
+    // device. The row said "Synced 7 hours ago" with 0 files beside it.
+    test('a recorded sync of a drive nothing has read is not synced', () async {
+      await addDrive('drive-a');
+      when(() => preferences.currentPreferences).thenReturn(
+        prefs(lastSynced: {'drive-a': DateTime(2026, 8, 1)}),
+      );
+
+      final state = await settle(loaded(await drivesNamed(['drive-a'])))
+          as DrivesListLoaded;
+
+      expect(state.drives.single.hasBeenWalked, isFalse);
+      expect(state.drives.single.fileCount, isNull);
+      expect(state.drives.single.totalSize, isNull);
+      expect(state.drives.single.lastSyncedAt, isNull);
+    });
+
+    // The explorer's and search's rule: a sync walked it, or its root has a
+    // revision. A walked drive whose root revision never landed (a ghost or
+    // skipped root, or a drive synced by an older build) is synced, and no
+    // incremental sync would ever repair the root to say otherwise.
+    test('a block height with no root revision counts as synced', () async {
+      await addDrive('drive-a', lastBlockHeight: 100);
+      await addFile('drive-a', 'f1', 200);
+      when(() => preferences.currentPreferences).thenReturn(
+        prefs(lastSynced: {'drive-a': DateTime(2026, 8, 1)}),
+      );
+
+      final state = await settle(loaded(await drivesNamed(['drive-a'])))
+          as DrivesListLoaded;
+
+      expect(state.drives.single.hasBeenWalked, isTrue);
+      expect(state.drives.single.fileCount, 1);
+      expect(state.drives.single.lastSyncedAt, DateTime(2026, 8, 1));
+    });
+
+    test('files on a drive whose root was never read are not counted',
+        () async {
+      // Files with no read root: whatever wrote them, the row may not put a
+      // count beside "Not synced on this device".
+      await addDrive('drive-a');
+      await addFile('drive-a', 'f1', 200);
+
+      final state = await settle(loaded(await drivesNamed(['drive-a'])))
+          as DrivesListLoaded;
+
+      expect(state.drives.single.hasBeenWalked, isFalse);
+      expect(state.drives.single.fileCount, isNull);
+      expect(state.drives.single.totalSize, isNull);
+    });
+
+    test('a drive a stopped sync did not finish says so', () async {
+      await addDrive('drive-a', read: true);
+      await addDrive('drive-b', read: true);
+      when(() => syncCubit.stoppedDriveIds).thenReturn({'drive-a'});
+
+      final state = await settle(
+        loaded(await drivesNamed(['drive-a', 'drive-b'])),
+      ) as DrivesListLoaded;
+
+      final byId = {for (final d in state.drives) d.id: d};
+      expect(byId['drive-a']!.lastSyncStopped, isTrue);
+      expect(byId['drive-b']!.lastSyncStopped, isFalse);
     });
 
     test('a drive somebody else owns is marked, not filed separately',
@@ -458,30 +598,6 @@ void main() {
     });
   });
 
-  group('the one offer the page makes', () {
-    test('stands while nothing has ever been walked', () async {
-      await addDrive('drive-a');
-      await addDrive('drive-b');
-
-      final state =
-          await settle(loaded(await drivesNamed(['drive-a', 'drive-b'])))
-              as DrivesListLoaded;
-
-      expect(state.nothingHasEverBeenSynced, isTrue);
-    });
-
-    test('is withdrawn as soon as one drive has been', () async {
-      await addDrive('drive-a', lastBlockHeight: 10);
-      await addDrive('drive-b');
-
-      final state =
-          await settle(loaded(await drivesNamed(['drive-a', 'drive-b'])))
-              as DrivesListLoaded;
-
-      expect(state.nothingHasEverBeenSynced, isFalse);
-    });
-  });
-
   /// Choosing drives to sync, and the one way a selection must never be lost.
   group('selecting drives to sync', () {
     setUp(() {
@@ -614,7 +730,9 @@ void main() {
   /// user who had just uploaded that nothing had happened.
   group('a drive the device filled itself', () {
     test('shows what was uploaded to it, unwalked or not', () async {
-      await addDrive('drive-new');
+      // Creating a drive writes its root folder's revision, so a drive made
+      // here has been read by the row's test as by the explorer's.
+      await addDrive('drive-new', read: true);
       await addFile('drive-new', 'photo-1', 1024);
       await addFile('drive-new', 'photo-2', 2048);
 
@@ -631,9 +749,10 @@ void main() {
       expect(state.drives.single.fileCount, 2);
       expect(state.drives.single.totalSize, 3072);
 
-      // Still true, and still said: nothing has read this drive from chain.
-      // It is the figures that were wrong to withhold, not the label.
-      expect(state.drives.single.hasBeenWalked, isFalse);
+      // Nothing has read this drive from chain, but this device wrote its
+      // root, so the row, the details panel and the explorer all count it as
+      // synced here.
+      expect(state.drives.single.hasBeenWalked, isTrue);
     });
 
     test('withholds figures for an unwalked drive it knows nothing about',
@@ -656,7 +775,7 @@ void main() {
     });
 
     test('reports a walked drive that really is empty as empty', () async {
-      await addDrive('drive-empty', lastBlockHeight: 42);
+      await addDrive('drive-empty', lastBlockHeight: 42, read: true);
 
       final state = await settle(
         DrivesLoadSuccess(

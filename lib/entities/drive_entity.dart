@@ -96,8 +96,9 @@ class DriveEntity extends EntityWithCustomMetadata {
       );
 
       return drive;
-    } catch (_) {
-      throw EntityTransactionParseException(transactionId: transaction.id);
+    } catch (e) {
+      throw EntityTransactionParseException(
+          transactionId: transaction.id, cause: e);
     }
   }
 

@@ -1681,4 +1681,74 @@ void main() {
       await cubit.backgroundWork;
     });
   });
+
+  group('a file whose contents are under another key', () {
+    // After the drive's password changed, a file renamed since keeps its
+    // contents under the earlier key: the link's key opens its details, and
+    // `dk`, or the details' `dataKey`, its contents (docs/ArweaveFS.md, "Drive
+    // key versions").
+    final detailsBytes = List<int>.filled(32, 1);
+    final contentsBytes = List<int>.filled(32, 2);
+    final contentsBase64 = base64Url.encode(contentsBytes).replaceAll('=', '');
+
+    Future<List<int>?> keyOf(SharedFileState state) async =>
+        (state as SharedFileLoadSuccess).fileKey?.extractBytes();
+
+    test("the link's dk opens the contents, from the first paint on", () async {
+      when(() => arweave.getLatestFileEntityWithId(any(), any())).thenAnswer(
+        (_) async => fileEntity(createdAt: DateTime(2024, 1, 1))
+          ..dataKey = contentsBase64,
+      );
+
+      final cubit = createCubit(
+        fileKey: SecretKey(detailsBytes),
+        payload: v2Payload(
+          cipher: 'AES256-GCM',
+          cipherIv: '9tR2kX0pLmQz',
+        ).copyWith(
+          dataKey: SharedFileLinkKey.parse(contentsBase64,
+              source: SharedFileLinkKeySource.query),
+        ),
+      );
+
+      expect(await keyOf(cubit.state), contentsBytes);
+      await cubit.backgroundWork;
+      expect(await keyOf(cubit.state), contentsBytes);
+      // The details are still read with the link's key.
+      final read =
+          verify(() => arweave.getLatestFileEntityWithId(fileId, captureAny()))
+              .captured
+              .single as SecretKey;
+      expect(await read.extractBytes(), detailsBytes);
+    });
+
+    test("without dk, the details' dataKey opens the contents", () async {
+      when(() => arweave.getFilePrivacyForId(any()))
+          .thenAnswer((_) async => DrivePrivacyTag.private);
+      when(() => arweave.getAllFileEntitiesWithId(any(), any())).thenAnswer(
+        (_) async => [
+          fileEntity(createdAt: DateTime(2024, 1, 1))..dataKey = contentsBase64
+        ],
+      );
+
+      final cubit = createCubit(fileKey: SecretKey(detailsBytes));
+      await cubit.stream.firstWhere((s) => s is SharedFileLoadSuccess);
+
+      expect(await keyOf(cubit.state), contentsBytes);
+    });
+
+    test('without either, the link key opens the contents, as before',
+        () async {
+      when(() => arweave.getFilePrivacyForId(any()))
+          .thenAnswer((_) async => DrivePrivacyTag.private);
+      when(() => arweave.getAllFileEntitiesWithId(any(), any())).thenAnswer(
+        (_) async => [fileEntity(createdAt: DateTime(2024, 1, 1))],
+      );
+
+      final cubit = createCubit(fileKey: SecretKey(detailsBytes));
+      await cubit.stream.firstWhere((s) => s is SharedFileLoadSuccess);
+
+      expect(await keyOf(cubit.state), detailsBytes);
+    });
+  });
 }

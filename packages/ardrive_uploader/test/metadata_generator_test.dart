@@ -49,6 +49,8 @@ void main() {
 
     // Mocking the appInfoServices response
     when(() => mockAppInfoServices.appInfo).thenReturn(appInfo);
+    when(() => mockAppInfoServices.loadAppInfo()).thenAnswer((_) async {});
+    when(() => mockARFSTagsGenerator.loadAppInfo()).thenAnswer((_) async {});
   });
 
   group('ARFSUploadMetadataGenerator', () {
@@ -328,6 +330,91 @@ void main() {
 
         verify(() => mockARFSTagsGenerator.generateTags(argsForTurboPrivate));
       });
+    });
+  });
+
+  // The start does not wait for the version, and a failed read there used to
+  // leave every upload throwing a StateError until a reload. The generator
+  // loads it first.
+  test('metadata is generated when the start could not read the version',
+      () async {
+    final generator = ARFSUploadMetadataGenerator(
+      tagsGenerator: ARFSTagsGenerator(appInfoServices: _NotYetLoadedAppInfo()),
+    );
+
+    final metadata = await generator.generateMetadata(
+      DumbIOFile(),
+      arguments: ARFSUploadMetadataArgs(
+        isPrivate: false,
+        type: UploadType.turbo,
+        entityId: 'entity123',
+        driveId: 'driveId',
+        parentFolderId: 'parentFolderId',
+      ),
+    );
+
+    expect(
+      metadata.getEntityMetadataTags(),
+      contains(isA<Tag>()
+          .having((t) => t.name, 'name', EntityTag.appVersion)
+          .having((t) => t.value, 'value', '2.90.0')),
+    );
+  });
+
+  group('Drive-Key-Id (docs/ArweaveFS.md, "Drive key versions")', () {
+    const keyId = '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10';
+
+    List<String?> keyIdTags(List<Tag> tags) => [
+          for (final tag in tags)
+            if (tag.name == EntityTag.driveKeyId) tag.value
+        ];
+
+    Future<ARFSUploadMetadata> generate(
+      IOEntity entity, {
+      required bool isPrivate,
+      String? driveKeyId,
+    }) =>
+        ARFSUploadMetadataGenerator(tagsGenerator: tagsGenerator)
+            .generateMetadata(
+          entity,
+          arguments: ARFSUploadMetadataArgs(
+            isPrivate: isPrivate,
+            type: UploadType.turbo,
+            driveId: 'driveId',
+            parentFolderId: 'parentFolderId',
+            driveKeyId: driveKeyId,
+          ),
+        );
+
+    test('a private file under a newer key names it on its metadata and data',
+        () async {
+      final metadata =
+          await generate(DumbIOFile(), isPrivate: true, driveKeyId: keyId)
+              as ARFSFileUploadMetadata;
+
+      expect(keyIdTags(metadata.getEntityMetadataTags()), [keyId]);
+      expect(keyIdTags(metadata.getDataTags()), [keyId]);
+    });
+
+    test('a private folder under a newer key names it', () async {
+      final metadata = await generate(
+        _Folder(),
+        isPrivate: true,
+        driveKeyId: keyId,
+      );
+
+      expect(keyIdTags(metadata.getEntityMetadataTags()), [keyId]);
+    });
+
+    test('the original key, or a public drive, writes no tag', () async {
+      for (final (isPrivate, driveKeyId) in [(true, null), (false, keyId)]) {
+        final metadata = await generate(DumbIOFile(),
+            isPrivate: isPrivate,
+            driveKeyId: driveKeyId) as ARFSFileUploadMetadata;
+
+        expect(keyIdTags(metadata.getEntityMetadataTags()), isEmpty);
+        expect(keyIdTags(metadata.getDataTags()), isEmpty);
+      }
     });
   });
 
@@ -723,4 +810,53 @@ class DumbIOFile implements IOFile {
   Future<String> readAsString() {
     return Future.value('readAsString');
   }
+}
+
+/// [AppInfoServices] as it is after the start failed to read version.json:
+/// nothing loaded, and the next load works.
+class _NotYetLoadedAppInfo extends Fake implements AppInfoServices {
+  AppInfo? _info;
+
+  @override
+  AppInfo get appInfo =>
+      _info ?? (throw StateError('AppInfoServices has not been initialized'));
+
+  @override
+  Future<void> loadAppInfo() async {
+    _info = AppInfo(
+      version: '2.90.0',
+      appName: 'ArDrive-App',
+      platform: 'Web',
+      arfsVersion: '0.15',
+    );
+  }
+
+  @override
+  Future<AppInfo> getAppInfo() async {
+    await loadAppInfo();
+    return appInfo;
+  }
+}
+
+class _Folder extends IOFolder {
+  @override
+  final String name = 'folder';
+
+  @override
+  final String path = '';
+
+  @override
+  final DateTime lastModifiedDate = DateTime(2026);
+
+  @override
+  Future<List<IOEntity>> listContent() => throw UnimplementedError();
+
+  @override
+  Future<List<IOFile>> listFiles() => throw UnimplementedError();
+
+  @override
+  Future<List<IOFolder>> listSubfolders() => throw UnimplementedError();
+
+  @override
+  List<Object?> get props => [name];
 }

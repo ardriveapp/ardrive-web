@@ -72,6 +72,7 @@ class FolderEntity extends EntityWithCustomMetadata {
         ..parentFolderId = transaction.getTag(EntityTag.parentFolderId)
         ..txId = transaction.id
         ..ownerAddress = transaction.owner.address
+        ..bundledIn = transaction.bundledIn?.id
         ..createdAt = transaction.getCommitTime();
 
       final tags = transaction.tags
@@ -85,8 +86,9 @@ class FolderEntity extends EntityWithCustomMetadata {
       );
 
       return folder;
-    } catch (_) {
-      throw EntityTransactionParseException(transactionId: transaction.id);
+    } catch (e) {
+      throw EntityTransactionParseException(
+          transactionId: transaction.id, cause: e);
     }
   }
 

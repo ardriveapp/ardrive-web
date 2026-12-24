@@ -4,14 +4,14 @@ import 'package:test/test.dart';
 void main() {
   _bothRegimes();
   group('DriveStateFormatVersion', () {
-    test('this build writes 0.2 — an experiment, not a commitment', () {
+    test('this build writes 0.3 — an experiment, not a commitment', () {
       // 0.x is deliberate. Nothing published under a zero major is a format
       // anyone has committed to, and a later reader refuses it by the ordinary
       // rule rather than by a special case. The bump to 1.0 is the moment this
       // stops being an experiment and should be its own decision.
       expect(DriveStateFormatVersion.current.major, 0);
-      expect(DriveStateFormatVersion.current.minor, 2);
-      expect(DriveStateFormatVersion.current.toString(), '0.2');
+      expect(DriveStateFormatVersion.current.minor, 3);
+      expect(DriveStateFormatVersion.current.toString(), '0.3');
     });
 
     group('tryParse', () {
