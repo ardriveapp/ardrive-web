@@ -9,6 +9,8 @@ import 'package:ardrive/entities/manifest_data.dart';
 import 'package:ardrive/item_locations/data/item_locations_store.dart';
 import 'package:ardrive/item_locations/domain/item_locations_service.dart';
 import 'package:ardrive/models/models.dart';
+import 'package:ardrive/pages/drive_detail/components/item_menus.dart'
+    show driveSyncUnavailable;
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 import 'package:ardrive/theme/theme.dart';
@@ -21,8 +23,14 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../drive_state/domain/drive_state_sync_skip_status.dart';
 
-/// Export drive: one dialog, three formats (ITEM_LOCATIONS.md §6).
-Future<void> promptToExportDrive(BuildContext context, Drive drive) {
+/// Export drive: one dialog, three formats (ITEM_LOCATIONS.md §6). With a
+/// [folder], Export folder: the same for that folder and what is in it.
+Future<void> promptToExportDrive(
+  BuildContext context,
+  Drive drive, {
+  ({String id, String name})? folder,
+}) {
+  final syncCubit = context.read<SyncCubit>();
   final db = context.read<Database>();
   final driveDao = context.read<DriveDao>();
   final folderRepository = context.read<FolderRepository>();
@@ -49,24 +57,35 @@ Future<void> promptToExportDrive(BuildContext context, Drive drive) {
         profileCubit: context.read<ProfileCubit>(),
         creationService: DriveStateCreationService(
           driveDao: driveDao,
-          skipSource: SyncCubitDriveStateSkipSource(context.read<SyncCubit>()),
+          skipSource: SyncCubitDriveStateSkipSource(syncCubit),
         ),
         manifestBuilder: ManifestDataBuilder(
           folderRepository: folderRepository,
           fileRepository: context.read<FileRepository>(),
         ),
-        csv: () => csv.getFilesInDriveAsCSV(drive.id),
+        csv: () => csv.getFilesInDriveAsCSV(drive.id, folderId: folder?.id),
         itemLocations: itemLocations,
+        sync: () => syncCubit.startSyncForDrive(driveId: drive.id),
+        canSync: () => !driveSyncUnavailable(syncCubit.state),
+        folder: folder,
       ),
-      child: ExportDriveDialog(isPrivate: drive.isPrivate),
+      child: ExportDriveDialog(
+        isPrivate: drive.isPrivate,
+        isFolder: folder != null,
+      ),
     ),
   ).whenComplete(csv.close);
 }
 
 class ExportDriveDialog extends StatelessWidget {
-  const ExportDriveDialog({super.key, required this.isPrivate});
+  const ExportDriveDialog({
+    super.key,
+    required this.isPrivate,
+    this.isFolder = false,
+  });
 
   final bool isPrivate;
+  final bool isFolder;
 
   @override
   Widget build(BuildContext context) {
@@ -81,6 +100,7 @@ class ExportDriveDialog extends StatelessWidget {
         final typography = ArDriveTypographyNew.of(context);
         final colors = ArDriveTheme.of(context).themeData.colorTokens;
         final cubit = context.read<ExportDriveCubit>();
+        final title = isFolder ? l10n.exportFolderTitle : l10n.exportDriveTitle;
 
         Widget body(String text) => Text(
               text,
@@ -90,12 +110,15 @@ class ExportDriveDialog extends StatelessWidget {
         switch (state) {
           case ExportDriveChoosing():
             return ArDriveStandardModalNew(
-              title: l10n.exportDriveTitle,
+              title: title,
               width: kMediumDialogWidth,
               scrollableContent: true,
               content: Column(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  body(l10n.exportListNote),
+                  const SizedBox(height: ArDriveSpacing.md),
                   for (final format in state.formats) ...[
                     _FormatTile(
                       title: _title(l10n, format),
@@ -151,14 +174,18 @@ class ExportDriveDialog extends StatelessWidget {
                 ),
               ],
             );
-          case ExportDriveBuilding():
+          case ExportDriveSyncing() || ExportDriveBuilding():
             return ArDriveStandardModalNew(
               title: l10n.exportingTitle,
               width: kMediumDialogWidth,
               content: Row(children: [
                 const ArDriveSpinner(),
                 const SizedBox(width: ArDriveSpacing.sm),
-                Expanded(child: body(l10n.exportingData)),
+                Expanded(
+                  child: body(state is ExportDriveSyncing
+                      ? l10n.drivePickerSyncing
+                      : l10n.exportingData),
+                ),
               ]),
               actions: [
                 ModalAction.dismiss(
@@ -177,7 +204,7 @@ class ExportDriveDialog extends StatelessWidget {
               );
             }
             return ArDriveStandardModalNew(
-              title: l10n.exportDriveTitle,
+              title: title,
               width: kMediumDialogWidth,
               content: body(l10n.exportItemsNotLocated(state.itemsNotLocated)),
               actions: [
@@ -204,7 +231,13 @@ class ExportDriveDialog extends StatelessWidget {
                   title: l10n.close,
                   action: () => Navigator.of(context).pop(),
                 ),
-                ModalAction(title: l10n.tryAgain, action: cubit.retry),
+                // Trying again before a sync would only fail again.
+                state.canSync
+                    ? ModalAction(
+                        title: l10n.syncThisDrive,
+                        action: cubit.syncAndExport,
+                      )
+                    : ModalAction(title: l10n.tryAgain, action: cubit.retry),
               ],
             );
         }

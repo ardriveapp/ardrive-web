@@ -121,11 +121,13 @@ class ExplorerWaitingHeader extends StatelessWidget {
               const BoxConstraints(minHeight: _explorerHeaderContentHeight),
           child: Row(
             children: [
-              DriveDetailBreadcrumbRow(
-                rootFolderId: drive.rootFolderId,
-                path: const [],
-                driveName: drive.name,
-                isPrivate: drive.isPrivate,
+              Flexible(
+                child: DriveDetailBreadcrumbRow(
+                  rootFolderId: drive.rootFolderId,
+                  path: const [],
+                  driveName: drive.name,
+                  isPrivate: drive.isPrivate,
+                ),
               ),
             ],
           ),
@@ -852,38 +854,28 @@ class _DriveDetailPageState extends State<DriveDetailPage> {
                                   ),
                                   content: Row(
                                     children: [
-                                      DriveDetailBreadcrumbRow(
-                                        // A publication's crumbs start at the folder it
-                                        // was published at, named by its title.
-                                        rootFolderId:
-                                            publicationConfigOf(context)
-                                                    ?.scopeRootFolderId ??
-                                                driveDetailState
-                                                    .currentDrive.rootFolderId,
-                                        path: driveDetailState.pathSegments,
-                                        driveName: _publicationTitleOr(context,
-                                            driveDetailState.currentDrive.name),
-                                        isPrivate: driveDetailState
-                                            .currentDrive.isPrivate,
-                                      ),
-                                      // In a private drive the empty space
-                                      // beside the trail says so.
                                       Expanded(
-                                        child: Padding(
-                                          padding: const EdgeInsets.only(
-                                              left: ArDriveSpacing.md),
-                                          child: Align(
-                                            alignment: AlignmentDirectional
-                                                .centerStart,
-                                            child: PrivateDriveCaption(
-                                              isPrivate: driveDetailState
-                                                      .currentDrive.isPrivate &&
-                                                  !PublicationMode.isOn,
-                                              // Whole, or not at all: never
-                                              // "Encr...".
-                                              hideWhenCut: true,
-                                            ),
+                                        child: ExplorerHeaderTrail(
+                                          trail: DriveDetailBreadcrumbRow(
+                                            // A publication's crumbs start at the folder it
+                                            // was published at, named by its title.
+                                            rootFolderId:
+                                                publicationConfigOf(context)
+                                                        ?.scopeRootFolderId ??
+                                                    driveDetailState
+                                                        .currentDrive
+                                                        .rootFolderId,
+                                            path: driveDetailState.pathSegments,
+                                            driveName: _publicationTitleOr(
+                                                context,
+                                                driveDetailState
+                                                    .currentDrive.name),
+                                            isPrivate: driveDetailState
+                                                .currentDrive.isPrivate,
                                           ),
+                                          showsPrivateCaption: driveDetailState
+                                                  .currentDrive.isPrivate &&
+                                              !PublicationMode.isOn,
                                         ),
                                       ),
                                       if (driveDetailState.multiselect &&

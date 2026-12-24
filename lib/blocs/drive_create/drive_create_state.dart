@@ -42,11 +42,20 @@ class DriveCreateInProgress extends DriveCreateState {
 }
 
 class DriveCreateSuccess extends DriveCreateState {
-  const DriveCreateSuccess({required super.privacy});
+  const DriveCreateSuccess({required super.privacy, this.driveId});
+
+  /// The drive made.
+  final String? driveId;
+
+  @override
+  List<Object> get props => [...super.props, driveId ?? ''];
 
   @override
   DriveCreateSuccess copyWith({DrivePrivacy? privacy}) {
-    return DriveCreateSuccess(privacy: privacy ?? this.privacy);
+    return DriveCreateSuccess(
+      privacy: privacy ?? this.privacy,
+      driveId: driveId,
+    );
   }
 }
 
