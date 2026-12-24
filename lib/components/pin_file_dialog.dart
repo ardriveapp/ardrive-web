@@ -103,9 +103,24 @@ class _PinFileDialogState extends State<PinFileDialog> {
       state.nameValidation == NameValidationResult.valid;
 
   void _submit() {
-    if (_submitted || !_canPin(context.read<PinFileBloc>().state)) return;
+    final state = context.read<PinFileBloc>().state;
+    if (_submitted || !_canPin(state)) return;
     setState(() => _submitted = true);
-    context.read<PinFileBloc>().add(const PinFileSubmit());
+    _pinOnceChecked(state);
+  }
+
+  /// Pins once [state] is about the name in the field. Each keystroke is
+  /// checked against the folder in turn, so on a slow device the bloc can
+  /// still hold an earlier name, which is the one it would pin for good. The
+  /// listener calls this again as it catches up.
+  void _pinOnceChecked(PinFileState state) {
+    final bloc = context.read<PinFileBloc>();
+    if (state.name != bloc.nameTextController.text) return;
+    if (_canPin(state)) {
+      bloc.add(const PinFileSubmit());
+    } else {
+      setState(() => _submitted = false);
+    }
   }
 
   void _clearCreateFailure() {
@@ -145,6 +160,8 @@ class _PinFileDialogState extends State<PinFileDialog> {
           });
         } else if (state is PinFileCreating) {
           setState(() => _createFailure = null);
+        } else if (_submitted && state is PinFileFieldsValid) {
+          _pinOnceChecked(state);
         }
       },
       builder: (context, state) {

@@ -43,15 +43,19 @@ void main() {
 
   late _MockPinFileBloc bloc;
   late StreamController<PinFileState> states;
+  late TextEditingController name;
   late int backs;
   var pinned = 0;
 
-  PinFileFieldsValid valid({String name = 'sunset.png'}) => PinFileFieldsValid(
+  PinFileFieldsValid valid({String name = 'sunset.png', bool taken = false}) =>
+      PinFileFieldsValid(
         id: id,
         name: name,
         nameValidation: name.isEmpty
             ? NameValidationResult.required
-            : NameValidationResult.valid,
+            : taken
+                ? NameValidationResult.conflicting
+                : NameValidationResult.valid,
         idValidation: IdValidationResult.validTransactionId,
         privacy: DrivePrivacy.public,
         dataContentType: 'image/png',
@@ -74,7 +78,8 @@ void main() {
     backs = 0;
     pinned = 0;
     whenListen(bloc, states.stream, initialState: const PinFileInitial());
-    when(() => bloc.nameTextController).thenReturn(TextEditingController());
+    name = TextEditingController(text: 'sunset.png');
+    when(() => bloc.nameTextController).thenReturn(name);
   });
 
   tearDown(() => states.close());
@@ -217,6 +222,38 @@ void main() {
   });
 
   // Your drives opens the folder the file went to, so it has to hear of it.
+  // Each keystroke is checked in turn. Pin pressed while the check was behind
+  // pinned "sunset.pn", for good.
+  testWidgets('Pin waits for the name in the field to be the one checked',
+      (tester) async {
+    await pumpStep(tester);
+    await show(tester, valid(name: 'sunset.pn'));
+
+    button(tester, 'Pin').onPressed!();
+    await tester.pump();
+    verifyNever(() => bloc.add(const PinFileSubmit()));
+
+    await show(tester, valid());
+    await tester.pump();
+    verify(() => bloc.add(const PinFileSubmit())).called(1);
+  });
+
+  testWidgets('and does not pin when that name turns out to be taken',
+      (tester) async {
+    await pumpStep(tester);
+    await show(tester, valid(name: 'sunset.pn'));
+    button(tester, 'Pin').onPressed!();
+    await tester.pump();
+
+    await show(tester, valid(taken: true));
+    await tester.pump();
+
+    verifyNever(() => bloc.add(const PinFileSubmit()));
+    expect(find.text('Something in this folder already has this name.'),
+        findsOneWidget);
+    expect(button(tester, 'Back').isDisabled, isFalse);
+  });
+
   testWidgets('says nothing when the pin is called off', (tester) async {
     await pumpStep(tester);
     await show(
