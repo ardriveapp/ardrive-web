@@ -342,7 +342,7 @@ List<ArDriveDropdownItem> driveMenuItems(
   ]);
 }
 
-/// A folder's menu: open; share and publish; download; rename, move,
+/// A folder's menu: open; share and publish; download and export; rename, move,
 /// license and hide; More info.
 ///
 /// [drive] is null where the surface doesn't know it; share and publish need
@@ -445,6 +445,17 @@ List<ArDriveDropdownItem> folderMenuItems(
           zipName: zipName(),
         ),
       ),
+      if (drive != null && !publication && !folder.isGhostFolder)
+        _item(
+          strings.exportFolderTitle,
+          ArDriveIcons.table(size: defaultIconSize),
+          height: height,
+          onClick: () => promptToExportDrive(
+            context,
+            drive,
+            folder: (id: folder.id, name: folder.name),
+          ),
+        ),
     ],
     [
       if (isOwner) ...[

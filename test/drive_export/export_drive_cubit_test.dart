@@ -60,13 +60,23 @@ void main() {
   });
   tearDown(() => db.close());
 
-  ExportDriveCubit cubitFor(Drive d, {Future<String> Function()? csv}) =>
+  ExportDriveCubit cubitFor(
+    Drive d, {
+    Future<String> Function()? csv,
+    DriveStateCreationService? creation,
+    Future<bool> Function()? sync,
+    bool Function()? canSync,
+    ({String id, String name})? folder,
+  }) =>
       ExportDriveCubit(
         drive: d,
         driveDao: db.driveDao,
         database: db,
         profileCubit: profile,
-        creationService: _Creation(),
+        creationService: creation ?? _Creation(),
+        sync: sync,
+        canSync: canSync,
+        folder: folder,
         manifestBuilder: _Manifest(),
         csv: csv ?? () async => 'a,b',
         itemLocations: locations,
@@ -92,6 +102,103 @@ void main() {
       expect(ExportDriveCubit.formatsFor(drive(), loggedIn('OTHER')),
           [DriveExportFormat.manifest, DriveExportFormat.csv]);
     });
+  });
+
+  group('a folder', () {
+    const folder = (id: 'F', name: 'Trip');
+
+    test('has no drive file, which is of a whole drive', () {
+      expect(
+        ExportDriveCubit.formatsFor(drive(), loggedIn('OWNER'), folder: folder),
+        [DriveExportFormat.manifest, DriveExportFormat.csv],
+      );
+    });
+
+    blocTest<ExportDriveCubit, ExportDriveState>(
+      'names the file, and says nothing of the rest of the drive',
+      build: () {
+        when(() => locations.locateDrive('D',
+                onProgress: any(named: 'onProgress'),
+                isCanceled: any(named: 'isCanceled')))
+            .thenAnswer((_) async => const ItemLocationsProgress(
+                located: 0, missing: 8, recentMissing: 8));
+        return cubitFor(drive(), folder: folder);
+      },
+      act: (c) => c.export(DriveExportFormat.csv),
+      verify: (c) {
+        final ready = c.state as ExportDriveReady;
+        expect(ready.fileName, 'Trip.csv');
+        expect(ready.itemsNotLocated, 0);
+      },
+    );
+  });
+
+  group('a drive file the drive must be synced for', () {
+    late _Creation creation;
+    late int syncs;
+
+    setUp(() async {
+      registerFallbackValue(getTestWallet());
+      await db.into(db.drives).insert(drive());
+      creation = _Creation();
+      syncs = 0;
+      when(() => locations.locateDrive('D',
+              onProgress: any(named: 'onProgress'),
+              isCanceled: any(named: 'isCanceled')))
+          .thenAnswer(
+              (_) async => const ItemLocationsProgress(located: 0, missing: 0));
+      when(() => creation.prepare(
+            driveId: any(named: 'driveId'),
+            driveKey: any(named: 'driveKey'),
+            driveKeyId: any(named: 'driveKeyId'),
+            rowKeys: any(named: 'rowKeys'),
+            wallet: any(named: 'wallet'),
+            isCancelled: any(named: 'isCancelled'),
+          )).thenAnswer((_) async => const DriveStateCreationResult.refused(
+            DriveStateCreationRefusal.skipStateUnknown,
+            'Sync this drive first.',
+          ));
+    });
+
+    blocTest<ExportDriveCubit, ExportDriveState>(
+      'offers the sync, and makes the drive file after it',
+      build: () => cubitFor(drive(), creation: creation, sync: () async {
+        syncs++;
+        return true;
+      }),
+      act: (c) async {
+        await c.export(DriveExportFormat.driveFile);
+        expect(
+            c.state, const ExportDriveFailed('Sync this drive first.', true));
+        await c.syncAndExport();
+      },
+      verify: (_) {
+        expect(syncs, 1);
+        verify(() => creation.prepare(
+              driveId: any(named: 'driveId'),
+              driveKey: any(named: 'driveKey'),
+              driveKeyId: any(named: 'driveKeyId'),
+              rowKeys: any(named: 'rowKeys'),
+              wallet: any(named: 'wallet'),
+              isCancelled: any(named: 'isCancelled'),
+            )).called(2);
+      },
+    );
+
+    blocTest<ExportDriveCubit, ExportDriveState>(
+      'says why, and offers no sync, while another sync runs',
+      build: () => cubitFor(
+        drive(),
+        creation: creation,
+        sync: () async => false,
+        canSync: () => false,
+      ),
+      act: (c) => c.syncAndExport(),
+      verify: (c) => expect(
+        c.state,
+        const ExportDriveFailed('Sync this drive first.'),
+      ),
+    );
   });
 
   blocTest<ExportDriveCubit, ExportDriveState>(

@@ -178,6 +178,31 @@ void main() {
 
     // A large drive went on reading every remaining file's folder after a
     // cancel, only to throw the rows away.
+    test('a folder exports its own files, their paths starting at its name',
+        () async {
+      when(() => folderRepository.getFolderPath(any(), rootFolderId))
+          .thenAnswer((_) async => 'Drive');
+      when(() => folderRepository.getFolderPath(any(), nestedFolderId))
+          .thenAnswer((_) async => 'Drive/Trip');
+      final cubit = DataExportCubit(
+        gatewayURL: testGatewayURL,
+        folderRepository: folderRepository,
+        driveDao: driveDao,
+        driveId: driveId,
+      );
+
+      final rows = const CsvToListConverter(shouldParseNumbers: false).convert(
+        await cubit.getFilesInDriveAsCSV(driveId, folderId: nestedFolderId),
+      );
+
+      expect(rows, hasLength(nestedFolderFileCount + 1));
+      for (final row in rows.skip(1)) {
+        expect(row[2], nestedFolderId);
+        expect(row[11], 'Trip/${row[1]}');
+      }
+      await cubit.close();
+    });
+
     test('stops looking up folders once cancelled', () async {
       final cubit = DataExportCubit(
         gatewayURL: testGatewayURL,

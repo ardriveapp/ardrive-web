@@ -24,6 +24,7 @@ Widget pinFileDialogContent(
   required String destinationName,
   required String id,
   required VoidCallback onBack,
+  VoidCallback? onPinned,
 }) {
   final arweave = context.read<ArweaveService>();
   final driveDao = context.read<DriveDao>();
@@ -50,6 +51,7 @@ Widget pinFileDialogContent(
       id: id,
       destinationName: destinationName,
       onBack: onBack,
+      onPinned: onPinned,
     ),
   );
 }
@@ -66,11 +68,15 @@ class PinFileDialog extends StatefulWidget {
     required this.id,
     required this.destinationName,
     required this.onBack,
+    this.onPinned,
   });
 
   final String id;
   final String destinationName;
   final VoidCallback onBack;
+
+  /// Called once the file is pinned and the dialog is closing.
+  final VoidCallback? onPinned;
 
   @override
   State<PinFileDialog> createState() => _PinFileDialogState();
@@ -86,6 +92,10 @@ class _PinFileDialogState extends State<PinFileDialog> {
   /// second press before the bloc is busy would otherwise pin twice.
   bool _submitted = false;
 
+  /// Set once the bloc has been asked to pin. Until then, waiting for the
+  /// name's check, Back still works.
+  bool _sent = false;
+
   @override
   void initState() {
     super.initState();
@@ -97,10 +107,29 @@ class _PinFileDialogState extends State<PinFileDialog> {
       state.nameValidation == NameValidationResult.valid;
 
   void _submit() {
-    if (_submitted || !_canPin(context.read<PinFileBloc>().state)) return;
+    final state = context.read<PinFileBloc>().state;
+    if (_submitted || !_canPin(state)) return;
     setState(() => _submitted = true);
-    context.read<PinFileBloc>().add(const PinFileSubmit());
+    _pinOnceChecked(state);
   }
+
+  /// Pins once [state] is about the name in the field. Each keystroke is
+  /// checked against the folder in turn, so on a slow device the bloc can
+  /// still hold an earlier name, which is the one it would pin for good. The
+  /// listener calls this again as it catches up.
+  void _pinOnceChecked(PinFileState state) {
+    final bloc = context.read<PinFileBloc>();
+    if (_sent || state.name != bloc.nameTextController.text) return;
+    if (_canPin(state)) {
+      setState(() => _sent = true);
+      bloc.add(const PinFileSubmit());
+    } else {
+      setState(() => _submitted = false);
+    }
+  }
+
+  /// Leaving while Pin waits for the name's check: it must not pin after.
+  void _standDown() => setState(() => _submitted = false);
 
   void _clearCreateFailure() {
     if (_createFailure != null) setState(() => _createFailure = null);
@@ -131,13 +160,17 @@ class _PinFileDialogState extends State<PinFileDialog> {
       listener: (context, state) {
         if (state is PinFileAbort || state is PinFileSuccess) {
           Navigator.of(context).pop();
+          if (state is PinFileSuccess) widget.onPinned?.call();
         } else if (state is PinFileError) {
           setState(() {
             _createFailure = state;
             _submitted = false;
+            _sent = false;
           });
         } else if (state is PinFileCreating) {
           setState(() => _createFailure = null);
+        } else if (_submitted && state is PinFileFieldsValid) {
+          _pinOnceChecked(state);
         }
       },
       builder: (context, state) {
@@ -145,15 +178,19 @@ class _PinFileDialogState extends State<PinFileDialog> {
             state is PinFileNetworkCheckRunning || state is PinFileInitial;
         final lookupError = _lookupError(context, state);
         final nameError = _getNameValidationError(context, state);
-        final creating = _submitted || state is PinFileCreating;
+        final pinning = _sent || state is PinFileCreating;
+        final creating = _submitted || pinning;
         final failure = _createFailure;
 
         return ArDriveStandardModalNew(
           width: kLargeDialogWidth,
           // The X closes Import, as the folder review's does; Back is the
           // way to the first screen.
-          hasCloseButton: !creating,
-          close: () => pinFileBloc.add(const PinFileCancel()),
+          hasCloseButton: !pinning,
+          close: () {
+            _standDown();
+            pinFileBloc.add(const PinFileCancel());
+          },
           titleWidget: ReviewHeading(
             title: l10n.pinTreeReviewTitle,
             subtitle: widget.destinationName,
@@ -226,9 +263,12 @@ class _PinFileDialogState extends State<PinFileDialog> {
           ),
           actions: [
             ModalAction.dismiss(
-              action: widget.onBack,
+              action: () {
+                _standDown();
+                widget.onBack();
+              },
               title: l10n.back,
-              isEnable: !creating,
+              isEnable: !pinning,
             ),
             ModalAction(
               action: _submit,

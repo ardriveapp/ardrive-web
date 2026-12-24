@@ -1,5 +1,6 @@
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart';
@@ -9,15 +10,20 @@ export 'package:flutter_portal/flutter_portal.dart'
 
 /// Tells a list row that a menu inside it is open, so the row can stay
 /// highlighted while the pointer is on the menu, as Google Drive and Finder
-/// do. An [ArDriveDropdown] below it reports on its own.
+/// do. An [ArDriveDropdown] below it reports on its own, and takes the
+/// scope's [controller] when it has none of its own.
 class ArDriveRowMenuScope extends InheritedWidget {
   const ArDriveRowMenuScope({
     super.key,
     required this.onOpenChanged,
+    this.controller,
     required super.child,
   });
 
   final ValueChanged<bool> onOpenChanged;
+
+  /// Opens the row's menu from the row, as [ArDriveRowRightClick] does.
+  final ArDriveDropdownController? controller;
 
   static ValueChanged<bool>? maybeOf(BuildContext context) => context
       .getInheritedWidgetOfExactType<ArDriveRowMenuScope>()
@@ -27,6 +33,29 @@ class ArDriveRowMenuScope extends InheritedWidget {
   bool updateShouldNotify(ArDriveRowMenuScope oldWidget) => false;
 }
 
+/// Opens [menu] on a right-click anywhere on [child], a row that holds it.
+class ArDriveRowRightClick extends StatelessWidget {
+  const ArDriveRowRightClick({
+    super.key,
+    required this.menu,
+    required this.child,
+  });
+
+  final ArDriveDropdownController menu;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Listener(
+        onPointerDown: (event) {
+          if (event.kind == PointerDeviceKind.mouse &&
+              event.buttons == kSecondaryMouseButton) {
+            if (menu.open()) holdBackBrowserMenu();
+          }
+        },
+        child: child,
+      );
+}
+
 /// Opens an [ArDriveDropdown] from code, such as a right-click on the row or
 /// tile the menu belongs to. Give the same controller to the dropdown.
 class ArDriveDropdownController {
@@ -34,11 +63,13 @@ class ArDriveDropdownController {
 
   bool get isOpen => _state?.visible ?? false;
 
-  /// Opens the menu where its button is. Does nothing if it is open already
-  /// or no dropdown is attached.
-  void open() {
+  /// Opens the menu where its button is, and returns whether it did. Does
+  /// nothing if it is open already or no dropdown is attached.
+  bool open() {
     final state = _state;
-    if (state != null && state.mounted && !state.visible) state._toggle();
+    if (state == null || !state.mounted || state.visible) return false;
+    state._toggle();
+    return true;
   }
 }
 
@@ -159,7 +190,7 @@ class _ArDriveDropdownState extends State<ArDriveDropdown> {
         row?.call(false);
       });
     }
-    if (widget.controller?._state == this) widget.controller?._state = null;
+    if (_controller?._state == this) _controller?._state = null;
     _triggerFocus.dispose();
     for (final node in _itemFocus) {
       node.dispose();
@@ -171,20 +202,28 @@ class _ArDriveDropdownState extends State<ArDriveDropdown> {
 
   @override
   void initState() {
-    _anchor = widget.anchor;
-    widget.controller?._state = this;
-
     super.initState();
+    _anchor = widget.anchor;
+    _attach();
+  }
+
+  /// The caller's controller, or the row's.
+  ArDriveDropdownController? _controller;
+
+  void _attach() {
+    _controller = widget.controller ??
+        context
+            .getInheritedWidgetOfExactType<ArDriveRowMenuScope>()
+            ?.controller;
+    _controller?._state = this;
   }
 
   @override
   void didUpdateWidget(ArDriveDropdown oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
-      if (oldWidget.controller?._state == this) {
-        oldWidget.controller?._state = null;
-      }
-      widget.controller?._state = this;
+      if (_controller?._state == this) _controller?._state = null;
+      _attach();
     }
   }
 

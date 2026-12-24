@@ -178,6 +178,7 @@ class _ExplorerColumnRowState extends State<ExplorerColumnRow> {
                   _lastPressWasMouse = event.kind == PointerDeviceKind.mouse;
                   if (!_lastPressWasMouse) return;
                   if (event.buttons == kSecondaryMouseButton) {
+                    holdBackBrowserMenu();
                     _rightClick();
                   } else if (event.buttons == kPrimaryMouseButton) {
                     widget.onPress(item, mouse: true);

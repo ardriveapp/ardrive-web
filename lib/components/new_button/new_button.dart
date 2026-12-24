@@ -55,6 +55,9 @@ class NewButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // The sidebar's menu is built before the drives are known: without this
+    // it kept Upload and Import greyed after they were.
+    context.select((DrivesCubit cubit) => cubit.state is DrivesLoadSuccess);
     if (isBottomNavigationButton) {
       return _buildPlusButton(context);
     } else {
@@ -473,8 +476,9 @@ class NewButton extends StatelessWidget {
   ///
   /// Nothing is remembered: see [DriveWait].
   ///
-  /// Empty with no drive in view. On the drives list there is no folder for
-  /// any of them to go into.
+  /// With no drive in view, as on the drives list, there is no folder for a
+  /// new folder or note to go into. Import is still offered there, and asks
+  /// where to.
   List<ArDriveNewButtonComponent> _folderItems(
     BuildContext context, {
     required bool canUpload,
@@ -512,7 +516,18 @@ class NewButton extends StatelessWidget {
       pinIsDisabled = !syncing;
       whenRead = (_) => readDriveForMenuAction(context, driveId: driveId);
     } else {
-      return const [];
+      // Greyed, as Upload is, until the drives to choose from are known.
+      final readingDrives =
+          context.read<DrivesCubit>().state is! DrivesLoadSuccess;
+      return [
+        _importItem(
+          context,
+          onClick: () => chooseWhereToImport(context),
+          isDisabled: readingDrives,
+          disabledTooltip:
+              readingDrives ? appLocalizations.readingYourDrives : null,
+        ),
+      ];
     }
 
     return [
@@ -543,20 +558,33 @@ class NewButton extends StatelessWidget {
         // TODO: Create dedicated note icon (document/text icon)
         icon: ArDriveIcons.edit(size: defaultIconSize),
       ),
-      ArDriveNewButtonItem(
-        name: appLocalizations.pinOrImport,
-        icon: ArDriveIcons.pinWithCircle(
-          size: defaultIconSize,
-        ).copyWith(glyphSize: _edgeToEdgeGlyphSize),
-        // The dialog reads the loaded drive straight off the cubit, so it
-        // only ever runs once the drive is open. Not gated on the balance, as
-        // pinning never was. Takes an ID, a link or a file, and pins it into
-        // the folder in view.
+      // The dialog reads the loaded drive straight off the cubit, so it
+      // only ever runs once the drive is open. Not gated on the balance, as
+      // pinning never was. Takes an ID, a link or a file, and pins it into
+      // the folder in view.
+      _importItem(
+        context,
         onClick: () => whenRead(() => showImportDialog(context)),
         isDisabled: pinIsDisabled,
       ),
     ];
   }
+
+  ArDriveNewButtonItem _importItem(
+    BuildContext context, {
+    required VoidCallback onClick,
+    bool isDisabled = false,
+    String? disabledTooltip,
+  }) =>
+      ArDriveNewButtonItem(
+        name: appLocalizationsOf(context).pinOrImport,
+        icon: ArDriveIcons.pinWithCircle(
+          size: defaultIconSize,
+        ).copyWith(glyphSize: _edgeToEdgeGlyphSize),
+        onClick: onClick,
+        isDisabled: isDisabled,
+        disabledTooltip: disabledTooltip,
+      );
 
   List<ArDriveNewButtonComponent> _getTopItems(BuildContext context) {
     final appLocalizations = appLocalizationsOf(context);

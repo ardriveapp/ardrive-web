@@ -21,29 +21,41 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:reactive_forms/reactive_forms.dart';
 
+/// [onCreated] is called with the drive's ID once it is made and the dialog
+/// has closed.
 Future<void> promptToCreateDrive(
   BuildContext context, {
   DrivePrivacy? privacy,
-}) =>
-    showArDriveDialog(
-      context,
-      barrierDismissible: false,
-      content: BlocProvider(
-        create: (_) => DriveCreateCubit(
-          privacy: privacy ?? DrivePrivacy.private,
-          arweave: context.read<ArweaveService>(),
-          turboUploadService: context.read<TurboUploadService>(),
-          driveDao: context.read<DriveDao>(),
-          profileCubit: context.read<ProfileCubit>(),
-          drivesCubit: context.read<DrivesCubit>(),
-          driveUnlocker: context.read<DriveUnlocker>(),
-          arDriveAuth: context.read<ArDriveAuth>(),
-          argon2idDriveKeys:
-              context.read<ConfigService>().config.argon2idDriveKeys,
-        ),
+  void Function(String driveId)? onCreated,
+}) {
+  String? created;
+  return showArDriveDialog(
+    context,
+    barrierDismissible: false,
+    content: BlocProvider(
+      create: (_) => DriveCreateCubit(
+        privacy: privacy ?? DrivePrivacy.private,
+        arweave: context.read<ArweaveService>(),
+        turboUploadService: context.read<TurboUploadService>(),
+        driveDao: context.read<DriveDao>(),
+        profileCubit: context.read<ProfileCubit>(),
+        drivesCubit: context.read<DrivesCubit>(),
+        driveUnlocker: context.read<DriveUnlocker>(),
+        arDriveAuth: context.read<ArDriveAuth>(),
+        argon2idDriveKeys:
+            context.read<ConfigService>().config.argon2idDriveKeys,
+      ),
+      child: BlocListener<DriveCreateCubit, DriveCreateState>(
+        listener: (_, state) {
+          if (state is DriveCreateSuccess) created = state.driveId;
+        },
         child: const DriveCreateForm(),
       ),
-    );
+    ),
+  ).then((_) {
+    if (created case final driveId?) onCreated?.call(driveId);
+  });
+}
 
 class DriveCreateForm extends StatefulWidget {
   const DriveCreateForm({super.key, this.breachCheck});

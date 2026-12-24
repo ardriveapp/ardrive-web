@@ -214,6 +214,9 @@ client makes them any more; existing ones are still read as they are.
     Public drives only: a private drive's data is encrypted.
   - **CSV** (`.csv`): today's columns, plus each file's full path,
     `bundledIn`, `rootTxId`, `rootOffset`, `size` and `weaveOffset`.
+- **Export folder**, in a folder's menu, is the same dialog for that folder
+  and what is in it: a manifest or a CSV, whose paths start at the folder.
+  The drive export is of a whole drive, so a folder has none.
 - **Import**, in the New menu, replaces both New pin and Import from
   deployment (Phil, 2026-12-21; named as Google names it, and its text says
   pin). Everything it takes is already on Arweave, and it pins
@@ -230,6 +233,9 @@ client makes them any more; existing ones are still read as they are.
     Arweave by its ID: the file's rows can't be checked. A private drive's
     export can't be pinned (its data is encrypted); it offers Attach drive,
     which opens the drive from the file and its password.
+
+  With no drive in view, as on Your drives, Import first asks where it goes:
+  a folder of one of your drives, or a new public drive.
 
   Attach drive, which follows a drive rather than copying it, stays its own
   item. When it opens a private drive from its export, the export is

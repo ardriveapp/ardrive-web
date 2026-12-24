@@ -643,7 +643,7 @@ class DriveCreateCubit extends Cubit<DriveCreateState> {
           drive.toRevisionCompanion(performedAction: RevisionAction.create));
       _drivesCubit.selectDrive(drive.id!);
 
-      emit(DriveCreateSuccess(privacy: state.privacy));
+      emit(DriveCreateSuccess(privacy: state.privacy, driveId: drive.id));
     } catch (err) {
       // Clean up new drive from DB if necessary...
       if (driveId != null) {

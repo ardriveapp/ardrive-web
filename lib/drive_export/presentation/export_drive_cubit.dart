@@ -44,6 +44,11 @@ class ExportDriveBuilding extends ExportDriveState {
   const ExportDriveBuilding();
 }
 
+/// Syncing the drive, which the drive file needed first.
+class ExportDriveSyncing extends ExportDriveState {
+  const ExportDriveSyncing();
+}
+
 /// The file, made and ready to save.
 class ExportDriveReady extends ExportDriveState {
   const ExportDriveReady({
@@ -64,10 +69,13 @@ class ExportDriveReady extends ExportDriveState {
 /// Couldn't make it. [reason] is a sentence for the person, when there is
 /// one more useful than "try again".
 class ExportDriveFailed extends ExportDriveState {
-  const ExportDriveFailed([this.reason]);
+  const ExportDriveFailed([this.reason, this.canSync = false]);
   final String? reason;
+
+  /// Syncing the drive is what the export needs: the dialog offers it.
+  final bool canSync;
   @override
-  List<Object?> get props => [reason];
+  List<Object?> get props => [reason, canSync];
 }
 
 /// Makes the file Export drive downloads, after locating the drive's items.
@@ -82,7 +90,12 @@ class ExportDriveCubit extends Cubit<ExportDriveState> {
     required ManifestDataBuilder manifestBuilder,
     required Future<String> Function() csv,
     ItemLocationsService? itemLocations,
+    Future<bool> Function()? sync,
+    bool Function()? canSync,
+    this.folder,
   })  : _csv = csv,
+        _sync = sync,
+        _canSync = canSync,
         _driveDao = driveDao,
         _db = database,
         _profileCubit = profileCubit,
@@ -90,11 +103,14 @@ class ExportDriveCubit extends Cubit<ExportDriveState> {
         _manifestBuilder = manifestBuilder,
         _itemLocations = itemLocations,
         super(ExportDriveChoosing(
-          formatsFor(drive, profileCubit.state),
-          formatsFor(drive, profileCubit.state).first,
+          formatsFor(drive, profileCubit.state, folder: folder),
+          formatsFor(drive, profileCubit.state, folder: folder).first,
         ));
 
   final Drive drive;
+
+  /// The folder to export, with what is in it; null for the whole drive.
+  final ({String id, String name})? folder;
   final DriveDao _driveDao;
   final Database _db;
   final ProfileCubit _profileCubit;
@@ -102,16 +118,29 @@ class ExportDriveCubit extends Cubit<ExportDriveState> {
   final ManifestDataBuilder _manifestBuilder;
   final ItemLocationsService? _itemLocations;
 
-  /// The drive's files as CSV rows ([DataExportCubit.getFilesInDriveAsCSV]).
+  /// The files as CSV rows ([DataExportCubit.getFilesInDriveAsCSV]).
   final Future<String> Function() _csv;
 
+  /// Syncs the drive; false when no sync ran.
+  final Future<bool> Function()? _sync;
+
+  /// Whether a sync could start now: one can't while another runs.
+  final bool Function()? _canSync;
+
+  String get _fileName => _safeName(folder?.name ?? drive.name);
+
   /// The drive file needs the owner's wallet; a manifest needs the files to
-  /// be readable by anyone. The CSV is always offered.
-  static List<DriveExportFormat> formatsFor(Drive drive, ProfileState profile) {
+  /// be readable by anyone. The CSV is always offered. The drive file is of a
+  /// whole drive, so a [folder] has none.
+  static List<DriveExportFormat> formatsFor(
+    Drive drive,
+    ProfileState profile, {
+    ({String id, String name})? folder,
+  }) {
     final isOwner = profile is ProfileLoggedIn &&
         profile.user.walletAddress == drive.ownerAddress;
     return [
-      if (isOwner) DriveExportFormat.driveFile,
+      if (isOwner && folder == null) DriveExportFormat.driveFile,
       if (drive.isPublic) DriveExportFormat.manifest,
       DriveExportFormat.csv,
     ];
@@ -124,7 +153,7 @@ class ExportDriveCubit extends Cubit<ExportDriveState> {
 
   /// Back to choosing, after a failure.
   void retry() {
-    final formats = formatsFor(drive, _profileCubit.state);
+    final formats = formatsFor(drive, _profileCubit.state, folder: folder);
     if (!isClosed) emit(ExportDriveChoosing(formats, formats.first));
   }
 
@@ -146,7 +175,7 @@ class ExportDriveCubit extends Cubit<ExportDriveState> {
         DriveExportFormat.manifest => await _manifest(),
         DriveExportFormat.csv => ExportDriveReady(
             bytes: utf8.encode(await _csv()),
-            fileName: '${_safeName(drive.name)}.csv',
+            fileName: '$_fileName.csv',
             mimeType: 'text/csv',
             itemsNotLocated: notLocated,
           ),
@@ -157,6 +186,22 @@ class ExportDriveCubit extends Cubit<ExportDriveState> {
       logger.e('[export] exporting $format failed', e, stackTrace);
       if (!isClosed) emit(const ExportDriveFailed());
     }
+  }
+
+  /// Syncs the drive, then makes the drive file that needed it.
+  Future<void> syncAndExport() async {
+    final sync = _sync;
+    if (sync == null) return;
+    emit(const ExportDriveSyncing());
+    try {
+      await sync();
+    } catch (e, stackTrace) {
+      logger.e('[export] syncing first failed', e, stackTrace);
+    }
+    if (isClosed) return;
+    // Whether or not it synced: if it didn't, the export says why, such as
+    // another sync running.
+    await export(DriveExportFormat.driveFile);
   }
 
   Future<int> _locate() async {
@@ -173,7 +218,8 @@ class ExportDriveCubit extends Cubit<ExportDriveState> {
       );
       // Only items new enough to be waiting to be indexed are worth a word:
       // an older one with no location still opens and is still exported.
-      return result.recentMissing;
+      // Not said of a folder: the count is the whole drive's.
+      return folder == null ? result.recentMissing : 0;
     } catch (e, stackTrace) {
       // Never a dead end: the export goes on with what is known.
       logger.e('[export] locating items failed', e, stackTrace);
@@ -214,7 +260,12 @@ class ExportDriveCubit extends Cubit<ExportDriveState> {
     }
     if (isClosed) return null;
     if (result.isRefused) {
-      emit(ExportDriveFailed(result.reason));
+      emit(ExportDriveFailed(
+        result.reason,
+        _sync != null &&
+            (_canSync?.call() ?? true) &&
+            result.refusal == DriveStateCreationRefusal.skipStateUnknown,
+      ));
       return null;
     }
     final bytes = await driveExportFile(
@@ -224,19 +275,22 @@ class ExportDriveCubit extends Cubit<ExportDriveState> {
     );
     return ExportDriveReady(
       bytes: bytes,
-      fileName: '${_safeName(drive.name)}.sqlite',
+      fileName: '$_fileName.sqlite',
       mimeType: 'application/vnd.sqlite3',
       itemsNotLocated: notLocated,
     );
   }
 
   Future<ExportDriveReady?> _manifest() async {
-    final tree = await _driveDao.getFolderTree(drive.id, drive.rootFolderId);
+    final tree = await _driveDao.getFolderTree(
+      drive.id,
+      folder?.id ?? drive.rootFolderId,
+    );
     try {
       final manifest = await _manifestBuilder.build(folderNode: tree);
       return ExportDriveReady(
         bytes: manifest.jsonData,
-        fileName: '${_safeName(drive.name)}.manifest.json',
+        fileName: '$_fileName.manifest.json',
         mimeType: 'application/x.arweave-manifest+json',
       );
     } on ManifestHasNoFilesException {
