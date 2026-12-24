@@ -248,6 +248,20 @@ void main() {
     verifyNever(() => bloc.add(const PinFileSubmit()));
   });
 
+  testWidgets('and does not pin once Back was pressed', (tester) async {
+    await pumpStep(tester);
+    await show(tester, valid(name: 'sunset.pn'));
+    button(tester, 'Pin').onPressed!();
+    await tester.pump();
+
+    button(tester, 'Back').onPressed!();
+    await show(tester, valid());
+    await tester.pump();
+
+    expect(backs, 1);
+    verifyNever(() => bloc.add(const PinFileSubmit()));
+  });
+
   testWidgets('and does not pin when that name turns out to be taken',
       (tester) async {
     await pumpStep(tester);

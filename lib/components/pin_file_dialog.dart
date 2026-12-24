@@ -128,6 +128,9 @@ class _PinFileDialogState extends State<PinFileDialog> {
     }
   }
 
+  /// Leaving while Pin waits for the name's check: it must not pin after.
+  void _standDown() => setState(() => _submitted = false);
+
   void _clearCreateFailure() {
     if (_createFailure != null) setState(() => _createFailure = null);
   }
@@ -184,7 +187,10 @@ class _PinFileDialogState extends State<PinFileDialog> {
           // The X closes Import, as the folder review's does; Back is the
           // way to the first screen.
           hasCloseButton: !pinning,
-          close: () => pinFileBloc.add(const PinFileCancel()),
+          close: () {
+            _standDown();
+            pinFileBloc.add(const PinFileCancel());
+          },
           titleWidget: ReviewHeading(
             title: l10n.pinTreeReviewTitle,
             subtitle: widget.destinationName,
@@ -257,7 +263,10 @@ class _PinFileDialogState extends State<PinFileDialog> {
           ),
           actions: [
             ModalAction.dismiss(
-              action: widget.onBack,
+              action: () {
+                _standDown();
+                widget.onBack();
+              },
               title: l10n.back,
               isEnable: !pinning,
             ),
