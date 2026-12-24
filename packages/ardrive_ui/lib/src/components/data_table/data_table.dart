@@ -2273,6 +2273,7 @@ class _HoverableRow extends StatefulWidget {
 }
 
 class _HoverableRowState extends State<_HoverableRow> {
+  final _menu = ArDriveDropdownController();
   bool _isHovering = false;
 
   /// A menu in the row is open: the row stays marked while the pointer is on
@@ -2288,10 +2289,14 @@ class _HoverableRowState extends State<_HoverableRow> {
         onOpenChanged: (open) {
           if (mounted && open != _menuOpen) setState(() => _menuOpen = open);
         },
-        child: _RowHover(
-          hovered: _isHovering,
-          menuOpen: _menuOpen,
-          child: widget.child,
+        controller: _menu,
+        child: ArDriveRowRightClick(
+          menu: _menu,
+          child: _RowHover(
+            hovered: _isHovering,
+            menuOpen: _menuOpen,
+            child: widget.child,
+          ),
         ),
       ),
     );

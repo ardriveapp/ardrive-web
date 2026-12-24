@@ -55,10 +55,26 @@ class DataExportCubit extends Cubit<DataExportState> {
   /// The drive's files as CSV rows. Stops early, returning what it has, once
   /// the export is cancelled: a lookup already running finishes, but no other
   /// starts.
-  Future<String> getFilesInDriveAsCSV(String driveId) async {
-    final files = await _driveDao
+  ///
+  /// With a [folderId], only the files in that folder and the folders under
+  /// it, their paths starting at its name as a drive's start at the drive's.
+  Future<String> getFilesInDriveAsCSV(
+    String driveId, {
+    String? folderId,
+  }) async {
+    var files = await _driveDao
         .filesInDriveWithRevisionTransactions(driveId: driveId)
         .get();
+    var above = '';
+    if (folderId != null) {
+      final tree = await _driveDao.getFolderTree(driveId, folderId);
+      final inFolder = tree.getRecursiveFiles().map((f) => f.id).toSet();
+      files = files.where((f) => inFolder.contains(f.id)).toList();
+      final parentId = tree.folder.parentFolderId;
+      if (parentId != null) {
+        above = '${await _folderRepository.getFolderPath(driveId, parentId)}/';
+      }
+    }
     final export = <List<String>>[
       [
         _fileIdColumnName,
@@ -116,7 +132,7 @@ class DataExportCubit extends Cubit<DataExportState> {
           await _folderRepository.getFolderPath(driveId, file.parentFolderId);
       final location = locations[file.dataTx.id];
       fileContent
-        ..add(_joinPath(folderPath, file.name))
+        ..add(_below(above, _joinPath(folderPath, file.name)))
         ..add(location?.bundledIn ?? '')
         ..add(location?.rootTxId ?? '')
         ..add(location?.rootOffset.toString() ?? '')
@@ -126,6 +142,11 @@ class DataExportCubit extends Cubit<DataExportState> {
     }
     return const ListToCsvConverter().convert(export);
   }
+
+  /// [path] without the folders [above] the one exported. A folder on the
+  /// way whose record is missing leaves a path that doesn't start there.
+  static String _below(String above, String path) =>
+      path.startsWith(above) ? path.substring(above.length) : path;
 
   static String _joinPath(String folderPath, String name) {
     final trimmed = folderPath.endsWith('/')

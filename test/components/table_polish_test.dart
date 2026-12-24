@@ -32,6 +32,16 @@ void main() {
     return gesture;
   }
 
+  Future<TestGesture> rightMouse(WidgetTester tester) async {
+    final gesture = await tester.createGesture(
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await gesture.addPointer(location: Offset.zero);
+    addTearDown(gesture.removePointer);
+    return gesture;
+  }
+
   // A row that does something: a greyed one keeps the menu open.
   final menuItems = [
     ArDriveDropdownItem(onClick: () {}, content: const Text('Rename'))
@@ -155,6 +165,22 @@ void main() {
 
       expect(find.text('Rename'), findsNothing);
       expect(explorerRowColour(tester, rows[0]), Colors.transparent);
+    });
+
+    testWidgets('a right-click anywhere on a row opens its own menu',
+        (tester) async {
+      await pumpExplorer(tester);
+      final pointer = await rightMouse(tester);
+
+      await pointer.down(tester.getCenter(find.text('Receipts')));
+      await pointer.up();
+      await tester.pumpAndSettle();
+
+      expect(find.text('Rename'), findsOneWidget);
+      expect(
+          explorerRowColour(tester, rows[1]), theme.tableTheme.hoverItemColor);
+      expect(explorerRowColour(tester, rows[0]), Colors.transparent);
+      expect(tapped, isEmpty, reason: 'a menu does not choose its row');
     });
 
     testWidgets('the checkbox sits 14 from the content and the header agrees',
@@ -291,6 +317,19 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(listRowColour(tester), isNot(theme.tableTheme.hoverItemColor));
+    });
+
+    testWidgets('a right-click on a row opens its menu, not the drive',
+        (tester) async {
+      await pumpList(tester);
+      final pointer = await rightMouse(tester);
+
+      await pointer.down(tester.getCenter(find.text('one name')));
+      await pointer.up();
+      await tester.pumpAndSettle();
+
+      expect(find.text('Rename'), findsOneWidget);
+      expect(tapped, isEmpty);
     });
 
     testWidgets('the checkbox sits 14 from the content', (tester) async {

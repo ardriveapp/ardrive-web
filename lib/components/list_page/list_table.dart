@@ -770,6 +770,7 @@ class ListRowHighlight extends StatefulWidget {
 }
 
 class _ListRowHighlightState extends State<ListRowHighlight> {
+  final _menu = ArDriveDropdownController();
   bool _isHovering = false;
 
   /// Whether focus is anywhere in the row: the row just clicked, or reached
@@ -811,10 +812,14 @@ class _ListRowHighlightState extends State<ListRowHighlight> {
                 setState(() => _menuOpen = open);
               }
             },
-            child: _RowAttention(
-              hovered: _isHovering,
-              focused: _hasFocus,
-              child: widget.child,
+            controller: _menu,
+            child: ArDriveRowRightClick(
+              menu: _menu,
+              child: _RowAttention(
+                hovered: _isHovering,
+                focused: _hasFocus,
+                child: widget.child,
+              ),
             ),
           ),
         ),

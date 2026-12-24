@@ -33,7 +33,8 @@ typedef DrivePickerChoice = ({
 /// synced from the picker, as opening it from Your drives does; [syncRefusal]
 /// says why [sync] was refused, so the picker can.
 /// [showsPrivacy] says, on each drive and on the place in view, whether it is
-/// public or private.
+/// public or private. With [onNewDrive], New drive heads the list of drives;
+/// it runs once the picker has closed.
 Future<void> showDrivePicker(
   BuildContext context, {
   required String title,
@@ -49,6 +50,7 @@ Future<void> showDrivePicker(
   Future<bool> Function(Drive drive)? sync,
   SyncRefusal? Function()? syncRefusal,
   DrivePickerRead? read,
+  VoidCallback? onNewDrive,
 }) {
   final cubit = DrivePickerCubit(
     drives: drives,
@@ -68,6 +70,7 @@ Future<void> showDrivePicker(
         canChooseFile: canChooseFile,
         showsPrivacy: showsPrivacy,
         noDrivesMessage: noDrivesMessage,
+        onNewDrive: onNewDrive,
       ),
     ),
   ).whenComplete(cubit.close);
@@ -84,6 +87,7 @@ class DrivePickerDialog extends StatefulWidget {
     this.canChooseFile,
     this.showsPrivacy = false,
     this.noDrivesMessage,
+    this.onNewDrive,
   });
 
   final String title;
@@ -97,6 +101,9 @@ class DrivePickerDialog extends StatefulWidget {
 
   /// Said when there are no drives to choose from.
   final String? noDrivesMessage;
+
+  /// Makes a new drive to use instead of one of these. Null leaves it out.
+  final VoidCallback? onNewDrive;
 
   /// The list keeps one height as the picker moves between folders.
   static const listHeight = 320.0;
@@ -219,6 +226,13 @@ class _DrivePickerDialogState extends State<DrivePickerDialog> {
                     showsPrivacy: widget.showsPrivacy,
                     noDrivesMessage: widget.noDrivesMessage,
                     driveFocus: _driveRowFocus,
+                    onNewDrive: switch (widget.onNewDrive) {
+                      null => null,
+                      final onNewDrive => () {
+                          Navigator.of(context).pop();
+                          onNewDrive();
+                        },
+                    },
                   ),
                 ),
               ),
@@ -342,7 +356,10 @@ class _Contents extends StatelessWidget {
     required this.showsPrivacy,
     required this.noDrivesMessage,
     required this.driveFocus,
+    required this.onNewDrive,
   });
+
+  final VoidCallback? onNewDrive;
 
   final FocusNode Function(String driveId) driveFocus;
   final DrivePickerState state;
@@ -356,11 +373,18 @@ class _Contents extends StatelessWidget {
     final cubit = context.read<DrivePickerCubit>();
 
     if (state.choosingDrive) {
-      if (state.drives.isEmpty) {
+      final onNewDrive = this.onNewDrive;
+      if (state.drives.isEmpty && onNewDrive == null) {
         return _Message(noDrivesMessage ?? strings.noPublicDrives);
       }
       return ListView(
         children: [
+          if (onNewDrive != null)
+            DrivePickerRow(
+              icon: ArDriveIcons.addDrive(size: 20),
+              title: strings.newDrive,
+              onTap: onNewDrive,
+            ),
           for (final drive in state.drives)
             DrivePickerRow(
               icon: drive.isPrivate

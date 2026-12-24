@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/blocs/blocs.dart';
+import 'package:ardrive/components/drive_picker/drive_picker_dialog.dart';
 import 'package:ardrive/components/new_button/new_button.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/app_router_delegate.dart';
+import 'package:ardrive/core/activity_tracker.dart';
 import 'package:ardrive/pages/drive_detail/components/dropdown_item.dart';
 import 'package:ardrive/services/config/config.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
@@ -96,6 +100,7 @@ void main() {
     DriveDetailState? state,
     String? openDriveId,
     DrivesState? drivesState,
+    Stream<DrivesState> drivesStates = const Stream.empty(),
     Drive? drive,
     FolderWithContents? currentFolder,
     bool webPages = false,
@@ -110,7 +115,7 @@ void main() {
     );
     whenListen(
       drivesCubit,
-      const Stream<DrivesState>.empty(),
+      drivesStates,
       initialState: drivesState ??
           DrivesLoadSuccess(
             selectedDriveId: null,
@@ -157,10 +162,12 @@ void main() {
             child: MultiProvider(
               providers: [
                 ListenableProvider<AppRouterDelegate>.value(value: router),
+                ChangeNotifierProvider(create: (_) => ActivityTracker()),
                 BlocProvider<ProfileCubit>.value(value: profileCubit),
                 BlocProvider<DriveDetailCubit>.value(value: driveDetailCubit),
                 BlocProvider<DrivesCubit>.value(value: drivesCubit),
                 BlocProvider<SyncCubit>.value(value: syncCubit),
+                RepositoryProvider<DriveDao>.value(value: MockDriveDao()),
                 // Read by the drive state publishing entry, which stays hidden
                 // here: its flag ships off, as it does in production.
                 RepositoryProvider<ConfigService>.value(value: configService),
@@ -350,7 +357,21 @@ void main() {
 
       expect(find.text('New folder'), findsNothing);
       expect(find.text('New note'), findsNothing);
-      expect(find.text('Import'), findsNothing);
+    });
+
+    /// Import is the exception: it asks for the folder.
+    testWidgets('Import on the drives list asks where to, a new drive first',
+        (tester) async {
+      await pumpMenu(tester);
+
+      await tester.tap(find.text('Import'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Import to'), findsOneWidget);
+      final rows = tester
+          .widgetList<DrivePickerRow>(find.byType(DrivePickerRow))
+          .map((row) => row.title);
+      expect(rows, ['New drive', 'Photos']);
     });
 
     /// Uploading there leads to its sync first, so it is offered.
@@ -500,7 +521,9 @@ void main() {
   /// nothing. Upload now asks where; the folder actions, with no folder to
   /// go into, are left out as on the drives list.
   group('on Web pages', () {
-    testWidgets('offers uploading, and no folder actions', (tester) async {
+    testWidgets(
+        'offers uploading and Import, which ask where to, and no '
+        'folder actions', (tester) async {
       await pumpMenu(
         tester,
         webPages: true,
@@ -510,7 +533,8 @@ void main() {
 
       expect(tile(tester, 'Upload files').isDisabled, isFalse);
       expect(tile(tester, 'Upload folder').isDisabled, isFalse);
-      for (final action in ['New folder', 'New note', 'Import']) {
+      expect(tile(tester, 'Import').isDisabled, isFalse);
+      for (final action in ['New folder', 'New note']) {
         expect(find.text(action), findsNothing, reason: action);
       }
     });
@@ -531,7 +555,36 @@ void main() {
   testWidgets('and says why while it is greyed', (tester) async {
     await pumpMenu(tester, drivesState: DrivesLoadInProgress());
 
-    expect(readingTooltip(), findsNWidgets(2));
+    // Upload files, Upload folder and Import.
+    expect(readingTooltip(), findsNWidgets(3));
+  });
+
+  testWidgets('and stops being greyed when the drive list arrives',
+      (tester) async {
+    final states = StreamController<DrivesState>.broadcast();
+    addTearDown(states.close);
+    await pumpMenu(
+      tester,
+      drivesState: DrivesLoadInProgress(),
+      drivesStates: states.stream,
+    );
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+
+    states.add(DrivesLoadSuccess(
+      selectedDriveId: null,
+      userDrives: [_drive(ownerAddress: fakeUserJson.walletAddress)],
+      sharedDrives: const [],
+      drivesWithAlerts: const [],
+      canCreateNewDrive: true,
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('open me'));
+    await tester.pumpAndSettle();
+
+    for (final action in ['Upload files', 'Upload folder', 'Import']) {
+      expect(tile(tester, action).isDisabled, isFalse, reason: action);
+    }
   });
 
   testWidgets('and offers no such tooltip once Upload works', (tester) async {

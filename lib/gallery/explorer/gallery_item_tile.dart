@@ -12,6 +12,7 @@ import 'package:ardrive/pages/drive_detail/models/drive_table_columns.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -354,25 +355,32 @@ class _GalleryItemTileState extends State<GalleryItemTile> {
       bool failed = false,
       Widget? content,
     }) =>
-        ArDriveGalleryTile(
-          name: item.name,
-          typeLabel: type,
-          image: image,
-          placeholderColor: tint,
-          failed: failed,
-          content: content,
-          pending: item is FileDataTableItem &&
-              item.fileStatusFromTransactions == TransactionStatus.pending,
-          selected: widget.selected,
-          focusNode: widget.focusNode,
-          failedLabel: l10n.galleryCouldNotLoad,
-          pendingLabel: l10n.galleryUploadPending,
-          onTap: () => widget.onClick(_kindOfClick()),
-          onOpen: widget.onOpen,
-          onSecondaryTap: _rightClick,
-          onLongPress: widget.onLongPress,
-          trailing: trailing,
-          keepTrailing: _keepMenu,
+        Listener(
+          // As the button goes down: the tile hears of the click once it is
+          // up, after macOS and Linux have opened the browser's own menu.
+          onPointerDown: (event) {
+            if (event.buttons == kSecondaryMouseButton) holdBackBrowserMenu();
+          },
+          child: ArDriveGalleryTile(
+            name: item.name,
+            typeLabel: type,
+            image: image,
+            placeholderColor: tint,
+            failed: failed,
+            content: content,
+            pending: item is FileDataTableItem &&
+                item.fileStatusFromTransactions == TransactionStatus.pending,
+            selected: widget.selected,
+            focusNode: widget.focusNode,
+            failedLabel: l10n.galleryCouldNotLoad,
+            pendingLabel: l10n.galleryUploadPending,
+            onTap: () => widget.onClick(_kindOfClick()),
+            onOpen: widget.onOpen,
+            onSecondaryTap: _rightClick,
+            onLongPress: widget.onLongPress,
+            trailing: trailing,
+            keepTrailing: _keepMenu,
+          ),
         );
 
     final handle = _handle;
