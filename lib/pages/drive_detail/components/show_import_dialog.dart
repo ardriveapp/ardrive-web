@@ -135,7 +135,8 @@ Future<void> chooseWhereToImport(BuildContext context) async {
   );
 }
 
-/// Whether a manifest or CSV was imported.
+/// Whether files were imported: a manifest's, a CSV's or one by its ID. A
+/// pinned drive or folder offers to open itself.
 Future<bool> _showImport(
   BuildContext context, {
   required Drive drive,
@@ -150,6 +151,7 @@ Future<bool> _showImport(
       profile.canUpload(minimumWalletBalance: BigInt.from(10000000));
   final hasTarget = drive.isPublic && canWrite && canUpload;
   BulkImportBloc? bloc;
+  var filePinned = false;
 
   await showArDriveDialog(
     context,
@@ -182,9 +184,10 @@ Future<bool> _showImport(
             exportFile: file,
           ),
           onOpenFolder: onOpenFolder,
+          onFilePinned: () => filePinned = true,
         ),
       ),
     ),
   );
-  return bloc?.state is BulkImportSuccess;
+  return filePinned || bloc?.state is BulkImportSuccess;
 }

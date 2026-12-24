@@ -55,6 +55,9 @@ class BulkImportModal extends StatelessWidget {
   /// Opens a folder, from the pin tree's last step.
   final void Function(String folderId)? onOpenFolder;
 
+  /// One file was pinned, and this has closed.
+  final VoidCallback? onFilePinned;
+
   /// Stands in for the file picker in a test: the chosen file's bytes, or
   /// null for none.
   @visibleForTesting
@@ -72,6 +75,7 @@ class BulkImportModal extends StatelessWidget {
     required this.destination,
     required this.onDriveExport,
     this.onOpenFolder,
+    this.onFilePinned,
     this.pickFile,
     this.pinStep,
   });
@@ -84,6 +88,7 @@ class BulkImportModal extends StatelessWidget {
       destination: destination,
       onDriveExport: onDriveExport,
       onOpenFolder: onOpenFolder,
+      onFilePinned: onFilePinned,
       pickFile: pickFile,
       pinStep: pinStep,
     );
@@ -96,6 +101,7 @@ class _BulkImportModalContent extends StatefulWidget {
   final PinDestinationFolder destination;
   final void Function(DriveExportFile file) onDriveExport;
   final void Function(String folderId)? onOpenFolder;
+  final VoidCallback? onFilePinned;
   final Future<Uint8List?> Function()? pickFile;
   final Widget Function(PinTarget target)? pinStep;
 
@@ -105,6 +111,7 @@ class _BulkImportModalContent extends StatefulWidget {
     required this.destination,
     required this.onDriveExport,
     required this.onOpenFolder,
+    required this.onFilePinned,
     required this.pickFile,
     required this.pinStep,
   });
@@ -340,6 +347,7 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
           destinationName: destination.name,
           id: id,
           onBack: () => setState(() => _target = null),
+          onPinned: widget.onFilePinned,
         );
       case final PinTreeTarget target:
         return BlocProvider(

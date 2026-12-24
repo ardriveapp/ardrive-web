@@ -24,6 +24,7 @@ Widget pinFileDialogContent(
   required String destinationName,
   required String id,
   required VoidCallback onBack,
+  VoidCallback? onPinned,
 }) {
   final arweave = context.read<ArweaveService>();
   final driveDao = context.read<DriveDao>();
@@ -50,6 +51,7 @@ Widget pinFileDialogContent(
       id: id,
       destinationName: destinationName,
       onBack: onBack,
+      onPinned: onPinned,
     ),
   );
 }
@@ -66,11 +68,15 @@ class PinFileDialog extends StatefulWidget {
     required this.id,
     required this.destinationName,
     required this.onBack,
+    this.onPinned,
   });
 
   final String id;
   final String destinationName;
   final VoidCallback onBack;
+
+  /// Called once the file is pinned and the dialog is closing.
+  final VoidCallback? onPinned;
 
   @override
   State<PinFileDialog> createState() => _PinFileDialogState();
@@ -131,6 +137,7 @@ class _PinFileDialogState extends State<PinFileDialog> {
       listener: (context, state) {
         if (state is PinFileAbort || state is PinFileSuccess) {
           Navigator.of(context).pop();
+          if (state is PinFileSuccess) widget.onPinned?.call();
         } else if (state is PinFileError) {
           setState(() {
             _createFailure = state;

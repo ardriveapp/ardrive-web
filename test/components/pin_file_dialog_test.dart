@@ -44,6 +44,7 @@ void main() {
   late _MockPinFileBloc bloc;
   late StreamController<PinFileState> states;
   late int backs;
+  var pinned = 0;
 
   PinFileFieldsValid valid({String name = 'sunset.png'}) => PinFileFieldsValid(
         id: id,
@@ -71,6 +72,7 @@ void main() {
     bloc = _MockPinFileBloc();
     states = StreamController<PinFileState>.broadcast();
     backs = 0;
+    pinned = 0;
     whenListen(bloc, states.stream, initialState: const PinFileInitial());
     when(() => bloc.nameTextController).thenReturn(TextEditingController());
   });
@@ -99,6 +101,7 @@ void main() {
                 id: id,
                 destinationName: 'Photos',
                 onBack: () => backs++,
+                onPinned: () => pinned++,
               ),
             ),
           ),
@@ -211,5 +214,34 @@ void main() {
     await tester.pump();
 
     verify(() => bloc.add(const PinFileSubmit())).called(1);
+  });
+
+  // Your drives opens the folder the file went to, so it has to hear of it.
+  testWidgets('says nothing when the pin is called off', (tester) async {
+    await pumpStep(tester);
+    await show(
+      tester,
+      const PinFileAbort(
+        id: id,
+        name: 'notes',
+        nameValidation: NameValidationResult.valid,
+        idValidation: IdValidationResult.validTransactionId,
+      ),
+    );
+    expect(pinned, 0);
+  });
+
+  testWidgets('says when the file is pinned', (tester) async {
+    await pumpStep(tester);
+    await show(
+      tester,
+      const PinFileSuccess(
+        id: id,
+        name: 'notes',
+        nameValidation: NameValidationResult.valid,
+        idValidation: IdValidationResult.validTransactionId,
+      ),
+    );
+    expect(pinned, 1);
   });
 }
