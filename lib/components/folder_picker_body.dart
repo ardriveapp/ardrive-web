@@ -127,43 +127,50 @@ class FolderPickerBody extends StatelessWidget {
       ),
     ];
 
+    // As wide as the dialog, unless the folder's name shares the line.
+    final backButton = Semantics(
+      button: true,
+      container: true,
+      excludeSemantics: true,
+      label: l10n.back,
+      onTap: enabled ? onBack : null,
+      child: ArDriveFocusable(
+        onActivate: enabled ? onBack : null,
+        child: ArDriveClickArea(
+          showCursor: enabled,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: enabled ? onBack : null,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: ArDriveSpacing.xs),
+              child: Row(
+                  mainAxisSize:
+                      folderName == null ? MainAxisSize.max : MainAxisSize.min,
+                  children: [
+                    ArDriveIcons.arrowLeft(
+                      size: 18,
+                      color: colorTokens.iconMid,
+                    ),
+                    const SizedBox(width: ArDriveSpacing.xs),
+                    Text(l10n.back, style: rowStyle(enabled: true)),
+                  ]),
+            ),
+          ),
+        ),
+      ),
+    );
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (!atRoot)
-          Row(
-            children: [
-              Semantics(
-                button: true,
-                container: true,
-                excludeSemantics: true,
-                label: l10n.back,
-                onTap: enabled ? onBack : null,
-                child: ArDriveFocusable(
-                  onActivate: enabled ? onBack : null,
-                  child: ArDriveClickArea(
-                    showCursor: enabled,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: enabled ? onBack : null,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                            vertical: ArDriveSpacing.xs),
-                        child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          ArDriveIcons.arrowLeft(
-                            size: 18,
-                            color: colorTokens.iconMid,
-                          ),
-                          const SizedBox(width: ArDriveSpacing.xs),
-                          Text(l10n.back, style: rowStyle(enabled: true)),
-                        ]),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              if (folderName != null) ...[
+          if (folderName == null)
+            backButton
+          else
+            Row(
+              children: [
+                backButton,
                 const SizedBox(width: ArDriveSpacing.md),
                 Expanded(
                   child: Text(
@@ -177,8 +184,7 @@ class FolderPickerBody extends StatelessWidget {
                   ),
                 ),
               ],
-            ],
-          ),
+            ),
         SizedBox(
           height: listHeight,
           child: ArDriveScrollBar(

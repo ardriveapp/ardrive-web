@@ -7329,7 +7329,7 @@
   "exportListNote": "Saves a list of the files, not the files themselves. To get the files, use Download.",
   "@exportListNote": {"description": "Under the title of the Export drive and Export folder dialogs. Download is the menu item of that name."},
   "pinTo": "Pin to",
-  "@pinTo": {"description": "Title of the dialog that chooses the drive and folder an import goes into"},
+  "@pinTo": {"description": "Title of the dialog that chooses the drive and folder pins go into"},
   "exportDriveTitle": "Export drive",
   "@exportDriveTitle": {"description": "Export drive dialog"},
   "exportFormatDriveFile": "Drive export (.sqlite)",

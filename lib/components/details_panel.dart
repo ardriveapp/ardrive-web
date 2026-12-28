@@ -1088,7 +1088,7 @@ class _DetailsPanelState extends State<DetailsPanel> {
         break;
       case RevisionAction.bulkImport:
         if (file.importSource == null && file.originalOwner == null) {
-          title = 'Imported from manifest';
+          title = 'Pinned from manifest';
         } else {
           final typography = ArDriveTypographyNew.of(context);
           final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
@@ -1112,7 +1112,7 @@ class _DetailsPanelState extends State<DetailsPanel> {
                             text: TextSpan(
                               children: [
                                 TextSpan(
-                                  text: 'Imported from manifest ',
+                                  text: 'Pinned from manifest ',
                                   style: typography.paragraphNormal(
                                     fontWeight: ArFontWeight.semiBold,
                                     color: colorTokens.textHigh,
