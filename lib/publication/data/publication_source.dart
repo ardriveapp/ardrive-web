@@ -26,6 +26,20 @@ class PublicationSource {
 
   final _dataIds = <String, String?>{};
 
+  /// Sent as `?v=` once [readFresh] is called; null reads the plain paths.
+  String? _fresh;
+
+  /// Whether the page's parts are being read past the caches ([readFresh]).
+  bool get isFresh => _fresh != null;
+
+  /// Reads every part from here on past the browser's and the gateway's
+  /// caches. A gateway caches each path of a name on its own, for an hour or
+  /// more, so just after a page is published again it can serve one version's
+  /// settings with another's snapshot. A query is a cache entry of its own;
+  /// by the minute, so visitors in the same minute share one.
+  void readFresh() => _fresh =
+      '${DateTime.now().millisecondsSinceEpoch ~/ Duration.millisecondsPerMinute}';
+
   /// The transaction the gateway said it served for [path], once read: what
   /// the page's owner check is bound to. Null when the gateway didn't say.
   String? dataIdOf(String path) => _dataIds[path];
@@ -161,7 +175,11 @@ class PublicationSource {
   /// Relative to the page, which is the manifest's index. Resolving a relative
   /// path drops the page's query and fragment, where the app's routes live
   /// (hash routing).
-  Uri _resolve(String path) => _pageUri.resolve(path);
+  Uri _resolve(String path) {
+    final uri = _pageUri.resolve(path);
+    final fresh = _fresh;
+    return fresh == null ? uri : uri.replace(queryParameters: {'v': fresh});
+  }
 }
 
 /// A part of the page larger than any page may have: the page is broken,

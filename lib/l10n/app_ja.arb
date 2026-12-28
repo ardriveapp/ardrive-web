@@ -4848,7 +4848,7 @@
   "@publicationSettingsDamaged": {
     "description": "Says why a publication can't be opened: its publication.json is missing or unreadable."
   },
-  "publicationDataFailedChecks": "データがArDriveのチェックに通りませんでした。",
+  "publicationDataFailedChecks": "データがArDriveのチェックに通りませんでした。ご自身のページなら、もう一度公開してください。",
   "@publicationDataFailedChecks": {
     "description": "Says why a publication can't be opened: its list of files was refused."
   },
@@ -4860,13 +4860,18 @@
   "@publicationGatewayDidntReturnFiles": {
     "description": "Says why a publication can't load: the gateway didn't return its list of files."
   },
-  "publicationNeedsNewerArDrive": "このページには新しいバージョンのArDriveが必要です",
-  "@publicationNeedsNewerArDrive": {
+  "publicationNeedsRepublishing": "このページはもう一度公開する必要があります",
+  "@publicationNeedsRepublishing": {
     "description": "Heading of a publication's error screen when it was published for a newer version of ArDrive."
   },
-  "publicationAskOwnerToRepublish": "所有者に再公開を依頼してください。",
-  "@publicationAskOwnerToRepublish": {
-    "description": "Says what a visitor can do about a publication that needs a newer ArDrive."
+  "publicationErrorCode": "エラーコード: {code}",
+  "@publicationErrorCode": {
+    "description": "Small text on a publication's error screen, for whoever is asked for help.",
+    "placeholders": {"code": {"type": "String"}}
+  },
+  "publicationNeedsRepublishingNote": "このページを読み取れない古いバージョンのArDriveで開かれています。ご自身のページなら、もう一度公開してください。ファイルは安全です。",
+  "@publicationNeedsRepublishingNote": {
+    "description": "Says why a publication must be published again, and that its files are safe."
   },
   "publicationOpenArDrive": "ArDriveを開く",
   "@publicationOpenArDrive": {

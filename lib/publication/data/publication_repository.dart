@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart' show Sha256;
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
+import 'package:ardrive/drive_state/domain/drive_state_format_version.dart';
 import 'package:ardrive/core/crypto/drive_key_versions.dart' show driveKeyIdTag;
 import 'package:ardrive/core/crypto/stored_encoding.dart' show decodeStoredData;
 import 'package:ardrive/services/arweave/gateway_http_client.dart';
@@ -170,6 +171,10 @@ const publicationCapabilitiesPath = 'publication-capabilities.json';
 /// `publication-capabilities.json` must list for the option to be offered.
 const privateAppsCapability = 1;
 
+/// Where a release's capabilities name the drive state format it reads
+/// ([PublicationRelease.driveStateVersion]).
+const driveStateCapability = 'driveStateVersion';
+
 class PublicationRelease {
   const PublicationRelease({
     required this.manifestId,
@@ -178,6 +183,7 @@ class PublicationRelease {
     required this.version,
     this.publicationVersion = 1,
     this.privateApps = 0,
+    this.driveStateVersion = DriveStateFormatVersion.current,
     this.unlockHtml,
     this.loaderProblem,
   });
@@ -195,6 +201,10 @@ class PublicationRelease {
   /// The private app loader's version, from `privateApps` in the same file;
   /// 0 for a release without the loader.
   final int privateApps;
+
+  /// The drive state format the release reads; null for a release that
+  /// doesn't say, which may be older than the snapshots written now.
+  final DriveStateFormatVersion? driveStateVersion;
 
   /// The release's `private-app/unlock.html`, which an app's `index.html` is
   /// made from. Read only when the release declares the loader.
@@ -226,6 +236,14 @@ class PublicationRelease {
   /// files, so one published against a release that can't open it never
   /// opens, even after a newer release ships.
   bool get opensPages => publicationVersion >= 1;
+
+  /// Whether the release opens the snapshot or catalog a drive or folder
+  /// page is published with now. A page keeps its release for ever, so one
+  /// whose release can't read its snapshot never opens.
+  bool get opensSnapshots {
+    final reader = driveStateVersion;
+    return reader != null && DriveStateFormatVersion.current.readableBy(reader);
+  }
 
   /// Whether the release opens file pages.
   bool get opensFilePages =>
@@ -636,6 +654,7 @@ class PublicationRepository {
     // page, so none is published against it.
     var publicationVersion = 0;
     var privateApps = 0;
+    DriveStateFormatVersion? driveStateVersion;
     // A read that failed (a 503, a timeout) says nothing about what the
     // release supports: it is thrown, so the dialog says to try again rather
     // than that the release can't open pages.
@@ -648,6 +667,10 @@ class PublicationRepository {
         if (declared is int && declared >= 1) publicationVersion = declared;
         final apps = capabilities['privateApps'];
         if (apps is int && apps >= privateAppsCapability) privateApps = apps;
+        final driveState = capabilities[driveStateCapability];
+        if (driveState is String) {
+          driveStateVersion = DriveStateFormatVersion.tryParse(driveState);
+        }
       } on PublicationReadException {
         logger.w('[publication] the release capabilities could not be read');
         rethrow;
@@ -696,6 +719,7 @@ class PublicationRepository {
       version: version,
       publicationVersion: publicationVersion,
       privateApps: privateApps,
+      driveStateVersion: driveStateVersion,
       unlockHtml: unlockHtml,
       loaderProblem: privateApps > 0
           ? (_viewerProblemOf(manifestId, version) ??

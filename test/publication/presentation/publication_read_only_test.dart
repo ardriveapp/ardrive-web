@@ -155,6 +155,20 @@ void main() {
       expect(tester.widget<Title>(find.byType(Title).last).title, 'ArDrive');
     });
 
+    testWidgets(
+        'a page its viewer can\'t read says how to fix it, and the code',
+        (tester) async {
+      await showing(
+          tester,
+          const PublicationFailed(PublicationFailure.needsNewerViewer,
+              code: 'unknown-version'));
+
+      expect(
+          find.text('This page needs to be published again'), findsOneWidget);
+      expect(find.textContaining('Its files are safe.'), findsOneWidget);
+      expect(find.text('Error code: unknown-version'), findsOneWidget);
+    });
+
     testWidgets('shows only the background until publication.json is read',
         (tester) async {
       await showing(tester, const PublicationLoadingSettings());

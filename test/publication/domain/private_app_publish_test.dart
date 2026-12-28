@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:ardrive/drive_state/domain/drive_state_format_version.dart';
 import 'package:ardrive/blocs/upload/upload_cubit.dart' show UploadMethod;
 import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/drive_state/domain/drive_state_creation_service.dart';
@@ -2082,6 +2083,10 @@ void main() {
           as Map<String, dynamic>;
       expect(marker['privateApps'], privateAppsCapability);
       expect(marker['publicationVersion'], PublicationConfig.supportedVersion);
+      expect(marker[driveStateCapability], '${DriveStateFormatVersion.current}',
+          reason: 'raising the format makes every older release unable to open '
+              'a new page: staging needs a new viewer too '
+              '(docs/PUBLICATIONS.md)');
     });
 
     test('opens apps only with the capability and the unlock page', () {
@@ -2135,6 +2140,23 @@ void main() {
           await read(capabilities: {'publicationVersion': 3, 'privateApps': 1});
       expect(release.opensPrivateApps, isTrue);
       expect(release.unlockHtml, _unlockHtml);
+    });
+
+    test('a release opens the snapshots it says it reads', () async {
+      for (final (declared, opens) in [
+        ('${DriveStateFormatVersion.current}', true),
+        ('0.2', false),
+        ('soon', false),
+        (3, false),
+        (null, false),
+      ]) {
+        final release = await read(capabilities: {
+          'publicationVersion': 3,
+          if (declared != null) driveStateCapability: declared,
+        });
+        expect(release.opensSnapshots, opens, reason: '$declared');
+        expect(release.opensPages, isTrue);
+      }
     });
 
     test('a release without the capability hides the option', () async {

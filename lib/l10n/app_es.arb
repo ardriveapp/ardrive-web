@@ -4848,7 +4848,7 @@
   "@publicationSettingsDamaged": {
     "description": "Says why a publication can't be opened: its publication.json is missing or unreadable."
   },
-  "publicationDataFailedChecks": "Sus datos no pasaron las comprobaciones de ArDrive.",
+  "publicationDataFailedChecks": "Sus datos no pasaron las comprobaciones de ArDrive. Si es tuya, vuelve a publicarla.",
   "@publicationDataFailedChecks": {
     "description": "Says why a publication can't be opened: its list of files was refused."
   },
@@ -4860,13 +4860,18 @@
   "@publicationGatewayDidntReturnFiles": {
     "description": "Says why a publication can't load: the gateway didn't return its list of files."
   },
-  "publicationNeedsNewerArDrive": "Esta página necesita una versión más reciente de ArDrive",
-  "@publicationNeedsNewerArDrive": {
+  "publicationNeedsRepublishing": "Hay que volver a publicar esta página",
+  "@publicationNeedsRepublishing": {
     "description": "Heading of a publication's error screen when it was published for a newer version of ArDrive."
   },
-  "publicationAskOwnerToRepublish": "Pide a su propietario que la vuelva a publicar.",
-  "@publicationAskOwnerToRepublish": {
-    "description": "Says what a visitor can do about a publication that needs a newer ArDrive."
+  "publicationErrorCode": "Código de error: {code}",
+  "@publicationErrorCode": {
+    "description": "Small text on a publication's error screen, for whoever is asked for help.",
+    "placeholders": {"code": {"type": "String"}}
+  },
+  "publicationNeedsRepublishingNote": "Se abre con una versión anterior de ArDrive que no puede leerla. Si es tuya, vuelve a publicarla. Sus archivos están a salvo.",
+  "@publicationNeedsRepublishingNote": {
+    "description": "Says why a publication must be published again, and that its files are safe."
   },
   "publicationOpenArDrive": "Abrir ArDrive",
   "@publicationOpenArDrive": {

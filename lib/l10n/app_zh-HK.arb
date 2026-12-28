@@ -4848,7 +4848,7 @@
   "@publicationSettingsDamaged": {
     "description": "Says why a publication can't be opened: its publication.json is missing or unreadable."
   },
-  "publicationDataFailedChecks": "其資料未通過 ArDrive 的檢查。",
+  "publicationDataFailedChecks": "其資料未通過 ArDrive 的檢查。如果這是您的頁面，請重新發佈。",
   "@publicationDataFailedChecks": {
     "description": "Says why a publication can't be opened: its list of files was refused."
   },
@@ -4860,13 +4860,18 @@
   "@publicationGatewayDidntReturnFiles": {
     "description": "Says why a publication can't load: the gateway didn't return its list of files."
   },
-  "publicationNeedsNewerArDrive": "此頁面需要更新版本的 ArDrive",
-  "@publicationNeedsNewerArDrive": {
+  "publicationNeedsRepublishing": "此頁面需要重新發佈",
+  "@publicationNeedsRepublishing": {
     "description": "Heading of a publication's error screen when it was published for a newer version of ArDrive."
   },
-  "publicationAskOwnerToRepublish": "請讓其擁有者重新發佈。",
-  "@publicationAskOwnerToRepublish": {
-    "description": "Says what a visitor can do about a publication that needs a newer ArDrive."
+  "publicationErrorCode": "錯誤代碼：{code}",
+  "@publicationErrorCode": {
+    "description": "Small text on a publication's error screen, for whoever is asked for help.",
+    "placeholders": {"code": {"type": "String"}}
+  },
+  "publicationNeedsRepublishingNote": "它使用的舊版 ArDrive 無法讀取它。如果這是您的頁面，請重新發佈。其檔案是安全的。",
+  "@publicationNeedsRepublishingNote": {
+    "description": "Says why a publication must be published again, and that its files are safe."
   },
   "publicationOpenArDrive": "開啟 ArDrive",
   "@publicationOpenArDrive": {

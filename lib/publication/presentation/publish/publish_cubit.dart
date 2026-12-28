@@ -250,8 +250,9 @@ class PublishCubit extends Cubit<PublishState> {
       // An app lists files by path, not by the page's catalog.
       final summary = isApp ? null : _contents!.summarize();
       // A page is pinned to the release it is published against: one that
-      // can't open pages would make a page that never opens.
-      if (!_release!.opensPages) {
+      // can't open pages, or can't read the snapshot this build writes,
+      // would make a page that never opens. An app has no snapshot.
+      if (!_release!.opensPages || (!isApp && !_release!.opensSnapshots)) {
         emit(PublishState(
           stage: PublishStage.blocked,
           blocked: PublishBlock.needsRelease,
