@@ -7,13 +7,14 @@ import 'package:equatable/equatable.dart';
 class PublicationStats extends Equatable {
   const PublicationStats({required this.fileCount, required this.totalSize});
 
-  /// The files [contents] lists, and their total size.
+  /// The files [contents] lists, and their total size, pins aside.
   factory PublicationStats.of(PublicationContents contents) {
     var count = 0;
     var size = 0;
     for (final file in contents.files) {
       count++;
-      size += file.size;
+      // As in the drives list, a pin takes up no size.
+      if (file.pinnedDataOwnerAddress == null) size += file.size;
     }
     return PublicationStats(fileCount: count, totalSize: size);
   }

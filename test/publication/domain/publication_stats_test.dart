@@ -1,4 +1,5 @@
 import 'package:ardrive/publication/domain/publication_config.dart';
+import 'package:ardrive/publication/domain/publication_scope.dart';
 import 'package:ardrive/publication/domain/publication_stats.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:drift/drift.dart' show Value;
@@ -85,6 +86,20 @@ void main() {
           db.driveDao, _config(const PublicationDriveScope())),
       const PublicationStats(fileCount: 2, totalSize: 110),
     );
+  });
+
+  test('a pin is a file that adds nothing to the size', () async {
+    await (db.update(db.fileEntries)..where((f) => f.id.equals('a1'))).write(
+        const FileEntriesCompanion(pinnedDataOwnerAddress: Value('somebody')));
+    final config = _config(const PublicationDriveScope());
+
+    expect(
+      await computePublicationStats(db.driveDao, config),
+      const PublicationStats(fileCount: 2, totalSize: 10),
+    );
+    final summary =
+        (await PublicationContents.load(db.driveDao, config)).summarize();
+    expect((summary.fileCount, summary.totalSize), (2, 10));
   });
 
   test('a folder publication counts its folder only', () async {
