@@ -21,6 +21,7 @@ class FolderPickerBody extends StatelessWidget {
     required this.onOpenFolder,
     required this.onBack,
     this.onCreateFolder,
+    this.folderName,
     this.enabled = true,
   });
 
@@ -34,6 +35,10 @@ class FolderPickerBody extends StatelessWidget {
   /// Null leaves out the Create folder button, where a new, empty folder is no
   /// use.
   final VoidCallback? onCreateFolder;
+
+  /// The folder in view, named beside Back. Null where the dialog already
+  /// names it, or always opens at the top.
+  final String? folderName;
   final bool enabled;
 
   /// The most the list is tall; a short window gets less.
@@ -127,34 +132,52 @@ class FolderPickerBody extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (!atRoot)
-          Semantics(
-            button: true,
-            container: true,
-            excludeSemantics: true,
-            label: l10n.back,
-            onTap: enabled ? onBack : null,
-            child: ArDriveFocusable(
-              onActivate: enabled ? onBack : null,
-              child: ArDriveClickArea(
-                showCursor: enabled,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: enabled ? onBack : null,
-                  child: Padding(
-                    padding:
-                        const EdgeInsets.symmetric(vertical: ArDriveSpacing.xs),
-                    child: Row(children: [
-                      ArDriveIcons.arrowLeft(
-                        size: 18,
-                        color: colorTokens.iconMid,
+          Row(
+            children: [
+              Semantics(
+                button: true,
+                container: true,
+                excludeSemantics: true,
+                label: l10n.back,
+                onTap: enabled ? onBack : null,
+                child: ArDriveFocusable(
+                  onActivate: enabled ? onBack : null,
+                  child: ArDriveClickArea(
+                    showCursor: enabled,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: enabled ? onBack : null,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            vertical: ArDriveSpacing.xs),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          ArDriveIcons.arrowLeft(
+                            size: 18,
+                            color: colorTokens.iconMid,
+                          ),
+                          const SizedBox(width: ArDriveSpacing.xs),
+                          Text(l10n.back, style: rowStyle(enabled: true)),
+                        ]),
                       ),
-                      const SizedBox(width: ArDriveSpacing.xs),
-                      Text(l10n.back, style: rowStyle(enabled: true)),
-                    ]),
+                    ),
                   ),
                 ),
               ),
-            ),
+              if (folderName != null) ...[
+                const SizedBox(width: ArDriveSpacing.md),
+                Expanded(
+                  child: Text(
+                    folderName!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: typography.paragraphLarge(
+                      color: colorTokens.textHigh,
+                      fontWeight: ArFontWeight.semiBold,
+                    ),
+                  ),
+                ),
+              ],
+            ],
           ),
         SizedBox(
           height: listHeight,

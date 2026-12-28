@@ -3,6 +3,7 @@ import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/entities/entities.dart';
 import 'package:ardrive/entities/profile_types.dart';
 import 'package:ardrive/models/models.dart';
+import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
 import 'package:ardrive/services/arconnect/arconnect_prompt.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
@@ -387,6 +388,99 @@ void main() {
         errors: () => const <Object>[],
         verify: (_) => nothingWasWritten(),
       );
+    });
+
+    group('where it opens', () {
+      setUp(FsEntryMoveBloc.forgetDestinations);
+      tearDown(FsEntryMoveBloc.forgetDestinations);
+
+      FsEntryMoveBloc build(List<ArDriveDataTableItem> items) =>
+          FsEntryMoveBloc(
+            crypto: ArDriveCrypto(),
+            arweave: arweave,
+            turboUploadService: turboUploadService,
+            syncCubit: syncBloc,
+            driveId: driveId,
+            driveDao: driveDao,
+            profileCubit: profileCubit,
+            selectedItems: items,
+            platform: FakePlatform(operatingSystem: 'android'),
+          );
+
+      ArDriveDataTableItem fileIn(String folderId) =>
+          createMockFileDataTableItem(
+            driveId: driveId,
+            name: 'nothing-like-it.txt',
+            parentFolderId: folderId,
+          );
+
+      Future<String> opensIn(List<ArDriveDataTableItem> items) async {
+        final bloc = build(items)..add(const FsEntryMoveInitial());
+        final state = await bloc.stream
+            .firstWhere((state) => state is FsEntryMoveLoadSuccess);
+        await bloc.close();
+        return (state as FsEntryMoveLoadSuccess).viewingFolder.folder.id;
+      }
+
+      Future<void> addFolder(String id, String? parent,
+              {bool isGhost = false}) =>
+          db.into(db.folderEntries).insert(
+                FolderEntriesCompanion.insert(
+                  id: id,
+                  driveId: driveId,
+                  parentFolderId: Value(parent),
+                  name: id,
+                  isGhost: Value(isGhost),
+                  isHidden: const Value(false),
+                  path: '',
+                ),
+              );
+
+      Future<void> moveTo(String folderId) async {
+        final bloc = build([]);
+        final done =
+            bloc.stream.firstWhere((state) => state is FsEntryMoveSuccess);
+        bloc.add(FsEntryMoveSubmit(
+          folderInView:
+              await driveDao.folderById(folderId: folderId).getSingle(),
+          showHiddenItems: false,
+        ));
+        await done;
+        await bloc.close();
+      }
+
+      test('in the folder the items are in', () async {
+        expect(await opensIn([fileIn(nestedFolderId)]), nestedFolderId);
+      });
+
+      test('then in the folder last moved to', () async {
+        await addFolder('deep', nestedFolderId);
+        await moveTo('deep');
+        expect(await opensIn([fileIn(conflictTestFolderId)]), 'deep');
+      });
+
+      test('not in, or under, a folder being moved', () async {
+        await addFolder('deep', nestedFolderId);
+        await moveTo('deep');
+        expect(
+          await opensIn([
+            createMockFolderDataTableItem(
+              driveId: driveId,
+              name: nestedFolderId,
+              folderId: nestedFolderId,
+              parentFolderId: rootFolderId,
+            ),
+          ]),
+          rootFolderId,
+        );
+      });
+
+      test('at the top when the folder has no way back up', () async {
+        await addFolder('ghost', rootFolderId, isGhost: true);
+        await addFolder('under-ghost', 'ghost');
+        expect(await opensIn([fileIn('under-ghost')]), rootFolderId);
+        expect(await opensIn([fileIn('never-found')]), rootFolderId);
+      });
     });
 
     group('a name conflict names the destination', () {

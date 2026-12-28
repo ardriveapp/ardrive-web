@@ -577,7 +577,7 @@ class NewButton extends StatelessWidget {
     String? disabledTooltip,
   }) =>
       ArDriveNewButtonItem(
-        name: appLocalizationsOf(context).pinOrImport,
+        name: appLocalizationsOf(context).newPin,
         icon: ArDriveIcons.pinWithCircle(
           size: defaultIconSize,
         ).copyWith(glyphSize: _edgeToEdgeGlyphSize),
