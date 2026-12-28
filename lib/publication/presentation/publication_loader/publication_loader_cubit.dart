@@ -99,6 +99,11 @@ class PublicationLoaderCubit extends Cubit<PublicationLoaderState> {
   /// A private page, once open: what the sealed block said.
   OpenedPage? _opened;
 
+  /// The publication key this page last opened with, kept when its settings
+  /// are read again: they may name another sealed block, which [_opened] says
+  /// nothing about, but the same key usually opens it.
+  Uint8List? _openedKey;
+
   /// Whether this tab remembers the key the private page opened with.
   bool _remembered = false;
 
@@ -137,6 +142,7 @@ class PublicationLoaderCubit extends Cubit<PublicationLoaderState> {
     emit(const PublicationLoadingSettings());
     _settingsSigned = null;
     _partsBound = true;
+    _opened = null;
 
     final PublicationConfig config;
     try {
@@ -360,7 +366,7 @@ class PublicationLoaderCubit extends Cubit<PublicationLoaderState> {
     // before it was read again past the caches. None is ever tried as a
     // password, so a stale one costs nothing.
     final remembered = await _keySession.read(sealed.publicationId);
-    final openedWith = _opened?.publicationKey;
+    final openedWith = _openedKey;
     for (final (key, isRemembered) in [
       (_linkKey, false),
       (remembered, true),
@@ -402,6 +408,7 @@ class PublicationLoaderCubit extends Cubit<PublicationLoaderState> {
   /// under the catalog's own key.
   Future<void> _openCatalog(PublicationConfig locked, OpenedPage opened) async {
     _opened = opened;
+    _openedKey = opened.publicationKey;
     final block = opened.block;
     final config = locked.opened(rootFolderId: block.rootFolderId);
     _config = config;
