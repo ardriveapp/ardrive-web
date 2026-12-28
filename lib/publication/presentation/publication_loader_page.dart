@@ -100,7 +100,8 @@ class _Frame extends StatelessWidget {
         ],
         const SizedBox(height: 24),
         switch (state) {
-          PublicationFailed(:final failure) => _Failure(failure: failure),
+          PublicationFailed(:final failure, :final code) =>
+            _Failure(failure: failure, code: code),
           final PublicationNeedsKey locked => _Unlock(state: locked),
           _ => _Progress(state: state),
         },
@@ -217,9 +218,10 @@ class _Progress extends StatelessWidget {
 }
 
 class _Failure extends StatelessWidget {
-  const _Failure({required this.failure});
+  const _Failure({required this.failure, this.code});
 
   final PublicationFailure failure;
+  final String? code;
 
   @override
   Widget build(BuildContext context) {
@@ -241,8 +243,8 @@ class _Failure extends StatelessWidget {
           strings.publicationDataFailedChecks,
         ),
       PublicationFailure.needsNewerViewer => (
-          strings.publicationNeedsNewerArDrive,
-          strings.publicationAskOwnerToRepublish,
+          strings.publicationNeedsRepublishing,
+          strings.publicationNeedsRepublishingNote,
         ),
     };
     final retry = failure == PublicationFailure.snapshotUnavailable;
@@ -264,6 +266,14 @@ class _Failure extends StatelessWidget {
           textAlign: TextAlign.center,
           style: typography.paragraphNormal(color: colors.textLow),
         ),
+        if (code != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            strings.publicationErrorCode(code!),
+            textAlign: TextAlign.center,
+            style: typography.paragraphSmall(color: colors.textLow),
+          ),
+        ],
         const SizedBox(height: 24),
         ArDriveButtonNew(
           size: ArDriveButtonSize.large,

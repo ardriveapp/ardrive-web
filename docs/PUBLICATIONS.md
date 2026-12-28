@@ -388,8 +388,16 @@ One frame, a heading, one sentence, one action:
 |---|---|---|---|
 | `publication.json` missing or unreadable | This page can't be opened | Its settings are missing or damaged. | Open ArDrive |
 | Snapshot can't be fetched | This page can't load right now | The gateway didn't return its files. Try again in a minute. | Try again |
-| Snapshot rejected: signed by someone else than `publication.json`'s owner, or refused by the importer | This page can't be opened | Its data didn't pass ArDrive's checks. | Open ArDrive |
-| Viewer older than `publication.json`'s version | This page needs a newer ArDrive | Ask its owner to republish it. | Open ArDrive |
+| Snapshot rejected: signed by someone else than `publication.json`'s owner, or refused by the importer | This page can't be opened | Its data didn't pass ArDrive's checks. If it's yours, publish it again. (With the importer's code, small.) | Open ArDrive |
+| Viewer older than `publication.json`'s version, or than its snapshot's format | This page needs to be published again | It opens with an older ArDrive that can't read it. If it's yours, publish it again. Its files are safe. | Open ArDrive |
+
+A gateway caches each path of a name on its own, for an hour or more, so just
+after a page is published again it can serve the settings of one version with
+the snapshot of another. When the transaction the gateway says it served
+(`x-ar-io-data-id`) isn't the one the settings name, the viewer reads the whole
+page once more with a `?v=` query, which is a cache entry of its own. If the
+parts still don't match and the snapshot is refused, the page can be tried
+again.
 
 A rejected page shows ArDrive's icon and the generic sentence only: no title,
 icon or display name from its `publication.json`, which is not trusted.
@@ -801,6 +809,16 @@ loader, and the private app option is offered only when the release lists it), a
 when the release lists version 2 or later; otherwise it reads "Available after
 the next ArDrive release". Delivery: once a production release carries the
 marker, bump `staging.json`'s pinned viewer and its `configVersion`.
+
+The marker also names the drive state format the release reads
+(`"driveStateVersion": "0.3"`, held equal to `DriveStateFormatVersion.current`
+by a test). A drive or folder page is published only against a release that
+reads the format this build writes: the page keeps that release for ever, and
+with an older one it never opens. So **raising the drive state format needs a
+new staging viewer**: until `staging.json` pins a release that lists the new
+format, staging offers no drive or folder pages. Production needs nothing, since
+its release and its name move together. A release without the field counts as
+too old.
 
 The publish dialog also hashes the pinned release's loader files against its
 own copy and asks a witness, ArDrive's own second gateway (turbo-gateway.com or

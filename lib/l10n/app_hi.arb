@@ -4848,7 +4848,7 @@
   "@publicationSettingsDamaged": {
     "description": "Says why a publication can't be opened: its publication.json is missing or unreadable."
   },
-  "publicationDataFailedChecks": "इसका डेटा ArDrive की जांच में पास नहीं हुआ।",
+  "publicationDataFailedChecks": "इसका डेटा ArDrive की जांच में पास नहीं हुआ। अगर यह आपका है, तो इसे दोबारा पब्लिश करें।",
   "@publicationDataFailedChecks": {
     "description": "Says why a publication can't be opened: its list of files was refused."
   },
@@ -4860,13 +4860,18 @@
   "@publicationGatewayDidntReturnFiles": {
     "description": "Says why a publication can't load: the gateway didn't return its list of files."
   },
-  "publicationNeedsNewerArDrive": "इस पेज के लिए ArDrive का नया वर्शन चाहिए",
-  "@publicationNeedsNewerArDrive": {
+  "publicationNeedsRepublishing": "इस पेज को दोबारा पब्लिश करना होगा",
+  "@publicationNeedsRepublishing": {
     "description": "Heading of a publication's error screen when it was published for a newer version of ArDrive."
   },
-  "publicationAskOwnerToRepublish": "इसके मालिक से इसे दोबारा पब्लिश करने को कहें।",
-  "@publicationAskOwnerToRepublish": {
-    "description": "Says what a visitor can do about a publication that needs a newer ArDrive."
+  "publicationErrorCode": "गड़बड़ी का कोड: {code}",
+  "@publicationErrorCode": {
+    "description": "Small text on a publication's error screen, for whoever is asked for help.",
+    "placeholders": {"code": {"type": "String"}}
+  },
+  "publicationNeedsRepublishingNote": "यह ArDrive के पुराने वर्शन से खुलता है, जो इसे पढ़ नहीं सकता। अगर यह आपका है, तो इसे दोबारा पब्लिश करें। इसकी फ़ाइलें सुरक्षित हैं।",
+  "@publicationNeedsRepublishingNote": {
+    "description": "Says why a publication must be published again, and that its files are safe."
   },
   "publicationOpenArDrive": "ArDrive खोलें",
   "@publicationOpenArDrive": {
