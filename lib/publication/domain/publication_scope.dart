@@ -220,7 +220,7 @@ class PublicationSummary extends Equatable {
   });
 
   /// Files and folders the publication lists, below its top folder, and the
-  /// files' total size.
+  /// files' total size, pins aside.
   final int fileCount;
   final int folderCount;
   final int totalSize;
@@ -298,7 +298,7 @@ extension PublicationContentsSummary on PublicationContents {
             failed++;
           default:
             files++;
-            size += file.size;
+            if (file.pinnedDataOwnerAddress == null) size += file.size;
         }
       }
     }

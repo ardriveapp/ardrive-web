@@ -36,6 +36,7 @@ void main() {
     String fileId, {
     required int size,
     bool isHidden = false,
+    String? pinnedFrom,
   }) =>
       db.into(db.fileEntries).insert(
             FileEntriesCompanion.insert(
@@ -48,6 +49,7 @@ void main() {
               lastModifiedDate: DateTime(2024, 1, 1),
               path: '',
               isHidden: Value(isHidden),
+              pinnedDataOwnerAddress: Value(pinnedFrom),
             ),
           );
 
@@ -97,6 +99,22 @@ void main() {
       // The page reads absence as "nothing here yet", and decides separately
       // whether that means empty or never walked.
       expect(summaries.containsKey('drive-unsynced'), isFalse);
+    });
+
+    test('a pin is a file of the drive that takes up no size', () async {
+      await addDrive('drive-a');
+      await addDrive('drive-pins');
+      await addFile('drive-a', 'a1', size: 100);
+      await addFile('drive-a', 'a2', size: 900, pinnedFrom: 'somebody');
+      await addFile('drive-a', 'a3', size: 100, pinnedFrom: 'owner');
+      await addFile('drive-pins', 'p1', size: 900, pinnedFrom: 'somebody');
+
+      final summaries = await driveDao.driveContentSummaries();
+
+      expect(summaries['drive-a']!.fileCount, 3);
+      expect(summaries['drive-a']!.totalSize, 100);
+      expect(summaries['drive-pins']!.fileCount, 1);
+      expect(summaries['drive-pins']!.totalSize, 0);
     });
 
     test('a hidden file is still a file that was synced', () async {

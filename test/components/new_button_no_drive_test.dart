@@ -345,7 +345,7 @@ void main() {
         ),
       );
 
-      for (final action in ['New folder', 'New note', 'Import']) {
+      for (final action in ['New folder', 'New note', 'New pin']) {
         expect(tile(tester, action).isDisabled, isFalse, reason: action);
       }
     });
@@ -364,10 +364,10 @@ void main() {
         (tester) async {
       await pumpMenu(tester);
 
-      await tester.tap(find.text('Import'));
+      await tester.tap(find.text('New pin'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Import to'), findsOneWidget);
+      expect(find.text('Pin to'), findsOneWidget);
       final rows = tester
           .widgetList<DrivePickerRow>(find.byType(DrivePickerRow))
           .map((row) => row.title);
@@ -451,7 +451,7 @@ void main() {
         'Upload folder',
         'New folder',
         'New note',
-        'Import',
+        'New pin',
       ]) {
         expect(tile(tester, action).isDisabled, isTrue, reason: action);
       }
@@ -470,7 +470,7 @@ void main() {
       );
 
       expect(tile(tester, 'New folder').isDisabled, isTrue);
-      expect(tile(tester, 'Import').isDisabled, isFalse);
+      expect(tile(tester, 'New pin').isDisabled, isFalse);
     });
   });
 
@@ -486,7 +486,7 @@ void main() {
         openDriveId: 'photos',
       );
 
-      for (final action in ['New folder', 'New note', 'Import']) {
+      for (final action in ['New folder', 'New note', 'New pin']) {
         expect(tile(tester, action).isDisabled, isTrue, reason: action);
       }
       expect(
@@ -533,7 +533,7 @@ void main() {
 
       expect(tile(tester, 'Upload files').isDisabled, isFalse);
       expect(tile(tester, 'Upload folder').isDisabled, isFalse);
-      expect(tile(tester, 'Import').isDisabled, isFalse);
+      expect(tile(tester, 'New pin').isDisabled, isFalse);
       for (final action in ['New folder', 'New note']) {
         expect(find.text(action), findsNothing, reason: action);
       }
@@ -582,7 +582,7 @@ void main() {
     await tester.tap(find.text('open me'));
     await tester.pumpAndSettle();
 
-    for (final action in ['Upload files', 'Upload folder', 'Import']) {
+    for (final action in ['Upload files', 'Upload folder', 'New pin']) {
       expect(tile(tester, action).isDisabled, isFalse, reason: action);
     }
   });
@@ -593,9 +593,9 @@ void main() {
     expect(readingTooltip(), findsNothing);
   });
 
-  /// Pinning and importing are one item, Import (Phil, 2026-12-21: what
-  /// Google calls it): New pin is gone, and it isn't an Advanced item.
-  testWidgets('the plus menu lists Import once, and no New pin',
+  /// Pinning and importing are one item, New pin (Phil, 2026-12-28: what
+  /// people are used to), and it isn't an Advanced item.
+  testWidgets('the plus menu lists New pin once, and no Import',
       (tester) async {
     final website = _drive(
       ownerAddress: fakeUserJson.walletAddress,
@@ -620,8 +620,8 @@ void main() {
     );
 
     expect(find.text('Advanced'), findsOneWidget);
-    expect(find.text('Import'), findsOneWidget);
-    expect(find.text('New pin'), findsNothing);
+    expect(find.text('New pin'), findsOneWidget);
+    expect(find.text('Import'), findsNothing);
     expect(find.text('Pin or import'), findsNothing);
   });
 
@@ -665,9 +665,9 @@ void main() {
             find.descendant(of: iconOf(name), matching: find.byType(Icon)))
         .size!;
 
-    expect(glyphOf('Import'), isNot(glyphOf('New deployment')));
+    expect(glyphOf('New pin'), isNot(glyphOf('New deployment')));
 
-    const edgeToEdge = ['New deployment', 'Import'];
+    const edgeToEdge = ['New deployment', 'New pin'];
     final names = [
       for (final t in tester.widgetList<ArDriveDropdownItemTile>(
           find.byType(ArDriveDropdownItemTile)))

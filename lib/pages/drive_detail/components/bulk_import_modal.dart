@@ -512,7 +512,7 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
                         ),
                       );
                 },
-                title: l10n.importAction,
+                title: l10n.pinTreePin,
               ),
             ],
           );
@@ -529,7 +529,7 @@ class _BulkImportModalContentState extends State<_BulkImportModalContent> {
 
         return ArDriveStandardModalNew(
           width: kLargeDialogWidth,
-          title: l10n.pinOrImport,
+          title: l10n.newPin,
           content: Form(
             key: _formKey,
             child: Column(

@@ -511,7 +511,7 @@ void main() {
       'Upload files',
       'Upload a folder',
       'Create a folder',
-      'Import from Arweave',
+      'Pin from Arweave',
     ];
     for (final title in titles) {
       expect(find.text(title), findsOneWidget, reason: title);

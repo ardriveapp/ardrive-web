@@ -2850,7 +2850,11 @@ class DriveDao extends DatabaseAccessor<Database> with _$DriveDaoMixin {
   /// history has actually been walked - see `DriveListItem.size`.
   Future<Map<String, DriveContentSummary>> driveContentSummaries() async {
     final fileCount = fileEntries.id.count();
-    final totalSize = fileEntries.size.sum();
+    // A pin points at data that is already stored, like a shortcut on a
+    // desktop: it is one of the drive's files and takes up none of its size.
+    final totalSize = fileEntries.size.sum(
+      filter: fileEntries.pinnedDataOwnerAddress.isNull(),
+    );
 
     final query = selectOnly(fileEntries)
       ..addColumns([fileEntries.driveId, fileCount, totalSize])
@@ -3234,7 +3238,7 @@ class DriveContentSummary extends Equatable {
   /// no longer borrows its word.
   final int fileCount;
 
-  /// The sum of those files' sizes, in bytes.
+  /// The sum of those files' sizes, in bytes, pins aside.
   final int totalSize;
 
   @override

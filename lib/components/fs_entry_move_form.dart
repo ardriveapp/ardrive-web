@@ -268,6 +268,7 @@ class _FsEntryMoveFormState extends State<FsEntryMoveForm> {
                 folders: subFolders,
                 fileNames: step.viewingFolder.files.map((f) => f.name).toList(),
                 atRoot: step.viewingRootFolder,
+                folderName: step.viewingFolder.folder.name,
                 enabled: !busy,
                 isFolderEnabled: (f) =>
                     step.itemsToMove.where((item) => item.id == f.id).isEmpty,

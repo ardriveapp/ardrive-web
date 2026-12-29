@@ -16,6 +16,7 @@ import 'package:arweave/arweave.dart';
 import 'package:bloc_concurrency/bloc_concurrency.dart';
 import 'package:drift/drift.dart';
 import 'package:equatable/equatable.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_bloc/flutter_bloc.dart';
 // ignore: depend_on_referenced_packages
 import 'package:platform/platform.dart';
@@ -32,6 +33,13 @@ class FsEntryMoveBloc extends Bloc<FsEntryMoveEvent, FsEntryMoveState> {
   final DriveDao _driveDao;
   final ProfileCubit _profileCubit;
   final ArDriveCrypto _crypto;
+
+  /// The folder last moved to in each drive, until the app is reloaded:
+  /// filing many things into one deep folder starts there each time.
+  static final _lastDestinations = <String, String>{};
+
+  @visibleForTesting
+  static void forgetDestinations() => _lastDestinations.clear();
 
   FsEntryMoveBloc({
     required this.driveId,
@@ -75,8 +83,7 @@ class FsEntryMoveBloc extends Bloc<FsEntryMoveEvent, FsEntryMoveState> {
         }
 
         if (event is FsEntryMoveInitial) {
-          final drive = await _driveDao.driveById(driveId: driveId).getSingle();
-          await loadFolder(folderId: drive.rootFolderId, emit: emit);
+          await loadFolder(folderId: await _startFolderId(), emit: emit);
         }
 
         if (event is FsEntryMoveSubmit) {
@@ -96,6 +103,7 @@ class FsEntryMoveBloc extends Bloc<FsEntryMoveEvent, FsEntryMoveState> {
                 parentFolder: folderInView,
                 showHiddenItems: event.showHiddenItems,
               );
+              _lastDestinations[driveId] = folderInView.id;
               emit(const FsEntryMoveSuccess());
             } catch (err, stacktrace) {
               logger.e('Error moving items', err, stacktrace);
@@ -130,6 +138,7 @@ class FsEntryMoveBloc extends Bloc<FsEntryMoveEvent, FsEntryMoveState> {
               profile: profile,
               showHiddenItems: event.showHiddenItems,
             );
+            _lastDestinations[driveId] = folderInView.id;
             emit(const FsEntryMoveSuccess());
           } catch (err, stacktrace) {
             logger.e('Error moving items', err, stacktrace);
@@ -150,6 +159,47 @@ class FsEntryMoveBloc extends Bloc<FsEntryMoveEvent, FsEntryMoveState> {
       },
       transformer: restartable(),
     );
+  }
+
+  /// Where the dialog opens: the folder last moved to in this drive, else the
+  /// folder the items are in, else the drive's root.
+  Future<String> _startFolderId() async {
+    final drive = await _driveDao.driveById(driveId: driveId).getSingle();
+    final candidates = [
+      _lastDestinations[driveId],
+      _parentOf(_selectedItems.firstOrNull),
+    ];
+    for (final folderId in candidates) {
+      if (folderId != null && await _canStartIn(folderId, drive.rootFolderId)) {
+        return folderId;
+      }
+    }
+    return drive.rootFolderId;
+  }
+
+  static String? _parentOf(ArDriveDataTableItem? item) => switch (item) {
+        FileDataTableItem(:final parentFolderId) => parentFolderId,
+        FolderDataTableItem(:final parentFolderId) => parentFolderId,
+        _ => null,
+      };
+
+  /// Whether Back leads from [folderId] up to the root, through no folder that
+  /// is being moved (nothing moves into itself) and none whose own details
+  /// were never found.
+  Future<bool> _canStartIn(String folderId, String rootFolderId) async {
+    final moving = {for (final item in _selectedItems) item.id};
+    final seen = <String>{};
+    String? id = folderId;
+    while (id != null && seen.add(id)) {
+      if (moving.contains(id)) return false;
+      final folder = await _driveDao.folderById(folderId: id).getSingleOrNull();
+      if (folder == null || folder.driveId != driveId || folder.isGhost) {
+        return false;
+      }
+      if (id == rootFolderId) return true;
+      id = folder.parentFolderId;
+    }
+    return false;
   }
 
   Future<void> loadParentFolder({
