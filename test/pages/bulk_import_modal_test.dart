@@ -243,9 +243,8 @@ void main() {
       (tester) async {
     await open(tester, const BulkImportCancelled(numberOfFilesImported: 3));
 
-    expect(find.text('Import cancelled'), findsOneWidget);
-    expect(
-        find.text('3 files were imported before it stopped.'), findsOneWidget);
+    expect(find.text('Pinning stopped'), findsOneWidget);
+    expect(find.text('3 files were pinned before it stopped.'), findsOneWidget);
     expect(buttons(tester), ['Close']);
   });
 
@@ -278,7 +277,7 @@ void main() {
 
     expect(find.textContaining(RegExp('deployment', caseSensitive: false)),
         findsNothing);
-    expect(find.text('Import'), findsOneWidget);
+    expect(find.text('New pin'), findsOneWidget);
     expect(find.textContaining('“Photos”'), findsOneWidget);
     expect(find.text('ID or link'), findsOneWidget);
     expect(
@@ -309,8 +308,8 @@ void main() {
     );
 
     expect(tester.takeException(), isNull);
-    expect(find.text('40 files will be imported'), findsOneWidget);
-    final importButton = find.widgetWithText(ArDriveButtonNew, 'Import');
+    expect(find.text('40 files will be pinned'), findsOneWidget);
+    final importButton = find.widgetWithText(ArDriveButtonNew, 'Pin');
     expect(importButton, findsOneWidget);
     expect(tester.getBottomRight(importButton).dy, lessThanOrEqualTo(400));
   });
@@ -532,8 +531,7 @@ void main() {
       });
       await tester.pump();
 
-      expect(
-          find.textContaining("This file can't be imported."), findsOneWidget);
+      expect(find.textContaining("This file can't be used."), findsOneWidget);
       verifyNever(() => bloc.add(any()));
     });
 
@@ -570,7 +568,7 @@ void main() {
       expect(find.byType(ArDriveNotice), findsOneWidget);
       expect(
         find.text(
-            "This file can't be imported. Choose an Arweave manifest, a CSV export or a drive export."),
+            "This file can't be used. Choose an Arweave manifest, a CSV export or a drive export."),
         findsOneWidget,
       );
       // Not a dead end: the dialog stays, and the notice offers the picker.
@@ -607,7 +605,7 @@ void main() {
 
       expect(
         find.text(
-            'Open a public drive you can add files to, then import again.'),
+            'Open a public drive you can add files to, then pin again.'),
         findsOneWidget,
       );
       verifyNever(() => bloc.add(any()));

@@ -4848,7 +4848,7 @@
   "@publicationSettingsDamaged": {
     "description": "Says why a publication can't be opened: its publication.json is missing or unreadable."
   },
-  "publicationDataFailedChecks": "Sus datos no pasaron las comprobaciones de ArDrive.",
+  "publicationDataFailedChecks": "Sus datos no pasaron las comprobaciones de ArDrive. Si es tuya, vuelve a publicarla.",
   "@publicationDataFailedChecks": {
     "description": "Says why a publication can't be opened: its list of files was refused."
   },
@@ -4860,13 +4860,18 @@
   "@publicationGatewayDidntReturnFiles": {
     "description": "Says why a publication can't load: the gateway didn't return its list of files."
   },
-  "publicationNeedsNewerArDrive": "Esta página necesita una versión más reciente de ArDrive",
-  "@publicationNeedsNewerArDrive": {
+  "publicationNeedsRepublishing": "Hay que volver a publicar esta página",
+  "@publicationNeedsRepublishing": {
     "description": "Heading of a publication's error screen when it was published for a newer version of ArDrive."
   },
-  "publicationAskOwnerToRepublish": "Pide a su propietario que la vuelva a publicar.",
-  "@publicationAskOwnerToRepublish": {
-    "description": "Says what a visitor can do about a publication that needs a newer ArDrive."
+  "publicationErrorCode": "Código de error: {code}",
+  "@publicationErrorCode": {
+    "description": "Small text on a publication's error screen, for whoever is asked for help.",
+    "placeholders": {"code": {"type": "String"}}
+  },
+  "publicationNeedsRepublishingNote": "Se abre con una versión anterior de ArDrive que no puede leerla. Si es tuya, vuelve a publicarla. Sus archivos están a salvo.",
+  "@publicationNeedsRepublishingNote": {
+    "description": "Says why a publication must be published again, and that its files are safe."
   },
   "publicationOpenArDrive": "Abrir ArDrive",
   "@publicationOpenArDrive": {
@@ -8442,7 +8447,6 @@
   "deploymentFailedBody": "No se pudo subir el despliegue a Arweave.",
   "deploymentMaybeSentBody": "Es posible que la subida se haya enviado y pagado. Sincroniza la unidad para comprobarlo antes de crearlo de nuevo.",
   "deploymentWalletChanged": "Tu monedero cambió mientras se creaba el despliegue. No se subió nada.",
-  "importFromDeployment": "Importar",
   "importDeploymentIdLabel": "Manifiesto de Arweave o ID de unidad",
   "importEnterId": "Elige o suelta un archivo, o introduce un ID.",
   "importIdRequired": "Introduce un ID",
@@ -8451,19 +8455,18 @@
   "importResolving": "Resolviendo las rutas de los archivos",
   "importProgress": "{processed} de {total}",
   "importCreatingFolder": "Creando la carpeta {path}",
-  "importingFile": "Importando {name}",
+  "importingFile": "Fijando {name}",
   "importFilesFailed": "{count, plural, =1{Falló 1 archivo} other{Fallaron {count} archivos}}",
   "importConflictsTitle": "Los archivos ya existen",
   "importConflictsBody": "Estos archivos ya existen en esta carpeta:",
   "importConflictsQuestion": "¿Reemplazarlos?",
   "importReplace": "Reemplazar archivos",
   "importReviewTitle": "Revisar archivos",
-  "importReviewSummary": "{count, plural, =1{Se importará 1 archivo} other{Se importarán {count} archivos}}",
-  "importAction": "Importar",
-  "importCancelledTitle": "Importación cancelada",
-  "importCancelledBody": "{count, plural, =1{Se importó 1 archivo antes de detenerse.} other{Se importaron {count} archivos antes de detenerse.}}",
-  "importSuccessTitle": "Importación completada",
-  "importSuccessBody": "{count, plural, =1{1 archivo importado} other{{count} archivos importados}}",
+  "importReviewSummary": "{count, plural, =1{Se fijará 1 archivo} other{Se fijarán {count} archivos}}",
+  "importCancelledTitle": "Se detuvo la fijación",
+  "importCancelledBody": "{count, plural, =1{Se fijó 1 archivo antes de detenerse.} other{Se fijaron {count} archivos antes de detenerse.}}",
+  "importSuccessTitle": "Fijado",
+  "importSuccessBody": "{count, plural, =1{1 archivo fijado} other{{count} archivos fijados}}",
   "snapshotPreparing": "Preparando la instantánea",
   "snapshotFinishing": "Terminando la instantánea",
   "snapshotMayTakeAWhile": "Esto puede tardar un poco",
@@ -8523,19 +8526,19 @@
   "importErrorNotFound": "No se encontró ese manifiesto.",
   "importErrorNetwork": "No se pudo acceder al manifiesto. Comprueba tu conexión e inténtalo de nuevo.",
   "importErrorUnreadable": "No se pudo leer ese manifiesto.",
-  "importErrorNoFilesToReplace": "No hay archivos que reemplazar. Inicia la importación de nuevo.",
+  "importErrorNoFilesToReplace": "No hay archivos que reemplazar. Empieza de nuevo.",
   "importErrorReplaceFailed": "No se pudieron reemplazar los archivos. Inténtalo de nuevo.",
-  "importErrorImportFailed": "No se pudieron importar los archivos. Inténtalo de nuevo.",
-  "importErrorNothingImported": "No se importó ningún archivo. Revisa el manifiesto o el CSV e inténtalo de nuevo.",
-  "importErrorUnexpected": "Algo salió mal durante la importación. Inténtalo de nuevo.",
+  "importErrorImportFailed": "No se pudieron fijar los archivos. Inténtalo de nuevo.",
+  "importErrorNothingImported": "No se fijó ningún archivo. Revisa el manifiesto o el CSV e inténtalo de nuevo.",
+  "importErrorUnexpected": "Algo salió mal al fijar. Inténtalo de nuevo.",
   "importChooseFile": "Elegir archivo",
-  "importFileNotSupported": "No se puede importar este archivo. Elige un manifiesto de Arweave, una exportación CSV o una exportación de unidad.",
+  "importFileNotSupported": "No se puede usar este archivo. Elige un manifiesto de Arweave, una exportación CSV o una exportación de unidad.",
   "importDropOneFile": "Suelta un solo archivo a la vez.",
   "importFileCorrupt": "No se puede leer este archivo. Elige otro archivo.",
   "importFileNewerVersion": "Este archivo es de una versión más reciente de ArDrive. Actualiza la aplicación o elige otro archivo.",
-  "importNeedsPublicDrive": "Abre una unidad pública a la que puedas añadir archivos y vuelve a importar.",
+  "importNeedsPublicDrive": "Abre una unidad pública a la que puedas añadir archivos y vuelve a fijar.",
   "importFileCannotOpen": "Esta clave de unidad no puede abrir el archivo, o el archivo fue modificado. Revisa la clave o elige otro archivo.",
-  "importFileUnusable": "No se puede importar este archivo. Cierra esto y elige otro archivo.",
+  "importFileUnusable": "No se puede usar este archivo. Cierra esto y elige otro archivo.",
   "snapshotRefusedSyncSkipped": "La última sincronización no pudo leer {count, plural, =1{1 cambio} other{{count} cambios}} de esta unidad. Sincroniza de nuevo para intentarlo, o continúa de todos modos. Puede que falten algunos archivos o carpetas, o que no estén al día, en esta instantánea.",
   "publishBlockedSkipped": "La última sincronización no pudo leer {count, plural, =1{1 cambio} other{{count} cambios}} de esta unidad. Sincroniza de nuevo para intentarlo, o continúa de todos modos. Puede que falten algunos archivos o carpetas, o que no estén al día, en esta página.",
   "continueAnyway": "Continuar de todos modos",
@@ -8886,7 +8889,7 @@
   "@pinTreeDone": {"description": "Once the pin is saved."},
   "pinTreeOpenFolder": "Abrir carpeta",
   "@pinTreeOpenFolder": {"description": "Opens the folder a pin made."},
-  "pinTreeStopped": "Se detuvo el pin",
+  "pinTreeStopped": "Se detuvo la fijación",
   "@pinTreeStopped": {"description": "Title when saving the pin failed."},
   "pinTreePartsSaved": "Se guardaron {posted} de {total} partes. Inténtalo de nuevo para terminar.",
   "@pinTreePartsSaved": {"description": "Saving stopped after some parts: trying again saves the rest."},
@@ -8910,8 +8913,7 @@
   "snapshotItemsNotLocated": "{count, plural, =1{1 elemento aún se está indexando en Arweave. Está en la instantánea, y una instantánea posterior puede añadir su ubicación exacta.} other{{count} elementos aún se están indexando en Arweave. Están en la instantánea, y una instantánea posterior puede añadir sus ubicaciones exactas.}}",
   "exportFolderTitle": "Exportar carpeta",
   "exportListNote": "Guarda una lista de los archivos, no los archivos en sí. Para obtener los archivos, usa Descargar.",
-  "importTo": "Importar en",
-  "importHere": "Importar aquí",
+  "pinTo": "Fijar en",
   "exportDriveTitle": "Exportar unidad",
   "exportFormatDriveFile": "Exportación de la unidad (.sqlite)",
   "exportFormatDriveFileBody": "Las carpetas de la unidad y los detalles de sus archivos.",
@@ -8924,7 +8926,6 @@
   "exportingTitle": "Exportando",
   "exportLocatingBody": "Buscando dónde está guardado cada elemento.",
   "exportItemsNotLocated": "{count, plural, =1{1 elemento aún se está indexando en Arweave. Está en la exportación, y una exportación posterior puede añadir su ubicación exacta.} other{{count} elementos aún se están indexando en Arweave. Están en la exportación, y una exportación posterior puede añadir sus ubicaciones exactas.}}",
-  "pinOrImport": "Importar",
   "pinOrImportBody": "Fija en “{folder}” archivos que ya están en Arweave. No se vuelve a subir nada.",
   "pinOrImportIdLabel": "ID o enlace",
   "pinOrImportIdHelp": "Un archivo, carpeta, unidad o manifiesto de Arweave",

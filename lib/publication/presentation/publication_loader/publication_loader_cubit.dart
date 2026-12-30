@@ -1,6 +1,7 @@
 import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/drive_state/data/drive_state_discovery.dart';
 import 'package:ardrive/drive_state/data/drive_state_import.dart';
+import 'package:ardrive/drive_state/domain/drive_state_outcome.dart';
 import 'package:ardrive/drive_state/domain/drive_state_protection.dart';
 import 'package:ardrive/publication/data/publication_source.dart';
 import 'package:ardrive/publication/domain/publication_config.dart';
@@ -98,6 +99,11 @@ class PublicationLoaderCubit extends Cubit<PublicationLoaderState> {
   /// A private page, once open: what the sealed block said.
   OpenedPage? _opened;
 
+  /// The publication key this page last opened with, kept when its settings
+  /// are read again: they may name another sealed block, which [_opened] says
+  /// nothing about, but the same key usually opens it.
+  Uint8List? _openedKey;
+
   /// Whether this tab remembers the key the private page opened with.
   bool _remembered = false;
 
@@ -113,9 +119,11 @@ class PublicationLoaderCubit extends Cubit<PublicationLoaderState> {
   /// Whether the gateway served [txId] for [path]: true when it said so,
   /// false when it didn't say, or served another transaction of the same
   /// owner (settings and part from two versions of a page, as a cache or a
-  /// name that just moved can give). Throws [_NotTheNamedPart] when it
-  /// served a transaction someone else signed: a page built around the
-  /// owner's real parts, where the owner check would prove nothing.
+  /// name that just moved can give) even past the caches. Throws
+  /// [_NotTheNamedPart] when it served a transaction someone else signed: a
+  /// page built around the owner's real parts, where the owner check would
+  /// prove nothing. Throws [_MixedVersions] the first time it serves two
+  /// versions, for [_guard] to read the page again past the caches.
   Future<bool> _bound(
       PublicationConfig config, String path, String txId) async {
     final served = _source.dataIdOf(path);
@@ -124,13 +132,17 @@ class PublicationLoaderCubit extends Cubit<PublicationLoaderState> {
     if (await _signedBy(config, served) == false) {
       throw _NotTheNamedPart(path, txId, served);
     }
+    if (!_source.isFresh) throw _MixedVersions(path, txId, served);
     return false;
   }
 
   Future<void> load() async {
+    // A page read past the caches once is read past them again.
+    if (_source.isFresh) _source.readFresh();
     emit(const PublicationLoadingSettings());
     _settingsSigned = null;
     _partsBound = true;
+    _opened = null;
 
     final PublicationConfig config;
     try {
@@ -301,6 +313,11 @@ class PublicationLoaderCubit extends Cubit<PublicationLoaderState> {
       PublicationConfig config, Future<void> Function() open) async {
     try {
       await open();
+    } on _MixedVersions catch (e) {
+      logger.i('Publication read again past the caches: $e');
+      if (isClosed) return;
+      _source.readFresh();
+      await load();
     } catch (e, stackTrace) {
       logger.e('Publication not opened', e, stackTrace);
       emit(PublicationFailed(PublicationFailure.snapshotUnavailable,
@@ -345,12 +362,15 @@ class PublicationLoaderCubit extends Cubit<PublicationLoaderState> {
     final page = readPrivatePublication(sealed.settings);
     final hasPassword = page.passwordSlot != null;
 
-    // A key: the link's, then this tab's. Neither is ever tried as a
+    // A key: the link's, then this tab's, then the one the page opened with
+    // before it was read again past the caches. None is ever tried as a
     // password, so a stale one costs nothing.
     final remembered = await _keySession.read(sealed.publicationId);
+    final openedWith = _openedKey;
     for (final (key, isRemembered) in [
       (_linkKey, false),
       (remembered, true),
+      (openedWith == null ? null : b64u(openedWith), false),
     ]) {
       if (key == null) continue;
       final OpenedPage opened;
@@ -388,6 +408,7 @@ class PublicationLoaderCubit extends Cubit<PublicationLoaderState> {
   /// under the catalog's own key.
   Future<void> _openCatalog(PublicationConfig locked, OpenedPage opened) async {
     _opened = opened;
+    _openedKey = opened.publicationKey;
     final block = opened.block;
     final config = locked.opened(rootFolderId: block.rootFolderId);
     _config = config;
@@ -551,7 +572,23 @@ class PublicationLoaderCubit extends Cubit<PublicationLoaderState> {
     );
     if (!result.isImported) {
       logger.w('Publication snapshot rejected: $result');
-      emit(_refused);
+      final served = _source.dataIdOf(path);
+      if (served != null && served != txId) {
+        // Settings and snapshot from two versions, still, past the caches:
+        // the gateway has not caught up with the newest one yet. Trying
+        // again starts over from the settings.
+        _config = null;
+        emit(const PublicationFailed(PublicationFailure.snapshotUnavailable));
+        return;
+      }
+      emit(PublicationFailed(
+        // The page pins its viewer for ever, so only publishing it again
+        // gives it one that reads its snapshot.
+        result.outcome == DriveStateOutcome.unknownVersion
+            ? PublicationFailure.needsNewerViewer
+            : PublicationFailure.snapshotRejected,
+        code: result.outcome.code,
+      ));
       return;
     }
 
@@ -597,6 +634,18 @@ String? publicationLinkKey(Uri page) {
 /// settings name, signed by someone other than their owner.
 class _NotTheNamedPart implements Exception {
   const _NotTheNamedPart(this.path, this.named, this.served);
+
+  final String path;
+  final String named;
+  final String served;
+
+  @override
+  String toString() => '$path is $served, not $named as the settings name';
+}
+
+/// Settings and a part from two versions of the owner's page.
+class _MixedVersions implements Exception {
+  const _MixedVersions(this.path, this.named, this.served);
 
   final String path;
   final String named;

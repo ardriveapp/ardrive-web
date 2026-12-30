@@ -4848,7 +4848,7 @@
   "@publicationSettingsDamaged": {
     "description": "Says why a publication can't be opened: its publication.json is missing or unreadable."
   },
-  "publicationDataFailedChecks": "其資料未通過 ArDrive 的檢查。",
+  "publicationDataFailedChecks": "其資料未通過 ArDrive 的檢查。如果這是您的頁面，請重新發佈。",
   "@publicationDataFailedChecks": {
     "description": "Says why a publication can't be opened: its list of files was refused."
   },
@@ -4860,13 +4860,18 @@
   "@publicationGatewayDidntReturnFiles": {
     "description": "Says why a publication can't load: the gateway didn't return its list of files."
   },
-  "publicationNeedsNewerArDrive": "此頁面需要更新版本的 ArDrive",
-  "@publicationNeedsNewerArDrive": {
+  "publicationNeedsRepublishing": "此頁面需要重新發佈",
+  "@publicationNeedsRepublishing": {
     "description": "Heading of a publication's error screen when it was published for a newer version of ArDrive."
   },
-  "publicationAskOwnerToRepublish": "請讓其擁有者重新發佈。",
-  "@publicationAskOwnerToRepublish": {
-    "description": "Says what a visitor can do about a publication that needs a newer ArDrive."
+  "publicationErrorCode": "錯誤代碼：{code}",
+  "@publicationErrorCode": {
+    "description": "Small text on a publication's error screen, for whoever is asked for help.",
+    "placeholders": {"code": {"type": "String"}}
+  },
+  "publicationNeedsRepublishingNote": "它使用的舊版 ArDrive 無法讀取它。如果這是您的頁面，請重新發佈。其檔案是安全的。",
+  "@publicationNeedsRepublishingNote": {
+    "description": "Says why a publication must be published again, and that its files are safe."
   },
   "publicationOpenArDrive": "開啟 ArDrive",
   "@publicationOpenArDrive": {
@@ -8442,7 +8447,6 @@
   "deploymentFailedBody": "無法將部署上載到 Arweave。",
   "deploymentMaybeSentBody": "上載可能已發送並已付費。再次建立前，請同步雲端硬碟進行確認。",
   "deploymentWalletChanged": "建立部署時您的錢包已變更。沒有上載任何內容。",
-  "importFromDeployment": "匯入",
   "importDeploymentIdLabel": "Arweave 清單或檔案盤 ID",
   "importEnterId": "選擇或拖放檔案，或輸入識別碼。",
   "importIdRequired": "請輸入識別碼",
@@ -8451,19 +8455,18 @@
   "importResolving": "正在解析檔案路徑",
   "importProgress": "{processed} / {total}",
   "importCreatingFolder": "正在建立資料夾 {path}",
-  "importingFile": "正在匯入 {name}",
+  "importingFile": "正在固定 {name}",
   "importFilesFailed": "{count, plural, other{{count} 個檔案失敗}}",
   "importConflictsTitle": "檔案已存在",
   "importConflictsBody": "此資料夾中已有這些檔案：",
   "importConflictsQuestion": "要取代它們嗎？",
   "importReplace": "取代檔案",
   "importReviewTitle": "檢查檔案",
-  "importReviewSummary": "{count, plural, other{將匯入 {count} 個檔案}}",
-  "importAction": "匯入",
-  "importCancelledTitle": "匯入已取消",
-  "importCancelledBody": "{count, plural, other{停止前已匯入 {count} 個檔案。}}",
-  "importSuccessTitle": "匯入完成",
-  "importSuccessBody": "{count, plural, other{已匯入 {count} 個檔案}}",
+  "importReviewSummary": "{count, plural, other{將固定 {count} 個檔案}}",
+  "importCancelledTitle": "固定已停止",
+  "importCancelledBody": "{count, plural, other{停止前已固定 {count} 個檔案。}}",
+  "importSuccessTitle": "已固定",
+  "importSuccessBody": "{count, plural, other{已固定 {count} 個檔案}}",
   "snapshotPreparing": "正在準備快照",
   "snapshotFinishing": "正在完成快照",
   "snapshotMayTakeAWhile": "這可能需要一些時間",
@@ -8523,19 +8526,19 @@
   "importErrorNotFound": "找不到該清單。",
   "importErrorNetwork": "無法存取該清單。請檢查網絡連線後再試。",
   "importErrorUnreadable": "無法讀取該清單。",
-  "importErrorNoFilesToReplace": "沒有可取代的檔案。請重新開始匯入。",
+  "importErrorNoFilesToReplace": "沒有可取代的檔案。請重新開始。",
   "importErrorReplaceFailed": "無法取代檔案。請再試一次。",
-  "importErrorImportFailed": "無法匯入檔案。請再試一次。",
-  "importErrorNothingImported": "未有匯入任何檔案。請檢查清單或 CSV 後再試。",
-  "importErrorUnexpected": "匯入時出錯。請再試一次。",
+  "importErrorImportFailed": "無法固定檔案。請再試一次。",
+  "importErrorNothingImported": "未有固定任何檔案。請檢查清單或 CSV 後再試。",
+  "importErrorUnexpected": "固定時出錯。請再試一次。",
   "importChooseFile": "選擇檔案",
-  "importFileNotSupported": "無法匯入此檔案。請選擇 Arweave 清單、CSV 匯出檔案或檔案盤匯出檔案。",
+  "importFileNotSupported": "無法使用此檔案。請選擇 Arweave 清單、CSV 匯出檔案或檔案盤匯出檔案。",
   "importDropOneFile": "每次只可拖放一個檔案。",
   "importFileCorrupt": "無法讀取此檔案。請選擇其他檔案。",
   "importFileNewerVersion": "此檔案來自較新版本的 ArDrive。請更新應用程式或選擇其他檔案。",
-  "importNeedsPublicDrive": "請開啟一個可以加入檔案的公開檔案盤，然後重新匯入。",
+  "importNeedsPublicDrive": "請開啟一個可以加入檔案的公開檔案盤，然後重新固定。",
   "importFileCannotOpen": "此 Drive Key 無法開啟該檔案，或檔案已被更改。請檢查 Key 或選擇其他檔案。",
-  "importFileUnusable": "無法匯入此檔案。請關閉此視窗並選擇其他檔案。",
+  "importFileUnusable": "無法使用此檔案。請關閉此視窗並選擇其他檔案。",
   "snapshotRefusedSyncSkipped": "上次同步無法讀取此雲端硬碟中的{count, plural, other{{count}項更改}}。可重新同步再試，或仍然繼續。此快照中的部分檔案或資料夾可能缺失或不是最新版本。",
   "publishBlockedSkipped": "上次同步無法讀取此雲端硬碟中的{count, plural, other{{count}項更改}}。可重新同步再試，或仍然繼續。此頁面上的部分檔案或資料夾可能缺失或不是最新版本。",
   "continueAnyway": "仍然繼續",
@@ -8910,8 +8913,7 @@
   "snapshotItemsNotLocated": "{count, plural, =1{1 個項目仍在 Arweave 上建立索引。它已在快照中，之後的快照可以加入其確切位置。} other{{count} 個項目仍在 Arweave 上建立索引。它們已在快照中，之後的快照可以加入其確切位置。}}",
   "exportFolderTitle": "輸出資料夾",
   "exportListNote": "儲存嘅係檔案清單，唔係檔案本身。要攞檔案，請用「下載」。",
-  "importTo": "匯入到",
-  "importHere": "匯入到呢度",
+  "pinTo": "固定到",
   "exportDriveTitle": "輸出檔案盤",
   "exportFormatDriveFile": "檔案盤輸出 (.sqlite)",
   "exportFormatDriveFileBody": "檔案盤嘅資料夾同檔案詳情。",
@@ -8924,7 +8926,6 @@
   "exportingTitle": "正在輸出",
   "exportLocatingBody": "正在查找每個項目嘅儲存位置。",
   "exportItemsNotLocated": "{count, plural, =1{1 個項目仍在 Arweave 上建立索引。它已匯出，之後的匯出可以加入其確切位置。} other{{count} 個項目仍在 Arweave 上建立索引。它們已匯出，之後的匯出可以加入其確切位置。}}",
-  "pinOrImport": "匯入",
   "pinOrImportBody": "將已在 Arweave 上的檔案固定到「{folder}」。不會重新上載任何內容。",
   "pinOrImportIdLabel": "ID 或連結",
   "pinOrImportIdHelp": "檔案、資料夾、檔案盤或 Arweave 清單",

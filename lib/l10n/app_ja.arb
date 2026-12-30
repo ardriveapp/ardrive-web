@@ -4848,7 +4848,7 @@
   "@publicationSettingsDamaged": {
     "description": "Says why a publication can't be opened: its publication.json is missing or unreadable."
   },
-  "publicationDataFailedChecks": "データがArDriveのチェックに通りませんでした。",
+  "publicationDataFailedChecks": "データがArDriveのチェックに通りませんでした。ご自身のページなら、もう一度公開してください。",
   "@publicationDataFailedChecks": {
     "description": "Says why a publication can't be opened: its list of files was refused."
   },
@@ -4860,13 +4860,18 @@
   "@publicationGatewayDidntReturnFiles": {
     "description": "Says why a publication can't load: the gateway didn't return its list of files."
   },
-  "publicationNeedsNewerArDrive": "このページには新しいバージョンのArDriveが必要です",
-  "@publicationNeedsNewerArDrive": {
+  "publicationNeedsRepublishing": "このページはもう一度公開する必要があります",
+  "@publicationNeedsRepublishing": {
     "description": "Heading of a publication's error screen when it was published for a newer version of ArDrive."
   },
-  "publicationAskOwnerToRepublish": "所有者に再公開を依頼してください。",
-  "@publicationAskOwnerToRepublish": {
-    "description": "Says what a visitor can do about a publication that needs a newer ArDrive."
+  "publicationErrorCode": "エラーコード: {code}",
+  "@publicationErrorCode": {
+    "description": "Small text on a publication's error screen, for whoever is asked for help.",
+    "placeholders": {"code": {"type": "String"}}
+  },
+  "publicationNeedsRepublishingNote": "このページを読み取れない古いバージョンのArDriveで開かれています。ご自身のページなら、もう一度公開してください。ファイルは安全です。",
+  "@publicationNeedsRepublishingNote": {
+    "description": "Says why a publication must be published again, and that its files are safe."
   },
   "publicationOpenArDrive": "ArDriveを開く",
   "@publicationOpenArDrive": {
@@ -8442,7 +8447,6 @@
   "deploymentFailedBody": "デプロイをArweaveにアップロードできませんでした。",
   "deploymentMaybeSentBody": "アップロードは送信され、支払いも済んでいる可能性があります。もう一度作成する前に、ドライブを同期して確認してください。",
   "deploymentWalletChanged": "デプロイの作成中にウォレットが変わりました。何もアップロードされていません。",
-  "importFromDeployment": "インポート",
   "importDeploymentIdLabel": "Arweaveマニフェストまたはドライブ ID",
   "importEnterId": "ファイルを選ぶかドロップするか、IDを入力してください。",
   "importIdRequired": "IDを入力してください",
@@ -8451,19 +8455,18 @@
   "importResolving": "ファイルパスを解決中",
   "importProgress": "{total}件中{processed}件",
   "importCreatingFolder": "フォルダー {path} を作成中",
-  "importingFile": "{name} をインポート中",
+  "importingFile": "{name} をピン留め中",
   "importFilesFailed": "{count, plural, other{{count}件のファイルが失敗しました}}",
   "importConflictsTitle": "ファイルはすでに存在します",
   "importConflictsBody": "次のファイルはこのフォルダーにすでにあります:",
   "importConflictsQuestion": "置き換えますか？",
   "importReplace": "ファイルを置き換える",
   "importReviewTitle": "ファイルを確認",
-  "importReviewSummary": "{count, plural, other{{count}件のファイルをインポートします}}",
-  "importAction": "インポート",
-  "importCancelledTitle": "インポートをキャンセルしました",
-  "importCancelledBody": "{count, plural, other{停止するまでに{count}件のファイルをインポートしました。}}",
-  "importSuccessTitle": "インポートが完了しました",
-  "importSuccessBody": "{count, plural, other{{count}件のファイルをインポートしました}}",
+  "importReviewSummary": "{count, plural, other{{count}件のファイルをピン留めします}}",
+  "importCancelledTitle": "ピン留めが止まりました",
+  "importCancelledBody": "{count, plural, other{停止するまでに{count}件のファイルをピン留めしました。}}",
+  "importSuccessTitle": "ピン留めしました",
+  "importSuccessBody": "{count, plural, other{{count}件のファイルをピン留めしました}}",
   "snapshotPreparing": "スナップショットを準備中",
   "snapshotFinishing": "スナップショットを仕上げ中",
   "snapshotMayTakeAWhile": "時間がかかる場合があります",
@@ -8523,19 +8526,19 @@
   "importErrorNotFound": "そのマニフェストが見つかりませんでした。",
   "importErrorNetwork": "マニフェストにアクセスできませんでした。接続を確認して、もう一度お試しください。",
   "importErrorUnreadable": "そのマニフェストを読み取れませんでした。",
-  "importErrorNoFilesToReplace": "置き換えるファイルがありません。インポートをやり直してください。",
+  "importErrorNoFilesToReplace": "置き換えるファイルがありません。最初からやり直してください。",
   "importErrorReplaceFailed": "ファイルを置き換えられませんでした。もう一度お試しください。",
-  "importErrorImportFailed": "ファイルをインポートできませんでした。もう一度お試しください。",
-  "importErrorNothingImported": "ファイルはインポートされませんでした。マニフェストまたはCSVを確認して、もう一度お試しください。",
-  "importErrorUnexpected": "インポート中に問題が発生しました。もう一度お試しください。",
+  "importErrorImportFailed": "ファイルをピン留めできませんでした。もう一度お試しください。",
+  "importErrorNothingImported": "ファイルはピン留めされませんでした。マニフェストまたはCSVを確認して、もう一度お試しください。",
+  "importErrorUnexpected": "ピン留め中に問題が発生しました。もう一度お試しください。",
   "importChooseFile": "ファイルを選択",
-  "importFileNotSupported": "このファイルはインポートできません。Arweaveマニフェスト、CSVのエクスポート、またはドライブのエクスポートを選んでください。",
+  "importFileNotSupported": "このファイルは使用できません。Arweaveマニフェスト、CSVのエクスポート、またはドライブのエクスポートを選んでください。",
   "importDropOneFile": "ファイルは一度に1つずつドロップしてください。",
   "importFileCorrupt": "このファイルは読み取れません。別のファイルを選んでください。",
   "importFileNewerVersion": "このファイルは新しいバージョンのArDriveのものです。アプリを更新するか、別のファイルを選んでください。",
-  "importNeedsPublicDrive": "ファイルを追加できる公開ドライブを開いてから、もう一度インポートしてください。",
+  "importNeedsPublicDrive": "ファイルを追加できる公開ドライブを開いてから、もう一度ピン留めしてください。",
   "importFileCannotOpen": "このドライブキーではファイルを開けないか、ファイルが変更されています。キーを確認するか、別のファイルを選んでください。",
-  "importFileUnusable": "このファイルはインポートできません。閉じて別のファイルを選んでください。",
+  "importFileUnusable": "このファイルは使用できません。閉じて別のファイルを選んでください。",
   "snapshotRefusedSyncSkipped": "前回の同期で、このドライブの{count, plural, other{{count}件の変更}}を読み取れませんでした。もう一度同期して試すか、このまま続行できます。このスナップショットでは、一部のファイルやフォルダが欠けているか、古いままの可能性があります。",
   "publishBlockedSkipped": "前回の同期で、このドライブの{count, plural, other{{count}件の変更}}を読み取れませんでした。もう一度同期して試すか、このまま続行できます。このページでは、一部のファイルやフォルダが欠けているか、古いままの可能性があります。",
   "continueAnyway": "このまま続行",
@@ -8910,8 +8913,7 @@
   "snapshotItemsNotLocated": "{count, plural, =1{1 件はまだ Arweave でインデックス作成中です。スナップショットには含まれており、正確な保存場所は後のスナップショットで追加できます。} other{{count} 件はまだ Arweave でインデックス作成中です。スナップショットには含まれており、正確な保存場所は後のスナップショットで追加できます。}}",
   "exportFolderTitle": "フォルダをエクスポート",
   "exportListNote": "ファイルそのものではなく、ファイルの一覧を保存します。ファイルを入手するには「ダウンロード」を使ってください。",
-  "importTo": "インポート先",
-  "importHere": "ここにインポート",
+  "pinTo": "ピン留め先",
   "exportDriveTitle": "ドライブをエクスポート",
   "exportFormatDriveFile": "ドライブのエクスポート (.sqlite)",
   "exportFormatDriveFileBody": "ドライブのフォルダとファイルの詳細。",
@@ -8924,7 +8926,6 @@
   "exportingTitle": "エクスポート中",
   "exportLocatingBody": "各アイテムの保存場所を確認しています。",
   "exportItemsNotLocated": "{count, plural, =1{1 件はまだ Arweave でインデックス作成中です。エクスポートには含まれており、正確な保存場所は後のエクスポートで追加できます。} other{{count} 件はまだ Arweave でインデックス作成中です。エクスポートには含まれており、正確な保存場所は後のエクスポートで追加できます。}}",
-  "pinOrImport": "インポート",
   "pinOrImportBody": "Arweaveにすでにあるファイルを「{folder}」にピン留めします。再アップロードはしません。",
   "pinOrImportIdLabel": "IDまたはリンク",
   "pinOrImportIdHelp": "ファイル、フォルダー、ドライブ、またはArweaveマニフェスト",

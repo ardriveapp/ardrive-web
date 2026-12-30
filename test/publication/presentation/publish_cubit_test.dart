@@ -3,6 +3,7 @@ import 'dart:convert' show jsonEncode;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:ardrive/drive_state/domain/drive_state_format_version.dart';
 import 'package:ardrive/core/crypto/crypto.dart' show ArDriveCrypto, DriveKey;
 import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/core/crypto/file_keys.dart';
@@ -306,6 +307,26 @@ void main() {
     await opens.load();
     expect(opens.state.stage, PublishStage.look);
     await opens.close();
+  });
+
+  test('a release that can\'t read the snapshot is never published against',
+      () async {
+    // The page would keep that release for ever, and never open.
+    for (final version in [null, const DriveStateFormatVersion(0, 2)]) {
+      when(() => repository.readRelease(any())).thenAnswer((_) async =>
+          PublicationRelease(
+              manifestId: _release,
+              manifest: const {},
+              indexHtml: '',
+              version: '3.0.0',
+              publicationVersion: 3,
+              driveStateVersion: version));
+      final c = cubit();
+      await c.load();
+      expect(c.state.blocked, PublishBlock.needsRelease, reason: '$version');
+      verifyNever(() => publisher.sizeOf(any()));
+      await c.close();
+    }
   });
 
   test('closing while the release is read emits nothing more', () async {

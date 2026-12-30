@@ -126,13 +126,17 @@ class PublicationReady extends PublicationLoaderState {
 /// `publication.json` has been read, so the screen can show the publication's title
 /// and icon.
 class PublicationFailed extends PublicationLoaderState {
-  const PublicationFailed(this.failure, {this.config});
+  const PublicationFailed(this.failure, {this.config, this.code});
 
   final PublicationFailure failure;
   final PublicationConfig? config;
 
+  /// Why the importer refused the page's data ([DriveStateOutcome.code]),
+  /// shown small for whoever is asked for help. Never anything the page says.
+  final String? code;
+
   @override
-  List<Object?> get props => [failure, config];
+  List<Object?> get props => [failure, config, code];
 }
 
 /// docs/PUBLICATIONS.md, "Error screens".
@@ -143,9 +147,11 @@ enum PublicationFailure {
   /// "This page can't load right now." The one failure worth retrying.
   snapshotUnavailable,
 
-  /// "This page can't be opened. Its data didn't pass ArDrive's checks."
+  /// "This page can't be opened. Its data didn't pass ArDrive's checks. If
+  /// it's yours, publish it again."
   snapshotRejected,
 
-  /// "This page needs a newer ArDrive."
+  /// "This page needs to be published again": its viewer is older than its
+  /// settings or its snapshot.
   needsNewerViewer,
 }

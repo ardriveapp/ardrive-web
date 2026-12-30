@@ -454,6 +454,100 @@ void main() {
     await cubit.close();
   });
 
+  test('read again past the caches, it opens without asking for the key twice',
+      () async {
+    // The catalog is served from another version once: the page was unlocked
+    // by hand by then, and its key was not to be remembered.
+    final page = await _Page.build();
+    final cubit = PublicationLoaderCubit(
+      source: PublicationSource(
+        pageUri: _pageUri,
+        client: MockClient((request) async {
+          final path = request.url.pathSegments.last;
+          final file = page.files[path]!;
+          final id = {
+            'publication.json': _settingsTx,
+            'sealed': _sealedTxId,
+            'catalog': request.url.queryParameters['v'] == null
+                ? 'OLDVERSION000000000000000000000000000000000'
+                : page.catalogTxId,
+          }[path]!;
+          return http.Response.bytes(
+              file is String ? utf8.encode(file) : file as List<int>, 200,
+              headers: {PublicationSource.dataIdHeader: id});
+        }),
+      ),
+      settingsPath: 'publication.json',
+      driveDao: db.driveDao,
+      importer: DriveStateImporter(db.driveDao),
+      ownerOf: (_) async => page.owner,
+      fileKeys: fileKeys,
+      keySession: SharedFileKeySession.page(
+        store: SessionKeyValueStore.inMemory(tab),
+      ),
+    );
+    await cubit.load();
+    expect(cubit.state, isA<PublicationNeedsKey>());
+    await cubit.unlock(b64u(_publicationKey), remember: false);
+    await expectOpened(cubit, page);
+    expect((cubit.state as PublicationReady).keyRemembered, isFalse);
+    expect((cubit.state as PublicationReady).ownerVerified, isTrue);
+    await cubit.close();
+  });
+
+  test('trying again after that opens the sealed block the settings name',
+      () async {
+    // The newer version's sealed block does not arrive at first: the list the
+    // older one opened to must not be shown under the newer settings.
+    final page = await _Page.build();
+    var sealedArrives = false;
+    final requests = <String>[];
+    final cubit = PublicationLoaderCubit(
+      source: PublicationSource(
+        pageUri: _pageUri,
+        client: MockClient((request) async {
+          final path = request.url.pathSegments.last;
+          final fresh = request.url.queryParameters['v'] != null;
+          requests.add(path);
+          if (fresh && path == 'sealed' && !sealedArrives) {
+            return http.Response('', 503);
+          }
+          final file = page.files[path]!;
+          return http.Response.bytes(
+              file is String ? utf8.encode(file) : file as List<int>, 200,
+              headers: {
+                PublicationSource.dataIdHeader: {
+                  'publication.json': _settingsTx,
+                  'sealed': _sealedTxId,
+                  'catalog': fresh
+                      ? page.catalogTxId
+                      : 'OLDVERSION000000000000000000000000000000000',
+                }[path]!,
+              });
+        }),
+      ),
+      settingsPath: 'publication.json',
+      driveDao: db.driveDao,
+      importer: DriveStateImporter(db.driveDao),
+      ownerOf: (_) async => page.owner,
+      fileKeys: fileKeys,
+      keySession: SharedFileKeySession.page(
+        store: SessionKeyValueStore.inMemory(tab),
+      ),
+    );
+    await cubit.load();
+    await cubit.unlock(b64u(_publicationKey), remember: false);
+    expect((cubit.state as PublicationFailed).failure,
+        PublicationFailure.snapshotUnavailable);
+
+    sealedArrives = true;
+    requests.clear();
+    await cubit.retry();
+    expect(requests, ['sealed', 'catalog']);
+    await expectOpened(cubit, page);
+    await cubit.close();
+  });
+
   test('a sealed block the gateway does not name opens unverified', () async {
     final page = await _Page.build();
     final cubit = loader(page, linkKey: b64u(_publicationKey), dataIds: {

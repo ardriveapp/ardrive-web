@@ -165,11 +165,11 @@ const WRITE = process.env.PIN_WRITE !== '0';
   };
   const openNewPin = async () => {
     await press('New');
-    await check('Import in the New menu', await until(() => has('Import')));
+    await check('New pin in the New menu', await until(() => has('New pin')));
     // T-01: the old item is gone.
     await check('no New file pin', !(await has('New file pin')));
-    await press('Import');
-    await check('Import opens', await until(() => has('ID or link')));
+    await press('New pin');
+    await check('New pin opens', await until(() => has('ID or link')));
   };
 
   await page.setViewportSize({ width: 1440, height: 900 });

@@ -100,6 +100,7 @@ class DriveListItem extends Equatable {
   final int? fileCount;
 
   /// The sum of those files' sizes in bytes, on the same terms as [fileCount].
+  /// A pin adds nothing: it points at data that is already stored.
   final int? totalSize;
 
   /// When this device last finished a sync covering this drive.

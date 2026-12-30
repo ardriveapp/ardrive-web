@@ -368,7 +368,8 @@ void main() {
         isA<PublicationLoadingSnapshot>(),
         isA<PublicationImporting>(),
         // A refused page shows nothing of its own settings.
-        const PublicationFailed(PublicationFailure.snapshotRejected),
+        const PublicationFailed(PublicationFailure.snapshotRejected,
+            code: 'owner-mismatch'),
       ],
     );
 
@@ -541,6 +542,115 @@ void main() {
       await cubit.load();
       final ready = cubit.state as PublicationReady;
       expect(ready.ownerVerified, isFalse);
+      await cubit.close();
+    });
+
+    group('two versions of a page, as caches serve them,', () {
+      const old = 'OLDVERSION000000000000000000000000000000000';
+
+      /// Serves [cached] on the plain paths, and [fresh] on any with a `v`.
+      PublicationLoaderCubit cachedLoader({
+        required Map<String, (Object, String)> cached,
+        required Map<String, (Object, String)> Function() fresh,
+        List<Uri>? requests,
+      }) =>
+          PublicationLoaderCubit(
+            source: PublicationSource(
+              pageUri: _pageUri,
+              client: MockClient((request) async {
+                requests?.add(request.url);
+                final served =
+                    request.url.queryParameters['v'] == null ? cached : fresh();
+                final (body, id) = served[request.url.pathSegments.last]!;
+                final headers = {PublicationSource.dataIdHeader: id};
+                return body is String
+                    ? http.Response(body, 200, headers: headers)
+                    : http.Response.bytes(body as List<int>, 200,
+                        headers: headers);
+              }),
+            ),
+            settingsPath: 'publication.json',
+            driveDao: db.driveDao,
+            importer: DriveStateImporter(db.driveDao),
+            ownerOf: (_) async => fixture.owner,
+          );
+
+      Map<String, (Object, String)> newest() => {
+            'publication.json': (
+              json.encode(fixture.publicationJson()),
+              _settingsTx
+            ),
+            'snapshot': (fixture.body, fixture.txId),
+          };
+      final garbage = Uint8List.fromList([1, 2, 3]);
+      String oldSettings() => json.encode(fixture.publicationJson()
+        ..['title'] = 'The old version'
+        ..['snapshot'] = {
+          'path': 'snapshot',
+          'txId': old,
+          'tags': fixture.tags,
+        });
+
+      test('are read again past the caches: an old snapshot', () async {
+        final requests = <Uri>[];
+        final cubit = cachedLoader(
+          cached: {...newest(), 'snapshot': (garbage, old)},
+          fresh: newest,
+          requests: requests,
+        );
+        await cubit.load();
+        final ready = cubit.state as PublicationReady;
+        expect(ready.ownerVerified, isTrue);
+        expect(
+          [for (final uri in requests) uri.queryParameters.containsKey('v')],
+          [false, false, true, true],
+          reason: 'settings and snapshot once each way',
+        );
+        await cubit.close();
+      });
+
+      test('are read again past the caches: old settings', () async {
+        final cubit = cachedLoader(
+          cached: {...newest(), 'publication.json': (oldSettings(), old)},
+          fresh: newest,
+        );
+        await cubit.load();
+        final ready = cubit.state as PublicationReady;
+        expect(ready.config.title, 'Fixture publication');
+        expect(ready.ownerVerified, isTrue);
+        await cubit.close();
+      });
+
+      test('that no reading brings together can be tried again', () async {
+        var caughtUp = false;
+        final mixed = {...newest(), 'snapshot': (garbage, old)};
+        final cubit = cachedLoader(
+          cached: mixed,
+          fresh: () => caughtUp ? newest() : mixed,
+        );
+        await cubit.load();
+        expect(cubit.state,
+            const PublicationFailed(PublicationFailure.snapshotUnavailable));
+        caughtUp = true;
+        await cubit.retry();
+        expect(cubit.state, isA<PublicationReady>());
+        await cubit.close();
+      });
+    });
+
+    test('a snapshot newer than the viewer says to publish it again', () async {
+      final cubit = loader(page(fixture.publicationJson()
+        ..['snapshot'] = {
+          'path': 'snapshot',
+          'txId': fixture.txId,
+          'tags': {...fixture.tags, 'State-Version': '0.99'},
+        }));
+      await cubit.load();
+      expect(
+        cubit.state,
+        const PublicationFailed(PublicationFailure.needsNewerViewer,
+            code: 'unknown-version'),
+      );
       await cubit.close();
     });
 

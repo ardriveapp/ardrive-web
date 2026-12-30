@@ -95,7 +95,7 @@ Future<void> chooseWhereToImport(BuildContext context) async {
 
   await showDrivePicker(
     context,
-    title: strings.importTo,
+    title: strings.pinTo,
     purpose: DrivePickerPurpose.upload,
     drives: uploadDestinations(
       ownedDrives: drivesState.userDrives,
@@ -104,7 +104,7 @@ Future<void> chooseWhereToImport(BuildContext context) async {
     showsPrivacy: true,
     sync: (drive) => syncCubit.startSyncForDrive(driveId: drive.id),
     syncRefusal: () => syncCubit.lastSingleSyncRefusal,
-    actionLabel: (_) => strings.importHere,
+    actionLabel: (_) => strings.pinTreePinHere,
     // Public: a manifest or CSV can only go into a public drive.
     onNewDrive: () => promptToCreateDrive(
       owner,
