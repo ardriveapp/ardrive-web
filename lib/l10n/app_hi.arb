@@ -5101,7 +5101,7 @@
   "@publishIconHint": {
     "description": "Image size hint."
   },
-  "publishCoverHint": "वैकल्पिक। 1600 x 400 पिक्सल सबसे अच्छा रहता है; फ़ोन में दोनों किनारे कट जाते हैं।",
+  "publishCoverHint": "वैकल्पिक। 1600 x 400 पिक्सल सबसे अच्छा रहता है। लोगो छोटा और बीच में रखें; किनारे कट जाते हैं।",
   "@publishCoverHint": {
     "description": "Image size hint."
   },
