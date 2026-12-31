@@ -5101,7 +5101,7 @@
   "@publishIconHint": {
     "description": "Image size hint."
   },
-  "publishCoverHint": "可选。建议 1600 x 400 像素；手机会裁剪两侧。",
+  "publishCoverHint": "可选。建议 1600 x 400 像素。徽标请缩小并居中；边缘会被裁剪。",
   "@publishCoverHint": {
     "description": "Image size hint."
   },

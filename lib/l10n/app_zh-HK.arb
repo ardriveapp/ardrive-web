@@ -5101,7 +5101,7 @@
   "@publishIconHint": {
     "description": "Image size hint."
   },
-  "publishCoverHint": "選填。建議 1600 x 400 像素；手機會裁剪兩側。",
+  "publishCoverHint": "選填。建議 1600 x 400 像素。標誌請縮小並置中；邊緣會被裁剪。",
   "@publishCoverHint": {
     "description": "Image size hint."
   },
