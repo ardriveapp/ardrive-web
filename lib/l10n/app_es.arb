@@ -5101,7 +5101,7 @@
   "@publishIconHint": {
     "description": "Image size hint."
   },
-  "publishCoverHint": "Opcional. Lo mejor son 1600 por 400 píxeles; los móviles recortan los lados.",
+  "publishCoverHint": "Opcional. Lo mejor son 1600 por 400 píxeles. Usa logotipos pequeños y centrados; los bordes se recortan.",
   "@publishCoverHint": {
     "description": "Image size hint."
   },

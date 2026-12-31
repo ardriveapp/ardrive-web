@@ -5101,7 +5101,7 @@
   "@publishIconHint": {
     "description": "Image size hint."
   },
-  "publishCoverHint": "任意。1600×400ピクセルがおすすめです。スマートフォンでは左右が切り取られます。",
+  "publishCoverHint": "任意。1600×400ピクセルがおすすめです。端は切り取られるため、ロゴは小さく中央に配置してください。",
   "@publishCoverHint": {
     "description": "Image size hint."
   },

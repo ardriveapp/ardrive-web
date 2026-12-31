@@ -252,8 +252,8 @@ void main() {
     await openMore(tester);
 
     expect(
-        find.text(
-            'Optional. Best at 1600 by 400 pixels; phones crop the sides.'),
+        find.text('Optional. Best at 1600 by 400 pixels. Keep logos small '
+            'and centered; the edges get cropped.'),
         findsOneWidget);
     expect(find.text('Optional. Square, at least 512 pixels wide.'),
         findsOneWidget);

@@ -4849,7 +4849,7 @@
   "@publishRemove": {"description": "Button: removes an image."},
   "publishIconHint": "Optional. Square, at least 512 pixels wide.",
   "@publishIconHint": {"description": "Image size hint."},
-  "publishCoverHint": "Optional. Best at 1600 by 400 pixels; phones crop the sides.",
+  "publishCoverHint": "Optional. Best at 1600 by 400 pixels. Keep logos small and centered; the edges get cropped.",
   "@publishCoverHint": {"description": "Image size hint."},
   "publishSocialHint": "Optional. Best at 1200 by 630 pixels.",
   "@publishSocialHint": {"description": "Image size hint."},
