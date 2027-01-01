@@ -444,7 +444,8 @@ void main() {
             parentFolderId: _appFolder,
             size: 2,
             lastModifiedDate: DateTime.utc(2026),
-            dateCreated: Value(DateTime.utc(2027)),
+            // After version 1, which is dated as it is inserted.
+            dateCreated: Value(DateTime.now().add(const Duration(minutes: 1))),
             metadataTxId: '${id}Meta2',
             dataTxId: '${id}Data2',
             action: RevisionAction.uploadNewVersion,
