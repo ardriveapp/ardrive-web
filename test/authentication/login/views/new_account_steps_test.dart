@@ -172,6 +172,18 @@ void main() {
       expect(continueEnabled(tester), isTrue);
     });
 
+    testWidgets(
+        'a wallet with public drives is told ArDrive can\'t recover the '
+        'password, not that it can\'t be changed', (tester) async {
+      // Account and security changes it.
+      await pump(tester, dialog(mnemonic: null, isNewUser: false));
+      expect(
+          find.text('We found your drives. Enter a password to encrypt your '
+              'private files. ArDrive can\'t recover it.'),
+          findsOneWidget);
+      expect(find.textContaining('be changed'), findsNothing);
+    });
+
     for (final isNewUser in [true, false]) {
       testWidgets(
           'a wallet chosen from Sign up gets the new-account rules '
