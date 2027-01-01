@@ -8760,7 +8760,7 @@
   "@changeDrivePasswordCurrent": {"description": "Change drive password: the label of the current password field."},
   "changeDrivePasswordNew": "新しいパスワード",
   "@changeDrivePasswordNew": {"description": "Change drive password: the label of the new password field."},
-  "changeDrivePasswordNote": "現在のパスワードで開くドライブはすべて新しいパスワードに変わります。すでに Arweave にあるファイルは、以前のパスワードとあなたのウォレットで引き続き読めます。",
+  "changeDrivePasswordNote": "現在のパスワードで開くドライブはすべて新しいパスワードに変わります。すでに Arweave にあるファイルは、以前のパスワードとお使いのウォレットで引き続き読めます。",
   "changeDrivePasswordOthersUseIt": "ほかのドライブは新しいパスワードを使います。",
   "changeDrivePasswordEarlierChange": "以前のパスワード変更がまだ完了していません。完了するには、同じ新しいパスワードを入力してください。",
   "changeDrivePasswordNeedsUnlock": "先にロックを解除してください",
