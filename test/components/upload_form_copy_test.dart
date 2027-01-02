@@ -280,6 +280,25 @@ void main() {
     );
   });
 
+  testWidgets('a large text size keeps the percentage inside the ring',
+      (tester) async {
+    await pump(
+      tester,
+      const MediaQuery(
+        data: MediaQueryData(textScaler: TextScaler.linear(3)),
+        child: Row(children: [CircularProgressWidget(progress: 1)]),
+      ),
+    );
+
+    expect(tester.getSize(find.byType(CircularProgressWidget)),
+        const Size(44, 44));
+    final ring = tester.getRect(find.byType(CircularProgressIndicator));
+    final label = tester.getRect(find.text('100%'));
+    expect(label.width, lessThanOrEqualTo(32.01));
+    expect(ring.contains(label.topLeft), isTrue);
+    expect(ring.contains(label.bottomRight), isTrue);
+  });
+
   testWidgets('the progress ring fits its row on a 320px screen',
       (tester) async {
     final task = FileBundleUploadTask(
@@ -320,7 +339,8 @@ void main() {
     when(() => cubit.state).thenReturn(state);
     await pump(
       tester,
-      // The app's own theme: Material 3 gives the row more room.
+      // The app's own theme: the default Material 3 one gives the row more
+      // room.
       Theme(
         data: lightTheme().materialThemeData,
         child: UploadInProgressWidget(

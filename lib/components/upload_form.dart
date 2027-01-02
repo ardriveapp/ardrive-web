@@ -1598,12 +1598,18 @@ class CircularProgressWidget extends StatelessWidget {
             backgroundColor: colorTokens.strokeMid,
           ),
         ),
-        Center(
-          child: Text(
-            '${(progress * 100).toInt()}%',
-            style: typography.paragraphSmall(
-              color: colorTokens.textHigh,
-              fontWeight: ArFontWeight.semiBold,
+        // Just inside the ring, so a large text size can't outgrow it.
+        SizedBox(
+          width: 32,
+          height: 32,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              '${(progress * 100).toInt()}%',
+              style: typography.paragraphSmall(
+                color: colorTokens.textHigh,
+                fontWeight: ArFontWeight.semiBold,
+              ),
             ),
           ),
         ),
