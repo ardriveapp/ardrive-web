@@ -1571,7 +1571,7 @@ class _SelectPaymentMethodManifestUploadState
 }
 
 /// The upload's percentage ring. Drawn here rather than with ArDriveSpinner:
-/// a 40px ring in the brand red with the percentage inside is its own
+/// a 44px ring in the brand red with the percentage inside is its own
 /// indicator, not a loading spinner.
 class CircularProgressWidget extends StatelessWidget {
   final double progress; // progress value from 0 to 100
@@ -1586,21 +1586,30 @@ class CircularProgressWidget extends StatelessWidget {
       alignment: Alignment.center,
       children: [
         SizedBox(
-          width: 40,
-          height: 40,
+          width: 44,
+          height: 44,
           child: CircularProgressIndicator(
             value: progress,
             strokeWidth: 4,
+            // The default centers the stroke on the edge of the box, and the
+            // file list clips the half that falls outside.
+            strokeAlign: CircularProgressIndicator.strokeAlignInside,
             valueColor: AlwaysStoppedAnimation<Color>(colorTokens.strokeRed),
             backgroundColor: colorTokens.strokeMid,
           ),
         ),
-        Center(
-          child: Text(
-            '${(progress * 100).toInt()}%',
-            style: typography.paragraphSmall(
-              color: colorTokens.textHigh,
-              fontWeight: ArFontWeight.semiBold,
+        // Just inside the ring, so a large text size can't outgrow it.
+        SizedBox(
+          width: 32,
+          height: 32,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              '${(progress * 100).toInt()}%',
+              style: typography.paragraphSmall(
+                color: colorTokens.textHigh,
+                fontWeight: ArFontWeight.semiBold,
+              ),
             ),
           ),
         ),
@@ -3044,7 +3053,6 @@ class UploadInProgressWidget extends StatelessWidget {
                                       MainAxisAlignment.spaceBetween,
                                   children: [
                                     Expanded(
-                                      flex: 3,
                                       child: Column(
                                         crossAxisAlignment:
                                             CrossAxisAlignment.start,
@@ -3097,8 +3105,10 @@ class UploadInProgressWidget extends StatelessWidget {
                                         ],
                                       ),
                                     ),
-                                    Expanded(
-                                      flex: 1,
+                                    // The ring's 44px and a gap. A share of
+                                    // the row is too narrow for it on a phone.
+                                    SizedBox(
+                                      width: 52,
                                       child: Row(
                                         crossAxisAlignment:
                                             CrossAxisAlignment.center,

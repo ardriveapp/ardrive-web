@@ -28,8 +28,12 @@ void main() {
     when(() => cubit.lastReadyState).thenReturn(null);
   });
 
-  Future<void> pump(WidgetTester tester, Widget child) async {
-    tester.view.physicalSize = const Size(1440, 900);
+  Future<void> pump(
+    WidgetTester tester,
+    Widget child, {
+    Size size = const Size(1440, 900),
+  }) async {
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
@@ -258,6 +262,103 @@ void main() {
     expect(find.text('Preparing 3 of 3 files'), findsOneWidget);
     expect(find.text('Preparation done'), findsNWidgets(3));
     expect(find.text('Preparing'), findsNothing);
+  });
+
+  // The file list clips at the ring's right edge, so a stroke drawn past the
+  // ring's own box loses its side.
+  testWidgets('the progress ring is drawn inside its own box', (tester) async {
+    await pump(tester, const CircularProgressWidget(progress: 1));
+
+    final ring = find.byType(CircularProgressIndicator);
+    final stroke = tester.widget<CircularProgressIndicator>(ring).strokeWidth;
+    final box = Offset.zero & tester.getSize(ring);
+    expect(
+      find.descendant(of: ring, matching: find.byType(CustomPaint)),
+      paints
+        ..arc(rect: box.deflate(stroke / 2))
+        ..arc(rect: box.deflate(stroke / 2)),
+    );
+  });
+
+  testWidgets('a large text size keeps the percentage inside the ring',
+      (tester) async {
+    await pump(
+      tester,
+      const MediaQuery(
+        data: MediaQueryData(textScaler: TextScaler.linear(3)),
+        child: Row(children: [CircularProgressWidget(progress: 1)]),
+      ),
+    );
+
+    expect(tester.getSize(find.byType(CircularProgressWidget)),
+        const Size(44, 44));
+    final ring = tester.getRect(find.byType(CircularProgressIndicator));
+    final label = tester.getRect(find.text('100%'));
+    expect(label.width, lessThanOrEqualTo(32.01));
+    expect(ring.contains(label.topLeft), isTrue);
+    expect(ring.contains(label.bottomRight), isTrue);
+  });
+
+  testWidgets('the progress ring fits its row on a 320px screen',
+      (tester) async {
+    final task = FileBundleUploadTask(
+      id: 'bundle',
+      files: [
+        (
+          _FakeIOFile(),
+          ARFSFileUploadMetadata(
+            size: 100,
+            lastModifiedDate: DateTime.utc(2026, 12, 1),
+            dataContentType: 'application/octet-stream',
+            driveId: 'drive',
+            parentFolderId: 'folder',
+            name: 'a long file name that needs every line it can get.bin',
+            id: 'a',
+            isPrivate: false,
+          ),
+        ),
+      ],
+      uploadThumbnails: false,
+      progress: 1,
+      status: UploadStatus.complete,
+    );
+    final state = UploadInProgress(
+      progress: UploadProgress(
+        progressInPercentage: 1,
+        totalSize: 100,
+        tasks: {task.id: task},
+        totalUploaded: 100,
+        numberOfItems: 1,
+        numberOfUploadedItems: 1,
+        hasUploadInProgress: false,
+      ),
+      totalProgress: 1,
+      controller: _MockUploadController(),
+      uploadMethod: UploadMethod.turbo,
+    );
+    when(() => cubit.state).thenReturn(state);
+    await pump(
+      tester,
+      // The app's own theme: the default Material 3 one gives the row more
+      // room.
+      Theme(
+        data: lightTheme().materialThemeData,
+        child: UploadInProgressWidget(
+          state: state,
+          onChangeCancelWarning: (_) {},
+        ),
+      ),
+      size: const Size(320, 800),
+    );
+
+    expect(tester.takeException(), isNull);
+    final ring = tester.getRect(find.byType(CircularProgressWidget));
+    final list = tester.getRect(find.byType(ListView));
+    expect(ring.right, lessThanOrEqualTo(list.right));
+    expect(
+      tester.getRect(find.textContaining('a long file name')).right,
+      lessThan(ring.left),
+    );
   });
 
   testWidgets('canceling asks a real question, and keeping is the primary',
