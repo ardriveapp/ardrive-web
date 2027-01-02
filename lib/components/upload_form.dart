@@ -3047,7 +3047,6 @@ class UploadInProgressWidget extends StatelessWidget {
                                       MainAxisAlignment.spaceBetween,
                                   children: [
                                     Expanded(
-                                      flex: 3,
                                       child: Column(
                                         crossAxisAlignment:
                                             CrossAxisAlignment.start,
@@ -3100,8 +3099,10 @@ class UploadInProgressWidget extends StatelessWidget {
                                         ],
                                       ),
                                     ),
-                                    Expanded(
-                                      flex: 1,
+                                    // The ring's 44px and a gap. A share of
+                                    // the row is too narrow for it on a phone.
+                                    SizedBox(
+                                      width: 52,
                                       child: Row(
                                         crossAxisAlignment:
                                             CrossAxisAlignment.center,

@@ -28,8 +28,12 @@ void main() {
     when(() => cubit.lastReadyState).thenReturn(null);
   });
 
-  Future<void> pump(WidgetTester tester, Widget child) async {
-    tester.view.physicalSize = const Size(1440, 900);
+  Future<void> pump(
+    WidgetTester tester,
+    Widget child, {
+    Size size = const Size(1440, 900),
+  }) async {
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
@@ -273,6 +277,67 @@ void main() {
       paints
         ..arc(rect: box.deflate(stroke / 2))
         ..arc(rect: box.deflate(stroke / 2)),
+    );
+  });
+
+  testWidgets('the progress ring fits its row on a 320px screen',
+      (tester) async {
+    final task = FileBundleUploadTask(
+      id: 'bundle',
+      files: [
+        (
+          _FakeIOFile(),
+          ARFSFileUploadMetadata(
+            size: 100,
+            lastModifiedDate: DateTime.utc(2026, 12, 1),
+            dataContentType: 'application/octet-stream',
+            driveId: 'drive',
+            parentFolderId: 'folder',
+            name: 'a long file name that needs every line it can get.bin',
+            id: 'a',
+            isPrivate: false,
+          ),
+        ),
+      ],
+      uploadThumbnails: false,
+      progress: 1,
+      status: UploadStatus.complete,
+    );
+    final state = UploadInProgress(
+      progress: UploadProgress(
+        progressInPercentage: 1,
+        totalSize: 100,
+        tasks: {task.id: task},
+        totalUploaded: 100,
+        numberOfItems: 1,
+        numberOfUploadedItems: 1,
+        hasUploadInProgress: false,
+      ),
+      totalProgress: 1,
+      controller: _MockUploadController(),
+      uploadMethod: UploadMethod.turbo,
+    );
+    when(() => cubit.state).thenReturn(state);
+    await pump(
+      tester,
+      // The app's own theme: Material 3 gives the row more room.
+      Theme(
+        data: lightTheme().materialThemeData,
+        child: UploadInProgressWidget(
+          state: state,
+          onChangeCancelWarning: (_) {},
+        ),
+      ),
+      size: const Size(320, 800),
+    );
+
+    expect(tester.takeException(), isNull);
+    final ring = tester.getRect(find.byType(CircularProgressWidget));
+    final list = tester.getRect(find.byType(ListView));
+    expect(ring.right, lessThanOrEqualTo(list.right));
+    expect(
+      tester.getRect(find.textContaining('a long file name')).right,
+      lessThan(ring.left),
     );
   });
 
