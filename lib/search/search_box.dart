@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:ardrive/blocs/drive_detail/drive_detail_cubit.dart';
 import 'package:ardrive/blocs/drives/drives_cubit.dart';
+import 'package:ardrive/publication/domain/publication_mode.dart';
 import 'package:ardrive/search/domain/bloc/search_bloc.dart';
 import 'package:ardrive/search/domain/repository/search_repository.dart';
 import 'package:ardrive/search/search_coverage_notice.dart';
@@ -17,7 +18,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:flutter_portal/flutter_portal.dart';
 
 /// How many results the dropdown lists. The rest are one row away, under
 /// "See all results".
@@ -149,7 +149,8 @@ class _SearchBoxState extends State<SearchBox> {
 
   /// The results the dropdown lists, which are what the reader can pick.
   List<SearchResult> _listed(SearchState state) {
-    if (state.status == SearchStatus.empty) {
+    if (state.status == SearchStatus.empty ||
+        state.status == SearchStatus.failed) {
       return const [];
     }
 
@@ -161,7 +162,7 @@ class _SearchBoxState extends State<SearchBox> {
 
     return [
       for (final result in listed) result.uniqueId,
-      if (listed.isNotEmpty) _seeAllRowId,
+      if (_hasMoreThanListed(state)) _seeAllRowId,
     ];
   }
 
@@ -286,6 +287,14 @@ class _SearchBoxState extends State<SearchBox> {
       return;
     }
 
+    // A failed search: Enter is the notice's Try again, which is out of
+    // reach of a keyboard in the field without closing the dropdown.
+    final state = _session.bloc.state;
+    if (state.status == SearchStatus.failed && state.query == _session.query) {
+      _session.submit();
+      return;
+    }
+
     final highlighted = _highlighted;
 
     if (_isOpen && highlighted != null && highlighted != _seeAllRowId) {
@@ -366,14 +375,20 @@ class _SearchBoxState extends State<SearchBox> {
             max(fieldWidth, MediaQuery.sizeOf(context).width - 32),
           );
 
-          return PortalTarget(
+          // In the navigator's overlay, so with the accessibility tree on a
+          // click on a result lands on it rather than on the page behind.
+          // The box opens and closes it itself, on focus, a click away and
+          // Escape, so the overlay has no barrier or Escape of its own.
+          return ArDriveOverlay(
             visible: _isOpen,
+            closeOnBarrierTap: false,
+            closeOnEscape: false,
             anchor: const Aligned(
               follower: Alignment.topLeft,
               target: Alignment.bottomLeft,
               offset: Offset(0, 8),
             ),
-            portalFollower: TextFieldTapRegion(
+            content: TextFieldTapRegion(
               child: SizedBox(
                 width: width,
                 child: BlocBuilder<SearchBloc, SearchState>(
@@ -388,6 +403,7 @@ class _SearchBoxState extends State<SearchBox> {
                     onHighlight: (id) => setState(() => _highlighted = id),
                     onOpenResult: _openResult,
                     onSeeAll: _openAllResults,
+                    onRetry: _session.submit,
                   ),
                 ),
               ),
@@ -395,7 +411,9 @@ class _SearchBoxState extends State<SearchBox> {
             child: SearchTextField(
               controller: _session.controller,
               focusNode: _focusNode,
-              hintText: appLocalizationsOf(context).searchBoxHint,
+              hintText: PublicationMode.isOn
+                  ? appLocalizationsOf(context).publicationSearchHint
+                  : appLocalizationsOf(context).searchBoxHint,
               // Present, so Enter leaves focus in the field: a box that
               // closed itself on every Enter could not be typed on into.
               onEditingComplete: () {},
@@ -410,6 +428,13 @@ class _SearchBoxState extends State<SearchBox> {
 
 /// The last row's label: how many results there are when the dropdown lists
 /// only some, so the reader knows whether more are worth opening.
+/// Whether the dropdown lists only some of the results, so "See all results"
+/// has something more to show. With every result listed it offered nothing.
+bool _hasMoreThanListed(SearchState state) =>
+    (state.status == SearchStatus.success ||
+        state.status == SearchStatus.loading) &&
+    state.results.length > searchBoxMaxResults;
+
 String _seeAllLabel(BuildContext context, SearchState state) {
   final localizations = appLocalizationsOf(context);
 
@@ -428,6 +453,7 @@ class _SearchDropdown extends StatelessWidget {
     required this.onHighlight,
     required this.onOpenResult,
     required this.onSeeAll,
+    required this.onRetry,
   });
 
   final SearchState state;
@@ -440,6 +466,9 @@ class _SearchDropdown extends StatelessWidget {
   final void Function(String id) onHighlight;
   final void Function(SearchResult result) onOpenResult;
   final VoidCallback onSeeAll;
+
+  /// Runs the failed search again.
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -473,6 +502,18 @@ class _SearchDropdown extends StatelessWidget {
           ],
         ),
       );
+    } else if (state.status == SearchStatus.failed && state.query == query) {
+      // What happened, with a way to try again, in the dropdown's one line.
+      body = Padding(
+        padding: const EdgeInsets.all(ArDriveSpacing.xs),
+        child: ArDriveNotice(
+          key: const Key('searchFailedNotice'),
+          type: ArDriveNoticeType.error,
+          message: localizations.searchFailed,
+          actionLabel: localizations.tryAgain,
+          onAction: onRetry,
+        ),
+      );
     } else {
       final noMatches =
           state.status == SearchStatus.empty && state.query == query;
@@ -481,11 +522,13 @@ class _SearchDropdown extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
         child: Text(
           noMatches
-              ? localizations.searchNoMatches(state.query)
+              ? PublicationMode.isOn
+                  ? localizations.publicationSearchNoMatches(state.query)
+                  : localizations.searchNoMatches(state.query)
               : localizations.searchSearching,
           style: typography.paragraphNormal(
             color: colorTokens.textMid,
-            fontWeight: ArFontWeight.semiBold,
+            fontWeight: ArFontWeight.book,
           ),
         ),
       );
@@ -507,7 +550,7 @@ class _SearchDropdown extends StatelessWidget {
               Divider(height: 1, color: colorTokens.strokeLow),
             ],
             body,
-            if (listed.isNotEmpty) ...[
+            if (listed.isNotEmpty && _hasMoreThanListed(state)) ...[
               Divider(height: 1, color: colorTokens.strokeLow),
               _SeeAllRow(
                 key: rowKeys.putIfAbsent(_seeAllRowId, GlobalKey.new),
@@ -546,7 +589,6 @@ class _HoverRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dropdownTheme = ArDriveTheme.of(context).themeData.dropdownTheme;
-    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
 
     return Semantics(
       button: true,
@@ -564,23 +606,11 @@ class _HoverRow extends StatelessWidget {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: onTap,
+          // The menu's hover colour alone, on hover and on keyboard focus, as
+          // every menu row draws it. The red bar it had is the dialogs'.
           child: ColoredBox(
             color: highlighted ? dropdownTheme.hoverColor : Colors.transparent,
-            // A bar down the edge as well as the shade, which alone was hard
-            // to see in the light theme.
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                border: Border(
-                  left: BorderSide(
-                    width: 3,
-                    color: highlighted
-                        ? colorTokens.containerRed
-                        : Colors.transparent,
-                  ),
-                ),
-              ),
-              child: child,
-            ),
+            child: child,
           ),
         ),
       ),
@@ -639,7 +669,7 @@ class _ResultRow extends StatelessWidget {
                       ),
                       matchStyle: typography.paragraphNormal(
                         color: colorTokens.textHigh,
-                        fontWeight: ArFontWeight.bold,
+                        fontWeight: ArFontWeight.semiBold,
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -705,7 +735,7 @@ class _SeeAllRow extends StatelessWidget {
                   label,
                   style: typography.paragraphNormal(
                     color: colorTokens.textHigh,
-                    fontWeight: ArFontWeight.bold,
+                    fontWeight: ArFontWeight.semiBold,
                   ),
                 ),
               ),

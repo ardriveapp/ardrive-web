@@ -1,0 +1,20 @@
+# A private app's data transactions in one request: the cipher tags the
+# sealed list needs, and the stored length, which the publisher checks
+# against the file's size. No fragment: fragments are slow on old ranges on
+# some gateways.
+query DataCiphersByIds($ids: [ID!], $first: Int) {
+  transactions(ids: $ids, first: $first) {
+    edges {
+      node {
+        id
+        data {
+          size
+        }
+        tags {
+          name
+          value
+        }
+      }
+    }
+  }
+}

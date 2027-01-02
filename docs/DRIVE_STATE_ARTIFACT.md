@@ -15,9 +15,9 @@ longer the permanent companion this document opened by promising: production of
 them ends once other clients read artifacts, while reading them continues for
 ever, since every snapshot on chain is permanent. See §11.
 
-**A second consumer exists.** A library page is a static page published to
+**A second consumer exists.** A publication is a static page published to
 Arweave that reads an artifact in the browser and renders a drive, with no
-GraphQL and no app. It is specified in `LIBRARY_PAGES.md`, and it is the reason
+GraphQL and no app. It is specified in `PUBLICATIONS.md`, and it is the reason
 §2.7 and §4.5 exist.
 
 **The governing principle: this is a cache, and every failure is a fallback.**
@@ -209,7 +209,7 @@ anything was published, because no reader could use what it bought:
   ArConnect through the deprecated `arweaveWallet.signature()` with
   `saltLength: 0`, made every reader implement data item verification, and
   made range reads of a public artifact unverifiable, since a signature covers
-  the whole payload (`LIBRARY_PAGES.md`).
+  the whole payload (`PUBLICATIONS.md`).
 
 A reader that wants independent proof of authorship later can fetch the
 upload's own signed data item from its bundle. Nothing in this format prevents
@@ -497,7 +497,7 @@ shade of "the payload did not match its tags".
 #### What does not change
 
 Public support did not change `State-Version`. It was folded into the format
-of the day (`0.1`; the published format is `0.2`, see D15 to D17) rather than
+of the day (`0.1`; the format then published was `0.2`, see D15 to D17, and `0.3` adds item locations, D21) rather than
 added as a version bump, because nothing had been published to chain, so there
 is never a fragmented world in which some readers of one version handle public
 drives and others do not. Had anything been published this would have been a
@@ -527,27 +527,24 @@ artifacts only.
 **The rule.** A reader accepts both encodings and tells them apart by the
 first bytes of the payload: `1f 8b` is a gzip stream, `SQLite format 3`
 followed by a NUL is an uncompressed file, and anything else is refused. The
-producer chooses per artifact, and that artifact keeps its choice for ever. It
-is not a `meta` flag, because `meta` is inside the compressed bytes it would
-describe.
+encoding is not a `meta` flag, because `meta` is inside the compressed bytes it
+would describe.
 
-- **Compressed** below the random-access threshold. A small artifact is fetched
-  whole, and gzip recovers most of its bytes. The median drive is two files, so
-  this is nearly every artifact.
-- **Identity** above it, for a public artifact a library page will serve. 17.70
-  MiB against 5.98 at 41,767 files, paid once, to make page-level reads possible
-  for ever.
+- **Compressed** is what producers write, every time. A small artifact is
+  fetched whole, and gzip recovers most of its bytes. The median drive is two
+  files, so this is nearly every artifact.
+- **Identity** is read but never written. It would have made page-level reads
+  possible, at 17.70 MiB against 5.98 at 41,767 files.
 
 **Never set a `Content-Encoding` tag.** Transport compression has the same
 effect as envelope compression and is worse, because the gateway passes the tag
 through unchanged and the browser then cannot read ranges at all. ArDrive sets
 no such tag anywhere today.
 
-Producers always compress until Library pages ship. The threshold is then set
-by measuring the real page, starting from 16 MiB of SQLite (about 26,000
-files), and it can change later because no reader depends on it. It is recorded
-in `LIBRARY_PAGES.md`, because §4.5 shows the gain is smaller than it looks on
-a cold object.
+Producers always compress. Publications, the one reader that might have
+wanted ranges, load the whole snapshot before showing anything, so there is no
+threshold (`PUBLICATIONS.md`, decision 4); §4.5 shows the gain would have been
+smaller than it looks on a cold object anyway.
 
 ### 2.8 The web database moves with it, for every user, on first load
 
@@ -615,7 +612,7 @@ ArFS:             "0.15"
 Entity-Type:      "drive-state"
 Drive-Id:         "<drive uuid this state belongs to>"
 Drive-State-Id:   "<uuid of this drive-state entity>"
-State-Version:    "0.2"       (major.minor — see 6)
+State-Version:    "0.3"       (major.minor — see 6)
 Content-Type:     "application/octet-stream"
 Block-Start:      "0"          (always — see 3.4)
 Block-End:        "<maximum block height accounted for, eg 1814228>"
@@ -625,6 +622,7 @@ Entity-Count:     "<number of entities in the payload>"
 Unix-Time:        "<seconds since unix epoch>"
 Cipher:           "AES256-GCM"                      (private drives only)
 Cipher-IV:        "<12 byte IV as base64url>"       (private drives only)
+Drive-Key-Id:     "<the key it is sealed under>"    (only when not the original key)
 ```
 
 `Cipher-IV` is base64url without padding, as on every ArFS entity this app
@@ -722,20 +720,21 @@ including one only in the minor — "the minor changes nothing this reader
 dispatches on" is true, and is not a reason to believe the half nobody
 authenticated.
 
-**The tables.** Nine: `meta` and the eight below, named for the app tables
-they carry. All nine are required. `meta` and `drives` hold one row each, and
+**The tables.** Ten from `0.3`: `meta` and the nine below, named for the app tables
+they carry. All ten are required. `meta` and `drives` hold one row each, and
 any other table may be empty (§6.1).
 
 | table | carries |
 |---|---|
 | `drives` | exactly one row: the drive itself, including its `privacy`, and minus its key material, sync cursor and watermark |
-| `folder_entries` | current folder rows, without `path` or `isGhost` (below) |
+| `folder_entries` | current folder rows, without `path` or `isGhost` (below), with `bundledIn` as the last column from `0.3` |
 | `file_entries` | current file rows, including `thumbnail`, `pinnedDataOwnerAddress`, `assignedNames`, `licenseTxId`, `isHidden` and both custom-metadata columns, without `path` |
 | `drive_revisions` | every drive revision |
-| `folder_revisions` | every folder revision |
+| `folder_revisions` | every folder revision, with `bundledIn` as the last column from `0.3` |
 | `file_revisions` | every file revision, not only the newest (D2) |
 | `licenses` | licence rows for the files carried |
 | `transaction_statuses` | the transactions those rows reference that the producer had not confirmed, with the status it held (D15) |
+| `item_locations` | from `0.3`: where each item those rows reference lives on Arweave: its bundle, root transaction and offsets (D21, `docs/drive-state/ITEM_LOCATIONS.md`). The folder tables gain `bundledIn` in `0.3` too |
 
 **Two tables are deliberately absent, and a reader must not expect them.**
 `network_transactions` is **derived on import**, not carried: it is four
@@ -769,7 +768,7 @@ Nothing else in the local database travels. `profiles` never does.
 **The coverage is load-bearing, not informational.**
 
 ```sql
-SELECT version, blockStart, blockEnd FROM meta;  -- '0.2', 0, 1814228
+SELECT version, blockStart, blockEnd FROM meta;  -- '0.3', 0, 1814228
 ```
 
 It states the block range the rows in *this* payload account for, and it is the
@@ -798,6 +797,60 @@ The claim is also clamped on read: `Block-End` above the current block height
 is honoured only up to that height. An artifact may legitimately claim more
 than a lagging gateway has seen, and that must cost a wasted download rather
 than fail the drive.
+
+#### Drive key versions
+
+A private drive whose password changed has more than one key
+([ArweaveFS.md](ArweaveFS.md), "Drive key versions"). The schema is frozen, so
+nothing here adds a column. Each key fact travels where the chain carries it:
+
+- **The artifact** is sealed under the drive's newest key and tagged
+  `Drive-Key-Id` when that key is not the original. A reader opens it with the
+  key the tag names, and an untagged artifact with the original key. Unlike
+  other entities, whose tag is only a hint, it never tries the rest of the
+  ring: an untagged artifact under a newer key was made by a client that
+  doesn't know key versions, so its rows carry no key ids and would all read
+  as the original key's.
+- **A row** of `folder_entries`, `file_entries`, `drive_revisions`,
+  `folder_revisions` or `file_revisions` written under a key other than the
+  original carries `{"name": "Drive-Key-Id", "value": "<key id>"}` in its
+  `customGQLTags`.
+- **A file row** whose metadata carried `dataKey` carries the same `dataKey`
+  in its `customJsonMetadata`.
+
+`dataKey` appears only where the file's own metadata carried one, so the
+artifact gives a reader nothing the chain wouldn't. `Drive-Key-Id` is
+reserved on every row; `dataKey` only on a file's, as on the chain. A
+folder's or drive's custom metadata may hold a `dataKey` of its own, which
+travels untouched. The original key is never named: a row under it carries
+no tag, and a reader treats a tag naming `original` as none.
+
+A producer writes these from what it recorded when it read each row, and
+drops any copy an older client stored in the custom fields. It refuses to
+publish when a row names a key it doesn't hold, or when a file's contents are
+under a key it couldn't match: a reader would open that row with the wrong
+key.
+
+A public drive has no keys. Its rows carry neither, and a reader drops any
+copy it finds, as sync does, without reading it.
+
+A reader takes both back out of the custom fields. It matches a `dataKey`
+against its keys, as it would a `dataKey` read from the chain. It refuses the
+artifact, as `decrypt-failed`, when the artifact or any row names a key it
+doesn't hold. The drive then syncs from its transactions, which keep what it
+can't yet open.
+
+A private page's catalog (`docs/ArweaveFS.md`, "The catalog") carries
+neither. Its readers take each file's key from the page's own list, and no
+`dataKey` ever enters a catalog.
+
+A reader that predates key versions ignores the tag and tries the one key it
+has. If that key isn't the one the artifact is sealed under, decryption fails
+and it falls back to sync. If it is (for example, a drive link shared after
+the change carries the newest key), it opens the artifact and reads every row
+as under that key. Rows under earlier keys then fail when their contents are
+fetched, as they would for that reader after a sync: it can't open what an
+earlier key sealed either way.
 
 ### 3.4 Every artifact is a full copy
 
@@ -1090,6 +1143,7 @@ The reader rule, in full:
 | **a higher major** | refuse — `unknown-version`, "the artifact is newer than this client" |
 | **a lower major** | refuse — `unknown-version`, "the artifact predates a breaking change". Its **own** message; see below |
 | **the same major, any minor** | accept. Unknown sections and fields are ignored; known sections are still required |
+| **`0.2`, to a `0.3` reader** | accept, after bringing it to `0.3` as it is opened (`docs/drive-state/ITEM_LOCATIONS.md` §4). The one exception to the exact match below `1.0` |
 | **anything that will not parse** — absent, `"1"`, `"1.0.0"`, `"x.y"`, a number too long to hold identically on every platform | `integrity-failed`, not `unknown-version`. A version you cannot compare tells you nothing about whether you could have read the artifact |
 
 The lower-major arm is refused *explicitly*, and not left to whatever the
@@ -1229,7 +1283,7 @@ is not real until it is documented there.
 ## 10. Open questions
 
 **Closed since the first revision:** 1 (the container, by D12), 4 (revision
-depth, by D2's reversal to full history), and 6 (ArNS, which `LIBRARY_PAGES.md`
+depth, by D2's reversal to full history), and 6 (ArNS, which `PUBLICATIONS.md`
 now needs and therefore specifies). They are kept below with their answers
 rather than deleted, because each one's reasoning is still load-bearing.
 
@@ -1250,7 +1304,7 @@ rather than deleted, because each one's reasoning is still load-bearing.
 5. **Multi-part authentication** above the GCM boundary (§2.3): a manifest of
    authenticated parts is preferred, but the manifest's own integrity needs
    specifying.
-6. ~~**ArNS naming convention.**~~ **Closed by `LIBRARY_PAGES.md`**, which
+6. ~~**ArNS naming convention.**~~ **Closed by `PUBLICATIONS.md`**, which
    makes a name the point rather than an acceleration, and specifies the human
    name over `state_<driveId>`. Undername length and readability still need
    checking against the ARIO spec, and the apex must be offerable from the

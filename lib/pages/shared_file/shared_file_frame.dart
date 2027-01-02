@@ -1,8 +1,10 @@
+import 'package:ardrive/components/ardrive_wordmark.dart';
 import 'dart:math';
 
+import 'package:ardrive/blocs/blocs.dart';
+import 'package:ardrive/publication/presentation/publication_chrome.dart';
 import 'package:ardrive/components/app_version_widget.dart';
 import 'package:ardrive/misc/resources.dart';
-import 'package:ardrive/pages/shared_file/shared_file_colors.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/open_url.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
@@ -26,9 +28,13 @@ class SharedFileFrame extends StatelessWidget {
     super.key,
     required this.child,
     this.maxWidth = maxContentWidth,
+    this.verification,
   });
 
-  /// Wide enough for a full width [ArDriveButton] (368) plus the card padding,
+  /// How the file's link checked out, for a file page's head to say so.
+  final LinkVerification? verification;
+
+  /// Wide enough for a full width button (368) plus the card padding,
   /// and narrow enough to stay a readable single column on a desktop monitor.
   static const double maxContentWidth = 400;
 
@@ -75,28 +81,37 @@ class SharedFileFrame extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        _buildTrustStrip(context),
+                        // A file page is the owner's: their title and
+                        // byline head it, and ArDrive is the link below.
+                        if (publicationConfigOf(context) case final page?)
+                          PublicationFileHead(
+                              config: page, verification: verification)
+                        else
+                          _buildTrustStrip(context),
                         const SizedBox(height: 24),
                         ArDriveCard(
-                          backgroundColor: theme.colors.themeBgSurface,
+                          backgroundColor: theme.colorTokens.containerRaised,
                           elevation: 2,
                           contentPadding: EdgeInsets.all(isWide ? 24 : 16),
                           content: child,
                         ),
                         const SizedBox(height: 16),
                         // Centred rather than stretched: on the wide card a
-                        // full width text button would be a 1040px underline.
+                        // full width link would be a 1040px underline.
                         Center(
-                          child: ArDriveButton(
-                            style: ArDriveButtonStyle.tertiary,
-                            onPressed: () =>
-                                openUrl(url: Resources.ardrivePublicSiteLink),
+                          child: ArDriveLink(
                             text: appLocalizationsOf(context).whatIsArDrive,
+                            external: true,
+                            onTap: () =>
+                                openUrl(url: Resources.ardrivePublicSiteLink),
                           ),
                         ),
                         const SizedBox(height: 8),
                         AppVersionWidget(
-                          color: SharedFileColors.subtle(context),
+                          color: ArDriveTheme.of(context)
+                              .themeData
+                              .colorTokens
+                              .textMid,
                         ),
                       ],
                     ),
@@ -111,25 +126,12 @@ class SharedFileFrame extends StatelessWidget {
   }
 
   Widget _buildTrustStrip(BuildContext context) {
-    final theme = ArDriveTheme.of(context).themeData;
-
-    return Column(
+    return const Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         // The wordmark says the same thing as the line under it, so a screen
         // reader is told it once rather than twice.
-        ExcludeSemantics(
-          child: ArDriveImage(
-            image: AssetImage(
-              // TODO: replace with ArDriveTheme .isLight method
-              theme.name == 'light'
-                  ? Resources.images.brand.blackLogo2
-                  : Resources.images.brand.whiteLogo2,
-            ),
-            height: 55,
-            fit: BoxFit.contain,
-          ),
-        ),
+        ArDriveWordmark(height: 55, semanticLabel: null),
       ],
     );
   }

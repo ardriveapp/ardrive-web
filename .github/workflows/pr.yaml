@@ -6,6 +6,12 @@ on:
       - gh-pages
       - master
 
+# A new push to a pull request makes the run for the push before it pointless:
+# stop it rather than let both hold runners.
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 env:
   BUILD_NUMBER: ${{ github.run_number }}
   RELEASE_NOTES: ${{ github.event.pull_request.title }} - ${{ github.sha }}
@@ -37,15 +43,20 @@ jobs:
         with:
           channel: ${{ env.FLUTTER_CHANNEL }}
           flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
 
       - name: Install script_runner
         run: flutter pub global activate script_runner
 
+      # O2 is O1 plus minification, and nothing else: it keeps every type
+      # check (O3 and O4 drop them). It cuts main.dart.js from about 29 MB to
+      # 9 MB (4.3 MB to 2.6 MB gzipped). No code compares class names; see
+      # docs/WEB_LOAD_TIME.md before adding any that does.
       - name: Build app
         run: |
           scr setup
           flutter config --enable-web
-          flutter build web --dart-define=environment=development --release --pwa-strategy=none --no-web-resources-cdn  --dart2js-optimization=O1
+          flutter build web --dart-define=environment=development --release --pwa-strategy=none --no-web-resources-cdn --dart2js-optimization=O2
 
       # JS files cache invalidation
       - name: main.dart.js and service worker cache invalidation
@@ -89,7 +100,11 @@ jobs:
         with:
           repoToken: '${{ secrets.GITHUB_TOKEN }}'
           firebaseServiceAccount: '${{ secrets.FIREBASE_CI_SERVICE_ACCOUNT }}'
-          expires: 7d
+          # The site holds a limited number of preview channels, and with
+          # several PRs a day a week's expiry filled it ("channel quota
+          # reached"). A closed PR's channel is also deleted at once
+          # (pr-closed.yaml); a redeploy renews the expiry.
+          expires: 3d
 
   build-ios:
     # skipped for now

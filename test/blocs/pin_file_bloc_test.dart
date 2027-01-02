@@ -132,6 +132,46 @@ void main() {
       expect: () => [const PinFileInitial()],
     );
 
+    /// A name is checked against the folder, which takes a moment. Typed a
+    /// character at a time, the check of an earlier name could land after a
+    /// later one's, and the field said the name it no longer held was what
+    /// was wrong with it ("This field is invalid." for a clash).
+    blocTest<PinFileBloc, PinFileState>(
+      'judges the name typed last, however long an earlier check takes',
+      setUp: () {
+        when(() => driveDao.doesEntityWithNameExist(
+              name: 'slow.png',
+              driveId: stubDriveId,
+              parentFolderId: stubFolderId,
+            )).thenAnswer((_) async {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          return false;
+        });
+      },
+      build: () => PinFileBloc(
+        fileIdResolver: fileIdResolver,
+        arweave: arweave,
+        turboUploadService: turboService,
+        profileCubit: profileCubit,
+        driveDao: driveDao,
+        driveID: stubDriveId,
+        parentFolderId: stubFolderId,
+        crypto: crypto,
+      ),
+      act: (bloc) async {
+        bloc.add(const FieldsChanged(name: '', id: validTxId_1));
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        bloc
+          ..add(const FieldsChanged(name: 'slow.png', id: validTxId_1))
+          ..add(const FieldsChanged(name: 'slow.', id: validTxId_1));
+      },
+      wait: const Duration(milliseconds: 200),
+      verify: (bloc) {
+        expect(bloc.state.name, 'slow.');
+        expect(bloc.state.nameValidation, NameValidationResult.invalid);
+      },
+    );
+
     group('fields synchronous validation', () {
       blocTest<PinFileBloc, PinFileState>(
         'for a valid transaction id',

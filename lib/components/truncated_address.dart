@@ -6,8 +6,6 @@ import 'package:flutter/material.dart';
 class TruncatedAddress extends StatelessWidget {
   final String walletAddress;
   final double? fontSize;
-  final int offsetStart;
-  final int offsetEnd;
 
   /// Custom explorer URL. If null, defaults to Arweave viewblock.
   final String? explorerUrl;
@@ -16,8 +14,6 @@ class TruncatedAddress extends StatelessWidget {
     super.key,
     required this.walletAddress,
     this.fontSize,
-    this.offsetStart = 6,
-    this.offsetEnd = 5,
     this.explorerUrl,
   });
 
@@ -26,8 +22,8 @@ class TruncatedAddress extends StatelessWidget {
     final typography = ArDriveTypographyNew.of(context);
     final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
 
-    final url = explorerUrl ??
-        'https://viewblock.io/arweave/address/$walletAddress';
+    final url =
+        explorerUrl ?? 'https://viewblock.io/arweave/address/$walletAddress';
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -36,14 +32,11 @@ class TruncatedAddress extends StatelessWidget {
           openUrl(url: url);
         },
         child: Text(
-          truncateString(
-            walletAddress,
-            offsetStart: offsetStart,
-            offsetEnd: offsetEnd,
-          ),
-          style: typography.paragraphNormal(
+          shortenId(walletAddress),
+          // An address, so monospace.
+          style: typography.code(
+            fontSize: fontSize,
             color: colorTokens.textLink,
-            fontWeight: ArFontWeight.semiBold,
           ),
         ),
       ),

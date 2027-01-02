@@ -17,6 +17,9 @@ CREATE TABLE drives (
     encryptedKey BLOB,
     driveKeyGenerated BOOLEAN DEFAULT TRUE,
     keyEncryptionIv BLOB,
+    -- Which key of the drive's ring encryptedKey is: null for the key the
+    -- drive was created with, else a Drive-Key-Id. See drive_keys.
+    currentKeyId TEXT,
 
     bundledIn TEXT,
 

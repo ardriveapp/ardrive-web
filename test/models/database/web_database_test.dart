@@ -171,6 +171,9 @@ void main() {
 
       expect(failed, isNot(isA<IndexedDbFileSystem>()),
           reason: 'the session must not run on the half-made database');
+      expect(webDatabaseIsStored, isFalse,
+          reason: 'the sql.js store is the only stored copy: a sign-in must '
+              'not delete it');
       expect(rowsIn(readFile(failed, '/db.sqlite')!), ['survives'],
           reason: 'the session is seeded with the data it could not copy');
       final afterFailure = await afterReload();
@@ -180,6 +183,7 @@ void main() {
       final retried = await start(readLegacy: () async => legacy);
 
       expect(retried, isA<IndexedDbFileSystem>());
+      expect(webDatabaseIsStored, isTrue);
       final afterRetry = await afterReload();
       expect(afterRetry.marked, isTrue);
       expect(rowsIn(afterRetry.database!), ['survives']);
@@ -194,6 +198,7 @@ void main() {
       );
 
       expect(failed, isNot(isA<IndexedDbFileSystem>()));
+      expect(webDatabaseIsStored, isFalse);
       expect((await afterReload()).marked, isFalse);
 
       final retried = await start(readLegacy: () async => legacy);
@@ -363,6 +368,7 @@ void main() {
       );
 
       expect(second, isNot(isA<IndexedDbFileSystem>()));
+      expect(webDatabaseIsStored, isFalse);
       final dbB = tabB.open('/db.sqlite', vfs: second.name);
       expect(
         [for (final r in dbB.select('SELECT x FROM t')) r['x']],

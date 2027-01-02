@@ -1,266 +1,30 @@
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:ardrive_ui/src/components/breakpoint_layout_builder.dart';
 import 'package:flutter/material.dart';
-
-enum ArDriveButtonStyle { primary, secondary, tertiary }
-
-enum IconButtonAlignment { left, right }
-
-class ArDriveButton extends StatefulWidget {
-  const ArDriveButton({
-    super.key,
-    required this.text,
-    this.onPressed,
-    this.style = ArDriveButtonStyle.primary,
-    this.backgroundColor,
-    this.fontStyle,
-    this.maxHeight,
-    this.maxWidth,
-    this.borderRadius,
-    this.icon,
-    this.isDisabled = false,
-    this.iconAlignment = IconButtonAlignment.left,
-    this.customContent,
-  });
-
-  final String text;
-  final Function()? onPressed;
-  final ArDriveButtonStyle style;
-  final Color? backgroundColor;
-  final TextStyle? fontStyle;
-  final double? maxHeight;
-  final double? maxWidth;
-  final double? borderRadius;
-  final bool isDisabled;
-  final IconButtonAlignment iconAlignment;
-
-  /// An optional icon to display to the left of the button text.
-  /// Only applies to primary and secondary buttons.
-  final Widget? icon;
-
-  // An optional widget to display instead of the button text.
-  // Only applies to primary
-  final Widget? customContent;
-
-  @override
-  State<ArDriveButton> createState() => _ArDriveButtonState();
-}
-
-class _ArDriveButtonState extends State<ArDriveButton> {
-  @override
-  Widget build(BuildContext context) {
-    switch (widget.style) {
-      case ArDriveButtonStyle.primary:
-        return SizedBox(
-          height: widget.maxHeight ?? buttonDefaultHeight,
-          width: widget.maxWidth,
-          child: ElevatedButton(
-            style: ButtonStyle(
-              backgroundColor: _backgroundColor,
-              maximumSize: _maxSize,
-              shape: _shape,
-              alignment: Alignment.center,
-            ),
-            onPressed: widget.isDisabled ? null : widget.onPressed,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (widget.icon != null &&
-                    widget.iconAlignment == IconButtonAlignment.left) ...[
-                  widget.icon!,
-                  const SizedBox(width: 8),
-                ],
-                widget.customContent ??
-                    Text(
-                      widget.text,
-                      // Merged onto the default rather than replacing it, so
-                      // a caller that only wants a different size or weight
-                      // does not silently lose the colour. A `TextStyle` with
-                      // a null colour inherits the button's `foregroundColor`,
-                      // which for the secondary style is the surface colour -
-                      // giving text the colour of the panel behind it. Merge
-                      // keeps whatever the caller did set and fills the rest.
-                      style: ArDriveTypography.headline
-                          .headline5Bold(
-                            color: ArDriveTheme.of(context)
-                                .themeData
-                                .colors
-                                .themeFgOnAccent,
-                          )
-                          .merge(widget.fontStyle),
-                    ),
-                if (widget.icon != null &&
-                    widget.iconAlignment == IconButtonAlignment.right) ...[
-                  const SizedBox(width: 8),
-                  widget.icon!,
-                ]
-              ],
-            ),
-          ),
-        );
-      case ArDriveButtonStyle.secondary:
-        return SizedBox(
-          height: widget.maxHeight ?? buttonDefaultHeight,
-          width: widget.maxWidth,
-          child: OutlinedButton(
-            onPressed: widget.isDisabled ? null : widget.onPressed,
-            style: ButtonStyle(
-              maximumSize: _maxSize,
-              shape: _shapeOutlined,
-              side: _borderSize,
-              overlayColor: _overlayColor,
-              alignment: Alignment.center,
-              backgroundColor: _backgroundColor,
-              foregroundColor: _backgroundColor,
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (widget.icon != null &&
-                    widget.iconAlignment == IconButtonAlignment.left) ...[
-                  widget.icon!,
-                  const SizedBox(width: 8),
-                ],
-                Text(
-                  widget.text,
-                  style: ArDriveTypography.headline
-                      .headline5Bold(
-                        color: ArDriveTheme.of(context)
-                            .themeData
-                            .colors
-                            .themeFgDefault,
-                      )
-                      .merge(widget.fontStyle),
-                ),
-                if (widget.icon != null &&
-                    widget.iconAlignment == IconButtonAlignment.right) ...[
-                  const SizedBox(width: 8),
-                  widget.icon!,
-                ]
-              ],
-            ),
-          ),
-        );
-      case ArDriveButtonStyle.tertiary:
-        return ArDriveTextButton(
-          text: widget.text,
-          onPressed: widget.onPressed,
-        );
-    }
-  }
-
-  // overlay color for the secundary
-  MaterialStateProperty<Color?> get _overlayColor =>
-      MaterialStateProperty.resolveWith<Color?>(
-        (Set<MaterialState> states) {
-          final color = ArDriveTheme.of(context)
-              .themeData
-              .colors
-              .themeFgDefault
-              .withOpacity(0.1);
-
-          return color;
-        },
-      );
-
-  MaterialStateProperty<OutlinedBorder> get _shape =>
-      MaterialStateProperty.resolveWith<OutlinedBorder>(
-        (Set<MaterialState> states) {
-          return RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(
-              widget.borderRadius ?? buttonBorderRadius,
-            ),
-          );
-        },
-      );
-
-  MaterialStateProperty<OutlinedBorder> get _shapeOutlined =>
-      MaterialStateProperty.resolveWith<OutlinedBorder>(
-        (Set<MaterialState> states) {
-          return RoundedRectangleBorder(
-            side: BorderSide(
-              style: BorderStyle.solid,
-              color: ArDriveTheme.of(context).themeData.colors.themeFgDefault,
-            ),
-            borderRadius: BorderRadius.circular(
-              widget.borderRadius ?? buttonBorderRadius,
-            ),
-          );
-        },
-      );
-
-  MaterialStateProperty<BorderSide?> get _borderSize =>
-      MaterialStateProperty.resolveWith<BorderSide?>(
-        (Set<MaterialState> states) {
-          return BorderSide(
-            width: buttonBorderWidth,
-            style: BorderStyle.solid,
-            color: ArDriveTheme.of(context).themeData.colors.themeFgDefault,
-          );
-        },
-      );
-
-  MaterialStateProperty<Size> get _maxSize =>
-      MaterialStateProperty.resolveWith<Size>(
-        (Set<MaterialState> states) {
-          return const Size(buttonDefaultWidth, buttonDefaultHeight);
-        },
-      );
-
-  MaterialStateProperty<Color?> get _backgroundColor =>
-      MaterialStateProperty.resolveWith<Color?>(
-        (Set<MaterialState> states) {
-          if (widget.style == ArDriveButtonStyle.secondary) {
-            return ArDriveTheme.of(context).themeData.colors.themeBgSurface;
-          }
-
-          if (widget.isDisabled) {
-            return ArDriveTheme.of(context)
-                .themeData
-                .colors
-                .themeAccentDisabled;
-          }
-
-          return widget.backgroundColor;
-        },
-      );
-}
-
-class ArDriveTextButton extends StatelessWidget {
-  const ArDriveTextButton({
-    super.key,
-    required this.text,
-    required this.onPressed,
-  });
-  final String text;
-  final Function()? onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return TextButton(
-      style: ButtonStyle(overlayColor: _hoverColor),
-      onPressed: onPressed,
-      child: Text(
-        text,
-        style: ArDriveTypography.body.smallRegular().copyWith(
-              decoration: TextDecoration.underline,
-              color: ArDriveTheme.of(context).themeData.colors.themeFgDefault,
-            ),
-      ),
-    );
-  }
-
-  MaterialStateProperty<Color?> get _hoverColor =>
-      MaterialStateProperty.resolveWith<Color?>(
-        (Set<MaterialState> states) {
-          return Colors.transparent;
-        },
-      );
-}
+import 'package:flutter/services.dart';
 
 enum ButtonVariant { primary, secondary, outline }
+
+/// The three heights a button comes in. Pick by where the button sits, not by
+/// what fits: every button in the same place is the same height.
+enum ArDriveButtonSize {
+  /// 36: inside a card, banner, list row or notice.
+  compact(36),
+
+  /// 40: dialog actions, toolbars, and anywhere else by default.
+  regular(40),
+
+  /// 48: a full-width button that is the main action of a page, such as
+  /// sign-in or an empty page.
+  large(48);
+
+  const ArDriveButtonSize(this.height);
+
+  final double height;
+}
+
+const double _externalIconSize = 16;
+const double _externalIconWidth = _externalIconSize + ArDriveSpacing.xxs;
 
 class ArDriveButtonNew extends StatefulWidget {
   const ArDriveButtonNew({
@@ -271,24 +35,42 @@ class ArDriveButtonNew extends StatefulWidget {
     this.variant = ButtonVariant.secondary,
     this.backgroundColor,
     this.fontStyle,
-    this.maxHeight,
+    this.size = ArDriveButtonSize.regular,
     this.maxWidth,
-    this.borderRadius = 6,
+    this.borderRadius = ArDriveRadius.control,
     this.icon,
     this.rightIcon,
     this.hoverIcon,
     this.isDisabled = false,
     this.customContent,
     this.content,
+    this.external = false,
+    this.autofocus = false,
+    this.focusNode,
   });
 
   final String text;
   final ArdriveTypographyNew typography;
+
+  /// Takes focus when it first appears, for the safe action of a dialog.
+  final bool autofocus;
+
+  /// For moving keyboard focus to the button from outside.
+  final FocusNode? focusNode;
   final Function()? onPressed;
   final ButtonVariant variant;
   final Color? backgroundColor;
   final TextStyle? fontStyle;
-  final double? maxHeight;
+
+  /// The button's height. There are three, and nothing else sets one.
+  final ArDriveButtonSize size;
+
+  /// The button's width. Null makes it as wide as its label, at least
+  /// [minLabelWidth]; `double.infinity` fills the width it is given.
+  ///
+  /// A button used to fill whatever width it was given unless told otherwise,
+  /// so a compact button under a line of text stretched across its card, and
+  /// callers wrapped it in `IntrinsicWidth` or measured it to stop that.
   final double? maxWidth;
   final double borderRadius;
   final bool isDisabled;
@@ -305,6 +87,10 @@ class ArDriveButtonNew extends StatefulWidget {
   // Only applies to primary
   final Widget? customContent;
 
+  /// Opens a page outside the app, in a new window: the standard new-window
+  /// icon follows the label, as on [ArDriveLink.external].
+  final bool external;
+
   /// The width that fits [text] on one line in this button, and at least
   /// [minWidth].
   ///
@@ -315,13 +101,14 @@ class ArDriveButtonNew extends StatefulWidget {
     BuildContext context,
     String text, {
     required double minWidth,
+    TextStyle? style,
   }) {
     final painter = TextPainter(
       text: TextSpan(
         text: text,
-        style: ArDriveTypographyNew.of(context).paragraphLarge(
-          fontWeight: ArFontWeight.semiBold,
-        ),
+        style: ArDriveTypographyNew.of(context)
+            .paragraphLarge(fontWeight: ArFontWeight.semiBold)
+            .merge(style),
       ),
       maxLines: 1,
       textDirection: TextDirection.ltr,
@@ -337,6 +124,10 @@ class ArDriveButtonNew extends StatefulWidget {
     return width > minWidth ? width.ceilToDouble() : minWidth;
   }
 
+  /// The narrowest a button sized to its label gets, so a short label such as
+  /// "OK" still makes a button rather than a chip.
+  static const double minLabelWidth = 100;
+
   @override
   State<ArDriveButtonNew> createState() => _ArDriveButtonNewState();
 }
@@ -344,8 +135,97 @@ class ArDriveButtonNew extends StatefulWidget {
 class _ArDriveButtonNewState extends State<ArDriveButtonNew> {
   var _hovering = false;
 
+  /// The width that fits the label, for a button given none. Room is kept for
+  /// an icon, and for the hover icon so the button doesn't grow under the
+  /// pointer. Content that can't be measured fills, as before.
+  double? _labelWidth(BuildContext context) {
+    if (widget.customContent != null) return null;
+    // A left icon sits 8 px before the label and is centred with it as one
+    // group, so it adds its width (up to 24) and the gap. A right icon, at 16
+    // from the edge, clears a centred group with 64. With both, both apply.
+    final icons = (widget.icon != null ? 32 : 0) +
+        (widget.rightIcon != null ? 64 : 0) +
+        (widget.external ? _externalIconWidth : 0);
+    final hover = widget.hoverIcon != null ? 32 : 0;
+    return ArDriveButtonNew.fittedWidth(
+          context,
+          widget.text,
+          minWidth: ArDriveButtonNew.minLabelWidth,
+          style: widget.fontStyle,
+        ) +
+        icons +
+        hover;
+  }
+
+  /// Whether the button has focus. The ring is drawn when it has it from the
+  /// keyboard, which is Flutter's highlight mode.
+  bool _hasFocus = false;
+
+  /// For an [ArDriveButtonNew.autofocus] button that appeared with no key in
+  /// use: it holds focus without showing it, so a dialog opened with the mouse
+  /// doesn't open with a ring and a pressed look on its button. Lifted when the
+  /// focus leaves, so Tab coming back to it shows the ring as on any button.
+  late bool _focusHidden =
+      widget.autofocus && HardwareKeyboard.instance.logicalKeysPressed.isEmpty;
+
+  bool get _showsFocus =>
+      _hasFocus &&
+      !_focusHidden &&
+      FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addHighlightModeListener(_onHighlightMode);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeHighlightModeListener(_onHighlightMode);
+    super.dispose();
+  }
+
+  void _onHighlightMode(FocusHighlightMode mode) {
+    if (!mounted) return;
+    // The keyboard took over: whatever opened the button with the mouse is
+    // over, and a focus it was holding quietly can show.
+    setState(() {
+      if (mode == FocusHighlightMode.traditional) _focusHidden = false;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
+    // Material's button takes focus but draws no ring we can see, so Tab
+    // landed on a button with no sign it had. Only the keyboard shows it.
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      includeSemantics: false,
+      onFocusChange: (focused) => setState(() {
+        _hasFocus = focused;
+        if (!focused) _focusHidden = false;
+      }),
+      onKeyEvent: (node, event) {
+        // A key while the button holds focus: the keyboard is in use.
+        if (_focusHidden && event is KeyDownEvent) {
+          setState(() => _focusHidden = false);
+        }
+        return KeyEventResult.ignored;
+      },
+      child: CustomPaint(
+        foregroundPainter: _showsFocus
+            ? ArDriveFocusRingPainter(
+                ArDriveTheme.of(context).themeData.colorTokens.focusRing,
+                radius: widget.borderRadius + 2,
+              )
+            : null,
+        child: _button(context),
+      ),
+    );
+  }
+
+  Widget _button(BuildContext context) {
     var typography = widget.typography;
     var colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
 
@@ -355,7 +235,7 @@ class _ArDriveButtonNewState extends State<ArDriveButtonNew> {
       defaultColor = colorTokens.buttonDisabled;
       hoverColor = colorTokens.buttonDisabled;
       pressedColor = colorTokens.buttonDisabled;
-      foregroundColor = colorTokens.textLow;
+      foregroundColor = colorTokens.textXLow;
     } else if (widget.variant == ButtonVariant.primary) {
       defaultColor = colorTokens.buttonPrimaryDefault;
       hoverColor = colorTokens.buttonPrimaryHover;
@@ -380,11 +260,21 @@ class _ArDriveButtonNewState extends State<ArDriveButtonNew> {
       )),
       alignment: Alignment.center,
       padding: MaterialStateProperty.all<EdgeInsetsGeometry>(
-          const EdgeInsets.symmetric(horizontal: 10, vertical: 10)),
+          // No vertical padding: the button centres its label, and padding
+          // only took height from it. The label's line is 24 high, so at 10
+          // above and below any button under 44 cut its descenders off.
+          const EdgeInsets.symmetric(horizontal: 10)),
       backgroundColor: MaterialStateProperty.all<Color>(
           widget.backgroundColor ?? defaultColor),
       overlayColor:
           MaterialStateProperty.resolveWith<Color>((Set<MaterialState> states) {
+        // Focused without a key: no tint, so it doesn't look pressed.
+        if (_focusHidden &&
+            states.contains(MaterialState.focused) &&
+            !states.contains(MaterialState.hovered) &&
+            !states.contains(MaterialState.pressed)) {
+          return Colors.transparent;
+        }
         if (states.contains(MaterialState.hovered)) {
           return hoverColor;
         }
@@ -407,8 +297,18 @@ class _ArDriveButtonNewState extends State<ArDriveButtonNew> {
       foregroundColor: MaterialStateProperty.all<Color>(foregroundColor),
     );
 
-    final text = Text(widget.text,
+    final label = Text(widget.text,
         textAlign: TextAlign.center,
+        // A label is one line in a box of its own height, so the style's line
+        // height only added space, split in proportion to Wavehaus's tall
+        // ascent: the capitals sat 1.9 px below the middle of the button.
+        // Without it the font's own box is centred, 0.5 px off. (An even
+        // leadingDistribution would do the same, but the web engine ignores
+        // it.)
+        textHeightBehavior: const TextHeightBehavior(
+          applyHeightToFirstAscent: false,
+          applyHeightToLastDescent: false,
+        ),
         style: typography
             .paragraphLarge(
               color: foregroundColor,
@@ -419,7 +319,25 @@ class _ArDriveButtonNewState extends State<ArDriveButtonNew> {
             )
             .merge(widget.fontStyle));
 
-    final buttonH = widget.maxHeight ?? buttonDefaultHeight;
+    // The new-window icon follows the label and stays with it when the label
+    // is cut short.
+    final Widget text = !widget.external
+        ? label
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(child: label),
+              const SizedBox(width: ArDriveSpacing.xxs),
+              ExcludeSemantics(
+                child: ArDriveIcons.newWindow(
+                  size: _externalIconSize,
+                  color: foregroundColor,
+                ),
+              ),
+            ],
+          );
+
+    final buttonH = widget.size.height;
 
     if (widget.content != null) {
       return ConstrainedBox(
@@ -428,6 +346,8 @@ class _ArDriveButtonNewState extends State<ArDriveButtonNew> {
           maxHeight: buttonH,
         ),
         child: TextButton(
+          autofocus: widget.autofocus,
+          focusNode: widget.focusNode,
           onPressed: widget.onPressed,
           style: style,
           child: widget.content!,
@@ -437,65 +357,73 @@ class _ArDriveButtonNewState extends State<ArDriveButtonNew> {
 
     return SizedBox(
         height: buttonH,
-        width: widget.maxWidth,
+        width: widget.maxWidth ?? _labelWidth(context),
         child: Stack(fit: StackFit.expand, children: [
-          Padding(
-            padding: EdgeInsets.only(
-                left: widget.icon != null ? 24 : 0,
-                right: widget.icon != null ? 24 : 0),
-            child: TextButton(
-                onPressed: widget.isDisabled ? null : widget.onPressed,
-                onHover: widget.hoverIcon == null || isMobile(context)
-                    ? null
-                    : (hovering) {
-                        setState(() {
-                          _hovering = hovering;
-                        });
-                      },
-                style: style,
-                child: widget.customContent != null
-                    // Declared since this button was written and never drawn,
-                    // so a caller that passed one silently got the plain
-                    // label. Drawn in the TextButton's own centred child,
-                    // which is what makes a spinner and its label read as one
-                    // centred group - `icon` cannot, being pinned to the left
-                    // edge in the stack below.
-                    ? Center(child: widget.customContent!)
-                    : widget.hoverIcon == null || isMobile(context)
-                        ? isMobile(context) && buttonH < 45
-                            ? Transform.translate(
-                                offset: const Offset(0, -2), child: text)
-                            : text
-                        // The icon joins the label on hover rather than
-                        // replacing it. Sliding the label out left the button
-                        // blank exactly when the pointer was on it, and blank
-                        // behind a dialog the click had opened.
-                        : Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              AnimatedSize(
-                                duration: const Duration(milliseconds: 100),
-                                child: _hovering && !widget.isDisabled
-                                    ? Padding(
-                                        padding:
-                                            const EdgeInsets.only(right: 8),
-                                        child: SizedBox.square(
-                                          dimension: 24,
-                                          child: widget.hoverIcon,
-                                        ),
-                                      )
-                                    : const SizedBox(height: 24),
-                              ),
-                              Flexible(child: text),
+          // The fill spans the whole button, icon or not, so a full-width
+          // button with an icon lines up with everything else in its column.
+          // It was inset 24 px on each side when it had an icon.
+          TextButton(
+              autofocus: widget.autofocus,
+              focusNode: widget.focusNode,
+              onPressed: widget.isDisabled ? null : widget.onPressed,
+              onHover: widget.hoverIcon == null || isMobile(context)
+                  ? null
+                  : (hovering) {
+                      setState(() {
+                        _hovering = hovering;
+                      });
+                    },
+              style: style,
+              child: widget.customContent != null
+                  // Declared since this button was written and never drawn,
+                  // so a caller that passed one silently got the plain
+                  // label. Drawn in the TextButton's own centred child,
+                  // which is what makes a spinner and its label read as one
+                  // centred group - `icon` cannot, being pinned to the left
+                  // edge in the stack below.
+                  ? Center(child: widget.customContent!)
+                  : widget.hoverIcon == null || isMobile(context)
+                      ? widget.icon == null
+                          ? text
+                          // The icon and label are one group, centred
+                          // together, at any width.
+                          : Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                widget.icon!,
+                                const SizedBox(width: 8),
+                                Flexible(child: text),
+                              ],
+                            )
+                      // The icon joins the label on hover rather than
+                      // replacing it. Sliding the label out left the button
+                      // blank exactly when the pointer was on it, and blank
+                      // behind a dialog the click had opened.
+                      : Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            AnimatedSize(
+                              duration: const Duration(milliseconds: 100),
+                              child: _hovering && !widget.isDisabled
+                                  ? Padding(
+                                      padding: const EdgeInsets.only(right: 8),
+                                      child: SizedBox.square(
+                                        dimension: 24,
+                                        child: widget.hoverIcon,
+                                      ),
+                                    )
+                                  : const SizedBox(height: 24),
+                            ),
+                            // The icon stays, hovered or not; the hover icon
+                            // only joins it.
+                            if (widget.icon != null) ...[
+                              widget.icon!,
+                              const SizedBox(width: 8),
                             ],
-                          )),
-          ),
-          if (widget.icon != null)
-            Container(
-              alignment: Alignment.centerLeft,
-              padding: const EdgeInsets.only(left: 32),
-              child: widget.icon!,
-            ),
+                            Flexible(child: text),
+                          ],
+                        )),
           if (widget.rightIcon != null)
             Container(
               alignment: Alignment.centerRight,

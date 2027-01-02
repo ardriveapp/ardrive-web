@@ -7,6 +7,9 @@ import 'package:ardrive/models/models.dart';
 /// somebody else owns, and offering one would end at an upload the network
 /// refuses.
 ///
+/// Drives in [readOnlyDriveIds] are left out: this device may read them but
+/// not write (ReadOnlyDrives).
+///
 /// Hidden drives are left out, because hiding a drive is asking not to see it.
 /// Unless every owned drive is hidden: then they are all the owner has, and
 /// telling them to create a drive would be telling them something false.
@@ -17,9 +20,13 @@ import 'package:ardrive/models/models.dart';
 List<Drive> uploadDestinations({
   required List<Drive> ownedDrives,
   String? lastSelectedDriveId,
+  Set<String> readOnlyDriveIds = const {},
 }) {
-  final visible = ownedDrives.where((drive) => !drive.isHidden).toList();
-  final destinations = visible.isNotEmpty ? visible : List.of(ownedDrives);
+  final writable = ownedDrives
+      .where((drive) => !readOnlyDriveIds.contains(drive.id))
+      .toList();
+  final visible = writable.where((drive) => !drive.isHidden).toList();
+  final destinations = visible.isNotEmpty ? visible : writable;
 
   final lastUsed =
       destinations.indexWhere((drive) => drive.id == lastSelectedDriveId);

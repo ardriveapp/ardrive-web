@@ -1,12 +1,22 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
+import 'package:ardrive/services/arweave/newest_openable.dart';
 import 'package:flutter/foundation.dart';
+import 'package:ardrive/drive_state/domain/drive_state_entity.dart';
 import 'package:ardrive/entities/drive_signature.dart';
 import 'package:ardrive/entities/drive_signature_type.dart';
 import 'package:ardrive/entities/entities.dart';
+import 'package:ardrive/pin_tree/domain/pin_tree_freshness.dart';
+import 'package:ardrive/entities/snapshot_entity.dart';
+import 'package:ardrive/locked_drives/domain/drive_unlocker.dart';
+import 'package:ardrive/locked_drives/domain/locked_drive.dart';
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
+import 'package:ardrive/locked_drives/domain/user_drive_discovery.dart';
 import 'package:ardrive/models/daos/drive_dao/drive_dao.dart';
 import 'package:ardrive/permanence/permanence_cache.dart';
 import 'package:ardrive/services/arweave/arweave_service_exception.dart';
@@ -16,10 +26,12 @@ import 'package:ardrive/services/arweave/fragment_free_graphql.dart';
 import 'package:ardrive/services/arweave/get_segmented_transaction_from_drive_strategy.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/sync/domain/models/drive_entity_history.dart';
+import 'package:ardrive/sync/domain/sync_cancellation_token.dart';
 import 'package:ardrive/utils/arfs_txs_filter.dart';
 import 'package:ardrive/utils/constants.dart';
 import 'package:ardrive/permanence/ar_spend.dart';
 import 'package:ardrive/utils/graphql_retry.dart';
+import 'package:ardrive/services/ethereum/ethereum_account.dart';
 import 'package:ardrive/utils/http_retry.dart';
 import 'package:ardrive/utils/internet_checker.dart';
 import 'package:ardrive/utils/logger.dart';
@@ -65,12 +77,51 @@ const kMaxNumberOfTransactionsPerPage = 100;
 /// four requests rather than one.
 const int maxGraphQLIdsPerQuery = 9;
 
+/// Entity types a drive's history carries that sync never parses, so never
+/// fetches. They share the drive's `Drive-Id`, so the unfiltered history
+/// query returns them, and each body would otherwise be downloaded and kept
+/// in the metadata cache (local storage on the web) on every first sync: a
+/// snapshot or drive state runs to megabytes, a publication's manifest to
+/// about 82 KB. Their own readers find them by GraphQL and fetch them
+/// themselves (drive-state discovery, `PublicationRepository`).
+const _entityTypesSyncNeverReads = {
+  EntityTypeTag.snapshot,
+  EntityTypeTag.driveState,
+  EntityTypeTag.publication,
+  // Encrypted keys, not metadata: the unlock reads them, by GraphQL.
+  EntityTypeTag.driveKey,
+};
+
+/// Whether sync downloads the body of the entity with [tags], before any
+/// request is made: never for an entity type it does not parse, nor for a
+/// private drive's entity with no `Cipher-IV` (broken, unreadable).
+@visibleForTesting
+bool syncFetchesEntityData(
+  Map<Object?, Object?> tags, {
+  required bool isPrivateDrive,
+}) {
+  if (isPrivateDrive && tags[EntityTag.cipherIv] == null) return false;
+  return entityTypeBodyIsRead(tags[EntityTag.entityType]);
+}
+
+/// Whether the body of an entity of [entityType] is ArFS metadata that a
+/// drive's history is read for. False for the types in
+/// [_entityTypesSyncNeverReads]: sync never fetches them, and a snapshot
+/// must not either - a drive-state body is a SQLite file, not text.
+bool entityTypeBodyIsRead(Object? entityType) =>
+    !_entityTypesSyncNeverReads.contains(entityType);
+
 class ArweaveService {
   Arweave client;
   final ArDriveCrypto _crypto;
-  final DriveDao _driveDao;
   final ConfigService _configService;
   late ArtemisClient _gql;
+
+  /// The GraphQL endpoint [_gql] asks.
+  late String _graphqlUrl;
+
+  /// The GraphQL endpoint this service queries.
+  String get graphqlUrl => _graphqlUrl;
   late DataGatewayFallback _gatewayFallback;
   DataGatewayFallback get gatewayFallback => _gatewayFallback;
 
@@ -94,18 +145,23 @@ class ArweaveService {
     return uri.replace(path: newPath).toString();
   }
 
+  /// [driveDao] is no longer read: drive discovery's keys come from the
+  /// `resolvePrivateDriveKey` its caller passes. Kept so the many callers
+  /// that build this service don't change.
   ArweaveService(
     this.client,
     this._crypto,
-    this._driveDao,
+    // ignore: avoid_unused_constructor_parameters
+    DriveDao driveDao,
     this._configService, {
     ArtemisClient? artemisClient,
     Client? httpClient,
+    bool Function(String driveId)? isDriveReadOnly,
   })  : _httpClient = httpClient ?? Client(),
-        _gql = artemisClient ??
-            fragmentFreeArtemisClient(_graphqlUrlFromGateway(
-                _configService.config.arweaveGatewayUrl ??
-                    defaultGraphqlGateway)) {
+        _isDriveReadOnly = isDriveReadOnly {
+    _graphqlUrl = _graphqlUrlFromGateway(
+        _configService.config.arweaveGatewayUrl ?? defaultGraphqlGateway);
+    _gql = artemisClient ?? fragmentFreeArtemisClient(_graphqlUrl);
     graphQLRetry = GraphQLRetry(
       _gql,
       internetChecker: InternetChecker(
@@ -148,6 +204,7 @@ class ArweaveService {
   void updateGraphQLEndpoint(String gatewayUrl) {
     final previousClient = _gql;
     final graphqlUrl = _graphqlUrlFromGateway(gatewayUrl);
+    _graphqlUrl = graphqlUrl;
     _gql = fragmentFreeArtemisClient(graphqlUrl);
     graphQLRetry = GraphQLRetry(
       _gql,
@@ -190,6 +247,14 @@ class ArweaveService {
   /// drive finishes. See [_getEntityData].
   final Map<String, int> snapshotMetadataHits = {};
   final Map<String, int> snapshotMetadataMisses = {};
+
+  final _userDriveTxPages = StreamController<String>.broadcast(sync: true);
+
+  /// The wallet address of each page [getUniqueUserDriveEntityTxs] receives,
+  /// as it arrives. A wallet with many drives takes many pages: a caller with
+  /// a deadline uses this to tell one that is still arriving from a gateway
+  /// that stopped answering.
+  Stream<String> get userDriveTxPageReceived => _userDriveTxPages.stream;
 
   /// Clears the cached result of [getUniqueUserDriveEntityTxs] and entity data.
   /// Call after creating/updating a drive or after a full sync completes.
@@ -352,6 +417,30 @@ class ArweaveService {
     });
   }
 
+  /// The tags of up to 100 transactions in ONE query, by transaction id then
+  /// tag name. Ids the gateway has no node for are absent from the result.
+  /// Goes through [graphQLRetry], so the gateway fallback applies.
+  Future<Map<String, Map<String, String>>> getTagsForTransactions(
+    List<String> txIds,
+  ) async {
+    if (txIds.isEmpty) return const {};
+    final query = await graphQLRetry.execute(
+      TransactionTagsByIdsQuery(
+        variables: TransactionTagsByIdsArguments(
+          ids: txIds,
+          first: txIds.length,
+        ),
+      ),
+    );
+    final edges = query.data?.transactions.edges ?? const [];
+    return {
+      for (final edge in edges)
+        edge.node.id: {
+          for (final tag in edge.node.tags) tag.name: tag.value,
+        },
+    };
+  }
+
   /// Everything [getTransactionDetails] returns, plus what it takes to
   /// recompute a data item's deep hash signature: `signature`, `ownerKey.key`
   /// (the owner's full public key), `anchor` and `recipient` (the data item's
@@ -458,7 +547,9 @@ class ArweaveService {
     var yielded = 0;
     var page = 0;
 
-    while (true) {
+    // No `break` inside the `try`: see test/dart2js_try_exit_guard_test.dart.
+    var more = true;
+    while (more) {
       try {
         final snapshotEntityHistoryQuery = await graphQLRetry.execute(
           SnapshotEntityHistoryQuery(
@@ -488,14 +579,11 @@ class ArweaveService {
 
         // Guard against empty edges with hasNextPage=true causing infinite loop
         if (edges.isEmpty) {
-          break;
-        }
-
-        cursor = edges.last.cursor;
-
-        if (!snapshotEntityHistoryQuery
-            .data!.transactions.pageInfo.hasNextPage) {
-          break;
+          more = false;
+        } else {
+          cursor = edges.last.cursor;
+          more = snapshotEntityHistoryQuery
+              .data!.transactions.pageInfo.hasNextPage;
         }
       } catch (e) {
         // Note what was already yielded: the caller keeps those, so a failure
@@ -525,6 +613,8 @@ class ArweaveService {
     required List<String> driveIds,
     required int minBlockHeight,
     required String ownerAddress,
+    Map<String, int>? readUpTo,
+    Future<Set<String>> Function(List<String> txIds)? knownTxIds,
   }) async {
     final query = await graphQLRetry.execute(
       DriveActivityProbeQuery(
@@ -541,13 +631,38 @@ class ArweaveService {
       return (activeDriveIds: <String>{}, isComplete: false);
     }
 
+    final edges = query.data!.transactions.edges;
+
+    // What this device holds already: read by a sync, or written here and
+    // not yet read back. Neither is a change nobody has seen.
+    final known = knownTxIds == null
+        ? const <String>{}
+        : await knownTxIds([for (final edge in edges) edge.node.id]);
+
     final activeDriveIds = <String>{};
-    for (final edge in query.data!.transactions.edges) {
-      for (final tag in edge.node.tags) {
-        if (tag.name == 'Drive-Id') {
-          activeDriveIds.add(tag.value);
+    for (final edge in edges) {
+      if (known.contains(edge.node.id)) continue;
+      final height = edge.node.block?.height;
+      final tags = {for (final tag in edge.node.tags) tag.name: tag.value};
+      final driveId = tags['Drive-Id'];
+      if (driveId == null) continue;
+
+      // One query covers drives read up to different heights, from below
+      // the lowest of them. Past a drive's own height anything new counts;
+      // at or below it, only drive, folder and file metadata this device
+      // doesn't hold, which a gateway indexed after the drive was read.
+      // Other entities there (snapshots, drive signatures) are never kept
+      // as rows, so they would count again after every reload.
+      final readTo = readUpTo?[driveId];
+      if (readTo != null && height != null && height <= readTo) {
+        final entityType = tags['Entity-Type'];
+        if (entityType != 'drive' &&
+            entityType != 'folder' &&
+            entityType != 'file') {
+          continue;
         }
       }
+      activeDriveIds.add(driveId);
     }
 
     final isComplete = !query.data!.transactions.pageInfo.hasNextPage;
@@ -587,7 +702,9 @@ class ArweaveService {
     required String ownerAddress,
   }) async* {
     String? cursor;
-    while (true) {
+    // No `break` inside the `try`: see test/dart2js_try_exit_guard_test.dart.
+    var more = true;
+    while (more) {
       try {
         final queryResult = await graphQLRetry.execute(
           PendingDriveEntitiesQuery(
@@ -600,8 +717,8 @@ class ArweaveService {
         );
 
         if (queryResult.data == null) {
-          logger.w('No data in pending transactions query result');
-          break;
+          throw PendingTransactionsUnreadException(
+              driveId, 'no data in the query result');
         }
 
         final edges = queryResult.data!.transactions.edges;
@@ -609,42 +726,43 @@ class ArweaveService {
 
         // Guard against empty edges with hasNextPage=true causing infinite loop
         if (edges.isEmpty) {
-          break;
+          more = false;
+        } else {
+          // Filter to only include transactions with no block (pending/unmined)
+          final pendingTransactions = edges
+              .where((edge) => edge.node.block == null)
+              .where((edge) => _isSupportedArFSVersion(edge.node))
+              .map((e) => DriveEntityHistoryTransactionModel(
+                    transactionCommonMixin: e.node,
+                    cursor: e.cursor,
+                  ))
+              .toList();
+
+          if (pendingTransactions.isNotEmpty) {
+            logger.d(
+                'Found ${pendingTransactions.length} pending transactions for drive $driveId');
+            yield pendingTransactions;
+          }
+
+          // If we hit a page with mined transactions, we can stop
+          // (since we're sorting HEIGHT_DESC, pending txs appear first)
+          final hasMinedTxs = edges.any((edge) => edge.node.block != null);
+
+          // Done when there are no more pages, or at a page of mined ones.
+          more = hasNextPage && !(hasMinedTxs && pendingTransactions.isEmpty);
+
+          // Advance cursor for next page
+          cursor = edges.last.cursor;
         }
-
-        // Filter to only include transactions with no block (pending/unmined)
-        final pendingTransactions = edges
-            .where((edge) => edge.node.block == null)
-            .where((edge) => _isSupportedArFSVersion(edge.node))
-            .map((e) => DriveEntityHistoryTransactionModel(
-                  transactionCommonMixin: e.node,
-                  cursor: e.cursor,
-                ))
-            .toList();
-
-        if (pendingTransactions.isNotEmpty) {
-          logger.d(
-              'Found ${pendingTransactions.length} pending transactions for drive $driveId');
-          yield pendingTransactions;
-        }
-
-        // If no more pages, we're done
-        if (!hasNextPage) {
-          break;
-        }
-
-        // If we hit a page with mined transactions, we can stop
-        // (since we're sorting HEIGHT_DESC, pending txs appear first)
-        final hasMinedTxs = edges.any((edge) => edge.node.block != null);
-        if (hasMinedTxs && pendingTransactions.isEmpty) {
-          break;
-        }
-
-        // Advance cursor for next page
-        cursor = edges.last.cursor;
+      } on PendingTransactionsUnreadException {
+        rethrow;
       } catch (e) {
+        // Not the end of the list: a stream that ended here would read as
+        // every pending transaction having been seen. The sync treats the
+        // pending pass as best effort, but keeps a drive held for its key
+        // when this pass could not be completed.
         logger.e('Error fetching pending transactions for drive $driveId', e);
-        break;
+        throw PendingTransactionsUnreadException(driveId, '$e');
       }
     }
   }
@@ -727,12 +845,19 @@ class ArweaveService {
   /// It must not throw and it must not await: it runs between a slot being
   /// released and the next index being claimed, so anything slow here is
   /// concurrency taken away from the fetches.
-  @visibleForTesting
+  ///
+  /// Also how sign-in reads the private drives it checks the password on.
   static Future<void> runPooled({
     required int concurrency,
     required int itemCount,
     required Future<void> Function(int index) task,
     void Function()? onItemDone,
+
+    /// Read before each item is claimed. Once it says stop, no worker starts
+    /// another item; those already running finish. A request in flight cannot
+    /// be aborted (the http client can't), so this is as soon as the pool can
+    /// stop.
+    bool Function()? shouldStop,
   }) async {
     if (itemCount <= 0) return;
 
@@ -746,6 +871,7 @@ class ArweaveService {
 
     Future<void> worker() async {
       while (true) {
+        if (shouldStop?.call() ?? false) return;
         final i = nextIndex;
         if (i >= itemCount) return;
         nextIndex++;
@@ -755,6 +881,22 @@ class ArweaveService {
     }
 
     await Future.wait(List.generate(workerCount, (_) => worker()));
+  }
+
+  /// Sets [file]'s [FileEntity.dataDriveKeyId] from its `dataKey`: the id of
+  /// the ring key whose file key it is, or [FileEntity.dataKeyUnmatched]
+  /// when none is. No `dataKey`, nothing to do: the data is under the key of
+  /// the metadata.
+  Future<void> _matchDataKey(FileEntity file, DriveKeyRing ring) async {
+    final dataKey = file.dataKey;
+    if (dataKey == null) return;
+    file.dataDriveKeyId = await ringKeyIdOfDataKey(
+          dataKey,
+          fileId: file.id!,
+          ring: ring,
+          crypto: _crypto,
+        ) ??
+        FileEntity.dataKeyUnmatched;
   }
 
   /// Get the metadata of transactions
@@ -775,8 +917,20 @@ class ArweaveService {
     int lastBlockHeight, {
     required String ownerAddress,
     required DriveID driveId,
+
+    /// Every key of the drive this device holds. Each entity is opened with
+    /// the key its `Drive-Key-Id` names, then the rest of the ring
+    /// (docs/ArweaveFS.md, "Drive key versions"). Without it, [driveKey]
+    /// alone, as the drive's original key.
+    DriveKeyRing? ring,
     int? currentBlockHeight,
     void Function()? onEntityFetched,
+
+    /// The sync this batch belongs to. Once it is cancelled no further
+    /// metadata is fetched, and the batch throws [SyncCancelledException]
+    /// rather than hand back a history with holes in it: a batch either
+    /// arrives whole or not at all.
+    SyncCancellationToken? cancellationToken,
   }) async {
     // Limit concurrent data fetches to avoid overwhelming the gateway.
     //
@@ -790,10 +944,15 @@ class ArweaveService {
     final entityDatas = List<Uint8List>.filled(entityTxs.length, Uint8List(0));
 
     /// Metadata reads that failed outright. These entities are skipped for
-    /// this sync — see the note on [_getEntityData] for why that can be a
-    /// permanent drop, and `docs/SYNC_SKIPPED_ENTITY_PERSISTENCE.md` for the
-    /// planned fix. Surfaced so callers can report them instead of losing them.
+    /// this sync, and the sync keeps the drive's position below the owner's
+    /// ones (see [lowestSkippedHeight]) so the next sync reads them again.
     final skippedTxIds = <String>[];
+
+    /// The lowest block of the owner's [skippedTxIds]. The sync keeps the
+    /// drive's position below it, so the next sync reads them again rather
+    /// than seeing nothing new. Another wallet's are left out: anyone can
+    /// post with a drive's tags, and its entities are dropped below anyway.
+    int? lowestSkippedHeight;
 
     await runPooled(
       concurrency: maxConcurrent,
@@ -804,6 +963,7 @@ class ArweaveService {
       // has to land. Without that the count would stop short of the total on
       // any batch holding a snapshot or a broken private entity.
       onItemDone: onEntityFetched,
+      shouldStop: () => cancellationToken?.isCancelled ?? false,
       task: (i) async {
         final entity = entityTxs[i].transactionCommonMixin;
         final tags = HashMap.fromIterable(
@@ -814,10 +974,7 @@ class ArweaveService {
 
         // Entities we never fetch. Leave entityDatas[i] at its empty default
         // and release the slot immediately.
-        if (driveKey != null && tags[EntityTag.cipherIv] == null) {
-          return;
-        }
-        if (tags[EntityTag.entityType] == EntityTypeTag.snapshot) {
+        if (!syncFetchesEntityData(tags, isPrivateDrive: driveKey != null)) {
           return;
         }
 
@@ -827,10 +984,17 @@ class ArweaveService {
           entityId: entity.id,
           driveId: driveId,
           isPrivate: driveKey != null,
+          isCancelled: () => cancellationToken?.isCancelled ?? false,
         );
 
         if (data == null) {
           skippedTxIds.add(entity.id);
+          final height = entity.block?.height;
+          if (height != null &&
+              entity.owner.address == ownerAddress &&
+              (lowestSkippedHeight == null || height < lowestSkippedHeight!)) {
+            lowestSkippedHeight = height;
+          }
           return;
         }
 
@@ -840,11 +1004,17 @@ class ArweaveService {
       },
     );
 
+    // Entities the pool never reached are still empty here, and parsing them
+    // would record them as skipped. Nothing of a stopped batch is used.
+    cancellationToken?.checkCancellation();
+
     final metadataCache = await MetadataCache.fromCacheStore(
       await newSharedPreferencesCacheStore(),
     );
 
     final blockHistory = <BlockEntities>[];
+    final unopenedKeyed = <String, String>{};
+    int? lowestUnopenedKeyedHeight;
 
     for (var i = 0; i < entityTxs.length; i++) {
       final transaction = entityTxs[i].transactionCommonMixin;
@@ -879,26 +1049,63 @@ class ArweaveService {
           await metadataCache.put(transaction.id, rawEntityData);
         }
 
-        Entity? entity;
-        if (entityType == EntityTypeTag.drive) {
-          entity = await DriveEntity.fromTransaction(
-              transaction, _crypto, rawEntityData, driveKey);
-        } else if (entityType == EntityTypeTag.folder) {
-          entity = await FolderEntity.fromTransaction(
-              transaction, _crypto, rawEntityData, driveKey);
-        } else if (entityType == EntityTypeTag.file) {
-          entity = await FileEntity.fromTransaction(
-            transaction,
-            rawEntityData,
-            driveKey: driveKey,
-            crypto: _crypto,
-          );
+        // The keys to try, in order, with the id each one is recorded as.
+        final keyIdTag = tags[driveKeyIdTag]?.toLowerCase();
+        final List<(String?, SecretKey?)> keys = driveKey == null
+            ? [(null, null)]
+            : ring == null
+                ? [(null, driveKey)]
+                : [
+                    for (final k in ring.inTrialOrder(keyIdTag))
+                      (k.id == originalDriveKeyId ? null : k.id, k.key),
+                  ];
 
-          if (entity is FileEntity) {
-            if (entity.assignedNames != null) {
-              logger
-                  .d('FileEntity has assigned names: ${entity.assignedNames}');
+        Future<Entity?> parse(SecretKey? key) async {
+          if (entityType == EntityTypeTag.drive) {
+            return DriveEntity.fromTransaction(
+                transaction, _crypto, rawEntityData, key);
+          } else if (entityType == EntityTypeTag.folder) {
+            return FolderEntity.fromTransaction(
+                transaction, _crypto, rawEntityData, key);
+          } else if (entityType == EntityTypeTag.file) {
+            return FileEntity.fromTransaction(
+              transaction,
+              rawEntityData,
+              driveKey: key,
+              crypto: _crypto,
+            );
+          }
+          return null;
+        }
+
+        Entity? entity;
+        // The loop ends on `opened`, never a `break` inside the `try`: see
+        // test/dart2js_try_exit_guard_test.dart.
+        var opened = false;
+        for (var k = 0; !opened && k < keys.length; k++) {
+          try {
+            entity = await parse(keys[k].$2);
+            entity?.driveKeyId = keys[k].$1;
+            opened = true;
+          } on EntityTransactionParseException catch (e) {
+            // Another key may open it; anything else is broken whatever the
+            // key. The last key's refusal goes on as before: for CTR, that
+            // is unreadable, never held (see CtrEntityUnopenedException).
+            if (!(e.keyRejected || e.ctrUnopened) || k == keys.length - 1) {
+              rethrow;
             }
+          }
+        }
+        if (entity is FileEntity && driveKey != null) {
+          // No ring (none loaded, or the drive has none): the original key,
+          // which is what opened it, is the one key to match.
+          await _matchDataKey(entity,
+              ring ?? DriveKeyRing.original(await driveKey.extractBytes()));
+        }
+
+        if (entity is FileEntity) {
+          if (entity.assignedNames != null) {
+            logger.d('FileEntity has assigned names: ${entity.assignedNames}');
           }
         } else if (entityType == EntityTypeTag.snapshot) {
           // TODO: instantiate entity and add to blockHistory
@@ -912,6 +1119,27 @@ class ArweaveService {
           'Failed to parse transaction '
           'with id ${parseException.transactionId}',
         );
+        // Well formed, the key didn't open it, and it names a drive key:
+        // written after a password change this device doesn't have the key
+        // of. Not corrupt, and not to be read past and lost. A missing
+        // cipher tag or a malformed body is broken whatever the key, and
+        // stays on the broken-entity path.
+        // Only the drive owner's: anyone can post a transaction with this
+        // drive's tags, and one from another wallet must not hold the drive,
+        // just as its parsed entities are dropped below.
+        if (driveKey != null &&
+            parseException.keyRejected &&
+            tags[driveKeyIdTag] != null &&
+            entityDatas[i].isNotEmpty &&
+            transaction.owner.address == ownerAddress) {
+          unopenedKeyed[transaction.id] = tags[driveKeyIdTag]!.toLowerCase();
+          final height = transaction.block?.height;
+          if (height != null &&
+              (lowestUnopenedKeyedHeight == null ||
+                  height < lowestUnopenedKeyedHeight)) {
+            lowestUnopenedKeyedHeight = height;
+          }
+        }
       } on GatewayError catch (fetchException) {
         logger.e(
           'Failed to fetch entity data with the exception ${fetchException.runtimeType}'
@@ -941,6 +1169,9 @@ class ArweaveService {
       blockHistory.isNotEmpty ? blockHistory.last.blockHeight : lastBlockHeight,
       blockHistory,
       skippedTxIds: skippedTxIds,
+      unopenedKeyed: unopenedKeyed,
+      lowestUnopenedKeyedHeight: lowestUnopenedKeyedHeight,
+      lowestSkippedHeight: lowestSkippedHeight,
     );
   }
 
@@ -961,21 +1192,14 @@ class ArweaveService {
 
   /// Returns the entity's metadata bytes, or `null` if they could not be read.
   ///
-  /// KNOWN ISSUE — a `null` here is a silent, potentially permanent drop, and
-  /// it predates the single-gateway sync change. The caller substitutes empty
-  /// bytes, the entity fails to parse (swallowed at the `on
-  /// EntityTransactionParseException` in
-  /// [createDriveEntityHistoryFromTransactions]) and never reaches
-  /// `blockHistory` — while the drive's watermark advances regardless. Only a
-  /// user-initiated deep sync reliably recovers it.
-  ///
-  /// Full evidence and the planned fix (persist skipped items and retry them
-  /// across syncs) are in `docs/SYNC_SKIPPED_ENTITY_PERSISTENCE.md`. Until
-  /// then the tx ids are at least reported on `SyncProgress` rather than lost.
+  /// A `null` leaves the entity out of this sync. It is reported on
+  /// `SyncProgress`, and the drive's position is kept below it, so the next
+  /// sync reads it again (`docs/SYNC_SKIPPED_ENTITY_PERSISTENCE.md`).
   Future<Uint8List?> _getEntityData({
     required String entityId,
     required String driveId,
     required bool isPrivate,
+    bool Function()? isCancelled,
   }) async {
     final txId = entityId;
 
@@ -998,7 +1222,7 @@ class ArweaveService {
     // line each would be the slowest part of the sync.
     snapshotMetadataMisses.update(driveId, (v) => v + 1, ifAbsent: () => 1);
 
-    return getEntityDataFromNetwork(txId: txId)
+    return getEntityDataFromNetwork(txId: txId, isCancelled: isCancelled)
         .then<Uint8List?>((d) => d)
         .catchError((e) {
       logger.e('Failed to get entity data from network for tx $txId', e);
@@ -1045,11 +1269,15 @@ class ArweaveService {
   Future<Uint8List> getEntityDataFromNetwork({
     required String txId,
     bool largeBody = false,
+
+    /// See [DataGatewayFallback.fetchDataForSync].
+    bool Function()? isCancelled,
   }) async {
     final Response data = await _gatewayFallback.fetchDataForSync(
       txId,
       client,
       largeBody: largeBody,
+      isCancelled: isCancelled,
     );
     return data.bodyBytes;
   }
@@ -1077,10 +1305,15 @@ class ArweaveService {
   /// fails is not skipped, because a missing first revision would make the
   /// next one read as the creation. The first failure stops the reads still
   /// to start.
+  ///
+  /// [moreDriveKeys] are tried on a revision [driveKey] doesn't open: the
+  /// rest of a drive's keys after a password change. The list is still in
+  /// the history's own order, whichever key opened each revision.
   Future<List<DriveEntity>?> getDriveEntityRevisions(
     String driveId, {
     required String ownerAddress,
     SecretKey? driveKey,
+    List<SecretKey> moreDriveKeys = const [],
     bool Function()? isCancelled,
   }) async {
     bool stopped() => isCancelled?.call() ?? false;
@@ -1167,19 +1400,29 @@ class ArweaveService {
     }
 
     final revisions = <DriveEntity>[];
+    final keys = driveKey == null ? [null] : [driveKey, ...moreDriveKeys];
     for (var i = 0; i < ordered.length; i++) {
-      try {
-        final entity = await DriveEntity.fromTransaction(
-          ordered[i],
-          _crypto,
-          bodies[i]!,
-          driveKey,
-        );
-        if (entity.ownerAddress == ownerAddress) {
-          revisions.add(entity);
+      DriveEntity? entity;
+      // The loop ends on `opened`, never a `break` inside the `try`: see
+      // test/dart2js_try_exit_guard_test.dart.
+      var opened = false;
+      for (var k = 0; !opened && k < keys.length; k++) {
+        try {
+          entity = await DriveEntity.fromTransaction(
+            ordered[i],
+            _crypto,
+            bodies[i]!,
+            keys[k],
+          );
+          opened = true;
+        } on EntityTransactionParseException {
+          // The next key, if any.
         }
-      } on EntityTransactionParseException {
+      }
+      if (entity == null) {
         logger.w('Skipping drive revision ${ordered[i].id}: it does not parse');
+      } else if (entity.ownerAddress == ownerAddress) {
+        revisions.add(entity);
       }
     }
 
@@ -1226,6 +1469,7 @@ class ArweaveService {
         ),
         maxAttempts: maxRetries,
       );
+      _userDriveTxPages.add(userAddress);
 
       final queryEdges = userDriveEntitiesQuery.data!.transactions.edges;
       final filteredEdges = queryEdges.where(
@@ -1349,6 +1593,98 @@ class ArweaveService {
     return firstTx;
   }
 
+  /// One page of [owner]'s `drive-key` records, newest first: all of them,
+  /// or only [driveId]'s. Throws when GraphQL can't answer.
+  Future<
+      ({
+        List<TransactionCommonMixin> transactions,
+        String? nextCursor,
+      })> driveKeyRecordPage(
+    String owner, {
+    String? driveId,
+    required String after,
+  }) async {
+    final List<({String cursor, TransactionCommonMixin node})> edges;
+    final bool hasNextPage;
+    if (driveId == null) {
+      final data = (await graphQLRetry.execute(OwnerDriveKeyRecordsQuery(
+        variables:
+            OwnerDriveKeyRecordsArguments(after: after, ownerAddress: owner),
+      )))
+          .data;
+      if (data == null) throw StateError('GraphQL returned no data');
+      edges = [
+        for (final e in data.transactions.edges)
+          (cursor: e.cursor, node: e.node),
+      ];
+      hasNextPage = data.transactions.pageInfo.hasNextPage;
+    } else {
+      final data = (await graphQLRetry.execute(DriveKeyRecordsOfDriveQuery(
+        variables: DriveKeyRecordsOfDriveArguments(
+            after: after, ownerAddress: owner, driveId: driveId),
+      )))
+          .data;
+      if (data == null) throw StateError('GraphQL returned no data');
+      edges = [
+        for (final e in data.transactions.edges)
+          (cursor: e.cursor, node: e.node),
+      ];
+      hasNextPage = data.transactions.pageInfo.hasNextPage;
+    }
+    // An empty page that says more follow is a read that failed, not the
+    // end: ending there would take part of the records for all of them.
+    if (hasNextPage && edges.isEmpty) {
+      throw StateError('an empty page with more to follow');
+    }
+    return (
+      transactions: [for (final e in edges) e.node],
+      nextCursor: hasNextPage ? edges.last.cursor : null,
+    );
+  }
+
+  /// Which of [keyIds] a drive entry of [driveId] by [owner] names: the
+  /// keys a finished password change switched the drive to. Throws when
+  /// GraphQL can't answer.
+  Future<Set<String>> driveKeyIdsNamedByEntries(
+    String owner,
+    String driveId,
+    Iterable<String> keyIds,
+  ) async {
+    final named = <String>{};
+    // One key at a time: any entry naming it is enough, and a page full of
+    // another key's entries can't hide it.
+    for (final keyId in keyIds.toSet()) {
+      final data = (await graphQLRetry.execute(DriveEntitiesUnderKeysQuery(
+        variables: DriveEntitiesUnderKeysArguments(
+          ownerAddress: owner,
+          driveId: driveId,
+          keyIds: [keyId],
+        ),
+      )))
+          .data;
+      if (data == null) throw StateError('GraphQL returned no data');
+      if (data.transactions.edges.any((e) => e.node.tags
+          .any((t) => t.name == 'Drive-Key-Id' && t.value == keyId))) {
+        named.add(keyId);
+      }
+    }
+    return named;
+  }
+
+  /// The size of [txId]'s data as the network indexed it. Null when the
+  /// transaction isn't found; throws when the query fails.
+  Future<int?> declaredDataSize(String txId) async {
+    final data = (await graphQLRetry.execute(DataCiphersByIdsQuery(
+      variables: DataCiphersByIdsArguments(ids: [txId], first: 1),
+    )))
+        .data;
+    if (data == null) throw StateError('GraphQL returned no data');
+    for (final edge in data.transactions.edges) {
+      if (edge.node.id == txId) return int.tryParse(edge.node.data.size);
+    }
+    return null;
+  }
+
   /// The drive signature, read through the multi-gateway waterfall.
   ///
   /// This is the login path (`ArDriveAuth`), where one unreachable gateway
@@ -1365,7 +1701,6 @@ class ArweaveService {
   /// Drive discovery needs this for every private drive whose key is not
   /// already in memory. Routing it through the waterfall would have put the
   /// fan-out back into the sync path by the side door, one drive at a time.
-  @visibleForTesting
   Future<DriveSignatureEntity?> getDriveSignatureForDriveOnSync(
     Wallet wallet,
     String driveId,
@@ -1400,9 +1735,19 @@ class ArweaveService {
   }
 
   /// Gets the unique drive entities for a particular user.
-  Future<Map<DriveEntity, DriveKey?>> getUniqueUserDriveEntities(
+  ///
+  /// Each private drive's key comes from [resolvePrivateDriveKey], given the
+  /// drive's newest transaction and data. A drive it can't open is returned
+  /// in [UserDriveDiscovery.lockedDrives] rather than dropped, unless the
+  /// reason was a failed read, which drops it for this pass as before.
+  Future<UserDriveDiscovery> getUniqueUserDriveEntities(
     Wallet wallet,
     String password, {
+    required Future<DriveKeyAttempt> Function(
+      TransactionCommonMixin driveTx,
+      Uint8List data,
+    ) resolvePrivateDriveKey,
+
     /// Called as each drive's metadata comes back, with how many have arrived
     /// and how many were listed. Fires once with `(0, total)` as soon as the
     /// listing is known, so a reader waiting on this learns the size of the
@@ -1416,6 +1761,12 @@ class ArweaveService {
     /// several of them sits on a finished fetch count for a long time with
     /// nothing said. Never fires when there are none.
     void Function(int unlocked, int total)? onDriveUnlocked,
+
+    /// Called once with every private drive that was read, before the first
+    /// is resolved, so one wallet approval can cover them all. A failure
+    /// here is logged and the drives are resolved as usual.
+    Future<void> Function(List<DriveMetadata> privateDrives)?
+        beforeResolvingPrivateDrives,
   }) async {
     try {
       final userAddress = await wallet.getAddress();
@@ -1511,6 +1862,22 @@ class ArweaveService {
         onDriveUnlocked?.call(0, privateDriveIds.length);
       }
 
+      final lockedDrives = <LockedDrive>[];
+
+      if (beforeResolvingPrivateDrives != null && privateDriveIds.isNotEmpty) {
+        try {
+          await beforeResolvingPrivateDrives([
+            for (var i = 0; i < driveTxs.length; i++)
+              if (driveResponses[i] != null &&
+                  driveTxs[i].getTag(EntityTag.drivePrivacy) ==
+                      DrivePrivacyTag.private)
+                (tx: driveTxs[i], data: driveResponses[i]!.bodyBytes),
+          ]);
+        } catch (e) {
+          logger.w('Could not prepare the private drives: $e');
+        }
+      }
+
       for (var i = 0; i < driveTxs.length; i++) {
         if (driveResponses[i] == null) continue;
         final driveTx = driveTxs[i];
@@ -1524,86 +1891,79 @@ class ArweaveService {
           continue;
         }
 
-        DriveKey? driveKey;
-
         if (driveTx.getTag(EntityTag.drivePrivacy) == DrivePrivacyTag.private) {
-          driveKey = await _driveDao.getDriveKeyFromMemory(
-            driveTx.getTag(EntityTag.driveId)!,
-          );
+          // Contained per drive. A gateway hiccup on one drive's signature, or
+          // a cancelled wallet prompt for it, used to throw out of drive
+          // discovery and fail the entire sync before any drive had synced.
+          // Now one drive's trouble is that drive's alone.
+          DriveKeyAttempt attempt;
+          try {
+            attempt = await resolvePrivateDriveKey(
+              driveTx,
+              driveResponses[i]!.bodyBytes,
+            );
+          } catch (e) {
+            logger.w('Could not open $txDriveId this pass: $e');
+            attempt =
+                const DriveKeyAttempt.failed(DriveUnlockFailure.unavailable);
+          }
+
+          // Claim the id, so that if it ever appeared twice an older
+          // transaction could not quietly stand in for the newest one. See
+          // [handledDriveIds].
+          handledDriveIds.add(txDriveId);
 
           // Settled, however it settles. Counting only the drives whose keys
           // were derived here left the figure short of its total whenever a
-          // signature could not be read - and stuck at "0 of 5" for a whole
-          // second pass, because by then every key is already in memory and
-          // the branch below never runs.
-          void settled() {
-            if (unlockedDriveIds.add(driveTx.getTag(EntityTag.driveId)!)) {
-              onDriveUnlocked?.call(
-                unlockedDriveIds.length,
-                privateDriveIds.length,
-              );
-            }
-          }
-
-          if (driveKey != null) {
-            settled();
-          }
-
-          if (driveKey == null) {
-            final sigTypeTag = driveTx.getTag(EntityTag.signatureType) ?? '1';
-            final signatureType = DriveSignatureType.fromString(sigTypeTag);
-
-            // Contained deliberately. This was the one unguarded await in the
-            // loop, and a gateway hiccup on a single drive's signature threw
-            // all the way out of drive discovery and killed the entire sync -
-            // before any drive had synced at all. Every other failure here
-            // drops one drive and carries on; this one now does too, and the
-            // drive is picked up on the next pass.
-            DriveSignatureEntity? driveSignature;
-
-            if (signatureType == DriveSignatureType.v1) {
-              try {
-                driveSignature = await getDriveSignatureForDriveOnSync(
-                    wallet, driveTx.getTag(EntityTag.driveId)!);
-              } catch (e) {
-                logger.w(
-                  'Could not read the drive signature for $txDriveId; '
-                  'skipping this drive for this pass: $e',
-                );
-                // Claim the id, so that if it ever appeared twice an older
-                // transaction could not quietly stand in for the newest one.
-                // See [handledDriveIds].
-                handledDriveIds.add(txDriveId);
-                settled();
-                continue;
-              }
-            }
-
-            driveKey = await _crypto.deriveDriveKey(
-                wallet,
-                driveTx.getTag(EntityTag.driveId)!,
-                password,
-                signatureType,
-                driveSignature);
-
-            _driveDao.putDriveKeyInMemory(
-              driveID: driveTx.getTag(EntityTag.driveId)!,
-              driveKey: driveKey,
+          // signature could not be read.
+          if (unlockedDriveIds.add(txDriveId!)) {
+            onDriveUnlocked?.call(
+              unlockedDriveIds.length,
+              privateDriveIds.length,
             );
-
-            settled();
           }
+
+          switch (PrivateDriveVerdict.of(attempt)) {
+            case PrivateDriveVerdict.readable:
+              drivesById[txDriveId] = attempt.entity!;
+              drivesWithKey[attempt.entity!] = attempt.key;
+            case PrivateDriveVerdict.skipped:
+              // Not locked, just unread: dropped for this pass, as before, and
+              // picked up on the next.
+              logger
+                  .w('Skipping $txDriveId for this pass: it could not be read');
+            case PrivateDriveVerdict.locked:
+              // The session has no key that opens it. It used to vanish here;
+              // now it is listed as locked, with no name and no row.
+              lockedDrives.add(
+                LockedDrive(
+                  driveId: txDriveId,
+                  ownerAddress: driveTx.owner.address,
+                  signatureType: DriveSignatureType.fromString(
+                      driveTx.getTag(EntityTag.signatureType) ?? '1'),
+                  // A drive with a missing or broken Unix-Time must not end
+                  // discovery for every other drive.
+                  lastUpdated: DateTime.fromMillisecondsSinceEpoch(
+                      _commitTimeOrZero(driveTx)),
+                  createdAt: cachedUserDriveCreationTimes(
+                      driveTx.owner.address)[txDriveId],
+                  appName: driveTx.getTag(EntityTag.appName),
+                ),
+              );
+          }
+
+          continue;
         }
+
         try {
           final drive = await DriveEntity.fromTransaction(
             driveTx,
             _crypto,
             driveResponses[i]!.bodyBytes,
-            driveKey?.key,
           );
 
           drivesById[drive.id] = drive;
-          drivesWithKey[drive] = driveKey;
+          drivesWithKey[drive] = null;
 
           // If there's an error parsing the drive entity, just ignore it.
         } on EntityTransactionParseException catch (parseException) {
@@ -1614,7 +1974,10 @@ class ArweaveService {
           );
         }
       }
-      return drivesWithKey;
+      return UserDriveDiscovery(
+        drives: drivesWithKey,
+        lockedDrives: lockedDrives,
+      );
     } catch (e, stacktrace) {
       logger.e(
         'An error occurred when getting the unique user drive entities.',
@@ -1652,14 +2015,423 @@ class ArweaveService {
     int maxRetries = defaultMaxRetries,
     bool configuredGatewayOnly = false,
   }) async {
+    // Tied to this read: a drive it doesn't find is not probed later
+    _newestDriveTxIsKeyed.remove(driveId);
+
     driveOwner ??= await getOwnerForDriveEntityWithId(driveId);
 
     if (driveOwner == null) {
       return null;
     }
 
+    final fileTx = await getLatestDriveTx(
+      driveId,
+      driveOwner,
+      maxRetries: maxRetries,
+    );
+
+    if (fileTx == null) {
+      return null;
+    }
+
+    noteNewestDriveTx(driveId, fileTx.tags.map((t) => t.name));
+
+    final entityBytes = await getEntityDataBytes(
+      fileTx.id,
+      configuredGatewayOnly: configuredGatewayOnly,
+    );
+
+    try {
+      return await DriveEntity.fromTransaction(
+          fileTx, _crypto, entityBytes, driveKey);
+    } on EntityTransactionParseException catch (parseException) {
+      logger.e(
+        'Failed to parse transaction '
+        'with id ${parseException.transactionId}',
+        parseException,
+      );
+      return null;
+    }
+  }
+
+  /// What the ArFS entity of ID [id] is, in one request: a drive, a folder
+  /// or a file, with the drive it's in, its owner, and whether it's private.
+  /// Null when no entity has that ID.
+  ///
+  /// Asks for the first metadata of each kind by its ID tag: the first
+  /// writer of an ID owns it in ArFS, and anyone can post later metadata
+  /// that reuses the ID in a drive of their own. `Drive-Id`, `Cipher` and
+  /// `Drive-Privacy` are tags, readable without a key, so a private entity
+  /// is found and said to be one.
+  Future<ArFsIdLookup?> lookUpArFsId(String id) async {
+    String part(String alias, String tag, String type) => '  $alias: '
+        'transactions(first: 1, sort: HEIGHT_ASC, tags: ['
+        '{ name: "$tag", values: [\$id] }, '
+        '{ name: "${EntityTag.entityType}", values: ["$type"] }]) '
+        '{ edges { node { id owner { address } tags { name value } } } }';
+    final query = 'query ArFsId(\$id: String!) {\n'
+        '${part('drive', EntityTag.driveId, EntityTypeTag.drive)}\n'
+        '${part('folder', EntityTag.folderId, EntityTypeTag.folder)}\n'
+        '${part('file', EntityTag.fileId, EntityTypeTag.file)}\n}';
+    final response = await _httpClient
+        .post(
+          Uri.parse(_graphqlUrl),
+          headers: {'content-type': 'application/json'},
+          body: jsonEncode({
+            'query': query,
+            'variables': {'id': id},
+          }),
+        )
+        .timeout(const Duration(seconds: 30));
+    if (response.statusCode != 200) {
+      throw StateError('GraphQL answered ${response.statusCode}');
+    }
+    final data = jsonDecode(response.body)['data'] as Map<String, dynamic>;
+    for (final kind in ArFsIdKind.values) {
+      final edges = data[kind.name]['edges'] as List<dynamic>;
+      if (edges.isEmpty) continue;
+      final node = edges.first['node'] as Map<String, dynamic>;
+      final tags = {
+        for (final t in node['tags'] as List<dynamic>)
+          t['name'] as String: t['value'] as String,
+      };
+      return ArFsIdLookup(
+        kind: kind,
+        driveId: tags[EntityTag.driveId] ?? id,
+        ownerAddress: node['owner']['address'] as String,
+        isPrivate: kind == ArFsIdKind.drive
+            ? tags[EntityTag.drivePrivacy] == DrivePrivacyTag.private
+            : tags.containsKey(EntityTag.cipher),
+      );
+    }
+    return null;
+  }
+
+  /// [ownerAddress]'s files and folders in [driveId] that are not in a
+  /// block yet, and with [minedAbove], those mined above that height too.
+  ///
+  /// Sync reads a drive up to the current block, so these are the entities a
+  /// fresh read of someone else's drive may not have seen: what a pinned
+  /// copy could miss. Asked with only a lower block bound, the one shape of
+  /// the query a gateway answers with unmined transactions included (with an
+  /// upper bound, or none, it leaves them out); newest first, so they come
+  /// before the rest, and paged until the answers reach [minedAbove].
+  /// Throws a [StateError] past [maxPages] pages: too many to say.
+  Future<List<RecentDriveEntity>> recentDriveEntities(
+    String driveId,
+    String ownerAddress, {
+    int? minedAbove,
+    int maxPages = 20,
+  }) async {
+    const query = r'''
+query RecentDriveEntities($driveId: String!, $owner: String!, $after: String) {
+  transactions(
+    owners: [$owner]
+    first: 100
+    after: $after
+    sort: HEIGHT_DESC
+    tags: [
+      { name: "Drive-Id", values: [$driveId] }
+      { name: "Entity-Type", values: ["file", "folder"] }
+    ]
+    block: { min: 0 }
+  ) {
+    edges { cursor node { id block { height } tags { name value } } }
+  }
+}''';
+    final found = <RecentDriveEntity>[];
+    String? after;
+    for (var page = 0; page < maxPages; page++) {
+      final response = await _httpClient
+          .post(
+            Uri.parse(_graphqlUrl),
+            headers: {'content-type': 'application/json'},
+            body: jsonEncode({
+              'query': query,
+              'variables': {
+                'driveId': driveId,
+                'owner': ownerAddress,
+                'after': after,
+              },
+            }),
+          )
+          .timeout(const Duration(seconds: 30));
+      if (response.statusCode != 200) {
+        throw StateError('GraphQL answered ${response.statusCode}');
+      }
+      final transactions =
+          jsonDecode(response.body)['data']['transactions'] as Map;
+      final edges = transactions['edges'] as List<dynamic>;
+      var reachedOlder = false;
+      for (final edge in edges) {
+        final node = edge['node'] as Map;
+        final block = node['block'] as Map?;
+        final height = block?['height'] as int?;
+        final pending = height == null;
+        if (!pending && (minedAbove == null || height <= minedAbove)) {
+          // Newest first: everything after this is older still.
+          reachedOlder = true;
+          break;
+        }
+        final tags = {
+          for (final tag in (node['tags'] as List<dynamic>? ?? const []))
+            tag['name'] as String: tag['value'] as String,
+        };
+        final type = tags[EntityTag.entityType] ?? '';
+        found.add(RecentDriveEntity(
+          txId: node['id'] as String,
+          entityType: type,
+          entityId: type == 'folder'
+              ? tags[EntityTag.folderId]
+              : tags[EntityTag.fileId],
+          parentFolderId: tags[EntityTag.parentFolderId],
+          pending: pending,
+          blockHeight: height,
+        ));
+      }
+      // A short page is the last. hasNextPage isn't trusted: a gateway that
+      // says false too early would end the walk with items unseen.
+      if (reachedOlder || edges.length < 100) return found;
+      after = (edges.last as Map)['cursor'] as String?;
+      if (after == null) return found;
+    }
+    throw StateError('More than $maxPages pages of new items in $driveId');
+  }
+
+  /// How many entities [recentDriveEntities] finds.
+  Future<int> countUnminedDriveEntities(
+    String driveId,
+    String ownerAddress, {
+    int? minedAbove,
+  }) async =>
+      (await recentDriveEntities(driveId, ownerAddress, minedAbove: minedAbove))
+          .length;
+
+  /// Whether the newest metadata [getLatestDriveEntityWithId] read for a
+  /// drive carries a `Drive-Key-Id`: only then has its password changed.
+  final _newestDriveTxIsKeyed = <String, bool>{};
+
+  @visibleForTesting
+  void noteNewestDriveTx(String driveId, Iterable<String> tagNames) =>
+      _newestDriveTxIsKeyed[driveId] = tagNames.contains(driveKeyIdTag);
+
+  /// Whether [driveKey], which does not open [driveId]'s newest metadata,
+  /// opens the drive as it was created: a key, usually from a link, from
+  /// before the drive's password changed (docs/ArweaveFS.md, "Drive key
+  /// versions"). Ask only after [getLatestDriveEntityWithId] refused the
+  /// key. Unless that read found the newest metadata under a later key,
+  /// the answer is no without a request: a drive that never changed, or
+  /// was not found, costs nothing more. False when it can't tell.
+  Future<bool> driveKeyPredatesChange(
+    String driveId,
+    SecretKey driveKey, {
+    String? driveOwner,
+  }) async {
+    if (_newestDriveTxIsKeyed[driveId] != true) return false;
+    try {
+      driveOwner ??= await getOwnerForDriveEntityWithId(driveId);
+      if (driveOwner == null) return false;
+      final owner = driveOwner;
+      return await () async {
+        final first = await getEarliestDriveTx(driveId, owner);
+        if (first != null && await _opens(first, driveKey)) return true;
+        // A key from between two changes opens none of the drive's first
+        // metadata, only the entry a change wrote under it. One entry that
+        // can't be read skips that key, not the rest.
+        for (final keyId in await _laterDriveKeyIds(driveId, owner)) {
+          try {
+            final entry = await driveEntryUnderKey(owner, driveId, keyId);
+            if (entry != null && await _opens(entry, driveKey)) return true;
+          } catch (e) {
+            logger.i('Could not read the entry of one key of drive $driveId: '
+                '${e.runtimeType}');
+          }
+        }
+        return false;
+      }()
+          // Only which message to show hangs on this: not for long.
+          .timeout(predatesChangeTimeout);
+    } catch (e) {
+      // Never the key: only that it could not be told.
+      logger.i('Could not tell whether a key for drive $driveId is an old one: '
+          '${e.runtimeType}');
+      return false;
+    }
+  }
+
+  Future<bool> _opens(TransactionCommonMixin tx, SecretKey driveKey) async {
+    try {
+      await DriveEntity.fromTransaction(
+          tx, _crypto, await getEntityDataBytes(tx.id), driveKey);
+      return true;
+    } on EntityTransactionParseException {
+      return false;
+    }
+  }
+
+  /// How long [driveKeyPredatesChange] looks before saying it can't tell.
+  static const predatesChangeTimeout = Duration(seconds: 10);
+
+  /// The most key versions [driveKeyPredatesChange] tries.
+  static const predatesChangeMaxKeys = 32;
+
+  /// The key ids [driveId]'s `drive-key` records introduce, newest first,
+  /// at most [predatesChangeMaxKeys]. Throws when GraphQL can't answer.
+  Future<List<String>> _laterDriveKeyIds(String driveId, String owner) async {
+    final ids = <String>[];
+    String? after = '';
+    for (var page = 0; page < 3 && after != null; page++) {
+      final read =
+          await driveKeyRecordPage(owner, driveId: driveId, after: after);
+      for (final tx in read.transactions) {
+        final id = tx.getTag(driveKeyIdTag)?.toLowerCase();
+        if (id != null && !ids.contains(id)) ids.add(id);
+        if (ids.length == predatesChangeMaxKeys) return ids;
+      }
+      after = read.nextCursor;
+    }
+    return ids;
+  }
+
+  /// One drive entry of [driveId] by [owner] written under [keyId]: the
+  /// entry a password change wrote. Null when none is found; throws when
+  /// GraphQL can't answer.
+  Future<TransactionCommonMixin?> driveEntryUnderKey(
+      String owner, String driveId, String keyId) async {
+    final data = (await graphQLRetry.execute(DriveEntitiesUnderKeysQuery(
+      variables: DriveEntitiesUnderKeysArguments(
+        ownerAddress: owner,
+        driveId: driveId,
+        keyIds: [keyId],
+      ),
+    )))
+        .data;
+    if (data == null) throw StateError('GraphQL returned no data');
+    for (final e in data.transactions.edges) {
+      if (e.node.getTag(driveKeyIdTag)?.toLowerCase() == keyId) return e.node;
+    }
+    return null;
+  }
+
+  /// How many pages [getEarliestDriveTx] reads before giving up: a hundred
+  /// revisions of one drive in its first block is not a drive anyone made.
+  static const earliestDriveTxMaxPages = 10;
+
+  /// The first metadata transaction of [driveId] by [driveOwner]: the drive
+  /// as it was created, which is always under its original key. Null when
+  /// none is mined yet. Throws when GraphQL can't answer.
+  Future<TransactionCommonMixin?> getEarliestDriveTx(
+    String driveId,
+    String driveOwner, {
+    int maxRetries = defaultMaxRetries,
+  }) async {
+    // The first mined one by block, then by Unix-Time within a block, as
+    // drive history orders them: the index orders by height only, so a
+    // revision in the creation's block can come back before it. One still
+    // pending has no block to order by.
+    //
+    // Only the earliest block can hold the creation, and a busy one can
+    // run past a page: pages are read until one reaches a later block.
+    // Every valid entry of the earliest block seen so far, with its
+    // Unix-Time (null when it has none usable).
+    int? earliestHeight;
+    var inEarliest = <(TransactionCommonMixin, int?)>[];
+    String? after;
+    for (var page = 0;; page++) {
+      if (page == earliestDriveTxMaxPages) {
+        throw StateError('the first block of $driveId never ended');
+      }
+      final data = (await graphQLRetry.execute(
+        EarliestDriveEntityWithIdQuery(
+          variables: EarliestDriveEntityWithIdArguments(
+            driveId: driveId,
+            owner: driveOwner,
+            after: after,
+          ),
+        ),
+        maxAttempts: maxRetries,
+      ))
+          .data;
+      if (data == null) throw StateError('GraphQL returned no data');
+      final edges = data.transactions.edges;
+      var reachedLater = false;
+      for (final edge in edges) {
+        final tags = edge.node.tags.map((e) => Tag(e.name, e.value)).toList();
+        final height = edge.node.block?.height;
+        if (height == null) continue;
+        if (earliestHeight != null && height > earliestHeight) {
+          reachedLater = true;
+        }
+        if (!doesTagsContainValidArFSVersion(tags)) continue;
+        final unixTime = int.tryParse(edge.node.tags
+                .where((t) => t.name == EntityTag.unixTime)
+                .firstOrNull
+                ?.value ??
+            '');
+        if (earliestHeight == null || height < earliestHeight) {
+          earliestHeight = height;
+          inEarliest = [(edge.node, unixTime)];
+        } else if (height == earliestHeight) {
+          inEarliest.add((edge.node, unixTime));
+        }
+      }
+      if (edges.isEmpty ||
+          reachedLater ||
+          !data.transactions.pageInfo.hasNextPage) {
+        break;
+      }
+      after = edges.last.cursor;
+    }
+    if (inEarliest.isEmpty) return null;
+    if (inEarliest.length == 1) return inEarliest.single.$1;
+    // Several in the first block: only Unix-Time tells the creation, so one
+    // without it makes the choice a guess, and a guess here would call the
+    // right password wrong.
+    if (inEarliest.any((e) => e.$2 == null)) {
+      throw StateError('the first block of $driveId has an undated entry');
+    }
+    final first = inEarliest.map((e) => e.$2!).reduce(math.min);
+    final atFirst = [
+      for (final e in inEarliest)
+        if (e.$2 == first) e.$1,
+    ];
+    // Entries posted in the same second have no order. The same entry posted
+    // twice (a retry) is still the creation; ones under different keys make
+    // the choice a guess.
+    String? keyIdOf(TransactionCommonMixin tx) =>
+        tx.tags.where((t) => t.name == driveKeyIdTag).firstOrNull?.value;
+    if (atFirst.map(keyIdOf).toSet().length > 1) {
+      throw StateError(
+          'the first block of $driveId has entries of the same second under '
+          'different keys');
+    }
+    return atFirst.first;
+  }
+
+  /// The newest valid metadata transaction of [driveId] by [driveOwner], or
+  /// null when it has none. Its data is read by [getEntityDataBytes].
+  ///
+  /// Newest by [_isNewerDriveEntityTx], the order sync applies: the index
+  /// sorts by height only, so inside one block, or among entries not yet
+  /// mined, the first one listed is anyone's. A password change rewrites the
+  /// entry this returns, and the first listed one wrote a drive back under
+  /// the name it had before a rename.
+  ///
+  /// The query half of [getLatestDriveEntityWithId], for a reader that has to
+  /// tell a wrong key from a failed read - unlocking a drive does - and so
+  /// decrypts the bytes itself.
+  Future<TransactionCommonMixin?> getLatestDriveTx(
+    String driveId,
+    String driveOwner, {
+    int maxRetries = defaultMaxRetries,
+  }) async {
+    TransactionCommonMixin? newest;
     String cursor = '';
-    while (true) {
+    final asked = <String>{cursor};
+    // A gateway that ignores `after`, or a block of thousands of renames,
+    // must not hold a password change for ever. Past this, the newest seen.
+    const maxPages = 50;
+    for (var page = 0; page < maxPages; page++) {
       final latestDriveQuery = await graphQLRetry.execute(
         LatestDriveEntityWithIdQuery(
           variables: LatestDriveEntityWithIdArguments(
@@ -1672,50 +2444,58 @@ class ArweaveService {
       );
 
       final queryEdges = latestDriveQuery.data!.transactions.edges;
-      if (queryEdges.isEmpty) {
-        return null;
-      }
-
-      final filteredEdges = queryEdges.where(
-        (element) => doesTagsContainValidArFSVersion(
-          element.node.tags.map((e) => Tag(e.name, e.value)).toList(),
-        ),
-      );
-
-      final hasNextPage =
-          latestDriveQuery.data!.transactions.pageInfo.hasNextPage;
-
-      if (filteredEdges.isEmpty) {
-        if (hasNextPage) {
-          cursor = latestDriveQuery.data!.transactions.edges.last.cursor;
-          continue;
-        } else {
-          return null;
+      for (final edge in queryEdges) {
+        final valid = doesTagsContainValidArFSVersion(
+          edge.node.tags.map((e) => Tag(e.name, e.value)).toList(),
+        );
+        if (!valid) continue;
+        final seen = newest;
+        if (seen == null || _isNewerDriveEntityTx(edge.node, than: seen)) {
+          newest = edge.node;
         }
       }
 
-      final fileTx = filteredEdges.first.node;
-
-      // Use cached bytes if available (e.g., from getUniqueUserDriveEntities)
-      final cachedBytes = _cachedEntityDataBytes[fileTx.id];
-      final entityBytes = cachedBytes ??
-          (await (configuredGatewayOnly
-                  ? _gatewayFallback.fetchDataForSync(fileTx.id, client)
-                  : _gatewayFallback.fetchData(fileTx.id, client)))
-              .bodyBytes;
-
-      try {
-        return await DriveEntity.fromTransaction(
-            fileTx, _crypto, entityBytes, driveKey);
-      } on EntityTransactionParseException catch (parseException) {
-        logger.e(
-          'Failed to parse transaction '
-          'with id ${parseException.transactionId}',
-          parseException,
-        );
-        return null;
+      if (queryEdges.isEmpty ||
+          !latestDriveQuery.data!.transactions.pageInfo.hasNextPage) {
+        return newest;
       }
+
+      // Newest first by height: once a page reaches a lower block than the
+      // newest, nothing after it can be newer.
+      final found = newest;
+      if (found != null &&
+          queryEdges.last.node.block?.height != found.block?.height) {
+        return found;
+      }
+
+      cursor = queryEdges.last.cursor;
+      if (!asked.add(cursor)) return newest;
     }
+    logger.w('Stopped reading the entries of drive $driveId after $maxPages '
+        'pages; using the newest of those');
+    return newest;
+  }
+
+  /// The data of the entity transaction [txId], from the bytes drive
+  /// discovery already read when it has them.
+  ///
+  /// [configuredGatewayOnly] as for [getLatestDriveEntityWithId]. Throws when
+  /// the data can't be read.
+  Future<Uint8List> getEntityDataBytes(
+    String txId, {
+    bool configuredGatewayOnly = false,
+  }) async {
+    // Use cached bytes if available (e.g., from getUniqueUserDriveEntities)
+    final cachedBytes = _cachedEntityDataBytes[txId];
+
+    if (cachedBytes != null) {
+      return cachedBytes;
+    }
+
+    return (await (configuredGatewayOnly
+            ? _gatewayFallback.fetchDataForSync(txId, client)
+            : _gatewayFallback.fetchData(txId, client)))
+        .bodyBytes;
   }
 
   /// Gets the drive privacy of the latest drive entity with the provided id.
@@ -1907,6 +2687,8 @@ class ArweaveService {
     }
 
     String cursor = '';
+    // With a key, the key ids it failed on (see [openNewest]).
+    final tried = <String?>{};
 
     while (true) {
       final latestFileQuery = await graphQLRetry.execute(
@@ -1934,23 +2716,48 @@ class ArweaveService {
         continue;
       }
 
-      final fileTx = filteredEdges.first.node;
-      final fileDataRes = await _gatewayFallback.fetchData(fileTx.id, client);
-
-      try {
-        return await FileEntity.fromTransaction(
+      Future<FileEntity> open(
+          LatestFileEntityWithId$Query$TransactionConnection$TransactionEdge
+              edge) async {
+        final fileTx = edge.node;
+        final fileDataRes = await _gatewayFallback.fetchData(fileTx.id, client);
+        return FileEntity.fromTransaction(
           fileTx,
           fileDataRes.bodyBytes,
           fileKey: fileKey,
           crypto: _crypto,
         );
-      } on EntityTransactionParseException catch (parseException) {
-        logger.e(
-          'Failed to parse transaction '
-          'with id ${parseException.transactionId}',
-        );
-        return null;
       }
+
+      if (fileKey == null) {
+        try {
+          return await open(filteredEdges.first);
+        } on EntityTransactionParseException catch (parseException) {
+          logger.e(
+            'Failed to parse transaction '
+            'with id ${parseException.transactionId}',
+          );
+          return null;
+        }
+      }
+
+      // A private file: the newest revision this key opens.
+      final opened = await openNewest(
+        filteredEdges,
+        keyIdOf: (edge) => edge.node.tags
+            .where((t) => t.name == driveKeyIdTag)
+            .firstOrNull
+            ?.value,
+        open: open,
+        tried: tried,
+        onSkipped: (e) => logger.i(
+            'Revision ${e.transactionId} is under another key; trying older'),
+      );
+      if (opened != null) return opened;
+      // Older revisions than one under the original key are under it too,
+      // so once it fails nothing older opens: no more pages to read.
+      if (tried.contains(null)) return null;
+      cursor = queryEdges.last.cursor;
     }
   }
 
@@ -2384,6 +3191,86 @@ class ArweaveService {
     );
   }
 
+  /// The turbo-gateway index, by the domains it answers on: ardrive.net is
+  /// another name for the same index, for anyone who can't reach
+  /// turbo-gateway.com. See [findEthereumAccountRecord].
+  /// The retries an account lookup at [url] gets: its own endpoint again on
+  /// a 429 or 5xx, never another index (the app-wide fallback is Goldsky,
+  /// which no longer serves these records).
+  @visibleForTesting
+  static GraphQLRetry accountLookupRetry(ArtemisClient client, String url) =>
+      GraphQLRetry(
+        client,
+        internetChecker: InternetChecker(connectivity: Connectivity()),
+        fallbackGraphqlUrl: url,
+      );
+
+  /// The HTTP client account lookups use, in tests.
+  @visibleForTesting
+  Client? accountLookupHttpClient;
+
+  static const turboGatewayIndexDomains = [
+    'https://turbo-gateway.com/graphql',
+    'https://ardrive.net/graphql',
+  ];
+
+  /// The account record of the Ethereum auth key whose Arweave address is
+  /// [authAddress]: its version 2 marker or its version 1 verification
+  /// record.
+  ///
+  /// Asked of the configured endpoint, then of the turbo-gateway index
+  /// (turbo-gateway.com, or ardrive.net if that can't be reached; just the
+  /// index when the configured endpoint is one of those). Null only when
+  /// both answer with none. Any failure throws, a 429 or 5xx included, and
+  /// no other endpoint is asked in its place: these lookups never fall back
+  /// to another index. See [findAccountRecordAcross].
+  Future<EthereumAccountRecord?> findEthereumAccountRecord(
+    String authAddress,
+  ) {
+    // The query reads the first 20 records, oldest block first (see
+    // AccountRecords.graphql), and that is enough: spam posted after the
+    // account's real record was mined sorts after it, so it can't push it
+    // out of the 20. Only records that predate the account (posted before
+    // its first sign-up, the case no rule here can tell from a real one) or
+    // share the real record's block could crowd it out. Pending records
+    // rank last (see mergeAccountRecords).
+    Future<List<AccountRecordTx>> lookupAt(String url) async {
+      final client =
+          fragmentFreeArtemisClient(url, httpClient: accountLookupHttpClient);
+      try {
+        final result = await accountLookupRetry(client, url).execute(
+          AccountRecordsQuery(
+            variables: AccountRecordsArguments(owner: authAddress),
+          ),
+          maxAttempts: 3,
+        );
+        return [
+          for (final edge in result.data!.transactions.edges)
+            // Asked for [authAddress]'s transactions only, and checked: a
+            // gateway that answers with someone else's can't forge a record.
+            if (edge.node.owner.address == authAddress)
+              AccountRecordTx(
+                id: edge.node.id,
+                tags: {for (final tag in edge.node.tags) tag.name: tag.value},
+                height: edge.node.block?.height,
+              ),
+        ];
+      } finally {
+        // An injected client is the test's to close.
+        if (accountLookupHttpClient == null) client.dispose();
+      }
+    }
+
+    return findAccountRecordAcross([
+      if (!turboGatewayIndexDomains.contains(_graphqlUrl))
+        () => lookupAt(_graphqlUrl),
+      () => firstReachable([
+            for (final domain in turboGatewayIndexDomains)
+              () => lookupAt(domain),
+          ]),
+    ]);
+  }
+
   Future<String?> getFirstTxForWallet(String owner) async {
     final firstTxForWalletQuery = await graphQLRetry.execute(
       FirstTxForWalletQuery(
@@ -2458,18 +3345,48 @@ class ArweaveService {
   ///
   /// Optionally provide a [SecretKey] to encrypt the entity data.
 
+  /// Whether a drive is read-only on this device (`ReadOnlyDrives`): the
+  /// last word on every write prepared here, however long the dialog that
+  /// asked for it was open.
+  final bool Function(String driveId)? _isDriveReadOnly;
+
+  /// Throws [DriveReadOnlyException] when [entity] writes to a drive that is
+  /// read-only now, before anything is encrypted or signed. Also for a write
+  /// that kept an item signed earlier and posts it later.
+  void refuseReadOnlyWrite(Entity entity) {
+    final driveId = switch (entity) {
+      DriveEntity(:final id) => id,
+      FolderEntity(:final driveId) => driveId,
+      FileEntity(:final driveId) => driveId,
+      SnapshotEntity(:final driveId) => driveId,
+      DriveStateEntity(:final driveId) => driveId,
+      _ => null,
+    };
+    if (driveId != null) refuseReadOnlyDrive(driveId);
+  }
+
+  /// Throws [DriveReadOnlyException] when [driveId] is read-only now.
+  void refuseReadOnlyDrive(String driveId) {
+    if (_isDriveReadOnly?.call(driveId) ?? false) {
+      throw DriveReadOnlyException(driveId);
+    }
+  }
+
   Future<Transaction> prepareEntityTx(
     Entity entity,
     Wallet wallet,
     SecretKey? key, {
     bool skipSignature = false,
   }) async {
+    refuseReadOnlyWrite(entity);
     final tx = await client.transactions.prepare(
       await entity.asTransaction(key: key),
       wallet,
     );
 
     if (!skipSignature) {
+      // Again: preparing awaited.
+      refuseReadOnlyWrite(entity);
       await tx.sign(ArweaveSigner(wallet));
     }
 
@@ -2486,10 +3403,13 @@ class ArweaveService {
     SecretKey? key,
     bool skipSignature = false,
   }) async {
+    refuseReadOnlyWrite(entity);
     final item = await entity.asDataItem(key);
     item.setOwner(await wallet.getOwner());
 
     if (!skipSignature) {
+      // Again: preparing awaited.
+      refuseReadOnlyWrite(entity);
       await item.sign(ArweaveSigner(wallet));
     }
 
@@ -2714,6 +3634,7 @@ class ArweaveService {
             contentType: tx.tags
                 .firstWhereOrNull((tag) => tag.name == 'Content-Type')
                 ?.value,
+            encrypted: tx.tags.any((tag) => tag.name == 'Cipher'),
           );
         }
       } catch (e) {
@@ -2796,7 +3717,16 @@ class DataTxSizeAndType {
   /// The `Content-Type` tag, when the transaction has one.
   final String? contentType;
 
-  const DataTxSizeAndType({required this.size, this.contentType});
+  /// The data is encrypted: the transaction has a `Cipher` tag, as every
+  /// private ArDrive upload does. A pin to it would be a file nobody can
+  /// open. Known only from GraphQL; the gateway's HEAD carries no tags.
+  final bool encrypted;
+
+  const DataTxSizeAndType({
+    required this.size,
+    this.contentType,
+    this.encrypted = false,
+  });
 }
 
 /// The entity history of a particular drive, chunked by block height.
@@ -2811,11 +3741,45 @@ class DriveEntityHistory {
   /// report them rather than dropping them silently.
   final List<String> skippedTxIds;
 
+  /// Transactions of a private drive that carry a `Drive-Key-Id` and that
+  /// the drive key did not open (docs/ArweaveFS.md, "Drive key versions"):
+  /// the drive's password was changed, and this device lacks that key. They
+  /// are left out of [blockHistory], and the sync must not move the drive's
+  /// position past them, or they would never be read once the key arrives.
+  /// Transaction id to the (lowercased) key ID it names.
+  final Map<String, String> unopenedKeyed;
+
+  List<String> get unopenedKeyedTxIds => unopenedKeyed.keys.toList();
+
+  /// The lowest block of [unopenedKeyedTxIds], or null when none is mined.
+  /// The next sync must read from there.
+  final int? lowestUnopenedKeyedHeight;
+
+  /// The lowest block of the drive owner's [skippedTxIds], or null when none
+  /// is mined. The next sync must read from there.
+  final int? lowestSkippedHeight;
+
   DriveEntityHistory(
     this.lastBlockHeight,
     this.blockHistory, {
     this.skippedTxIds = const [],
+    this.unopenedKeyed = const {},
+    this.lowestUnopenedKeyedHeight,
+    this.lowestSkippedHeight,
   });
+}
+
+/// [ArweaveService.getPendingTransactionsForDrive] could not read the whole
+/// list: what it yielded before this is all it saw.
+class PendingTransactionsUnreadException implements Exception {
+  PendingTransactionsUnreadException(this.driveId, this.reason);
+
+  final String driveId;
+  final String reason;
+
+  @override
+  String toString() =>
+      'Pending transactions of drive $driveId could not be read: $reason';
 }
 
 /// The entities present in a particular block.
@@ -2853,4 +3817,23 @@ class TransactionNotFound implements Exception {
   final String txId;
 
   TransactionNotFound(this.txId);
+}
+
+/// What [ArweaveService.lookUpArFsId] found an ID to be.
+enum ArFsIdKind { drive, folder, file }
+
+class ArFsIdLookup {
+  const ArFsIdLookup({
+    required this.kind,
+    required this.driveId,
+    required this.ownerAddress,
+    required this.isPrivate,
+  });
+
+  final ArFsIdKind kind;
+
+  /// The drive the entity is in: the ID itself for a drive.
+  final String driveId;
+  final String ownerAddress;
+  final bool isPrivate;
 }

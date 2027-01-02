@@ -17,6 +17,9 @@ class FolderDataItemUploadHandle implements UploadHandle, DataItemHandle {
   final DriveID targetDriveId;
   final SecretKey? driveKey;
 
+  /// The `Drive-Key-Id` of [driveKey]: null for a drive's original key.
+  final String? driveKeyId;
+
   /// The size of the file before it was encoded/encrypted for upload.
   @override
   int get size => jsonEncode(
@@ -49,6 +52,7 @@ class FolderDataItemUploadHandle implements UploadHandle, DataItemHandle {
     required this.wallet,
     required this.targetDriveId,
     this.driveKey,
+    this.driveKeyId,
     this.hasError = false,
   });
 
@@ -58,7 +62,7 @@ class FolderDataItemUploadHandle implements UploadHandle, DataItemHandle {
       driveId: targetDriveId,
       parentFolderId: folder.parentFolderId,
       name: folder.name,
-    );
+    )..driveKeyId = driveKey == null ? null : driveKeyId;
 
     folderEntityTx = await arweave.prepareEntityDataItem(
       folderEntity,
@@ -80,6 +84,7 @@ class FolderDataItemUploadHandle implements UploadHandle, DataItemHandle {
         parentFolderId: folder.parentFolderId,
         folderName: folder.name,
         folderId: folder.id,
+        driveKeyId: folderEntity.driveKeyId,
       );
 
       folderEntity.txId = folderEntityTx.id;

@@ -5,6 +5,8 @@ import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/blocs/prompt_to_snapshot/prompt_to_snapshot_bloc.dart';
 import 'package:ardrive/blocs/prompt_to_snapshot/prompt_to_snapshot_event.dart';
 import 'package:ardrive/core/activity_tracker.dart';
+import 'package:ardrive/locked_drives/domain/drive_unlock_session.dart';
+import 'package:ardrive/locked_drives/domain/locked_drive.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 import 'package:ardrive/user/repositories/user_preferences_repository.dart';
@@ -27,6 +29,7 @@ class DrivesCubit extends Cubit<DrivesState> {
   final ArDriveAuth _auth;
   final UserPreferencesRepository _userPreferencesRepository;
   final SyncCubit _syncCubit;
+  final DriveUnlockSession? _unlockSession;
 
   late StreamSubscription _drivesSubscription;
   String? initialSelectedDriveId;
@@ -39,7 +42,12 @@ class DrivesCubit extends Cubit<DrivesState> {
     required ActivityTracker activityTracker,
     required UserPreferencesRepository userPreferencesRepository,
     required SyncCubit syncCubit,
+
+    /// Where the locked drives come from. Optional so a caller with no
+    /// private-drive session - a test, a visitor - lists none.
+    DriveUnlockSession? unlockSession,
   })  : _profileCubit = profileCubit,
+        _unlockSession = unlockSession,
         _promptToSnapshotBloc = promptToSnapshotBloc,
         _driveDao = driveDao,
         _auth = auth,
@@ -53,8 +61,8 @@ class DrivesCubit extends Cubit<DrivesState> {
       }
     });
 
-    _drivesSubscription =
-        Rx.combineLatest3<List<Drive>, List<FolderEntry>, void, List<Drive>>(
+    _drivesSubscription = Rx.combineLatest4<List<Drive>, List<FolderEntry>,
+        void, List<LockedDrive>, List<Drive>>(
       _driveDao.allDrives(
         order: (drives) {
           return OrderBy([OrderingTerm.asc(drives.name)]);
@@ -62,7 +70,10 @@ class DrivesCubit extends Cubit<DrivesState> {
       ).watch(),
       _driveDao.ghostFolders().watch(),
       _profileCubit.stream.startWith(ProfileCheckingAvailability()),
-      (drives, _, __) => drives,
+      // Only so a drive locking or unlocking redraws the lists; the value is
+      // read below with the rest.
+      _unlockSession?.lockedDrives ?? Stream<List<LockedDrive>>.value(const []),
+      (drives, _, __, ___) => drives,
     ).listen((drives) async {
       final state = this.state;
 
@@ -85,7 +96,7 @@ class DrivesCubit extends Cubit<DrivesState> {
       //
       // Only when it is empty. A returning user whose drives are already local
       // gets the same immediate answer they always did, and never waits.
-      if (drives.isEmpty) {
+      if (drives.isEmpty && _lockedDrivesFor(profileState, drives).isEmpty) {
         try {
           await _waitForDriveListRefresh();
         } catch (e, stackTrace) {
@@ -142,12 +153,21 @@ class DrivesCubit extends Cubit<DrivesState> {
 
       final ghostFolders = await _driveDao.ghostFolders().get();
 
+      // Signing out empties every table, which fires this, and closes the
+      // cubit while the read above is waiting.
+      if (isClosed) return;
+
       final sharedDrives =
           drives.where((d) => !isDriveOwner(auth, d.ownerAddress)).toList();
 
+      final lockedDrives = _lockedDrivesFor(profileState, drives);
+      final listedLocked = {for (final d in lockedDrives) d.driveId};
+
       final userDrives = drives
           .where((d) => profileState is ProfileLoggedIn
-              ? d.ownerAddress == walletAddress
+              ? d.ownerAddress == walletAddress &&
+                  // Listed once, as locked: see [_lockedDrivesFor].
+                  !listedLocked.contains(d.id)
               : false)
           .toList();
 
@@ -159,11 +179,40 @@ class DrivesCubit extends Cubit<DrivesState> {
           // If the user is not logged in, all drives are considered shared ones.
           userDrives: userDrives,
           sharedDrives: sharedDrives,
+          lockedDrives: lockedDrives,
           drivesWithAlerts: ghostFolders.map((e) => e.driveId).toList(),
           canCreateNewDrive: _profileCubit.state is ProfileLoggedIn,
         ),
       );
     });
+  }
+
+  /// The signed-in wallet's locked drives, less any that have a row.
+  ///
+  /// A drive with a row has a key on this device: it was opened by a link,
+  /// attached, or unlocked a moment ago and the list has not caught up. Either
+  /// way it is readable, and listing it twice - once readable, once locked -
+  /// would be two claims about one drive.
+  ///
+  /// Except a drive whose key is no longer current (its password was changed
+  /// elsewhere): it is listed as locked, and not as readable, so the new
+  /// password can be entered.
+  List<LockedDrive> _lockedDrivesFor(ProfileState profile, List<Drive> rows) {
+    final session = _unlockSession;
+
+    if (session == null || profile is! ProfileLoggedIn) {
+      return const [];
+    }
+
+    final withRows = rows.map((drive) => drive.id).toSet();
+
+    return [
+      for (final locked in session.currentLockedDrives)
+        if (locked.ownerAddress == profile.user.walletAddress &&
+            (!withRows.contains(locked.driveId) ||
+                session.keyIsStale(locked.driveId)))
+          locked,
+    ];
   }
 
   /// The single in-flight wait on the drive-list refresh.
@@ -293,7 +342,7 @@ class DrivesCubit extends Cubit<DrivesState> {
 
     _resetDriveSelection(driveId);
     await Future.delayed(const Duration(seconds: 1));
-    await _driveDao.deleteDriveById(driveId: driveId);
+    await _driveDao.deleteDriveRow(driveId);
   }
 
   @override

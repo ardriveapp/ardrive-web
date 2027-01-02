@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:ardrive/download/download_exceptions.dart';
+import 'package:ardrive/core/crypto/stored_encoding.dart';
 import 'package:ardrive/download/download_policy.dart';
 import 'package:ardrive/services/arweave/arweave.dart';
 import 'package:ardrive/sync/domain/sync_progress.dart';
@@ -64,6 +65,7 @@ abstract class ArDriveDownloader {
     SecretKey? fileKey,
     String? cipher,
     String? cipherIvString,
+    String? dataContentEncoding,
     bool verifyDownload,
     bool verifyIntegrity,
   });
@@ -78,6 +80,7 @@ abstract class ArDriveDownloader {
     SecretKey? fileKey,
     String? cipher,
     String? cipherIvString,
+    String? dataContentEncoding,
     bool verifyDownload,
   });
   Future<void> abortDownload();
@@ -260,6 +263,7 @@ class _ArDriveDownloader implements ArDriveDownloader {
     SecretKey? fileKey,
     String? cipher,
     String? cipherIvString,
+    String? dataContentEncoding,
     bool verifyDownload = false,
     // Off by default, and nothing in the app turns it on. See the long note
     // at the `verifierFuture` in [_getFileStream] for why a download must not
@@ -271,14 +275,22 @@ class _ArDriveDownloader implements ArDriveDownloader {
     final isPrivateFile =
         fileKey != null && cipher != null && cipherIvString != null;
 
+    if (isPrivateFile) _refuseOversizedStoredGzip(fileSize, dataContentEncoding);
+
     // §3.1 — every AES-GCM file that *can* be held in memory, on every
     // platform, is buffered and authenticated before anything reaches the
     // disk. The larger ones fall through to the streaming path below, which
     // reports an honest verdict instead of refusing to download at all.
+    //
+    // A file stored gzipped is buffered whatever its cipher or `fileSize`:
+    // `fileSize` is the decoded length, so it says nothing about how many
+    // ciphertext bytes there are, and the data has to be whole before it can be
+    // gunzipped. It never takes the streamed branch, so it is never resumed.
     if (!isManifest &&
         isPrivateFile &&
-        cipher == Cipher.aes256gcm &&
-        fileSize <= DownloadPolicy.maxBufferedCiphertextBytes) {
+        (_isStoredGzip(dataContentEncoding) ||
+            (cipher == Cipher.aes256gcm &&
+                fileSize <= DownloadPolicy.maxBufferedCiphertextBytes))) {
       return _downloadAuthenticatedGcmAndSave(
         txId: txId,
         fileSize: fileSize,
@@ -288,6 +300,7 @@ class _ArDriveDownloader implements ArDriveDownloader {
         cipher: cipher,
         cipherIvString: cipherIvString,
         fileKey: fileKey,
+        dataContentEncoding: dataContentEncoding,
         verifyDownload: verifyDownload,
       );
     }
@@ -315,6 +328,7 @@ class _ArDriveDownloader implements ArDriveDownloader {
           fileKey: fileKey,
           cipher: cipher,
           cipherIvString: cipherIvString,
+          dataContentEncoding: dataContentEncoding,
           verifyDownload: verifyDownload,
           verifyIntegrity: verifyIntegrity,
         );
@@ -350,6 +364,38 @@ class _ArDriveDownloader implements ArDriveDownloader {
 
   /// The release for a path that acquired nothing.
   static void _releaseNothing() {}
+
+  /// Whether the file's metadata says its data is stored gzipped. Only ever
+  /// asked of a private file: a public file's encoding is the gateway's to
+  /// decode.
+  static bool _isStoredGzip(String? dataContentEncoding) =>
+      dataContentEncoding == storedEncodingGzip;
+
+  /// Throws before anything is fetched when a file declares itself stored
+  /// gzipped at a decoded size no such file can have. Writers keep gzip only
+  /// up to [maxStoredGzipBytes], so a larger one is not a file this reader
+  /// should spend a download on, whatever the cipher.
+  static void _refuseOversizedStoredGzip(
+    int fileSize,
+    String? dataContentEncoding,
+  ) {
+    if (_isStoredGzip(dataContentEncoding) && fileSize > maxStoredGzipBytes) {
+      throw StoredEncodingException(
+        'a file stored gzipped is at most $maxStoredGzipBytes bytes, '
+        'this one says $fileSize',
+      );
+    }
+  }
+
+  /// The most ciphertext a file stored gzipped can have: its decoded size is
+  /// capped, the stored form is smaller than that (a writer keeps gzip only
+  /// when it is), and the tag and a little framing are all that is added.
+  static const _storedGzipCiphertextSlack = 1024;
+  static const _maxStoredGzipCiphertext =
+      maxStoredGzipBytes + gcmMacLengthBytes + _storedGzipCiphertextSlack;
+
+  static int? _positive(int? value) =>
+      value != null && value > 0 ? value : null;
 
   @override
   Future<void> abortDownload() {
@@ -551,6 +597,7 @@ class _ArDriveDownloader implements ArDriveDownloader {
     required String cipherIvString,
     required SecretKey fileKey,
     required bool verifyDownload,
+    String? dataContentEncoding,
   }) {
     final controller = StreamController<double>();
 
@@ -569,6 +616,7 @@ class _ArDriveDownloader implements ArDriveDownloader {
           cipher: cipher,
           cipherIvString: cipherIvString,
           fileKey: fileKey,
+          dataContentEncoding: dataContentEncoding,
           verifyDownload: verifyDownload,
           onProgress: (received, expected) => emit(
             (received / expected * _gcmDownloadProgressShare)
@@ -578,9 +626,13 @@ class _ArDriveDownloader implements ArDriveDownloader {
         );
 
         // The MAC is the integrity check for this cipher (§3.4.1), and it has
-        // just passed over every byte.
+        // just passed over every byte. A stored-gzip file in AES-CTR has no MAC
+        // to pass.
         _completeIntegrity(
-          DataItemIntegrityResult.verified(bytesHashed: plaintext.length),
+          cipher == Cipher.aes256gcm
+              ? DataItemIntegrityResult.verified(bytesHashed: plaintext.length)
+              : const DataItemIntegrityResult.notVerified(
+                  'AES-CTR has no authentication tag'),
         );
 
         authenticated = true;
@@ -681,12 +733,21 @@ class _ArDriveDownloader implements ArDriveDownloader {
     required String cipherIvString,
     required SecretKey fileKey,
     required bool verifyDownload,
+    String? dataContentEncoding,
     void Function(int received, int expected)? onProgress,
   }) async {
-    final maxCiphertext =
-        DownloadPolicy.maxBufferedCiphertextBytes + gcmMacLengthBytes;
+    final storedGzip = _isStoredGzip(dataContentEncoding);
+    final maxCiphertext = storedGzip
+        ? _maxStoredGzipCiphertext
+        : DownloadPolicy.maxBufferedCiphertextBytes + gcmMacLengthBytes;
 
-    if (fileSize > DownloadPolicy.maxBufferedCiphertextBytes) {
+    if (storedGzip) _refuseOversizedStoredGzip(fileSize, dataContentEncoding);
+
+    // For a stored-gzip file `fileSize` is the decoded length, which is not the
+    // ciphertext length, so it can neither be the guard nor the expectation.
+    // The ciphertext is bounded by the buffer limit as it arrives, below, and
+    // the decoded length is checked by [decodeStoredData].
+    if (!storedGzip && fileSize > DownloadPolicy.maxBufferedCiphertextBytes) {
       throw DownloadTooLargeToAuthenticateException(
         txId,
         fileSize,
@@ -699,7 +760,10 @@ class _ArDriveDownloader implements ArDriveDownloader {
       verifyDownload: verifyDownload,
     );
 
-    final expected = fileSize + gcmMacLengthBytes;
+    // Only the progress bar reads this.
+    final expected = storedGzip
+        ? (_positive(response.contentLength) ?? fileSize + gcmMacLengthBytes)
+        : fileSize + gcmMacLengthBytes;
     final buffer = BytesBuilder(copy: false);
 
     try {
@@ -714,7 +778,9 @@ class _ArDriveDownloader implements ArDriveDownloader {
           throw DownloadTooLargeToAuthenticateException(
             txId,
             buffer.length,
-            DownloadPolicy.maxBufferedCiphertextBytes,
+            storedGzip
+                ? _maxStoredGzipCiphertext
+                : DownloadPolicy.maxBufferedCiphertextBytes,
           );
         }
 
@@ -728,12 +794,23 @@ class _ArDriveDownloader implements ArDriveDownloader {
     final ciphertext = buffer.takeBytes();
 
     try {
-      return await decryptTransactionData(
+      final decrypted = await decryptTransactionData(
         cipher,
         cipherIvString,
         ciphertext,
         fileKey,
       );
+
+      // The tag has been checked (GCM); only now may the data be unpacked.
+      // A [StoredEncodingException] is not caught here: nothing falls back to
+      // the stored bytes.
+      return storedGzip
+          ? decodeStoredData(
+              decrypted,
+              declared: dataContentEncoding,
+              size: fileSize,
+            )
+          : decrypted;
     } on TransactionDecryptionException catch (e, s) {
       throw _authenticationFailed(txId, e, s);
     } on SecretBoxAuthenticationError catch (e, s) {
@@ -774,6 +851,7 @@ class _ArDriveDownloader implements ArDriveDownloader {
     SecretKey? fileKey,
     String? cipher,
     String? cipherIvString,
+    String? dataContentEncoding,
     bool verifyDownload = false,
     bool verifyIntegrity = false,
   }) async {
@@ -782,6 +860,15 @@ class _ArDriveDownloader implements ArDriveDownloader {
 
     final isPrivateFile =
         fileKey != null && cipher != null && cipherIvString != null;
+
+    // The tripwire for stored-gzip files: the streamed branch hands out
+    // plaintext as it arrives and cannot gunzip it, so it would save gzip bytes
+    // under the file's own name. Every caller buffers these instead.
+    if (isPrivateFile && _isStoredGzip(dataContentEncoding)) {
+      throw StateError(
+        'A file stored gzipped must be buffered and decoded, never streamed',
+      );
+    }
 
     // The narrow, deliberate exception to §3.1. See [_oversizedGcmCaveat].
     var gcmTooLargeToBuffer = false;
@@ -886,6 +973,7 @@ class _ArDriveDownloader implements ArDriveDownloader {
         keyData: keyData,
         verifierFuture: verifierFuture,
         firstResponse: firstResponse,
+        contentType: contentType,
         gcmTooLargeToBuffer: gcmTooLargeToBuffer,
         integrityCaveat: gcmTooLargeToBuffer ? _oversizedGcmCaveat : null,
       );
@@ -964,10 +1052,22 @@ class _ArDriveDownloader implements ArDriveDownloader {
     required Uint8List? keyData,
     required Future<StreamedDataItemVerifier> verifierFuture,
     DownloadSourceResponse? firstResponse,
+    String? contentType,
     bool gcmTooLargeToBuffer = false,
     String? integrityCaveat,
   }) async* {
     final encrypted = cipher != null;
+
+    // Stored gzipped (`Content-Encoding: gzip`, a deployment's text and
+    // code): what is delivered is the decoded file, but a `Range` asks for
+    // stored bytes, so `delivered` is not an offset into anything. Resuming
+    // would splice the wrong bytes, so it is not attempted. `null` until it
+    // is known: the first response says, or else the tags, on the one
+    // occasion a resume is about to be made.
+    bool? storedEncoded = firstResponse?.isContentEncoded == true ? true : null;
+
+    // The first two bytes delivered, for the check at the end.
+    final head = <int>[];
 
     StreamedDataItemVerifier? verifier;
     var delivered = 0;
@@ -979,6 +1079,25 @@ class _ArDriveDownloader implements ArDriveDownloader {
       while (true) {
         final resumeFrom = resumeOffsetFor(delivered, encrypted: encrypted);
         var toSkip = delivered - resumeFrom;
+
+        if (resumeFrom > 0 && !encrypted) {
+          storedEncoded ??= await _storedContentEncoding(txId);
+          // Only a file known not to be encoded is resumed. Unknown (the
+          // lookup failed or found nothing) is treated like encoded: a
+          // resume could append stored bytes to decoded ones.
+          if (storedEncoded != false) {
+            throw DownloadResumeNotSupportedException(
+              txId,
+              resumeFrom,
+              null,
+              storedEncoded == true
+                  ? 'the file is stored with a Content-Encoding, so the '
+                      'bytes delivered so far are not an offset into it'
+                  : 'it could not be checked whether the file is stored '
+                      'with a Content-Encoding',
+            );
+          }
+        }
 
         if (resumeFrom > 0 && verifyDownload) {
           // The chunk-level check the arweave client runs for L1 transactions
@@ -1018,6 +1137,20 @@ class _ArDriveDownloader implements ArDriveDownloader {
             _announceResume(txId, resumeFrom, attempts, e);
             await _backOffBeforeResume(attempts);
             continue;
+          }
+        }
+
+        if (response.isContentEncoded) {
+          storedEncoded = true;
+          if (resumeFrom > 0) {
+            response.cancel();
+            throw DownloadResumeNotSupportedException(
+              txId,
+              resumeFrom,
+              response.statusCode,
+              'the file is stored with a Content-Encoding, so the bytes '
+              'delivered so far are not an offset into it',
+            );
           }
         }
 
@@ -1073,13 +1206,32 @@ class _ArDriveDownloader implements ArDriveDownloader {
               toSkip = 0;
             }
 
+            if (!encrypted && head.length < 2) {
+              head.addAll(chunk.take(2 - head.length));
+            }
+
             delivered += chunk.length;
             yield chunk;
+          }
+
+          // A gateway or client that did not decode a gzipped body hands over
+          // the stored bytes: gzip magic on a file that is not a gzip, and a
+          // length that is not the file's. Never saved as if it were fine.
+          if (!encrypted &&
+              delivered != fileSize &&
+              head.length >= 2 &&
+              head[0] == 0x1f &&
+              head[1] == 0x8b &&
+              !_isGzipContentType(contentType)) {
+            throw DownloadNotDecodedException(txId, fileSize, delivered);
           }
 
           return;
         } catch (e) {
           response.cancel();
+
+          // Not a broken transport: asking again would get the same bytes.
+          if (e is DownloadNotDecodedException) rethrow;
 
           // An attempt that made progress earns a fresh budget — but only
           // against [_maxResumeAttempts]. [_maxTotalResumeAttempts] is what
@@ -1116,6 +1268,31 @@ class _ArDriveDownloader implements ArDriveDownloader {
           _completeIntegrity(_withIntegrityCaveat(result, integrityCaveat));
         }));
       }
+    }
+  }
+
+  static bool _isGzipContentType(String? contentType) =>
+      (contentType ?? '').toLowerCase().contains('gzip');
+
+  /// Whether the data item's tags say its data is stored with a
+  /// `Content-Encoding`: `true`, `false` (the tags were read and there is
+  /// none), or `null` when that could not be told. Asked once, only when a
+  /// resume is about to be attempted: the response headers are not always
+  /// visible to the client (a browser shows only what the gateway exposes),
+  /// the tags always are.
+  Future<bool?> _storedContentEncoding(String txId) async {
+    try {
+      final details = await _arweave.getTransactionDetails(txId);
+      if (details == null) return null;
+      for (final tag in details.tags) {
+        if (tag.name.toLowerCase() == 'content-encoding') {
+          return isEncodedContentEncoding(tag.value);
+        }
+      }
+      return false;
+    } catch (e) {
+      logger.w('Could not read the tags of $txId before resuming: $e');
+      return null;
     }
   }
 
@@ -1270,6 +1447,7 @@ class _ArDriveDownloader implements ArDriveDownloader {
     SecretKey? fileKey,
     String? cipher,
     String? cipherIvString,
+    String? dataContentEncoding,
     bool verifyDownload = false,
   }) async {
     _resetIntegrity();
@@ -1277,12 +1455,15 @@ class _ArDriveDownloader implements ArDriveDownloader {
     final isPrivateFile =
         fileKey != null && cipher != null && cipherIvString != null;
 
+    if (isPrivateFile) _refuseOversizedStoredGzip(fileSize, dataContentEncoding);
+
     // Same split as [downloadFile]: buffer and authenticate what fits, stream
     // what does not, so that a large legacy AES-GCM file is not singled out
     // for refusal when the same size in AES-CTR streams without complaint.
     if (isPrivateFile &&
-        cipher == Cipher.aes256gcm &&
-        fileSize <= DownloadPolicy.maxBufferedCiphertextBytes) {
+        (_isStoredGzip(dataContentEncoding) ||
+            (cipher == Cipher.aes256gcm &&
+                fileSize <= DownloadPolicy.maxBufferedCiphertextBytes))) {
       try {
         final plaintext = await _downloadAndAuthenticateGcm(
           txId: txId,
@@ -1290,16 +1471,26 @@ class _ArDriveDownloader implements ArDriveDownloader {
           cipher: cipher,
           cipherIvString: cipherIvString,
           fileKey: fileKey,
+          dataContentEncoding: dataContentEncoding,
           verifyDownload: verifyDownload,
         );
 
         _completeIntegrity(
-          DataItemIntegrityResult.verified(bytesHashed: plaintext.length),
+          cipher == Cipher.aes256gcm
+              ? DataItemIntegrityResult.verified(bytesHashed: plaintext.length)
+              : const DataItemIntegrityResult.notVerified(
+                  'AES-CTR has no authentication tag'),
         );
 
         return plaintext;
       } on DownloadIntegrityException catch (e) {
         _completeIntegrity(DataItemIntegrityResult.failed(e.reason));
+        rethrow;
+      } on StoredEncodingException catch (e) {
+        _completeIntegrity(
+          DataItemIntegrityResult.notVerified(
+              'The data could not be decoded: $e'),
+        );
         rethrow;
       }
     }
@@ -1318,6 +1509,7 @@ class _ArDriveDownloader implements ArDriveDownloader {
         fileKey: fileKey,
         cipher: cipher,
         cipherIvString: cipherIvString,
+        dataContentEncoding: dataContentEncoding,
         verifyDownload: verifyDownload,
         // In-memory reads are thumbnails and previews: they happen constantly
         // and are not what the user asked to keep, so they do not buy a
@@ -1441,6 +1633,8 @@ class DownloadSourceResponse {
     required this.stream,
     required this.startOffsetBytes,
     this.statusCode,
+    this.contentEncoding,
+    this.contentLength,
     void Function()? cancel,
   }) : cancel = cancel ?? _noop;
 
@@ -1458,6 +1652,23 @@ class DownloadSourceResponse {
   /// The HTTP status, when there was one. `null` for sources that do not speak
   /// HTTP directly.
   final int? statusCode;
+
+  /// The `Content-Length` of the body, when the gateway sent one and the
+  /// client exposed it. For a private file this is the ciphertext length.
+  final int? contentLength;
+
+  /// The `Content-Encoding` the gateway declared, when it did and the client
+  /// exposed it (`gzip` for a deployment's text and code).
+  ///
+  /// Every client in use decodes such a body before this stream sees it, so
+  /// the bytes delivered are the file's own while the offsets of a `Range`
+  /// request are the stored ones: a resume cannot be expressed. See
+  /// [isContentEncoded].
+  final String? contentEncoding;
+
+  /// Whether the body was stored encoded, so the stream is not addressable by
+  /// the offsets it has delivered.
+  bool get isContentEncoded => isEncodedContentEncoding(contentEncoding);
 
   /// Releases the underlying connection.
   final void Function() cancel;
@@ -1540,27 +1751,44 @@ class GatewayDownloadSource implements DownloadSource {
       final client = _clientFactory();
 
       try {
-        final request = http.Request('GET', Uri.parse('$origin/$txId'))
-          ..headers['Range'] = 'bytes=$offset-';
+        // A download from byte 0 is a plain GET. `Range: bytes=0-` says
+        // nothing a plain GET does not, and Chrome refuses to decode a ranged
+        // answer for a file stored with a `Content-Encoding` (a deployment's
+        // text and code): `net::ERR_CONTENT_DECODING_FAILED`, for any range
+        // and in any cache mode, measured against turbo-gateway.com with
+        // Chrome 130 and 158. Firefox decodes it. A resume is the only
+        // request that needs a range, and a file stored with a
+        // `Content-Encoding` is never resumed.
+        final request = http.Request('GET', Uri.parse('$origin/$txId'));
+        if (offset > 0) request.headers['Range'] = 'bytes=$offset-';
 
         final response =
             await client.send(request).timeout(_rangeRequestTimeout);
 
+        // No `continue` in here: see test/dart2js_try_exit_guard_test.dart.
         if (response.statusCode != 200 && response.statusCode != 206) {
           if (response.statusCode == 404) notFound++;
           lastError = 'HTTP ${response.statusCode} from $origin';
           await _discard(response);
           client.close();
-          continue;
-        }
+        } else {
+          final start = startOffsetFromResponse(
+            offset,
+            response.statusCode,
+            response.headers['content-range'],
+          );
 
-        final start = startOffsetFromResponse(
-          offset,
-          response.statusCode,
-          response.headers['content-range'],
-        );
+          if (start == offset) {
+            return DownloadSourceResponse(
+              stream: response.stream,
+              startOffsetBytes: start,
+              statusCode: response.statusCode,
+              contentEncoding: response.headers['content-encoding'],
+              contentLength: response.contentLength,
+              cancel: client.close,
+            );
+          }
 
-        if (start != offset) {
           // The range was ignored. Do not read the body: a full body is
           // exactly what resuming exists to avoid.
           logger.w(
@@ -1570,15 +1798,7 @@ class GatewayDownloadSource implements DownloadSource {
           sawIgnoredRange = true;
           await _discard(response);
           client.close();
-          continue;
         }
-
-        return DownloadSourceResponse(
-          stream: response.stream,
-          startOffsetBytes: start,
-          statusCode: response.statusCode,
-          cancel: client.close,
-        );
       } catch (e) {
         lastError = e;
         client.close();
@@ -1721,6 +1941,39 @@ class DownloadIntegrityException implements Exception {
 /// with the whole body; writing that at the resume offset would corrupt the
 /// file, so the download is abandoned instead. Retrying from zero is safe and
 /// is what the caller should offer.
+/// Whether a `Content-Encoding` header value names a coding that is undone
+/// on the way in (`identity`, or nothing, does not).
+@visibleForTesting
+bool isEncodedContentEncoding(String? value) {
+  if (value == null) return false;
+  final coding = value.trim().toLowerCase();
+  return coding.isNotEmpty && coding != 'identity';
+}
+
+/// A public file that was stored gzipped arrived still gzipped, so saving it
+/// would write a `.gz` under the file's own name. It is reported rather than
+/// kept: the bytes are what they are, and nothing here can tell which client
+/// or gateway skipped the decoding.
+class DownloadNotDecodedException implements Exception {
+  const DownloadNotDecodedException(
+    this.txId,
+    this.expectedBytes,
+    this.deliveredBytes,
+  );
+
+  final String txId;
+
+  /// The size the file claims (the ArFS `size`: the decoded length).
+  final int expectedBytes;
+
+  final int deliveredBytes;
+
+  @override
+  String toString() =>
+      'The data of $txId arrived gzip-compressed and was not decoded '
+      '($deliveredBytes bytes, the file is $expectedBytes)';
+}
+
 class DownloadResumeNotSupportedException implements Exception {
   const DownloadResumeNotSupportedException(
     this.txId,

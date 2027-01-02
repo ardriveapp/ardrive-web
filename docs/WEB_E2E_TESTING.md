@@ -99,7 +99,7 @@ Build a production release, the same as users get:
 
 ```bash
 flutter build web --release --dart-define=environment=production \
-  --pwa-strategy=none --no-web-resources-cdn --dart2js-optimization=O1
+  --pwa-strategy=none --no-web-resources-cdn --dart2js-optimization=O2
 ```
 
 Copy `build/web` somewhere stable first, so a later build or branch switch
@@ -128,9 +128,14 @@ profile.
 ### 3. Log in
 
 ```bash
-node login.js           # new profile: Log in, Import wallet, keyfile, password
+node login.js           # new profile: Log in, Recovery phrase or keyfile, keyfile, password
 node login.js unlock    # profile already logged in: just the password
 ```
+
+`login.js` finds its buttons by their labels, read in a second tab with the
+accessibility tree on, and clicks them in `launch.js`'s tab, where the tree
+stays off. It prints how long the password took to appear after the keyfile
+was chosen, and fails if it doesn't appear within 90 seconds.
 
 The app asks for the password each time the browser starts, so after a
 restart use `unlock`. Check the last screenshot,
@@ -167,7 +172,9 @@ decide the next step.
   Flutter's semantics tree is on, and it starts off, so by default
   `labels()` returns nothing and the screenshot is the source of truth. To
   check what a screen reader hears, turn it on with
-  `await page.evaluate(() => document.querySelector('flt-semantics-placeholder')?.click())`,
+  `await (await page.$('flt-semantics-placeholder'))?.evaluate((e) => e.click())`
+  (the placeholder is inside a shadow root, which `page.$` looks into and
+  `document.querySelector` doesn't; click again if it was too early),
   and do that last: see *Accessibility on* below.
 - **Choosing files.** `queueFiles([paths])` sets what the next file chooser
   receives. Use it before the click that opens the chooser. Files of any
@@ -269,6 +276,24 @@ opens the *Update deployments* panel beside the dialog. It closes with "Close «
 in the header, and Options → Update deployments opens it again. The phone
 layout has no panel.
 
+**The landing on a phone.** Phones get Flutter's HTML renderer, which draws
+much of a page as DOM elements. `bento_dom.js` loads the signed-out landing
+as a Pixel 7 on that renderer, scrolls to the cost tile and measures the DOM.
+It needs no wallet and no `launch.js`:
+
+```bash
+APP_URL=https://staging.ardrive.io/ node bento_dom.js
+```
+
+It passes when no leader dot is a `<draw-circle>` element and an animation
+frame adds at most 200 nodes. A fixed build adds about 20 nodes per frame.
+The build that made phones reload the tab at the cost tile added about 1,200
+nodes per frame, with 158 dots as DOM elements. Run it after any change to
+the bento (`lib/authentication/login/views/tiles/`): anything that animates
+there needs a `RepaintBoundary`, and custom painting must not share a
+picture with text. It exits 2 when it can't check, for example when the cost
+tile isn't on screen.
+
 **Payment choice on a preview.** Testnet Turbo makes files up to 5 MiB free,
 so the payment cards, and with them wallet-paid upload, only appear for
 bigger files. Use 6 MB or more on a preview for any recipe below that needs
@@ -303,6 +328,169 @@ it accepts headers and chunks and forwards nothing to Arweave.
 2. In the app, switch to ar-io.dev under Settings → Switch Gateway.
 3. Upload. `launch.js` re-checks that ar-io.dev is still in dry-run mode
    before every header, and blocks the header if it isn't.
+
+**ArNS names on devnet.** Names (docs/NAMES.md) need a Solana wallet in the
+page. `solana_wallet.js` gives the page one, a Wallet Standard wallet called
+*E2E Test Wallet*, backed by throwaway keypairs whose secret keys stay in
+`launch.js`'s process.
+1. Make the keypairs, outside the repo: `node solana_wallet.js new <file>`
+   writes a chmod 600 key file and prints its address. Never use a real
+   wallet's key.
+2. Start `SOLANA_KEYS=<file>[,<file>] node launch.js` against a development
+   build, which pays with the testnet payment service. Turn on `enableArNS`
+   and *Switch ARIO to Devnet* in dev tools (Ctrl+Shift+Q).
+3. Get the names some other way: the sandbox's `buy-name` action, paid with
+   the test wallet's sandbox credits (topped up with a Stripe test card).
+4. Steer the wallet with files in `$E2E_DIR`, while everything runs:
+   `solana-reject` (`message`, `transaction`, `connect` or empty for all)
+   rejects prompts; `solana-delay` (milliseconds) answers transaction
+   prompts late, for the refund path; `solana-account` (a number) switches to
+   another `SOLANA_KEYS` key, for the wrong-account state. Set
+   `localStorage['e2e-solana-hidden'] = '1'` and reload for the no-wallet
+   state.
+5. Test resuming after a reload: reload while `solana-delay` holds the
+   second prompt, or write `/sign` to `$E2E_DIR/arns-hold` to keep Turbo's
+   answer to a signed action from the page (Turbo has finished it) and
+   reload then. Delete `arns-hold` afterwards: while it exists, every
+   matching ArNS POST is held.
+
+`net.log` shows each prompt as a `solana` line and each ArNS action created
+as an `arns-action` line with Turbo's nonce and status. `launch.js` refuses
+ArNS actions on any payment service but the testnet one.
+
+**Locked drives.** A wallet whose private drives have different passwords
+signs in with one; the others show as locked and are unlocked from the list.
+It needs its own wallet, so it runs in its own profile and credentials:
+1. Once, make the wallet and its drives: a fresh wallet owning *E2E Locked
+   Login* (the login password), *E2E Locked A* and *E2E Locked B* (a second
+   password) and *E2E Locked Unicode* (a non-ASCII password, made with
+   core-js, whose encoding of it differs from web's). Each is free metadata
+   on Turbo. Keep `env` (login.js's credentials for it), `passwords.json`
+   (`login`, `other`, `unicode`) and `drives.json` (`name`, `password`,
+   `driveId`) in `~/.config/ardrive-e2e/locked-drives/`, and the keyfile in
+   `~/.config/ardrive-e2e/locked-drives-wallet/wallet.json`, all chmod 600.
+   The keyfile has to be outside the credentials folder: `launch.js` never
+   hands a file from that folder to a file chooser, the login's included.
+2. Start the browser and log in with them, in a profile of their own:
+   `export E2E_DIR=~/.cache/ardrive-e2e-locked CREDENTIALS=~/.config/ardrive-e2e/locked-drives/env`,
+   then `node launch.js` and `node login.js` as usual.
+3. `node locked_drives.js`. It checks, through the accessibility tree: the
+   three drives are listed as locked with their emoji; a wrong password says
+   *Wrong password*; offline says *Couldn't reach the network. Try again.*;
+   the right password opens the drive; one password with *Try on my other
+   locked drives* opens the drives that share it. Screenshots are
+   `$E2E_DIR/shots/locked-*.png`, at desktop and phone width.
+
+   Then "Remember on this device" (R1-R6 of the 3.0 password design), with
+   every drive open:
+   - *Forget on this device* in a drive's details says *Not remembered*,
+     and the drive stays open.
+   - After a reload and the device password, the remembered drives open
+     with no prompt (R1), and the forgotten one is locked (R3).
+   - Unlocked with *Remember on this device* unticked, a drive is locked
+     again after the next reload (R2).
+   - With an sql.js store and a reset copy planted, *Log out* deletes both,
+     and signing in again shows every other drive locked (R4).
+   - With the site's storage cleared, the drives are locked and their
+     passwords still open them (R5).
+   - *Forget all on this device* in the profile menu locks every private
+     drive, the sign-in password's included, at the next sign-in.
+
+   `SKIP_REMEMBER=1` stops after the P1 checks. The reloads and sign-ins go
+   through `login.js`, so the run takes about ten minutes.
+
+A drive unlocked this way is remembered on this profile, so a second run
+needs a fresh `E2E_DIR`.
+
+**Sync with locked drives.** `node locked_sync.js`, with the same wallet and
+credentials, in a fresh `E2E_DIR` after `login.js fresh` (so the sign-in
+password has opened its own drive and the other three are locked). It turns
+auto-sync on every 30 seconds (`AUTO_SYNC_SECONDS`) through the stored config
+and puts the config back at the end. It reads each sync from the app's
+console and fails on "Error syncing drives", "Sync completed with N errors",
+a page error, or a "could not be synced" banner. It checks:
+- 1 of 4 open: three background syncs end clean, the locked drives stay
+  locked, and the third costs no more GraphQL requests and no more gateway
+  errors than the second (each tick's cost is printed as `COST`).
+- Unlock one with *Try on my other locked drives* unticked: only that drive
+  opens, the sync after it covers one drive, and the next background sync
+  leaves the drives sharing its password locked.
+- Unlock with the box ticked: the drives sharing the password open, and the
+  sync after covers exactly those.
+- Unlock while a background sync runs: the unlocked drive is synced once the
+  running one ends, and nothing fails.
+- *Stop syncing* mid-sync stops it, is not a failure, and the next background
+  sync runs.
+- *Forget on this device*: the drive stays open and syncing this session;
+  after a reload it alone is locked, the rest open, and background syncs run
+  clean.
+
+It takes about fifteen minutes. Wander isn't covered here: see the next
+paragraph, and the unit tests in `test/locked_drives/`.
+
+**Signing in without a password (browser wallets).** Wander, Phantom,
+Solflare and new MetaMask accounts sign in with a wallet approval and no
+ArDrive password (the 3.0 password design, P3). `login.js` signs in with a
+keyfile, so these flows run against the real Wander extension through the
+Wander harness (`~/work/wander-e2e`, see its README), not through
+`launch.js`. Give each run its own `APP_PORT`, `CDP_PORT`, `PROBE_PORT`,
+`WANDER_E2E_DIR` and `WANDER_PW_DIR`, and connect with *Always ask* so every
+approval opens a window you can count. Count signatures too:
+`grep -cE "Calling arweaveWallet.(signDataItem|batchSignDataItem|signature)" $WANDER_E2E_DIR/console.log`.
+
+With the locked-drives wallet imported into Wander:
+
+1. **Fresh sign-in** (S1). Log in, then Wander: Wander's connect window, then
+   one `signDataItem` for this device's key. No password step and no
+   "This password didn't open your private drives". Public drives are open;
+   every private drive is listed as locked.
+2. **First Unlock** (S4). Unlock *E2E Locked Login* with the login password,
+   *Try on my other locked drives* ticked: one `batchSignDataItem` window
+   opens it and every drive that shares the password. *Remember on this
+   device* is on.
+3. **Reload.** Welcome back shows *Continue with Wander* and no password
+   field. Continue: one `signDataItem` ("Approve in Wander to open your
+   drives"), and the drives unlocked in step 2 open with no other prompt.
+   Cancel on that wait goes back to Welcome back.
+4. **A profile from before 3.0.** Sign in with a build before P3 (password
+   profile), unlock a drive, then load the P3 build: Welcome back offers
+   Wander only and says the private drives lock again. After Continue, the
+   drive is locked until its first Unlock.
+5. **First private drive** (S5). On an account with no private drive, New
+   private drive (or Getting started's *Upload your first files*) asks
+   *Keep your files private*: the new-account rules, *Suggest*, and "We
+   can't recover this password". Cancel creates nothing. Setting it makes the
+   drive (for Upload, a private *My files*), and the upload dialog opens on
+   it. A second private drive in the same session asks nothing.
+
+MetaMask and Phantom can't be driven here; their sign-in, Welcome back and
+the MetaMask existing-or-new detection are covered by unit tests with fakes
+(`test/authentication/login/blocs/wallet_sign_in_bloc_test.dart`,
+`test/authentication/wallet_sign_in_test.dart`). Check them by hand with the
+real extensions before a release: a new MetaMask account shows the
+*ArDrive account* message once, and no password; an existing one asks its
+password once on a device, then only approvals.
+
+**Pinning.** New pin and Pin to my drive (cases T-01 to T-06 of the 3.0
+plan), with the test wallet logged in as usual:
+
+```bash
+PIN_DEST=<a public test drive of the wallet> \
+PIN_DEST_NAME=<its name> \
+PIN_SOURCE=<a small public drive, a few files> \
+PIN_FOREIGN=<another wallet's public drive> \
+  node pin_tree.js
+```
+
+It checks: New pin replaces New file pin; text that is no ID and an
+unknown ID each say so under the field; a drive link is read and reviewed
+(files, folders, data); Pin, then Pinned, then Open folder; and on the other
+wallet's drive, Pin to my drive opens the drive picker, opens `PIN_DEST`
+in it (Sync first if it isn't synced here) and reaches the review, which
+it cancels. The one write is the copy of
+`PIN_SOURCE`, a few small metadata items under the guard's limit; with
+`PIN_WRITE=0` it cancels that review too and writes nothing. Screenshots are
+`$E2E_DIR/shots/pin-*.png`.
 
 ## What to test
 
@@ -393,6 +581,10 @@ guesses.
   the copy when `dev` moves.
 - **Two launchers** can't share the profile. The second fails with
   `SingletonLock: File exists`. Stop the first.
-- **Accessibility on.** Turning on Flutter's accessibility mode changes what
-  sits on top of the canvas and breaks coordinate clicks on menus. Leave it
-  off.
+- **Accessibility on.** With Flutter's accessibility tree on, a menu's items
+  sit under whatever comes after the menu in the page (#2347), so a
+  coordinate click on a drive row's menu, or on the New menu where it overlaps
+  the sidebar or the table, lands on the row or button behind it. To use an
+  item with the tree on, do what a screen reader does: find its
+  `flt-semantics` element by `aria-label` (they are inside shadow roots) and
+  call `.click()` on it. Otherwise leave the tree off.

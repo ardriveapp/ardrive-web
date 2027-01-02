@@ -24,7 +24,7 @@
       },
       {
         "name": "State-Version",
-        "value": "0.2"
+        "value": "0.3"
       },
       {
         "name": "Content-Type",
@@ -75,7 +75,7 @@
     "driveKey": null,
     "syncedToBlock": 0
   },
-  "payloadSha256": "7144cdc2dfc05bbfc147bc78a8e8168a478933e2956af9768c71608b4bb57a6d",
+  "payloadSha256": "7f2c083c517c4f9972538f88b9a103707bd167a67f3341b39727f29bb168bf8f",
   "expected": {
     "outcome": "integrityFailed",
     "detail": "the payload is not a readable drive state container: DriveStateFormatException(malformed): file_entries.size holds a text value where the format declares integer"

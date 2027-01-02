@@ -275,6 +275,11 @@ class DriveStateEntity extends Entity {
       tx
         ..addTag(EntityTag.cipher, cipher!)
         ..addTag(EntityTag.cipherIv, cipherIv!);
+      // The drive key it is sealed under, when not the original
+      // (docs/ArweaveFS.md, "Drive key versions"). A reader opens it with
+      // the key this names.
+      final keyId = driveKeyId;
+      if (keyId != null) tx.addTag(EntityTag.driveKeyId, keyId);
     }
   }
 

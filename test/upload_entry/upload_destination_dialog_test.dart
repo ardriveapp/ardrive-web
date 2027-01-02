@@ -132,6 +132,13 @@ void main() {
       expect(find.text('Private'), findsNWidgets(2));
     });
 
+    testWidgets('marks each drive as the drive picker does', (tester) async {
+      await openChooser(tester);
+
+      expect(find.byIcon(Icons.language), findsOneWidget);
+      expect(find.byIcon(Icons.lock_outline), findsNWidgets(2));
+    });
+
     testWidgets('marks only the drives nothing has read', (tester) async {
       await openChooser(tester, unsynced: {archive.id});
 
@@ -187,60 +194,6 @@ void main() {
 
       expect(selected, isEmpty);
       expect(find.text('Upload to which drive?'), findsNothing);
-    });
-  });
-
-  group('with no drive to upload to', () {
-    late int created;
-
-    setUp(() => created = 0);
-
-    Future<void> openNeedsDrive(WidgetTester tester) => open(
-          tester,
-          (_) => UploadNeedsDriveDialog(onCreateDrive: () => created++),
-        );
-
-    testWidgets('fits a narrow phone', (tester) async {
-      await open(
-        tester,
-        (_) => UploadNeedsDriveDialog(onCreateDrive: () => created++),
-        size: const Size(320, 640),
-      );
-
-      expect(find.text('Create a drive first'), findsOneWidget);
-      expect(find.text('New drive'), findsOneWidget);
-    });
-
-    testWidgets('says that files live in drives', (tester) async {
-      await openNeedsDrive(tester);
-
-      expect(find.text('Create a drive first'), findsOneWidget);
-      expect(
-        find.text(
-          'Your files are kept in drives. Create one to start uploading.',
-        ),
-        findsOneWidget,
-      );
-    });
-
-    testWidgets('closes and starts a new drive', (tester) async {
-      await openNeedsDrive(tester);
-
-      await tester.tap(find.text('New drive'));
-      await tester.pumpAndSettle();
-
-      expect(created, 1);
-      expect(find.text('Create a drive first'), findsNothing);
-    });
-
-    testWidgets('can be cancelled without making one', (tester) async {
-      await openNeedsDrive(tester);
-
-      await tester.tap(find.text('Cancel'));
-      await tester.pumpAndSettle();
-
-      expect(created, 0);
-      expect(find.text('Create a drive first'), findsNothing);
     });
   });
 }

@@ -1,8 +1,11 @@
 import 'dart:async';
 
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/blocs/drive_detail/drive_detail_cubit.dart';
 import 'package:ardrive/blocs/drives/drives_cubit.dart';
 import 'package:ardrive/components/drive_create_form.dart';
+import 'package:ardrive/components/drive_picker/drive_picker_cubit.dart';
+import 'package:ardrive/components/drive_picker/drive_picker_dialog.dart';
 import 'package:ardrive/components/upload_form.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/app_router_delegate.dart';
@@ -10,13 +13,24 @@ import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 import 'package:ardrive/upload_entry/domain/upload_request.dart';
 import 'package:ardrive/upload_entry/domain/upload_start.dart';
 import 'package:ardrive/upload_entry/domain/drive_wait.dart';
+import 'package:ardrive/upload_entry/presentation/first_upload.dart';
 import 'package:ardrive/upload_entry/presentation/upload_destination_dialog.dart';
 import 'package:ardrive/upload_entry/presentation/upload_ready_dialog.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive/utils/show_general_dialog.dart';
+import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+
+/// [promptToUpload]'s shape, for [startUpload]'s tests.
+typedef UploadPrompt = Future<void> Function(
+  BuildContext context, {
+  required String driveId,
+  required String parentFolderId,
+  required bool isFolderUpload,
+  Drive? drive,
+});
 
 /// Pressing Upload, from anywhere it can be pressed.
 ///
@@ -26,9 +40,12 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 ///
 /// [context] is the control's own, and must sit under the shell's
 /// [DriveDetailCubit].
+///
+/// [prompt] stands in for [promptToUpload] in a test.
 Future<void> startUpload(
   BuildContext context, {
   required bool isFolderUpload,
+  @visibleForTesting UploadPrompt? prompt,
 }) async {
   final router = context.read<AppRouterDelegate>();
   final drivesCubit = context.read<DrivesCubit>();
@@ -41,9 +58,12 @@ Future<void> startUpload(
 
   final step = decideUploadStart(
     detailState: context.read<DriveDetailCubit>().state,
-    showingDrivesList: router.showingDrivesList,
+    showingDrivesList: router.showsDrivesListIn(context),
+    showingFolderlessPage: router.showingFolderlessPageIn(context),
     openDriveId: router.driveId,
+    openFolderId: router.driveFolderId,
     drivesState: drivesCubit.state,
+    readOnlyDriveIds: readOnlyDrivesOf(context)?.current ?? const {},
   );
 
   switch (step) {
@@ -105,22 +125,47 @@ Future<void> startUpload(
         ),
       );
 
-    case UploadNeedsDrive():
-      await showArDriveDialog(
+    case UploadChooseFolder(:final drives, :final driveId, :final folderId):
+      // Asked here, as Google Drive asks from a page that is no folder: the
+      // page has no drive open to upload into.
+      final strings = appLocalizationsOf(context);
+      await showDrivePicker(
         context,
-        content: UploadNeedsDriveDialog(
-          onCreateDrive: () {
-            if (context.mounted) {
-              unawaited(
-                _createDriveForUpload(
-                  context,
-                  router,
-                  drivesCubit,
-                  isFolderUpload,
-                ),
-              );
-            }
-          },
+        title: isFolderUpload ? strings.uploadFolder : strings.uploadFiles,
+        purpose: DrivePickerPurpose.upload,
+        drives: drives,
+        driveId: driveId,
+        folderId: folderId,
+        showsPrivacy: true,
+        // A drive this device has not read is synced here, as choosing it
+        // from Your drives syncs it.
+        sync: (drive) => syncCubit.startSyncForDrive(driveId: drive.id),
+        syncRefusal: () => syncCubit.lastSingleSyncRefusal,
+        actionLabel: (_) => strings.uploadHere,
+        onChoose: (choice) {
+          if (!context.mounted) return;
+          (prompt ?? promptToUpload)(
+            context,
+            drive: choice.drive,
+            driveId: choice.drive.id,
+            parentFolderId: choice.folder.id,
+            isFolderUpload: isFolderUpload,
+          );
+        },
+      );
+
+    case UploadNeedsDrive():
+      // No drive at all: the files go into a private "My files", made now.
+      await uploadIntoFirstDrive(
+        context,
+        router: router,
+        drivesCubit: drivesCubit,
+        isFolderUpload: isFolderUpload,
+        openCreateDrive: () => _createDriveForUpload(
+          context,
+          router,
+          drivesCubit,
+          isFolderUpload,
         ),
       );
 
@@ -211,9 +256,7 @@ void readDriveForAction(BuildContext context, {required DriveWait wait}) {
 }
 
 void _say(BuildContext context, String message) {
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(content: Text(message)),
-  );
+  showArDriveToast(ScaffoldMessenger.of(context), text: message);
 }
 
 /// Reads the drive [driveId] needs for an action pressed in its own menu.

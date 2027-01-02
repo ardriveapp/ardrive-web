@@ -1,5 +1,4 @@
 import 'package:ardrive/services/config/config_service.dart';
-import 'package:ardrive/utils/constants.dart';
 import 'package:ardrive/turbo/config/crypto_network_config.dart';
 import 'package:ardrive/turbo/services/solana_wallet_service.dart';
 import 'package:ardrive/turbo/services/turbo_sdk_interop.dart';
@@ -22,11 +21,24 @@ class CreditSharingService {
   CreditSharingService({
     required SolanaWalletService solanaWalletService,
     required String paymentServiceUrl,
+    required String solanaRpcUrl,
+    String? uploadServiceUrl,
   })  : _solanaWalletService = solanaWalletService,
-        _paymentServiceUrl = paymentServiceUrl;
+        _paymentServiceUrl = paymentServiceUrl,
+        _solanaRpcUrl = solanaRpcUrl,
+        _uploadServiceUrl = uploadServiceUrl;
 
   final SolanaWalletService _solanaWalletService;
   final String _paymentServiceUrl;
+
+  /// The Solana RPC the SDK's Solana signer talks to. The SDK refuses to
+  /// build a client without a URL here ("Endpoint URL must start with
+  /// http:"), so without it no approval was ever asked for.
+  final String _solanaRpcUrl;
+
+  /// Where the SDK sends the approval, which is an upload-service call. Left
+  /// out, the SDK uses production's, so a dev build's approval went there.
+  final String? _uploadServiceUrl;
 
   final WalletSignerCache _signerCache = WalletSignerCache();
 
@@ -35,16 +47,13 @@ class CreditSharingService {
   /// `crypto_payment_option.dart`, which assembles its services the same way.
   factory CreditSharingService.fromConfig(ConfigService configService) {
     final config = configService.config;
-    final networkConfig = CryptoNetworkConfig.fromEnvironment(
-      config.useTurboUpload ? 'production' : 'development',
-      arweaveGatewayUrl: config.arweaveGatewayUrl ?? defaultGraphqlGateway,
-      turboUploadUrl: config.defaultTurboUploadUrl,
-      turboPaymentUrl: config.defaultTurboPaymentUrl,
-    );
+    final networkConfig = CryptoNetworkConfig.forApp(configService);
 
     return CreditSharingService(
       solanaWalletService: SolanaWalletService(networkConfig: networkConfig),
       paymentServiceUrl: config.defaultTurboPaymentUrl!,
+      solanaRpcUrl: networkConfig.solanaRpcUrl,
+      uploadServiceUrl: networkConfig.turboUploadUrl,
     );
   }
 
@@ -93,6 +102,8 @@ class CreditSharingService {
     final turbo = await createAuthenticatedTurboWithSolanaAdapter(
       solanaWalletAdapter: adapter,
       paymentServiceUrl: _paymentServiceUrl,
+      gatewayUrl: _solanaRpcUrl,
+      uploadServiceUrl: _uploadServiceUrl,
     );
 
     await shareCredits(

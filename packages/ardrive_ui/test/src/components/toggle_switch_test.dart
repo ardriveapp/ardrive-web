@@ -1,8 +1,115 @@
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  // A switch lays out in a row with no width limit, where a flexible label
+  // (wrapsLabel) cannot.
+  testWidgets('a switch in a row with no width limit lays out', (tester) async {
+    await tester.pumpWidget(ArDriveApp(
+      builder: (context) => const MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                SizedBox(width: 200, child: Text('Simulator Status')),
+                ArDriveToggleSwitch(text: 'On'),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ));
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('On'), findsOneWidget);
+  });
+
+  testWidgets('a switch beside an Expanded text, as in a panel, lays out',
+      (tester) async {
+    await tester.pumpWidget(ArDriveApp(
+      builder: (context) => const MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 400,
+            child: Row(
+              children: [
+                Expanded(child: Text('Simulator Status')),
+                ArDriveToggleSwitch(text: ''),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ));
+
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a long label wraps in a bounded space when asked to',
+      (tester) async {
+    await tester.pumpWidget(ArDriveApp(
+      builder: (context) => const MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 200,
+            child: ArDriveToggleSwitch(
+              wrapsLabel: true,
+              text: 'A label far too long to fit beside the switch on one line',
+            ),
+          ),
+        ),
+      ),
+    ));
+
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a long label wraps beside a right-aligned switch',
+      (tester) async {
+    await tester.pumpWidget(ArDriveApp(
+      builder: (context) => const MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 200,
+            child: ArDriveToggleSwitch(
+              alignRight: true,
+              text: 'A label far too long to fit beside the switch on one line',
+            ),
+          ),
+        ),
+      ),
+    ));
+
+    expect(tester.takeException(), isNull);
+  });
+
+  // A short label beside a right-aligned switch left the switch mid-row,
+  // at a different place in every row of a settings list.
+  testWidgets('a right-aligned switch sits at the end of its row',
+      (tester) async {
+    await tester.pumpWidget(ArDriveApp(
+      builder: (context) => const MaterialApp(
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 600,
+              child: ArDriveToggleSwitch(alignRight: true, text: 'Short'),
+            ),
+          ),
+        ),
+      ),
+    ));
+
+    final row = tester.getRect(find.byType(ArDriveToggleSwitch));
+    final switchBox = tester.getRect(find.byType(AnimatedContainer).first);
+    expect(switchBox.right, moreOrLessEquals(row.right, epsilon: 1));
+  });
+
   testWidgets('ToggleSwitch widget and its contents render', (tester) async {
     const toggleSwitch = ArDriveToggleSwitch(
       text: 'some text',
@@ -154,5 +261,42 @@ void main() {
 
     // should not change the value of the variable
     expect(onChangedValue, null);
+  });
+
+  // A screen reader heard only the label, and the keyboard couldn't reach
+  // the switch at all.
+  testWidgets('is one switch for a screen reader and the keyboard',
+      (tester) async {
+    bool? changedTo;
+    final handle = tester.ensureSemantics();
+    await tester.pumpWidget(ArDriveApp(
+      builder: (context) => MaterialApp(
+        home: Scaffold(
+          body: ArDriveToggleSwitch(
+            text: 'Sync all drives on login',
+            onChanged: (value) => changedTo = value,
+          ),
+        ),
+      ),
+    ));
+
+    final node = tester.getSemantics(find.byType(ArDriveToggleSwitch));
+    expect(node.label, 'Sync all drives on login');
+    expect(node.hasFlag(SemanticsFlag.hasToggledState), isTrue);
+    expect(node.hasFlag(SemanticsFlag.isToggled), isFalse);
+    expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(changedTo, isTrue);
+    expect(
+      tester
+          .getSemantics(find.byType(ArDriveToggleSwitch))
+          .hasFlag(SemanticsFlag.isToggled),
+      isTrue,
+    );
+    handle.dispose();
   });
 }

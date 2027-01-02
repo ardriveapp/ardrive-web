@@ -19,14 +19,20 @@ class UploadDispatcher {
   /// it without data and charge for a second one.
   final Map<String, UploadFilePreparation> _d2nPreparations = {};
 
+  /// Sends files paid from the wallet, bundled together. Needed only for a
+  /// [FileBundleUploadTask].
+  final UploadFileBundleStrategy? _uploadFileBundleStrategy;
+
   UploadDispatcher({
     required UploadFileStrategy uploadStrategy,
     required DataBundler dataBundler,
     required UploadFolderStructureStrategy uploadFolderStrategy,
     required UploadThumbnailStrategy uploadThumbnailStrategy,
+    UploadFileBundleStrategy? uploadFileBundleStrategy,
   })  : _uploadFolderStrategy = uploadFolderStrategy,
         _uploadThumbnailStrategy = uploadThumbnailStrategy,
-        _uploadFileStrategy = uploadStrategy;
+        _uploadFileStrategy = uploadStrategy,
+        _uploadFileBundleStrategy = uploadFileBundleStrategy;
 
   Future<UploadResult> send({
     required UploadTask task,
@@ -99,32 +105,34 @@ class UploadDispatcher {
 
             final fileMetadata = updatedTask.metadata;
 
-            final thumbnailMetadata = fileMetadata.thumbnailInfo?.first;
-
             final headersMap = <String, String>{
               'x-paid-by': fileMetadata.paidBy.join(', '),
             };
 
-            final thumbnailTask = ThumbnailUploadTask(
-              file: uploadPreparation.thumbnailFile!,
-              metadata: thumbnailMetadata!,
-              type: UploadType.turbo,
-              uploadItem: DataItemUploadItem(
-                  size: uploadPreparation.thumbnailDataItem!.dataSize,
-                  data: uploadPreparation.thumbnailDataItem!,
-                  headers: headersMap),
-              id: Uuid().v4(),
+            // Small first, as the metadata lists them: if the large one
+            // fails, the one every client reads is already up.
+            for (final thumbnail in uploadPreparation.thumbnails) {
+              final thumbnailTask = ThumbnailUploadTask(
+                file: thumbnail.file,
+                metadata: thumbnail.metadata,
+                type: UploadType.turbo,
+                uploadItem: DataItemUploadItem(
+                    size: thumbnail.dataItem.dataSize,
+                    data: thumbnail.dataItem,
+                    headers: headersMap),
+                id: Uuid().v4(),
 
-              /// same encryption key as the file
-              encryptionKey: task.encryptionKey,
-            );
+                /// same encryption key as the file
+                encryptionKey: task.encryptionKey,
+              );
 
-            await _uploadThumbnailStrategy.upload(
-              task: thumbnailTask,
-              wallet: wallet,
-              controller: UploadController(StreamController(), this),
-              verifyCancel: verifyCancel,
-            );
+              await _uploadThumbnailStrategy.upload(
+                task: thumbnailTask,
+                wallet: wallet,
+                controller: UploadController(StreamController(), this),
+                verifyCancel: verifyCancel,
+              );
+            }
           } catch (e) {
             logger.e(
               'Error uploading thumbnail. The file upload wont be affected.',
@@ -138,6 +146,17 @@ class UploadDispatcher {
         controller.updateProgress(
           task: updatedTask.copyWith(
               status: UploadStatus.complete, content: [updatedTask.metadata]),
+        );
+      } else if (task is FileBundleUploadTask) {
+        final strategy = _uploadFileBundleStrategy;
+        if (strategy == null) {
+          throw StateError('No strategy to send a bundle of files');
+        }
+        await strategy.upload(
+          task: task,
+          wallet: wallet,
+          controller: controller,
+          verifyCancel: verifyCancel,
         );
       } else if (task is FolderUploadTask) {
         await _uploadFolderStrategy.upload(

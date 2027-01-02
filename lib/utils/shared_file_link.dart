@@ -92,6 +92,14 @@ class SharedFileLinkParams {
   /// never break.
   static const legacyKey = 'fileKey';
 
+  /// The key of the file's contents, when it is not [key]: after the drive's
+  /// password changed, a file whose details were written under the new key
+  /// keeps its contents under the earlier one (docs/ArweaveFS.md, "Drive key
+  /// versions"). Placed exactly like [key], beside it, never in the payload.
+  /// Optional: a link without it opens the contents with [key], and builds
+  /// that don't know it ignore it.
+  static const dataKey = 'dk';
+
   // ---------------------------------------------------------------------------
   // Field names - what the payload carries, and what a diagnostic calls it
   // ---------------------------------------------------------------------------
@@ -330,6 +338,27 @@ class SharedFileLinkKey extends Equatable {
   /// Works for v1 and v2 links alike, so the key of a link is resolved by one
   /// code path no matter which schema the link uses.
   factory SharedFileLinkKey.resolve(Uri uri) {
+    final (queryParameters, fragmentParameters) = _parametersOf(uri);
+
+    return SharedFileLinkKey.resolveFromParameters(
+      queryParameters,
+      fragmentParameters: fragmentParameters,
+    );
+  }
+
+  /// Resolves the contents key ([SharedFileLinkParams.dataKey]) of [uri].
+  factory SharedFileLinkKey.resolveDataKey(Uri uri) {
+    final (queryParameters, fragmentParameters) = _parametersOf(uri);
+
+    return SharedFileLinkKey.resolveDataKeyFromParameters(
+      queryParameters,
+      fragmentParameters: fragmentParameters,
+    );
+  }
+
+  /// The query and fragment parameters of [uri], each empty when it can't be
+  /// read. Never throws, and never logs a value: either may hold a key.
+  static (Map<String, String>, Map<String, String>) _parametersOf(Uri uri) {
     Map<String, String> queryParameters = const {};
     Map<String, String> fragmentParameters = const {};
 
@@ -359,10 +388,7 @@ class SharedFileLinkKey extends Equatable {
       );
     }
 
-    return SharedFileLinkKey.resolveFromParameters(
-      queryParameters,
-      fragmentParameters: fragmentParameters,
-    );
+    return (queryParameters, fragmentParameters);
   }
 
   /// Resolves the key from already-split parameters.
@@ -417,6 +443,24 @@ class SharedFileLinkKey extends Equatable {
     }
 
     return SharedFileLinkKey.parse(candidates[winner], source: winner);
+  }
+
+  /// Resolves the contents key ([SharedFileLinkParams.dataKey]): the
+  /// fragment's, then the query's. Never a legacy name: it is newer than all
+  /// of them.
+  factory SharedFileLinkKey.resolveDataKeyFromParameters(
+    Map<String, String> queryParameters, {
+    Map<String, String> fragmentParameters = const {},
+  }) {
+    final fragment = fragmentParameters[SharedFileLinkParams.dataKey];
+    if (fragment != null && fragment.isNotEmpty) {
+      return SharedFileLinkKey.parse(fragment,
+          source: SharedFileLinkKeySource.fragment);
+    }
+    return SharedFileLinkKey.parse(
+      queryParameters[SharedFileLinkParams.dataKey],
+      source: SharedFileLinkKeySource.query,
+    );
   }
 
   /// Whether [value] has the shape of a file key.
@@ -565,6 +609,11 @@ class SharedFileLinkPayload extends Equatable {
   /// [SharedFileLinkKey.isDamaged]) to tell the cases apart.
   final SharedFileLinkKey key;
 
+  /// `dk` - the key of the file's contents, when the link carried one apart
+  /// from [key] (see [SharedFileLinkParams.dataKey]). Like [key], never part
+  /// of the packed payload.
+  final SharedFileLinkKey dataKey;
+
   const SharedFileLinkPayload({
     this.version = currentVersion,
     this.dataTxId,
@@ -580,6 +629,7 @@ class SharedFileLinkPayload extends Equatable {
     this.thumbnailTxId,
     this.detailsAreHidden = false,
     this.key = SharedFileLinkKey.absent,
+    this.dataKey = SharedFileLinkKey.absent,
   });
 
   /// Parses the payload of [uri], or returns `null` when [uri] is not a v2
@@ -603,6 +653,7 @@ class SharedFileLinkPayload extends Equatable {
     return tryParseParameters(
       queryParameters,
       key: key ?? SharedFileLinkKey.resolve(uri),
+      dataKey: SharedFileLinkKey.resolveDataKey(uri),
     );
   }
 
@@ -614,6 +665,7 @@ class SharedFileLinkPayload extends Equatable {
   static SharedFileLinkPayload? tryParseParameters(
     Map<String, String> parameters, {
     SharedFileLinkKey? key,
+    SharedFileLinkKey? dataKey,
   }) {
     final encoded = parameters[SharedFileLinkParams.payload];
 
@@ -627,6 +679,9 @@ class SharedFileLinkPayload extends Equatable {
     return decode(
       encoded,
       key: key ?? SharedFileLinkKey.resolveFromParameters(parameters),
+    )?.copyWith(
+      dataKey:
+          dataKey ?? SharedFileLinkKey.resolveDataKeyFromParameters(parameters),
     );
   }
 
@@ -650,6 +705,11 @@ class SharedFileLinkPayload extends Equatable {
 
     if (includeKey && rawKey != null && rawKey.isNotEmpty) {
       parameters[SharedFileLinkParams.key] = rawKey;
+
+      final rawDataKey = dataKey.raw;
+      if (rawDataKey != null && rawDataKey.isNotEmpty) {
+        parameters[SharedFileLinkParams.dataKey] = rawDataKey;
+      }
     }
 
     return parameters;
@@ -924,6 +984,7 @@ class SharedFileLinkPayload extends Equatable {
     String? thumbnailTxId,
     bool? detailsAreHidden,
     SharedFileLinkKey? key,
+    SharedFileLinkKey? dataKey,
   }) =>
       SharedFileLinkPayload(
         version: version ?? this.version,
@@ -940,6 +1001,7 @@ class SharedFileLinkPayload extends Equatable {
         thumbnailTxId: thumbnailTxId ?? this.thumbnailTxId,
         detailsAreHidden: detailsAreHidden ?? this.detailsAreHidden,
         key: key ?? this.key,
+        dataKey: dataKey ?? this.dataKey,
       );
 
   @override
@@ -958,6 +1020,7 @@ class SharedFileLinkPayload extends Equatable {
         thumbnailTxId,
         detailsAreHidden,
         key,
+        dataKey,
       ];
 
   // `n` and `ct` are private file secrets when they are embedded, so they are
@@ -968,7 +1031,8 @@ class SharedFileLinkPayload extends Equatable {
       'n: ${name == null ? 'absent' : '<omitted>'}, s: $size, '
       'ct: ${contentType == null ? 'absent' : '<omitted>'}, '
       'c: $cipher, iv: $cipherIv, pin: $isPinned, in: $bundledInTxId, '
-      'thn: $thumbnailTxId, hid: $detailsAreHidden, key: $key)';
+      'thn: $thumbnailTxId, hid: $detailsAreHidden, key: $key, '
+      'dataKey: $dataKey)';
 
   // ---------------------------------------------------------------------------
   // The wire format
@@ -1677,11 +1741,13 @@ String buildSharedFileLinkLocation({
   required String fileId,
   SharedFileLinkPayload? payload,
   String? rawFileKey,
+  String? rawDataKey,
   SharedFileLinkKeyPlacement keyPlacement =
       SharedFileLinkKeyPlacement.hashQuery,
   SharedFileLinkRoute route = SharedFileLinkRoute.legacy,
 }) {
   final candidateKey = rawFileKey ?? payload?.key.raw;
+  final candidateDataKey = rawDataKey ?? payload?.dataKey.raw;
 
   // The one combination that leaks a file key.
   //
@@ -1731,10 +1797,20 @@ String buildSharedFileLinkLocation({
   var fragment = '';
 
   if (key != null) {
+    // The contents key travels only beside the key, and placed like it: it is
+    // just as secret, and means nothing alone.
+    final dataKey = candidateDataKey == null || candidateDataKey.isEmpty
+        ? null
+        : candidateDataKey;
+
     if (keyPlacement == SharedFileLinkKeyPlacement.hashQuery) {
       parameters[SharedFileLinkParams.key] = key;
+      if (dataKey != null) parameters[SharedFileLinkParams.dataKey] = dataKey;
     } else {
       fragment = '#${SharedFileLinkParams.key}=${_encode(key)}';
+      if (dataKey != null) {
+        fragment += '&${SharedFileLinkParams.dataKey}=${_encode(dataKey)}';
+      }
     }
   }
 

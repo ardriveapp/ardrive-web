@@ -1,5 +1,13 @@
+import 'dart:typed_data';
 import 'dart:async';
 
+import 'package:ardrive/core/crypto/drive_key_argon2id.dart';
+import 'package:ardrive/turbo/utils/get_signature_headers_for_turbo.dart';
+import 'package:ardrive/device_unlock/data/device_tabs.dart';
+import 'package:ardrive/locked_drives/data/sign_in_password_proof_store.dart';
+import 'package:ardrive/locked_drives/domain/drive_unlock_session.dart';
+import 'package:ardrive/locked_drives/domain/drive_unlocker.dart';
+import 'package:ardrive/arns/data/arns_pending_action_store.dart';
 import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/entities/drive_signature_type.dart';
@@ -7,6 +15,7 @@ import 'package:ardrive/entities/entities.dart';
 import 'package:ardrive/entities/profile_types.dart';
 import 'package:ardrive/models/daos/profile_dao.dart';
 import 'package:ardrive/permanence/permanence_cache.dart';
+import 'package:ardrive/services/arconnect/arconnect_prompt.dart';
 import 'package:ardrive/services/arweave/arweave.dart';
 import 'package:ardrive/services/arweave/graphql/graphql_api.graphql.dart';
 import 'package:ardrive/user/user.dart';
@@ -18,11 +27,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:stash_memory/stash_memory.dart';
 
+import '../test_utils/locked_drive_fixtures.dart' show MemoryKeyValueStore;
 import '../test_utils/utils.dart';
 
 class TransactionCommonMixinFake extends Fake
     implements TransactionCommonMixin {
   final Map<String, String> _tags = {};
+
+  @override
+  String get id => 'fake-drive-tx';
 
   void setTag(String name, String value) {
     _tags[name] = value;
@@ -72,6 +85,10 @@ class _KeptValues implements KeyValueStore {
   bool? getBool(String key) => null;
 }
 
+class MockDriveUnlocker extends Mock implements DriveUnlocker {}
+
+class MockDeviceTabs extends Mock implements DeviceTabs {}
+
 void main() {
   late ArDriveAuthImpl arDriveAuth;
   late MockArweaveService mockArweaveService;
@@ -81,8 +98,40 @@ void main() {
   late MockSecureKeyValueStore mockSecureKeyValueStore;
   late MockArConnectService mockArConnectService;
   late MockDatabaseHelpers mockDatabaseHelpers;
+  late MockDeviceTabs mockDeviceTabs;
+  late MockDriveDao mockDriveDao;
+  late MockDriveUnlocker mockDriveUnlocker;
+  late MemoryKeyValueStore deviceStore;
+  late SignInPasswordProofStore proofStore;
+  late DriveUnlockSession unlockSession;
 
   final wallet = getTestWallet();
+
+  /// The wallet's private drives, and what trying the password on them
+  /// answers: opened, unless [failure] says otherwise.
+  void privateDrivesAre(
+    List<TransactionCommonMixin> txs, {
+    DriveUnlockFailure? failure,
+  }) {
+    when(() => mockArweaveService.getUniqueUserDriveEntityTxs(any(),
+        maxRetries: any(named: 'maxRetries'))).thenAnswer((_) async => txs);
+    when(() => mockArweaveService.cachedUserDriveCreationTimes(any()))
+        .thenReturn({});
+    when(() => mockArweaveService.getEntityDataBytes(any(),
+            configuredGatewayOnly: any(named: 'configuredGatewayOnly')))
+        .thenAnswer((_) async => Uint8List(0));
+    when(() => mockDriveUnlocker.tryPassword(
+          wallet: any(named: 'wallet'),
+          driveTx: any(named: 'driveTx'),
+          data: any(named: 'data'),
+          password: any(named: 'password'),
+        )).thenAnswer((_) async => failure == null
+        ? DriveKeyAttempt.opened(
+            key: DriveKey(SecretKey([]), true),
+            entity: DriveEntity(id: 'some_id', rootFolderId: 'some_id'),
+          )
+        : DriveKeyAttempt.failed(failure));
+  }
 
   setUp(() async {
     mockArweaveService = MockArweaveService();
@@ -92,10 +141,26 @@ void main() {
     mockSecureKeyValueStore = MockSecureKeyValueStore();
     mockArConnectService = MockArConnectService();
     mockDatabaseHelpers = MockDatabaseHelpers();
+    mockDriveUnlocker = MockDriveUnlocker();
+    deviceStore = MemoryKeyValueStore();
+    proofStore = SignInPasswordProofStore(store: () async => deviceStore);
 
     final metadataCache = await MetadataCache.fromCacheStore(
       await newMemoryCacheStore(),
     );
+
+    mockDeviceTabs = MockDeviceTabs();
+    mockDriveDao = MockDriveDao();
+    when(() => mockDatabaseHelpers.driveDao).thenReturn(mockDriveDao);
+    when(() => mockDriveDao.detachForgottenDrives())
+        .thenAnswer((_) async => []);
+    when(() => mockDatabaseHelpers.wipeAfterSignOut())
+        .thenAnswer((_) async => []);
+    when(() => mockDatabaseHelpers.clearOlderCopies())
+        .thenAnswer((_) async => false);
+    // A profile is saved unless a test says otherwise: logout does nothing
+    // without one.
+    when(() => mockUserRepository.hasUser()).thenAnswer((_) async => true);
 
     arDriveAuth = ArDriveAuthImpl(
       arweave: mockArweaveService,
@@ -106,8 +171,19 @@ void main() {
       biometricAuthentication: mockBiometricAuthentication,
       secureKeyValueStore: mockSecureKeyValueStore,
       metadataCache: metadataCache,
+      driveUnlocker: mockDriveUnlocker,
+      deviceTabs: mockDeviceTabs,
+      signInPasswordProofStore: proofStore,
     );
 
+    registerFallbackValue(wallet);
+    registerFallbackValue(fakePrivateDriveV1);
+    when(() => mockDriveUnlocker.session)
+        .thenReturn(unlockSession = DriveUnlockSession());
+    // Sign-out clears the session and the key-record listing together.
+    when(() => mockDriveUnlocker.clear())
+        .thenAnswer((_) => unlockSession.clear());
+    registerFallbackValue(Uint8List(0));
     registerFallbackValue(DriveEntity(
       id: 'some_id',
       rootFolderId: 'some_id',
@@ -165,6 +241,7 @@ void main() {
         when(() => mockArweaveService.getFirstPrivateDriveTx(wallet,
                 maxRetries: any(named: 'maxRetries')))
             .thenAnswer((_) async => fakePrivateDriveV1);
+        privateDrivesAre([fakePrivateDriveV1]);
         final hasPassword = await arDriveAuth.userHasPassword(wallet);
 
         expect(hasPassword, true);
@@ -176,6 +253,7 @@ void main() {
         when(() => mockArweaveService.getFirstPrivateDriveTx(wallet,
                 maxRetries: any(named: 'maxRetries')))
             .thenAnswer((_) async => null);
+        privateDrivesAre([]);
         final hasPassword = await arDriveAuth.userHasPassword(wallet);
 
         expect(hasPassword, false);
@@ -198,6 +276,7 @@ void main() {
           when(() => mockArweaveService.getFirstPrivateDriveTx(wallet,
                   maxRetries: any(named: 'maxRetries')))
               .thenAnswer((_) async => fakePrivateDriveV1);
+          privateDrivesAre([fakePrivateDriveV1]);
           when(() => mockUserRepository.getARIOTokens(wallet))
               .thenAnswer((_) async => '0.4');
           when(() => mockUserRepository.getBalance(wallet))
@@ -265,6 +344,7 @@ void main() {
               maxRetries: any(named: 'maxRetries'),
             ),
           ).thenAnswer((_) async => fakePrivateDriveV1);
+          privateDrivesAre([fakePrivateDriveV1]);
 
           when(() => mockBiometricAuthentication.isEnabled())
               .thenAnswer((_) async => true);
@@ -337,6 +417,7 @@ void main() {
           when(() => mockArweaveService.getFirstPrivateDriveTx(wallet,
                   maxRetries: any(named: 'maxRetries')))
               .thenAnswer((_) async => null);
+          privateDrivesAre([]);
 
           when(() => mockBiometricAuthentication.isEnabled())
               .thenAnswer((_) async => false);
@@ -378,6 +459,7 @@ void main() {
           when(() => mockArweaveService.getFirstPrivateDriveTx(wallet,
                   maxRetries: any(named: 'maxRetries')))
               .thenAnswer((_) async => null);
+          privateDrivesAre([]);
 
           when(() => mockUserRepository.hasUser())
               .thenAnswer((invocation) => Future.value(true));
@@ -425,17 +507,35 @@ void main() {
           when(() => mockArweaveService.getFirstPrivateDriveTx(wallet,
                   maxRetries: any(named: 'maxRetries')))
               .thenAnswer((_) async => fakePrivateDriveV1);
+          privateDrivesAre([fakePrivateDriveV1]);
           when(() =>
                   mockArweaveService.getDriveSignatureForDrive(wallet, any()))
               .thenAnswer((_) async => Future.value(null));
-          when(
-            () => mockArDriveCrypto.deriveDriveKey(
-                wallet, any(), any(), DriveSignatureType.v1, any()),
-          ).thenThrow(Exception('wrong password'));
+          privateDrivesAre([fakePrivateDriveV1],
+              failure: DriveUnlockFailure.wrongPassword);
 
-          expectLater(
+          await expectLater(
               () => arDriveAuth.login(wallet, 'password', ProfileType.json),
-              throwsA(isA<WrongPasswordException>()));
+              throwsA(isA<PasswordOpensNoDriveException>().having(
+                  (e) => e.passwordChanged, 'passwordChanged', isFalse)));
+        });
+
+        test(
+            'a password the drives had before it was changed says so, so '
+            'the new one is asked for', () async {
+          when(() => mockArweaveService.getFirstPrivateDriveTx(wallet,
+                  maxRetries: any(named: 'maxRetries')))
+              .thenAnswer((_) async => fakePrivateDriveV1);
+          when(() =>
+                  mockArweaveService.getDriveSignatureForDrive(wallet, any()))
+              .thenAnswer((_) async => Future.value(null));
+          privateDrivesAre([fakePrivateDriveV1],
+              failure: DriveUnlockFailure.passwordChanged);
+
+          await expectLater(
+              () => arDriveAuth.login(wallet, 'password', ProfileType.json),
+              throwsA(isA<PasswordOpensNoDriveException>().having(
+                  (e) => e.passwordChanged, 'passwordChanged', isTrue)));
         });
       });
 
@@ -595,6 +695,43 @@ void main() {
         expect(user.profileType, unlockedUser.profileType);
       });
 
+      test('starts the session with the drives not remembered here locked',
+          () async {
+        when(() => mockBiometricAuthentication.isEnabled())
+            .thenAnswer((_) async => false);
+        when(() => mockUserRepository.getUser('password'))
+            .thenAnswer((invocation) async => unlockedUser);
+        when(() => mockUserRepository.getBalance(wallet))
+            .thenAnswer((_) async => BigInt.one);
+
+        await arDriveAuth.unlockUser(password: 'password');
+
+        verify(() => mockDriveDao.detachForgottenDrives()).called(1);
+      });
+
+      test(
+          'Welcome back and biometrics: a sign-in password this device left '
+          'unproven is unproven in the new session too', () async {
+        when(() => mockBiometricAuthentication.isEnabled())
+            .thenAnswer((_) async => false);
+        when(() => mockUserRepository.getUser('password'))
+            .thenAnswer((_) async => unlockedUser);
+        when(() => mockUserRepository.getARIOTokens(wallet))
+            .thenAnswer((_) async => '0.4');
+        when(() => mockUserRepository.getBalance(wallet))
+            .thenAnswer((_) async => BigInt.one);
+
+        await arDriveAuth.unlockUser(password: 'password');
+        expect(unlockSession.signInPasswordProven('walletAddress'), isNull,
+            reason: 'nothing recorded: nothing known');
+
+        await proofStore.markUnproven('walletAddress');
+        await arDriveAuth.unlockUser(password: 'password');
+        expect(unlockSession.signInPasswordProven('walletAddress'), isFalse);
+        expect(deviceStore.values.values, everyElement(isA<bool>()),
+            reason: 'only the fact is stored, never a password');
+      });
+
       test('should throw when password is not correct', () async {
         when(() => mockUserRepository.getUser('password'))
             .thenThrow(ProfilePasswordIncorrectException());
@@ -613,6 +750,78 @@ void main() {
         profileType: ProfileType.json,
         errorFetchingIOTokens: false,
       );
+
+      test(
+          'with nothing saved and nobody signed in, deletes nothing but still '
+          'clears what an abandoned sign-in left in memory', () async {
+        when(() => mockUserRepository.hasUser()).thenAnswer((_) async => false);
+        when(() => mockDatabaseHelpers.clearSessionMemory())
+            .thenAnswer((_) async {});
+        unlockSession.rememberSignature(
+            'owner', 'drive', DriveSignatureType.v2, Uint8List.fromList([1]));
+
+        await arDriveAuth.logout();
+
+        verify(() => mockDatabaseHelpers.clearSessionMemory()).called(1);
+        verify(() => mockDriveUnlocker.clear()).called(1);
+        expect(unlockSession.signature('owner', 'drive', DriveSignatureType.v2),
+            isNull);
+        verifyNever(() => mockUserRepository.deleteUser());
+        verifyNever(() => mockDatabaseHelpers.deleteAllTables());
+      });
+
+      test('forgets the signed Turbo headers', () async {
+        when(() => mockUserRepository.hasUser()).thenAnswer((_) async => false);
+        when(() => mockDatabaseHelpers.clearSessionMemory())
+            .thenAnswer((_) async {});
+        final manager = TurboSignatureHeadersManager.getInstance(
+          tabVisibility: TabVisibilitySingleton(),
+        );
+        final first = await manager.getSignatureHeaders(wallet: wallet);
+
+        await arDriveAuth.logout();
+
+        final next = await manager.getSignatureHeaders(wallet: wallet);
+        expect(next['x-nonce'], isNot(first['x-nonce']));
+        TurboSignatureHeadersManager.clearSession();
+      });
+
+      test(
+          'when it can\'t tell whether an account is saved, signs out as if '
+          'one were', () async {
+        when(() => mockUserRepository.hasUser())
+            .thenThrow(Exception('database closed'));
+        when(() => mockUserRepository.deleteUser()).thenAnswer((_) async {});
+        when(() => mockDatabaseHelpers.deleteAllTables())
+            .thenAnswer((_) async {});
+        when(() => mockDatabaseHelpers.clearSessionMemory())
+            .thenAnswer((_) async {});
+
+        await arDriveAuth.logout();
+
+        verify(() => mockUserRepository.deleteUser()).called(1);
+        verify(() => mockDatabaseHelpers.deleteAllTables()).called(1);
+      });
+
+      test(
+          'ends the session before the tables are emptied, so work for the '
+          'account leaving writes nothing after the wipe', () async {
+        when(() => mockUserRepository.hasUser())
+            .thenThrow(Exception('database closed'));
+        when(() => mockUserRepository.deleteUser()).thenAnswer((_) async {});
+        final before = DriveKeyArgon2id.generation;
+        int? atWipe;
+        when(() => mockDatabaseHelpers.deleteAllTables()).thenAnswer((_) async {
+          atWipe = DriveKeyArgon2id.generation;
+        });
+        when(() => mockDatabaseHelpers.clearSessionMemory())
+            .thenAnswer((_) async {});
+
+        await arDriveAuth.logout();
+
+        expect(atWipe, isNotNull);
+        expect(atWipe, greaterThan(before));
+      });
 
       test(
           'should delete the current user and delete it when user is logged in',
@@ -657,6 +866,184 @@ void main() {
         verify(() => mockDatabaseHelpers.clearSessionMemory()).called(1);
       });
 
+      test(
+          'clears the device after the tables: storage is wiped and the '
+          'other tabs are told', () async {
+        when(() => mockUserRepository.deleteUser()).thenAnswer((_) async {});
+        when(() => mockDatabaseHelpers.deleteAllTables())
+            .thenAnswer((_) async {});
+        when(() => mockDatabaseHelpers.clearSessionMemory())
+            .thenAnswer((_) async {});
+
+        await arDriveAuth.logout();
+
+        verifyInOrder([
+          () => mockDatabaseHelpers.deleteAllTables(),
+          () => mockDatabaseHelpers.clearSessionMemory(),
+          () => mockDeviceTabs.announceSignedOut(),
+          () => mockDatabaseHelpers.wipeAfterSignOut(),
+        ]);
+      });
+
+      test(
+          'with no account saved and nobody signed in, signing out does '
+          'nothing: no tables, no wipe, no other tab told', () async {
+        when(() => mockUserRepository.hasUser()).thenAnswer((_) async => false);
+
+        await arDriveAuth.logout();
+
+        verifyNever(() => mockUserRepository.deleteUser());
+        verifyNever(() => mockDatabaseHelpers.deleteAllTables());
+        verifyNever(() => mockDatabaseHelpers.wipeAfterSignOut());
+        verifyNever(() => mockDeviceTabs.announceSignedOut());
+      });
+
+      test('a sign-out that fails wipes nothing and tells no other tab',
+          () async {
+        when(() => mockUserRepository.deleteUser())
+            .thenThrow(StateError('the profile would not delete'));
+
+        await expectLater(
+          arDriveAuth.logout(),
+          throwsA(isA<AuthenticationUnknownException>()),
+        );
+
+        verifyNever(() => mockDatabaseHelpers.wipeAfterSignOut());
+        verifyNever(() => mockDeviceTabs.announceSignedOut());
+      });
+
+      test(
+          'unlocking clears the older copies of the profile, in the '
+          'background', () async {
+        when(() => mockBiometricAuthentication.isEnabled())
+            .thenAnswer((_) async => false);
+        when(() => mockUserRepository.getUser('password'))
+            .thenAnswer((invocation) async => unlockedUser);
+        when(() => mockUserRepository.getBalance(wallet))
+            .thenAnswer((_) async => BigInt.one);
+
+        await arDriveAuth.unlockUser(password: 'password');
+
+        verify(() => mockDatabaseHelpers.clearOlderCopies()).called(1);
+      });
+
+      test('a sign-out that came from another tab is not announced back',
+          () async {
+        when(() => mockUserRepository.deleteUser()).thenAnswer((_) async {});
+        when(() => mockDatabaseHelpers.deleteAllTables())
+            .thenAnswer((_) async {});
+        when(() => mockDatabaseHelpers.clearSessionMemory())
+            .thenAnswer((_) async {});
+
+        await arDriveAuth.logout(fromAnotherTab: true);
+
+        verifyNever(() => mockDeviceTabs.announceSignedOut());
+        verify(() => mockDatabaseHelpers.wipeAfterSignOut()).called(1);
+      });
+
+      test('signing out forgets that the sign-in password was unproven',
+          () async {
+        when(() => mockBiometricAuthentication.isEnabled())
+            .thenAnswer((_) async => false);
+        when(() => mockUserRepository.getUser('password'))
+            .thenAnswer((_) async => unlockedUser);
+        when(() => mockUserRepository.getARIOTokens(wallet))
+            .thenAnswer((_) async => '0.4');
+        when(() => mockUserRepository.getBalance(wallet))
+            .thenAnswer((_) async => BigInt.one);
+        when(() => mockUserRepository.deleteUser()).thenAnswer((_) async {});
+        when(() => mockSecureKeyValueStore.remove(any()))
+            .thenAnswer((_) async => true);
+        when(() => mockDatabaseHelpers.deleteAllTables())
+            .thenAnswer((_) async {});
+        when(() => mockDatabaseHelpers.clearSessionMemory())
+            .thenAnswer((_) async {});
+        await proofStore.markUnproven('walletAddress');
+        await arDriveAuth.unlockUser(password: 'password');
+
+        await arDriveAuth.logout();
+
+        expect(await proofStore.isUnproven('walletAddress'), isFalse);
+      });
+
+      test('signs out even when Wander never answers', () async {
+        ArConnectPrompt.readTimeout = const Duration(milliseconds: 50);
+        addTearDown(ArConnectPrompt.reset);
+        when(() => mockBiometricAuthentication.isEnabled())
+            .thenAnswer((_) async => false);
+        when(() => mockUserRepository.hasUser())
+            .thenAnswer((invocation) => Future.value(true));
+        when(() => mockUserRepository.getBalance(wallet))
+            .thenAnswer((_) async => BigInt.one);
+        when(() => mockUserRepository.getUser('password'))
+            .thenAnswer((invocation) async => unlockedUser);
+        await arDriveAuth.unlockUser(password: 'password');
+
+        // Locked, its prompt closed.
+        when(() => mockArConnectService.checkPermissions())
+            .thenAnswer((_) => Completer<bool>().future);
+        when(() => mockUserRepository.deleteUser())
+            .thenAnswer((invocation) async {});
+        when(() => mockSecureKeyValueStore.remove(any()))
+            .thenAnswer((invocation) => Future.value(true));
+        when(() => mockDatabaseHelpers.deleteAllTables())
+            .thenAnswer((invocation) async {});
+        when(() => mockDatabaseHelpers.clearSessionMemory())
+            .thenAnswer((invocation) async {});
+
+        await arDriveAuth.logout().timeout(const Duration(seconds: 5));
+
+        expect(() => arDriveAuth.currentUser,
+            throwsA(isA<AuthenticationUserIsNotLoggedInException>()));
+        verify(() => mockDatabaseHelpers.deleteAllTables()).called(1);
+      });
+
+      for (final stalls in ['checkPermissions', 'disconnect']) {
+        test('signs out on its own short wait when $stalls never answers',
+            () async {
+          // Far longer than the test's own timeout: only logout's own wait
+          // can let it finish.
+          ArConnectPrompt.readTimeout = const Duration(minutes: 10);
+          addTearDown(ArConnectPrompt.reset);
+          final wait = ArDriveAuthImpl.wanderLogoutWait;
+          ArDriveAuthImpl.wanderLogoutWait = const Duration(milliseconds: 50);
+          addTearDown(() => ArDriveAuthImpl.wanderLogoutWait = wait);
+          when(() => mockBiometricAuthentication.isEnabled())
+              .thenAnswer((_) async => false);
+          when(() => mockUserRepository.hasUser())
+              .thenAnswer((invocation) => Future.value(true));
+          when(() => mockUserRepository.getBalance(wallet))
+              .thenAnswer((_) async => BigInt.one);
+          when(() => mockUserRepository.getUser('password'))
+              .thenAnswer((invocation) async => unlockedUser);
+          await arDriveAuth.unlockUser(password: 'password');
+
+          if (stalls == 'checkPermissions') {
+            when(() => mockArConnectService.checkPermissions())
+                .thenAnswer((_) => Completer<bool>().future);
+          } else {
+            when(() => mockArConnectService.checkPermissions())
+                .thenAnswer((_) async => true);
+            when(() => mockArConnectService.disconnect())
+                .thenAnswer((_) => Completer<void>().future);
+          }
+          when(() => mockUserRepository.deleteUser())
+              .thenAnswer((invocation) async {});
+          when(() => mockSecureKeyValueStore.remove(any()))
+              .thenAnswer((invocation) => Future.value(true));
+          when(() => mockDatabaseHelpers.deleteAllTables())
+              .thenAnswer((invocation) async {});
+          when(() => mockDatabaseHelpers.clearSessionMemory())
+              .thenAnswer((invocation) async {});
+
+          await arDriveAuth.logout().timeout(const Duration(seconds: 5));
+
+          expect(() => arDriveAuth.currentUser,
+              throwsA(isA<AuthenticationUserIsNotLoggedInException>()));
+          verify(() => mockDatabaseHelpers.deleteAllTables()).called(1);
+        });
+      }
+
       test('clears what the permanence panel kept', () async {
         final kept = <String, String>{
           '${permanenceSpendStoragePrefix}walletAddress': 'a reading',
@@ -666,6 +1053,7 @@ void main() {
           openStore: () async => _KeptValues(kept),
         );
         final auth = ArDriveAuthImpl(
+          signInPasswordProofStore: proofStore,
           arweave: mockArweaveService,
           userRepository: mockUserRepository,
           crypto: mockArDriveCrypto,
@@ -687,10 +1075,44 @@ void main() {
         expect(kept.keys, ['somethingElse']);
       });
 
+      test('forgets the unfinished name changes of every profile', () async {
+        final kept = <String, String>{
+          '${arnsPendingActionsStoragePrefix}walletAddress': '[]',
+          'somethingElse': 'stays',
+        };
+        final auth = ArDriveAuthImpl(
+          signInPasswordProofStore: proofStore,
+          arweave: mockArweaveService,
+          userRepository: mockUserRepository,
+          crypto: mockArDriveCrypto,
+          databaseHelpers: mockDatabaseHelpers,
+          arConnectService: mockArConnectService,
+          biometricAuthentication: mockBiometricAuthentication,
+          secureKeyValueStore: mockSecureKeyValueStore,
+          permanenceCache: PermanenceCache(
+            openStore: () async => _KeptValues({}),
+          ),
+          arnsPendingActionStore: ArNSPendingActionStore(
+            openStore: () async => _KeptValues(kept),
+          ),
+        );
+        when(() => mockUserRepository.deleteUser())
+            .thenAnswer((invocation) async {});
+        when(() => mockDatabaseHelpers.deleteAllTables())
+            .thenAnswer((invocation) async {});
+        when(() => mockDatabaseHelpers.clearSessionMemory())
+            .thenAnswer((invocation) async {});
+
+        await auth.logout();
+
+        expect(kept.keys, ['somethingElse']);
+      });
+
       test('says it failed when drive keys could not be cleared from memory',
           () async {
+        // A saved account, not unlocked: there is something to sign out.
         when(() => mockUserRepository.hasUser())
-            .thenAnswer((invocation) => Future.value(false));
+            .thenAnswer((invocation) => Future.value(true));
         when(() => mockUserRepository.deleteUser())
             .thenAnswer((invocation) async {});
         when(() => mockDatabaseHelpers.deleteAllTables())
@@ -711,8 +1133,9 @@ void main() {
       test(
           'should delete the current user and delete it when user is not logged',
           () async {
+        // As the comment above says: an account is saved, nobody unlocked it.
         when(() => mockUserRepository.hasUser())
-            .thenAnswer((invocation) => Future.value(false));
+            .thenAnswer((invocation) => Future.value(true));
         when(() => mockDatabaseHelpers.deleteAllTables())
             .thenAnswer((invocation) async {});
         when(() => mockDatabaseHelpers.clearSessionMemory())
@@ -749,6 +1172,7 @@ void main() {
             maxRetries: any(named: 'maxRetries'),
           ),
         ).thenAnswer((_) async => fakePrivateDriveV1);
+        privateDrivesAre([fakePrivateDriveV1]);
         when(() => mockBiometricAuthentication.isEnabled())
             .thenAnswer((_) async => false);
         when(() => mockUserRepository.getARIOTokens(wallet))
@@ -830,6 +1254,7 @@ void main() {
         when(() => mockArweaveService.getFirstPrivateDriveTx(wallet,
                 maxRetries: any(named: 'maxRetries')))
             .thenAnswer((_) async => fakePrivateDriveV1);
+        privateDrivesAre([fakePrivateDriveV1]);
         when(
           () => mockArDriveCrypto.deriveDriveKey(
               wallet, any(), any(), DriveSignatureType.v1, any()),

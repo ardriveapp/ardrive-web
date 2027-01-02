@@ -1,6 +1,9 @@
 import 'package:ardrive/core/arfs/repository/arfs_repository.dart';
+import 'package:ardrive/publication/domain/publication_mode.dart';
+import 'package:ardrive/publication/domain/publication_scope.dart';
 import 'package:ardrive/models/daos/drive_dao/drive_dao.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
+import 'package:ardrive/utils/custom_metadata.dart';
 
 abstract class MultiDownloadItem {}
 
@@ -13,6 +16,10 @@ class MultiDownloadFile extends MultiDownloadItem {
   final int size;
   final String? pinnedDataOwnerAddress;
 
+  /// `gzip` when the file's data is stored gzipped (its `dataContentEncoding`
+  /// metadata field). [size] is the decoded length.
+  final String? dataContentEncoding;
+
   MultiDownloadFile({
     required this.driveId,
     required this.fileId,
@@ -21,6 +28,7 @@ class MultiDownloadFile extends MultiDownloadItem {
     required this.size,
     this.contentType,
     this.pinnedDataOwnerAddress,
+    this.dataContentEncoding,
   });
 }
 
@@ -58,6 +66,7 @@ Future<List<MultiDownloadItem>> convertFolderToMultidownloadFileList(
       size: file.size,
       contentType: file.dataContentType,
       pinnedDataOwnerAddress: file.pinnedDataOwnerAddress,
+      dataContentEncoding: dataContentEncodingOf(file.customJsonMetadata),
     ));
   }
 
@@ -68,11 +77,50 @@ Future<List<MultiDownloadItem>> convertSelectionToMultiDownloadFileList(
     DriveDao driveDao,
     ARFSRepository arfsRepository,
     List<ArDriveDataTableItem> selectedItems,
-    {String path = ''}) async {
+    {String path = '',
+    String? untitledRootName}) async {
   final multiDownloadFileList = <MultiDownloadItem>[];
 
+  // A publication downloads only what the publication shows: the drive behind
+  // it holds hidden items and, for a folder publication, everything around the
+  // folder. Nothing at all before the publication is open.
+  final publication = PublicationMode.isOn ? PublicationContents.open : null;
+  if (PublicationMode.isOn && publication == null) return multiDownloadFileList;
+
   for (final item in selectedItems) {
-    if (item is DriveDataItem) {
+    if (publication != null && item is! FileDataTableItem) {
+      final folderId = item is DriveDataItem
+          ? publication.config.scopeRootFolderId
+          : item.id;
+      final tree = publication
+          .prune(await driveDao.getFolderTree(item.driveId, folderId));
+      if (tree == null) continue;
+      multiDownloadFileList.addAll(await convertFolderToMultidownloadFileList(
+        driveDao,
+        tree,
+        path: path,
+        // The publication's root is named by its title, as everywhere on the
+        // page. A private page may have none, and then shows
+        // [untitledRootName] ("Private page"), never the drive's own name.
+        folderName: folderId == publication.config.scopeRootFolderId
+            ? (publication.config.title.isNotEmpty
+                ? publication.config.title
+                : untitledRootName)
+            : null,
+      ));
+    } else if (publication != null && item is FileDataTableItem) {
+      if (!publication.showsFile(item.id)) continue;
+      multiDownloadFileList.add(MultiDownloadFile(
+        driveId: item.driveId,
+        fileId: item.id,
+        fileName: item.name,
+        txId: item.dataTxId,
+        size: item.size!,
+        contentType: item.contentType,
+        pinnedDataOwnerAddress: item.pinnedDataOwnerAddress,
+        dataContentEncoding: item.dataContentEncoding,
+      ));
+    } else if (item is DriveDataItem) {
       final drive = await arfsRepository.getDriveById(item.driveId);
       final folderNode =
           await driveDao.getFolderTree(item.driveId, drive.rootFolderId);
@@ -105,18 +153,10 @@ Future<List<MultiDownloadItem>> convertSelectionToMultiDownloadFileList(
         size: item.size!,
         contentType: item.contentType,
         pinnedDataOwnerAddress: item.pinnedDataOwnerAddress,
+        dataContentEncoding: item.dataContentEncoding,
       ));
     }
   }
 
   return multiDownloadFileList;
-}
-
-int calculateTotalFileSize(
-    DriveDao driveDao, List<MultiDownloadItem> selectedItems) {
-  return selectedItems.fold(0, (previousValue, element) {
-    return element is MultiDownloadFile
-        ? previousValue + element.size
-        : previousValue;
-  });
 }

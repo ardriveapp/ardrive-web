@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:ardrive/item_locations/domain/item_locations_service.dart';
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/core/upload/cost_calculator.dart';
 import 'package:ardrive/drive_state/domain/drive_state_creation_service.dart';
@@ -139,13 +140,20 @@ void main() {
   DriveStateCreationCubit cubitWith({
     DriveStateSyncSkipStatus skipStatus =
         const DriveStateSyncSkipStatus.clean(),
+    DriveStateSyncSkipSource? skipSource,
     void Function()? onPublished,
+    DriveStateSyncDrive? syncDrive,
+    bool Function()? isReadOnly,
+    ItemLocationsService? itemLocations,
   }) =>
       DriveStateCreationCubit(
         driveId: driveId,
+        itemLocations: itemLocations,
+        syncDrive: syncDrive,
+        isReadOnly: isReadOnly,
         service: DriveStateCreationService(
           driveDao: driveDao,
-          skipSource: _FixedSkipSource(skipStatus),
+          skipSource: skipSource ?? _FixedSkipSource(skipStatus),
           appVersion: () async => '9.9.9',
         ),
         uploader: uploader,
@@ -181,6 +189,202 @@ void main() {
         expect(state.message, contains('nothing was spent'),
             reason: 'the user must be told no money moved');
       },
+    );
+  });
+
+  group('syncing from a refusal', () {
+    const unknown = DriveStateSyncSkipStatus.unknown('No sync yet.');
+    const skipped = DriveStateSyncSkipStatus.skipped(
+      skippedEntityCount: 2,
+      reason: 'The last sync of this drive could not read 2 items.',
+    );
+
+    test('offers a sync only where one can clear the refusal', () async {
+      final withSync = cubitWith(
+        skipStatus: unknown,
+        syncDrive: (
+                {required deep, required force, required isCancelled}) async =>
+            true,
+      );
+      await withSync.prepare();
+      expect((withSync.state as DriveStateCreationRefused).canSync, isTrue);
+      await withSync.close();
+
+      final withoutSync = cubitWith(skipStatus: unknown);
+      await withoutSync.prepare();
+      expect((withoutSync.state as DriveStateCreationRefused).canSync, isFalse);
+      await withoutSync.close();
+    });
+
+    test('syncs, then prepares the snapshot', () async {
+      final source = _MutableSkipSource(unknown);
+      bool? deepAsked;
+      final cubit = cubitWith(
+        skipSource: source,
+        syncDrive: (
+            {required deep, required force, required isCancelled}) async {
+          deepAsked = deep;
+          source.status = const DriveStateSyncSkipStatus.clean();
+          return true;
+        },
+      );
+      await cubit.prepare();
+      final states = <DriveStateCreationState>[];
+      final sub = cubit.stream.listen(states.add);
+
+      await cubit.syncThenPrepare();
+      await sub.cancel();
+
+      expect(deepAsked, isFalse);
+      expect(states.first, isA<DriveStateCreationSyncing>());
+      expect(cubit.state, isA<DriveStateCreationReady>());
+      verifyNever(() => uploader.publish(any(), method: any(named: 'method')));
+      await cubit.close();
+    });
+
+    test('offers Continue anyway for skipped items only', () async {
+      final skippedCubit = cubitWith(skipStatus: skipped);
+      await skippedCubit.prepare();
+      final refused = skippedCubit.state as DriveStateCreationRefused;
+      expect(refused.canContinueAnyway, isTrue);
+      expect(refused.skippedEntityCount, 2);
+      await skippedCubit.close();
+
+      final unknownCubit = cubitWith(skipStatus: unknown);
+      await unknownCubit.prepare();
+      expect(
+        (unknownCubit.state as DriveStateCreationRefused).canContinueAnyway,
+        isFalse,
+      );
+      // And asking anyway changes nothing.
+      await unknownCubit.continueAnyway();
+      expect(unknownCubit.state, isA<DriveStateCreationRefused>());
+      await unknownCubit.close();
+    });
+
+    test('Continue anyway prepares the snapshot a clean sync would', () async {
+      final cubit = cubitWith(skipStatus: skipped);
+      await cubit.prepare();
+      expect(cubit.state, isA<DriveStateCreationRefused>());
+
+      await cubit.continueAnyway();
+
+      final ready = cubit.state as DriveStateCreationReady;
+      expect(ready.canPublish, isTrue);
+      verifyNever(() => uploader.publish(any(), method: any(named: 'method')));
+      await cubit.close();
+    });
+
+    test('Continue anyway is not a default: prepare refuses until chosen',
+        () async {
+      final cubit = cubitWith(skipStatus: skipped);
+      await cubit.prepare();
+      await cubit.prepare();
+      expect(cubit.state, isA<DriveStateCreationRefused>());
+      await cubit.close();
+    });
+
+    test('asks for a deep sync when items were skipped', () async {
+      bool? deepAsked;
+      final cubit = cubitWith(
+        skipStatus: skipped,
+        syncDrive: (
+            {required deep, required force, required isCancelled}) async {
+          deepAsked = deep;
+          return true;
+        },
+      );
+      await cubit.prepare();
+      await cubit.syncThenPrepare();
+      expect(deepAsked, isTrue);
+      await cubit.close();
+    });
+
+    test('syncs a drive with no watermark even when its skips are clean',
+        () async {
+      bool? forced;
+      final cubit = cubitWith(
+        syncDrive: (
+            {required deep, required force, required isCancelled}) async {
+          forced = force;
+          return true;
+        },
+      );
+      cubit.emit(DriveStateCreationRefused(
+        refusal: DriveStateCreationRefusal.noWatermark,
+        reason: 'No watermark.',
+        canSync: true,
+      ));
+      await cubit.syncThenPrepare();
+      expect(forced, isTrue);
+      await cubit.close();
+    });
+
+    test('says so when the sync could not start', () async {
+      final cubit = cubitWith(
+        skipStatus: unknown,
+        syncDrive: (
+                {required deep, required force, required isCancelled}) async =>
+            false,
+      );
+      await cubit.prepare();
+      await cubit.syncThenPrepare();
+      final state = cubit.state as DriveStateCreationRefused;
+      expect(state.syncDidNotStart, isTrue);
+      expect(state.canSync, isTrue);
+      await cubit.close();
+    });
+  });
+
+  group('locating items first', () {
+    late _MockItemLocations locations;
+    setUp(() => locations = _MockItemLocations());
+
+    blocTest<DriveStateCreationCubit, DriveStateCreationState>(
+      'shows progress, then the review counts the new items not located '
+      'yet, not the older ones',
+      build: () {
+        when(() => locations.locateDrive(driveId,
+            onProgress: any(named: 'onProgress'),
+            isCanceled: any(named: 'isCanceled'))).thenAnswer((call) async {
+          final onProgress =
+              call.namedArguments[#onProgress] as void Function(int, int);
+          onProgress(1, 2);
+          onProgress(2, 2);
+          return const ItemLocationsProgress(
+              located: 5, missing: 7, recentMissing: 3);
+        });
+        return cubitWith(itemLocations: locations);
+      },
+      act: (cubit) => cubit.prepare(),
+      expect: () => [
+        isA<DriveStateCreationPreparing>(),
+        isA<DriveStateCreationLocating>().having((s) => s.total, 'total', 0),
+        isA<DriveStateCreationLocating>().having((s) => s.done, 'done', 1),
+        isA<DriveStateCreationLocating>().having((s) => s.done, 'done', 2),
+        isA<DriveStateCreationPreparing>(),
+        isA<DriveStateCreationReady>()
+            .having((s) => s.itemsNotLocated, 'itemsNotLocated', 3),
+      ],
+    );
+
+    blocTest<DriveStateCreationCubit, DriveStateCreationState>(
+      'a locating failure never stops the snapshot',
+      build: () {
+        when(() => locations.locateDrive(driveId,
+                onProgress: any(named: 'onProgress'),
+                isCanceled: any(named: 'isCanceled')))
+            .thenThrow(Exception('gateway down'));
+        return cubitWith(itemLocations: locations);
+      },
+      act: (cubit) => cubit.prepare(),
+      expect: () => [
+        isA<DriveStateCreationPreparing>(),
+        isA<DriveStateCreationLocating>(),
+        isA<DriveStateCreationPreparing>(),
+        isA<DriveStateCreationReady>()
+            .having((s) => s.itemsNotLocated, 'itemsNotLocated', 0),
+      ],
     );
   });
 
@@ -263,6 +467,52 @@ void main() {
       ],
       // Prepared is still not published: the confirm button is the only thing
       // that reaches the uploader.
+      verify: (_) => verifyNever(
+          () => uploader.publish(any(), method: any(named: 'method'))),
+    );
+
+    blocTest<DriveStateCreationCubit, DriveStateCreationState>(
+      'refuses, saying why, for a private drive whose key this device '
+      "doesn't hold",
+      build: cubitWith,
+      setUp: () async {
+        await insertDrive();
+        // Locked: no key on the row, none in memory.
+        await (db.update(db.drives)..where((d) => d.id.equals(driveId)))
+            .write(const DrivesCompanion(
+          encryptedKey: Value(null),
+          keyEncryptionIv: Value(null),
+        ));
+      },
+      act: (cubit) => cubit.prepare(),
+      expect: () => [
+        isA<DriveStateCreationPreparing>(),
+        isA<DriveStateCreationRefused>().having(
+          (s) => s.refusal,
+          'refusal',
+          DriveStateCreationRefusal.protectionUnavailable,
+        ),
+      ],
+      verify: (_) => verifyNever(
+          () => uploader.publish(any(), method: any(named: 'method'))),
+    );
+
+    blocTest<DriveStateCreationCubit, DriveStateCreationState>(
+      'refuses as not found for a drive detached before it is prepared',
+      build: cubitWith,
+      setUp: () async {
+        await insertDrive();
+        await driveDao.deleteDriveRow(driveId);
+      },
+      act: (cubit) => cubit.prepare(),
+      expect: () => [
+        isA<DriveStateCreationPreparing>(),
+        isA<DriveStateCreationRefused>().having(
+          (s) => s.refusal,
+          'refusal',
+          DriveStateCreationRefusal.driveNotFound,
+        ),
+      ],
       verify: (_) => verifyNever(
           () => uploader.publish(any(), method: any(named: 'method'))),
     );
@@ -405,6 +655,32 @@ void main() {
     );
 
     blocTest<DriveStateCreationCubit, DriveStateCreationState>(
+      'a top-up read that fails says the balance is unknown, and keeps the '
+      'artifact',
+      build: cubitWith,
+      setUp: () {
+        var call = 0;
+        when(() => costEstimator.estimate(
+              sizeInBytes: any(named: 'sizeInBytes'),
+              wallet: any(named: 'wallet'),
+              walletBalance: any(named: 'walletBalance'),
+            )).thenAnswer((_) async {
+          if (call++ > 0) throw Exception('offline');
+          return _cost();
+        });
+      },
+      act: (cubit) async {
+        await cubit.prepare();
+        await cubit.refreshTurboBalance();
+      },
+      verify: (cubit) {
+        final ready = cubit.state as DriveStateCreationReady;
+        expect(ready.cost.turboUnreachable, isTrue);
+        expect(ready.artifact.driveId, driveId);
+      },
+    );
+
+    blocTest<DriveStateCreationCubit, DriveStateCreationState>(
       'a top-up re-reads the balances without touching the artifact',
       build: cubitWith,
       setUp: () {
@@ -463,6 +739,71 @@ void main() {
       },
       skip: 2,
       expect: () => <DriveStateCreationState>[],
+      verify: (_) => verifyNever(
+        () => uploader.publish(any(), method: any(named: 'method')),
+      ),
+    );
+
+    blocTest<DriveStateCreationCubit, DriveStateCreationState>(
+      'an upload the uploader refused as read-only is shown as that refusal',
+      build: () => cubitWith(),
+      setUp: () {
+        when(() => costEstimator.estimate(
+              sizeInBytes: any(named: 'sizeInBytes'),
+              wallet: any(named: 'wallet'),
+              walletBalance: any(named: 'walletBalance'),
+            )).thenAnswer((_) async => _cost(sufficientTurboBalance: false));
+        when(() => uploader.publish(any(), method: any(named: 'method')))
+            .thenAnswer(
+          (_) async => const DriveStateUploadResult.failed(
+            'read-only',
+            failure: DriveStateUploadFailure.driveReadOnly,
+          ),
+        );
+      },
+      act: (cubit) async {
+        await cubit.prepare();
+        await cubit.publish();
+      },
+      skip: 3,
+      expect: () => [
+        isA<DriveStateCreationRefused>().having((s) => s.refusal, 'refusal',
+            DriveStateCreationRefusal.driveReadOnly),
+      ],
+    );
+
+    blocTest<DriveStateCreationCubit, DriveStateCreationState>(
+      'a drive that turned read-only while the offer was open publishes '
+      'nothing',
+      build: () {
+        var readOnly = false;
+        final cubit = cubitWith(isReadOnly: () => readOnly);
+        cubit.stream
+            .firstWhere((s) => s is DriveStateCreationReady)
+            .then((_) => readOnly = true);
+        return cubit;
+      },
+      setUp: () {
+        when(() => costEstimator.estimate(
+              sizeInBytes: any(named: 'sizeInBytes'),
+              wallet: any(named: 'wallet'),
+              walletBalance: any(named: 'walletBalance'),
+            )).thenAnswer((_) async => _cost(sufficientTurboBalance: false));
+        when(() => uploader.publish(any(), method: any(named: 'method')))
+            .thenAnswer(
+          (_) async => const DriveStateUploadResult.published('tx-id'),
+        );
+      },
+      act: (cubit) async {
+        await cubit.prepare();
+        await Future<void>.delayed(Duration.zero);
+        await cubit.publish();
+      },
+      skip: 2,
+      expect: () => [
+        isA<DriveStateCreationRefused>().having((s) => s.refusal, 'refusal',
+            DriveStateCreationRefusal.driveReadOnly),
+      ],
       verify: (_) => verifyNever(
         () => uploader.publish(any(), method: any(named: 'method')),
       ),
@@ -770,6 +1111,24 @@ void main() {
       await cubit.close();
     });
 
+    test(
+        'a published snapshot lands on success and is listed even if '
+        'onPublished throws, never on "nothing was spent"', () async {
+      final cubit = cubitWith(onPublished: () => throw StateError('boom'));
+      await cubit.prepare();
+      when(() => uploader.publish(any(), method: any(named: 'method')))
+          .thenAnswer(
+        (_) async => const DriveStateUploadResult.published('tx-throws'),
+      );
+      final announced = SnapshotEventBus.instance.stream.first;
+
+      await cubit.publish();
+
+      expect(cubit.state, isA<DriveStateCreationPublished>());
+      expect((await announced).snapshot.txId, 'tx-throws');
+      await cubit.close();
+    });
+
     test('onPublished is not called when the upload fails', () async {
       var called = false;
       final cubit = cubitWith(onPublished: () => called = true);
@@ -859,6 +1218,15 @@ DriveStatePublishCost _cost({
       freeStatus: freeStatus,
     );
 
+class _MutableSkipSource implements DriveStateSyncSkipSource {
+  DriveStateSyncSkipStatus status;
+
+  _MutableSkipSource(this.status);
+
+  @override
+  DriveStateSyncSkipStatus statusFor(String driveId) => status;
+}
+
 class _FixedSkipSource implements DriveStateSyncSkipSource {
   final DriveStateSyncSkipStatus _status;
 
@@ -875,3 +1243,5 @@ PreparedDriveStateArtifact _anyArtifact() => PreparedDriveStateArtifact(
       entityCount: 1,
       sizeInBytes: 1,
     );
+
+class _MockItemLocations extends Mock implements ItemLocationsService {}

@@ -36,6 +36,14 @@ class D2NStreamedUpload implements StreamedUpload<UploadItem> {
     // A retry sends a transaction that may already be on the network, its
     // header posted: only its chunks are sent then.
     final isKnown = await _isKnownToNetwork(arweave, transaction.id);
+
+    // A cancel during that lookup had nothing to abort yet: nothing is
+    // posted after it.
+    if (_isCanceled) {
+      logger.d('Upload canceled on D2NStreamedUpload before posting');
+      throw Exception('Upload canceled');
+    }
+
     final progressStreamTask = await (isKnown
             ? uploadTransactionChunks(transaction, arweave)
             : uploadTransaction(transaction, arweave))
@@ -51,6 +59,9 @@ class D2NStreamedUpload implements StreamedUpload<UploadItem> {
     }, (uploadProgressAndAborter) async {
       final uploadProgress = uploadProgressAndAborter.$1;
       _aborter = uploadProgressAndAborter.$2;
+      // A cancel that came while the header was posted found no aborter:
+      // the chunks stop now instead.
+      if (_isCanceled) await _aborter?.abort();
       final listen = uploadProgress.listen(
         (progress) {
           final uploaded = progress.$1;

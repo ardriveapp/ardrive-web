@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/blocs/fs_entry_preview/fs_entry_preview_cubit.dart';
+import 'package:ardrive/blocs/fs_entry_preview/image_preview_notification.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/models/models.dart';
@@ -19,7 +21,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:mocktail/mocktail.dart';
 
-import '../../test_utils/mocks.dart';
+import '../../test_utils/utils.dart';
+import '../../test_utils/drive_key_stubs.dart';
 
 class MockDataGatewayFallback extends Mock implements DataGatewayFallback {}
 
@@ -255,6 +258,7 @@ void main() {
       driveId: driveId,
       maybeSelectedItem: item,
       driveDao: mockDriveDao,
+      fileKeys: FileKeys(driveDao: mockDriveDao),
       configService: mockConfigService,
       arweave: mockArweaveService,
       profileCubit: mockProfileCubit,
@@ -368,16 +372,29 @@ void main() {
           driveId: driveId,
           maybeSelectedItem: createImageItem(size: overLimitFileSize),
           driveDao: mockDriveDao,
+          fileKeys: FileKeys(driveDao: mockDriveDao),
           configService: mockConfigService,
           arweave: mockArweaveService,
           profileCubit: mockProfileCubit,
           crypto: mockCrypto,
         );
       },
+      // Full screen was showing another photo: it must not stay up under
+      // this one.
+      setUp: () => FsEntryPreviewCubit.imagePreviewNotifier.value =
+          ImagePreviewNotification(
+        dataBytes: Uint8List.fromList([9, 9, 9]),
+        filename: 'the photo before.jpg',
+        contentType: 'image/jpeg',
+      ),
+      tearDown: () => FsEntryPreviewCubit.imagePreviewNotifier.value = null,
       wait: const Duration(milliseconds: 100),
       verify: (cubit) {
         expect(cubit.state, isA<FsEntryPreviewOversized>());
         expectNoBytesFetched();
+        final shown = FsEntryPreviewCubit.imagePreviewNotifier.value;
+        expect(shown?.filename, isNot('the photo before.jpg'));
+        expect(shown?.dataBytes, isNull);
       },
     );
 
@@ -595,13 +612,13 @@ void main() {
         // No profile and no drive key in memory: there is no way to read this
         // file, so there is no reason to ask a gateway for it.
         when(() => mockProfileCubit.state).thenReturn(ProfileLoggingOut());
-        when(() => mockDriveDao.getDriveKeyFromMemory(driveId))
-            .thenAnswer((_) async => null);
+        stubDriveKeys(mockDriveDao, driveId: driveId, driveKey: null);
 
         return FsEntryPreviewCubit(
           driveId: driveId,
           maybeSelectedItem: createVideoItem(size: underLimitFileSize),
           driveDao: mockDriveDao,
+          fileKeys: FileKeys(driveDao: mockDriveDao),
           configService: mockConfigService,
           arweave: mockArweaveService,
           profileCubit: mockProfileCubit,
@@ -1021,13 +1038,13 @@ void main() {
         // No profile and no drive key in memory: there is no way to read this
         // file, so its ciphertext is not this page's to request.
         when(() => mockProfileCubit.state).thenReturn(ProfileLoggingOut());
-        when(() => mockDriveDao.getDriveKeyFromMemory(driveId))
-            .thenAnswer((_) async => null);
+        stubDriveKeys(mockDriveDao, driveId: driveId, driveKey: null);
 
         return FsEntryPreviewCubit(
           driveId: driveId,
           maybeSelectedItem: createPdfItem(size: underLimitFileSize),
           driveDao: mockDriveDao,
+          fileKeys: FileKeys(driveDao: mockDriveDao),
           configService: mockConfigService,
           arweave: mockArweaveService,
           profileCubit: mockProfileCubit,
@@ -1172,6 +1189,7 @@ void main() {
       required String name,
       required String contentType,
       String txId = dataTxId,
+      int size = underLimitFileSize,
     }) =>
         createMockFileEntry(
           id: fileId,
@@ -1179,7 +1197,7 @@ void main() {
           name: name,
           dataTxId: txId,
           dataContentType: contentType,
-          size: underLimitFileSize,
+          size: size,
         );
 
     /// An explorer cubit on a private drive whose file row is [rows]. With
@@ -1187,6 +1205,7 @@ void main() {
     FsEntryPreviewCubit explorerCubit(
       FileDataTableItem item, {
       bool lookUpKey = false,
+      Future<Uint8List?> Function({required bool allowFetch})? placeholder,
     }) {
       final drive = MockDrive();
       final driveSelectable = MockSelectable<Drive>();
@@ -1206,14 +1225,171 @@ void main() {
         driveId: driveId,
         maybeSelectedItem: item,
         driveDao: mockDriveDao,
+        fileKeys: FileKeys(driveDao: mockDriveDao),
         configService: mockConfigService,
         arweave: mockArweaveService,
         profileCubit: mockProfileCubit,
         crypto: mockCrypto,
         fileKey: lookUpKey ? null : SecretKey([1, 2, 3]),
         objectUrls: objectUrls,
+        placeholder: placeholder,
       );
     }
+
+    group('the thumbnail first', () {
+      Future<void> wait([int ms = 30]) =>
+          Future<void>.delayed(Duration(milliseconds: ms));
+
+      /// A thumbnail source that counts what it is asked for.
+      ({
+        Future<Uint8List?> Function({required bool allowFetch}) source,
+        List<bool> asked,
+      }) thumbnailSource({Uint8List? inMemory, Uint8List? fetched}) {
+        final asked = <bool>[];
+        return (
+          source: ({required bool allowFetch}) async {
+            asked.add(allowFetch);
+            return allowFetch ? fetched : inMemory;
+          },
+          asked: asked,
+        );
+      }
+
+      void stubSlowOriginal(Completer<http.Response> original) {
+        when(() => mockGatewayFallback.fetchData(any(), any(),
+                onProgress: any(named: 'onProgress'),
+                cancelWhen: any(named: 'cancelWhen')))
+            .thenAnswer((_) => original.future);
+        when(() => mockArweaveService.getTransactionDetails(any()))
+            .thenAnswer((_) async => MockTransactionCommonMixin());
+        when(() => mockCrypto.decryptDataFromTransaction(any(), any(), any()))
+            .thenAnswer((_) async => Uint8List.fromList([5, 6, 7, 8]));
+      }
+
+      test('one held in memory shows at once, with no fetch', () async {
+        final original = Completer<http.Response>();
+        stubSlowOriginal(original);
+        final t = thumbnailSource(inMemory: Uint8List.fromList([7]));
+        final cubit = explorerCubit(createImageItem(size: underLimitFileSize),
+            placeholder: t.source);
+        addTearDown(cubit.close);
+        rows.add(row(name: 'photo.png', contentType: 'image/png'));
+        await wait();
+
+        expect(FsEntryPreviewCubit.imagePreviewNotifier.value!.placeholderBytes,
+            [7]);
+        expect(t.asked, [false]);
+
+        original.complete(http.Response.bytes([1, 2, 3, 4], 200));
+        await wait();
+        expect(FsEntryPreviewCubit.imagePreviewNotifier.value!.dataBytes,
+            [5, 6, 7, 8]);
+      });
+
+      test(
+          'otherwise one is fetched only once the original has taken a '
+          'moment', () async {
+        final original = Completer<http.Response>();
+        stubSlowOriginal(original);
+        final t = thumbnailSource(fetched: Uint8List.fromList([8]));
+        final cubit = explorerCubit(createImageItem(size: underLimitFileSize),
+            placeholder: t.source);
+        addTearDown(cubit.close);
+        rows.add(row(name: 'photo.png', contentType: 'image/png'));
+        await wait();
+        expect(t.asked, [false]);
+
+        await wait(
+            FsEntryPreviewCubit.placeholderFetchDelay.inMilliseconds + 50);
+        expect(t.asked, [false, true]);
+        expect(FsEntryPreviewCubit.imagePreviewNotifier.value!.placeholderBytes,
+            [8]);
+        original.complete(http.Response.bytes([1, 2, 3, 4], 200));
+      });
+
+      test('moving on before the moment is up fetches nothing', () async {
+        final original = Completer<http.Response>();
+        stubSlowOriginal(original);
+        final t = thumbnailSource(fetched: Uint8List.fromList([8]));
+        final cubit = explorerCubit(createImageItem(size: underLimitFileSize),
+            placeholder: t.source);
+        rows.add(row(name: 'photo.png', contentType: 'image/png'));
+        await wait();
+        await cubit.close();
+        await wait(
+            FsEntryPreviewCubit.placeholderFetchDelay.inMilliseconds + 50);
+        expect(t.asked, [false]);
+      });
+
+      test('asked once, however often the row is written', () async {
+        final original = Completer<http.Response>();
+        stubSlowOriginal(original);
+        final t = thumbnailSource();
+        final cubit = explorerCubit(createImageItem(size: underLimitFileSize),
+            placeholder: t.source);
+        addTearDown(cubit.close);
+        for (var i = 0; i < 3; i++) {
+          rows.add(row(name: 'photo.png', contentType: 'image/png'));
+          await wait();
+        }
+        await wait(
+            FsEntryPreviewCubit.placeholderFetchDelay.inMilliseconds + 50);
+        expect(t.asked, [false, true]);
+        original.complete(http.Response.bytes([1, 2, 3, 4], 200));
+      });
+
+      test(
+          'a photo waiting for Preview never fetches one; one in memory '
+          'still shows', () async {
+        const big = FsEntryPreviewCubit.previewOnRequestSize + 1;
+        final t = thumbnailSource(
+            inMemory: Uint8List.fromList([7]),
+            fetched: Uint8List.fromList([8]));
+        final cubit =
+            explorerCubit(createImageItem(size: big), placeholder: t.source);
+        addTearDown(cubit.close);
+        rows.add(row(name: 'photo.png', contentType: 'image/png', size: big));
+        await wait(
+            FsEntryPreviewCubit.placeholderFetchDelay.inMilliseconds + 50);
+        expect(t.asked, [false]);
+        expect(FsEntryPreviewCubit.imagePreviewNotifier.value!.placeholderBytes,
+            [7]);
+      });
+
+      test(
+          'a photo waiting for Preview asks once, however often its row is '
+          'written', () async {
+        const big = FsEntryPreviewCubit.previewOnRequestSize + 1;
+        final t = thumbnailSource();
+        final cubit =
+            explorerCubit(createImageItem(size: big), placeholder: t.source);
+        addTearDown(cubit.close);
+        for (var i = 0; i < 3; i++) {
+          rows.add(row(name: 'photo.png', contentType: 'image/png', size: big));
+          await wait();
+        }
+        expect(t.asked, [false]);
+      });
+
+      test('a thumbnail that arrives after the original does not replace it',
+          () async {
+        stubPrivateFetchAndDecrypt();
+        final late = Completer<Uint8List?>();
+        final cubit = explorerCubit(
+          createImageItem(size: underLimitFileSize),
+          placeholder: ({required bool allowFetch}) => late.future,
+        );
+        addTearDown(cubit.close);
+        rows.add(row(name: 'photo.png', contentType: 'image/png'));
+        await wait();
+        late.complete(Uint8List.fromList([7]));
+        await wait();
+        final shown = FsEntryPreviewCubit.imagePreviewNotifier.value!;
+        expect(shown.isLoading, isFalse);
+        expect(shown.placeholderBytes, isNull);
+        expect(shown.dataBytes, [5, 6, 7, 8]);
+      });
+    });
 
     /// A key lookup that throws the first time it is asked, and finds the key
     /// after that - a database that was busy, then was not.
@@ -1223,8 +1399,9 @@ void main() {
         if (asked++ == 0) throw Exception('database is locked');
         return ProfileLoggingOut();
       });
-      when(() => mockDriveDao.getDriveKeyFromMemory(driveId))
-          .thenAnswer((_) async => DriveKey(SecretKey([9]), false));
+      stubDriveKeys(mockDriveDao,
+          driveId: driveId,
+          driveKey: DriveKey(SecretKey(List.filled(32, 9)), false));
       when(() => mockDriveDao.getFileKey(fileId, any()))
           .thenAnswer((_) async => SecretKey([1, 2, 3]));
     }
@@ -1293,6 +1470,35 @@ void main() {
       expect(FsEntryPreviewCubit.imagePreviewNotifier.value?.dataBytes,
           [5, 6, 7, 8]);
 
+      await cubit.close();
+    });
+
+    test(
+        'a signed-in owner decrypts with the key FileKeys gets from their '
+        'stored drive key', () async {
+      stubPrivateFetchAndDecrypt();
+      final user = getTestUser();
+      when(() => mockProfileCubit.state)
+          .thenReturn(ProfileLoggedIn(user: user, useTurbo: false));
+      final driveKey = DriveKey(SecretKey(List.filled(32, 9)), false);
+      final fileKey = SecretKey([4, 4, 4]);
+      stubDriveKeys(mockDriveDao,
+          driveId: driveId, driveKey: driveKey, profileKey: user.cipherKey);
+      when(() => mockDriveDao.getFileKey(fileId, driveKey.key))
+          .thenAnswer((_) async => fileKey);
+      final cubit = explorerCubit(
+        createImageItem(size: underLimitFileSize),
+        lookUpKey: true,
+      );
+
+      await settle();
+      rows.add(row(name: 'photo.png', contentType: 'image/png'));
+      await settle();
+
+      verify(() => mockCrypto.decryptDataFromTransaction(any(), any(), fileKey))
+          .called(greaterThan(0));
+      // Never as a visitor, whose keys are in memory.
+      verifyNever(() => mockDriveDao.getDriveKeyRing(any(), profileKey: null));
       await cubit.close();
     });
 
@@ -1953,6 +2159,7 @@ void main() {
         driveId: driveId,
         maybeSelectedItem: createVideoItem(size: underLimitFileSize),
         driveDao: mockDriveDao,
+        fileKeys: FileKeys(driveDao: mockDriveDao),
         configService: mockConfigService,
         arweave: mockArweaveService,
         profileCubit: mockProfileCubit,
@@ -2356,6 +2563,7 @@ void main() {
         driveId: driveId,
         maybeSelectedItem: createVideoItem(size: large),
         driveDao: mockDriveDao,
+        fileKeys: FileKeys(driveDao: mockDriveDao),
         configService: mockConfigService,
         arweave: mockArweaveService,
         profileCubit: mockProfileCubit,

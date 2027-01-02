@@ -6,7 +6,20 @@ abstract class DriveDetailState extends Equatable {
   List<Object?> get props => [];
 }
 
-class DriveDetailLoadInProgress extends DriveDetailState {}
+class DriveDetailLoadInProgress extends DriveDetailState {
+  DriveDetailLoadInProgress({this.driveId, this.folderId});
+
+  /// The drive being waited for, when the wait is for a drive the cubit has
+  /// been told to open. Null where the cubit does not know, and the screen
+  /// then says nothing about which.
+  final String? driveId;
+
+  /// The folder being waited for: null for the drive's root.
+  final String? folderId;
+
+  @override
+  List<Object?> get props => [driveId, folderId];
+}
 
 class DriveDetailLoadSuccess extends DriveDetailState {
   final Drive currentDrive;
@@ -43,13 +56,22 @@ class DriveDetailLoadSuccess extends DriveDetailState {
 
   final List<ArDriveDataTableItem> currentFolderContents;
 
+  /// The reader's column choices, by column index. A column with no entry
+  /// takes its default, which for License is [driveHasLicensedFiles].
   final Map<int, bool> columnVisibility;
   final Key? forceRebuildKey;
+
+  /// Whether any file in this drive carries a license. The License column is
+  /// shown by default only then: in most drives it was a column of blanks.
+  final bool driveHasLicensedFiles;
 
   /// Whether this drive's first sync on this device is still reading it, so
   /// an empty folder may be empty only so far. See
   /// [DriveDetailCubit.contentsMayStillArrive].
   final bool contentsStillArriving;
+
+  /// How this drive's folders are shown, remembered per drive on this device.
+  final ExplorerViewMode viewMode;
 
   DriveDetailLoadSuccess({
     required this.currentDrive,
@@ -72,6 +94,8 @@ class DriveDetailLoadSuccess extends DriveDetailState {
     required this.pathSegments,
     this.revealSelectedItem = false,
     this.contentsStillArriving = false,
+    this.driveHasLicensedFiles = false,
+    this.viewMode = ExplorerViewMode.list,
   });
 
   DriveDetailLoadSuccess copyWith({
@@ -95,8 +119,13 @@ class DriveDetailLoadSuccess extends DriveDetailState {
     bool? revealSelectedItem,
     Map<int, bool>? columnVisibility,
     bool? contentsStillArriving,
+    bool? driveHasLicensedFiles,
+    ExplorerViewMode? viewMode,
   }) =>
       DriveDetailLoadSuccess(
+        viewMode: viewMode ?? this.viewMode,
+        driveHasLicensedFiles:
+            driveHasLicensedFiles ?? this.driveHasLicensedFiles,
         contentsStillArriving:
             contentsStillArriving ?? this.contentsStillArriving,
         revealSelectedItem: revealSelectedItem ?? this.revealSelectedItem,
@@ -143,6 +172,8 @@ class DriveDetailLoadSuccess extends DriveDetailState {
         selectedItem,
         revealSelectedItem,
         contentsStillArriving,
+        driveHasLicensedFiles,
+        viewMode,
       ];
   SelectedItem? maybeSelectedItem() =>
       selectedItems.isNotEmpty ? selectedItems.first : null;

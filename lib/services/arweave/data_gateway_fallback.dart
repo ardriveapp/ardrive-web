@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:ardrive/components/sandboxed_transaction_view/arweave_sandbox_url.dart';
 import 'package:ardrive/download/download_exceptions.dart';
+import 'package:ardrive/publication/domain/publication_mode.dart';
 import 'package:ardrive/services/arweave/arweave_service.dart';
 import 'package:ardrive/services/arweave/gateway_http_client.dart';
 import 'package:ardrive/utils/logger.dart';
@@ -246,8 +247,14 @@ class DataGatewayFallback {
     String txId,
     Arweave primaryClient, {
     bool largeBody = false,
+
+    /// Read before the retry. A dead transaction holds its slot for a whole
+    /// attempt and then the retry; once the sync is stopped the retry is not
+    /// worth making, and the read fails at once instead.
+    bool Function()? isCancelled,
   }) async {
-    return _syncFetch(txId, primaryClient, largeBody: largeBody)
+    return _syncFetch(txId, primaryClient,
+            largeBody: largeBody, isCancelled: isCancelled)
         .timeout(largeBody ? largeBodyTotalTimeout : _syncTotalFetchTimeout,
             onTimeout: () {
       logger.w('Total sync fetch timeout exceeded for tx $txId');
@@ -259,12 +266,16 @@ class DataGatewayFallback {
     String txId,
     Arweave primaryClient, {
     bool largeBody = false,
+    bool Function()? isCancelled,
   }) async {
     final gatewayName = primaryClient.api.gatewayUrl.host;
 
     var allAttempts404 = true;
 
     for (var attempt = 1; attempt <= syncMaxAttempts; attempt++) {
+      if (attempt > 1 && (isCancelled?.call() ?? false)) {
+        throw Exception('Sync stopped before the retry for tx $txId');
+      }
       try {
         return await _tryGateway(
           primaryClient,
@@ -326,6 +337,11 @@ class DataGatewayFallback {
   }) async {
     final clients = await _buildClientList(primaryClient);
     var all404 = true;
+    // Whether any gateway said slow down, whether anything else went wrong
+    // (other than a 404), and the longest Retry-After seen.
+    var sawRateLimit = false;
+    var sawOtherFailure = false;
+    Duration? retryAfter;
 
     for (final client in clients) {
       if (isCancelled?.call() ?? false) {
@@ -368,6 +384,15 @@ class DataGatewayFallback {
         } on _ErrorFromStatus catch (e) {
           if (e.statusCode != 404) all404 = false;
           retryable = e.statusCode == 404;
+          if (e.statusCode == 429 || e.statusCode == 503) {
+            sawRateLimit = true;
+            final ra = e.retryAfter;
+            if (ra != null && (retryAfter == null || ra > retryAfter)) {
+              retryAfter = ra;
+            }
+          } else if (e.statusCode != 404) {
+            sawOtherFailure = true;
+          }
           logger.w('Gateway $gatewayName failed for tx $txId: $e');
         } catch (e) {
           // Aborted on purpose, not a gateway failing.
@@ -375,6 +400,8 @@ class DataGatewayFallback {
             throw FetchCancelled(txId);
           }
 
+          // A timeout or connection error is neutral for the rate-limit
+          // decision: only HTTP answers count.
           all404 = false;
           logger.w('Gateway $gatewayName failed for tx $txId: $e');
         }
@@ -389,6 +416,9 @@ class DataGatewayFallback {
 
     if (all404) {
       throw TransactionNotFound(txId);
+    }
+    if (sawRateLimit && !sawOtherFailure) {
+      throw GatewayRateLimited(txId, retryAfter: retryAfter);
     }
     throw Exception('All gateways failed for tx $txId');
   }
@@ -469,42 +499,43 @@ class DataGatewayFallback {
         final response =
             await httpClient.send(request).timeout(_requestTimeout);
 
+        // No `continue` in here: see test/dart2js_try_exit_guard_test.dart.
         if (response.statusCode < 200 || response.statusCode > 208) {
           lastError = _ErrorFromStatus(response.statusCode, txId);
           logger.w('Gateway $gatewayName failed for tx $txId: $lastError');
-          continue;
-        }
+        } else {
+          // The cheapest way to find out, and the one that costs no body at
+          // all: a `206` declares the length of the range it is about to send,
+          // and a `200` that ignored the header declares the whole
+          // transaction.
+          final declared = response.contentLength;
 
-        // The cheapest way to find out, and the one that costs no body at all:
-        // a `206` declares the length of the range it is about to send, and a
-        // `200` that ignored the header declares the whole transaction.
-        final declared = response.contentLength;
+          if (maxBytes != null && declared != null && declared > maxBytes) {
+            logger.d(
+              'Not fetching tx $txId: it declares $declared bytes, over the '
+              '$maxBytes byte cap',
+            );
 
-        if (maxBytes != null && declared != null && declared > maxBytes) {
-          logger.d(
-            'Not fetching tx $txId: it declares $declared bytes, over the '
-            '$maxBytes byte cap',
+            return null;
+          }
+
+          final bytes = await _readAtMost(
+            response.stream.timeout(_requestTimeout),
+            maxBytes,
           );
 
-          return null;
+          if (bytes == null) {
+            logger.d(
+              'Abandoned tx $txId part way through: it sent more than the '
+              '$maxBytes byte cap',
+            );
+          }
+
+          // Either the data, or a transaction that is too big to be what the
+          // caller asked for. Another gateway would answer the same, since it
+          // is the same transaction.
+          return bytes;
         }
-
-        final bytes = await _readAtMost(
-          response.stream.timeout(_requestTimeout),
-          maxBytes,
-        );
-
-        if (bytes == null) {
-          logger.d(
-            'Abandoned tx $txId part way through: it sent more than the '
-            '$maxBytes byte cap',
-          );
-        }
-
-        // Either the data, or a transaction that is too big to be what the
-        // caller asked for. Another gateway would answer the same, since it is
-        // the same transaction.
-        return bytes;
       } catch (e) {
         lastError = e;
         logger.w('Gateway $gatewayName failed for tx $txId: $e');
@@ -677,8 +708,13 @@ class DataGatewayFallback {
   }
 
   /// Build the ordered list of clients: primary + GAR gateways + arweave.net.
+  ///
+  /// A publication has the primary only: it may reach nothing but its own
+  /// host and the gateway serving it, and the gateway list alone is a Solana
+  /// RPC call (docs/PUBLICATIONS.md, "How a page opens").
   Future<List<Arweave>> _buildClientList(Arweave primaryClient) async {
     final clients = <Arweave>[primaryClient];
+    if (PublicationMode.isOn) return clients;
     final primaryHost = primaryClient.api.gatewayUrl.host;
 
     try {
@@ -763,7 +799,11 @@ class DataGatewayFallback {
         // status; streaming has to say so.
         await response.stream.listen(null).cancel();
 
-        throw _ErrorFromStatus(response.statusCode, txId);
+        throw _ErrorFromStatus(
+          response.statusCode,
+          txId,
+          retryAfter: parseRetryAfter(response.headers['retry-after']),
+        );
       }
 
       final chunks = <List<int>>[];
@@ -873,11 +913,40 @@ class FetchCancelled implements Exception {
   String toString() => 'FetchCancelled: $txId';
 }
 
+/// Every gateway that failed for a transaction said 429 or 503 (a 404 from
+/// another does not change that): the caller should slow down, not give up.
+///
+/// Reads like the generic failure it replaces ("Exception: All gateways failed
+/// for tx ...") so logs and `on Exception` catches behave as before.
+class GatewayRateLimited implements Exception {
+  const GatewayRateLimited(this.txId, {this.retryAfter});
+
+  final String txId;
+
+  /// The longest Retry-After any gateway sent, when one did.
+  final Duration? retryAfter;
+
+  @override
+  String toString() => 'Exception: All gateways failed for tx $txId '
+      '(rate limited${retryAfter == null ? '' : ', retry after ${retryAfter!.inSeconds}s'})';
+}
+
+/// A Retry-After header given as delta-seconds. Null when absent or not a
+/// number (the HTTP-date form is ignored; the caller falls back to its own
+/// backoff).
+@visibleForTesting
+Duration? parseRetryAfter(String? value) {
+  final seconds = int.tryParse(value?.trim() ?? '');
+  if (seconds == null || seconds < 0) return null;
+  return Duration(seconds: seconds);
+}
+
 class _ErrorFromStatus implements Exception {
   final int statusCode;
   final String txId;
+  final Duration? retryAfter;
 
-  _ErrorFromStatus(this.statusCode, this.txId);
+  _ErrorFromStatus(this.statusCode, this.txId, {this.retryAfter});
 
   @override
   String toString() => 'Gateway returned $statusCode for tx $txId';

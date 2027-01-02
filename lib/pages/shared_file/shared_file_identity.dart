@@ -1,12 +1,18 @@
+import 'dart:math' as math;
+
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/pages/drive_detail/components/drive_explorer_item_tile.dart';
-import 'package:ardrive/pages/shared_file/shared_file_colors.dart';
 import 'package:ardrive/pages/shared_file/shared_file_thumbnail.dart';
+import 'package:ardrive/publication/domain/publication_config.dart';
+import 'package:ardrive/publication/presentation/publication_chrome.dart'
+    show publicationConfigOf;
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/filesize.dart';
+import 'package:ardrive/utils/truncate_string.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_gen/gen_l10n/app_localizations.dart';
 
 /// Who and what this link points at, in the recipient's language.
 ///
@@ -68,15 +74,28 @@ class SharedFileIdentity extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ArDriveTheme.of(context).themeData.colors;
+    final colors = ArDriveTheme.of(context).themeData.colorTokens;
     final mismatch = verification == LinkVerification.mismatch;
-
+    // On a file page the head above the card already names the owner and
+    // says Verified, so the card leaves those off. It leaves the file's name
+    // off only when the head's title says the same thing (the owner left the
+    // title as the file's name): a different title keeps the name, and so
+    // does a private file, whose name is not in the head.
+    final page = publicationConfigOf(context);
+    final onFilePage = page?.scope is PublicationFileScope;
+    final showName = !onFilePage ||
+        isPrivate ||
+        (name != null && !titleNamesFile(page!.title, name!));
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          // With no name line the facts line is the only text beside the
+          // icon, so it is centred on it (and, in the wide header, on
+          // Download); with a name the two sit from the top as before.
+          crossAxisAlignment:
+              showName ? CrossAxisAlignment.start : CrossAxisAlignment.center,
           children: [
             _buildLeading(context),
             const SizedBox(width: 12),
@@ -85,9 +104,11 @@ class SharedFileIdentity extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _buildTitle(context),
-                  const SizedBox(height: 6),
-                  _buildMeta(context),
+                  if (showName) ...[
+                    _buildTitle(context),
+                    const SizedBox(height: 6),
+                  ],
+                  _buildMeta(context, showProvenance: !onFilePage),
                 ],
               ),
             ),
@@ -106,15 +127,15 @@ class SharedFileIdentity extends StatelessWidget {
                 ExcludeSemantics(
                   child: ArDriveIcons.triangle(
                     size: 16,
-                    color: colors.themeWarningFg,
+                    color: colors.statusWarningFg,
                   ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     appLocalizationsOf(context).sharedFileLinkDetailsMismatch,
-                    style: ArDriveTypography.body.captionRegular(
-                      color: colors.themeFgDefault,
+                    style: ArDriveTypographyNew.of(context).paragraphNormal(
+                      color: colors.textHigh,
                     ),
                   ),
                 ),
@@ -127,7 +148,7 @@ class SharedFileIdentity extends StatelessWidget {
   }
 
   Widget _buildTitle(BuildContext context) {
-    final colors = ArDriveTheme.of(context).themeData.colors;
+    final colors = ArDriveTheme.of(context).themeData.colorTokens;
     final name = this.name;
 
     if (name == null && isLoading) {
@@ -154,7 +175,7 @@ class SharedFileIdentity extends StatelessWidget {
         // competing with the primary action, and it is the scale
         // `details_panel.dart` uses, which is the surface this page replaced.
         style: ArDriveTypographyNew.of(context).heading5(
-          color: colors.themeFgDefault,
+          color: colors.textHigh,
           fontWeight: ArFontWeight.bold,
         ),
       ),
@@ -173,13 +194,13 @@ class SharedFileIdentity extends StatelessWidget {
   /// `4.60 MiB · PDF ·`, pointing at nothing. Separators now travel with the
   /// item they introduce, and the one place that reliably wrapped is not a
   /// wrap any more.
-  Widget _buildMeta(BuildContext context) {
-    final style = ArDriveTypography.body.captionRegular(
-      color: SharedFileColors.subtle(context),
+  Widget _buildMeta(BuildContext context, {required bool showProvenance}) {
+    final style = ArDriveTypographyNew.of(context).paragraphNormal(
+      color: ArDriveTheme.of(context).themeData.colorTokens.textMid,
     );
 
     final facts = _buildFacts(context, style);
-    final provenance = _buildProvenance(context, style);
+    final provenance = showProvenance ? _buildProvenance(context, style) : null;
 
     if (facts == null && provenance == null) {
       return const SizedBox.shrink();
@@ -231,7 +252,7 @@ class SharedFileIdentity extends StatelessWidget {
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text('·', style: style),
+                Text(arDriveSeparator, style: style),
                 const SizedBox(width: 8),
                 Flexible(child: parts[i]),
               ],
@@ -252,9 +273,18 @@ class SharedFileIdentity extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Flexible(
-          child: Text(
-            appLocalizationsOf(context)
-                .sharedFileSharedBy(_shortAddress(ownerAddress)),
+          // The address in monospace, at its final width so the badge beside
+          // it doesn't move when the face loads.
+          child: Text.rich(
+            TextSpan(
+              children: ArDriveIdText.spansIn(
+                appLocalizationsOf(context)
+                    .sharedFileSharedBy(shortenId(ownerAddress)),
+                shortenId(ownerAddress),
+                idStyle:
+                    ArDriveTypographyNew.of(context).code(color: style.color),
+              ),
+            ),
             style: style,
             overflow: TextOverflow.ellipsis,
           ),
@@ -310,7 +340,13 @@ class SharedFileIdentity extends StatelessWidget {
       return null;
     }
 
-    final subtype = contentType.split('/').last.split(';').first.trim();
+    final mime = contentType.split(';').first.trim().toLowerCase();
+    // The two generic types say nothing as a subtype ("OCTET-ST" was the
+    // first eight letters of "octet-stream"): name what they mean.
+    if (mime == 'application/octet-stream') return 'Binary';
+    if (mime == 'text/plain') return 'Text';
+
+    final subtype = mime.split('/').last.trim();
 
     if (subtype.isEmpty) {
       return null;
@@ -322,14 +358,9 @@ class SharedFileIdentity extends StatelessWidget {
             ? subtype.split('.').last
             : subtype;
 
-    return withoutVendorPrefix.length > 8
-        ? withoutVendorPrefix.toUpperCase().substring(0, 8)
-        : withoutVendorPrefix.toUpperCase();
+    // Whole, not cut: the row ellipsizes a type too long for the card.
+    return withoutVendorPrefix.toUpperCase();
   }
-
-  String _shortAddress(String address) => address.length <= 13
-      ? address
-      : '${address.substring(0, 6)}...${address.substring(address.length - 5)}';
 }
 
 /// The verification badge that sits beside `Shared by`.
@@ -343,76 +374,80 @@ class SharedFileIdentity extends StatelessWidget {
 /// these has a word next to it, and that word is what a screen reader is given
 /// - the icon beside it is excluded so that the badge reads once, as one thing.
 class SharedFileVerificationBadge extends StatelessWidget {
-  const SharedFileVerificationBadge({super.key, required this.verification});
+  const SharedFileVerificationBadge({super.key, required this.verification})
+      : reserveWidth = false;
+
+  /// The badge in a line of text, given the width of the longest word it
+  /// takes while it is being checked: "Checking" becoming "Verified" must not
+  /// move what follows it.
+  const SharedFileVerificationBadge.reserved(
+      {super.key, required this.verification})
+      : reserveWidth = true;
 
   final LinkVerification verification;
+  final bool reserveWidth;
 
   @override
   Widget build(BuildContext context) {
-    final colors = ArDriveTheme.of(context).themeData.colors;
+    final strings = appLocalizationsOf(context);
+    // The standard status text, at the page's paragraph size.
+    final style = ArDriveTypographyNew.of(context).paragraphNormal();
 
-    if (verification == LinkVerification.verified) {
-      // `themeSuccessDefault` is `green.400` in both themes and reads at
-      // ~2.2:1 on the light card, so the badge takes the token that passes.
-      final color = SharedFileColors.success(context);
+    final badge = _badge(strings, style);
+    if (!reserveWidth) return badge;
 
-      return _badge(
-        context,
-        icon: ArDriveIcons.checkCirle(size: 14, color: color),
-        label: appLocalizationsOf(context).sharedFileLinkVerified,
-        color: color,
-      );
+    // The width of whichever of the two states that follow each other is
+    // wider: "Checking" alone, or the tick, a gap and "Verified".
+    final scaler = MediaQuery.textScalerOf(context);
+    double wordWidth(String word) {
+      final painter = TextPainter(
+        text: TextSpan(text: word, style: style),
+        textDirection: TextDirection.ltr,
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout();
+      final width = painter.width;
+      painter.dispose();
+      return width;
     }
 
-    if (verification == LinkVerification.mismatch) {
-      return _badge(
-        context,
-        icon: ArDriveIcons.triangle(size: 14, color: colors.themeWarningFg),
-        label: appLocalizationsOf(context).sharedFileLinkDetailsMismatch,
-        color: colors.themeFgDefault,
-      );
-    }
-
-    if (verification == LinkVerification.pending) {
-      return _badge(
-        context,
-        icon: null,
-        label: appLocalizationsOf(context).sharedFileLinkChecking,
-        color: SharedFileColors.subtle(context),
-      );
-    }
-
-    // Unavailable - and anything a later verification step adds. A check that
-    // did not run is never reported as a problem with the file.
-    return _badge(
-      context,
-      icon: null,
-      label: appLocalizationsOf(context).sharedFileLinkNotChecked,
-      color: SharedFileColors.subtle(context),
+    // The status text's tick is a little larger than its words, then a gap.
+    final tick = (style.fontSize ?? 14) + 4 + ArDriveSpacing.xxs;
+    final widest = math.max(
+      wordWidth(strings.sharedFileLinkChecking),
+      tick + wordWidth(strings.sharedFileLinkVerified),
+    );
+    return ConstrainedBox(
+      constraints: BoxConstraints(minWidth: widest),
+      child: badge,
     );
   }
 
-  Widget _badge(
-    BuildContext context, {
-    required Widget? icon,
-    required String label,
-    required Color color,
-  }) {
-    return MergeSemantics(
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (icon != null) ...[
-            ExcludeSemantics(child: icon),
-            const SizedBox(width: 4),
-          ],
-          Text(
-            label,
-            style: ArDriveTypography.body.captionRegular(color: color),
-          ),
-        ],
-      ),
-    );
+  Widget _badge(AppLocalizations strings, TextStyle style) {
+    return switch (verification) {
+      LinkVerification.verified => ArDriveStatusText(
+          text: strings.sharedFileLinkVerified,
+          type: ArDriveStatusType.success,
+          style: style,
+        ),
+      LinkVerification.mismatch => ArDriveStatusText(
+          text: strings.sharedFileLinkDetailsMismatch,
+          type: ArDriveStatusType.warning,
+          style: style,
+        ),
+      LinkVerification.pending => ArDriveStatusText(
+          text: strings.sharedFileLinkChecking,
+          type: ArDriveStatusType.neutral,
+          style: style,
+        ),
+      // Unavailable - and anything a later verification step adds. A check
+      // that did not run is never reported as a problem with the file.
+      _ => ArDriveStatusText(
+          text: strings.sharedFileLinkNotChecked,
+          type: ArDriveStatusType.neutral,
+          style: style,
+        ),
+    };
   }
 }
 
@@ -428,9 +463,23 @@ class _SharedFileSkeletonBar extends StatelessWidget {
       width: width,
       height: height,
       decoration: BoxDecoration(
-        color: ArDriveTheme.of(context).themeData.colors.themeBgSubtle,
+        color: ArDriveTheme.of(context).themeData.colorTokens.containerL1,
         borderRadius: BorderRadius.circular(4),
       ),
     );
   }
+}
+
+/// Whether a file page's [title] says what the file's [name] says: the same
+/// text ignoring case and outer spaces, or the name without its extension
+/// ("Spring launch" for "Spring launch.pdf").
+@visibleForTesting
+bool titleNamesFile(String title, String name) {
+  String norm(String s) => s.trim().toLowerCase();
+  final t = norm(title);
+  final n = norm(name);
+  if (t.isEmpty || n.isEmpty) return false;
+  if (t == n) return true;
+  final dot = n.lastIndexOf('.');
+  return dot > 0 && n.substring(0, dot).trim() == t;
 }

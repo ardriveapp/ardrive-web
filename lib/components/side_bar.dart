@@ -1,3 +1,6 @@
+import 'package:ardrive/components/drive_fingerprint.dart';
+import 'package:ardrive/locked_drives/domain/locked_drive.dart';
+import 'package:ardrive/locked_drives/presentation/unlock_drive_dialog.dart';
 import 'package:ardrive/drives_list/presentation/drives_list_cubit.dart';
 import 'package:ardrive/drives_list/domain/drive_scope.dart';
 import 'package:ardrive/drives_list/presentation/drive_scope_rail.dart';
@@ -9,8 +12,11 @@ import 'package:ardrive/blocs/hide/global_hide_bloc.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/components/app_version_widget.dart';
 import 'package:ardrive/components/copy_button.dart';
+import 'package:ardrive/components/nav_sections.dart';
 import 'package:ardrive/components/new_button/new_button.dart';
+import 'package:ardrive/components/web_nav_headings.dart';
 import 'package:ardrive/dev_tools/app_dev_tools.dart';
+import 'package:ardrive/publication/domain/publication_mode.dart';
 import 'package:ardrive/main.dart';
 import 'package:ardrive/misc/resources.dart';
 import 'package:ardrive/models/models.dart';
@@ -29,6 +35,7 @@ import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:responsive_builder/responsive_builder.dart';
 
 /// The nav's way back to the drives list.
@@ -43,31 +50,55 @@ import 'package:responsive_builder/responsive_builder.dart';
 /// drives row, so the two navs share one grid - the same icon, the same
 /// words from [DriveScopeRail.labelFor], at the same indent - instead of
 /// looking like two products. The drives under it start where its words do.
+///
+/// Its words open Your drives at that scope and its chevron folds the
+/// drives away, like the Web pages and Names headings below it: one rule
+/// for every heading in the nav.
 class _DrivesHeading extends StatelessWidget {
   const _DrivesHeading({
     required this.scope,
     required this.isExpanded,
     required this.onToggle,
+    required this.opensDrivesList,
   });
 
   final DriveScope scope;
   final bool isExpanded;
   final VoidCallback onToggle;
 
+  /// False for a visitor, who has no drives list to open: the whole row
+  /// folds, as it used to.
+  final bool opensDrivesList;
+
   @override
   Widget build(BuildContext context) {
-    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
-
+    if (!opensDrivesList) {
+      return DriveNavRow(
+        icon: DriveScopeRail.iconFor(scope),
+        label: DriveScopeRail.labelFor(context, scope),
+        onTap: onToggle,
+        isExpanded: isExpanded,
+        trailing: AnimatedRotation(
+          turns: isExpanded ? 0.5 : 0,
+          duration: const Duration(milliseconds: 150),
+          child: ArDriveIcons.chevronDown(
+            size: 16,
+            color: ArDriveTheme.of(context).themeData.colorTokens.textMid,
+          ),
+        ),
+      );
+    }
     return DriveNavRow(
       icon: DriveScopeRail.iconFor(scope),
       label: DriveScopeRail.labelFor(context, scope),
-      onTap: onToggle,
+      onTap: () {
+        if (Scaffold.maybeOf(context) != null) {
+          Scaffold.of(context).closeDrawer();
+        }
+        context.read<AppRouterDelegate>().showDrivesList(scope: scope);
+      },
       isExpanded: isExpanded,
-      trailing: AnimatedRotation(
-        turns: isExpanded ? 0.5 : 0,
-        duration: const Duration(milliseconds: 150),
-        child: ArDriveIcons.chevronDown(size: 16, color: colorTokens.textMid),
-      ),
+      onToggle: onToggle,
     );
   }
 }
@@ -90,6 +121,10 @@ class _AppSideBarState extends State<AppSideBar> {
 
   @override
   Widget build(BuildContext context) {
+    // A publication has no sidebar: its icon is in the top bar and the
+    // rest is in the header over its files (docs/PUBLICATIONS.md).
+    if (PublicationMode.isOn) return const SizedBox.shrink();
+
     return Material(
       color: ArDriveTheme.of(context).themeData.backgroundColor,
       child: ScreenTypeLayout.builder(
@@ -127,8 +162,8 @@ class _AppSideBarState extends State<AppSideBar> {
                             size: defaultIconSize,
                             color: ArDriveTheme.of(context)
                                 .themeData
-                                .colors
-                                .themeFgDefault,
+                                .colorTokens
+                                .iconHigh,
                           ),
                           onPressed: () => Scaffold.of(context).closeDrawer(),
                         ),
@@ -165,9 +200,9 @@ class _AppSideBarState extends State<AppSideBar> {
                   child: GestureDetector(
                     child: Text(
                       'Open dev tools',
-                      style: ArDriveTypography.body
-                          .buttonNormalBold()
-                          .copyWith(fontWeight: FontWeight.w700),
+                      style: ArDriveTypographyNew.of(context).paragraphNormal(
+                        fontWeight: ArFontWeight.bold,
+                      ),
                     ),
                     onTap: () {
                       ArDriveDevTools().showDevTools();
@@ -178,12 +213,9 @@ class _AppSideBarState extends State<AppSideBar> {
                   height: 16,
                 ),
               ],
-              const Padding(
-                padding: EdgeInsets.only(left: 20.0),
-                child: AppVersionWidget(),
-              ),
+              // The version is in Help.
               const SizedBox(
-                height: 32,
+                height: 16,
               ),
             ],
           ),
@@ -214,7 +246,7 @@ class _AppSideBarState extends State<AppSideBar> {
           decoration: BoxDecoration(
             border: Border(
               right: BorderSide(
-                color: ArDriveTheme.of(context).themeData.colors.shadow,
+                color: ArDriveTheme.of(context).themeData.colorTokens.strokeLow,
                 width: 1,
               ),
             ),
@@ -227,7 +259,9 @@ class _AppSideBarState extends State<AppSideBar> {
                 children: [
                   const SizedBox(height: 24),
                   _buildLogo(false),
-                  const SizedBox(height: 24),
+                  // New lines up with the page's title row and its button,
+                  // as Google Drive lines up New with the top of its content.
+                  const SizedBox(height: ArDriveSpacing.lg + ArDriveSpacing.sm),
                   _buildDriveActionsButton(context, false),
                   const SizedBox(height: 16),
                   // The only part that scrolls, and the only part that needs
@@ -313,6 +347,7 @@ class _AppSideBarState extends State<AppSideBar> {
           ),
           const SizedBox(height: 6),
           DriveScopeRail(showLabels: showLabels),
+          if (canGoToDrivesList) WebNavHeadings(showLabel: showLabels),
         ],
       );
     }
@@ -337,7 +372,8 @@ class _AppSideBarState extends State<AppSideBar> {
           builder: (context, state) {
             if (state is DrivesLoadSuccess &&
                 (state.userDrives.isNotEmpty ||
-                    state.sharedDrives.isNotEmpty)) {
+                    state.sharedDrives.isNotEmpty ||
+                    state.lockedDrives.isNotEmpty)) {
               // Not Flexible any more: inside the sidebar's scroll view this
               // has no bounded height to take a share of, and asking for one
               // is what kept the list exactly as tall as the window.
@@ -352,6 +388,7 @@ class _AppSideBarState extends State<AppSideBar> {
             return const SizedBox();
           },
         ),
+        if (canGoToDrivesList) WebNavHeadings(showLabel: showLabels),
       ],
     );
   }
@@ -403,6 +440,17 @@ class _AppSideBarState extends State<AppSideBar> {
                       : Resources.images.brand.whiteLogo1,
                   height: 32,
                   fit: BoxFit.contain,
+                  // Fades in if it has to be decoded, rather than popping in
+                  // a frame after the rest of the sidebar.
+                  frameBuilder: (context, child, frame, wasSynchronous) =>
+                      wasSynchronous
+                          ? child
+                          : AnimatedOpacity(
+                              opacity: frame == null ? 0 : 1,
+                              duration: const Duration(milliseconds: 150),
+                              curve: Curves.easeOut,
+                              child: child,
+                            ),
                 ),
               )
             : ArDriveImage(
@@ -431,18 +479,9 @@ class _AppSideBarState extends State<AppSideBar> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        SizedBox(
-                          height: 8,
-                        ),
-                        Padding(
-                          padding: EdgeInsets.only(left: 5.0),
-                          child: AppVersionWidget(),
-                        ),
-                      ],
-                    ),
+                    // Where the version was: it is in Help now, and the
+                    // collapse button keeps its place on the right.
+                    const SizedBox.shrink(),
                     AnimatedScale(
                       duration: const Duration(milliseconds: 200),
                       scale: _isExpanded ? 1 : 0,
@@ -471,13 +510,6 @@ class _AppSideBarState extends State<AppSideBar> {
                     _isExpanded = !_isExpanded;
                   });
                 },
-              ),
-              const SizedBox(
-                height: 32,
-              ),
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 8.0),
-                child: AppVersionWidget(),
               ),
               const SizedBox(
                 height: 32,
@@ -558,8 +590,8 @@ class _AppSideBarState extends State<AppSideBar> {
                 decoration: BoxDecoration(
                   color: ArDriveTheme.of(context)
                       .themeData
-                      .colors
-                      .themeAccentBrand,
+                      .colorTokens
+                      .buttonPrimaryDefault,
                   shape: _isExpanded ? BoxShape.rectangle : BoxShape.circle,
                   borderRadius: _isExpanded
                       ? BorderRadius.all(
@@ -571,12 +603,22 @@ class _AppSideBarState extends State<AppSideBar> {
                     ? Center(
                         child: Text(
                           appLocalizationsOf(context).newString,
-                          style: ArDriveTypography.headline.headline5Bold(
-                            color: Colors.white,
+                          style:
+                              ArDriveTypographyNew.of(context).paragraphLarge(
+                            color: ArDriveTheme.of(context)
+                                .themeData
+                                .colorTokens
+                                .textOnPrimary,
+                            fontWeight: ArFontWeight.bold,
                           ),
                         ),
                       )
-                    : ArDriveIcons.plus(color: Colors.white),
+                    : ArDriveIcons.plus(
+                        color: ArDriveTheme.of(context)
+                            .themeData
+                            .colorTokens
+                            .textOnPrimary,
+                      ),
               );
             },
           ),
@@ -643,14 +685,54 @@ class DriveListTile extends StatelessWidget {
                     decoration: BoxDecoration(
                       color: ArDriveTheme.of(context)
                           .themeData
-                          .colors
-                          .themeErrorOnEmphasis,
+                          .colorTokens
+                          .statusErrorFg,
                       shape: BoxShape.circle,
                     ),
                   ),
               ],
             )
           : null,
+    );
+  }
+}
+
+/// A locked drive in the nav: "Private drive", its emoji and a padlock.
+/// A tap opens its unlock dialog.
+class LockedDriveListTile extends StatelessWidget {
+  const LockedDriveListTile({
+    super.key,
+    required this.driveId,
+    required this.onTap,
+  });
+
+  final String driveId;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
+    final strings = appLocalizationsOf(context);
+
+    return Semantics(
+      label: '${strings.lockedDriveName}, ${strings.driveLocked}',
+      child: DriveNavRow(
+        key: ValueKey('locked-drive-$driveId'),
+        icon: null,
+        dense: true,
+        label: strings.lockedDriveName,
+        isCurrent: false,
+        isMuted: true,
+        onTap: onTap,
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            DriveFingerprint(driveId: driveId, size: 14),
+            const SizedBox(width: ArDriveSpacing.xs),
+            ArDriveIcons.lock(size: 16, color: colorTokens.textLow),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -668,244 +750,268 @@ Future<void> showSupportModal({
     emailSupport: Resources.emailSupport,
   );
 
+  // The export's result shows in this dialog, not in a second one on top.
+  var exporting = false;
+  var exported = false;
+  var exportFailed = false;
+
   showArDriveDialog(
     context,
-    content: ArDriveStandardModalNew(
-      hasCloseButton: true,
-      title: appLocalizationsOf(context).help,
-      // Taller than the screen on a phone at a large text scale. Bounded and
-      // scrolling rather than clipped: the Download button at the bottom is
-      // the reason a user opened this, and it must stay reachable.
-      scrollableContent: true,
-      content: SizedBox(
-        width: 384,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              appLocalizationsOf(context).needHelpReachOut,
-              style: typography.paragraphLarge(
-                fontWeight: ArFontWeight.semiBold,
-                color: colorTokens.textHigh,
-              ),
-            ),
-            const SizedBox(height: 24),
-            Text(
-              appLocalizationsOf(context).email,
-              style: typography.paragraphNormal(
-                fontWeight: ArFontWeight.bold,
-                color: colorTokens.textHigh,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    Resources.emailSupport,
-                    style: typography.paragraphNormal(
-                      color: colorTokens.textMid,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                const CopyButton(
-                  text: Resources.emailSupport,
-                  showCopyText: false,
-                ),
-              ],
-            ),
-            const SizedBox(height: 24),
-            Text(
-              appLocalizationsOf(context).resources,
-              style: typography.paragraphNormal(
-                fontWeight: ArFontWeight.bold,
-                color: colorTokens.textHigh,
-              ),
-            ),
-            const SizedBox(height: 12),
-            ArDriveClickArea(
-              child: GestureDetector(
-                onTap: () {
-                  openUrl(url: Resources.helpCenterLink);
-                },
-                child: Row(
+    // Exporting the logs is work in this dialog: not closed by a tap outside.
+    barrierDismissible: false,
+    content: StatefulBuilder(
+        builder: (dialogContext, setDialogState) => PopScope(
+            // The system Back button waits while the export runs.
+            canPop: !exporting,
+            child: ArDriveStandardModalNew(
+              title: appLocalizationsOf(context).help,
+              // Taller than the screen on a phone at a large text scale. Bounded and
+              // scrolling rather than clipped: the Download button at the bottom is
+              // the reason a user opened this, and it must stay reachable.
+              scrollableContent: true,
+              content: SizedBox(
+                width: 384,
+                child: Column(
                   mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Flexible: at 320px and text scale 2.0 these labels are
-                    // wider than the modal that holds them, and a Row with
-                    // nothing that can give overflows by the difference.
-                    Flexible(
-                      child: Text(
-                        appLocalizationsOf(context).helpCenter,
-                        style: typography.paragraphNormal(
-                          color: colorTokens.textLink,
-                          fontWeight: ArFontWeight.semiBold,
+                    Text(
+                      appLocalizationsOf(context).needHelpReachOut,
+                      style: typography.paragraphLarge(
+                        fontWeight: ArFontWeight.semiBold,
+                        color: colorTokens.textHigh,
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                    Text(
+                      appLocalizationsOf(context).email,
+                      style: typography.paragraphNormal(
+                        fontWeight: ArFontWeight.bold,
+                        color: colorTokens.textHigh,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            Resources.emailSupport,
+                            style: typography.paragraphNormal(
+                              color: colorTokens.textMid,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        const CopyButton(
+                          text: Resources.emailSupport,
+                          showCopyText: false,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
+                    Text(
+                      appLocalizationsOf(context).resources,
+                      style: typography.paragraphNormal(
+                        fontWeight: ArFontWeight.bold,
+                        color: colorTokens.textHigh,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    ArDriveClickArea(
+                      child: GestureDetector(
+                        onTap: () {
+                          openUrl(url: Resources.helpCenterLink);
+                        },
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            // Flexible: at 320px and text scale 2.0 these labels are
+                            // wider than the modal that holds them, and a Row with
+                            // nothing that can give overflows by the difference.
+                            Flexible(
+                              child: Text(
+                                appLocalizationsOf(context).helpCenter,
+                                style: typography.paragraphNormal(
+                                  color: colorTokens.textLink,
+                                  fontWeight: ArFontWeight.semiBold,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            ArDriveIcons.arrowRightOutline(
+                              size: 14,
+                              color: colorTokens.textLink,
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                    const SizedBox(width: 4),
-                    ArDriveIcons.arrowRightOutline(
-                      size: 14,
-                      color: colorTokens.textLink,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 8),
-            ArDriveClickArea(
-              child: GestureDetector(
-                onTap: () {
-                  openUrl(url: Resources.discordLink);
-                },
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // Flexible: at 320px and text scale 2.0 these labels are
-                    // wider than the modal that holds them, and a Row with
-                    // nothing that can give overflows by the difference.
-                    Flexible(
-                      child: Text(
-                        appLocalizationsOf(context).discord,
-                        style: typography.paragraphNormal(
-                          color: colorTokens.textLink,
-                          fontWeight: ArFontWeight.semiBold,
+                    const SizedBox(height: 8),
+                    ArDriveClickArea(
+                      child: GestureDetector(
+                        onTap: () {
+                          openUrl(url: Resources.discordLink);
+                        },
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            // Flexible: at 320px and text scale 2.0 these labels are
+                            // wider than the modal that holds them, and a Row with
+                            // nothing that can give overflows by the difference.
+                            Flexible(
+                              child: Text(
+                                appLocalizationsOf(context).discord,
+                                style: typography.paragraphNormal(
+                                  color: colorTokens.textLink,
+                                  fontWeight: ArFontWeight.semiBold,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            ArDriveIcons.arrowRightOutline(
+                              size: 14,
+                              color: colorTokens.textLink,
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                    const SizedBox(width: 4),
-                    ArDriveIcons.arrowRightOutline(
-                      size: 14,
-                      color: colorTokens.textLink,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 8),
-            ArDriveClickArea(
-              child: GestureDetector(
-                onTap: () {
-                  openUrl(url: Resources.docsLink);
-                },
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // Flexible: at 320px and text scale 2.0 these labels are
-                    // wider than the modal that holds them, and a Row with
-                    // nothing that can give overflows by the difference.
-                    Flexible(
-                      child: Text(
-                        appLocalizationsOf(context).developerDocs,
-                        style: typography.paragraphNormal(
-                          color: colorTokens.textLink,
-                          fontWeight: ArFontWeight.semiBold,
+                    const SizedBox(height: 8),
+                    ArDriveClickArea(
+                      child: GestureDetector(
+                        onTap: () {
+                          openUrl(url: Resources.docsLink);
+                        },
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            // Flexible: at 320px and text scale 2.0 these labels are
+                            // wider than the modal that holds them, and a Row with
+                            // nothing that can give overflows by the difference.
+                            Flexible(
+                              child: Text(
+                                appLocalizationsOf(context).developerDocs,
+                                style: typography.paragraphNormal(
+                                  color: colorTokens.textLink,
+                                  fontWeight: ArFontWeight.semiBold,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            ArDriveIcons.arrowRightOutline(
+                              size: 14,
+                              color: colorTokens.textLink,
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                    const SizedBox(width: 4),
-                    ArDriveIcons.arrowRightOutline(
-                      size: 14,
-                      color: colorTokens.textLink,
+                    const SizedBox(height: 24),
+                    Text(
+                      appLocalizationsOf(context).troubleshooting,
+                      style: typography.paragraphNormal(
+                        fontWeight: ArFontWeight.bold,
+                        color: colorTokens.textHigh,
+                      ),
                     ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 24),
-            Text(
-              appLocalizationsOf(context).troubleshooting,
-              style: typography.paragraphNormal(
-                fontWeight: ArFontWeight.bold,
-                color: colorTokens.textHigh,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              appLocalizationsOf(context).troubleshootingDescription,
-              style: typography.paragraphSmall(
-                color: colorTokens.textMid,
-              ),
-            ),
-            // A door to the sync record rather than the record itself: it
-            // has its own modal now. Embedded here it was the sixth section
-            // of a page about support email, Help Center, Discord and Docs,
-            // and a reader had to scroll past all of them to reach it.
-            const SizedBox(height: 12),
-            ArDriveClickArea(
-              child: GestureDetector(
-                // Opened over Help rather than in place of it: popping and
-                // pushing in one frame loses the push, and a reader who came
-                // for the logs gets Help back when they close the record.
-                onTap: () => showSyncHistoryModal(context),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        appLocalizationsOf(context).syncHistory,
-                        style: typography.paragraphNormal(
-                          color: colorTokens.textLink,
-                          fontWeight: ArFontWeight.semiBold,
+                    const SizedBox(height: 8),
+                    Text(
+                      appLocalizationsOf(context).troubleshootingDescription,
+                      style: typography.paragraphSmall(
+                        color: colorTokens.textMid,
+                      ),
+                    ),
+                    // A door to the sync record rather than the record itself: it
+                    // has its own modal now. Embedded here it was the sixth section
+                    // of a page about support email, Help Center, Discord and Docs,
+                    // and a reader had to scroll past all of them to reach it.
+                    const SizedBox(height: 12),
+                    ArDriveClickArea(
+                      child: GestureDetector(
+                        // Opened over Help rather than in place of it: popping and
+                        // pushing in one frame loses the push, and a reader who came
+                        // for the logs gets Help back when they close the record.
+                        onTap: () => showSyncHistoryModal(context),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                appLocalizationsOf(context).syncHistory,
+                                style: typography.paragraphNormal(
+                                  color: colorTokens.textLink,
+                                  fontWeight: ArFontWeight.semiBold,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            ArDriveIcons.arrowRightOutline(
+                              size: 14,
+                              color: colorTokens.textLink,
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                    const SizedBox(width: 4),
-                    ArDriveIcons.arrowRightOutline(
-                      size: 14,
-                      color: colorTokens.textLink,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        ModalAction(
-          action: () async {
-            await logger.exportLogs(info: logExportInfo);
-            if (context.mounted) {
-              showArDriveDialog(
-                context,
-                content: ArDriveStandardModalNew(
-                  hasCloseButton: true,
-                  title: 'Logs exported',
-                  content: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Logs exported successfully',
-                        style: typography.paragraphNormal(
-                          fontWeight: ArFontWeight.semiBold,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Logs can be found in your application directory',
-                        style: typography.paragraphNormal(),
+                    const SizedBox(height: 24),
+                    const AppVersionHelpLine(),
+                    if (exported) ...[
+                      const SizedBox(height: ArDriveSpacing.md),
+                      ArDriveNotice(
+                        type: ArDriveNoticeType.success,
+                        // On the web the file goes to the browser's downloads.
+                        message: kIsWeb
+                            ? appLocalizationsOf(context).logsExportedWebNotice
+                            : appLocalizationsOf(context).logsExportedNotice,
                       ),
                     ],
-                  ),
-                  actions: [
-                    ModalAction(
-                      action: () {
-                        Navigator.pop(context);
-                      },
-                      title: 'OK',
-                    ),
+                    if (exportFailed) ...[
+                      const SizedBox(height: ArDriveSpacing.md),
+                      ArDriveNotice(
+                        type: ArDriveNoticeType.error,
+                        message:
+                            appLocalizationsOf(context).logsExportFailedNotice,
+                      ),
+                    ],
                   ],
                 ),
-              );
-            }
-          },
-          title: appLocalizationsOf(context).download,
-        ),
-      ],
-    ),
+              ),
+              actions: [
+                ModalAction.close(
+                  title: appLocalizationsOf(context).close,
+                  isEnable: !exporting,
+                  action: () => Navigator.of(dialogContext).pop(),
+                ),
+                ModalAction(
+                  isLoading: exporting,
+                  action: () async {
+                    if (exporting) return;
+                    setDialogState(() {
+                      exporting = true;
+                      exported = false;
+                      exportFailed = false;
+                    });
+                    try {
+                      // The logs say which version wrote them: support asks first.
+                      final flavor = appFlavorOf(context);
+                      final info = await PackageInfo.fromPlatform();
+                      logger.i(
+                          'ArDrive ${appVersionText(info)} (${flavor.name})');
+                      await logger.exportLogs(info: logExportInfo);
+                      exported = true;
+                    } catch (e) {
+                      logger.e('Failed to export the logs', e);
+                      exportFailed = true;
+                    } finally {
+                      if (dialogContext.mounted) {
+                        setDialogState(() => exporting = false);
+                      }
+                    }
+                  },
+                  title: appLocalizationsOf(context).downloadLogs,
+                ),
+              ],
+            ))),
   );
 }
 
@@ -930,7 +1036,7 @@ class _DriveSections extends StatefulWidget {
   State<_DriveSections> createState() => _DriveSectionsState();
 }
 
-class _DriveSectionsState extends State<_DriveSections> {
+class _DriveSectionsState extends State<_DriveSections> with FoldsNavSections {
   /// Carried by whichever tile is selected, so it can be scrolled to.
   final GlobalKey _selectedTileKey = GlobalKey();
 
@@ -997,7 +1103,8 @@ class _DriveSectionsState extends State<_DriveSections> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (state.userDrives.isNotEmpty) ...[
+            if (state.userDrives.isNotEmpty ||
+                state.lockedDrives.isNotEmpty) ...[
               _section(
                 context,
                 DriveScope.public,
@@ -1007,6 +1114,7 @@ class _DriveSectionsState extends State<_DriveSections> {
                 context,
                 DriveScope.private,
                 state.userDrives.where((d) => d.isPrivate && shown(d)),
+                locked: state.lockedDrives,
               ),
             ],
             // Shared drives are always visible.
@@ -1018,16 +1126,15 @@ class _DriveSectionsState extends State<_DriveSections> {
     );
   }
 
-  /// Which headings the reader has folded away. All open to begin with.
-  final Set<DriveScope> _collapsed = {};
-
   Widget _section(
     BuildContext context,
     DriveScope scope,
-    Iterable<Drive> drives,
-  ) {
+    Iterable<Drive> drives, {
+    Iterable<LockedDrive> locked = const [],
+  }) {
     final state = widget.state;
-    final isExpanded = !_collapsed.contains(scope);
+    final section = NavSection.forScope(scope);
+    final isExpanded = !isFolded(section);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1036,11 +1143,10 @@ class _DriveSectionsState extends State<_DriveSections> {
         _DrivesHeading(
           scope: scope,
           isExpanded: isExpanded,
-          onToggle: () => setState(() {
-            if (!_collapsed.remove(scope)) {
-              _collapsed.add(scope);
-            }
-          }),
+          opensDrivesList: AppRouterDelegate.canShowDrivesList(
+            context.watch<ProfileCubit>().state,
+          ),
+          onToggle: () => toggleFolded(section),
         ),
         if (isExpanded)
           for (final drive in drives)
@@ -1049,10 +1155,27 @@ class _DriveSectionsState extends State<_DriveSections> {
               hasAlert: state.drivesWithAlerts.contains(drive.id),
               drive: drive,
               onTap: () => _openDrive(context, drive),
-              isSelected: state.selectedDriveId == drive.id,
+              // Not lit on the Names, Web pages or Account and security
+              // page: the page is where the reader is.
+              isSelected: state.selectedDriveId == drive.id &&
+                  !context.watch<AppRouterDelegate>().showingNames &&
+                  !context.watch<AppRouterDelegate>().showingWebPages &&
+                  !context.watch<AppRouterDelegate>().showingAccount &&
+                  !context.watch<AppRouterDelegate>().showingBilling &&
+                  !context.watch<AppRouterDelegate>().showingSettings,
               // Hiding is something a reader does to their own drives, so a
               // drive shared with them is never drawn as hidden.
               isHidden: scope != DriveScope.sharedWithMe && drive.isHidden,
+            ),
+        // After the drives that open: these have no name to sort by.
+        if (isExpanded)
+          for (final drive in locked)
+            LockedDriveListTile(
+              driveId: drive.driveId,
+              onTap: () {
+                _closeDrawer(context);
+                showUnlockDriveDialog(context, driveId: drive.driveId);
+              },
             ),
       ],
     );

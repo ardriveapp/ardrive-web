@@ -1,0 +1,97 @@
+-- A private drive's earlier keys (docs/ArweaveFS.md, "Drive key versions"):
+-- every key on its ring except the current one, which stays on the drive's
+-- own row. Wrapped by the device key, exactly as that one is. A drive whose
+-- password never changed has no rows here.
+--
+-- keyId is 'original' or a Drive-Key-Id. Deleted with the drive's stored
+-- key ("Forget on this device"), with the drive, and at sign-out.
+CREATE TABLE drive_keys (
+    driveId TEXT NOT NULL,
+    keyId TEXT NOT NULL,
+
+    encryptedKey BLOB NOT NULL,
+    keyEncryptionIv BLOB NOT NULL,
+
+    PRIMARY KEY (driveId, keyId)
+) AS StoredDriveKey;
+
+-- Drives known to have had their password changed. Not secret. It outlives
+-- the drive's row and its stored keys, so a gateway that hides the drive's
+-- key records can never make this device write with the original key again.
+-- Sign-out deletes this with every table.
+CREATE TABLE drives_with_key_versions (
+    driveId TEXT NOT NULL PRIMARY KEY
+);
+
+-- The transactions of a drive that its key didn't open (SyncRepository).
+-- While a drive has any, its sync position is kept below them, and neither
+-- a drive state artifact nor a snapshot is read for it, since either could
+-- take the walk past them. A row goes only when a sync reads that
+-- transaction and opens it, or a deep sync starts the drive over. Kept
+-- across restarts; sign-out deletes this with every table.
+CREATE TABLE drives_held_for_keys (
+    driveId TEXT NOT NULL,
+    txId TEXT NOT NULL,
+    -- The Drive-Key-Id the transaction names: a sync that ends with this
+    -- key on the drive's ring and the transaction unread drops the row (no
+    -- gateway serves it any more), and Ignore these drops it.
+    keyId TEXT NOT NULL,
+
+    PRIMARY KEY (driveId, txId)
+);
+
+-- The drive-key records of a drive that the password last entered for it
+-- didn't open (another password's, or junk): while any is here, and its key
+-- ID isn't ignored, the drive is read-only on this device, and discovery
+-- counts the record as known instead of asking for the password again.
+-- Replaced on each Unlock. Kept across restarts; sign-out deletes this with
+-- every table.
+CREATE TABLE drive_key_records_unopened (
+    driveId TEXT NOT NULL,
+    txId TEXT NOT NULL,
+    keyId TEXT NOT NULL,
+
+    PRIMARY KEY (driveId, txId)
+);
+
+-- Key IDs the person chose to ignore on a drive (Ignore these): their
+-- records and items no longer make the drive read-only or hold its sync.
+-- Kept across restarts; sign-out deletes this with every table.
+CREATE TABLE drive_key_ids_ignored (
+    driveId TEXT NOT NULL,
+    keyId TEXT NOT NULL,
+
+    PRIMARY KEY (driveId, keyId)
+);
+
+-- A password change in progress on this device (docs/ArweaveFS.md, "Drive
+-- key versions"; DrivePasswordChange). Saved before anything is sent, so a
+-- closed tab or a lost connection can't lose it, and continued from [step]
+-- on the next visit. One per drive. Deleted once the drive's entry is
+-- written under the new key, when the change is given up, with the drive's
+-- stored key (Forget on this device), and at sign-out.
+--
+-- The new key is wrapped by the device key, as drive keys are. A drive kept
+-- for this session only saves no change here: it stays in memory, and a
+-- closed tab loses it, which strands nothing, since nothing is written
+-- under the new key until its record is read back.
+CREATE TABLE drive_key_changes (
+    driveId TEXT NOT NULL PRIMARY KEY,
+    keyId TEXT NOT NULL,
+
+    encryptedKey BLOB NOT NULL,
+    keyEncryptionIv BLOB NOT NULL,
+
+    -- The sealed record: posted again byte for byte if it goes missing
+    -- (the spec: never the same Drive-Key-Id with other contents).
+    recordIv BLOB NOT NULL,
+    recordData BLOB NOT NULL,
+
+    -- The transaction the record was last posted in, once it was, and when.
+    recordTxId TEXT,
+    postedAt DATETIME,
+
+    -- saved, posted, confirmed (read back and opened).
+    step TEXT NOT NULL,
+    createdAt DATETIME NOT NULL
+) AS StoredDriveKeyChange;

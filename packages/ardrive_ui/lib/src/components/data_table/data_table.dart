@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:ardrive_ui/ardrive_ui.dart';
-import 'package:ardrive_ui/src/styles/colors/global_colors.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:equatable/equatable.dart';
 import 'package:flutter/gestures.dart';
@@ -34,6 +33,10 @@ class TableRowWidget {
   final List<Widget> row;
 }
 
+/// The table's side margin, inside which the header, the rows' content and
+/// the page indicator sit. A row's fill reaches past it to the card's edges.
+const double _tablePadding = 16;
+
 class ArDriveDataTable<T extends IndexedItem> extends StatefulWidget {
   final List<TableColumn> columns;
   final List<T> rows;
@@ -48,6 +51,10 @@ class ArDriveDataTable<T extends IndexedItem> extends StatefulWidget {
 
   /// The width of the [trailing] slot when [trailingWidth] is absent.
   static const double defaultTrailingWidth = 100;
+
+  /// A row's height: the list pages' (`ListTableRow`), 14 above and below a
+  /// 21 px line, so a row reads the same in the explorer as on Your drives.
+  static const double rowHeight = 49;
   final int Function(T a, T b) Function(int columnIndex)? sort;
   final List<T> Function(List<T> rows, int columnIndex, TableSort sortOrder)?
       sortRows;
@@ -74,6 +81,15 @@ class ArDriveDataTable<T extends IndexedItem> extends StatefulWidget {
   final String previousPageText;
   final String nextPageText;
 
+  /// The name of the button that chooses which columns show, for its
+  /// tooltip and a screen reader.
+  final String columnsText;
+
+  /// View options listed under the columns in that same menu, such as
+  /// showing hidden items: Finder's view menu, one place for how the table
+  /// looks.
+  final List<ViewOption> viewOptions;
+
   /// What a screen reader says for a page button, given the one-based page.
   final String Function(int page)? pageText;
   final Function(List<MultiSelectBox<T>> selectedRows)? onSelectedRows;
@@ -86,9 +102,27 @@ class ArDriveDataTable<T extends IndexedItem> extends StatefulWidget {
   /// separate act. Without it the table behaves as it always has, so the
   /// dialogs that draw one to pick a row are unaffected.
   final void Function(T row)? onRowOpen;
+
+  /// Whether a mouse click opens a row, as a tap on a touch screen does,
+  /// rather than only selecting it. For a page people browse rather than a
+  /// file manager. Needs [onRowOpen].
+  ///
+  /// The second click of a habitual double-click opens nothing: not the row
+  /// again, and not whatever row it lands on in the table that opening a
+  /// folder put in this one's place.
+  final bool clickOpens;
   final Function(bool onChangeMultiSelecting)? onChangeMultiSelecting;
   final bool forceDisableMultiSelect;
   final bool lockMultiSelect;
+
+  /// A hairline under the column headings, so rows scrolling up beneath
+  /// them are seen to pass under an edge rather than being cut short.
+  final bool headerDivider;
+
+  /// With one page there are no pages to choose, and the footer is left out,
+  /// so the last row met the table's edge with nothing under it. This keeps
+  /// the footer's range ("1-15 of 15") there instead.
+  final bool countOnOnePage;
   final T? selectedRow;
   final Function(TableColumn)? onChangeColumnVisibility;
 
@@ -120,6 +154,32 @@ class ArDriveDataTable<T extends IndexedItem> extends StatefulWidget {
   /// table - which put the list back in the order it was handed over in.
   final void Function(int column, TableSort order)? onSortChanged;
 
+  /// Slivers placed above the table, in the table's own scroll, so that what
+  /// they hold moves with the rows. With these the table is one scroll view:
+  /// they come first, then the column headings, pinned, under whatever
+  /// [pinnedInset] the leading slivers keep at the top, then the rows and the
+  /// page indicator, in the same card.
+  ///
+  /// The first of them must be a [SliverCollapsingHeader] given
+  /// [leadingExtent], which lets a list shorter than the window still scroll
+  /// far enough to collapse it.
+  final List<Widget>? leadingSlivers;
+  final CollapsingHeaderExtent? leadingExtent;
+
+  /// What the leading slivers pin over the top of the window.
+  final double pinnedInset;
+
+  /// Scrollable room after the last row, for something floating over the
+  /// table's foot. Always the same, so the viewport never jumps.
+  final double bottomPadding;
+
+  /// Wraps the scrolling rows, and only them, in the layout with no leading
+  /// slivers: the page controls under the rows stay outside it. For
+  /// something that floats over the rows' foot, such as a notice, which must
+  /// not cover the page buttons. With leading slivers the footer scrolls with
+  /// the rows, and the caller wraps the whole table.
+  final Widget Function(Widget body)? wrapBody;
+
   const ArDriveDataTable({
     super.key,
     required this.columns,
@@ -137,14 +197,19 @@ class ArDriveDataTable<T extends IndexedItem> extends StatefulWidget {
     this.pageRangeText,
     this.previousPageText = 'Previous page',
     this.nextPageText = 'Next page',
+    this.columnsText = 'Columns',
+    this.viewOptions = const [],
     this.pageText,
     this.sortRows,
     this.onSelectedRows,
     this.onRowTap,
     this.onRowOpen,
+    this.clickOpens = false,
     this.onChangeMultiSelecting,
     this.forceDisableMultiSelect = false,
     this.lockMultiSelect = false,
+    this.headerDivider = false,
+    this.countOnOnePage = false,
     this.selectedRow,
     this.onChangeColumnVisibility,
     this.initialPage,
@@ -154,13 +219,34 @@ class ArDriveDataTable<T extends IndexedItem> extends StatefulWidget {
     this.initialSortColumn,
     this.initialSortOrder,
     this.onSortChanged,
-  });
+    this.leadingSlivers,
+    this.leadingExtent,
+    this.pinnedInset = 0,
+    this.bottomPadding = 0,
+    this.wrapBody,
+  }) : assert(leadingSlivers == null || leadingExtent != null);
 
   @override
   State<ArDriveDataTable> createState() => _ArDriveDataTableState<T>();
 }
 
 enum TableSort { asc, desc }
+
+/// A checkbox in a table's columns menu that is not a column. See
+/// [ArDriveDataTable.viewOptions].
+class ViewOption {
+  const ViewOption({
+    required this.label,
+    required this.checked,
+    required this.onChanged,
+    this.key,
+  });
+
+  final String label;
+  final bool checked;
+  final ValueChanged<bool> onChanged;
+  final Key? key;
+}
 
 abstract class IndexedItem extends Equatable {
   const IndexedItem(this.index);
@@ -205,21 +291,24 @@ class _ArDriveDataTableState<T extends IndexedItem>
 
   final _doubleClick = ArDriveDoubleClick<T>();
 
+  /// Running for a double-click's length after this table is built, when a
+  /// click opens. A click that opened a folder replaced the table it landed
+  /// on with this one, so a second click this soon finished that double-click
+  /// and is not a click of its own.
+  Timer? _justBuilt;
+
   /// Where Enter is heard. A click on a row puts focus here, so Enter opens
   /// the row just clicked even if the search box had focus a moment before,
   /// and a button focused anywhere else keeps Enter for itself.
   final _focusNode = FocusNode(debugLabel: 'ArDriveDataTable');
   int? _shiftSelectionStartIndex;
 
-  bool get _isMultiSelecting {
-    final isMultiSelecting = _isMultiSelectingWithLongPress ||
-        _multiSelectBoxes.isNotEmpty &&
-            _multiSelectBoxes
-                .any((element) => element.selectedItems.isNotEmpty) ||
-        _isCtrlPressed;
-
-    return isMultiSelecting;
-  }
+  bool get _isMultiSelecting => ArDriveMultiSelect.isSelecting(
+        longPressed: _isMultiSelectingWithLongPress,
+        anyTicked: _multiSelectBoxes
+            .any((element) => element.selectedItems.isNotEmpty),
+        keyHeld: _isCtrlPressed,
+      );
 
   @override
   void initState() {
@@ -267,6 +356,10 @@ class _ArDriveDataTableState<T extends IndexedItem>
       });
     }
 
+    if (widget.clickOpens) {
+      _justBuilt = Timer(kDoubleTapTimeout, () {});
+    }
+
     HardwareKeyboard.instance.addHandler(_handleKeyDownEvent);
     HardwareKeyboard.instance.addHandler(_handleEscapeKey);
     HardwareKeyboard.instance.addHandler(_handleSelectAllShortcut);
@@ -287,6 +380,7 @@ class _ArDriveDataTableState<T extends IndexedItem>
       ..removeListener(_reportScrollOffset)
       ..dispose();
     _doubleClick.dispose();
+    _justBuilt?.cancel();
     _focusNode.dispose();
     super.dispose();
   }
@@ -308,9 +402,31 @@ class _ArDriveDataTableState<T extends IndexedItem>
     final onRowOpen = widget.onRowOpen;
     final selected = _selectedItem;
 
+    // Space ticks the chosen row's box, as a file manager's does: the table is
+    // the Tab stop, not a box per row. Only when the table itself has focus,
+    // so Space on select-all still ticks select-all.
+    if (event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.space &&
+        node.hasPrimaryFocus &&
+        selected != null &&
+        _currentPage.contains(selected) &&
+        !widget.lockMultiSelect) {
+      _onChangeItemCheck(
+        row: selected,
+        index: selected.index,
+        value: !getMultiSelectBox()
+            .selectedItems
+            .any((r) => r.index == selected.index),
+      );
+      return KeyEventResult.handled;
+    }
+
+    // Like Space, only when the table itself has focus: a button inside it,
+    // such as one in a collapsing header, takes its own Enter.
     if (onRowOpen == null ||
         selected == null ||
         _isMultiSelecting ||
+        !node.hasPrimaryFocus ||
         event is! KeyDownEvent ||
         (event.logicalKey != LogicalKeyboardKey.enter &&
             event.logicalKey != LogicalKeyboardKey.numpadEnter)) {
@@ -335,11 +451,17 @@ class _ArDriveDataTableState<T extends IndexedItem>
     _tapKind = null;
 
     final onRowOpen = widget.onRowOpen;
+    final clickOpens = onRowOpen != null && widget.clickOpens;
 
     // A second click on the row a first one just selected: that is a
-    // double-click, and it opens. It does not select again on the way.
+    // double-click, and it opens. It does not select again on the way. Where
+    // a click opens, the first click already did.
     if (onRowOpen != null && _doubleClick.completes(row)) {
-      onRowOpen(row);
+      if (!clickOpens) onRowOpen(row);
+      return;
+    }
+
+    if (clickOpens && (_justBuilt?.isActive ?? false)) {
       return;
     }
 
@@ -353,6 +475,13 @@ class _ArDriveDataTableState<T extends IndexedItem>
     }
 
     _focusNode.requestFocus();
+
+    if (clickOpens) {
+      // Armed, not reset, so a second click on this row opens nothing more.
+      _doubleClick.arm(row);
+      onRowOpen(row);
+      return;
+    }
 
     if (ArDriveDoubleClick.tapOpens(kind)) {
       _doubleClick.reset();
@@ -549,8 +678,15 @@ class _ArDriveDataTableState<T extends IndexedItem>
             }
           }
 
+          final dropped =
+              temp.length != currentMultiSelectBox.selectedItems.length;
           currentMultiSelectBox.clear();
           currentMultiSelectBox.addAll(temp);
+          // A ticked row that left the list (moved, hidden) leaves the
+          // caller's selection too, or its bulk actions would act on it.
+          if (dropped) {
+            _afterBuild(() => widget.onSelectedRows?.call(_multiSelectBoxes));
+          }
         }
 
         // The selected row too, or Enter opens the copy it replaced: a file
@@ -596,8 +732,19 @@ class _ArDriveDataTableState<T extends IndexedItem>
     return true;
   }
 
+  /// Whether a key is the table's to take: not while a dialog is on top, nor
+  /// while a text field has focus, where Esc and select all mean its own.
+  bool get _keysAreTables {
+    if (!mounted) return false;
+    if (ModalRoute.of(context)?.isCurrent == false) return false;
+    final focus = FocusManager.instance.primaryFocus?.context;
+    return focus == null ||
+        focus.findAncestorWidgetOfExactType<EditableText>() == null &&
+            focus.widget is! EditableText;
+  }
+
   bool _handleEscapeKey(KeyEvent event) {
-    if (mounted) {
+    if (_keysAreTables) {
       if (HardwareKeyboard.instance
           .isLogicalKeyPressed(LogicalKeyboardKey.escape)) {
         setState(() {
@@ -615,7 +762,8 @@ class _ArDriveDataTableState<T extends IndexedItem>
 
   /// Selects all items c=with ctrl / command + a
   bool _handleSelectAllShortcut(KeyEvent event) {
-    if (HardwareKeyboard.instance
+    if (_keysAreTables &&
+        HardwareKeyboard.instance
             .isLogicalKeyPressed(LogicalKeyboardKey.keyA) &&
         _isCtrlPressed) {
       _selectAllItemsInPage();
@@ -625,18 +773,13 @@ class _ArDriveDataTableState<T extends IndexedItem>
   }
 
   bool _handleKeyDownEvent(KeyEvent event) {
-    if (mounted && !widget.lockMultiSelect) {
-      if (AppPlatform.isWindows()) {
-        setState(() {
-          _isCtrlPressed = HardwareKeyboard.instance.isControlPressed;
-          widget.onChangeMultiSelecting!(_isMultiSelecting);
-        });
-      } else if (widget.onChangeMultiSelecting != null) {
-        setState(() {
-          _isCtrlPressed = HardwareKeyboard.instance.isMetaPressed;
-          widget.onChangeMultiSelecting!(_isMultiSelecting);
-        });
-      }
+    if (mounted &&
+        !widget.lockMultiSelect &&
+        (AppPlatform.isWindows() || widget.onChangeMultiSelecting != null)) {
+      setState(() {
+        _isCtrlPressed = ArDriveMultiSelect.keyPressed;
+        widget.onChangeMultiSelecting!(_isMultiSelecting);
+      });
     }
     return false;
   }
@@ -727,9 +870,9 @@ class _ArDriveDataTableState<T extends IndexedItem>
       double leftPadding = 0;
 
       if (widget.leading != null) {
-        leftPadding = 60;
+        leftPadding = 45;
       } else {
-        leftPadding = 20;
+        leftPadding = 5;
       }
       if (widget.trailing != null) {
         rightPadding = 20;
@@ -740,15 +883,118 @@ class _ArDriveDataTableState<T extends IndexedItem>
       return EdgeInsets.only(left: leftPadding, right: rightPadding);
     }
 
+    final headerRow = Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: _tablePadding,
+      ),
+      child: Row(
+        children: [
+          _masterMultiselectCheckBox(),
+          Flexible(
+            child: AnimatedPadding(
+              duration: const Duration(milliseconds: 300),
+              padding: getPadding(),
+              child: Row(
+                children: [
+                  ...columns,
+                  // 10 less than the trailing slot, as the 90 was
+                  // beside its 100.
+                  SizedBox(
+                    width: trailingSlot - 10,
+                  ),
+                  ArDriveSubmenu(
+                    alignmentOffset: const Offset(-150, 10),
+                    menuChildren: [
+                      for (int i = 0; i < _columns.length; i++)
+                        ArDriveSubmenuItem(
+                            widget: Padding(
+                          padding: EdgeInsets.only(
+                              top: (i == 0) ? 16 : 8,
+                              left: 16,
+                              right: 16,
+                              bottom: (i == _columns.length - 1) ? 16 : 8),
+                          child: ArDriveCheckBox(
+                            isDisabled: !_columns[i].canHide,
+                            title: _columns[i].title,
+                            checked: _columns[i].isVisible,
+                            titleStyle:
+                                ArDriveTypographyNew.of(context).paragraphLarge(
+                              fontWeight: ArFontWeight.bold,
+                            ),
+                            onChange: (value) {
+                              _toggleColumnVisibility(i);
+                            },
+                          ),
+                        )),
+                      for (final option in widget.viewOptions)
+                        ArDriveSubmenuItem(
+                          widget: Container(
+                            // A line above, as between a menu's
+                            // groups: these are not columns.
+                            decoration: BoxDecoration(
+                              border: Border(
+                                top: BorderSide(
+                                  color: ArDriveTheme.of(context)
+                                      .themeData
+                                      .colorTokens
+                                      .strokeLow,
+                                ),
+                              ),
+                            ),
+                            padding: const EdgeInsets.all(16),
+                            child: ArDriveCheckBox(
+                              key: option.key,
+                              title: option.label,
+                              checked: option.checked,
+                              titleStyle: ArDriveTypographyNew.of(context)
+                                  .paragraphLarge(
+                                fontWeight: ArFontWeight.bold,
+                              ),
+                              onChange: option.onChanged,
+                            ),
+                          ),
+                        ),
+                    ],
+                    // Sliders, named: a bare plus with no tooltip read as
+                    // "add an item", and the columns glyph is the columns
+                    // view beside it.
+                    child: Semantics(
+                      button: true,
+                      label: widget.columnsText,
+                      excludeSemantics: true,
+                      child: ArDriveTooltip(
+                        message: widget.columnsText,
+                        child: ArDriveIcons.tableColumns(),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (widget.leadingSlivers != null) {
+      return _buildCollapsing(headerRow, trailingSlot);
+    }
+
     // Focus lives on the whole table, not a row: a click on any row brings
     // Enter here, and the row it opens is whichever one is selected.
     return Focus(
         focusNode: _focusNode,
         onKeyEvent: _onKey,
+        // The selected row shows its checkbox while the table has focus:
+        // the row's keyboard focus, see [_multiSelectColumn].
+        onFocusChange: (_) => setState(() {}),
         child: ArDriveCard(
           backgroundColor:
               ArDriveTheme.of(context).themeData.tableTheme.backgroundColor,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+          // No side padding of its own: the rows reach the card's edges, so
+          // a highlighted row is as wide as the list pages' are. The header
+          // and the page indicator keep their 16.
+          contentPadding: EdgeInsets.zero,
           key: widget.key,
           content: Column(
             children: [
@@ -759,97 +1005,213 @@ class _ArDriveDataTableState<T extends IndexedItem>
               const SizedBox(
                 height: 14,
               ),
-              Row(
-                children: [
-                  _masterMultiselectCheckBox(),
-                  Flexible(
-                    child: AnimatedPadding(
-                      duration: const Duration(milliseconds: 300),
-                      padding: getPadding(),
-                      child: Row(
-                        children: [
-                          ...columns,
-                          // 10 less than the trailing slot, as the 90 was
-                          // beside its 100.
-                          SizedBox(
-                            width: trailingSlot - 10,
-                          ),
-                          ArDriveSubmenu(
-                            alignmentOffset: const Offset(-150, 10),
-                            menuChildren: [
-                              for (int i = 0; i < _columns.length; i++)
-                                ArDriveSubmenuItem(
-                                    widget: Padding(
-                                  padding: EdgeInsets.only(
-                                      top: (i == 0) ? 16 : 8,
-                                      left: 16,
-                                      right: 16,
-                                      bottom:
-                                          (i == _columns.length - 1) ? 16 : 8),
-                                  child: ArDriveCheckBox(
-                                    isDisabled: !_columns[i].canHide,
-                                    title: _columns[i].title,
-                                    checked: _columns[i].isVisible,
-                                    titleStyle: ArDriveTypography.body
-                                        .buttonLargeBold(),
-                                    onChange: (value) {
-                                      _toggleColumnVisibility(i);
-                                    },
-                                  ),
-                                ))
-                            ],
-                            child: ArDriveIcons.plus(),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+              headerRow,
               // And the same 6 beneath them before the first row, where the
               // gap was 25: four times the drives list, and the half of it a
               // reader actually notices.
               const SizedBox(
                 height: 6,
               ),
+              if (widget.headerDivider)
+                Container(
+                  height: 1,
+                  margin: const EdgeInsets.symmetric(horizontal: _tablePadding),
+                  color:
+                      ArDriveTheme.of(context).themeData.colorTokens.strokeLow,
+                ),
               Expanded(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: MediaQuery.of(context).size.height,
-                  ),
-                  child: ArDriveScrollBar(
-                    controller: _scrollController,
-                    child: ListView.builder(
+                child: (widget.wrapBody ?? (body) => body)(
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: MediaQuery.of(context).size.height,
+                    ),
+                    child: ArDriveScrollBar(
                       controller: _scrollController,
-                      itemCount: _currentPage.length,
-                      itemBuilder: (context, index) {
-                        return ArDriveClickArea(
-                          key: ValueKey(_currentPage[index]),
-                          child: _HoverableRow(
-                            key: _currentPage[index] == _scrollToRow
-                                ? _scrollToRowKey
-                                : null,
-                            child: Padding(
-                              padding: const EdgeInsets.only(top: 5),
-                              child: _buildRowSpacing(
-                                _columns,
-                                widget.buildRow(_currentPage[index]).row,
-                                _currentPage[index],
-                                index,
-                                trailingSlot,
-                              ),
-                            ),
-                          ),
-                        );
-                      },
+                      child: ListView.builder(
+                        controller: _scrollController,
+                        padding: EdgeInsets.only(bottom: widget.bottomPadding),
+                        itemCount: _currentPage.length,
+                        itemBuilder: (context, index) =>
+                            _buildRowItem(index, trailingSlot),
+                      ),
                     ),
                   ),
                 ),
               ),
-              _pageIndicator(),
+              // The rows scroll and the pages don't: a line says where the
+              // rows end, so a row cut by the edge reads as more to come.
+              if (_hasPages)
+                Container(
+                  height: 1,
+                  margin: const EdgeInsets.symmetric(horizontal: _tablePadding),
+                  color:
+                      ArDriveTheme.of(context).themeData.colorTokens.strokeLow,
+                ),
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: _tablePadding,
+                ),
+                // However little the indicator has to say, the card ends a
+                // corner's radius under the last row, so a row never meets
+                // the rounded corners.
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minHeight: cardDefaultBorderRadius,
+                  ),
+                  child: _pageIndicator(),
+                ),
+              ),
             ],
           ),
         ));
+  }
+
+  /// Whether the rows are split into pages, with the pages' controls under
+  /// them.
+  bool get _hasPages {
+    final options =
+        {...widget.rowsPerPageOptions, _numberOfItemsPerPage}.toList()..sort();
+    return _cachedRows.length > options.first;
+  }
+
+  /// A row of the current page, as the list draws it.
+  Widget _buildRowItem(int index, double trailingSlot) {
+    return ArDriveClickArea(
+      key: ValueKey(_currentPage[index]),
+      child: _HoverableRow(
+        key: _currentPage[index] == _scrollToRow ? _scrollToRowKey : null,
+        child: _buildRowSpacing(
+          _columns,
+          widget.buildRow(_currentPage[index]).row,
+          _currentPage[index],
+          index,
+          trailingSlot,
+        ),
+      ),
+    );
+  }
+
+  /// The column headings' height in the collapsing layout: the air above
+  /// them, the row, the air below and the hairline, which the card has.
+  double get _headingsExtent => 14 + _headingsRowHeight + 6 + 1;
+
+  /// The headings' row: a column's title at the reader's text size, and no
+  /// less than the checkbox or the sort arrow that can sit in it.
+  double get _headingsRowHeight {
+    final scaler = MediaQuery.textScalerOf(context);
+    var text = 0.0;
+    for (final column in _columns) {
+      if (!column.isVisible) continue;
+      final painter = TextPainter(
+        text: TextSpan(
+          text: column.title,
+          style: column.textStyle ??
+              ArDriveTypographyNew.of(context)
+                  .paragraphNormal(fontWeight: ArFontWeight.bold),
+        ),
+        textDirection: TextDirection.ltr,
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout();
+      text = max(text, painter.height);
+      painter.dispose();
+    }
+    return max(24, text + 4);
+  }
+
+  /// The table as one scroll view, with [ArDriveDataTable.leadingSlivers]
+  /// first. The card is a decoration behind its slivers, so its corners are
+  /// where the card really begins and ends however far it is scrolled, and
+  /// the headings are pinned inside it, under what the leading slivers pin.
+  Widget _buildCollapsing(Widget headerRow, double trailingSlot) {
+    final tableTheme = ArDriveTheme.of(context).themeData.tableTheme;
+    final cardColor = tableTheme.backgroundColor;
+    final radius = BorderRadius.circular(cardDefaultBorderRadius);
+    final stroke = ArDriveTheme.of(context).themeData.colorTokens.strokeLow;
+
+    final headingsExtent = _headingsExtent;
+    final headings = Column(
+      children: [
+        const SizedBox(height: 14),
+        SizedBox(height: _headingsRowHeight, child: headerRow),
+        const SizedBox(height: 6),
+        if (widget.headerDivider)
+          Container(
+            height: 1,
+            margin: const EdgeInsets.symmetric(horizontal: _tablePadding),
+            color: stroke,
+          )
+        else
+          const SizedBox(height: 1),
+      ],
+    );
+
+    return Focus(
+      focusNode: _focusNode,
+      onKeyEvent: _onKey,
+      onFocusChange: (_) => setState(() {}),
+      child: ArDriveScrollBar(
+        controller: _scrollController,
+        child: CustomScrollView(
+          controller: _scrollController,
+          // The scroll range is the header's and the rows', never more: no
+          // bounce past either end, where a short list would otherwise
+          // rubber-band by itself.
+          physics: const ClampingScrollPhysics(),
+          slivers: [
+            ...widget.leadingSlivers!,
+            // The headings are a pinned sliver of their own: inside a group
+            // they did not stay under the bar.
+            SliverPersistentHeader(
+              pinned: true,
+              delegate: _PinnedHeadingsDelegate(
+                extent: headingsExtent,
+                color: cardColor,
+                radius: cardDefaultBorderRadius,
+                child: headings,
+              ),
+            ),
+            DecoratedSliver(
+              decoration: BoxDecoration(
+                color: cardColor,
+                borderRadius: BorderRadius.vertical(bottom: radius.bottomLeft),
+              ),
+              sliver: SliverMainAxisGroup(
+                slivers: [
+                  SliverList.builder(
+                    itemCount: _currentPage.length,
+                    itemBuilder: (context, index) =>
+                        _buildRowItem(index, trailingSlot),
+                  ),
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: _tablePadding),
+                      // However little the indicator has to say, the card
+                      // ends a corner's radius under the last row, so a
+                      // highlighted row never meets the rounded corners.
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(
+                          minHeight: cardDefaultBorderRadius,
+                        ),
+                        child: _pageIndicator(),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (widget.bottomPadding > 0)
+              SliverToBoxAdapter(child: SizedBox(height: widget.bottomPadding)),
+            SliverCollapseTail(
+              extent: widget.leadingExtent!,
+              pinnedInset: widget.pinnedInset,
+              minHeight: 16,
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildSingleColumn({required TableColumn column, required int index}) {
@@ -889,7 +1251,9 @@ class _ArDriveDataTableState<T extends IndexedItem>
                     child: Text(
                       column.title,
                       style: column.textStyle ??
-                          ArDriveTypography.body.buttonNormalBold(),
+                          ArDriveTypographyNew.of(context).paragraphNormal(
+                            fontWeight: ArFontWeight.bold,
+                          ),
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
@@ -899,13 +1263,13 @@ class _ArDriveDataTableState<T extends IndexedItem>
                       ? ArDriveIcons.carretUp(
                           color: ArDriveTheme.of(context)
                               .themeData
-                              .colors
-                              .themeFgDefault)
+                              .colorTokens
+                              .textHigh)
                       : ArDriveIcons.carretDown(
                           color: ArDriveTheme.of(context)
                               .themeData
-                              .colors
-                              .themeFgDefault,
+                              .colorTokens
+                              .textHigh,
                         ),
               ],
             ),
@@ -921,15 +1285,17 @@ class _ArDriveDataTableState<T extends IndexedItem>
     final isMasterCheckBoxChecked = multiselectPage.page == _selectedPage &&
         multiselectPage.selectedItems.length == _currentPage.length;
 
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 300),
-      width: _isMultiSelecting ? checkboxSize + 14 : 0,
+    // Reserved whether or not it shows, so the headings never move.
+    // None while multi-select is locked (a sync reading the drive, say): a
+    // box that ticks and selects nothing is worse than no box.
+    return ArDriveMultiSelectBox(
+      visible: _isMultiSelecting && !widget.lockMultiSelect,
+      width: checkboxSize + 14,
+      // Not keyed by its state: the box follows `checked`, and a key that
+      // changed with every tick threw away its focus.
       child: ArDriveCheckBox(
-        key: ValueKey(
-          isMasterCheckBoxChecked.toString() +
-              multiselectPage.page.toString() +
-              multiselectPage.selectedItems.length.toString(),
-        ),
+        // A Tab stop only while there is a selection to act on.
+        inTabOrder: _isMultiSelecting && !widget.lockMultiSelect,
         checked: isMasterCheckBoxChecked,
         isIndeterminate: multiselectPage.selectedItems.isNotEmpty &&
             multiselectPage.selectedItems.length != _currentPage.length,
@@ -957,21 +1323,31 @@ class _ArDriveDataTableState<T extends IndexedItem>
       (element) => element.index == row.index,
     );
 
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 300),
-      width: _isMultiSelecting ? checkboxSize + 14 : 0,
-      child: ArDriveCheckBox(
-        key: ValueKey(
-          index.toString() + isSelected.toString(),
+    // The row's own hover, so a Builder: this method's context is the
+    // table's. Reserved whether or not it shows, so the row's content never
+    // moves under the pointer.
+    return Builder(
+      builder: (context) => ArDriveMultiSelectBox(
+        visible: !widget.lockMultiSelect &&
+            ArDriveMultiSelect.showsRowCheckbox(
+              selecting: _isMultiSelecting,
+              hovered: _RowHover.of(context),
+              focused: _focusNode.hasFocus && _selectedItem == row,
+            ),
+        width: checkboxSize + 14,
+        child: ArDriveCheckBox(
+          // The table is the Tab stop and Space ticks the chosen row's box,
+          // as in a file manager; a box per row would be a stop per row.
+          inTabOrder: false,
+          checked: isSelected,
+          onChange: (value) {
+            _onChangeItemCheck(
+              row: row,
+              index: index,
+              value: value,
+            );
+          },
         ),
-        checked: isSelected,
-        onChange: (value) {
-          _onChangeItemCheck(
-            row: row,
-            index: index,
-            value: value,
-          );
-        },
       ),
     );
   }
@@ -1012,7 +1388,20 @@ class _ArDriveDataTableState<T extends IndexedItem>
         {...widget.rowsPerPageOptions, _numberOfItemsPerPage}.toList()..sort();
 
     if (total <= options.first) {
-      return const SizedBox.shrink();
+      if (!widget.countOnOnePage || total == 0) return const SizedBox.shrink();
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Align(
+          alignment: Alignment.centerRight,
+          child: Text(
+            (widget.pageRangeText ?? _defaultPageRangeText)(1, total, total),
+            key: const ValueKey('pagination-range'),
+            style: ArDriveTypographyNew.of(context).paragraphNormal(
+              color: ArDriveTheme.of(context).themeData.colorTokens.textMid,
+            ),
+          ),
+        ),
+      );
     }
 
     final firstRow = _selectedPage * _numberOfItemsPerPage + 1;
@@ -1035,6 +1424,18 @@ class _ArDriveDataTableState<T extends IndexedItem>
       onPageSelected: selectPage,
       onRowsPerPageSelected: _onRowsPerPageChosen,
     );
+  }
+
+  /// A row's fill: selected, under the pointer, or none. The list pages'
+  /// rule: a row at rest is flat on the table, so only the rows that mean
+  /// something are filled. A selected row keeps its colour under the
+  /// pointer.
+  Color _rowColour(BuildContext context, {required bool selected}) {
+    final table = ArDriveTheme.of(context).themeData.tableTheme;
+    if (selected) return table.selectedItemColor;
+    return _RowHover.of(context) || _RowHover.menuOpenOf(context)
+        ? table.hoverItemColor
+        : Colors.transparent;
   }
 
   /// The widest [ArDriveDataTable.trailingWidth] over every row, so the
@@ -1071,81 +1472,95 @@ class _ArDriveDataTableState<T extends IndexedItem>
           _onRowTapped(row);
         }
       },
-      onLongPress: () {
-        setState(() {
-          _isMultiSelectingWithLongPress = !_isMultiSelectingWithLongPress;
-        });
+      // Ignored while multi-select is locked: it put the table into
+      // selecting with no boxes to show for it, and every tap on a row then
+      // went to a tick that was refused.
+      onLongPress: widget.lockMultiSelect
+          ? null
+          : () {
+              setState(() {
+                _isMultiSelectingWithLongPress =
+                    !_isMultiSelectingWithLongPress;
+              });
 
-        if (widget.onChangeMultiSelecting != null) {
-          widget.onChangeMultiSelecting!(_isMultiSelecting);
-        }
-      },
+              if (widget.onChangeMultiSelecting != null) {
+                widget.onChangeMultiSelecting!(_isMultiSelecting);
+              }
+            },
       behavior: HitTestBehavior.opaque,
-      child: Row(
-        children: [
-          _multiSelectColumn(false, index: index, row: row),
-          Flexible(
-            child: ArDriveCard(
-              key: ValueKey(row),
-              backgroundColor: (!_isMultiSelecting && _selectedItem == row) ||
-                      multiselect.selectedItems.contains(row)
-                  ? ArDriveTheme.of(context)
-                      .themeData
-                      .tableTheme
-                      .selectedItemColor
-                  : ArDriveTheme.of(context)
-                      .themeData
-                      .colors
-                      .themeBorderDefault
-                      .withOpacity(0.25),
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 15, vertical: 0),
-              content: Row(
-                children: [
-                  if (widget.leading != null)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 16),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(
-                          maxWidth: 40,
-                          maxHeight: 40,
-                        ),
-                        child: widget.leading!.call(row),
-                      ),
-                    ),
-                  ...List.generate(
-                    columns.length,
-                    (index) {
-                      if (!columns[index].isVisible) {
-                        return const SizedBox();
-                      }
-                      return Flexible(
-                        flex: columns[columns[index].index].size,
-                        child: ArDriveClickArea(
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: buildRow[columns[index].index],
+      // The row's long press starts selecting; a tooltip in a cell leaves it
+      // to the row.
+      child: ArDriveTooltipLongPressYields(
+        // A Builder, so the fill reads the hover of the row it is in: this
+        // method's own context is the table's.
+        child: Builder(
+          builder: (context) => Container(
+            key: ValueKey(row),
+            constraints:
+                const BoxConstraints(minHeight: ArDriveDataTable.rowHeight),
+            padding: const EdgeInsets.symmetric(horizontal: _tablePadding),
+            color: _rowColour(
+              context,
+              selected: (!_isMultiSelecting && _selectedItem == row) ||
+                  multiselect.selectedItems.contains(row),
+            ),
+            child: Row(
+              children: [
+                _multiSelectColumn(false, index: index, row: row),
+                Flexible(
+                  child: Padding(
+                    // Nothing on the left: the checkbox column ends 14 from
+                    // its glyph, which is the gap to the content.
+                    padding: const EdgeInsets.only(right: 15),
+                    child: Row(
+                      children: [
+                        if (widget.leading != null)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 16),
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(
+                                maxWidth: 40,
+                                maxHeight: 40,
+                              ),
+                              child: widget.leading!.call(row),
+                            ),
                           ),
+                        ...List.generate(
+                          columns.length,
+                          (index) {
+                            if (!columns[index].isVisible) {
+                              return const SizedBox();
+                            }
+                            return Flexible(
+                              flex: columns[columns[index].index].size,
+                              child: ArDriveClickArea(
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: buildRow[columns[index].index],
+                                ),
+                              ),
+                            );
+                          },
+                          growable: false,
                         ),
-                      );
-                    },
-                    growable: false,
-                  ),
-                  if (widget.trailing != null)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 20),
-                      child: Container(
-                        alignment: Alignment.center,
-                        height: 44,
-                        width: trailingSlot,
-                        child: widget.trailing!.call(row),
-                      ),
+                        if (widget.trailing != null)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 20),
+                            child: Container(
+                              alignment: Alignment.center,
+                              height: 44,
+                              width: trailingSlot,
+                              child: widget.trailing!.call(row),
+                            ),
+                          ),
+                      ],
                     ),
-                ],
-              ),
+                  ),
+                ),
+              ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }
@@ -1167,9 +1582,16 @@ class _ArDriveDataTableState<T extends IndexedItem>
     // a click asked for it, so no frame shows the new rows at the old offset;
     // after the frame when the rows changed during a build.
     _afterBuild(() {
-      if (_scrollController.hasClients) {
+      if (!_scrollController.hasClients) return;
+      final leading = widget.leadingExtent;
+      if (leading == null) {
         _scrollController.jumpTo(0);
+        return;
       }
+      // With a header above the rows, the new page starts at its top, under
+      // the bar: no further than the header collapsed.
+      final top = max(0.0, leading.value - widget.pinnedInset);
+      if (_scrollController.offset > top) _scrollController.jumpTo(top);
     });
     _afterBuild(() => widget.onChangePage?.call(target));
   }
@@ -1200,15 +1622,38 @@ class _ArDriveDataTableState<T extends IndexedItem>
     }
 
     final index = _currentPage.indexOf(row);
-    if (index < 0 || attempt >= 3) {
+    if (index < 0 || attempt >= (widget.leadingExtent == null ? 3 : 40)) {
       _scrollToRow = null;
       return;
     }
 
     final position = _scrollController.position;
-    _scrollController.jumpTo(
-      position.maxScrollExtent * index / max(1, _currentPage.length - 1),
-    );
+    final leading = widget.leadingExtent;
+    final double target;
+    if (leading == null) {
+      target =
+          position.maxScrollExtent * index / max(1, _currentPage.length - 1);
+    } else {
+      // The rows start after the header and the headings; the row's top goes
+      // just under the bar and the pinned headings. A row is at least
+      // [ArDriveDataTable.rowHeight] tall, and the list's own estimate of its
+      // length (the rows it has built, averaged) takes over from the first
+      // guess as it learns how tall they are.
+      final start = leading.value - widget.pinnedInset;
+      var guess = start + index * ArDriveDataTable.rowHeight;
+      if (attempt > 0) {
+        final rows = position.maxScrollExtent +
+            position.viewportDimension -
+            leading.value -
+            _headingsExtent;
+        guess = max(guess, start + rows * index / max(1, _currentPage.length));
+      }
+      // Each try goes on from the last: a row not built yet is further down.
+      target = attempt == 0
+          ? guess
+          : max(guess, position.pixels + position.viewportDimension * 0.9);
+    }
+    _scrollController.jumpTo(target.clamp(0.0, position.maxScrollExtent));
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => _scrollRevealedRowIntoView(attempt + 1),
     );
@@ -1570,7 +2015,7 @@ class _PagerButtonState extends State<_PagerButton> {
           child: Container(
             padding: const EdgeInsets.all(2),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: BorderRadius.circular(ArDriveRadius.control),
               border: Border.all(
                 width: 2,
                 color: _focused ? colorTokens.strokeHigh : Colors.transparent,
@@ -1611,7 +2056,8 @@ class _ArrowFace extends StatelessWidget {
         borderRadius: BorderRadius.circular(4),
       ),
       child: icon(
-        color: enabled ? theme.colors.themeFgDefault : grey,
+        color:
+            enabled ? theme.colorTokens.textHigh : theme.colorTokens.textXLow,
       ),
     );
   }
@@ -1641,22 +2087,23 @@ class _PageFace extends StatelessWidget {
         border: Border.all(
           width: 2,
           color: selected
-              ? theme.colors.themeFgDefault
-              : theme.colors.themeGbMuted,
+              ? theme.colorTokens.textHigh
+              : theme.colorTokens.strokeMid,
         ),
         borderRadius: BorderRadius.circular(4),
         color: selected
-            ? theme.colors.themeFgDefault
+            ? theme.colorTokens.textHigh
             : hovered
                 ? theme.colorTokens.containerL1
                 : null,
       ),
       child: Text(
         '$number',
-        style: ArDriveTypography.body.buttonNormalBold(
+        style: ArDriveTypographyNew.of(context).paragraphNormal(
+          fontWeight: ArFontWeight.bold,
           color: selected
               ? theme.tableTheme.backgroundColor
-              : theme.colors.themeFgDefault,
+              : theme.colorTokens.textHigh,
         ),
       ),
     );
@@ -1708,49 +2155,6 @@ class _RowsPerPagePicker extends StatefulWidget {
 }
 
 class _RowsPerPagePickerState extends State<_RowsPerPagePicker> {
-  final _controller = MenuController();
-  final _focusNodes = <int, FocusNode>{};
-
-  /// Whether the menu was opened from the keyboard, and so takes focus. Not
-  /// when opened with the pointer, where a focused item would show as a
-  /// highlight nothing is hovering.
-  bool _focusOnOpen = false;
-
-  /// Escape, while the menu is open. The menu hears it itself only when
-  /// focus is inside it, which a menu opened with the pointer does not take.
-  bool _onKey(KeyEvent event) {
-    if (event is KeyDownEvent &&
-        event.logicalKey == LogicalKeyboardKey.escape &&
-        _controller.isOpen) {
-      _controller.close();
-      return true;
-    }
-    return false;
-  }
-
-  void _toggle({required bool fromKeyboard}) {
-    if (_controller.isOpen) {
-      _controller.close();
-      return;
-    }
-    _focusOnOpen = fromKeyboard;
-    _controller.open();
-  }
-
-  FocusNode _nodeFor(int option) => _focusNodes.putIfAbsent(
-        option,
-        () => FocusNode(debugLabel: 'rows per page $option'),
-      );
-
-  @override
-  void dispose() {
-    HardwareKeyboard.instance.removeHandler(_onKey);
-    for (final node in _focusNodes.values) {
-      node.dispose();
-    }
-    super.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = ArDriveTheme.of(context).themeData;
@@ -1772,74 +2176,32 @@ class _RowsPerPagePickerState extends State<_RowsPerPagePicker> {
           ),
         ),
         const SizedBox(width: 6),
-        MenuAnchor(
-          controller: _controller,
+        ArDriveChoiceMenu<int>(
           // The menu lines up with the button's face, inside the room its
           // focus ring keeps.
           alignmentOffset: const Offset(4, 0),
-          onClose: () => HardwareKeyboard.instance.removeHandler(_onKey),
-          onOpen: () {
-            HardwareKeyboard.instance.addHandler(_onKey);
-            if (!_focusOnOpen) {
-              return;
-            }
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              _focusNodes[widget.rowsPerPage]?.requestFocus();
-            });
-          },
-          style: MenuStyle(
-            backgroundColor: MaterialStatePropertyAll(
-              theme.dropdownTheme.backgroundColor,
-            ),
-            surfaceTintColor: const MaterialStatePropertyAll(
-              Colors.transparent,
-            ),
-            padding: const MaterialStatePropertyAll(
-              EdgeInsets.symmetric(vertical: 4),
-            ),
-            shape: MaterialStatePropertyAll(
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-            ),
-          ),
-          menuChildren: [
+          debugLabel: 'rows per page',
+          value: widget.rowsPerPage,
+          onSelected: widget.onSelected,
+          choices: [
             for (final option in widget.options)
-              MenuItemButton(
+              ArDriveChoice(
                 key: ValueKey('rows-per-page-$option'),
-                focusNode: _nodeFor(option),
-                onPressed: () => widget.onSelected(option),
-                style: ButtonStyle(
-                  minimumSize: const MaterialStatePropertyAll(Size(112, 40)),
-                  overlayColor: MaterialStatePropertyAll(
-                    theme.dropdownTheme.hoverColor,
-                  ),
-                ),
-                leadingIcon: SizedBox(
-                  width: 16,
-                  child: option == widget.rowsPerPage
-                      ? ArDriveIcons.checkmark(
-                          size: 16,
-                          color: theme.colors.themeFgDefault,
-                        )
-                      : null,
-                ),
-                child: Text(
-                  '$option',
-                  style: ArDriveTypography.body.buttonNormalBold(
-                    color: theme.colors.themeFgDefault,
-                  ),
-                ),
+                value: option,
+                label: '$option',
               ),
           ],
-          builder: (context, controller, child) => _PagerButton(
+          builder: (context, isOpen, toggle) => _PagerButton(
             key: const ValueKey('rows-per-page'),
             label: '${widget.label}: ${widget.rowsPerPage}',
-            onPressed: () => _toggle(fromKeyboard: false),
-            onKeyboardPressed: () => _toggle(fromKeyboard: true),
+            onPressed: () => toggle(),
+            onKeyboardPressed: () => toggle(fromKeyboard: true),
             builder: (context, hovered) => Container(
               height: 32,
               padding: const EdgeInsets.only(left: 10, right: 6),
               decoration: BoxDecoration(
-                border: Border.all(width: 2, color: theme.colors.themeGbMuted),
+                border:
+                    Border.all(width: 2, color: theme.colorTokens.strokeMid),
                 borderRadius: BorderRadius.circular(4),
                 color: hovered ? theme.colorTokens.containerL1 : null,
               ),
@@ -1848,14 +2210,15 @@ class _RowsPerPagePickerState extends State<_RowsPerPagePicker> {
                 children: [
                   Text(
                     '${widget.rowsPerPage}',
-                    style: ArDriveTypography.body.buttonNormalBold(
-                      color: theme.colors.themeFgDefault,
+                    style: ArDriveTypographyNew.of(context).paragraphNormal(
+                      fontWeight: ArFontWeight.bold,
+                      color: theme.colorTokens.textHigh,
                     ),
                   ),
                   const SizedBox(width: 2),
                   ArDriveIcons.carretDown(
                     size: 20,
-                    color: theme.colors.themeFgDefault,
+                    color: theme.colorTokens.textHigh,
                   ),
                 ],
               ),
@@ -1910,21 +2273,58 @@ class _HoverableRow extends StatefulWidget {
 }
 
 class _HoverableRowState extends State<_HoverableRow> {
+  final _menu = ArDriveDropdownController();
   bool _isHovering = false;
+
+  /// A menu in the row is open: the row stays marked while the pointer is on
+  /// the menu. Visual only; the selection is the table's.
+  bool _menuOpen = false;
 
   @override
   Widget build(BuildContext context) {
     return MouseRegion(
       onEnter: (_) => setState(() => _isHovering = true),
       onExit: (_) => setState(() => _isHovering = false),
-      child: ColoredBox(
-        color: _isHovering
-            ? ArDriveTheme.of(context).themeData.colorTokens.containerL1
-            : Colors.transparent,
-        child: widget.child,
+      child: ArDriveRowMenuScope(
+        onOpenChanged: (open) {
+          if (mounted && open != _menuOpen) setState(() => _menuOpen = open);
+        },
+        controller: _menu,
+        child: ArDriveRowRightClick(
+          menu: _menu,
+          child: _RowHover(
+            hovered: _isHovering,
+            menuOpen: _menuOpen,
+            child: widget.child,
+          ),
+        ),
       ),
     );
   }
+}
+
+/// Whether the pointer is on the row: the row's card paints the hover, see
+/// [_ArDriveDataTableState._rowColour].
+class _RowHover extends InheritedWidget {
+  const _RowHover({
+    required this.hovered,
+    required super.child,
+    this.menuOpen = false,
+  });
+
+  final bool hovered;
+  final bool menuOpen;
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_RowHover>()?.hovered ?? false;
+
+  static bool menuOpenOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_RowHover>()?.menuOpen ??
+      false;
+
+  @override
+  bool updateShouldNotify(_RowHover oldWidget) =>
+      hovered != oldWidget.hovered || menuOpen != oldWidget.menuOpen;
 }
 
 /// Tells the second click of a double-click from a click, without holding
@@ -1974,4 +2374,67 @@ class ArDriveDoubleClick<T> {
   }
 
   void dispose() => reset();
+}
+
+/// The column headings, pinned: the card's top, [extent] tall, with its
+/// rounded corners while it is where the card begins and square once it is
+/// over rows scrolling under it.
+class _PinnedHeadingsDelegate extends SliverPersistentHeaderDelegate {
+  _PinnedHeadingsDelegate({
+    required this.extent,
+    required this.color,
+    required this.radius,
+    required this.child,
+  });
+
+  final double extent;
+  final Color color;
+  final double radius;
+  final Widget child;
+
+  @override
+  double get minExtent => extent;
+
+  @override
+  double get maxExtent => extent;
+
+  @override
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) {
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned.fill(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: overlapsContent
+                  ? BorderRadius.zero
+                  : BorderRadius.vertical(top: Radius.circular(radius)),
+            ),
+          ),
+        ),
+        // A pixel under, over the rows' first: where two edges meet at a
+        // fraction of a pixel there is no seam.
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: -1,
+          height: 1,
+          child: ColoredBox(color: color),
+        ),
+        Positioned.fill(child: child),
+      ],
+    );
+  }
+
+  @override
+  bool shouldRebuild(_PinnedHeadingsDelegate old) =>
+      old.extent != extent ||
+      old.color != color ||
+      old.radius != radius ||
+      old.child != child;
 }

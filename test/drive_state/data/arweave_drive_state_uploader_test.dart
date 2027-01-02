@@ -5,10 +5,14 @@ import 'package:ardrive/blocs/upload/upload_cubit.dart' show UploadMethod;
 import 'package:ardrive/drive_state/data/arweave_drive_state_uploader.dart';
 import 'package:ardrive/drive_state/domain/drive_state_creation_service.dart';
 import 'package:ardrive/drive_state/domain/drive_state_entity.dart';
+import 'package:ardrive/drive_state/domain/drive_state_uploader.dart';
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/entities/profile_types.dart';
+import 'package:ardrive/services/arconnect/arconnect_prompt.dart';
 import 'package:ardrive/turbo/services/upload_service.dart';
 import 'package:ardrive/user/user.dart';
 import 'package:arweave/arweave.dart';
+import 'package:arweave/utils.dart' show encodeStringToBase64;
 import 'package:cryptography/cryptography.dart' show SecretKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -81,6 +85,11 @@ void main() {
     when(() => dataItem.sign(any())).thenAnswer((_) async => Uint8List(0));
     when(() => transaction.id).thenReturn('transaction-id');
     when(() => transaction.sign(any())).thenAnswer((_) async {});
+    when(() => dataItem.tags).thenReturn([
+      Tag(encodeStringToBase64('Entity-Type'),
+          encodeStringToBase64('drive-state')),
+    ]);
+    when(() => transaction.tags).thenReturn([]);
 
     when(() => arweave.prepareEntityDataItem(
           any(),
@@ -138,6 +147,10 @@ void main() {
       );
 
       expect(result.isPublished, isTrue);
+      // A publication copies the artifact's tags from here.
+      if (result.txId == 'data-item-id') {
+        expect(result.tags, {'Entity-Type': 'drive-state'});
+      }
       expect(result.txId, 'data-item-id');
 
       verify(() => turboUploadService.postDataItem(
@@ -236,6 +249,91 @@ void main() {
           ));
     });
 
+    ArweaveDriveStateUploader uploaderWith(bool Function() readOnly) =>
+        ArweaveDriveStateUploader(
+          arweave: arweave,
+          turboUploadService: turboUploadService,
+          profileCubit: profileCubit,
+          tabVisibility: tabVisibility,
+          isReadOnly: (driveId) => driveId == 'drive-id' && readOnly(),
+        );
+
+    test(
+        'a drive that turns read-only during the wallet check publishes '
+        'nothing and prepares nothing', () async {
+      var readOnly = false;
+      when(() => profileCubit.logoutIfWalletMismatch()).thenAnswer((_) async {
+        readOnly = true;
+        return false;
+      });
+
+      final result = await uploaderWith(() => readOnly)
+          .publish(artifact(), method: UploadMethod.turbo);
+
+      expect(result.isFailed, isTrue);
+      expect(result.failure, DriveStateUploadFailure.driveReadOnly);
+      verifyNever(() => arweave.prepareEntityDataItem(any(), any(),
+          skipSignature: any(named: 'skipSignature')));
+    });
+
+    for (final method in [UploadMethod.turbo, UploadMethod.ar]) {
+      test(
+          'a drive that turns read-only while signing publishes nothing '
+          '(${method.name})', () async {
+        var readOnly = false;
+        when(() => dataItem.sign(any())).thenAnswer((_) async {
+          readOnly = true;
+          return Uint8List(0);
+        });
+        when(() => transaction.sign(any())).thenAnswer((_) async {
+          readOnly = true;
+        });
+
+        final result = await uploaderWith(() => readOnly)
+            .publish(artifact(), method: method);
+
+        expect(readOnly, isTrue, reason: 'signing ran');
+        expect(result.isFailed, isTrue);
+        expect(result.failure, DriveStateUploadFailure.driveReadOnly);
+        verifyNever(() => turboUploadService.postDataItem(
+              dataItem: any(named: 'dataItem'),
+              wallet: any(named: 'wallet'),
+            ));
+        verifyNever(() => arweave.uploadTx(any(),
+            maxConcurrentUploadCount: any(named: 'maxConcurrentUploadCount'),
+            onTransactionPosted: any(named: 'onTransactionPosted')));
+      });
+    }
+
+    test(
+        'a refusal from preparing is reported as read-only, not waited on '
+        'as a background tab', () async {
+      when(() => profileCubit.isCurrentProfileArConnect())
+          .thenAnswer((_) async => true);
+      when(() => tabVisibility.isTabFocused()).thenReturn(false);
+      when(() => arweave.prepareEntityDataItem(any(), any(),
+              skipSignature: any(named: 'skipSignature')))
+          .thenThrow(const DriveReadOnlyException('drive-id'));
+
+      final result =
+          await uploader.publish(artifact(), method: UploadMethod.turbo);
+
+      expect(result.failure, DriveStateUploadFailure.driveReadOnly);
+      verifyNever(() => tabVisibility.onTabGetsFocusedFuture(any()));
+    });
+
+    test('another drive being read-only changes nothing', () async {
+      final result = await ArweaveDriveStateUploader(
+        arweave: arweave,
+        turboUploadService: turboUploadService,
+        profileCubit: profileCubit,
+        tabVisibility: tabVisibility,
+        isReadOnly: (driveId) => driveId == 'another-drive',
+      ).publish(artifact(), method: UploadMethod.turbo);
+
+      expect(result.isPublished, isTrue);
+    });
+
     test('a wallet switched mid-flow publishes nothing', () async {
       when(() => profileCubit.logoutIfWalletMismatch())
           .thenAnswer((_) async => true);
@@ -247,6 +345,30 @@ void main() {
 
       expect(result.isFailed, isTrue);
       expect(result.reason, contains('wallet changed'));
+      verifyNever(() => arweave.prepareEntityDataItem(any(), any(),
+          skipSignature: any(named: 'skipSignature')));
+      verifyNever(() => turboUploadService.postDataItem(
+            dataItem: any(named: 'dataItem'),
+            wallet: any(named: 'wallet'),
+          ));
+    });
+
+    test('Wander unavailable, then Cancel, publishes nothing and says so',
+        () async {
+      when(() => profileCubit.logoutIfWalletMismatch()).thenThrow(
+        const ArConnectUnavailableException(
+          ArConnectUnavailableReason.noAnswer,
+        ),
+      );
+
+      final result = await uploader.publish(
+        artifact(),
+        method: UploadMethod.turbo,
+      );
+
+      expect(result.isFailed, isTrue);
+      expect(result.reason, contains("Wander didn't answer"));
+      expect(result.reason, contains('nothing was spent'));
       verifyNever(() => arweave.prepareEntityDataItem(any(), any(),
           skipSignature: any(named: 'skipSignature')));
       verifyNever(() => turboUploadService.postDataItem(

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ardrive/core/activity_tracker.dart';
 import 'package:ardrive/components/side_bar.dart';
 import 'package:ardrive/sync/domain/sync_run.dart';
@@ -10,6 +12,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_gen/gen_l10n/app_localizations.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:provider/provider.dart';
 
@@ -41,6 +44,7 @@ void main() {
     SyncTrigger trigger = SyncTrigger.background,
     SyncRunOutcome outcome = SyncRunOutcome.completed,
     String? driveName,
+    int? scopedDriveCount,
     int itemsFound = 0,
     int skippedEntityCount = 0,
     int failedDrives = 0,
@@ -53,6 +57,7 @@ void main() {
         trigger: trigger,
         outcome: outcome,
         driveName: driveName,
+        scopedDriveCount: scopedDriveCount,
         itemsFound: itemsFound,
         skippedEntityCount: skippedEntityCount,
         failedDrives: failedDrives,
@@ -109,6 +114,27 @@ void main() {
     await tester.pump();
   }
 
+  group('while the history is read', () {
+    testWidgets('a spinner stands in, not an empty dialog', (tester) async {
+      final read = Completer<List<SyncRun>>();
+      when(() => preferences.loadSyncHistory()).thenAnswer((_) => read.future);
+
+      await pumpPanel(tester);
+
+      expect(find.byType(ArDriveSpinner), findsOneWidget);
+      expect(find.text('Nothing has synced on this device yet.'), findsNothing);
+
+      read.complete(const []);
+      await tester.pump();
+
+      expect(find.byType(ArDriveSpinner), findsNothing);
+      expect(
+        find.text('Nothing has synced on this device yet.'),
+        findsOneWidget,
+      );
+    });
+  });
+
   group('a wallet that has never synced', () {
     testWidgets('reads as nothing yet, not as an error and not as a blank',
         (tester) async {
@@ -138,7 +164,7 @@ void main() {
         find.text('12 minutes ago · automatic · took 8s'),
         findsOneWidget,
       );
-      expect(find.text('12 new items'), findsOneWidget);
+      expect(find.text('12 items changed'), findsOneWidget);
     });
 
     testWidgets('a sync that changed nothing still says so', (tester) async {
@@ -148,7 +174,7 @@ void main() {
 
       await pumpPanel(tester);
 
-      expect(find.text('Nothing new'), findsOneWidget);
+      expect(find.text('No changes'), findsOneWidget);
     });
 
     testWidgets('a sync of one drive is titled with the drive', (tester) async {
@@ -158,6 +184,32 @@ void main() {
 
       expect(find.text('Family Photos'), findsOneWidget);
       expect(find.text('All drives'), findsNothing);
+    });
+
+    testWidgets('a sync of some drives says how many, not all of them',
+        (tester) async {
+      historyIs([run(scopedDriveCount: 3, itemsFound: 4)]);
+
+      await pumpPanel(tester);
+
+      expect(find.text('3 drives'), findsOneWidget);
+      expect(find.text('All drives'), findsNothing);
+    });
+
+    testWidgets('a sync of one of several drives is singular', (tester) async {
+      historyIs([run(scopedDriveCount: 1)]);
+
+      await pumpPanel(tester);
+
+      expect(find.text('1 drive'), findsOneWidget);
+    });
+
+    testWidgets('one item is singular', (tester) async {
+      historyIs([run(itemsFound: 1)]);
+
+      await pumpPanel(tester);
+
+      expect(find.text('1 item changed'), findsOneWidget);
     });
 
     testWidgets('a sync the user asked for says so', (tester) async {
@@ -191,8 +243,24 @@ void main() {
 
       await pumpPanel(tester);
 
-      expect(find.text('12 new items'), findsOneWidget);
+      expect(find.text('12 items changed'), findsOneWidget);
       expect(find.text('3 items could not be read'), findsOneWidget);
+      // A warning, not a clean result: the title carries the warning status.
+      final title = tester.widget<ArDriveStatusText>(
+        find.ancestor(
+          of: find.text('All drives'),
+          matching: find.byType(ArDriveStatusText),
+        ),
+      );
+      expect(title.type, ArDriveStatusType.warning);
+    });
+
+    testWidgets('a clean run carries no status', (tester) async {
+      historyIs([run(itemsFound: 12)]);
+
+      await pumpPanel(tester);
+
+      expect(find.byType(ArDriveStatusText), findsNothing);
     });
   });
 
@@ -242,12 +310,66 @@ void main() {
 
       await pumpPanel(tester);
 
-      expect(find.text('5 new items'), findsOneWidget);
+      expect(find.text('5 items changed'), findsOneWidget);
       expect(find.text('2 of 5 drives could not be synced'), findsOneWidget);
+      // Behind Show details: raw error text is for support, not the line a
+      // reader acts on.
+      expect(find.text('the gateway said no'), findsNothing);
+      await tester.tap(find.text('Show details'));
+      await tester.pump();
       // Verbatim. A user reading this is a button away from sending the logs
       // beside it to support, and a paraphrase is not something support can
       // search for.
       expect(find.text('the gateway said no'), findsOneWidget);
+      expect(find.text('Hide details'), findsOneWidget);
+
+      await tester.tap(find.text('Hide details'));
+      await tester.pump();
+      expect(find.text('the gateway said no'), findsNothing);
+    });
+
+    testWidgets('a run with no message to show offers no details',
+        (tester) async {
+      historyIs([
+        run(
+          outcome: SyncRunOutcome.failed,
+          errorMessages: const {'': "Instance of 'minified:Xy'"},
+        )
+      ]);
+
+      await pumpPanel(tester);
+
+      expect(find.text('Show details'), findsNothing);
+    });
+
+    testWidgets('leaves out a message that says nothing', (tester) async {
+      // A release build names classes "minified:Xy", so an exception without
+      // its own toString saved "Instance of 'minified:Xy'" here: useless to
+      // the user and to support alike. The outcome line still says it failed.
+      historyIs([
+        run(
+          outcome: SyncRunOutcome.completedWithErrors,
+          itemsFound: 5,
+          failedDrives: 2,
+          totalDrives: 5,
+          errorMessages: const {
+            '': "Instance of 'minified:Xy'",
+            'drive-a': 'Drive A: minified:Ab',
+            'drive-b': 'the gateway said no',
+          },
+        )
+      ]);
+
+      await pumpPanel(tester);
+      await tester.tap(find.text('Show details'));
+      await tester.pump();
+
+      expect(find.text('2 of 5 drives could not be synced'), findsOneWidget);
+      expect(find.text('the gateway said no'), findsOneWidget);
+      // The drive's name is kept; only the part that says nothing goes.
+      expect(find.text('Drive A: Unknown error'), findsOneWidget);
+      expect(find.textContaining('minified:'), findsNothing);
+      expect(find.textContaining('Instance of'), findsNothing);
     });
 
     testWidgets('a sync that could not be done at all says so', (tester) async {
@@ -256,7 +378,7 @@ void main() {
       await pumpPanel(tester);
 
       expect(
-        find.text('This sync could not be done, so nothing was read.'),
+        find.text('This sync stopped with an error. Try syncing again.'),
         findsOneWidget,
       );
     });
@@ -278,13 +400,35 @@ void main() {
 
       await pumpPanel(tester);
 
+      // The error status is on the title, by its icon. The sentence that says
+      // what to do is plain text, not a paragraph of red.
+      final title = tester.widget<ArDriveStatusText>(
+        find.ancestor(
+          of: find.text('All drives'),
+          matching: find.byType(ArDriveStatusText),
+        ),
+      );
+      expect(title.type, ArDriveStatusType.error);
+
       final colorTokens = lightTheme().colorTokens;
       final line = tester.widget<Text>(
-        find.text('This sync could not be done, so nothing was read.'),
+        find.text('This sync stopped with an error. Try syncing again.'),
       );
+      expect(line.style?.color, colorTokens.textMid);
+    });
 
-      expect(line.style?.color, colorTokens.textRed);
-      expect(line.style?.color, isNot(colorTokens.textMid));
+    testWidgets('a stopped sync is a warning', (tester) async {
+      historyIs([run(outcome: SyncRunOutcome.cancelled)]);
+
+      await pumpPanel(tester);
+
+      final title = tester.widget<ArDriveStatusText>(
+        find.ancestor(
+          of: find.text('All drives'),
+          matching: find.byType(ArDriveStatusText),
+        ),
+      );
+      expect(title.type, ArDriveStatusType.warning);
     });
   });
 
@@ -383,7 +527,7 @@ void main() {
 
       expect(find.byType(SyncHistoryPanel), findsOneWidget);
       expect(find.text('All drives'), findsOneWidget);
-      expect(find.text('12 new items'), findsOneWidget);
+      expect(find.text('12 items changed'), findsOneWidget);
       // The record is the whole modal. Nothing from Help came with it - it is
       // no longer the sixth section of a page about support links.
       expect(find.text('Troubleshooting'), findsNothing);
@@ -421,6 +565,39 @@ void main() {
   });
 
   group('and Help points at it rather than carrying it', () {
+    testWidgets('a log export that fails says so in Help', (tester) async {
+      historyIs(const []);
+      await tester.pumpWidget(host(
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showSupportModal(context: context),
+            child: const Text('open'),
+          ),
+        ),
+      ));
+      await tester.pump();
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      // No platform to export to in a test: the export throws.
+      PackageInfo.setMockInitialValues(
+        appName: 'app',
+        packageName: 'package',
+        version: '1.0.0',
+        buildNumber: '1',
+        buildSignature: '',
+      );
+      await tester.tap(find.text('Download logs'));
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      expect(
+          find.text('Couldn\'t export the logs. Try again.'), findsOneWidget);
+      expect(find.byType(PopScope), findsWidgets);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('the Troubleshooting section offers it as a link',
         (tester) async {
       historyIs([run(itemsFound: 12)]);
@@ -441,9 +618,9 @@ void main() {
       expect(find.text('Troubleshooting'), findsOneWidget);
       expect(find.text('Sync history'), findsOneWidget);
       expect(find.byType(SyncHistoryPanel), findsNothing);
-      expect(find.text('12 new items'), findsNothing);
+      expect(find.text('12 items changed'), findsNothing);
       // The log export is still the modal's own action.
-      expect(find.text('Download'), findsOneWidget);
+      expect(find.text('Download logs'), findsOneWidget);
 
       // The modal scrolls, and the link sits below the fold on a default
       // test viewport - tapping it where it is not would hit the page behind.
@@ -454,7 +631,7 @@ void main() {
 
       // And following it lands on the record, drawn over Help.
       expect(find.byType(SyncHistoryPanel), findsOneWidget);
-      expect(find.text('12 new items'), findsOneWidget);
+      expect(find.text('12 items changed'), findsOneWidget);
     });
   });
 }

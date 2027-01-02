@@ -6,7 +6,6 @@ import 'package:ardrive/turbo/utils/get_signature_headers_for_turbo.dart';
 import 'package:ardrive_http/ardrive_http.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:arweave/arweave.dart';
-import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
@@ -182,6 +181,34 @@ void main() async {
       });
     });
 
+    group('getUsdPerGiB method', () {
+      test('reads fiat.usd from the rates', () async {
+        when(() => httpClient.get(url: '$fakeUrl/v1/rates')).thenAnswer(
+          (_) async => ArDriveHTTPResponse(
+            statusCode: HttpStatus.ok,
+            // The shape payment.ardrive.io and payment.services.ar-io.dev
+            // both answer with.
+            data: '{"winc":"15383152772872","fiat":{"eur":68.31,'
+                '"usd":76.032565734816},"adjustments":[],'
+                '"perDataItemFeeWinc":"6225330"}',
+            retryAttempts: 0,
+          ),
+        );
+        expect(await paymentService.getUsdPerGiB(), 76.032565734816);
+      });
+
+      test('throws when the status code is not 200', () async {
+        when(() => httpClient.get(url: '$fakeUrl/v1/rates')).thenAnswer(
+          (_) async => ArDriveHTTPResponse(
+            statusCode: HttpStatus.badGateway,
+            data: '',
+            retryAttempts: 0,
+          ),
+        );
+        expect(paymentService.getUsdPerGiB(), throwsException);
+      });
+    });
+
     group('getPriceForFiat method', () {
       test('should return a PriceForFiat object', () async {
         final result = await paymentService.getPriceForFiat(
@@ -287,90 +314,6 @@ void main() async {
         expect(
           () async => await paymentService.getBalance(wallet: wallet),
           throwsA(isA<ArDriveHTTPException>()),
-        );
-      });
-    });
-
-    group('redeemGift method', () {
-      const fakeGiftCode = 'fakeGiftCode';
-      const email = 'test@test.com';
-
-      when(
-        () => httpClient.get(
-          url:
-              '$fakeUrl/v1/redeem?id=$fakeGiftCode&email=$email&destinationAddress=$walletAddress',
-          responseType: ResponseType.json,
-        ),
-      ).thenAnswer((invocation) => Future.value(
-            ArDriveHTTPResponse(
-              statusCode: HttpStatus.ok,
-              data: {
-                'message': 'Payment receipt redeemed for 1000 winc!',
-                'userBalance': '1000',
-                'userAddress': 'abcdefghijklmnopqrxtuvwxyz123456789ABCDEFGH',
-                'userCreationDate': '2023-05-17T21:46:38.404Z'
-              },
-              retryAttempts: 0,
-            ),
-          ));
-
-      test('should return a new updated balance', () async {
-        final result = await paymentService.redeemGift(
-          email: email,
-          giftCode: fakeGiftCode,
-          destinationAddress: walletAddress,
-        );
-        expect(result, 1000);
-      });
-
-      test('should throw an exception if the request fails', () async {
-        when(
-          () => httpClient.get(
-            url:
-                '$fakeUrl/v1/redeem?id=$fakeGiftCode&email=$email&destinationAddress=$walletAddress',
-            responseType: ResponseType.json,
-          ),
-        ).thenThrow(
-          ArDriveHTTPException(
-            statusCode: 404,
-            retryAttempts: 0,
-            exception: Exception('404'),
-          ),
-        );
-        expect(
-          () async => await paymentService.redeemGift(
-            email: email,
-            giftCode: fakeGiftCode,
-            destinationAddress: walletAddress,
-          ),
-          throwsException,
-        );
-      });
-
-      test(
-          'should throw GiftAlreadyRedeemed if the response contains the already redeemed message',
-          () {
-        when(
-          () => httpClient.get(
-            url:
-                '$fakeUrl/v1/redeem?id=$fakeGiftCode&email=$email&destinationAddress=$walletAddress',
-            responseType: ResponseType.json,
-          ),
-        ).thenThrow(
-          ArDriveHTTPException(
-            statusCode: 400,
-            retryAttempts: 0,
-            exception: Exception('Gift has already been redeemed!'),
-            data: 'Gift has already been redeemed!',
-          ),
-        );
-        expect(
-          () async => await paymentService.redeemGift(
-            email: email,
-            giftCode: fakeGiftCode,
-            destinationAddress: walletAddress,
-          ),
-          throwsA(isA<GiftAlreadyRedeemed>()),
         );
       });
     });

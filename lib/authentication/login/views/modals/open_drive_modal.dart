@@ -5,7 +5,6 @@ import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/app_router_delegate.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive/utils/show_general_dialog.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
@@ -51,7 +50,6 @@ class _OpenDriveModalState extends State<OpenDriveModal> {
   @override
   void initState() {
     super.initState();
-    PlausibleEventTracker.trackPageview(page: PlausiblePageView.openDrivePage);
     _inputFocus.addListener(() {
       if (!_inputFocus.hasFocus && mounted) {
         context.read<OpenDriveCubit>().inputBlurred(_inputController.text);
@@ -160,6 +158,7 @@ class _OpenDriveModalState extends State<OpenDriveModal> {
                     obscureText: true,
                     showObfuscationToggle: true,
                     label: strings.openDriveKeyLabel,
+                    textStyle: ArDriveTypographyNew.of(context).code(),
                     onChanged: (value) =>
                         context.read<OpenDriveCubit>().keyChanged(value),
                     onFieldSubmitted: (_) => _submit(context, state),
@@ -170,6 +169,7 @@ class _OpenDriveModalState extends State<OpenDriveModal> {
                 ],
                 const SizedBox(height: 32),
                 ArDriveButtonNew(
+                  size: ArDriveButtonSize.large,
                   key: const Key('openDriveButton'),
                   text: _buttonText(strings, state),
                   typography: typography,
@@ -218,8 +218,7 @@ class _InputStatus extends StatelessWidget {
   Widget build(BuildContext context) {
     final strings = appLocalizationsOf(context);
     final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
-    final errorColor =
-        ArDriveTheme.of(context).themeData.colors.themeErrorDefault;
+    final errorColor = colorTokens.statusErrorFg;
     final typography = ArDriveTypographyNew.of(context);
 
     Widget line(String text, Color color, {Key? key}) => Text(
@@ -232,8 +231,8 @@ class _InputStatus extends StatelessWidget {
       OpenDriveLookingUp() => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const LinearProgressIndicator(minHeight: 2),
-            const SizedBox(height: 6),
+            const ArDriveLinearProgress(),
+            const SizedBox(height: ArDriveSpacing.xs),
             line(strings.attachDriveLookingUp, colorTokens.textLow),
           ],
         ),
@@ -290,17 +289,18 @@ class _KeyStatus extends StatelessWidget {
   Widget build(BuildContext context) {
     final strings = appLocalizationsOf(context);
     final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
-    final errorColor =
-        ArDriveTheme.of(context).themeData.colors.themeErrorDefault;
+    final errorColor = colorTokens.statusErrorFg;
     final typography = ArDriveTypographyNew.of(context);
 
     if (state.validating) {
-      return const LinearProgressIndicator(minHeight: 2);
+      return const ArDriveLinearProgress();
     }
 
     if (state.keyRejected) {
       return Text(
-        strings.openDriveKeyRejected,
+        state.keyIsFromBeforeChange
+            ? strings.driveLinkFromBeforePasswordChange
+            : strings.openDriveKeyRejected,
         key: const Key('openDriveKeyError'),
         style: typography.paragraphSmall(color: errorColor),
       );

@@ -1,7 +1,10 @@
+import 'package:ardrive/utils/truncate_string.dart';
 import 'package:ardrive/turbo/topup/blocs/crypto_topup/crypto_topup_bloc.dart';
+import 'package:ardrive/turbo/topup/components/turbo_topup_scaffold.dart';
 import 'package:ardrive/turbo/topup/models/crypto_token.dart';
 import 'package:ardrive/turbo/topup/views/crypto_topup/components/network_indicator.dart';
-import 'package:ardrive/turbo/topup/views/crypto_topup/components/wallet_selector_modal.dart';
+import 'package:ardrive/turbo/topup/models/detected_wallet.dart';
+import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -30,124 +33,59 @@ class InlineCryptoPayment extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final themeData = ArDriveTheme.of(context).themeData;
-    final colors = themeData.colors;
-    final colorTokens = themeData.colorTokens;
-    final typography = ArDriveTypographyNew.of(context);
-
     return BlocBuilder<CryptoTopupBloc, CryptoTopupState>(
       builder: (context, state) {
         final showInternalBackButton = _canGoBackInFlow(state);
         final showBackButton =
             showInternalBackButton || onBackToPaymentMethods != null;
 
-        return Stack(
-          children: [
-            Column(
-              children: [
-                // Red top line (ArDrive modal pattern)
-                Container(
-                  height: 6,
-                  decoration: BoxDecoration(
-                    color: colorTokens.containerRed,
-                    borderRadius: const BorderRadius.only(
-                      topLeft: Radius.circular(8),
-                      topRight: Radius.circular(8),
-                    ),
-                  ),
-                ),
-                // Main content
-                Expanded(
-                  child: Container(
-                    color: colors.themeBgCanvas,
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const SizedBox(height: 24), // Space for close button
-
-                          // Token selector
-                          _TokenSelector(
-                            selectedToken: _getSelectedToken(state),
-                            onTokenSelected: (token) {
-                              context
-                                  .read<CryptoTopupBloc>()
-                                  .add(CryptoTopupSelectToken(token));
-                            },
-                          ),
-                          const SizedBox(height: 16),
-
-                          // Wallet connection status
-                          _WalletConnectionSection(
-                            state: state,
-                            fiatAmount: fiatAmount,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                // Footer with back button and continue button
-                Container(
-                  color: colors.themeBgCanvas,
-                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      if (showBackButton)
-                        ArDriveClickArea(
-                          child: GestureDetector(
-                            onTap: () {
-                              if (showInternalBackButton) {
-                                // Go back within crypto flow
-                                context
-                                    .read<CryptoTopupBloc>()
-                                    .add(const CryptoTopupGoBack());
-                              } else if (onBackToPaymentMethods != null) {
-                                // Go back to payment method selection
-                                onBackToPaymentMethods!();
-                              }
-                            },
-                            child: Text(
-                              'Back',
-                              style: typography.paragraphLarge(
-                                fontWeight: ArFontWeight.bold,
-                                color: colors.themeAccentDisabled,
-                              ),
-                            ),
-                          ),
-                        )
-                      else
-                        const SizedBox.shrink(),
-                      if (_isReadyToContinue(state))
-                        SizedBox(
-                          height: 48,
-                          child: ArDriveButton(
-                            text: 'Continue',
-                            onPressed: onContinue,
-                          ),
-                        )
-                      else
-                        const SizedBox.shrink(),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            // Close button in top right
-            if (onCancel != null)
-              Positioned(
-                right: 20,
-                top: 20,
-                child: ArDriveClickArea(
-                  child: GestureDetector(
-                    onTap: onCancel,
-                    child: ArDriveIcons.x(),
-                  ),
-                ),
+        return TurboTopupScaffold(
+          title: appLocalizationsOf(context).turboBuyCredits,
+          onClose: onCancel,
+          canClose: onCancel != null,
+          actions: [
+            if (showBackButton)
+              ModalAction.dismiss(
+                title: appLocalizationsOf(context).back,
+                action: () {
+                  if (showInternalBackButton) {
+                    // Go back within crypto flow
+                    context
+                        .read<CryptoTopupBloc>()
+                        .add(const CryptoTopupGoBack());
+                  } else if (onBackToPaymentMethods != null) {
+                    // Go back to payment method selection
+                    onBackToPaymentMethods!();
+                  }
+                },
               ),
+            if (_isReadyToContinue(state) && onContinue != null)
+              ModalAction(
+                  title: appLocalizationsOf(context).continueEmphasized,
+                  action: onContinue!),
           ],
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Token selector
+              _TokenSelector(
+                selectedToken: _getSelectedToken(state),
+                onTokenSelected: (token) {
+                  context
+                      .read<CryptoTopupBloc>()
+                      .add(CryptoTopupSelectToken(token));
+                },
+              ),
+              const SizedBox(height: 16),
+
+              // Wallet connection status
+              _WalletConnectionSection(
+                state: state,
+                fiatAmount: fiatAmount,
+              ),
+            ],
+          ),
         );
       },
     );
@@ -200,142 +138,96 @@ class _TokenSelector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ArDriveTheme.of(context).themeData.colors;
+    final colors = ArDriveTheme.of(context).themeData.colorTokens;
     final typography = ArDriveTypographyNew.of(context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Pay with',
+          appLocalizationsOf(context).turboPayWith,
           style: typography.paragraphNormal(
             fontWeight: ArFontWeight.semiBold,
-            color: colors.themeFgDefault,
+            color: colors.textHigh,
           ),
         ),
         const SizedBox(height: 8),
         Container(
           decoration: BoxDecoration(
-            border: Border.all(color: colors.themeBorderDefault),
+            border: Border.all(color: colors.strokeMid),
             borderRadius: BorderRadius.circular(8),
           ),
-          child: PopupMenuButton<CryptoToken>(
-            initialValue: selectedToken,
+          child: ArDriveChoiceMenu<CryptoToken>(
+            value: selectedToken,
             onSelected: onTokenSelected,
-            offset: const Offset(0, 48),
-            constraints: const BoxConstraints(minWidth: 280),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(8),
-            ),
-            itemBuilder: (context) => [
-              // Base L2 tokens (fast, low fees)
-              _buildTokenMenuItem(context, CryptoToken.ethBase),
-              _buildTokenMenuItem(context, CryptoToken.usdcBase),
-              // Solana
-              _buildTokenMenuItem(context, CryptoToken.sol),
-              // Ethereum L1 tokens (slower, higher fees)
-              _buildTokenMenuItem(context, CryptoToken.ethL1),
-              _buildTokenMenuItem(context, CryptoToken.usdcEth),
+            matchButtonWidth: true,
+            alignmentOffset: const Offset(0, 4),
+            debugLabel: 'token',
+            choices: [
+              // Base L2 tokens (fast, low fees), Solana, then Ethereum L1
+              // tokens (slower, higher fees).
+              for (final token in const [
+                CryptoToken.ethBase,
+                CryptoToken.usdcBase,
+                CryptoToken.sol,
+                CryptoToken.ethL1,
+                CryptoToken.usdcEth,
+              ])
+                ArDriveChoice(
+                  value: token,
+                  label: token.displayName,
+                  icon: _TokenIcon(token: token, size: 24),
+                ),
             ],
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              child: Row(
-                children: [
-                  // Only show token icon if a token is selected
-                  if (selectedToken != null) ...[
-                    _TokenIcon(token: selectedToken!),
-                    const SizedBox(width: 12),
-                  ],
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          selectedToken?.displayName ?? 'Select token',
-                          style: typography.paragraphNormal(
-                            fontWeight: ArFontWeight.semiBold,
-                            color: selectedToken != null
-                                ? colors.themeFgDefault
-                                : colors.themeFgMuted,
-                          ),
-                        ),
-                        if (selectedToken != null)
+            builder: (context, isOpen, toggle) => ArDriveChoiceButton(
+              toggle: toggle,
+              semanticLabel: appLocalizationsOf(context).turboPayWith,
+              semanticValue: selectedToken?.displayName,
+              builder: (context, hovered, focused) => Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                child: Row(
+                  children: [
+                    // Only show token icon if a token is selected
+                    if (selectedToken != null) ...[
+                      _TokenIcon(token: selectedToken!),
+                      const SizedBox(width: 12),
+                    ],
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
                           Text(
-                            selectedToken!.networkDisplayName,
-                            style: typography.paragraphSmall(
-                              color: colors.themeFgMuted,
+                            selectedToken?.displayName ??
+                                appLocalizationsOf(context).turboSelectToken,
+                            style: typography.paragraphNormal(
+                              fontWeight: ArFontWeight.semiBold,
+                              color: selectedToken != null
+                                  ? colors.textHigh
+                                  : colors.textMid,
                             ),
                           ),
-                      ],
+                          if (selectedToken != null)
+                            Text(
+                              selectedToken!.networkDisplayName,
+                              style: typography.paragraphSmall(
+                                color: colors.textMid,
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
-                  ),
-                  Icon(
-                    Icons.keyboard_arrow_down,
-                    color: colors.themeFgMuted,
-                  ),
-                ],
+                    Icon(
+                      Icons.keyboard_arrow_down,
+                      color: colors.textMid,
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
         ),
       ],
-    );
-  }
-
-  PopupMenuItem<CryptoToken> _buildTokenMenuItem(
-    BuildContext context,
-    CryptoToken token,
-  ) {
-    final colors = ArDriveTheme.of(context).themeData.colors;
-    final typography = ArDriveTypographyNew.of(context);
-
-    // ARIO tokens have no fees
-    final isNoFees = token == CryptoToken.arioAO ||
-        token == CryptoToken.arioAOViaEth ||
-        token == CryptoToken.arioBase;
-
-    return PopupMenuItem<CryptoToken>(
-      value: token,
-      child: Row(
-        children: [
-          _TokenIcon(token: token, size: 32),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Row(
-              children: [
-                Text(
-                  token.displayName,
-                  style: typography.paragraphNormal(
-                    fontWeight: ArFontWeight.semiBold,
-                    color: colors.themeFgDefault,
-                  ),
-                ),
-                if (isNoFees) ...[
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: colors.themeBgSubtle,
-                      borderRadius: BorderRadius.circular(4),
-                      border: Border.all(color: colors.themeBorderDefault),
-                    ),
-                    child: Text(
-                      'No Turbo fee',
-                      style: typography.caption(
-                        fontWeight: ArFontWeight.semiBold,
-                        color: colors.themeFgMuted,
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
     );
   }
 }
@@ -352,7 +244,7 @@ class _WalletConnectionSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ArDriveTheme.of(context).themeData.colors;
+    final colors = ArDriveTheme.of(context).themeData.colorTokens;
     final typography = ArDriveTypographyNew.of(context);
 
     // Token selection state - need to select token first
@@ -411,39 +303,27 @@ class _WalletConnectionSection extends StatelessWidget {
     }
 
     // Loading state
-    return const Center(child: CircularProgressIndicator());
+    return const Padding(
+      padding: EdgeInsets.all(16),
+      child: Center(child: ArDriveSpinner(size: ArDriveSpinnerSize.large)),
+    );
   }
 
   Widget _buildSelectTokenPrompt(
     BuildContext context,
-    ArDriveColors colors,
+    ArDriveColorTokens colors,
     ArdriveTypographyNew typography,
   ) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: colors.themeBgSubtle,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.info_outline, color: colors.themeFgMuted, size: 20),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              'Select a token above to see pricing and connect your wallet.',
-              style: typography.paragraphSmall(color: colors.themeFgMuted),
-            ),
-          ),
-        ],
-      ),
+    return ArDriveNotice(
+      type: ArDriveNoticeType.info,
+      message: appLocalizationsOf(context).turboSelectTokenHint,
     );
   }
 
   Widget _buildWalletConnectSection(
     BuildContext context,
     CryptoTopupWalletConnection walletState,
-    ArDriveColors colors,
+    ArDriveColorTokens colors,
     ArdriveTypographyNew typography,
   ) {
     final bloc = context.read<CryptoTopupBloc>();
@@ -455,55 +335,40 @@ class _WalletConnectionSection extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: colors.themeBgSubtle,
+        color: colors.containerRaised,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: colors.themeBorderDefault),
+        border: Border.all(color: colors.strokeMid),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Connect wallet',
+            appLocalizationsOf(context).turboConnectWalletTitle,
             style: typography.paragraphNormal(
               fontWeight: ArFontWeight.semiBold,
-              color: colors.themeFgDefault,
+              color: colors.textHigh,
             ),
           ),
           const SizedBox(height: 4),
           Text(
-            _getWalletSubtitle(walletType),
+            _getWalletSubtitle(context, walletType),
             style: typography.paragraphSmall(
-              color: colors.themeFgMuted,
+              color: colors.textMid,
             ),
           ),
           const SizedBox(height: 16),
 
           // Show network switching message if applicable
           if (walletState.isSwitchingNetwork) ...[
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: colors.themeInfoSubtle,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
+            ArDriveNotice(
+              type: ArDriveNoticeType.info,
+              content: Row(
                 children: [
-                  SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: colors.themeInfoFb,
-                    ),
-                  ),
+                  ArDriveSpinner(color: colors.iconMid),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
-                      'Switching network in your wallet...',
-                      style: typography.paragraphSmall(
-                        color: colors.themeInfoFb,
-                      ),
-                    ),
+                        appLocalizationsOf(context).turboSwitchingInWallet),
                   ),
                 ],
               ),
@@ -513,38 +378,20 @@ class _WalletConnectionSection extends StatelessWidget {
 
           // Arweave uses existing ArConnect
           if (walletType == WalletType.arweave) ...[
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: colors.themeBgSubtle,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: colors.themeBorderDefault),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.check_circle,
-                      color: colors.themeFgMuted, size: 20),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      'Using your connected ArConnect wallet',
-                      style: typography.paragraphSmall(
-                        color: colors.themeFgDefault,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+            ArDriveNotice(
+              type: ArDriveNoticeType.success,
+              message: appLocalizationsOf(context).turboUsingArConnect,
             ),
             const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: ArDriveButton(
-                text: 'Continue with ArConnect',
-                onPressed: () {
-                  bloc.add(const CryptoTopupConnectWallet());
-                },
-              ),
+            ArDriveButtonNew(
+              typography: ArDriveTypographyNew.of(context),
+              variant: ButtonVariant.primary,
+              size: ArDriveButtonSize.large,
+              maxWidth: double.infinity,
+              text: appLocalizationsOf(context).turboContinueArConnect,
+              onPressed: () {
+                bloc.add(const CryptoTopupConnectWallet());
+              },
             ),
           ] else ...[
             // Show wallet grid for Ethereum/Solana
@@ -563,27 +410,9 @@ class _WalletConnectionSection extends StatelessWidget {
           // Error message
           if (walletState.error != null && !walletState.isSwitchingNetwork) ...[
             const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: colors.themeErrorSubtle,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.error_outline,
-                      color: colors.themeErrorDefault, size: 20),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      walletState.error!,
-                      style: typography.paragraphSmall(
-                        color: colors.themeErrorDefault,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+            ArDriveNotice(
+              type: ArDriveNoticeType.error,
+              message: walletState.error!,
             ),
           ],
         ],
@@ -616,21 +445,22 @@ class _WalletConnectionSection extends StatelessWidget {
     return [];
   }
 
-  String _getWalletSubtitle(WalletType walletType) {
+  String _getWalletSubtitle(BuildContext context, WalletType walletType) {
+    final strings = appLocalizationsOf(context);
     switch (walletType) {
       case WalletType.ethereum:
-        return 'Choose your Ethereum wallet';
+        return strings.turboChooseEthereum;
       case WalletType.solana:
-        return 'Choose your Solana wallet';
+        return strings.turboChooseSolana;
       case WalletType.arweave:
-        return 'Connect with ArConnect';
+        return strings.turboConnectArConnect;
     }
   }
 
   Widget _buildQuoteSection(
     BuildContext context,
     CryptoTopupAmountEntry amountState,
-    ArDriveColors colors,
+    ArDriveColorTokens colors,
     ArdriveTypographyNew typography,
   ) {
     final quote = amountState.quote;
@@ -638,9 +468,9 @@ class _WalletConnectionSection extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: colors.themeBgSubtle,
+        color: colors.containerRaised,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: colors.themeBorderDefault),
+        border: Border.all(color: colors.strokeMid),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -648,21 +478,19 @@ class _WalletConnectionSection extends StatelessWidget {
           // Connected wallet
           Row(
             children: [
-              Icon(Icons.check_circle, color: colors.themeFgMuted, size: 16),
+              Icon(Icons.check_circle, color: colors.textMid, size: 16),
               const SizedBox(width: 8),
               Text(
-                'Wallet connected',
+                appLocalizationsOf(context).turboWalletConnected,
                 style: typography.paragraphSmall(
-                  color: colors.themeFgDefault,
+                  color: colors.textHigh,
                   fontWeight: ArFontWeight.semiBold,
                 ),
               ),
               const Spacer(),
               Text(
                 _truncateAddress(amountState.walletAddress),
-                style: typography.paragraphSmall(
-                  color: colors.themeFgMuted,
-                ),
+                style: typography.code(color: colors.textMid),
               ),
             ],
           ),
@@ -673,14 +501,14 @@ class _WalletConnectionSection extends StatelessWidget {
           // Quote details
           if (quote != null) ...[
             _QuoteRow(
-              label: 'You pay',
+              label: appLocalizationsOf(context).turboYouPay,
               value: quote.formattedTokenAmount,
               colors: colors,
               typography: typography,
             ),
             const SizedBox(height: 8),
             _QuoteRow(
-              label: 'You receive',
+              label: appLocalizationsOf(context).turboYouReceive,
               value: quote.formattedCredits,
               colors: colors,
               typography: typography,
@@ -688,7 +516,7 @@ class _WalletConnectionSection extends StatelessWidget {
             if (amountState.token.requiresGasEstimation) ...[
               const SizedBox(height: 8),
               _QuoteRow(
-                label: 'Est. network fee',
+                label: appLocalizationsOf(context).turboNetworkFee,
                 value:
                     '~\$${amountState.gasEstimateUsd?.toStringAsFixed(2) ?? '0.00'}',
                 colors: colors,
@@ -700,7 +528,7 @@ class _WalletConnectionSection extends StatelessWidget {
             const Center(
               child: Padding(
                 padding: EdgeInsets.all(16),
-                child: CircularProgressIndicator(),
+                child: ArDriveSpinner(size: ArDriveSpinnerSize.large),
               ),
             ),
           ],
@@ -708,27 +536,10 @@ class _WalletConnectionSection extends StatelessWidget {
           // Balance warning
           if (!amountState.hasSufficientBalance && quote != null) ...[
             const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: colors.themeWarningSubtle,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.warning_amber,
-                      color: colors.themeWarningFg, size: 20),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Insufficient balance. You have ${amountState.balance.displayBalance}',
-                      style: typography.paragraphSmall(
-                        color: colors.themeWarningFg,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+            ArDriveNotice(
+              type: ArDriveNoticeType.warning,
+              message: appLocalizationsOf(context)
+                  .turboInsufficientBalance(amountState.balance.displayBalance),
             ),
           ],
         ],
@@ -739,7 +550,7 @@ class _WalletConnectionSection extends StatelessWidget {
   Widget _buildWalletNotInstalledSection(
     BuildContext context,
     CryptoTopupWalletNotInstalled walletState,
-    ArDriveColors colors,
+    ArDriveColorTokens colors,
     ArdriveTypographyNew typography,
   ) {
     final walletName = walletState.walletType == WalletType.ethereum
@@ -748,47 +559,14 @@ class _WalletConnectionSection extends StatelessWidget {
             ? 'Phantom'
             : 'Wallet';
 
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: colors.themeBgSubtle,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: colors.themeWarningMuted),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.warning_amber, color: colors.themeWarningFg, size: 20),
-              const SizedBox(width: 8),
-              Text(
-                '$walletName not detected',
-                style: typography.paragraphNormal(
-                  fontWeight: ArFontWeight.semiBold,
-                  color: colors.themeWarningFg,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Text(
-            'Please install $walletName browser extension to continue.',
-            style: typography.paragraphSmall(color: colors.themeFgMuted),
-          ),
-          const SizedBox(height: 16),
-          SizedBox(
-            width: double.infinity,
-            child: ArDriveButton(
-              style: ArDriveButtonStyle.secondary,
-              text: 'Install $walletName',
-              onPressed: () {
-                _openInstallUrl(walletState.walletType);
-              },
-            ),
-          ),
-        ],
-      ),
+    return ArDriveNotice(
+      type: ArDriveNoticeType.warning,
+      title: appLocalizationsOf(context).turboNotDetected(walletName),
+      message: appLocalizationsOf(context).turboInstallExtension(walletName),
+      actionLabel: appLocalizationsOf(context).turboInstallNamed(walletName),
+      onAction: () {
+        _openInstallUrl(walletState.walletType);
+      },
     );
   }
 
@@ -807,7 +585,7 @@ class _WalletConnectionSection extends StatelessWidget {
   Widget _buildAOConnectSignatureSection(
     BuildContext context,
     CryptoTopupAOConnectSignature signatureState,
-    ArDriveColors colors,
+    ArDriveColorTokens colors,
     ArdriveTypographyNew typography,
   ) {
     final bloc = context.read<CryptoTopupBloc>();
@@ -815,63 +593,46 @@ class _WalletConnectionSection extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: colors.themeBgSubtle,
+        color: colors.containerRaised,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: colors.themeBorderDefault),
+        border: Border.all(color: colors.strokeMid),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Sign message',
+            appLocalizationsOf(context).turboSignMessage,
             style: typography.paragraphNormal(
               fontWeight: ArFontWeight.semiBold,
-              color: colors.themeFgDefault,
+              color: colors.textHigh,
             ),
           ),
           const SizedBox(height: 12),
           Text(
-            'To use ARIO tokens from your Ethereum wallet, please sign a message to verify your identity.',
-            style: typography.paragraphSmall(color: colors.themeFgMuted),
+            appLocalizationsOf(context).turboSignMessageBody,
+            style: typography.paragraphSmall(color: colors.textMid),
           ),
           const SizedBox(height: 16),
-          SizedBox(
-            width: double.infinity,
-            child: ArDriveButton(
-              text: signatureState.isSigningMessage
-                  ? 'Signing...'
-                  : 'Sign message',
-              isDisabled: signatureState.isSigningMessage,
-              onPressed: () {
-                bloc.add(const CryptoTopupAOConnectSignatureRequested());
-              },
-            ),
+          ArDriveButtonNew(
+            typography: ArDriveTypographyNew.of(context),
+            variant: ButtonVariant.primary,
+            size: ArDriveButtonSize.large,
+            maxWidth: double.infinity,
+            text: signatureState.isSigningMessage
+                ? appLocalizationsOf(context).turboSigning
+                : appLocalizationsOf(context).turboSignMessage,
+            isDisabled: signatureState.isSigningMessage,
+            onPressed: () {
+              bloc.add(const CryptoTopupAOConnectSignatureRequested());
+            },
           ),
           if (signatureState.error != null) ...[
             const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: colors.themeErrorSubtle,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.error_outline,
-                      color: colors.themeErrorDefault, size: 20),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      signatureState.isUserRejected
-                          ? 'Signature rejected. Please try again.'
-                          : signatureState.error!,
-                      style: typography.paragraphSmall(
-                        color: colors.themeErrorDefault,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+            ArDriveNotice(
+              type: ArDriveNoticeType.error,
+              message: signatureState.isUserRejected
+                  ? appLocalizationsOf(context).turboSignatureRejected
+                  : signatureState.error!,
             ),
           ],
         ],
@@ -882,95 +643,60 @@ class _WalletConnectionSection extends StatelessWidget {
   Widget _buildNetworkSwitchSection(
     BuildContext context,
     CryptoTopupNetworkSwitch networkState,
-    ArDriveColors colors,
+    ArDriveColorTokens colors,
     ArdriveTypographyNew typography,
   ) {
     final bloc = context.read<CryptoTopupBloc>();
     final requiredNetworkName = getNetworkName(networkState.requiredChainId);
     final currentNetworkName = getNetworkName(networkState.currentChainId);
 
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: colors.themeBgSubtle,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: colors.themeWarningMuted),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.swap_horiz, color: colors.themeWarningFg, size: 20),
-              const SizedBox(width: 8),
-              Text(
-                'Switch network',
-                style: typography.paragraphNormal(
-                  fontWeight: ArFontWeight.semiBold,
-                  color: colors.themeWarningFg,
-                ),
-              ),
-            ],
-          ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ArDriveNotice(
+          type: ArDriveNoticeType.warning,
+          title: appLocalizationsOf(context).turboSwitchNetwork,
+          message: appLocalizationsOf(context)
+              .turboSwitchFromTo(currentNetworkName, requiredNetworkName),
+        ),
+        const SizedBox(height: 16),
+        ArDriveButtonNew(
+          typography: ArDriveTypographyNew.of(context),
+          variant: ButtonVariant.primary,
+          size: ArDriveButtonSize.large,
+          maxWidth: double.infinity,
+          text: networkState.isSwitching
+              ? appLocalizationsOf(context).turboSwitching
+              : appLocalizationsOf(context)
+                  .turboSwitchToNetwork(requiredNetworkName),
+          isDisabled: networkState.isSwitching,
+          onPressed: () {
+            bloc.add(CryptoTopupNetworkSwitchRequested(
+                networkState.requiredChainId));
+          },
+        ),
+        if (networkState.error != null) ...[
           const SizedBox(height: 12),
-          Text(
-            'Please switch from $currentNetworkName to $requiredNetworkName to continue.',
-            style: typography.paragraphSmall(color: colors.themeFgMuted),
+          ArDriveNotice(
+            type: ArDriveNoticeType.error,
+            message: networkState.error!,
           ),
-          const SizedBox(height: 16),
-          SizedBox(
-            width: double.infinity,
-            child: ArDriveButton(
-              text: networkState.isSwitching
-                  ? 'Switching...'
-                  : 'Switch to $requiredNetworkName',
-              isDisabled: networkState.isSwitching,
-              onPressed: () {
-                bloc.add(CryptoTopupNetworkSwitchRequested(
-                    networkState.requiredChainId));
-              },
-            ),
-          ),
-          if (networkState.error != null) ...[
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: colors.themeErrorSubtle,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.error_outline,
-                      color: colors.themeErrorDefault, size: 20),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      networkState.error!,
-                      style: typography.paragraphSmall(
-                        color: colors.themeErrorDefault,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
         ],
-      ),
+      ],
     );
   }
 
   String _truncateAddress(String address) {
     if (address.length < 10) return address;
-    return '${address.substring(0, 6)}...${address.substring(address.length - 4)}';
+    return shortenId(address);
   }
 }
 
 class _QuoteRow extends StatelessWidget {
   final String label;
   final String value;
-  final ArDriveColors colors;
+  final ArDriveColorTokens colors;
   final ArdriveTypographyNew typography;
   final bool isMuted;
 
@@ -990,14 +716,14 @@ class _QuoteRow extends StatelessWidget {
         Text(
           label,
           style: typography.paragraphNormal(
-            color: isMuted ? colors.themeFgMuted : colors.themeFgDefault,
+            color: isMuted ? colors.textMid : colors.textHigh,
           ),
         ),
         Text(
           value,
           style: typography.paragraphNormal(
             fontWeight: isMuted ? ArFontWeight.book : ArFontWeight.semiBold,
-            color: isMuted ? colors.themeFgMuted : colors.themeFgDefault,
+            color: isMuted ? colors.textMid : colors.textHigh,
           ),
         ),
       ],
@@ -1019,7 +745,7 @@ class _WalletGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ArDriveTheme.of(context).themeData.colors;
+    final colors = ArDriveTheme.of(context).themeData.colorTokens;
     final typography = ArDriveTypographyNew.of(context);
 
     return Wrap(
@@ -1043,7 +769,7 @@ class _WalletGridItem extends StatelessWidget {
   final DetectedWallet wallet;
   final bool isConnecting;
   final VoidCallback onTap;
-  final ArDriveColors colors;
+  final ArDriveColorTokens colors;
   final ArdriveTypographyNew typography;
 
   const _WalletGridItem({
@@ -1065,9 +791,9 @@ class _WalletGridItem extends StatelessWidget {
           width: 100,
           padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
           decoration: BoxDecoration(
-            color: colors.themeBgSurface,
+            color: colors.containerRaised,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: colors.themeBorderDefault),
+            border: Border.all(color: colors.strokeMid),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1082,14 +808,8 @@ class _WalletGridItem extends StatelessWidget {
                 ),
                 child: Center(
                   child: isConnecting
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
+                      // White on the wallet's brand colour, below.
+                      ? const ArDriveSpinner(color: Colors.white)
                       : Text(
                           wallet.displayName.substring(0, 1).toUpperCase(),
                           style: const TextStyle(
@@ -1106,7 +826,7 @@ class _WalletGridItem extends StatelessWidget {
                 wallet.displayName,
                 style: typography.paragraphSmall(
                   fontWeight: ArFontWeight.semiBold,
-                  color: colors.themeFgDefault,
+                  color: colors.textHigh,
                 ),
                 textAlign: TextAlign.center,
                 maxLines: 1,
@@ -1116,9 +836,9 @@ class _WalletGridItem extends StatelessWidget {
               if (wallet.isInstalled) ...[
                 const SizedBox(height: 2),
                 Text(
-                  'Detected',
+                  appLocalizationsOf(context).turboDetected,
                   style: typography.caption(
-                    color: colors.themeSuccessDefault,
+                    color: colors.statusSuccessFg,
                   ),
                 ),
               ],
@@ -1129,6 +849,7 @@ class _WalletGridItem extends StatelessWidget {
     );
   }
 
+  // The wallets' own brand colours, not ArDrive's.
   Color _getWalletColor() {
     switch (wallet.id) {
       case 'metamask':
@@ -1148,7 +869,7 @@ class _WalletGridItem extends StatelessWidget {
       case 'walletconnect':
         return const Color(0xFF3B99FC); // WalletConnect blue
       default:
-        return colors.themeFgMuted;
+        return colors.textMid;
     }
   }
 }
@@ -1201,6 +922,7 @@ class _TokenIcon extends StatelessWidget {
         style: TextStyle(
           fontSize: size * 0.35,
           fontWeight: FontWeight.bold,
+          // On the token's brand colour, below.
           color: Colors.white,
         ),
       ),
@@ -1219,6 +941,7 @@ class _TokenIcon extends StatelessWidget {
     };
   }
 
+  // The tokens' own brand colours, not ArDrive's.
   Color _getTokenColor(CryptoToken token) {
     return switch (token) {
       CryptoToken.arioAO ||

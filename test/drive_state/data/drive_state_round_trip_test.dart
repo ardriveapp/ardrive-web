@@ -1,6 +1,9 @@
 import 'dart:convert';
 
+import 'dart:io';
 import 'package:ardrive/arns/utils/parse_assigned_names_from_string.dart';
+import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/drive_state/domain/drive_state_format_version.dart';
 import 'package:ardrive/drive_state/data/drive_state_discovery.dart';
 import 'package:ardrive/drive_state_sqlite/artifact_sink.dart';
@@ -18,6 +21,7 @@ import 'package:ardrive/services/license/license_service.dart';
 import 'package:ardrive/services/license/license_state.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:arweave/arweave.dart';
+import 'package:arweave/utils.dart' as utils;
 import 'package:cryptography/cryptography.dart' show AesGcm, SecretKey;
 // `isNull` / `isNotNull` are matchers here, not SQL expression builders.
 import 'package:drift/drift.dart' hide isNotNull, isNull;
@@ -59,7 +63,7 @@ void main() {
 
   /// A file whose metadata was revised after it was created: the newest
   /// revision is the one the file list must resolve its transactions from.
-  const revisedFileId = 'revised-file-id';
+  const revisedFileId = '5d2b3c1e-7a4f-4b8e-9c0d-1e2f3a4b5c6d';
   const firstMetadataTxId = 'revised-file-metadata-tx-1';
   const firstDataTxId = 'revised-file-data-tx-1';
   const latestMetadataTxId = 'revised-file-metadata-tx-2';
@@ -382,6 +386,11 @@ void main() {
       publishArtifact({
     String drive = driveId,
     DriveStateProtection? protection,
+    sqlite.ArtifactRowKeys? rowKeys,
+
+    /// The `Drive-Key-Id` the artifact is tagged with: the key it is sealed
+    /// under, when not the original.
+    String? sealedUnderKeyId,
   }) async {
     // The payload is a SQLite database, built the way the producer builds it,
     // so this round trip exercises the real container rather than a fixture's
@@ -392,6 +401,7 @@ void main() {
       producer: 'ArDrive-App/test',
       sink: await createArtifactSink('round-trip-$drive'),
       blockEnd: await _watermark(producerDb, drive),
+      rowKeys: rowKeys,
     );
 
     final sealed = await codec.seal(
@@ -421,6 +431,7 @@ void main() {
           if (envelope.isEncrypted) EntityTag.cipher: Cipher.aes256,
           if (envelope.isEncrypted)
             EntityTag.cipherIv: envelope.cipherIvAsBase64!,
+          if (sealedUnderKeyId != null) EntityTag.driveKeyId: sealedUnderKeyId,
         },
         minedAtHeight: artifact.blockEnd,
       ),
@@ -1355,6 +1366,366 @@ void main() {
   // same producer database, which also demonstrates that the export is
   // scoped to the drive it was asked for.
   // =====================================================================
+  /// docs/ArweaveFS.md, "Drive key versions": each row's key id travels as
+  /// `Drive-Key-Id` in its custom tags and its contents' file key as
+  /// `dataKey` in its custom metadata, and comes back out into the columns.
+  group('a drive whose password changed', () {
+    // Letters, so a test can tell an id from its capitals.
+    const newerId = '3a3b3c3d-3333-4333-8333-33333333333e';
+    const otherId = '44444444-4444-4444-8444-444444444444';
+    final newerBytes = List<int>.filled(32, 9);
+    late DriveKeyRing producerRing;
+    late DriveStateProtection sealedUnderNewer;
+    late DriveStateProtection reader;
+
+    Future<DriveKeyRing> ringWith(List<DriveKeyVersion> extra) async =>
+        DriveKeyRing.stored(
+          current: DriveKeyVersion(newerId, newerBytes),
+          earlier: [
+            DriveKeyVersion(originalDriveKeyId, await driveKey.extractBytes()),
+            ...extra,
+          ],
+        );
+
+    /// The revised file's newest details under the newer key, its contents
+    /// still under the original; the nested folder renamed under the newer
+    /// key. The licensed file carries a stale `Drive-Key-Id` tag an older
+    /// build stored, under no key id of its own.
+    Future<void> changePassword() async {
+      for (final sql in [
+        "UPDATE folder_entries SET driveKeyId = '$newerId' "
+            "WHERE id = '$nestedFolderId'",
+        "UPDATE folder_revisions SET driveKeyId = '$newerId' "
+            "WHERE folderId = '$nestedFolderId'",
+        "UPDATE file_entries SET driveKeyId = '$newerId', "
+            "dataDriveKeyId = 'original' WHERE id = '$revisedFileId'",
+        "UPDATE file_revisions SET driveKeyId = '$newerId', "
+            "dataDriveKeyId = 'original' "
+            "WHERE metadataTxId = '$latestMetadataTxId'",
+        'UPDATE file_entries SET customGQLTags = '
+            "'[{\"name\":\"Topic\",\"value\":\"x\"},"
+            "{\"name\":\"Drive-Key-Id\",\"value\":\"$otherId\"}]' "
+            "WHERE id = '$licensedFileId'",
+      ]) {
+        await producerDb.customStatement(sql);
+      }
+    }
+
+    setUp(() async {
+      producerRing = await ringWith(const []);
+      sealedUnderNewer = DriveStateProtection.forDrive(
+        privacy: DrivePrivacyTag.private,
+        driveKey: SecretKey(newerBytes),
+      ).protection!;
+      reader = DriveStateProtection.forDrive(
+        privacy: DrivePrivacyTag.private,
+        driveKey: SecretKey(newerBytes),
+        ring: producerRing,
+      ).protection!;
+      await changePassword();
+    });
+
+    Future<DriveStateImportResult> publishAndRead({
+      sqlite.ArtifactRowKeys? rowKeys,
+      DriveStateProtection? readWith,
+      String? sealedUnderKeyId = newerId,
+    }) async {
+      final artifact = await publishArtifact(
+        protection: sealedUnderNewer,
+        rowKeys: rowKeys ?? _RingKeys(producerRing),
+        sealedUnderKeyId: sealedUnderKeyId,
+      );
+      return importer.import(
+        candidate: artifact.candidate,
+        body: artifact.body,
+        protection: readWith ?? reader,
+        expectedOwnerAddress: ownerAddress,
+      );
+    }
+
+    test('each row comes back under the key it was written with', () async {
+      final result = await publishAndRead();
+      expect(result.outcome, DriveStateOutcome.used, reason: result.detail);
+
+      final folder = await (consumerDb.select(consumerDb.folderEntries)
+            ..where((f) => f.id.equals(nestedFolderId)))
+          .getSingle();
+      expect(folder.driveKeyId, newerId);
+
+      final file = await (consumerDb.select(consumerDb.fileEntries)
+            ..where((f) => f.id.equals(revisedFileId)))
+          .getSingle();
+      expect(file.driveKeyId, newerId);
+      expect(file.dataDriveKeyId, originalDriveKeyId);
+
+      final revisions = await (consumerDb.select(consumerDb.fileRevisions)
+            ..where((f) => f.fileId.equals(revisedFileId)))
+          .get();
+      final newest =
+          revisions.singleWhere((r) => r.metadataTxId == latestMetadataTxId);
+      final first =
+          revisions.singleWhere((r) => r.metadataTxId == firstMetadataTxId);
+      expect((newest.driveKeyId, newest.dataDriveKeyId),
+          (newerId, originalDriveKeyId));
+      expect((first.driveKeyId, first.dataDriveKeyId), (null, null));
+
+      final folderRevision =
+          await (consumerDb.select(consumerDb.folderRevisions)
+                ..where((f) => f.folderId.equals(nestedFolderId)))
+              .getSingle();
+      expect(folderRevision.driveKeyId, newerId);
+    });
+
+    test('the custom fields come back as they were, the stale tag dropped',
+        () async {
+      final producerFile = await (producerDb.select(producerDb.fileEntries)
+            ..where((f) => f.id.equals(revisedFileId)))
+          .getSingle();
+      await publishAndRead();
+
+      final file = await (consumerDb.select(consumerDb.fileEntries)
+            ..where((f) => f.id.equals(revisedFileId)))
+          .getSingle();
+      expect(file.customGQLTags, producerFile.customGQLTags);
+      expect(file.customJsonMetadata, producerFile.customJsonMetadata);
+
+      final decorated = await (consumerDb.select(consumerDb.fileEntries)
+            ..where((f) => f.id.equals(licensedFileId)))
+          .getSingle();
+      expect(decorated.customGQLTags, '[{"name":"Topic","value":"x"}]');
+      expect(decorated.driveKeyId, isNull);
+    });
+
+    test(
+        'the artifact carries the key id as a tag and the contents key as '
+        'dataKey, as the chain does', () async {
+      final artifact = await sqlite.exportDriveState(
+        producerDb,
+        driveId: driveId,
+        producer: 'ArDrive-App/test',
+        sink: await createArtifactSink('peek'),
+        blockEnd: 900,
+        rowKeys: _RingKeys(producerRing),
+      );
+      final dir = Directory.systemTemp.createTempSync('peek');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/a.sqlite')
+        ..writeAsBytesSync(artifact.bytes);
+      await producerDb
+          .customStatement('ATTACH DATABASE ? AS peek', [file.path]);
+      addTearDown(() => producerDb.customStatement('DETACH DATABASE peek'));
+
+      final row = await producerDb.customSelect(
+        'SELECT customGQLTags, customJsonMetadata FROM peek.file_entries '
+        'WHERE id = ?',
+        variables: [const Variable<String>(revisedFileId)],
+      ).getSingle();
+      final tags = jsonDecode(row.read<String>('customGQLTags')) as List;
+      expect(
+          tags, contains(equals({'name': 'Drive-Key-Id', 'value': newerId})));
+      final metadata =
+          jsonDecode(row.read<String>('customJsonMetadata')) as Map;
+      final expected =
+          await ArDriveCrypto().deriveFileKey(driveKey, revisedFileId);
+      expect(metadata['dataKey'],
+          utils.encodeBytesToBase64(await expected.extractBytes()));
+
+      final untouched = await producerDb.customSelect(
+        'SELECT customGQLTags, customJsonMetadata FROM peek.folder_entries '
+        'WHERE id = ?',
+        variables: [const Variable<String>(rootFolderId)],
+      ).getSingle();
+      expect(untouched.readNullable<String>('customGQLTags'), isNull);
+      expect(untouched.readNullable<String>('customJsonMetadata'), isNull);
+    });
+
+    test('a producer without the keys refuses rather than drop the ids',
+        () async {
+      await expectLater(
+        publishArtifact(protection: sealedUnderNewer, rowKeys: null),
+        throwsA(isA<sqlite.ArtifactExportRefused>().having((e) => e.reason,
+            'reason', sqlite.ArtifactExportRefusal.keysUnavailable)),
+      );
+    });
+
+    test('a row under a key the producer lacks refuses the export', () async {
+      await producerDb
+          .customStatement("UPDATE folder_entries SET driveKeyId = '$otherId' "
+              "WHERE id = '$nestedFolderId'");
+      await expectLater(
+        publishArtifact(
+          protection: sealedUnderNewer,
+          rowKeys: _RingKeys(producerRing),
+        ),
+        throwsA(isA<sqlite.ArtifactExportRefused>().having((e) => e.reason,
+            'reason', sqlite.ArtifactExportRefusal.keysUnavailable)),
+      );
+    });
+
+    test('an artifact tagged in capitals opens as its lowercase id', () async {
+      final result =
+          await publishAndRead(sealedUnderKeyId: newerId.toUpperCase());
+      expect(result.outcome, DriveStateOutcome.used, reason: result.detail);
+    });
+
+    test('a reader without the key the artifact names reads nothing', () async {
+      final result = await publishAndRead(sealedUnderKeyId: otherId);
+      expect(result.outcome, DriveStateOutcome.decryptFailed);
+      expect(await consumerDb.select(consumerDb.fileEntries).get(), isEmpty);
+    });
+
+    test(
+        'a reader without a key a row names reads nothing, so the drive '
+        'syncs from its transactions', () async {
+      // The producer holds a third key and wrote the folder under it.
+      producerRing =
+          await ringWith([DriveKeyVersion(otherId, List.filled(32, 5))]);
+      await producerDb
+          .customStatement("UPDATE folder_entries SET driveKeyId = '$otherId' "
+              "WHERE id = '$nestedFolderId'");
+
+      final result = await publishAndRead(
+        readWith: DriveStateProtection.forDrive(
+          privacy: DrivePrivacyTag.private,
+          driveKey: SecretKey(newerBytes),
+          ring: await ringWith(const []),
+        ).protection!,
+      );
+      expect(result.outcome, DriveStateOutcome.decryptFailed);
+      expect(await consumerDb.select(consumerDb.fileEntries).get(), isEmpty);
+    });
+
+    test('contents under a key no ring key makes are recorded unmatched',
+        () async {
+      // The producer's ring has a key the reader's lacks, and the file's
+      // contents are under it; its details are under the newest key.
+      producerRing =
+          await ringWith([DriveKeyVersion(otherId, List.filled(32, 5))]);
+      await producerDb.customStatement(
+          "UPDATE file_entries SET dataDriveKeyId = '$otherId' "
+          "WHERE id = '$revisedFileId'");
+
+      final result = await publishAndRead();
+      expect(result.outcome, DriveStateOutcome.used, reason: result.detail);
+      final file = await (consumerDb.select(consumerDb.fileEntries)
+            ..where((f) => f.id.equals(revisedFileId)))
+          .getSingle();
+      expect(file.dataDriveKeyId, 'unmatched');
+    });
+
+    test("a folder's own dataKey stays in its custom metadata, unread",
+        () async {
+      const own = '{"dataKey":"not-a-file-key","colour":"red"}';
+      await producerDb.customStatement(
+          "UPDATE folder_entries SET customJsonMetadata = '$own' "
+          "WHERE id = '$nestedFolderId'");
+
+      final result = await publishAndRead();
+      expect(result.outcome, DriveStateOutcome.used, reason: result.detail);
+      final folder = await (consumerDb.select(consumerDb.folderEntries)
+            ..where((f) => f.id.equals(nestedFolderId)))
+          .getSingle();
+      expect(folder.customJsonMetadata, own);
+      expect(folder.driveKeyId, newerId);
+    });
+
+    test('a row stored as under the original key carries no tag', () async {
+      await producerDb.customStatement(
+          "UPDATE folder_entries SET driveKeyId = '$originalDriveKeyId' "
+          "WHERE id = '$nestedFolderId'");
+      final artifact = await sqlite.exportDriveState(
+        producerDb,
+        driveId: driveId,
+        producer: 'ArDrive-App/test',
+        sink: await createArtifactSink('original'),
+        blockEnd: 900,
+        rowKeys: _RingKeys(producerRing),
+      );
+      final dir = Directory.systemTemp.createTempSync('original');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/a.sqlite')
+        ..writeAsBytesSync(artifact.bytes);
+      await producerDb
+          .customStatement('ATTACH DATABASE ? AS orig', [file.path]);
+      addTearDown(() => producerDb.customStatement('DETACH DATABASE orig'));
+
+      final row = await producerDb.customSelect(
+        'SELECT customGQLTags FROM orig.folder_entries WHERE id = ?',
+        variables: [const Variable<String>(nestedFolderId)],
+      ).getSingle();
+      expect(row.readNullable<String>('customGQLTags'), isNull);
+    });
+
+    test('stored custom tags this device cannot read refuse the export',
+        () async {
+      await producerDb.customStatement(
+          "UPDATE folder_entries SET customGQLTags = '{\"Drive-Key-Id\":1}' "
+          "WHERE id = '$nestedFolderId'");
+      await expectLater(
+        publishArtifact(
+          protection: sealedUnderNewer,
+          rowKeys: _RingKeys(producerRing),
+        ),
+        throwsA(isA<sqlite.ArtifactExportRefused>().having((e) => e.reason,
+            'reason', sqlite.ArtifactExportRefusal.keysUnavailable)),
+      );
+    });
+
+    test("a private page's catalog carries neither the tag nor dataKey",
+        () async {
+      // A stale copy too, which the catalog drops like any other.
+      await producerDb
+          .customStatement('UPDATE file_entries SET customJsonMetadata = '
+              "'{\"dataKey\":\"stale\"}' WHERE id = '$licensedFileId'");
+      final artifact = await sqlite.exportDriveState(
+        producerDb,
+        driveId: driveId,
+        producer: 'ArDrive-App/test',
+        sink: await createArtifactSink('page'),
+        blockEnd: 900,
+        scope: const sqlite.ArtifactScope(rootFolderId),
+      );
+      final dir = Directory.systemTemp.createTempSync('page');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/a.sqlite')
+        ..writeAsBytesSync(artifact.bytes);
+      await producerDb
+          .customStatement('ATTACH DATABASE ? AS page', [file.path]);
+      addTearDown(() => producerDb.customStatement('DETACH DATABASE page'));
+
+      for (final table in [
+        'folder_entries',
+        'file_entries',
+        'folder_revisions',
+        'file_revisions',
+        'drive_revisions',
+      ]) {
+        final rows = await producerDb
+            .customSelect('SELECT customGQLTags AS t, customJsonMetadata AS m '
+                'FROM page.$table')
+            .get();
+        expect(rows, isNotEmpty, reason: table);
+        for (final row in rows) {
+          final both = '${row.readNullable<String>('t')}'
+              '${row.readNullable<String>('m')}';
+          expect(both, isNot(contains('Drive-Key-Id')), reason: table);
+          expect(both, isNot(contains('dataKey')), reason: table);
+        }
+      }
+    });
+
+    test('an artifact with no tag opens with the original key', () async {
+      final artifact = await publishArtifact(rowKeys: _RingKeys(producerRing));
+      final result = await importer.import(
+        candidate: artifact.candidate,
+        body: artifact.body,
+        protection: reader,
+        expectedOwnerAddress: ownerAddress,
+      );
+      expect(result.outcome, DriveStateOutcome.used, reason: result.detail);
+    });
+  });
+
   group('drive shapes', () {
     Future<FolderWithContents> openDrive(String drive, String folder) =>
         consumerDb.driveDao
@@ -1560,4 +1931,21 @@ Future<int> _watermark(Database db, String driveId) async {
     variables: [Variable<String>(driveId)],
   ).getSingle();
   return row.readNullable<int>('lastBlockHeight') ?? 0;
+}
+
+/// The producer's ring, as `DriveWriteKey` gives it to an export.
+class _RingKeys implements sqlite.ArtifactRowKeys {
+  _RingKeys(this.ring);
+  final DriveKeyRing ring;
+
+  @override
+  bool holds(String keyId) => ring.byId(keyId) != null;
+
+  @override
+  Future<String?> dataKey(String fileId, String keyId) async {
+    final version = ring.byId(keyId);
+    if (version == null) return null;
+    final key = await ArDriveCrypto().deriveFileKey(version.key, fileId);
+    return utils.encodeBytesToBase64(await key.extractBytes());
+  }
 }

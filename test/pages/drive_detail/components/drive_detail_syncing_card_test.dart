@@ -160,6 +160,43 @@ void main() {
     );
   }
 
+  testWidgets(
+      'on a desktop it takes the room it is given; the page sets the gaps',
+      (tester) async {
+    await tester.binding.setSurfaceSize(desktopSize);
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    whenListen(
+      syncCubit,
+      syncStates.stream,
+      initialState: SyncInProgress(trigger: SyncTrigger.background),
+    );
+
+    // A parent that sets only the most it may take, so the card's own height
+    // shows rather than being forced to fit.
+    await tester.pumpWidget(host(
+      Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 400),
+          child: const DriveDetailSyncingCard(),
+        ),
+      ),
+      size: desktopSize,
+    ));
+    await tester.pump();
+
+    final card = find
+        .descendant(
+          of: find.byType(DriveDetailSyncingCard),
+          matching: find.byType(ArDriveCard),
+        )
+        .first;
+    // 400 to fill: the gap under it is the page's, not the card's.
+    expect(tester.getSize(card).height, 400);
+
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a background sync is named, not spun at', (tester) async {
     await pumpSyncing(
       tester,
@@ -419,7 +456,7 @@ void main() {
     // content now, so an overflow here is a real regression and must fail.
     expect(tester.takeException(), isNull);
 
-    expect(find.text('Drive not synced'), findsOneWidget);
+    expect(find.text("This drive isn't synced on this device"), findsOneWidget);
     expect(find.widgetWithText(ArDriveButtonNew, 'Sync this drive'),
         findsOneWidget);
 
@@ -475,13 +512,13 @@ void main() {
 
       expect(find.text('Nothing found yet'), findsOneWidget);
       expect(
-        find.textContaining('The sync finished, but nothing for this drive'),
+        find.text('A new drive can take a few minutes to appear on Arweave.'),
         findsOneWidget,
       );
 
       // Not the card that was already acted on, and not the button that was
       // already pressed.
-      expect(find.text('Drive not synced'), findsNothing);
+      expect(find.text("This drive isn't synced on this device"), findsNothing);
       expect(find.widgetWithText(ArDriveButtonNew, 'Sync this drive'),
           findsNothing);
       expect(find.text('Check again'), findsOneWidget);
@@ -494,7 +531,8 @@ void main() {
 
       await pumpCard(tester, syncFoundNothing: false);
 
-      expect(find.text('Drive not synced'), findsOneWidget);
+      expect(
+          find.text("This drive isn't synced on this device"), findsOneWidget);
       expect(find.widgetWithText(ArDriveButtonNew, 'Sync this drive'),
           findsOneWidget);
       expect(find.text('Nothing found yet'), findsNothing);
@@ -527,7 +565,7 @@ void main() {
 
       expect(find.text('Nothing found yet'), findsOneWidget);
       expect(find.text('Check again'), findsOneWidget);
-      expect(find.text('Drive not synced'), findsNothing);
+      expect(find.text("This drive isn't synced on this device"), findsNothing);
 
       await tester.pumpWidget(const SizedBox());
     });
@@ -683,7 +721,7 @@ void main() {
         ),
       );
 
-      expect(find.text('Reading 340 files...'), findsOneWidget);
+      expect(find.text('Read 340 updates'), findsOneWidget);
       expect(find.text('Reading the drive history...'), findsNothing);
 
       await tester.pumpWidget(const SizedBox());
@@ -730,7 +768,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 1100));
 
         expect(tester.takeException(), isNull);
-        final finder = find.text('Reading 12,345 files...');
+        final finder = find.text('Read 12,345 updates');
         expect(finder, findsOneWidget);
         expect(tester.getTopLeft(finder).dx, greaterThanOrEqualTo(0));
         expect(tester.getBottomRight(finder).dx, lessThanOrEqualTo(320.0));

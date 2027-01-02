@@ -1,34 +1,16 @@
-import 'package:ardrive/components/copy_button.dart';
+import 'package:ardrive/pages/drive_detail/components/hover_widget.dart';
+import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 
-/// A read-only field holding one artifact of a share handover, with its own
-/// copy affordance.
+/// One artifact of a share handover - a link or an access key - in a
+/// [ArDriveCopyField], with the app's translations for its messages.
 ///
-/// The link and the key are copied one at a time, on purpose - a private file
+/// The link and the key are copied one at a time, on purpose: a private file
 /// is handed over as two artifacts meant to travel through different channels.
-///
-/// ## Why [isSecret] masks by default
-///
-/// The recipient typing an access key gets an obscured field
-/// (`shared_file_locked_view.dart`). The sharer handing that key out used to
-/// get it rendered in full, which is backwards: **typing a key is a private
-/// act, but handing one over is the moment a screen is most likely to be
-/// shared, recorded or screenshotted.** Anything that carries key material -
-/// the key itself, or a link with the key embedded - is masked here until the
-/// sharer deliberately reveals it.
-///
-/// Masking never blocks the common path: Copy puts [text] on the clipboard, not
-/// what the field displays, so it works while the field is showing dots.
-///
-/// ## Why the controller lives here
-///
-/// [text] is the whole input. An earlier version took a controller and left
-/// each dialog to fill it from a bloc listener, which silently broke for any
-/// cubit that reached its success state synchronously: a listener does not fire
-/// for the state a bloc is already in, so the field rendered empty. Owning the
-/// controller means the field always shows what it was given.
-class CopyableShareArtifact extends StatefulWidget {
+/// Anything carrying key material - the key, or a link with the key in it - is
+/// [isSecret], and starts masked until the sharer reveals it.
+class CopyableShareArtifact extends StatelessWidget {
   const CopyableShareArtifact({
     super.key,
     required this.label,
@@ -36,6 +18,12 @@ class CopyableShareArtifact extends StatefulWidget {
     required this.copyLabel,
     required this.revealLabel,
     this.isSecret = false,
+    this.alignsWithSecret = false,
+    this.isKey = false,
+    this.onShowQrCode,
+    this.qrFocusNode,
+    this.copyLabelWidth,
+    this.reservesQrSlot = false,
   });
 
   final String label;
@@ -48,121 +36,58 @@ class CopyableShareArtifact extends StatefulWidget {
   /// The accessible name of the reveal control, which is icon-only.
   final String revealLabel;
 
-  /// Whether this artifact carries key material, and so starts masked behind
-  /// a reveal toggle.
+  /// Whether this artifact carries key material.
   final bool isSecret;
 
-  @override
-  State<CopyableShareArtifact> createState() => _CopyableShareArtifactState();
-}
+  /// Whether a secret is shown with this artifact, so the two fields keep the
+  /// same width.
+  final bool alignsWithSecret;
 
-class _CopyableShareArtifactState extends State<CopyableShareArtifact> {
-  /// The reveal control's footprint, reserved on every row.
-  ///
-  /// Only a secret has something to reveal, but the slot is held open either
-  /// way: without it, the field beside a reveal button is narrower than the one
-  /// without, so a dialog showing a link above a key rendered two boxes of
-  /// visibly different widths.
-  static const _revealSlotWidth = 36.0;
+  /// Whether this artifact is an access key on its own, which is drawn in
+  /// monospace so every character can be told apart. A link stays in the
+  /// body face, key in it or not: it reads as an address to open, not as
+  /// characters to check one by one.
+  final bool isKey;
 
-  late final TextEditingController _controller =
-      TextEditingController(text: widget.text);
+  /// Opens the artifact's QR code, as an icon button after Copy. Null for an
+  /// artifact that is not a link: a key is never put in a code of its own.
+  final VoidCallback? onShowQrCode;
 
-  bool _isRevealed = false;
+  /// Lets a host put keyboard focus back on the QR control after its code is
+  /// closed.
+  final FocusNode? qrFocusNode;
 
-  @override
-  void didUpdateWidget(covariant CopyableShareArtifact oldWidget) {
-    super.didUpdateWidget(oldWidget);
+  /// See [ArDriveCopyField.copyLabelWidth].
+  final double? copyLabelWidth;
 
-    if (oldWidget.text != widget.text) {
-      _controller.text = widget.text;
-
-      // A revealed secret stays revealed only for as long as it is the same
-      // secret. Ticking "include the key in the link" swaps a keyless link for
-      // one that carries the key, and that new value must not inherit the
-      // previous one's revealed state.
-      _isRevealed = false;
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
+  /// Keeps the QR control's room when this artifact has none: the access key,
+  /// above or below a link that has one, so their fields end together.
+  final bool reservesQrSlot;
 
   @override
   Widget build(BuildContext context) {
-    final typography = ArDriveTypographyNew.of(context);
-    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
-    final isMasked = widget.isSecret && !_isRevealed;
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Expanded(
-          child: ArDriveTextFieldNew(
-            // [ArDriveTextFieldNew] copies `obscureText` into its own state in
-            // `initState` and never syncs it again, so toggling the property
-            // on a mounted field does nothing. The key forces a fresh one -
-            // the same trick, for the same reason, that the file share dialog
-            // uses on its checkbox. Safe here because the field is read only
-            // and its value lives on the controller, so a remount loses
-            // nothing.
-            key: ValueKey(isMasked),
-            label: widget.label,
-            controller: _controller,
-            isEnabled: false,
-            obscureText: isMasked,
-            // Deliberately not the field's own `showObfuscationToggle`: it
-            // renders inside the decoration of a disabled field, which
-            // swallows the tap, so the mask could never be lifted. Asserted by
-            // `test/components/copyable_share_artifact_test.dart`.
-            showObfuscationToggle: false,
-          ),
-        ),
-        const SizedBox(width: 8),
-        SizedBox(
-          width: _revealSlotWidth,
-          child: widget.isSecret
-              // Material's `IconButton` rather than the `GestureDetector` +
-              // `ArDriveClickArea` pair used elsewhere: this control has no
-              // visible label, so it needs the keyboard focus and the announced
-              // name that a raw gesture detector does not provide.
-              ? IconButton(
-                  icon: isMasked
-                      ? ArDriveIcons.eyeClosed(color: colorTokens.textMid)
-                      : ArDriveIcons.eyeOpen(color: colorTokens.textMid),
-                  onPressed: () => setState(() => _isRevealed = !_isRevealed),
-                  tooltip: widget.revealLabel,
-                  splashRadius: 18,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: _revealSlotWidth,
-                    height: _revealSlotWidth,
-                  ),
-                )
-              : null,
-        ),
-        const SizedBox(width: 12),
-        CopyButton(
-          positionX: 4,
-          positionY: 40,
-          showCopyText: true,
-          text: widget.text,
-          child: Text(
-            widget.copyLabel,
-            style: typography
-                .paragraphNormal(
-                  fontWeight: ArFontWeight.semiBold,
-                  color: colorTokens.textMid,
-                )
-                .copyWith(
-                  decoration: TextDecoration.underline,
-                ),
-          ),
-        ),
-      ],
+    final localizations = appLocalizationsOf(context);
+    return ArDriveCopyField(
+      label: label,
+      text: text,
+      copyLabel: copyLabel,
+      copiedLabel: localizations.copied,
+      copyFailedLabel: localizations.couldNotCopy,
+      revealLabel: revealLabel,
+      isSecret: isSecret,
+      alignsWithSecret: alignsWithSecret,
+      isMonospace: isKey,
+      copyLabelWidth: copyLabelWidth,
+      reservesTrailingSlot: reservesQrSlot,
+      trailing: onShowQrCode == null
+          ? null
+          : ArDriveIconButton(
+              tooltip: localizations.qrCode,
+              // The reveal eye's size, which this sits beside.
+              icon: ArDriveIcons.qrCode(size: ArDriveCopyField.trailingWidth),
+              focusNode: qrFocusNode,
+              onPressed: onShowQrCode,
+            ),
     );
   }
 }

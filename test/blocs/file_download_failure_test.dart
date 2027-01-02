@@ -1,4 +1,5 @@
 import 'package:ardrive/blocs/file_download/file_download_cubit.dart';
+import 'package:ardrive/core/crypto/stored_encoding.dart';
 import 'package:ardrive/components/file_download_dialog.dart';
 import 'package:ardrive/download/ardrive_downloader.dart';
 import 'package:ardrive/download/download_exceptions.dart';
@@ -14,10 +15,10 @@ import 'package:flutter_test/flutter_test.dart';
 class MockFileDownloadCubit extends MockCubit<FileDownloadState>
     implements FileDownloadCubit {}
 
-/// The warning triangle, which only the failures that really are alarming are
-/// allowed to wear.
+/// The error notice, which only the failures that really are alarming are
+/// allowed to carry.
 final Finder _alertIcon = find.byWidgetPredicate(
-  (widget) => widget is ArDriveIcon && widget.icon == ArDriveIconsData.triangle,
+  (widget) => widget is ArDriveNotice && widget.type == ArDriveNoticeType.error,
 );
 
 /// What the user is told when a download fails.
@@ -88,6 +89,19 @@ void main() {
           ),
         ),
         FileDownloadFailureReason.integrityCheckFailed,
+      );
+    });
+
+    test(
+        'a file stored gzipped that does not unpack is named as one that '
+        'cannot be opened', () {
+      expect(
+        classifyDownloadError(
+          const StoredEncodingException(
+            'the file is marked gzip but its data is not a gzip stream',
+          ),
+        ),
+        FileDownloadFailureReason.fileCannotBeOpened,
       );
     });
 
@@ -199,11 +213,22 @@ void main() {
       // check every time, so the retryable dialog would be an invitation to
       // download them for ever.
       expect(find.text('Try again'), findsNothing);
-      expect(find.text('OK'), findsOneWidget);
+      expect(find.text('Close'), findsOneWidget);
       expect(find.textContaining('nothing was saved'), findsOneWidget);
       // Corrupted bytes are not a routine transport hiccup, and the modal has
-      // to look like it: same alert treatment as the post-save verdict.
+      // to look like it: the same error notice as the post-save verdict.
       expect(_alertIcon, findsOneWidget);
+    });
+
+    testWidgets(
+        'a file that cannot be unpacked is not offered a retry, and says '
+        'nothing was saved', (tester) async {
+      await pumpFailure(tester, FileDownloadFailureReason.fileCannotBeOpened);
+
+      expect(find.text("This file can't be opened"), findsOneWidget);
+      expect(find.text('Try again'), findsNothing);
+      expect(find.text('Close'), findsOneWidget);
+      expect(find.textContaining('Nothing was saved'), findsOneWidget);
     });
 
     testWidgets(
@@ -217,7 +242,7 @@ void main() {
       expect(find.text('Try again'), findsNothing);
       expect(find.textContaining('from the beginning'), findsOneWidget);
       // A dropped connection is an inconvenience, not an alarm. Spending the
-      // alert icon here would spend it everywhere.
+      // error notice here would spend it everywhere.
       expect(_alertIcon, findsNothing);
     });
   });

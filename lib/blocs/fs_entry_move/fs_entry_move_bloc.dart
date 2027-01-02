@@ -1,10 +1,13 @@
 import 'dart:async';
 
 import 'package:ardrive/blocs/blocs.dart';
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/entities/entities.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/locked_drives/domain/drive_write_failure.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
+import 'package:ardrive/services/arconnect/arconnect_prompt.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 import 'package:ardrive/turbo/services/upload_service.dart';
@@ -13,6 +16,7 @@ import 'package:arweave/arweave.dart';
 import 'package:bloc_concurrency/bloc_concurrency.dart';
 import 'package:drift/drift.dart';
 import 'package:equatable/equatable.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_bloc/flutter_bloc.dart';
 // ignore: depend_on_referenced_packages
 import 'package:platform/platform.dart';
@@ -29,6 +33,13 @@ class FsEntryMoveBloc extends Bloc<FsEntryMoveEvent, FsEntryMoveState> {
   final DriveDao _driveDao;
   final ProfileCubit _profileCubit;
   final ArDriveCrypto _crypto;
+
+  /// The folder last moved to in each drive, until the app is reloaded:
+  /// filing many things into one deep folder starts there each time.
+  static final _lastDestinations = <String, String>{};
+
+  @visibleForTesting
+  static void forgetDestinations() => _lastDestinations.clear();
 
   FsEntryMoveBloc({
     required this.driveId,
@@ -55,14 +66,24 @@ class FsEntryMoveBloc extends Bloc<FsEntryMoveEvent, FsEntryMoveState> {
 
     on<FsEntryMoveEvent>(
       (event, emit) async {
-        if (await _profileCubit.logoutIfWalletMismatch()) {
-          emit(const FsEntryMoveWalletMismatch());
+        // Only before moving: browsing folders is a read, and checking means
+        // asking Wander, which a locked Wander answers with its unlock prompt.
+        final writes =
+            event is FsEntryMoveSubmit || event is FsEntryMoveSkipConflicts;
+        try {
+          if (writes && await _profileCubit.logoutIfWalletMismatch()) {
+            emit(const FsEntryMoveWalletMismatch());
+            return;
+          }
+        } on ArConnectUnavailableException catch (e) {
+          // Wander couldn't be reached and the person chose Cancel. Nothing
+          // moved: the folder stays in view, to try again or close.
+          logger.w('Could not check the wallet before moving: $e');
           return;
         }
 
         if (event is FsEntryMoveInitial) {
-          final drive = await _driveDao.driveById(driveId: driveId).getSingle();
-          await loadFolder(folderId: drive.rootFolderId, emit: emit);
+          await loadFolder(folderId: await _startFolderId(), emit: emit);
         }
 
         if (event is FsEntryMoveSubmit) {
@@ -82,11 +103,13 @@ class FsEntryMoveBloc extends Bloc<FsEntryMoveEvent, FsEntryMoveState> {
                 parentFolder: folderInView,
                 showHiddenItems: event.showHiddenItems,
               );
+              _lastDestinations[driveId] = folderInView.id;
               emit(const FsEntryMoveSuccess());
             } catch (err, stacktrace) {
               logger.e('Error moving items', err, stacktrace);
               emit(FsEntryMoveFailure(
                 isPaymentError: err is TurboPaymentRequiredException,
+                reason: DriveWriteFailure.of(err),
               ));
             }
           } else {
@@ -115,11 +138,13 @@ class FsEntryMoveBloc extends Bloc<FsEntryMoveEvent, FsEntryMoveState> {
               profile: profile,
               showHiddenItems: event.showHiddenItems,
             );
+            _lastDestinations[driveId] = folderInView.id;
             emit(const FsEntryMoveSuccess());
           } catch (err, stacktrace) {
             logger.e('Error moving items', err, stacktrace);
             emit(FsEntryMoveFailure(
               isPaymentError: err is TurboPaymentRequiredException,
+              reason: DriveWriteFailure.of(err),
             ));
           }
         }
@@ -134,6 +159,47 @@ class FsEntryMoveBloc extends Bloc<FsEntryMoveEvent, FsEntryMoveState> {
       },
       transformer: restartable(),
     );
+  }
+
+  /// Where the dialog opens: the folder last moved to in this drive, else the
+  /// folder the items are in, else the drive's root.
+  Future<String> _startFolderId() async {
+    final drive = await _driveDao.driveById(driveId: driveId).getSingle();
+    final candidates = [
+      _lastDestinations[driveId],
+      _parentOf(_selectedItems.firstOrNull),
+    ];
+    for (final folderId in candidates) {
+      if (folderId != null && await _canStartIn(folderId, drive.rootFolderId)) {
+        return folderId;
+      }
+    }
+    return drive.rootFolderId;
+  }
+
+  static String? _parentOf(ArDriveDataTableItem? item) => switch (item) {
+        FileDataTableItem(:final parentFolderId) => parentFolderId,
+        FolderDataTableItem(:final parentFolderId) => parentFolderId,
+        _ => null,
+      };
+
+  /// Whether Back leads from [folderId] up to the root, through no folder that
+  /// is being moved (nothing moves into itself) and none whose own details
+  /// were never found.
+  Future<bool> _canStartIn(String folderId, String rootFolderId) async {
+    final moving = {for (final item in _selectedItems) item.id};
+    final seen = <String>{};
+    String? id = folderId;
+    while (id != null && seen.add(id)) {
+      if (moving.contains(id)) return false;
+      final folder = await _driveDao.folderById(folderId: id).getSingleOrNull();
+      if (folder == null || folder.driveId != driveId || folder.isGhost) {
+        return false;
+      }
+      if (id == rootFolderId) return true;
+      id = folder.parentFolderId;
+    }
+    return false;
   }
 
   Future<void> loadParentFolder({
@@ -194,8 +260,8 @@ class FsEntryMoveBloc extends Bloc<FsEntryMoveEvent, FsEntryMoveState> {
     required ProfileLoggedIn profile,
     required bool showHiddenItems,
   }) async {
-    final driveKey =
-        await _driveDao.getDriveKey(driveId, profile.user.cipherKey);
+    final writeKey = await DriveWriteKeys(driveDao: _driveDao, crypto: _crypto)
+        .forDrive(driveId, profileKey: profile.user.cipherKey);
     final moveTxDataItems = <DataItem>[];
     final files = _selectedItems.whereType<FileDataTableItem>().toList();
 
@@ -238,11 +304,11 @@ class FsEntryMoveBloc extends Bloc<FsEntryMoveEvent, FsEntryMoveState> {
       var file = await _driveDao.fileById(fileId: fileToMove.id).getSingle();
       file = file.copyWith(
           parentFolderId: parentFolder.id, lastUpdated: DateTime.now());
-      final fileKey = driveKey != null
-          ? await _crypto.deriveFileKey(driveKey.key, file.id)
-          : null;
-
       final fileEntity = file.asEntity();
+      final fileKey = await writeKey?.forFileEdit(
+        fileEntity,
+        ids: (driveKeyId: file.driveKeyId, dataDriveKeyId: file.dataDriveKeyId),
+      );
 
       final fileDataItem = await _arweave.prepareEntityDataItem(
         fileEntity,
@@ -268,7 +334,7 @@ class FsEntryMoveBloc extends Bloc<FsEntryMoveEvent, FsEntryMoveState> {
       final folderDataItem = await _arweave.prepareEntityDataItem(
         folderEntity,
         profile.user.wallet,
-        key: driveKey?.key,
+        key: writeKey?.forDriveOrFolder(folderEntity),
       );
 
       moveTxDataItems.add(folderDataItem);
@@ -297,19 +363,21 @@ class FsEntryMoveBloc extends Bloc<FsEntryMoveEvent, FsEntryMoveState> {
     // Network accepted everything: commit the move locally.
     await _driveDao.transaction(() async {
       for (final prepared in preparedFileMoves) {
-        await _driveDao.writeToFile(prepared.key);
+        await _driveDao
+            .writeToFile(stampFileEntry(prepared.key, prepared.value));
         await _driveDao.insertFileRevision(prepared.value.toRevisionCompanion(
           performedAction: RevisionAction.move,
         ));
       }
 
       for (final prepared in preparedFolderMoves) {
-        await _driveDao.writeToFolder(prepared.key);
+        final folder = stampFolderEntry(prepared.key, prepared.value);
+        await _driveDao.writeToFolder(folder);
         await _driveDao.insertFolderRevision(prepared.value.toRevisionCompanion(
           performedAction: RevisionAction.move,
         ));
 
-        folderMap.addAll({prepared.key.id: prepared.key.toCompanion(false)});
+        folderMap.addAll({folder.id: folder.toCompanion(false)});
       }
     });
   }

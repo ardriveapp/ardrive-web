@@ -182,9 +182,11 @@ void main() {
       // whatever these files say, and a flavour switched on by accident is the
       // failure this whole rail exists to prevent. Staging went on by decision
       // (2026-10-16) so staging.ardrive.io exercised the artifact path first;
-      // production followed in its release (2026-10-20). Dev stays off.
+      // production followed in its release (2026-10-20). Dev went on in 3.0
+      // (D21), when Create snapshot stopped having an older kind to fall
+      // back to: every build makes drive state snapshots.
       for (final flavour in ['dev', 'staging', 'prod']) {
-        final on = flavour != 'dev';
+        final on = flavour != 'dev' || name == 'enableDriveStatePublishing';
 
         test('$flavour.json ships with $name ${on ? 'on' : 'off'}', () {
           expect(read(AppConfig.fromJson(flavourJson(flavour))), on);

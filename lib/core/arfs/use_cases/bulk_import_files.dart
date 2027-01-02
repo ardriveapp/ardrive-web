@@ -235,7 +235,9 @@ class BulkImportFiles {
     final importedFiles = <FileEntry>[];
     final failures = <FileImportFailure>[];
     final folderPathToId = <String, String>{};
-    final fileDataTxIdToFile = <String, ManifestFileEntry>{};
+    // One data transaction can be at several paths: the same photo in two
+    // folders. Each path is a file of its own.
+    final filesByDataTxId = <String, List<ManifestFileEntry>>{};
 
     // Every failure is reported by the file's path in the manifest, which is
     // what identifies it to the user: names repeat across folders.
@@ -253,7 +255,7 @@ class BulkImportFiles {
     }
 
     for (final file in files) {
-      fileDataTxIdToFile[file.dataTxId] = file;
+      (filesByDataTxId[file.dataTxId] ??= []).add(file);
     }
 
     logger.d('starting bulk import with ${files.length} files');
@@ -350,10 +352,11 @@ class BulkImportFiles {
       onCreateFolderHierarchyEnd?.call();
 
       // Phase 3: Import all files
-      // First, collect all transaction IDs
-      final txIds = files.map((f) => f.dataTxId).toList();
+      // First, collect all transaction IDs, each once: asked for twice, its
+      // files would be imported twice.
+      final txIds = filesByDataTxId.keys.toList();
 
-      logger.i('Fetching transaction info for ${txIds.length} files');
+      logger.i('Fetching transaction info for ${txIds.length} transactions');
 
       // Fetch the size and type of every file's data, in batches
       final txDetailsStream = _arweaveService.getSizeAndTypeOfDataTxs(txIds);
@@ -365,15 +368,21 @@ class BulkImportFiles {
 
         final fileEntries = <_FileImportTask>[];
 
-        for (final dataTxId in txDetails.keys) {
+        for (final file
+            in txDetails.keys.expand((id) => filesByDataTxId[id]!)) {
+          final dataTxId = file.dataTxId;
           try {
-            final file = fileDataTxIdToFile[dataTxId]!;
             // Neither GraphQL nor the gateway could describe this data, so
             // there is no size to give the file entity. Reported below.
             final tx = txDetails[dataTxId] ??
                 (throw StateError(
                   'Could not read the size and type of $dataTxId',
                 ));
+            // Private data, as a CSV of a private drive lists it: a pin to
+            // it would be a file nobody can open.
+            if (tx.encrypted) {
+              throw StateError('The data of $dataTxId is encrypted');
+            }
             final pathParts = file.path.split('/');
             final fileName = pathParts.removeLast();
             final parentPath = pathParts.join('/');
@@ -408,7 +417,6 @@ class BulkImportFiles {
 
             fileEntries.add(_FileImportTask(source: file, entity: fileEntity));
           } catch (e) {
-            final file = fileDataTxIdToFile[dataTxId]!;
             logger.e('Failed to get tx details for file: ${file.path}', e);
             recordFailure(file, e);
           }

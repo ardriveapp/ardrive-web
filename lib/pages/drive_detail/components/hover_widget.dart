@@ -40,19 +40,19 @@ class _HoverWidgetState extends State<HoverWidget> {
           transform: Matrix4.identity()
             ..scale(_isHovering ? widget.hoverScale : 1.0),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(5.0),
+            borderRadius: BorderRadius.circular(ArDriveRadius.control),
           ),
           child: Container(
-            padding: widget.padding ?? const EdgeInsets.all(5.0),
+            padding: widget.padding ?? const EdgeInsets.all(ArDriveSpacing.xxs),
             decoration: BoxDecoration(
               color: _isHovering
                   ? widget.hoverColor ??
                       ArDriveTheme.of(context)
                           .themeData
-                          .colors
-                          .themeBorderDefault
+                          .colorTokens
+                          .buttonSecondaryHover
                   : Colors.transparent,
-              borderRadius: BorderRadius.circular(5.0),
+              borderRadius: BorderRadius.circular(ArDriveRadius.control),
             ),
             child: widget.child,
           ),
@@ -100,6 +100,7 @@ class ArDriveIconButton extends StatelessWidget {
     this.size = 16,
     this.tooltip,
     this.scale,
+    this.focusNode,
   });
 
   final ArDriveIcon icon;
@@ -107,6 +108,9 @@ class ArDriveIconButton extends StatelessWidget {
   final double size;
   final String? tooltip;
   final bool? scale;
+
+  /// For moving keyboard focus to it from outside.
+  final FocusNode? focusNode;
 
   @override
   Widget build(BuildContext context) {
@@ -122,12 +126,18 @@ class ArDriveIconButton extends StatelessWidget {
       label: tooltip,
       onTap: onPressed == null ? null : () => onPressed(),
       excludeSemantics: true,
-      child: GestureDetector(
-        onTap: onPressed,
-        child: HoverWidget(
-          tooltip: tooltip,
-          hoverScale: scale == true ? 1.1 : 1.0,
-          child: icon,
+      // Tab reaches it and Enter or Space presses it, with the focus ring.
+      child: ArDriveFocusable(
+        onActivate: onPressed == null ? null : () => onPressed(),
+        radius: ArDriveRadius.control,
+        focusNode: focusNode,
+        child: GestureDetector(
+          onTap: onPressed,
+          child: HoverWidget(
+            tooltip: tooltip,
+            hoverScale: scale == true ? 1.1 : 1.0,
+            child: icon,
+          ),
         ),
       ),
     );

@@ -1,4 +1,5 @@
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/utils/shared_file_link.dart';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
@@ -18,12 +19,40 @@ class AppRoutePath {
   /// is on screen, and only this says which of them the address bar means.
   final bool drivesList;
 
+  /// Whether the app is showing the Names page - `/names` (docs/NAMES.md,
+  /// "The Names page"). Like [drivesList], a drive can stay selected under it.
+  final bool names;
+
+  /// One name's page - `/names/<name>` - with [names] set.
+  final String? arnsName;
+
+  /// Whether the app is showing the Web pages page - `/web-pages`: what the
+  /// user has published. Like [drivesList], a drive can stay selected under
+  /// it.
+  final bool webPages;
+
+  /// Whether the app is showing the Account and security page - `/account`:
+  /// how the account signs in, what this device remembers, its addresses.
+  final bool account;
+
+  /// Whether the app is showing the Billing page - `/billing`: Turbo Credits,
+  /// purchases and shared credits.
+  final bool billing;
+
+  /// Whether the app is showing the Settings page - `/settings`: appearance,
+  /// sync, uploads and the network.
+  final bool settings;
+
   final String? driveId;
   final String? driveName;
   final String? driveFolderId;
 
   final DriveKey? sharedDriveKey;
   final String? sharedRawDriveKey;
+
+  /// Every key of the drive, when its link carried the earlier ones beside
+  /// [sharedDriveKey] (`driveKeys`, after a password change).
+  final DriveKeyRing? sharedDriveKeyRing;
 
   final String? sharedFileId;
 
@@ -41,6 +70,11 @@ class AppRoutePath {
   /// that the recipient can be told the link itself is damaged instead of being
   /// left to guess why the key they were sent is not being used.
   final bool sharedFileKeyIsDamaged;
+
+  /// A private file page's contents key (`dk`), when its link carried one
+  /// beside [sharedRawFileKey]: after a password change, a file renamed since
+  /// keeps its contents under the earlier key.
+  final SharedFileLinkKey sharedFileDataKey;
 
   /// Everything a v2 shared file link embedded, parsed.
   ///
@@ -69,23 +103,39 @@ class AppRoutePath {
   /// `ct` - the content type hint of a `/view/{txId}` link.
   final String? rawTransactionContentType;
 
+  /// On a publication (`PublicationMode`), the folder a link opens and the file
+  /// to pick out of it: `#/folders/<id>?file=<id>`. The drive is the page's,
+  /// so a publication link never names it. Both null is the publication's root.
+  final String? publicationFolderId;
+  final String? publicationFileId;
+
   const AppRoutePath({
     this.signingIn = false,
     this.getStarted = false,
     this.drivesList = false,
+    this.names = false,
+    this.arnsName,
+    this.webPages = false,
+    this.account = false,
+    this.billing = false,
+    this.settings = false,
     this.driveId,
     this.driveName,
     this.driveFolderId,
     this.sharedDriveKey,
     this.sharedRawDriveKey,
+    this.sharedDriveKeyRing,
     this.sharedFileId,
     this.sharedFileKey,
     this.sharedRawFileKey,
     this.sharedFileKeyIsDamaged = false,
+    this.sharedFileDataKey = SharedFileLinkKey.absent,
     this.sharedFileLinkPayload,
     this.rawTransactionId,
     this.rawTransactionName,
     this.rawTransactionContentType,
+    this.publicationFolderId,
+    this.publicationFileId,
   });
 
   /// Creates a route that lets the user sign in.
@@ -96,18 +146,36 @@ class AppRoutePath {
   /// Creates a route that points at the list of the user's drives.
   factory AppRoutePath.drivesList() => const AppRoutePath(drivesList: true);
 
+  /// The Names page.
+  factory AppRoutePath.names({String? name}) =>
+      AppRoutePath(names: true, arnsName: name);
+
+  /// The Web pages page.
+  factory AppRoutePath.webPages() => const AppRoutePath(webPages: true);
+
+  /// The Account and security page.
+  factory AppRoutePath.account() => const AppRoutePath(account: true);
+
+  /// The Billing page.
+  factory AppRoutePath.billing() => const AppRoutePath(billing: true);
+
+  /// The Settings page.
+  factory AppRoutePath.settings() => const AppRoutePath(settings: true);
+
   /// Creates a route that points to a particular drive.
   factory AppRoutePath.driveDetail({
     required String driveId,
     String? driveName,
     DriveKey? sharedDrivePk,
     String? sharedRawDriveKey,
+    DriveKeyRing? sharedDriveKeyRing,
   }) =>
       AppRoutePath(
         driveId: driveId,
         driveName: driveName,
         sharedDriveKey: sharedDrivePk,
         sharedRawDriveKey: sharedRawDriveKey,
+        sharedDriveKeyRing: sharedDriveKeyRing,
       );
 
   /// Creates a route that points to a folder in a particular drive.
@@ -121,6 +189,7 @@ class AppRoutePath {
     String? driveName,
     DriveKey? sharedDrivePk,
     String? sharedRawDriveKey,
+    DriveKeyRing? sharedDriveKeyRing,
   }) =>
       AppRoutePath(
         driveId: driveId,
@@ -128,6 +197,7 @@ class AppRoutePath {
         driveName: driveName,
         sharedDriveKey: sharedDrivePk,
         sharedRawDriveKey: sharedRawDriveKey,
+        sharedDriveKeyRing: sharedDriveKeyRing,
       );
 
   /// Creates a route that points to a particular shared file.
@@ -160,4 +230,22 @@ class AppRoutePath {
       );
 
   factory AppRoutePath.unknown() => const AppRoutePath();
+
+  /// A place in a publication: its root, or a folder and a file in it.
+  /// A place in a publication. [fileKey] is a private file page's key, from
+  /// its link (`#/?k=<key>`): it travels with the route so a reload keeps it.
+  factory AppRoutePath.publication({
+    String? folderId,
+    String? fileId,
+    SharedFileLinkKey fileKey = SharedFileLinkKey.absent,
+    SharedFileLinkKey dataKey = SharedFileLinkKey.absent,
+  }) =>
+      AppRoutePath(
+        publicationFolderId: folderId,
+        publicationFileId: fileId,
+        sharedFileKey: fileKey.secretKey,
+        sharedRawFileKey: fileKey.raw,
+        sharedFileKeyIsDamaged: fileKey.isDamaged,
+        sharedFileDataKey: dataKey,
+      );
 }

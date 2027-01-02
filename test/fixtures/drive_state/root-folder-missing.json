@@ -24,7 +24,7 @@
       },
       {
         "name": "State-Version",
-        "value": "0.2"
+        "value": "0.3"
       },
       {
         "name": "Content-Type",
@@ -75,7 +75,7 @@
     "driveKey": null,
     "syncedToBlock": 0
   },
-  "payloadSha256": "0ecfa7af102f8563d250eb27134fadd5ad3fc34a0170091ba47a06afe1b04d55",
+  "payloadSha256": "db3f0c7c1a5ca67515e544dd5293d66f77d250fd6b4d8a8c9a1528d5948fb172",
   "expected": {
     "outcome": "integrityFailed",
     "detail": "the payload's drive row names root folder 0f1e2d3c-4b5a-4968-8776-655443322110, which no section carries and this client does not hold"

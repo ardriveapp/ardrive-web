@@ -12,6 +12,12 @@ import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 /// > (`SYNC_SKIPPED_ENTITY_PERSISTENCE.md`), so publishing from that state
 /// > would make a gap permanent and immutable.
 ///
+/// That rule is no longer absolute (D20, 2026-12-19). Items a sync cannot read
+/// may never be readable, so for [DriveStateSyncSkipState.skipped] only, the
+/// user is told how many and may sync again or continue without them. A
+/// caller passes that choice on explicitly (`acceptedSkippedEntityCount`); nothing
+/// continues by default, and [DriveStateSyncSkipState.unknown] still refuses.
+///
 /// The third answer is the one that earns this type. "I do not know" is not
 /// the same as "clean", and the difference is the whole safety rail: an
 /// artifact is written to Arweave, which has no delete, so a gap published by
@@ -126,49 +132,45 @@ DriveStateSyncSkipStatus driveStateSyncSkipStatus({
 }) {
   if (syncState is SyncInProgress) {
     return const DriveStateSyncSkipStatus.unknown(
-      'A sync is running. Wait for it to finish, then try again.',
+      'A sync is running. Try again when it finishes.',
     );
   }
 
   if (syncState is SyncLoadingDrives) {
     return const DriveStateSyncSkipStatus.unknown(
-      'Your drives are still loading. Wait for the sync to finish, then try '
-      'again.',
+      'Your drives are still loading. Try again in a moment.',
     );
   }
 
   if (syncState is SyncCancelled) {
     return const DriveStateSyncSkipStatus.unknown(
-      'The last sync was cancelled, so there is no record of what it left '
-      'out. Sync this drive again, then try again.',
+      'The last sync was stopped. Sync this drive first, so nothing in it is '
+      'left out.',
     );
   }
 
   if (syncState is SyncWalletMismatch) {
     return const DriveStateSyncSkipStatus.unknown(
-      'The connected wallet changed since the last sync. Sync this drive '
-      'again, then try again.',
+      'Your wallet changed since the last sync. Sync this drive first.',
     );
   }
 
   if (lastSyncCompletedAt == null) {
     return const DriveStateSyncSkipStatus.unknown(
-      'No sync has finished yet, so there is nothing to confirm this drive is '
-      'complete. Sync this drive, then try again.',
+      'Sync this drive first, so nothing in it is left out.',
     );
   }
 
   if (coveredDriveIds != null && !coveredDriveIds.contains(driveId)) {
     return const DriveStateSyncSkipStatus.unknown(
-      'The last sync did not cover this drive, so there is nothing to confirm '
-      'it is complete. Sync this drive, then try again.',
+      'Sync this drive first, so nothing in it is left out.',
     );
   }
 
   if (syncState is SyncCompleteWithErrors &&
       syncState.failedDriveIds.contains(driveId)) {
     return const DriveStateSyncSkipStatus.unknown(
-      'The last sync failed for this drive. Sync it again, then try again.',
+      'The last sync of this drive failed. Sync it again first.',
     );
   }
 
@@ -176,10 +178,11 @@ DriveStateSyncSkipStatus driveStateSyncSkipStatus({
   if (skipped.isNotEmpty) {
     return DriveStateSyncSkipStatus.skipped(
       skippedEntityCount: skipped.length,
-      reason: 'The last sync of this drive could not read ${skipped.length} '
-          '${skipped.length == 1 ? 'item' : 'items'}. A snapshot now would '
-          'record that gap permanently. Sync this drive again, then try '
-          'again.',
+      reason: "The last sync couldn't read ${skipped.length} "
+          '${skipped.length == 1 ? 'item' : 'items'} in this drive. Sync it '
+          'again to try '
+          '${skipped.length == 1 ? 'it' : 'them'}, or continue without '
+          '${skipped.length == 1 ? 'it' : 'them'}.',
     );
   }
 

@@ -29,7 +29,19 @@
 //   testnet) is answered with a 503, so the app's Turbo failure handling
 //   can be tested;
 // - wallet-paid failures come from chaos_gateway.py's failure rate (see
-//   there).
+//   there);
+// - while $E2E_DIR/arns-hold exists, an ArNS action POST whose path contains
+//   the file's text (all of them when it's empty) goes to Turbo as usual,
+//   but its answer is kept from the page until the file is removed, so a
+//   reload can land after Turbo finished the action and before the app
+//   heard about it.
+//
+// ArNS actions (Turbo's /v1/arns/actions, which debit credits when created)
+// are refused on every payment service but the testnet one, whatever the
+// flavor: names are tested on devnet only (docs/NAMES.md, "Devnet").
+//
+// SOLANA_KEYS=<file>[,<file>] gives the page a Wallet Standard Solana wallet
+// backed by those throwaway keypairs (solana_wallet.js, which makes them).
 //
 // FAKE_AR_BALANCE=<winston> answers wallet balance lookups with that amount,
 // so the app allows an AR-paid upload the test wallet can't afford. Only
@@ -46,11 +58,32 @@ const fs = require('fs');
 const path = require('path');
 const { E2E_DIR, APP_URL, CDP_PORT, CREDENTIALS, chromePath, ensureDirs, keyfilePath } = require('./config');
 
+// How long after login.js writes its marker its chooser may take the
+// keyfile. The chooser opens within a second or two of the marker.
+const LOGIN_MARKER_MS = 30000;
+
+// Whether the login.js whose process id is in its marker is still running.
+// Signal 0 checks without signalling. Only a process of this user counts:
+// login.js runs as this user, so EPERM (someone else's process, which an id
+// reused after the login died could be), ESRCH or no id at all is no login.
+function loginIsRunning(marker) {
+  const text = String(marker).trim();
+  const pid = Number(text);
+  if (!/^[0-9]+$/.test(text) || !Number.isSafeInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
 const AR_UPLOADS = process.env.AR_UPLOADS || 'chaos';
 const CHAOS_URL = process.env.CHAOS_URL || 'http://127.0.0.1:8850';
 const TURBO_FREE_BYTES = Number(process.env.TURBO_FREE_BYTES || 107520);
 const TURBO_PAID = process.env.TURBO_PAID === '1';
 const FAKE_AR_BALANCE = process.env.FAKE_AR_BALANCE;
+const SOLANA_KEYS = (process.env.SOLANA_KEYS || '').split(',').filter(Boolean);
 const DRY_RUN_GATEWAY = 'https://ar-io.dev';
 const AR_UPLOAD_PATHS = /^https?:\/\/[^/]+\/(tx|chunk|tx\/[^/]+\/status)$/;
 // The Turbo services that cost real money, read from the app's own config so
@@ -194,6 +227,33 @@ async function guardTurbo(route) {
   await ctx.route((url) => TURBO_UPLOAD_ANY.test(url.href), failClosed(guardTurbo));
   await ctx.route((url) => TURBO_PAYMENT.test(url.href), (route) =>
     route.request().method() === 'GET' ? route.continue() : refuse(route, 'Turbo top-ups are never automated'));
+  const TURBO_TESTNET = originMatcher(TURBO_TESTNET_ORIGINS);
+  await ctx.route(/\/v1\/arns\/actions\//, failClosed(async (route) => {
+    const req = route.request();
+    if (req.method() === 'GET' || req.method() === 'OPTIONS') return route.continue();
+    if (!TURBO_TESTNET.test(req.url())) return refuse(route, 'ArNS actions only on the testnet payment service');
+    // Each action with the nonce and status Turbo answered, so a run can
+    // list every action it created.
+    const res = await route.fetch({ timeout: 180000 });
+    const body = await res.text();
+    let answer = {};
+    try { answer = JSON.parse(body); } catch (e) { answer = { error: body.slice(0, 160) }; }
+    const actionPath = new URL(req.url()).pathname.slice(0, 120);
+    log({ ev: 'arns-action', method: req.method(), path: actionPath, http: res.status(), nonce: answer.nonce, status: answer.status, error: answer.error });
+    const hold = `${E2E_DIR}/arns-hold`;
+    const held = () => fs.existsSync(hold) && actionPath.includes(fs.readFileSync(hold, 'utf8').trim());
+    if (held()) {
+      log({ ev: 'INJECTED', path: actionPath, why: 'arns-hold: answer kept from the page' });
+      while (held()) await new Promise((r) => setTimeout(r, 500));
+      // The page that asked may be gone by now: that's the point.
+      return route.fulfill({ response: res, body }).catch(() => log({ ev: 'arns-hold', path: actionPath, why: 'the page that asked was gone' }));
+    }
+    return route.fulfill({ response: res, body });
+  }));
+  if (SOLANA_KEYS.length) {
+    const addresses = await require('./solana_wallet').install(ctx, { keyFiles: SOLANA_KEYS, e2eDir: E2E_DIR, log });
+    console.log(`Solana test wallet: ${addresses.join(' ')}`);
+  }
   if (FAKE_AR_BALANCE) {
     await ctx.route(/\/wallet\/[^/]+\/balance$/, (route) => {
       log({ ev: 'fake-balance', winston: FAKE_AR_BALANCE });
@@ -273,19 +333,36 @@ async function guardTurbo(route) {
     const queue = `${E2E_DIR}/nextfiles.json`;
     let files = [];
     try { files = JSON.parse(fs.readFileSync(queue, 'utf8')); } catch (e) {}
-    const loginMarker = `${E2E_DIR}/login-chooser`;
-    const forLogin = fs.existsSync(loginMarker);
-    if (forLogin) fs.rmSync(loginMarker);
     const real = (p) => { try { return fs.realpathSync(p); } catch (e) { return path.resolve(p); } };
     const keyfile = keyfilePath();
-    const secret = (p) => (keyfile && real(p) === real(keyfile) && !forLogin) ||
-      real(p).startsWith(real(path.dirname(CREDENTIALS)) + path.sep);
+    // The chooser is login's only while login.js's marker is fresh, the
+    // login.js that wrote it is still running, and the queue holds the
+    // keyfile and nothing else. A marker left by a login that missed its
+    // chooser goes stale, and one left by a login that was killed outright
+    // (SIGKILL runs no cleanup) names a process that is gone, so a later
+    // upload's chooser can't be handed the keyfile. The marker is used up
+    // either way.
+    const loginMarker = `${E2E_DIR}/login-chooser`;
+    let markerFresh = false;
+    try {
+      markerFresh = Date.now() - fs.statSync(loginMarker).mtimeMs < LOGIN_MARKER_MS
+        && loginIsRunning(fs.readFileSync(loginMarker, 'utf8'));
+      fs.rmSync(loginMarker, { force: true });
+    } catch (e) {}
+    const onlyKeyfile = !!keyfile && files.length === 1 && real(files[0]) === real(keyfile);
+    const forLogin = markerFresh && onlyKeyfile;
+    // The keyfile goes only to login's chooser, even when it is kept in the
+    // credentials folder. Nothing else from that folder goes anywhere.
+    const secret = (p) => (keyfile && real(p) === real(keyfile)
+      ? !forLogin
+      : real(p).startsWith(real(path.dirname(CREDENTIALS)) + path.sep));
     if (files.some(secret)) {
       log({ ev: 'BLOCKED', what: 'filechooser', why: 'a queued file is the wallet keyfile or a credentials file' });
       files = [];
     }
     log({ ev: 'filechooser', files: files.length, login: forLogin });
-    try { await chooser.setFiles(files); } catch (e) { log({ ev: 'filechooser-failed', err: e.message.split('\n')[0] }); }
+    // Not Playwright's message: it can name the file.
+    try { await chooser.setFiles(files); } catch (e) { log({ ev: 'filechooser-failed', files: files.length }); }
     fs.writeFileSync(queue, '[]');
   });
   const consoleLog = fs.createWriteStream(`${E2E_DIR}/console.log`, { flags: 'a' });

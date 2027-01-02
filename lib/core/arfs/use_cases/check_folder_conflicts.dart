@@ -84,6 +84,7 @@ class CheckFolderConflicts {
         ..removeWhere((component) => component.isEmpty);
       var currentPath = '';
       var currentFolderId = targetFolderId;
+      var folderExists = true;
 
       // Check each folder in the path
       for (var i = 0; i < pathComponents.length - 1; i++) {
@@ -104,12 +105,18 @@ class CheckFolderConflicts {
             folderIdsByPath[currentPath] = currentFolderId;
           } else {
             // If folder doesn't exist, we can't have conflicts in this path
+            folderExists = false;
             break;
           }
         } else {
           currentFolderId = folderIdsByPath[currentPath]!;
         }
       }
+
+      // A file whose folder isn't there yet clashes with nothing. Checking
+      // the target folder instead would match a file of the same name at the
+      // top, and replacing it would move that file into the new folder.
+      if (!folderExists) continue;
 
       // Check for file conflicts in the final folder
       final parentFolderPath = path.dirname(file.path);

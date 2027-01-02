@@ -9,9 +9,11 @@ import 'package:ardrive/search/domain/bloc/search_bloc.dart';
 import 'package:ardrive/search/domain/repository/search_repository.dart';
 import 'package:ardrive/search/domain/search_coverage.dart';
 import 'package:ardrive/search/search_box.dart';
+import 'package:ardrive/search/search_coverage_notice.dart';
 import 'package:ardrive/search/search_modal.dart';
 import 'package:ardrive/search/search_result.dart';
 import 'package:ardrive/search/search_scope.dart';
+import 'package:ardrive/search/search_text_field.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:bloc_test/bloc_test.dart';
@@ -209,6 +211,9 @@ void main() {
   Future<void> key(WidgetTester tester, LogicalKeyboardKey key) async {
     await tester.sendKeyEvent(key);
     await tester.pump();
+    // The dropdown is in the navigator's overlay, and shows a change on the
+    // frame after it.
+    await tester.pump();
   }
 
   /// Enter as the browser delivers it: a key event, and the text field's own
@@ -238,11 +243,11 @@ void main() {
     await tester.pumpWidget(host());
 
     expect(hint(tester), 'Search files, folders and drives');
-    expect(find.byIcon(Icons.close), findsNothing);
+    expect(find.byIcon(ArDriveIcons.x().icon), findsNothing);
 
     await typeQuery(tester, 'rep');
 
-    expect(find.byIcon(Icons.close), findsOneWidget);
+    expect(find.byIcon(ArDriveIcons.x().icon), findsOneWidget);
   });
 
   testWidgets('lists matches under the box as you type, without Enter',
@@ -254,8 +259,98 @@ void main() {
     expect(find.text('Work / Q3'), findsOneWidget);
     // At the top of its drive: the drive alone, not the drive twice.
     expect(find.text('Work'), findsOneWidget);
-    expect(find.text('See all results'), findsOneWidget);
+    // Both results are listed, so there is nothing more to see (#130).
+    expect(find.text('See all results'), findsNothing);
     expect(find.byType(FileSearchModal), findsNothing);
+  });
+
+  // #130: it was offered even when the dropdown already listed everything.
+  testWidgets('offers "See all" only past what the dropdown lists',
+      (tester) async {
+    searchReturns('rep', [
+      for (var i = 0; i < searchBoxMaxResults; i++) file('f$i', 'rep-$i.txt'),
+    ]);
+    await tester.pumpWidget(host());
+    await typeQuery(tester, 'rep');
+
+    expect(find.textContaining('See all'), findsNothing);
+
+    searchReturns('rep', [
+      for (var i = 0; i <= searchBoxMaxResults; i++) file('f$i', 'rep-$i.txt'),
+    ]);
+    session().bloc.add(const SearchSubmitted('rep'));
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('See all ${searchBoxMaxResults + 1} results'),
+        findsOneWidget);
+  });
+
+  // #131: a highlighted row drew the dialogs' red bar over the hover colour.
+  testWidgets('a highlighted row is the menu hover colour, with no red bar',
+      (tester) async {
+    await tester.pumpWidget(host());
+    await typeQuery(tester, 'rep');
+    await key(tester, LogicalKeyboardKey.arrowDown);
+
+    final theme =
+        ArDriveTheme.of(tester.element(find.text('report.pdf'))).themeData;
+    expect(rowColor(tester, 'report.pdf'), theme.dropdownTheme.hoverColor);
+    final bars = find.ancestor(
+      of: find.text('report.pdf'),
+      matching: find.byWidgetPredicate((w) =>
+          w is DecoratedBox &&
+          w.decoration is BoxDecoration &&
+          (w.decoration as BoxDecoration).border is Border &&
+          ((w.decoration as BoxDecoration).border as Border).left.color ==
+              theme.colorTokens.containerRed),
+    );
+    expect(bars, findsNothing);
+  });
+
+  // #117: a failed search read as no matches, which suggests a typo.
+  testWidgets('a search that fails says so, and Try again runs it again',
+      (tester) async {
+    var calls = 0;
+    when(() => repository.search('rep')).thenAnswer((_) async {
+      calls++;
+      if (calls == 1) throw StateError('database closed');
+      return [report, reports];
+    });
+    await tester.pumpWidget(host());
+    await typeQuery(tester, 'rep');
+
+    expect(find.byKey(const Key('searchFailedNotice')), findsOneWidget);
+    expect(find.text("Couldn't search."), findsOneWidget);
+    expect(
+        find.textContaining('No files, folders or drives match'), findsNothing);
+
+    await tester.tap(find.text('Try again'));
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byKey(const Key('searchFailedNotice')), findsNothing);
+    expect(find.text('report.pdf'), findsOneWidget);
+  });
+
+  testWidgets('Enter after a failed search runs it again', (tester) async {
+    var calls = 0;
+    when(() => repository.search('rep')).thenAnswer((_) async {
+      calls++;
+      if (calls == 1) throw StateError('database closed');
+      return [report, reports];
+    });
+    await tester.pumpWidget(host());
+    await typeQuery(tester, 'rep');
+    expect(find.byKey(const Key('searchFailedNotice')), findsOneWidget);
+
+    await enter(tester);
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byType(FileSearchModal), findsNothing);
+    expect(find.byKey(const Key('searchFailedNotice')), findsNothing);
+    expect(find.text('report.pdf'), findsOneWidget);
   });
 
   testWidgets('Down and Up move through the rows and back to the field',
@@ -272,17 +367,15 @@ void main() {
     expect(isHighlighted(tester, 'report.pdf'), isFalse);
     expect(isHighlighted(tester, 'reports-2024.zip'), isTrue);
 
+    // Past the last row, back to the field with nothing highlighted. With
+    // every result listed there is no "See all" row to stop at.
     await key(tester, LogicalKeyboardKey.arrowDown);
-    expect(isHighlighted(tester, 'See all results'), isTrue);
-
-    // Past the last row, back to the field with nothing highlighted.
-    await key(tester, LogicalKeyboardKey.arrowDown);
-    expect(isHighlighted(tester, 'See all results'), isFalse);
+    expect(isHighlighted(tester, 'reports-2024.zip'), isFalse);
     expect(isHighlighted(tester, 'report.pdf'), isFalse);
 
     // Up from the field goes to the last row.
     await key(tester, LogicalKeyboardKey.arrowUp);
-    expect(isHighlighted(tester, 'See all results'), isTrue);
+    expect(isHighlighted(tester, 'reports-2024.zip'), isTrue);
   });
 
   testWidgets('Enter goes to the highlighted result, once', (tester) async {
@@ -312,7 +405,139 @@ void main() {
     expect(session().controller.text, 'rep');
   });
 
+  // It was drawn in the sign-in card, with its own close button and none of
+  // the standard dialog's shadow.
+  testWidgets('every result opens in the standard dialog, which closes',
+      (tester) async {
+    // The search box and its dialog are the desktop layout's.
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(host());
+    await typeQuery(tester, 'rep');
+    await enter(tester);
+    await tester.pumpAndSettle();
+
+    final dialog = find.ancestor(
+      of: find.byType(SearchCoverageNotice),
+      matching: find.byType(ArDriveStandardModalNew),
+    );
+    expect(dialog, findsOneWidget);
+    expect(
+      find.descendant(of: dialog, matching: find.text('Search')),
+      findsOneWidget,
+    );
+
+    // The dialog's close, not the field's clear, which draws the same x
+    // now that it is ArDrive's glyph (#120).
+    final xs = find.descendant(
+      of: dialog,
+      matching: find.byWidgetPredicate(
+        (w) => w is ArDriveIcon && w.icon == ArDriveIconsData.x,
+      ),
+    );
+    final clear = find.descendant(
+      of: find.byType(SearchTextField),
+      matching: find.byWidgetPredicate((w) => w is ArDriveIcon),
+    );
+    final close = tester
+        .elementList(xs)
+        .firstWhere((e) => !tester.elementList(clear).contains(e));
+    await tester.tap(find.byElementPredicate((e) => e == close));
+    await tester.pumpAndSettle();
+    expect(find.byType(FileSearchModal), findsNothing);
+  });
+
+  testWidgets(
+      'resized to the phone layout, the dialog reopens as the sheet with the '
+      'same query', (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(host());
+    await typeQuery(tester, 'rep');
+    await enter(tester);
+    await tester.pumpAndSettle();
+    expect(tester.widget<FileSearchModal>(find.byType(FileSearchModal)).inSheet,
+        isFalse);
+
+    tester.view.physicalSize = const Size(400, 800);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(FileSearchModal), findsOneWidget);
+    expect(tester.widget<FileSearchModal>(find.byType(FileSearchModal)).inSheet,
+        isTrue);
+    expect(find.byType(ArDriveBottomSheet), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(FileSearchModal),
+        matching: find.byWidgetPredicate(
+            (w) => w is EditableText && w.controller.text == 'rep'),
+      ),
+      findsOneWidget,
+      reason: 'the session keeps what was typed',
+    );
+  });
+
+  testWidgets(
+      'a dialog over the search is not closed by a resize; search switches '
+      'once it is on top again', (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(host());
+    await typeQuery(tester, 'rep');
+    await enter(tester);
+    await tester.pumpAndSettle();
+
+    // As the search's download prompt does.
+    final navigator =
+        Navigator.of(tester.element(find.byType(FileSearchModal)));
+    navigator.push(DialogRoute<void>(
+      context: navigator.context,
+      builder: (_) => const Material(child: Text('Downloading')),
+    ));
+    await tester.pumpAndSettle();
+
+    tester.view.physicalSize = const Size(400, 800);
+    await tester.pumpAndSettle();
+    expect(find.text('Downloading'), findsOneWidget,
+        reason: 'the resize must not close the dialog on top');
+
+    navigator.pop();
+    await tester.pumpAndSettle();
+    expect(tester.widget<FileSearchModal>(find.byType(FileSearchModal)).inSheet,
+        isTrue);
+  });
+
+  testWidgets('the dialog says when nothing matches, and what to try',
+      (tester) async {
+    await tester.pumpWidget(host());
+    await typeQuery(tester, 'zzz');
+    await enter(tester);
+    await tester.pumpAndSettle();
+
+    final dialog = find.byType(FileSearchModal);
+    expect(
+      find.descendant(
+        of: dialog,
+        matching: find.text('No files, folders or drives match “zzz”.'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: dialog,
+        matching: find.text('Check the spelling or try another name.'),
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('Enter on "See all results" opens every result', (tester) async {
+    searchReturns('rep', [
+      for (var i = 0; i <= searchBoxMaxResults; i++) file('f$i', 'rep-$i.txt'),
+    ]);
     await tester.pumpWidget(host());
     await typeQuery(tester, 'rep');
     await key(tester, LogicalKeyboardKey.arrowUp);
@@ -353,10 +578,15 @@ void main() {
     // the field and the dropdown, which is all this needs.
     await tester.tap(find.byKey(const Key('elsewhere')), warnIfMissed: false);
     await tester.pump();
+    // The dropdown is in the navigator's overlay, and shows a change on the
+    // frame after it.
+    await tester.pump();
 
     expect(find.text('report.pdf'), findsNothing);
 
     await tester.tap(find.byType(TextField));
+    await tester.pump();
+    // And back on the frame after.
     await tester.pump();
     expect(find.text('report.pdf'), findsOneWidget);
   });
@@ -388,6 +618,9 @@ void main() {
     await gesture.addPointer(location: Offset.zero);
     addTearDown(gesture.removePointer);
     await gesture.moveTo(tester.getCenter(find.text('reports-2024.zip')));
+    await tester.pump();
+    // The dropdown is in the navigator's overlay, and shows a change on the
+    // frame after it.
     await tester.pump();
 
     expect(isHighlighted(tester, 'reports-2024.zip'), isTrue);
@@ -526,6 +759,70 @@ void main() {
       find.widgetWithText(ArDriveButtonNew, 'Sync 2 drives'),
       findsOneWidget,
     );
+
+    // The app's system notice, with a quiet action: the drives page's split
+    // button is the one sync control that gets weight, so this is never a
+    // red primary.
+    final notice = tester.widget<ArDriveNotice>(find.byType(ArDriveNotice));
+    expect(notice.type, ArDriveNoticeType.info);
+    final button = tester.widget<ArDriveButtonNew>(
+      find.widgetWithText(ArDriveButtonNew, 'Sync 2 drives'),
+    );
+    expect(button.variant, isNot(ButtonVariant.primary));
+  });
+
+  testWidgets('the dialog shows a spinner while the drives sync',
+      (tester) async {
+    coverageIs(const SearchCoverage(
+      totalDrives: 6,
+      unsearchedDriveIds: ['b', 'c', 'd', 'e'],
+    ));
+    whenListen(syncCubit, const Stream<SyncState>.empty(),
+        initialState: SyncInProgress());
+    when(() => syncCubit.syncingDriveId).thenReturn('c');
+
+    await tester.pumpWidget(host());
+    await typeQuery(tester, 'rep');
+    await enter(tester);
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    expect(
+      find.descendant(
+        of: find.byType(ArDriveNotice),
+        matching: find.byType(ArDriveSpinner),
+      ),
+      findsOneWidget,
+    );
+    // Nothing to press while they sync.
+    expect(
+      find.descendant(
+        of: find.byType(ArDriveNotice),
+        matching: find.byType(ArDriveButtonNew),
+      ),
+      findsNothing,
+    );
+  });
+
+  testWidgets('the link that starts a sync is announced as a button',
+      (tester) async {
+    coverageIs(const SearchCoverage(
+      totalDrives: 3,
+      unsearchedDriveIds: ['b', 'c'],
+    ));
+    await tester.pumpWidget(host());
+    await typeQuery(tester, 'rep');
+
+    // It starts a sync rather than going anywhere (README, Links).
+    final node = tester.widget<Semantics>(find.ancestor(
+      of: find.text('Sync the other 2'),
+      matching: find.byWidgetPredicate(
+        (w) => w is Semantics && w.properties.label == 'Sync the other 2',
+      ),
+    ));
+    expect(node.properties.button, isTrue);
+    expect(node.properties.link, isNot(isTrue));
   });
 
   testWidgets('a sync that could not start offers to try again',

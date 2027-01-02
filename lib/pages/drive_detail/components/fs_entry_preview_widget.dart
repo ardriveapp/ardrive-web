@@ -7,6 +7,8 @@ class FsEntryPreviewWidget extends StatefulWidget {
   final Function()? onPreviousImageNavigation;
   final Function()? onNextImageNavigation;
   final bool canNavigateThroughImages;
+  final bool Function()? hasPreviousImage;
+  final bool Function()? hasNextImage;
   final FsEntryPreviewState state;
   final FsEntryPreviewCubit previewCubit;
 
@@ -17,6 +19,8 @@ class FsEntryPreviewWidget extends StatefulWidget {
     this.onPreviousImageNavigation,
     this.onNextImageNavigation,
     required this.canNavigateThroughImages,
+    this.hasPreviousImage,
+    this.hasNextImage,
     required this.previewCubit,
   });
 
@@ -30,8 +34,8 @@ class FsEntryPreviewWidget extends StatefulWidget {
 /// Before this, each state drew its own - a bare spinner in the players, a
 /// spinner and caption for a download, an icon and a button for a failure -
 /// and they read as three different designs. On a video's black stage it is
-/// drawn [onDark], so the same words and the same button sit in the player
-/// that will play the file.
+/// drawn [onDark], with the dark theme's tokens ([ArDriveOnDark]), so the same
+/// words and the same button sit in the player that will play the file.
 class _PreviewStatusLayout extends StatelessWidget {
   const _PreviewStatusLayout({
     required this.leading,
@@ -51,33 +55,37 @@ class _PreviewStatusLayout extends StatelessWidget {
   /// one, still readable on an audio player's tinted stage.
   final bool isMessage;
 
-  /// On a video's black stage: a message near-white, a status a step back.
-  static const Color _messageOnDark = Color(0xF2FFFFFF);
-  static const Color _statusOnDark = Color(0xBFFFFFFF);
-
   @override
   Widget build(BuildContext context) {
-    final colors = ArDriveTheme.of(context).themeData.colors;
+    if (onDark) {
+      // Built under the dark theme, so it reads the dark tokens.
+      return ArDriveOnDark(child: Builder(builder: _build));
+    }
+
+    return _build(context);
+  }
+
+  Widget _build(BuildContext context) {
+    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
+    final typography = ArDriveTypographyNew.of(context);
     final action = this.action;
 
     final content = Padding(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(ArDriveSpacing.md),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           leading,
-          const SizedBox(height: 12),
+          const SizedBox(height: ArDriveSpacing.sm),
           Text(
             label,
             textAlign: TextAlign.center,
-            style: ArDriveTypography.body.captionRegular(
-              color: onDark
-                  ? (isMessage ? _messageOnDark : _statusOnDark)
-                  : (isMessage ? colors.themeFgDefault : colors.themeFgMuted),
+            style: typography.paragraphNormal(
+              color: isMessage ? colorTokens.textHigh : colorTokens.textMid,
             ),
           ),
           if (action != null) ...[
-            const SizedBox(height: 16),
+            const SizedBox(height: ArDriveSpacing.md),
             action,
           ],
         ],
@@ -100,53 +108,50 @@ class _PreviewStatusLayout extends StatelessWidget {
   }
 }
 
-/// A spinner sized to sit above a caption in [_PreviewStatusLayout].
+/// The spinner above a caption in [_PreviewStatusLayout], the size of the
+/// icons the other states put there.
 class _PreviewSpinner extends StatelessWidget {
   const _PreviewSpinner();
 
   @override
   Widget build(BuildContext context) {
-    return const SizedBox(
-      height: 24,
-      width: 24,
-      child: CircularProgressIndicator(strokeWidth: 2.5),
+    return const SizedBox.square(
+      dimension: 24,
+      child: Center(child: ArDriveSpinner()),
     );
   }
 }
 
 /// The icon above a caption: decorative, since the caption says the same in
-/// words.
+/// words. Its colour is read where it is drawn, so on a dark stage it takes
+/// the dark theme's.
 Widget _previewStatusIcon(
   BuildContext context,
-  ArDriveIcon Function({double? size, Color? color}) icon, {
-  required bool onDark,
-}) {
-  final colors = ArDriveTheme.of(context).themeData.colors;
-
+  ArDriveIcon Function({double? size, Color? color}) icon,
+) {
   return ExcludeSemantics(
-    child: icon(
-      size: 24,
-      color: onDark ? _PreviewStatusLayout._statusOnDark : colors.themeFgMuted,
+    child: Builder(
+      builder: (context) => icon(
+        size: 24,
+        color: ArDriveTheme.of(context).themeData.colorTokens.iconMid,
+      ),
     ),
   );
 }
 
-/// The button under a caption. On a dark stage the filled one: an outlined
-/// button there is a dark outline on black.
-///
-/// Sized like the details panel's inline buttons, not the default's headline
-/// type, which is meant for a dialog's call to action and outweighs the
-/// caption above it.
-Widget _previewStatusButton({
+/// The button under a caption: compact, since it sits in a panel or a
+/// player. On a dark stage the primary one, the one thing to do there.
+Widget _previewStatusButton(
+  BuildContext context, {
   required String text,
   required VoidCallback onPressed,
   required bool onDark,
 }) {
-  return ArDriveButton(
-    style: onDark ? ArDriveButtonStyle.primary : ArDriveButtonStyle.secondary,
+  return ArDriveButtonNew(
+    variant: onDark ? ButtonVariant.primary : ButtonVariant.secondary,
+    size: ArDriveButtonSize.compact,
     text: text,
-    maxHeight: 36,
-    fontStyle: ArDriveTypography.body.buttonNormalBold(),
+    typography: ArDriveTypographyNew.of(context),
     onPressed: onPressed,
   );
 }
@@ -197,7 +202,6 @@ class FsEntryPreviewProgress extends StatelessWidget {
   Widget build(BuildContext context) {
     final fraction = state.fraction;
     final label = _label(context);
-    final colors = ArDriveTheme.of(context).themeData.colors;
 
     return _PreviewStatusLayout(
       leading: fraction == null
@@ -209,19 +213,9 @@ class FsEntryPreviewProgress extends StatelessWidget {
               width: barWidth,
               height: 24,
               child: Center(
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(2),
-                  child: LinearProgressIndicator(
-                    value: fraction,
-                    minHeight: 4,
-                    // The track shows how far there is to go; the theme's
-                    // default is the surface colour, so it would not show.
-                    backgroundColor: onDark
-                        ? const Color(0x33FFFFFF)
-                        : colors.themeFgMuted.withOpacity(0.2),
-                    semanticsLabel: label,
-                    semanticsValue: '${(fraction * 100).round()}%',
-                  ),
+                child: ArDriveLinearProgress(
+                  value: fraction,
+                  semanticsLabel: label,
                 ),
               ),
             ),
@@ -275,10 +269,10 @@ class FsEntryPreviewOnRequestPrompt extends StatelessWidget {
     final l10n = appLocalizationsOf(context);
 
     return _PreviewStatusLayout(
-      leading:
-          _previewStatusIcon(context, ArDriveIcons.eyeOpen, onDark: onDark),
+      leading: _previewStatusIcon(context, ArDriveIcons.eyeOpen),
       label: l10n.previewOnRequestNote(filesize(state.size)),
       action: _previewStatusButton(
+        context,
         text: l10n.preview,
         onPressed: onPreview,
         onDark: onDark,
@@ -312,13 +306,13 @@ class FsEntryPreviewFailedMessage extends StatelessWidget {
     final l10n = appLocalizationsOf(context);
 
     return _PreviewStatusLayout(
-      leading:
-          _previewStatusIcon(context, ArDriveIcons.triangle, onDark: onDark),
+      leading: _previewStatusIcon(context, ArDriveIcons.triangle),
       label: state.canRetry
           ? l10n.previewDownloadFailed
           : l10n.previewDecryptFailed,
       action: state.canRetry
           ? _previewStatusButton(
+              context,
               text: l10n.tryAgain,
               onPressed: onRetry,
               onDark: onDark,
@@ -333,23 +327,32 @@ class FsEntryPreviewFailedMessage extends StatelessWidget {
 class _FsEntryPreviewWidgetState extends State<FsEntryPreviewWidget> {
   @override
   Widget build(BuildContext context) {
+    // A photo the gallery asked to open full screen that will not show as an
+    // image: the request goes, rather than waiting for another preview.
+    final state = widget.state;
+    if (state is! FsEntryPreviewImage &&
+        state is! FsEntryPreviewInitial &&
+        state is! FsEntryPreviewLoading) {
+      FullScreenPreviewRequest.cancelFor(
+          widget.previewCubit.maybeSelectedItem?.id);
+    }
     final stateType = widget.state.runtimeType;
     switch (stateType) {
       case const (FsEntryPreviewUnavailable):
         return Center(
-          child: Text(appLocalizationsOf(context).previewUnavailable),
+          child: _PreviewStatusLayout(
+            leading: _previewStatusIcon(context, ArDriveIcons.eyeClosed),
+            label: appLocalizationsOf(context).previewUnavailable,
+          ),
         );
 
       case const (FsEntryPreviewOversized):
         final oversizedState = widget.state as FsEntryPreviewOversized;
-        return Padding(
-          padding: const EdgeInsets.all(16),
-          child: Center(
-            child: Text(
-              appLocalizationsOf(context).filePreviewTooLarge(
-                filesize(oversizedState.maxFileSize),
-              ),
-              textAlign: TextAlign.center,
+        return Center(
+          child: _PreviewStatusLayout(
+            leading: _previewStatusIcon(context, ArDriveIcons.eyeClosed),
+            label: appLocalizationsOf(context).filePreviewTooLarge(
+              filesize(oversizedState.maxFileSize),
             ),
           ),
         );
@@ -407,6 +410,8 @@ class _FsEntryPreviewWidgetState extends State<FsEntryPreviewWidget> {
           onNextImageNavigate: widget.onNextImageNavigation,
           onPreviousImageNavigate: widget.onPreviousImageNavigation,
           canNavigateThroughImages: widget.canNavigateThroughImages,
+          hasPreviousImage: widget.hasPreviousImage,
+          hasNextImage: widget.hasNextImage,
           previewCubit: widget.previewCubit,
         );
 
@@ -514,6 +519,196 @@ String getTimeString(Duration duration) {
   return timeString;
 }
 
+/// The play and pause button of the players: their one filled control.
+class _PlayPauseButton extends StatelessWidget {
+  const _PlayPauseButton({required this.isPlaying, required this.onPressed});
+
+  final bool isPlaying;
+
+  /// Null while there is nothing to play yet.
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
+    final l10n = appLocalizationsOf(context);
+    final label = isPlaying ? l10n.previewPause : l10n.previewPlay;
+
+    // It had no name at all: a screen reader heard "button".
+    return Tooltip(
+      message: label,
+      child: Semantics(
+        button: true,
+        enabled: onPressed != null,
+        label: label,
+        child: MaterialButton(
+          onPressed: onPressed,
+          color: colorTokens.buttonPrimaryDefault,
+          hoverColor: colorTokens.buttonPrimaryHover,
+          highlightColor: colorTokens.buttonPrimaryPress,
+          disabledColor: colorTokens.buttonDisabled,
+          elevation: 0,
+          hoverElevation: 0,
+          focusElevation: 0,
+          highlightElevation: 0,
+          disabledElevation: 0,
+          shape: const CircleBorder(),
+          child: Padding(
+            padding: const EdgeInsets.all(ArDriveSpacing.xs),
+            child: ExcludeSemantics(
+              child: Icon(
+                isPlaying ? Icons.pause_outlined : Icons.play_arrow_outlined,
+                size: 32,
+                color: onPressed == null
+                    ? colorTokens.textXLow
+                    : colorTokens.textOnPrimary,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// An icon-only control of the players and previewers, with the name a
+/// screen reader says and a pointer's tooltip shows.
+class _PreviewIconButton extends StatelessWidget {
+  const _PreviewIconButton({
+    required this.tooltip,
+    required this.icon,
+    required this.onPressed,
+    this.outlined = false,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback? onPressed;
+
+  /// The share page's skip buttons, drawn around the play button.
+  final bool outlined;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
+    final iconWidget = Icon(icon, size: 24);
+
+    if (outlined) {
+      return IconButton.outlined(
+        tooltip: tooltip,
+        onPressed: onPressed,
+        color: colorTokens.iconMid,
+        disabledColor: colorTokens.iconLow,
+        style: IconButton.styleFrom(
+          side: BorderSide(color: colorTokens.strokeMid),
+        ),
+        icon: iconWidget,
+      );
+    }
+
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      color: colorTokens.iconMid,
+      disabledColor: colorTokens.iconLow,
+      icon: iconWidget,
+    );
+  }
+}
+
+/// A player's position or length, in figures of one width so the time does
+/// not jiggle as it counts.
+class _PlayerTime extends StatelessWidget {
+  const _PlayerTime(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
+
+    return Text(
+      text,
+      style: ArDriveTypographyNew.of(context)
+          .paragraphSmall(color: colorTokens.textMid)
+          .copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+    );
+  }
+}
+
+/// A player's file name, above its controls.
+Widget _playerTitle(BuildContext context, String filename) {
+  final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
+
+  return Tooltip(
+    message: filename,
+    // One line, cut with an ellipsis: a long name without spaces wrapped
+    // mid-word over two. The tooltip has it whole.
+    child: Text(
+      filename,
+      overflow: TextOverflow.ellipsis,
+      maxLines: 1,
+      textAlign: TextAlign.center,
+      style: ArDriveTypographyNew.of(context).paragraphLarge(
+        color: colorTokens.textHigh,
+        fontWeight: ArFontWeight.bold,
+      ),
+    ),
+  );
+}
+
+/// The seek bar of every player: played in the primary colour, buffered a
+/// step lighter than the rest of the track.
+SliderThemeData _playerSliderTheme(ArDriveColorTokens colorTokens) {
+  return SliderThemeData(
+    trackHeight: 4,
+    trackShape: _NoAdditionalHeightRoundedRectSliderTrackShape(),
+    activeTrackColor: colorTokens.buttonPrimaryDefault,
+    inactiveTrackColor: colorTokens.strokeMid,
+    secondaryActiveTrackColor: colorTokens.strokeHigh,
+    thumbColor: colorTokens.buttonPrimaryDefault,
+    disabledActiveTrackColor: colorTokens.strokeMid,
+    disabledInactiveTrackColor: colorTokens.strokeMid,
+    disabledSecondaryActiveTrackColor: colorTokens.strokeMid,
+    disabledThumbColor: colorTokens.iconLow,
+    overlayShape: SliderComponentShape.noOverlay,
+    thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
+  );
+}
+
+/// The playback speeds in a pointer's menu, the current one ticked.
+List<Widget> _speedMenuItems(
+  BuildContext context, {
+  required double current,
+  required ValueChanged<double> onSelected,
+}) {
+  return [
+    // A set width: sized to its label, the menu was narrower than its
+    // button row.
+    ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 168),
+      child: IntrinsicWidth(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final speed in _speedOptions)
+              ArDriveChoiceItem(
+                label: _speedLabel(context, speed),
+                selected: speed == current,
+                onPressed: () => onSelected(speed),
+              ),
+          ],
+        ),
+      ),
+    ),
+  ];
+}
+
+String _speedLabel(BuildContext context, double speed) => speed == 1.0
+    ? appLocalizationsOf(context).normal
+    : '${speed.toString().replaceAll(RegExp(r'\.0$'), '')}x';
+
 /// The inline video player - and, before it has a file, the frame the file
 /// will play in.
 ///
@@ -555,7 +750,7 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
       _controller?.value ?? const VideoPlayerValue.uninitialized();
   bool _isVolumeSliderVisible = false;
   bool _wasPlaying = false;
-  final _menuController = MenuController();
+  final _menuController = ArDriveMenuController();
   final Lock _lock = Lock();
   String? _errorMessage;
 
@@ -581,6 +776,7 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
   @override
   void dispose() {
     _stop();
+    _menuController.dispose();
     super.dispose();
   }
 
@@ -700,7 +896,8 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
   Widget build(BuildContext context) {
     super.build(context);
 
-    final colors = ArDriveTheme.of(context).themeData.colors;
+    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
+    final l10n = appLocalizationsOf(context);
     final videoValue = _value;
     final currentTime = getTimeString(videoValue.position);
     final duration = getTimeString(videoValue.duration);
@@ -735,18 +932,16 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
                   child: Stack(
             fit: StackFit.expand,
             children: [
-              Container(color: Colors.black),
+              const ColoredBox(color: Colors.black),
               Center(
                   child: _errorMessage != null
-                      ? Padding(
-                          padding: const EdgeInsets.all(20),
-                          child: Text(
-                            _errorMessage ?? '',
-                            textAlign: TextAlign.center,
-                            style: ArDriveTypography.body
-                                .smallBold700(color: colors.themeFgMuted)
-                                .copyWith(fontSize: 13),
-                          ))
+                      ? _PreviewStatusLayout(
+                          leading: _previewStatusIcon(
+                              context, ArDriveIcons.triangle),
+                          label: _errorMessage!,
+                          onDark: true,
+                          isMessage: true,
+                        )
                       : !videoValue.isInitialized
                           ? widget.stage ??
                               const FsEntryPreviewStarting(onDark: true)
@@ -757,44 +952,24 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
             ],
           ))),
           Padding(
-              padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
+              padding: const EdgeInsets.fromLTRB(ArDriveSpacing.lg,
+                  ArDriveSpacing.xs, ArDriveSpacing.lg, ArDriveSpacing.xl),
               child: Column(children: [
-                Tooltip(
-                  message: widget.filename,
-                  child: Text(
-                    widget.filename,
-                    overflow: TextOverflow.ellipsis,
-                    maxLines: 2,
-                    textAlign: TextAlign.center,
-                    style: ArDriveTypography.body.smallBold700(
-                      color: colors.themeFgDefault,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 8),
+                _playerTitle(context, widget.filename),
+                const SizedBox(height: ArDriveSpacing.xs),
                 Row(
                   children: [
                     if (widget.isSharePage)
                       ScreenTypeLayout.builder(
                         desktop: (context) => Row(children: [
-                          Text(currentTime),
-                          const SizedBox(width: 8),
+                          _PlayerTime(currentTime),
+                          const SizedBox(width: ArDriveSpacing.xs),
                         ]),
                         mobile: (context) => const SizedBox.shrink(),
                       ),
                     Expanded(
                       child: SliderTheme(
-                        data: SliderThemeData(
-                            trackHeight: 4,
-                            trackShape:
-                                _NoAdditionalHeightRoundedRectSliderTrackShape(),
-                            inactiveTrackColor: colors.themeBgSubtle,
-                            disabledThumbColor: colors.themeAccentBrand,
-                            disabledInactiveTrackColor: colors.themeBgSubtle,
-                            overlayShape: SliderComponentShape.noOverlay,
-                            thumbShape: const RoundSliderThumbShape(
-                              enabledThumbRadius: 8,
-                            )),
+                        data: _playerSliderTheme(colorTokens),
                         child: Slider(
                           value: min(
                               videoValue.position.inMilliseconds.toDouble(),
@@ -850,14 +1025,14 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
                     if (widget.isSharePage)
                       ScreenTypeLayout.builder(
                         desktop: (context) => Row(children: [
-                          const SizedBox(width: 8),
-                          Text(duration),
+                          const SizedBox(width: ArDriveSpacing.xs),
+                          _PlayerTime(duration),
                         ]),
                         mobile: (context) => const SizedBox.shrink(),
                       ),
                   ],
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: ArDriveSpacing.xxs),
                 ScreenTypeLayout.builder(
                   mobile: (BuildContext context) => const SizedBox.shrink(),
                   desktop: (BuildContext context) {
@@ -869,12 +1044,12 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
                       children: [
                         Row(
                           children: [
-                            Text(currentTime),
+                            _PlayerTime(currentTime),
                             const Expanded(child: SizedBox.shrink()),
-                            Text(duration)
+                            _PlayerTime(duration)
                           ],
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: ArDriveSpacing.xs),
                       ],
                     );
                   },
@@ -895,32 +1070,27 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
                               child: ScreenTypeLayout.builder(
                                 mobile: (context) {
                                   if (widget.isSharePage) {
-                                    return IconButton(
+                                    return _PreviewIconButton(
+                                      tooltip: l10n.previewPlaybackSpeed,
                                       onPressed: () {
-                                        _displaySpeedOptionsModal(context, (v) {
+                                        _displaySpeedOptionsModal(context,
+                                            current: _value.playbackSpeed, (v) {
                                           setState(() {
                                             _controller?.setPlaybackSpeed(v);
                                           });
                                         });
                                       },
-                                      icon: const Icon(
-                                        Icons.settings_outlined,
-                                        size: 24,
-                                      ),
+                                      icon: Icons.settings_outlined,
                                     );
                                   } else {
-                                    return IconButton(
-                                      tooltip:
-                                          appLocalizationsOf(context).expand,
+                                    return _PreviewIconButton(
+                                      tooltip: l10n.expand,
                                       onPressed: !controlsEnabled
                                           ? null
                                           : () {
                                               goFullScreen();
                                             },
-                                      icon: const Icon(
-                                        Icons.fullscreen_outlined,
-                                        size: 24,
-                                      ),
+                                      icon: Icons.fullscreen_outlined,
                                     );
                                   }
                                 },
@@ -941,18 +1111,23 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
                               ))),
                       if (widget.isSharePage)
                         ScreenTypeLayout.builder(
-                          desktop: (context) => IconButton.outlined(
-                            onPressed: () {
-                              setState(() {
-                                _controller?.seekTo(_value.position -
-                                    const Duration(seconds: 10));
-                              });
-                            },
-                            icon: const Icon(Icons.replay_10, size: 24),
+                          desktop: (context) => _PreviewIconButton(
+                            tooltip: l10n.previewBack10,
+                            outlined: true,
+                            onPressed: !controlsEnabled
+                                ? null
+                                : () {
+                                    setState(() {
+                                      _controller?.seekTo(_value.position -
+                                          const Duration(seconds: 10));
+                                    });
+                                  },
+                            icon: Icons.replay_10,
                           ),
                           mobile: (_) => const SizedBox.shrink(),
                         ),
-                      MaterialButton(
+                      _PlayPauseButton(
+                        isPlaying: _value.isPlaying,
                         onPressed: !controlsEnabled
                             ? null
                             : () async {
@@ -981,33 +1156,21 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
                                   setState(() {});
                                 }
                               },
-                        color: colors.themeAccentBrand,
-                        disabledColor: colors.themeAccentDisabled,
-                        shape: const CircleBorder(),
-                        child: Padding(
-                            padding: const EdgeInsets.all(8),
-                            child: (_value.isPlaying)
-                                ? Icon(
-                                    Icons.pause_outlined,
-                                    size: 32,
-                                    color: colors.themeFgOnAccent,
-                                  )
-                                : Icon(
-                                    Icons.play_arrow_outlined,
-                                    size: 32,
-                                    color: colors.themeFgOnAccent,
-                                  )),
                       ),
                       if (widget.isSharePage)
                         ScreenTypeLayout.builder(
-                          desktop: (context) => IconButton.outlined(
-                            onPressed: () {
-                              setState(() {
-                                _controller?.seekTo(_value.position +
-                                    const Duration(seconds: 10));
-                              });
-                            },
-                            icon: const Icon(Icons.forward_10, size: 24),
+                          desktop: (context) => _PreviewIconButton(
+                            tooltip: l10n.previewForward10,
+                            outlined: true,
+                            onPressed: !controlsEnabled
+                                ? null
+                                : () {
+                                    setState(() {
+                                      _controller?.seekTo(_value.position +
+                                          const Duration(seconds: 10));
+                                    });
+                                  },
+                            icon: Icons.forward_10,
                           ),
                           mobile: (context) => const SizedBox.shrink(),
                         ),
@@ -1018,77 +1181,63 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
                           mainAxisAlignment: MainAxisAlignment.end,
                           children: [
                             ScreenTypeLayout.builder(
-                              desktop: (context) => MenuAnchor(
-                                menuChildren: [
-                                  ..._speedOptions.map((v) {
-                                    return ListTile(
-                                      tileColor: colors.themeBgSurface,
-                                      onTap: () {
-                                        setState(() {
-                                          _controller?.setPlaybackSpeed(v);
-                                          _menuController.close();
-                                        });
-                                      },
-                                      title: Text(
-                                        v == 1.0
-                                            ? appLocalizationsOf(context).normal
-                                            : '$v',
-                                        style: ArDriveTypography.body
-                                            .buttonNormalBold(
-                                                color: colors.themeFgDefault),
-                                      ),
-                                    );
-                                  })
-                                ],
+                              desktop: (context) => ArDriveMenuAnchor(
+                                menuChildren: _speedMenuItems(
+                                  context,
+                                  current: _value.playbackSpeed,
+                                  onSelected: (v) {
+                                    setState(() {
+                                      _controller?.setPlaybackSpeed(v);
+                                      _menuController.close();
+                                    });
+                                  },
+                                ),
                                 controller: _menuController,
-                                child: IconButton(
-                                    onPressed: () {
-                                      _menuController.open();
-                                    },
-                                    icon: const Icon(Icons.settings_outlined,
-                                        size: 24)),
+                                child: _PreviewIconButton(
+                                  tooltip: l10n.previewPlaybackSpeed,
+                                  onPressed: () {
+                                    _menuController.open();
+                                  },
+                                  icon: Icons.settings_outlined,
+                                ),
                               ),
                               mobile: (context) {
                                 if (widget.isSharePage) {
-                                  return IconButton(
-                                    tooltip: appLocalizationsOf(context).expand,
+                                  return _PreviewIconButton(
+                                    tooltip: l10n.expand,
                                     onPressed: !controlsEnabled
                                         ? null
                                         : () {
                                             goFullScreen();
                                           },
-                                    icon: const Icon(
-                                      Icons.fullscreen_outlined,
-                                      size: 24,
-                                    ),
+                                    icon: Icons.fullscreen_outlined,
                                   );
                                 } else {
-                                  return IconButton(
+                                  return _PreviewIconButton(
+                                    tooltip: l10n.previewPlaybackSpeed,
                                     onPressed: () {
-                                      _displaySpeedOptionsModal(context, (v) {
+                                      _displaySpeedOptionsModal(context,
+                                          current: _value.playbackSpeed, (v) {
                                         setState(() {
                                           _controller?.setPlaybackSpeed(v);
                                         });
                                       });
                                     },
-                                    icon: const Icon(
-                                      Icons.settings_outlined,
-                                      size: 24,
-                                    ),
+                                    icon: Icons.settings_outlined,
                                   );
                                 }
                               },
                             ),
                             ScreenTypeLayout.builder(
-                              desktop: (context) => IconButton(
-                                  tooltip: appLocalizationsOf(context).expand,
-                                  onPressed: !controlsEnabled
-                                      ? null
-                                      : () {
-                                          goFullScreen();
-                                        },
-                                  icon: const Icon(Icons.fullscreen_outlined,
-                                      size: 24)),
+                              desktop: (context) => _PreviewIconButton(
+                                tooltip: l10n.expand,
+                                onPressed: !controlsEnabled
+                                    ? null
+                                    : () {
+                                        goFullScreen();
+                                      },
+                                icon: Icons.fullscreen_outlined,
+                              ),
                               mobile: (context) => const SizedBox.shrink(),
                             )
                           ],
@@ -1137,7 +1286,7 @@ class _FullScreenVideoPlayerWidgetState
   VideoPlayer? _videoPlayer;
   bool _wasPlaying = false;
   bool _isVolumeSliderVisible = false;
-  final _menuController = MenuController();
+  final _menuController = ArDriveMenuController();
   bool _controlsVisible = true;
   bool _controlsDisabled = false;
   Timer? _hideControlsTimer;
@@ -1217,12 +1366,13 @@ class _FullScreenVideoPlayerWidgetState
   }
 
   void _listener() {
+    // One rebuild per tick, error or not; this called setState inside
+    // setState, as the inline player once did.
     setState(() {
       if (_videoPlayerController.value.hasError) {
-        logger.e('>>> ${_videoPlayerController.value.errorDescription}');
-        setState(() {
-          _errorMessage = appLocalizationsOf(context).couldNotLoadFile;
-        });
+        logger.e(
+            'Video player error: ${_videoPlayerController.value.errorDescription}');
+        _errorMessage = appLocalizationsOf(context).couldNotLoadFile;
       }
     });
   }
@@ -1242,12 +1392,14 @@ class _FullScreenVideoPlayerWidgetState
     logger.d('Disposing video player');
     _videoPlayerController.removeListener(_listener);
     _videoPlayerController.dispose();
+    _menuController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final colors = ArDriveTheme.of(context).themeData.colors;
+    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
+    final l10n = appLocalizationsOf(context);
     var videoValue = _videoPlayerController.value;
     var currentTime = getTimeString(videoValue.position);
     var duration = getTimeString(videoValue.duration);
@@ -1261,20 +1413,18 @@ class _FullScreenVideoPlayerWidgetState
         child: Stack(
           fit: StackFit.expand,
           children: [
-            Container(color: Colors.black),
+            const ColoredBox(color: Colors.black),
             Center(
                 child: AspectRatio(
               aspectRatio: _videoPlayerController.value.aspectRatio,
               child: _errorMessage != null
-                  ? Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Text(
-                        _errorMessage ?? '',
-                        textAlign: TextAlign.center,
-                        style: ArDriveTypography.body
-                            .smallBold700(color: colors.themeFgMuted)
-                            .copyWith(fontSize: 13),
-                      ))
+                  ? _PreviewStatusLayout(
+                      leading:
+                          _previewStatusIcon(context, ArDriveIcons.triangle),
+                      label: _errorMessage!,
+                      onDark: true,
+                      isMessage: true,
+                    )
                   : !videoValue.isInitialized
                       ? const FsEntryPreviewStarting(onDark: true)
                       : _videoPlayer ?? const SizedBox.shrink(),
@@ -1337,41 +1487,23 @@ class _FullScreenVideoPlayerWidgetState
                               }
                             },
                             child: Container(
-                              padding:
-                                  const EdgeInsets.fromLTRB(16, 12, 16, 20),
-                              color: colors.themeBgCanvas,
+                              padding: const EdgeInsets.fromLTRB(
+                                  ArDriveSpacing.md,
+                                  ArDriveSpacing.sm,
+                                  ArDriveSpacing.md,
+                                  ArDriveSpacing.lg),
+                              color: colorTokens.containerL1,
                               child: Column(
                                 children: [
-                                  Tooltip(
-                                    message: widget.filename,
-                                    child: Text(widget.filename,
-                                        style: ArDriveTypography.body
-                                            .smallBold700(
-                                                color: colors.themeFgDefault)),
-                                  ),
-                                  const SizedBox(height: 8),
+                                  _playerTitle(context, widget.filename),
+                                  const SizedBox(height: ArDriveSpacing.xs),
                                   Row(
                                     children: [
-                                      Text(currentTime),
-                                      const SizedBox(width: 8),
+                                      _PlayerTime(currentTime),
+                                      const SizedBox(width: ArDriveSpacing.xs),
                                       Expanded(
                                         child: SliderTheme(
-                                          data: SliderThemeData(
-                                              trackHeight: 4,
-                                              trackShape:
-                                                  _NoAdditionalHeightRoundedRectSliderTrackShape(),
-                                              inactiveTrackColor:
-                                                  colors.themeBgSubtle,
-                                              disabledThumbColor:
-                                                  colors.themeAccentBrand,
-                                              disabledInactiveTrackColor:
-                                                  colors.themeBgSubtle,
-                                              overlayShape: SliderComponentShape
-                                                  .noOverlay,
-                                              thumbShape:
-                                                  const RoundSliderThumbShape(
-                                                enabledThumbRadius: 8,
-                                              )),
+                                          data: _playerSliderTheme(colorTokens),
                                           child: Slider(
                                             value: min(
                                                 videoValue
@@ -1438,11 +1570,11 @@ class _FullScreenVideoPlayerWidgetState
                                           ),
                                         ),
                                       ),
-                                      const SizedBox(width: 8),
-                                      Text(duration),
+                                      const SizedBox(width: ArDriveSpacing.xs),
+                                      _PlayerTime(duration),
                                     ],
                                   ),
-                                  const SizedBox(height: 8),
+                                  const SizedBox(height: ArDriveSpacing.xs),
                                   MouseRegion(
                                     onExit: (event) {
                                       setState(() {
@@ -1460,18 +1592,15 @@ class _FullScreenVideoPlayerWidgetState
                                             child: Align(
                                               alignment: Alignment.centerLeft,
                                               child: ScreenTypeLayout.builder(
-                                                mobile: (context) => IconButton(
-                                                    tooltip: appLocalizationsOf(
-                                                            context)
-                                                        .collapse,
-                                                    onPressed: () {
-                                                      Navigator.of(context)
-                                                          .pop();
-                                                    },
-                                                    icon: const Icon(
-                                                        Icons
-                                                            .fullscreen_exit_outlined,
-                                                        size: 24)),
+                                                mobile: (context) =>
+                                                    _PreviewIconButton(
+                                                  tooltip: l10n.collapse,
+                                                  onPressed: () {
+                                                    Navigator.of(context).pop();
+                                                  },
+                                                  icon: Icons
+                                                      .fullscreen_exit_outlined,
+                                                ),
                                                 desktop: (context) => Row(
                                                   children: [
                                                     SizedBox(
@@ -1506,19 +1635,23 @@ class _FullScreenVideoPlayerWidgetState
                                             ),
                                           ),
                                         ),
-                                        IconButton.outlined(
-                                            onPressed: () {
-                                              setState(() {
-                                                _videoPlayerController.seekTo(
-                                                    _videoPlayerController
-                                                            .value.position -
-                                                        const Duration(
-                                                            seconds: 10));
-                                              });
-                                            },
-                                            icon: const Icon(Icons.replay_10,
-                                                size: 24)),
-                                        MaterialButton(
+                                        _PreviewIconButton(
+                                          tooltip: l10n.previewBack10,
+                                          outlined: true,
+                                          onPressed: () {
+                                            setState(() {
+                                              _videoPlayerController.seekTo(
+                                                  _videoPlayerController
+                                                          .value.position -
+                                                      const Duration(
+                                                          seconds: 10));
+                                            });
+                                          },
+                                          icon: Icons.replay_10,
+                                        ),
+                                        _PlayPauseButton(
+                                          isPlaying: _videoPlayerController
+                                              .value.isPlaying,
                                           onPressed: () async {
                                             final value =
                                                 _videoPlayerController.value;
@@ -1559,26 +1692,10 @@ class _FullScreenVideoPlayerWidgetState
                                             }
                                             setState(() {});
                                           },
-                                          color: colors.themeAccentBrand,
-                                          shape: const CircleBorder(),
-                                          child: Padding(
-                                              padding: const EdgeInsets.all(8),
-                                              child: (_videoPlayerController
-                                                      .value.isPlaying)
-                                                  ? Icon(
-                                                      Icons.pause_outlined,
-                                                      size: 32,
-                                                      color: colors
-                                                          .themeFgOnAccent,
-                                                    )
-                                                  : Icon(
-                                                      Icons.play_arrow_outlined,
-                                                      size: 32,
-                                                      color: colors
-                                                          .themeFgOnAccent,
-                                                    )),
                                         ),
-                                        IconButton.outlined(
+                                        _PreviewIconButton(
+                                          tooltip: l10n.previewForward10,
+                                          outlined: true,
                                           onPressed: () {
                                             setState(() {
                                               _videoPlayerController.seekTo(
@@ -1588,10 +1705,7 @@ class _FullScreenVideoPlayerWidgetState
                                                           seconds: 10));
                                             });
                                           },
-                                          icon: const Icon(
-                                            Icons.forward_10,
-                                            size: 24,
-                                          ),
+                                          icon: Icons.forward_10,
                                         ),
                                         Expanded(
                                           child: Align(
@@ -1602,52 +1716,47 @@ class _FullScreenVideoPlayerWidgetState
                                               children: [
                                                 ScreenTypeLayout.builder(
                                                   desktop: (context) =>
-                                                      MenuAnchor(
-                                                    menuChildren: [
-                                                      ..._speedOptions.map((v) {
-                                                        return ListTile(
-                                                          tileColor: colors
-                                                              .themeBgSurface,
-                                                          onTap: () {
-                                                            setState(() {
-                                                              _videoPlayerController
-                                                                  .setPlaybackSpeed(
-                                                                      v);
-                                                              _menuController
-                                                                  .close();
-                                                            });
-                                                          },
-                                                          title: Text(
-                                                            v == 1.0
-                                                                ? appLocalizationsOf(
-                                                                        context)
-                                                                    .normal
-                                                                : '$v',
-                                                            style: ArDriveTypography
-                                                                .body
-                                                                .buttonNormalBold(
-                                                                    color: colors
-                                                                        .themeFgDefault),
-                                                          ),
-                                                        );
-                                                      })
-                                                    ],
-                                                    controller: _menuController,
-                                                    child: IconButton(
-                                                        onPressed: () {
+                                                      ArDriveMenuAnchor(
+                                                    menuChildren:
+                                                        _speedMenuItems(
+                                                      context,
+                                                      current:
+                                                          _videoPlayerController
+                                                              .value
+                                                              .playbackSpeed,
+                                                      onSelected: (v) {
+                                                        setState(() {
+                                                          _videoPlayerController
+                                                              .setPlaybackSpeed(
+                                                                  v);
                                                           _menuController
-                                                              .open();
-                                                        },
-                                                        icon: const Icon(
-                                                            Icons
-                                                                .settings_outlined,
-                                                            size: 24)),
+                                                              .close();
+                                                        });
+                                                      },
+                                                    ),
+                                                    controller: _menuController,
+                                                    child: _PreviewIconButton(
+                                                      tooltip: l10n
+                                                          .previewPlaybackSpeed,
+                                                      onPressed: () {
+                                                        _menuController.open();
+                                                      },
+                                                      icon: Icons
+                                                          .settings_outlined,
+                                                    ),
                                                   ),
                                                   mobile: (context) =>
-                                                      IconButton(
+                                                      _PreviewIconButton(
+                                                    tooltip: l10n
+                                                        .previewPlaybackSpeed,
                                                     onPressed: () {
                                                       _displaySpeedOptionsModal(
-                                                          context, (v) {
+                                                          context,
+                                                          current:
+                                                              _videoPlayerController
+                                                                  .value
+                                                                  .playbackSpeed,
+                                                          (v) {
                                                         setState(() {
                                                           _videoPlayerController
                                                               .setPlaybackSpeed(
@@ -1655,30 +1764,23 @@ class _FullScreenVideoPlayerWidgetState
                                                         });
                                                       });
                                                     },
-                                                    icon: const Icon(
-                                                      Icons.settings_outlined,
-                                                      size: 24,
-                                                    ),
+                                                    icon:
+                                                        Icons.settings_outlined,
                                                   ),
                                                 ),
                                                 SafeArea(
                                                   child:
                                                       ScreenTypeLayout.builder(
                                                     desktop: (context) =>
-                                                        IconButton(
-                                                            tooltip:
-                                                                appLocalizationsOf(
-                                                                        context)
-                                                                    .collapse,
-                                                            onPressed: () {
-                                                              Navigator.of(
-                                                                      context)
-                                                                  .pop();
-                                                            },
-                                                            icon: const Icon(
-                                                                Icons
-                                                                    .fullscreen_exit_outlined,
-                                                                size: 24)),
+                                                        _PreviewIconButton(
+                                                      tooltip: l10n.collapse,
+                                                      onPressed: () {
+                                                        Navigator.of(context)
+                                                            .pop();
+                                                      },
+                                                      icon: Icons
+                                                          .fullscreen_exit_outlined,
+                                                    ),
                                                     mobile: (context) =>
                                                         const SizedBox.shrink(),
                                                   ),
@@ -1711,6 +1813,12 @@ class ImagePreviewWidget extends StatefulWidget {
   final Function? onPreviousImageNavigate;
   final Function? onNextImageNavigate;
   final bool canNavigateThroughImages;
+
+  /// Whether there is a photo before or after this one, asked as it draws:
+  /// full screen is its own route and outlives the selection it opened on.
+  /// Null for always.
+  final bool Function()? hasPreviousImage;
+  final bool Function()? hasNextImage;
   final FsEntryPreviewCubit previewCubit;
 
   const ImagePreviewWidget({
@@ -1720,6 +1828,8 @@ class ImagePreviewWidget extends StatefulWidget {
     this.onPreviousImageNavigate,
     this.onNextImageNavigate,
     required this.canNavigateThroughImages,
+    this.hasPreviousImage,
+    this.hasNextImage,
     required this.previewCubit,
   });
 
@@ -1730,24 +1840,92 @@ class ImagePreviewWidget extends StatefulWidget {
 }
 
 class _ImagePreviewWidgetState extends State<ImagePreviewWidget> {
+  (String, Uint8List)? _placeholder;
   bool _controlsVisible = true;
   bool _controlsDisabled = false;
   Timer? _hideControlsTimer;
+
+  final _keyboard = FocusNode(debugLabel: 'image preview');
 
   @override
   void initState() {
     super.initState();
     _resetHideControlsTimer();
+    _takeFullScreenRequest();
+  }
+
+  @override
+  void didUpdateWidget(ImagePreviewWidget old) {
+    super.didUpdateWidget(old);
+    _takeFullScreenRequest();
+  }
+
+  /// The gallery opens a photo straight to full screen: the inline preview
+  /// that appears for it goes there at once.
+  void _takeFullScreenRequest() {
+    if (widget.isFullScreen || widget.isSharePage) return;
+    final request = FullScreenPreviewRequest.take(
+        widget.previewCubit.maybeSelectedItem?.id);
+    if (request == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _toggleFullScreen(onClosed: request.onClosed);
+    });
   }
 
   @override
   void dispose() {
     _cancelHideControlsTimer();
+    _keyboard.dispose();
     if (widget.isFullScreen) {
       MobileStatusBar.show();
       MobileScreenOrientation.lockInPortraitUp();
     }
     super.dispose();
+  }
+
+  bool get _hasPrevious =>
+      widget.canNavigateThroughImages &&
+      widget.onPreviousImageNavigate != null &&
+      (widget.hasPreviousImage?.call() ?? true);
+
+  bool get _hasNext =>
+      widget.canNavigateThroughImages &&
+      widget.onNextImageNavigate != null &&
+      (widget.hasNextImage?.call() ?? true);
+
+  void _previous() {
+    if (_hasPrevious) widget.onPreviousImageNavigate!.call();
+  }
+
+  void _next() {
+    if (_hasNext) widget.onNextImageNavigate!.call();
+  }
+
+  /// Full screen: the arrows move, Escape closes, and so does Space when
+  /// nothing inside has focus (a focused button takes its own Space).
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.arrowLeft) {
+      _previous();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowRight) {
+      _next();
+      return KeyEventResult.handled;
+    }
+    // Not on a key repeat: holding Space down must not close and reopen. And
+    // Space closes only with focus on the preview itself: a focused control
+    // inside it is activated by Space, as everywhere.
+    if ((key == LogicalKeyboardKey.escape ||
+            (key == LogicalKeyboardKey.space && node.hasPrimaryFocus)) &&
+        event is KeyDownEvent) {
+      Navigator.of(context).maybePop();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   void _resetHideControlsTimer() {
@@ -1781,6 +1959,16 @@ class _ImagePreviewWidgetState extends State<ImagePreviewWidget> {
     });
   }
 
+  void _onTap() {
+    setState(() {
+      _cancelHideControlsTimer();
+      _toggleControls();
+      if (_controlsVisible && !AppPlatform.isMobile) {
+        _resetHideControlsTimer();
+      }
+    });
+  }
+
   void _toggleControls() {
     if (_controlsVisible) {
       _hideControls();
@@ -1792,18 +1980,23 @@ class _ImagePreviewWidgetState extends State<ImagePreviewWidget> {
   @override
   Widget build(BuildContext context) {
     if (widget.isFullScreen) {
-      return Center(
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            _buildImage(),
-            Positioned(
-              bottom: 0,
-              left: 0,
-              right: 0,
-              child: _buildActionBar(),
-            ),
-          ],
+      return Focus(
+        focusNode: _keyboard,
+        autofocus: true,
+        onKeyEvent: _onKey,
+        child: Center(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              _buildImage(),
+              Positioned(
+                bottom: 0,
+                left: 0,
+                right: 0,
+                child: _buildActionBar(),
+              ),
+            ],
+          ),
         ),
       );
     } else {
@@ -1821,48 +2014,116 @@ class _ImagePreviewWidgetState extends State<ImagePreviewWidget> {
       valueListenable: FsEntryPreviewCubit.imagePreviewNotifier,
       builder: (context, imagePreview, _) {
         if (imagePreview == null) {
-          return const SizedBox.shrink();
+          // Inline, hold the pane's full height, as the spinner after it does,
+          // so the controls below do not move when the file arrives.
+          return widget.isFullScreen
+              ? const SizedBox.shrink()
+              : const SizedBox.expand();
         }
 
         final isLoading = imagePreview.isLoading;
 
-        if (!widget.isFullScreen) {
-          return _buildImageFromBytes(
-            imagePreview.dataBytes,
-            withTapRegion: false,
-            isLoading: isLoading,
-          );
-        } else {
-          return _buildImageFromBytes(
-            imagePreview.dataBytes,
-            withTapRegion: true,
-            isLoading: isLoading,
+        // The thumbnail this photo showed while it loaded, kept so the
+        // original fades in over it instead of over nothing.
+        final placeholder = imagePreview.placeholderBytes;
+        if (placeholder != null) {
+          _placeholder = (imagePreview.filename, placeholder);
+        } else if (_placeholder?.$1 != imagePreview.filename) {
+          _placeholder = null;
+        }
+        final under = _placeholder?.$2;
+
+        final askSize = imagePreview.onRequestSize;
+        final ask = imagePreview.loadOnRequest;
+        if (widget.isFullScreen && askSize != null && ask != null) {
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              if (under != null) _photo(under),
+              Center(
+                child: FsEntryPreviewOnRequestPrompt(
+                  state: FsEntryPreviewOnRequest(size: askSize),
+                  onPreview: ask,
+                ),
+              ),
+            ],
           );
         }
+
+        return _buildImageFromBytes(
+          imagePreview.dataBytes,
+          withTapRegion: widget.isFullScreen,
+          isLoading: isLoading,
+          under: under,
+        );
       },
     );
   }
+
+  Widget _photo(Uint8List bytes) => ArDriveImage(
+        fit: BoxFit.contain,
+        height: double.maxFinite,
+        width: double.maxFinite,
+        image: MemoryImage(bytes),
+      );
 
   Widget _buildImageFromBytes(
     Uint8List? imageBytes, {
     required bool withTapRegion,
     required bool isLoading,
+    Uint8List? under,
   }) {
     final Widget content;
 
     if (isLoading) {
-      content = const Center(child: _PreviewSpinner());
+      // The thumbnail at once, soft, with the spinner small over it; only a
+      // spinner when there is no thumbnail to show.
+      content = under == null
+          ? const Center(child: _PreviewSpinner())
+          : Stack(
+              fit: StackFit.expand,
+              children: [
+                _photo(under),
+                const Align(
+                  alignment: Alignment(0, 0.85),
+                  child: _PreviewSpinner(),
+                ),
+              ],
+            );
     } else {
       if (imageBytes == null) {
         content = const UnpreviewableContent();
       } else {
-        content = ArDriveImage(
-          fit: BoxFit.contain,
-          height: double.maxFinite,
-          width: double.maxFinite,
-          image: MemoryImage(
-            imageBytes,
-          ),
+        // Fades in rather than popping in over the spinner, or the
+        // thumbnail, it replaces.
+        final original = TweenAnimationBuilder<double>(
+          key: ValueKey(imageBytes),
+          tween: Tween(begin: 0, end: 1),
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 200),
+          curve: Curves.easeOut,
+          builder: (context, opacity, child) =>
+              Opacity(opacity: opacity, child: child),
+          // Then the thumbnail goes: a photo with transparency must not show
+          // it through.
+          // After the frame: with animations off this ends during build.
+          onEnd: () => WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _placeholder != null) {
+              setState(() => _placeholder = null);
+            }
+          }),
+          child: _photo(imageBytes),
+        );
+        // One shape either way, so dropping the thumbnail does not rebuild
+        // the original and fade it in a second time.
+        content = Stack(
+          fit: StackFit.expand,
+          children: [
+            if (under != null)
+              KeyedSubtree(key: const ValueKey('under'), child: _photo(under)),
+            original,
+          ],
         );
       }
     }
@@ -1870,6 +2131,17 @@ class _ImagePreviewWidgetState extends State<ImagePreviewWidget> {
     if (!withTapRegion) {
       return content;
     }
+    // Full screen: swipe, zoom and swipe-down-to-close. Keyed by the photo,
+    // so each one opens unzoomed.
+    final viewer = PreviewImageViewer(
+      key: ValueKey(imageBytes),
+      onPrevious: _hasPrevious ? _previous : null,
+      onNext: _hasNext ? _next : null,
+      onClose: () => Navigator.of(context).maybePop(),
+      // A tap, not every touch: a swipe or pinch leaves the controls be.
+      onTap: _onTap,
+      child: content,
+    );
     return MouseRegion(
       onHover: (event) {
         if (!AppPlatform.isMobile) {
@@ -1889,25 +2161,12 @@ class _ImagePreviewWidgetState extends State<ImagePreviewWidget> {
       cursor:
           _controlsVisible ? SystemMouseCursors.click : SystemMouseCursors.none,
       hitTestBehavior: HitTestBehavior.opaque,
-      child: TapRegion(
-        behavior: HitTestBehavior.opaque,
-        onTapInside: (event) {
-          setState(() {
-            _cancelHideControlsTimer();
-            _toggleControls();
-
-            if (_controlsVisible && !AppPlatform.isMobile) {
-              _resetHideControlsTimer();
-            }
-          });
-        },
-        child: content,
-      ),
+      child: viewer,
     );
   }
 
   Widget _buildActionBar() {
-    final theme = ArDriveTheme.of(context);
+    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
     final isFileExplorer = !widget.isSharePage && !widget.isFullScreen;
     final isFileExplorerFullScreen = !widget.isSharePage && widget.isFullScreen;
 
@@ -2023,8 +2282,8 @@ class _ImagePreviewWidgetState extends State<ImagePreviewWidget> {
               _showControls();
             }
           },
-          child: Container(
-            color: theme.themeData.colors.themeBgCanvas,
+          child: ColoredBox(
+            color: colorTokens.containerL1,
             child: IgnorePointer(
               ignoring: !_controlsVisible,
               child: _controlsDisabled ? const SizedBox.shrink() : actionBar,
@@ -2033,8 +2292,8 @@ class _ImagePreviewWidgetState extends State<ImagePreviewWidget> {
         ),
       );
     } else {
-      return Container(
-        color: theme.themeData.colors.themeBgCanvas,
+      return ColoredBox(
+        color: colorTokens.containerRaised,
         child: actionBar,
       );
     }
@@ -2054,8 +2313,20 @@ class _ImagePreviewWidgetState extends State<ImagePreviewWidget> {
         child: ValueListenableBuilder(
           valueListenable: FsEntryPreviewCubit.imagePreviewNotifier,
           builder: (context, imagePreview, _) {
+            final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
+            final typography = ArDriveTypographyNew.of(context);
             if (imagePreview == null) {
-              return const SizedBox.shrink();
+              // The caption's two lines, held while it loads, so the
+              // controls beside it do not jump when it arrives.
+              return ExcludeSemantics(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    Text('\u00A0', style: typography.paragraphLarge()),
+                    Text('\u00A0', style: typography.paragraphLarge()),
+                  ],
+                ),
+              );
             }
 
             final filename = imagePreview.filename;
@@ -2070,30 +2341,27 @@ class _ImagePreviewWidgetState extends State<ImagePreviewWidget> {
               children: [
                 Tooltip(
                   message: fileNameWithoutExtension,
+                  // One line, cut with an ellipsis: a long name without spaces
+                  // wrapped mid-word over two. The tooltip has it whole.
                   child: Text(
                     fileNameWithoutExtension,
                     overflow: TextOverflow.ellipsis,
-                    maxLines: 2,
-                    style: ArDriveTypography.body.smallBold700(
-                      color: ArDriveTheme.of(context)
-                          .themeData
-                          .colors
-                          .themeFgDefault,
+                    maxLines: 1,
+                    style: typography.paragraphLarge(
+                      color: colorTokens.textHigh,
+                      fontWeight: ArFontWeight.bold,
                     ),
                   ),
                 ),
+                // textLow, not the disabled grey it was: a type label is read,
+                // and that grey was under 2:1 on the light preview.
                 Text(
                   fileTypeLabel(
                     contentType: contentType,
                     fileName: filename,
                     manifestLabel: appLocalizationsOf(context).manifestFileType,
                   ),
-                  style: ArDriveTypography.body.smallRegular(
-                    color: ArDriveTheme.of(context)
-                        .themeData
-                        .colors
-                        .themeFgDisabled,
-                  ),
+                  style: typography.paragraphLarge(color: colorTokens.textLow),
                 ),
               ],
             );
@@ -2106,24 +2374,44 @@ class _ImagePreviewWidgetState extends State<ImagePreviewWidget> {
   Widget _buildNavigationButtons({
     required bool isFullScreen,
   }) {
-    return Row(
-      mainAxisAlignment: isFullScreen
-          ? MainAxisAlignment.spaceEvenly
-          : MainAxisAlignment.spaceBetween,
-      children: [
-        IconButton(
-          onPressed: widget.canNavigateThroughImages
-              ? () => widget.onPreviousImageNavigate?.call()
-              : null,
-          icon: const Icon(Icons.arrow_back_ios_outlined),
-        ),
-        IconButton(
-          onPressed: widget.canNavigateThroughImages
-              ? () => widget.onNextImageNavigate?.call()
-              : null,
-          icon: const Icon(Icons.arrow_forward_ios_outlined),
-        ),
-      ],
+    // Redrawn with each photo: whether there is one before or after changes
+    // as you move, and full screen does not rebuild otherwise.
+    return ValueListenableBuilder(
+      valueListenable: FsEntryPreviewCubit.imagePreviewNotifier,
+      builder: (context, _, __) {
+        // At an end the arrow goes, holding its place so the other does
+        // not move.
+        Widget side(bool has, Widget button) => Visibility(
+              visible: has,
+              maintainSize: true,
+              maintainAnimation: true,
+              maintainState: true,
+              child: button,
+            );
+        return Row(
+          mainAxisAlignment: isFullScreen
+              ? MainAxisAlignment.spaceEvenly
+              : MainAxisAlignment.spaceBetween,
+          children: [
+            side(
+              _hasPrevious,
+              _PreviewIconButton(
+                tooltip: appLocalizationsOf(context).previewPreviousImage,
+                onPressed: _hasPrevious ? _previous : null,
+                icon: Icons.arrow_back_ios_outlined,
+              ),
+            ),
+            side(
+              _hasNext,
+              _PreviewIconButton(
+                tooltip: appLocalizationsOf(context).previewNextImage,
+                onPressed: _hasNext ? _next : null,
+                icon: Icons.arrow_forward_ios_outlined,
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -2140,24 +2428,26 @@ class _ImagePreviewWidgetState extends State<ImagePreviewWidget> {
                 top: 24,
                 bottom: 24,
               ),
-        child: IconButton(
+        child: _PreviewIconButton(
           tooltip: widget.isFullScreen
               ? appLocalizationsOf(context).collapse
               : appLocalizationsOf(context).expand,
           onPressed: _toggleFullScreen,
           icon: widget.isFullScreen
-              ? const Icon(Icons.fullscreen_exit_outlined)
-              : const Icon(Icons.fullscreen_outlined, size: 24),
+              ? Icons.fullscreen_exit_outlined
+              : Icons.fullscreen_outlined,
         ),
       ),
     );
   }
 
-  Future<void> _toggleFullScreen() async {
+  Future<void> _toggleFullScreen({VoidCallback? onClosed}) async {
     if (widget.isFullScreen) {
       Navigator.of(context).pop();
     } else {
-      MobileScreenOrientation.lockInLandscape();
+      // A photo fills the screen the way the phone is held; it is no longer
+      // turned to landscape, which left portrait photos small.
+      MobileScreenOrientation.followDevice();
       await Navigator.of(context).push(
         PageRouteBuilder(
           barrierDismissible: true,
@@ -2169,11 +2459,14 @@ class _ImagePreviewWidgetState extends State<ImagePreviewWidget> {
               onPreviousImageNavigate: widget.onPreviousImageNavigate,
               onNextImageNavigate: widget.onNextImageNavigate,
               canNavigateThroughImages: widget.canNavigateThroughImages,
+              hasPreviousImage: widget.hasPreviousImage,
+              hasNextImage: widget.hasNextImage,
               previewCubit: widget.previewCubit,
             ),
           ),
         ),
       );
+      onClosed?.call();
     }
   }
 }
@@ -2214,7 +2507,7 @@ class _AudioPlayerWidgetState extends State<AudioPlayerWidget>
   _AudioLoadState _loadState = _AudioLoadState.loading;
   bool _isVolumeSliderVisible = false;
   bool _wasPlaying = false;
-  final _menuController = MenuController();
+  final _menuController = ArDriveMenuController();
   StreamSubscription<Duration>? _positionListener;
   StreamSubscription<PlayerState>? _playStateListener;
 
@@ -2249,6 +2542,7 @@ class _AudioPlayerWidgetState extends State<AudioPlayerWidget>
   @override
   void dispose() {
     _stop();
+    _menuController.dispose();
     super.dispose();
   }
 
@@ -2311,23 +2605,15 @@ class _AudioPlayerWidgetState extends State<AudioPlayerWidget>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    var colors = ArDriveTheme.of(context).themeData.colors;
+    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
+    final l10n = appLocalizationsOf(context);
 
     final currentTime = getTimeString(_position);
     final duration = _duration;
     final durationText = duration != null ? getTimeString(duration) : '0:00';
 
     final slider = SliderTheme(
-        data: SliderThemeData(
-            trackHeight: 4,
-            trackShape: _NoAdditionalHeightRoundedRectSliderTrackShape(),
-            inactiveTrackColor: colors.themeBgSubtle,
-            disabledThumbColor: colors.themeAccentBrand,
-            disabledInactiveTrackColor: colors.themeBgSubtle,
-            overlayShape: SliderComponentShape.noOverlay,
-            thumbShape: const RoundSliderThumbShape(
-              enabledThumbRadius: 8,
-            )),
+        data: _playerSliderTheme(colorTokens),
         child: Slider(
             value: !_controlsEnabled
                 ? 0
@@ -2383,38 +2669,36 @@ class _AudioPlayerWidgetState extends State<AudioPlayerWidget>
               fit: StackFit.expand,
               alignment: Alignment.center,
               children: [
-                Container(color: colors.themeBgSubtle),
+                ColoredBox(color: colorTokens.containerL2),
                 Align(
                   alignment: Alignment.center,
-                  child: _buildStage(colors),
+                  child: _buildStage(colorTokens),
                 ),
               ],
             ),
           ),
           Padding(
-              padding: const EdgeInsets.fromLTRB(24, 20, 24, 32),
+              padding: const EdgeInsets.fromLTRB(ArDriveSpacing.lg,
+                  ArDriveSpacing.lg, ArDriveSpacing.lg, ArDriveSpacing.xl),
               child: Column(children: [
-                Text(widget.filename,
-                    textAlign: TextAlign.center,
-                    style: ArDriveTypography.body
-                        .smallBold700(color: colors.themeFgDefault)),
+                _playerTitle(context, widget.filename),
                 if (!widget.isSharePage) ...[
-                  const SizedBox(height: 8),
+                  const SizedBox(height: ArDriveSpacing.xs),
                   slider,
                 ],
-                const SizedBox(height: 4),
+                const SizedBox(height: ArDriveSpacing.xxs),
                 Row(
                   children: [
-                    Text(currentTime),
-                    const SizedBox(width: 8),
+                    _PlayerTime(currentTime),
+                    const SizedBox(width: ArDriveSpacing.xs),
                     widget.isSharePage
                         ? Expanded(child: slider)
                         : const Expanded(child: SizedBox.shrink()),
-                    const SizedBox(width: 8),
-                    Text(durationText)
+                    const SizedBox(width: ArDriveSpacing.xs),
+                    _PlayerTime(durationText)
                   ],
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: ArDriveSpacing.xs),
                 MouseRegion(
                     onExit: (event) {
                       setState(() {
@@ -2445,7 +2729,8 @@ class _AudioPlayerWidgetState extends State<AudioPlayerWidget>
                                     },
                                   ),
                                 ))),
-                        MaterialButton(
+                        _PlayPauseButton(
+                          isPlaying: !_isCompleted && _isPlaying,
                           onPressed: !_controlsEnabled
                               ? null
                               : () {
@@ -2461,75 +2746,44 @@ class _AudioPlayerWidgetState extends State<AudioPlayerWidget>
                                     }
                                   });
                                 },
-                          color: colors.themeAccentBrand,
-                          disabledColor: colors.themeAccentDisabled,
-                          shape: const CircleBorder(),
-                          child: Padding(
-                            padding: const EdgeInsets.all(8),
-                            child: (_isCompleted || !_isPlaying)
-                                ? Icon(
-                                    Icons.play_arrow_outlined,
-                                    size: 32,
-                                    color: colors.themeFgOnAccent,
-                                  )
-                                : Icon(
-                                    Icons.pause_outlined,
-                                    size: 32,
-                                    color: colors.themeFgOnAccent,
-                                  ),
-                          ),
                         ),
                         Expanded(
                             child: Align(
                                 alignment: Alignment.centerRight,
                                 child: ScreenTypeLayout.builder(
-                                    desktop: (context) => MenuAnchor(
-                                          menuChildren: [
-                                            ..._speedOptions.map((v) {
-                                              return ListTile(
-                                                tileColor:
-                                                    colors.themeBgSurface,
-                                                onTap: () {
-                                                  setState(() {
-                                                    _player?.setSpeed(v);
-                                                    _menuController.close();
-                                                  });
-                                                },
-                                                title: Text(
-                                                  v == 1.0
-                                                      ? appLocalizationsOf(
-                                                              context)
-                                                          .normal
-                                                      : '$v',
-                                                  style: ArDriveTypography.body
-                                                      .buttonNormalBold(
-                                                          color: colors
-                                                              .themeFgDefault),
-                                                ),
-                                              );
-                                            })
-                                          ],
+                                    desktop: (context) => ArDriveMenuAnchor(
+                                          menuChildren: _speedMenuItems(
+                                            context,
+                                            current: _player?.speed ?? 1,
+                                            onSelected: (v) {
+                                              setState(() {
+                                                _player?.setSpeed(v);
+                                                _menuController.close();
+                                              });
+                                            },
+                                          ),
                                           controller: _menuController,
-                                          child: IconButton(
-                                              onPressed: () {
-                                                _menuController.open();
-                                              },
-                                              icon: const Icon(
-                                                  Icons.settings_outlined,
-                                                  size: 24)),
+                                          child: _PreviewIconButton(
+                                            tooltip: l10n.previewPlaybackSpeed,
+                                            onPressed: () {
+                                              _menuController.open();
+                                            },
+                                            icon: Icons.settings_outlined,
+                                          ),
                                         ),
-                                    mobile: (context) => IconButton(
-                                        onPressed: () {
-                                          _displaySpeedOptionsModal(context,
-                                              (v) {
-                                            setState(() {
-                                              _player?.setSpeed(v);
+                                    mobile: (context) => _PreviewIconButton(
+                                          tooltip: l10n.previewPlaybackSpeed,
+                                          onPressed: () {
+                                            _displaySpeedOptionsModal(context,
+                                                current: _player?.speed ?? 1,
+                                                (v) {
+                                              setState(() {
+                                                _player?.setSpeed(v);
+                                              });
                                             });
-                                          });
-                                        },
-                                        icon: const Icon(
-                                            Icons.settings_outlined,
-                                            size: 24))))),
+                                          },
+                                          icon: Icons.settings_outlined,
+                                        )))),
                       ],
                     ))
               ]))
@@ -2538,7 +2792,7 @@ class _AudioPlayerWidgetState extends State<AudioPlayerWidget>
 
   /// The stage: what the player is waiting for, that it is starting, that it
   /// could not play the file, or - once it can - the music glyph.
-  Widget _buildStage(ArDriveColors colors) {
+  Widget _buildStage(ArDriveColorTokens colorTokens) {
     if (_player == null) {
       return widget.stage ?? const FsEntryPreviewStarting();
     }
@@ -2554,7 +2808,7 @@ class _AudioPlayerWidgetState extends State<AudioPlayerWidget>
       case _AudioLoadState.loaded:
         return FittedBox(
           fit: BoxFit.contain,
-          child: ArDriveIcons.music(size: 100, color: colors.themeFgMuted),
+          child: ArDriveIcons.music(size: 100, color: colorTokens.iconLow),
         );
     }
   }
@@ -2586,7 +2840,8 @@ class _VolumeSliderWidgetState extends State<VolumeSliderWidget> {
 
   @override
   Widget build(BuildContext context) {
-    var colors = ArDriveTheme.of(context).themeData.colors;
+    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
+    final l10n = appLocalizationsOf(context);
 
     bool isMuted = widget.volume <= 0;
 
@@ -2595,23 +2850,22 @@ class _VolumeSliderWidgetState extends State<VolumeSliderWidget> {
         onEnter: (event) {
           widget.setSliderVisible(true);
         },
-        child: IconButton(
-            onPressed: () {
-              setState(() {
-                if (isMuted) {
-                  widget.setVolume(_lastVolume);
-                } else {
-                  if (widget.volume > 0) {
-                    _lastVolume = widget.volume;
-                    widget.setVolume(0);
-                  }
+        child: _PreviewIconButton(
+          tooltip: isMuted ? l10n.previewUnmute : l10n.previewMute,
+          onPressed: () {
+            setState(() {
+              if (isMuted) {
+                widget.setVolume(_lastVolume);
+              } else {
+                if (widget.volume > 0) {
+                  _lastVolume = widget.volume;
+                  widget.setVolume(0);
                 }
-              });
-            },
-            icon: Icon(
-              isMuted ? Icons.volume_off_outlined : Icons.volume_up_outlined,
-              size: 24,
-            )),
+              }
+            });
+          },
+          icon: isMuted ? Icons.volume_off_outlined : Icons.volume_up_outlined,
+        ),
       ),
       Expanded(
           child: ClipRect(
@@ -2619,17 +2873,12 @@ class _VolumeSliderWidgetState extends State<VolumeSliderWidget> {
                   offset: Offset(widget.sliderVisible ? 0 : -1, 0),
                   duration: const Duration(milliseconds: 100),
                   child: SliderTheme(
-                    data: SliderThemeData(
-                        trackHeight: 4,
-                        trackShape:
-                            _NoAdditionalHeightRoundedRectSliderTrackShape(),
-                        inactiveTrackColor: colors.themeBgSubtle,
-                        activeTrackColor: colors.themeFgMuted,
-                        overlayShape: SliderComponentShape.noOverlay,
-                        thumbColor: colors.themeFgMuted,
-                        thumbShape: const RoundSliderThumbShape(
-                          enabledThumbRadius: 8,
-                        )),
+                    // Quieter than the seek bar: the primary colour is for
+                    // where the file is, not how loud it is.
+                    data: _playerSliderTheme(colorTokens).copyWith(
+                      activeTrackColor: colorTokens.iconMid,
+                      thumbColor: colorTokens.iconMid,
+                    ),
                     child: Slider(
                       value: widget.volume,
                       min: 0.0,
@@ -2677,44 +2926,47 @@ class _NoAdditionalHeightRoundedRectSliderTrackShape
   }
 }
 
+/// The playback speeds on a phone, in the standard bottom sheet.
 void _displaySpeedOptionsModal(
   BuildContext context,
-  Function(double) setPlaybackSpeed,
-) {
-  final colors = ArDriveTheme.of(context).themeData.colors;
-  final dropDownTheme = ArDriveTheme.of(context).themeData.dropdownTheme;
-
-  showModalBottomSheet(
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.only(
-        topLeft: Radius.circular(8),
-        topRight: Radius.circular(8),
-      ),
-    ),
-    context: context,
+  Function(double) setPlaybackSpeed, {
+  required double current,
+}) {
+  showArDriveBottomSheet(
+    context,
     builder: (context) {
-      return ClipRRect(
-        borderRadius: const BorderRadius.only(
-          topLeft: Radius.circular(8),
-          topRight: Radius.circular(8),
-        ),
-        child: ListView.builder(
-          shrinkWrap: true,
-          itemCount: _speedOptions.length,
-          itemBuilder: (context, index) {
-            final speed = _speedOptions[index];
-            return ListTile(
-              tileColor: dropDownTheme.backgroundColor,
-              hoverColor: dropDownTheme.hoverColor,
-              textColor: colors.themeFgDefault,
-              onTap: () {
-                setPlaybackSpeed(speed);
-                Navigator.of(context).pop();
-              },
-              title: Text(
-                  speed == 1.0 ? appLocalizationsOf(context).normal : '$speed'),
-            );
-          },
+      final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
+      final typography = ArDriveTypographyNew.of(context);
+
+      return ArDriveBottomSheet(
+        title: appLocalizationsOf(context).previewPlaybackSpeed,
+        closeLabel: appLocalizationsOf(context).close,
+        contentPadding: EdgeInsets.zero,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final speed in _speedOptions)
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: ArDriveSpacing.lg,
+                ),
+                selected: speed == current,
+                onTap: () {
+                  setPlaybackSpeed(speed);
+                  Navigator.of(context).pop();
+                },
+                title: Text(
+                  _speedLabel(context, speed),
+                  style: typography.paragraphLarge(color: colorTokens.textHigh),
+                ),
+                trailing: speed == current
+                    ? ArDriveIcons.checkmark(
+                        size: 20,
+                        color: colorTokens.iconMid,
+                      )
+                    : null,
+              ),
+          ],
         ),
       );
     },

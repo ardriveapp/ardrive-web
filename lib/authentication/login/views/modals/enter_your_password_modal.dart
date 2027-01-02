@@ -1,4 +1,3 @@
-import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/authentication/components/biometric_toggle.dart';
 import 'package:ardrive/authentication/components/login_modal.dart';
 import 'package:ardrive/authentication/login/blocs/login_bloc.dart';
@@ -9,7 +8,6 @@ import 'package:ardrive/user/name/presentation/bloc/profile_name_bloc.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive/utils/open_view_block.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive/utils/show_general_dialog.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:arweave/arweave.dart';
@@ -20,23 +18,31 @@ class EnterYourPasswordWidget extends StatefulWidget {
   const EnterYourPasswordWidget({
     super.key,
     required this.loginBloc,
-    this.wallet,
+    required this.wallet,
     this.derivedEthWallet,
     this.sourceWalletAddress,
     required this.showWalletCreated,
-    required this.alreadyLoggedIn,
     required this.checkingPassword,
     required this.passwordFailed,
+    this.selectPassword = false,
+    this.failureMessage,
   });
 
-  final Wallet? wallet;
+  /// What a failed password says, when not "Invalid password".
+  final String? failureMessage;
+
+  /// The wallet just chosen. The account already on this device is
+  /// unlocked in the sign-in panel instead, Welcome back.
+  final Wallet wallet;
   final EthereumProviderWallet? derivedEthWallet;
   final String? sourceWalletAddress;
   final LoginBloc loginBloc;
   final bool showWalletCreated;
-  final bool alreadyLoggedIn;
   final bool checkingPassword;
   final bool passwordFailed;
+
+  /// Back from "Try again": focus the field with what was typed selected.
+  final bool selectPassword;
 
   @override
   State<EnterYourPasswordWidget> createState() =>
@@ -45,6 +51,7 @@ class EnterYourPasswordWidget extends StatefulWidget {
 
 class _EnterYourPasswordWidgetState extends State<EnterYourPasswordWidget> {
   final _passwordController = TextEditingController();
+  final _passwordFocus = FocusNode(debugLabel: 'signInPassword');
   // final _formKey = GlobalKey<ArDriveFormState>();
   bool _isPasswordValid = false;
   bool _isPasswordFailed = false;
@@ -53,17 +60,6 @@ class _EnterYourPasswordWidgetState extends State<EnterYourPasswordWidget> {
   void initState() {
     super.initState();
     _isPasswordFailed = widget.passwordFailed;
-    PlausibleEventTracker.trackPageview(
-      page: _getPlausiblePageView(),
-    );
-  }
-
-  PlausiblePageView _getPlausiblePageView() {
-    if (widget.alreadyLoggedIn) {
-      return PlausiblePageView.returnUserPage;
-    } else {
-      return PlausiblePageView.enterPasswordPage;
-    }
   }
 
   @override
@@ -72,6 +68,24 @@ class _EnterYourPasswordWidgetState extends State<EnterYourPasswordWidget> {
     setState(() {
       _isPasswordFailed = widget.passwordFailed;
     });
+
+    if (widget.selectPassword && !oldWidget.selectPassword) {
+      // After the frame: the field is disabled until this rebuild lands.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _passwordFocus.requestFocus();
+        _passwordController.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: _passwordController.text.length,
+        );
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _passwordFocus.dispose();
+    super.dispose();
   }
 
   /// Whether the profile name has been asked for. Once is enough: the wallet
@@ -97,22 +111,24 @@ class _EnterYourPasswordWidgetState extends State<EnterYourPasswordWidget> {
 
   @override
   Widget build(BuildContext context) {
-    final showDerivedWalletAlreadyCreated =
-        widget.derivedEthWallet != null && !widget.loginBloc.existingUserFlow;
-
     return SingleChildScrollView(
-      child: _buildContent(
-        width: 450,
-        context: context,
-        showDerivedWalletAlreadyCreated: showDerivedWalletAlreadyCreated,
-      ),
+      child: _buildContent(width: 450, context: context),
     );
+  }
+
+  /// Back to Log in with this wallet dropped. Nothing stored on this
+  /// device is forgotten unless this sign-in stored it ([LeaveWallet]). Not
+  /// while the password is being checked: that check would still finish and
+  /// sign in behind Log in.
+  void _leave() {
+    if (widget.checkingPassword) return;
+    Navigator.of(context).pop();
+    widget.loginBloc.add(const LeaveWallet(toLogIn: true));
   }
 
   Widget _buildContent({
     required double width,
     required BuildContext context,
-    required bool showDerivedWalletAlreadyCreated,
   }) {
     final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
     final typography = ArDriveTypographyNew.of(context);
@@ -120,16 +136,11 @@ class _EnterYourPasswordWidgetState extends State<EnterYourPasswordWidget> {
     return ArDriveLoginModal(
       width: width,
       hasSettingsButton: true,
-      hasCloseButton: false,
-      onClose: !widget.alreadyLoggedIn
-          ? () {
-              PlausibleEventTracker.trackClickDismissLoginModalIcon(
-                _getPlausiblePageView(),
-              );
-              Navigator.of(context).pop();
-              widget.loginBloc.add(const ForgetWallet());
-            }
-          : null,
+      // Hidden while the password is checked, as the link is off then.
+      hasCloseButton: !widget.checkingPassword,
+      onClose: () {
+        _leave();
+      },
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -143,14 +154,14 @@ class _EnterYourPasswordWidgetState extends State<EnterYourPasswordWidget> {
           Align(
             alignment: Alignment.topCenter,
             child: Text(
-              'Welcome back',
+              appLocalizationsOf(context).welcomeBackTitle,
               style: typography.heading2(
                   color: colorTokens.textHigh, fontWeight: ArFontWeight.bold),
             ),
           ),
           const SizedBox(height: 12),
           Text(
-            'Enter your password to unlock your drives.',
+            appLocalizationsOf(context).enterPasswordUnlockDrives,
             textAlign: TextAlign.center,
             style: typography.paragraphNormal(
                 color: colorTokens.textLow, fontWeight: ArFontWeight.semiBold),
@@ -166,13 +177,6 @@ class _EnterYourPasswordWidgetState extends State<EnterYourPasswordWidget> {
                         isArweave: widget.sourceWalletAddress == null);
                   },
                   isExpanded: true,
-                  hasLogoutButton: true,
-                  logoutTooltip: 'Forget wallet',
-                  onClickLogout: () {
-                    showArDriveDialog(context,
-                        content:
-                            ForgetWalletDialog(loginBloc: widget.loginBloc));
-                  },
                 );
               }
 
@@ -185,33 +189,31 @@ class _EnterYourPasswordWidgetState extends State<EnterYourPasswordWidget> {
                   }
                 },
                 isExpanded: true,
-                hasLogoutButton: true,
-                logoutTooltip: 'Forget wallet',
-                onClickLogout: () {
-                  showArDriveDialog(context,
-                      content: ForgetWalletDialog(loginBloc: widget.loginBloc));
-                },
               );
             },
           ),
-          showDerivedWalletAlreadyCreated
-              ? Text(
-                  'An existing account was found. Please enter your password to continue.',
-                  textAlign: TextAlign.center,
-                  style: typography.paragraphNormal(
-                      color: colorTokens.textLow,
-                      fontWeight: ArFontWeight.semiBold),
-                )
-              : const SizedBox(),
-          const SizedBox(height: 40),
-          Text('Password',
+          const SizedBox(height: ArDriveSpacing.sm),
+          // Leaving this wallet forgets nothing stored on this device: it
+          // was a round X beside the address, read as "close" or "clear".
+          Center(
+            child: ArDriveLink(
+              key: const Key('useDifferentWallet'),
+              text: appLocalizationsOf(context).useDifferentWallet,
+              isAction: true,
+              onTap: widget.checkingPassword ? null : _leave,
+            ),
+          ),
+          const SizedBox(height: ArDriveSpacing.xl),
+          Text(appLocalizationsOf(context).password,
               style: typography.paragraphNormal(
                   color: colorTokens.textLow,
                   fontWeight: ArFontWeight.semiBold)),
           const SizedBox(height: 8),
           ArDriveTextFieldNew(
+            key: const Key('signInPassword'),
             controller: _passwordController,
-            hintText: 'Enter your password',
+            focusNode: _passwordFocus,
+            hintText: appLocalizationsOf(context).enterPasswordHint,
             showObfuscationToggle: true,
             obscureText: true,
             autofocus: true,
@@ -233,7 +235,6 @@ class _EnterYourPasswordWidgetState extends State<EnterYourPasswordWidget> {
             },
             onFieldSubmitted: (_) async {
               if (_isPasswordValid) {
-                PlausibleEventTracker.trackPressEnterContinueReturnUser();
                 _onSubmit();
               }
             },
@@ -242,19 +243,20 @@ class _EnterYourPasswordWidgetState extends State<EnterYourPasswordWidget> {
                 _isPasswordFailed = false;
               });
             },
-            errorMessage: 'Invalid password. Please try again.',
+            errorMessage: widget.failureMessage ??
+                appLocalizationsOf(context).welcomeBackWrongPassword,
             showErrorMessage: _isPasswordFailed,
           ),
           Align(
             alignment: Alignment.center,
             child: BiometricToggle(
-              padding: const EdgeInsets.only(top: 40),
+              padding: const EdgeInsets.only(top: ArDriveSpacing.xl),
               onEnableBiometric: () {
                 context.read<LoginBloc>().add(const UnLockWithBiometrics());
               },
             ),
           ),
-          const Flexible(child: SizedBox(height: 40)),
+          const Flexible(child: SizedBox(height: ArDriveSpacing.xl)),
           // Proving the password is not instant and never was: it finds a
           // private drive transaction, reads that drive's signature from the
           // gateway, derives a key and then fetches and decrypts the drive
@@ -265,7 +267,9 @@ class _EnterYourPasswordWidgetState extends State<EnterYourPasswordWidget> {
           // indistinguishable from a press that did not register. Now it says
           // what it is doing while it does it.
           ArDriveButtonNew(
-              text: 'Continue',
+              size: ArDriveButtonSize.large,
+              maxWidth: double.infinity,
+              text: appLocalizationsOf(context).continueEmphasized,
               // The spinner and the label as one centred group, rather than a
               // spinner pinned to the left edge with the label centred in what
               // is left of the button.
@@ -273,20 +277,13 @@ class _EnterYourPasswordWidgetState extends State<EnterYourPasswordWidget> {
                   ? Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            valueColor: AlwaysStoppedAnimation<Color>(
-                              ArDriveTheme.of(context)
-                                  .themeData
-                                  .colorTokens
-                                  .textLow,
-                            ),
-                          ),
+                        ArDriveSpinner(
+                          color: ArDriveTheme.of(context)
+                              .themeData
+                              .colorTokens
+                              .textLow,
                         ),
-                        const SizedBox(width: 10),
+                        const SizedBox(width: ArDriveSpacing.xs),
                         // Flexible so a narrow button ellipsises the label
                         // rather than overflowing the row, and in the button's
                         // own text style so the busy state is the same weight
@@ -312,12 +309,6 @@ class _EnterYourPasswordWidgetState extends State<EnterYourPasswordWidget> {
               isDisabled: !_isPasswordValid || widget.checkingPassword,
               onPressed: () {
                 if (_isPasswordValid) {
-                  if (widget.alreadyLoggedIn) {
-                    PlausibleEventTracker.trackClickContinueReturnUserButton();
-                  } else {
-                    PlausibleEventTracker.trackClickContinueLoginButton();
-                  }
-
                   _onSubmit();
                 }
               }),
@@ -326,42 +317,29 @@ class _EnterYourPasswordWidgetState extends State<EnterYourPasswordWidget> {
     );
   }
 
-  Future<String?> _getWalletAddress() async {
-    if (widget.sourceWalletAddress != null) {
-      return widget.sourceWalletAddress;
-    }
-    if (widget.wallet == null) {
-      return context.read<ArDriveAuth>().getWalletAddress();
-    }
-    return widget.wallet!.getAddress();
-  }
+  Future<String?> _getWalletAddress() async =>
+      widget.sourceWalletAddress ?? await widget.wallet.getAddress();
 
   void _onSubmit() {
-    if (widget.wallet == null) {
-      widget.loginBloc.add(UnlockUserWithPassword(
-        password: _passwordController.text,
-      ));
-    } else {
-      if (widget.wallet is EthereumProviderWallet) {
-        Navigator.of(context).pop();
-      }
-      widget.loginBloc.add(LoginWithPassword(
-          password: _passwordController.text,
-          wallet: widget.wallet!,
-          derivedEthWallet: widget.derivedEthWallet,
-          showWalletCreated: widget.showWalletCreated));
+    if (widget.wallet is EthereumProviderWallet) {
+      Navigator.of(context).pop();
     }
+    widget.loginBloc.add(LoginWithPassword(
+        password: _passwordController.text,
+        wallet: widget.wallet,
+        derivedEthWallet: widget.derivedEthWallet,
+        showWalletCreated: widget.showWalletCreated));
   }
 }
 
 void showEnterYourPasswordDialog(
     {required BuildContext context,
     required LoginBloc loginBloc,
-    required bool alreadyLoggedIn,
-    Wallet? wallet,
+    required Wallet wallet,
     EthereumProviderWallet? derivedEthWallet,
     String? sourceWalletAddress,
     bool showWalletCreated = false,
+    String? failureMessage,
     required bool isPasswordInvalid}) {
   showArDriveDialog(context,
       barrierDismissible: false,
@@ -377,6 +355,8 @@ void showEnterYourPasswordDialog(
               current is LoginPasswordFailedWithPrivateDriveNotFound ||
               current is LoginCheckingPassword ||
               current is LoginPasswordFailed ||
+              current is LoginPasswordOpensNoDrives ||
+              current is LoginPasswordRetry ||
               current is LoginWithPassword ||
               current is LoginUnknownFailure);
         },
@@ -391,40 +371,187 @@ void showEnterYourPasswordDialog(
             derivedEthWallet: derivedEthWallet,
             sourceWalletAddress: sourceWalletAddress,
             showWalletCreated: showWalletCreated,
-            alreadyLoggedIn: alreadyLoggedIn,
             checkingPassword: checkingPassword,
             passwordFailed: passwordFailed,
+            failureMessage: failureMessage,
+            selectPassword: state is LoginPasswordRetry,
           );
         },
       ));
 }
 
-class ForgetWalletDialog extends StatelessWidget {
-  const ForgetWalletDialog({super.key, required this.loginBloc});
+class ForgetWalletDialog extends StatefulWidget {
+  const ForgetWalletDialog({
+    super.key,
+    required this.loginBloc,
+    this.closesDialogBelow = true,
+  });
 
   final LoginBloc loginBloc;
+
+  /// Whether Confirm also closes the dialog this one opened over. False when
+  /// it opened over the sign-in panel itself.
+  final bool closesDialogBelow;
+
+  @override
+  State<ForgetWalletDialog> createState() => _ForgetWalletDialogState();
+}
+
+class _ForgetWalletDialogState extends State<ForgetWalletDialog> {
+  /// Set on the first press: a second one would pop the dialog below too and
+  /// send the event twice.
+  bool _forgotten = false;
 
   @override
   Widget build(BuildContext context) {
     return ArDriveStandardModalNew(
-      title: 'Forget wallet',
-      description: 'Are you sure you want to forget this wallet?',
+      title: appLocalizationsOf(context).forgetWalletDialogTitle,
+      description: appLocalizationsOf(context).forgetWalletDialogDescription,
       actions: [
-        ModalAction(
-          title: 'Cancel',
+        ModalAction.close(
+          title: appLocalizationsOf(context).cancel,
           action: () {
             Navigator.of(context).pop();
           },
         ),
         ModalAction(
-          title: 'Confirm',
+          title: appLocalizationsOf(context).forgetWalletDialogAction,
+          action: () {
+            if (_forgotten) return;
+            _forgotten = true;
+            Navigator.of(context).pop();
+            if (widget.closesDialogBelow) Navigator.of(context).pop();
+            widget.loginBloc.add(const ForgetWallet());
+            context.read<ProfileNameBloc>().add(const CleanProfileName());
+          },
+        ),
+      ],
+    );
+  }
+}
+
+/// The sign-in password opened none of the wallet's private drives.
+///
+/// Not a wrong password: drive passwords are separate from the sign-in one,
+/// so the user may correct it or go on with those drives locked. Shown for
+/// [LoginPasswordOpensNoDrives].
+Future<void> showPasswordOpensNoDrivesDialog({
+  required BuildContext context,
+  required LoginBloc loginBloc,
+  bool passwordChanged = false,
+}) =>
+    showArDriveDialog(
+      context,
+      barrierDismissible: false,
+      useRootNavigator: false,
+      content: PasswordOpensNoDrivesDialog(
+          loginBloc: loginBloc, passwordChanged: passwordChanged),
+    );
+
+class PasswordOpensNoDrivesDialog extends StatefulWidget {
+  const PasswordOpensNoDrivesDialog({
+    super.key,
+    required this.loginBloc,
+    this.passwordChanged = false,
+  });
+
+  final LoginBloc loginBloc;
+
+  /// The drives refused it as their password from before it was changed.
+  final bool passwordChanged;
+
+  @override
+  State<PasswordOpensNoDrivesDialog> createState() =>
+      _PasswordOpensNoDrivesDialogState();
+}
+
+class _PasswordOpensNoDrivesDialogState
+    extends State<PasswordOpensNoDrivesDialog> {
+  final _controller = TextEditingController();
+  final _focus = FocusNode(debugLabel: 'confirmSignInPassword');
+  bool _mismatch = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  /// Back to the field, its text selected, so the next try is typed
+  /// straight over the last.
+  void _refocus() {
+    _focus.requestFocus();
+    _controller.selection =
+        TextSelection(baseOffset: 0, extentOffset: _controller.text.length);
+  }
+
+  /// Continue saves the typed password on this device, so it asks for it
+  /// again and goes ahead only if the two match.
+  void _continue() {
+    if (!widget.loginBloc.signInPasswordMatches(_controller.text)) {
+      setState(() => _mismatch = true);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _refocus();
+      });
+      return;
+    }
+    Navigator.of(context).pop();
+    widget.loginBloc.add(ContinueSignInWithLockedDrives(_controller.text));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = appLocalizationsOf(context);
+    final typography = ArDriveTypographyNew.of(context);
+    final colorTokens = ArDriveTheme.of(context).themeData.colorTokens;
+
+    return ArDriveStandardModalNew(
+      key: const Key('passwordOpensNoDrivesDialog'),
+      title: strings.passwordOpensNoDrivesTitle,
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+              widget.passwordChanged
+                  ? strings.passwordOpensNoDrivesChanged
+                  : strings.passwordOpensNoDrivesBody,
+              style: typography.paragraphNormal(color: colorTokens.textMid)),
+          const SizedBox(height: 24),
+          Text(strings.password,
+              style: typography.paragraphNormal(
+                  color: colorTokens.textLow,
+                  fontWeight: ArFontWeight.semiBold)),
+          const SizedBox(height: 8),
+          ArDriveTextFieldNew(
+            key: const Key('confirmSignInPassword'),
+            controller: _controller,
+            focusNode: _focus,
+            hintText: strings.confirmPasswordHint,
+            showObfuscationToggle: true,
+            obscureText: true,
+            autofocus: true,
+            onFieldSubmitted: (_) => _continue(),
+            onChanged: (_) {
+              if (_mismatch) setState(() => _mismatch = false);
+            },
+            errorMessage: strings.passwordMismatch,
+            showErrorMessage: _mismatch,
+          ),
+        ],
+      ),
+      actions: [
+        ModalAction.dismiss(
+          title: strings.tryAgain,
           action: () {
             Navigator.of(context).pop();
-            Navigator.of(context).pop();
-            loginBloc.add(const ForgetWallet());
-            context.read<ProfileNameBloc>().add(const CleanProfileName());
-            PlausibleEventTracker.trackClickForgetWalletTextButton();
+            widget.loginBloc.add(const RetrySignInPassword());
           },
+        ),
+        ModalAction(
+          title: strings.continueEmphasized,
+          action: _continue,
         ),
       ],
     );

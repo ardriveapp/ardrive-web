@@ -1,0 +1,26 @@
+query EarliestDriveEntityWithId(
+  $driveId: String!
+  $owner: String!
+  $after: String
+) {
+  transactions(
+    first: 10
+    after: $after
+    sort: HEIGHT_ASC
+    owners: [$owner]
+    tags: [
+      { name: "Drive-Id", values: [$driveId] }
+      { name: "Entity-Type", values: ["drive"] }
+    ]
+  ) {
+    edges {
+      node {
+        ...TransactionCommon
+      }
+      cursor
+    }
+    pageInfo {
+      hasNextPage
+    }
+  }
+}

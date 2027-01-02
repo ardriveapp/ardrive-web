@@ -1,4 +1,6 @@
 import 'package:ardrive/turbo/topup/blocs/crypto_topup/crypto_topup_bloc.dart';
+import 'package:ardrive/turbo/topup/components/turbo_topup_scaffold.dart';
+import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -9,120 +11,86 @@ class CryptoProcessingView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final themeData = ArDriveTheme.of(context).themeData;
-    final colors = themeData.colors;
-    final colorTokens = themeData.colorTokens;
+    final colors = ArDriveTheme.of(context).themeData.colorTokens;
     final typography = ArDriveTypographyNew.of(context);
 
     return BlocBuilder<CryptoTopupBloc, CryptoTopupState>(
       builder: (context, state) {
-        String message = 'Processing your payment...';
+        String message = appLocalizationsOf(context).turboProcessingPayment;
         String? submessage;
 
         if (state is CryptoTopupProcessing) {
           if (state.isSubmitting) {
-            message = 'Please approve in your wallet';
-            submessage =
-                'Check your wallet extension for the signature request';
+            // One SDK call sends the payment and waits for the network, so
+            // this covers both: the wallet's prompt and the confirmation.
+            message = appLocalizationsOf(context).turboApproveInWallet;
+            submessage = appLocalizationsOf(context).turboApproveInWalletHint;
           } else if (state.txId != null) {
-            message = 'Confirming transaction...';
-            submessage = 'Waiting for network confirmation';
+            message = appLocalizationsOf(context).turboConfirmingTransaction;
+            submessage = appLocalizationsOf(context).turboWaitingForNetwork;
           } else {
-            message = 'Submitting transaction...';
-            submessage = 'This may take a moment';
+            message = appLocalizationsOf(context).turboSubmittingTransaction;
+            submessage = appLocalizationsOf(context).turboMayTakeAMoment;
           }
         }
 
-        return Column(
-          children: [
-            // Red top line (ArDrive modal pattern)
-            Container(
-              height: 6,
-              decoration: BoxDecoration(
-                color: colorTokens.containerRed,
-                borderRadius: const BorderRadius.only(
-                  topLeft: Radius.circular(8),
-                  topRight: Radius.circular(8),
+        // No close button: the payment is under way.
+        return TurboTopupScaffold(
+          // A heading for the dialog, which screen readers announce on open.
+          title: appLocalizationsOf(context).turboCryptoInProgress,
+          canClose: false,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                ArDriveSpinner(
+                  size: ArDriveSpinnerSize.large,
+                  semanticsLabel: message,
                 ),
-              ),
-            ),
-            // Main content
-            Flexible(
-              child: Container(
-                color: colors.themeBgCanvas,
-                child: Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(48),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        // Animated loading indicator
-                        SizedBox(
-                          width: 64,
-                          height: 64,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 3,
-                            color: colorTokens.containerRed,
-                          ),
-                        ),
-                        const SizedBox(height: 32),
+                const SizedBox(height: 32),
 
-                        // Main message
+                // The step changes in place (approve, submit, confirm), so
+                // it is a live region: a screen reader hears each one.
+                Semantics(
+                  liveRegion: true,
+                  child: Column(
+                    children: [
+                      // Main message
+                      Text(
+                        message,
+                        style: typography.heading5(
+                          fontWeight: ArFontWeight.semiBold,
+                          color: colors.textHigh,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+
+                      // Sub message
+                      if (submessage != null) ...[
+                        const SizedBox(height: 8),
                         Text(
-                          message,
-                          style: typography.heading5(
-                            fontWeight: ArFontWeight.semiBold,
-                            color: colors.themeFgDefault,
+                          submessage,
+                          style: typography.paragraphNormal(
+                            color: colors.textMid,
                           ),
                           textAlign: TextAlign.center,
                         ),
-
-                        // Sub message
-                        if (submessage != null) ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            submessage,
-                            style: typography.paragraphNormal(
-                              color: colors.themeFgMuted,
-                            ),
-                            textAlign: TextAlign.center,
-                          ),
-                        ],
-
-                        const SizedBox(height: 48),
-
-                        // Don't close warning
-                        Container(
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: colors.themeBgSubtle,
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.info_outline,
-                                color: colors.themeFgMuted,
-                                size: 20,
-                              ),
-                              const SizedBox(width: 12),
-                              Text(
-                                "Please don't close this window",
-                                style: typography.paragraphSmall(
-                                  color: colors.themeFgMuted,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
                       ],
-                    ),
+                    ],
                   ),
                 ),
-              ),
+
+                const SizedBox(height: 32),
+
+                // Don't close warning
+                ArDriveNotice(
+                  type: ArDriveNoticeType.info,
+                  message: appLocalizationsOf(context).turboKeepWindowOpen,
+                ),
+              ],
             ),
-          ],
+          ),
         );
       },
     );

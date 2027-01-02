@@ -60,7 +60,7 @@ flowchart TD
 The app never sets a URL strategy (no `setUrlStrategy`/`usePathUrlStrategy` anywhere in `lib/` or `web/`), so Flutter web defaults to **hash routing**, and `link_generators.dart:38-50` explicitly builds `…/#/file/{id}/view?fileKey=…`. The `?fileKey=` that `app_route_information_parser.dart:59` reads as a "query parameter" is the query of the *fragment's* pseudo-URI. Consequences:
 
 - **The key is never sent to any server** — not in request lines, not in gateway/CDN logs, not in `Referer` (fragments are excluded by spec). The premise that it leaks to server logs is incorrect for links the app generates.
-- Plausible receives only synthetic per-page URLs, not the real location (`lib/utils/plausible_event_tracker/plausible_event_tracker.dart:26-41`), so no key leak there either.
+- The app sends no analytics, so no key leak there either.
 - Real remaining exposures: clipboard and messaging apps (inherent to key-in-link designs — Firefox Send accepted the same), browser history and **history sync**, the key sitting visibly in the address bar for the whole session (`restoreRouteInformation` writes it back, `app_route_information_parser.dart:109-113`), and screen shares/screenshots.
 - **The latent risk**: any future migration to path URLs (which §6 recommends for unfurling) would silently move `?fileKey=` into server-visible territory unless secrets are moved to a true fragment first. That ordering constraint matters.
 - **Under the key-out-of-band model (§4), most of this debate dissolves**: the default link carries no secret at all. Fragment placement remains relevant only for the explicit "include key in link" opt-in (§4.6) and for legacy links, which are fragment-safe today by accident of hash routing.
@@ -364,7 +364,7 @@ Primary copy strings: `Download`, `Preview`, `Shared by {addr}`, `Verified`, `Pa
 - **B1 — Server-visible share path for unfurling**: move new share links to `https://app.ardrive.io/share/{fileId}?v=2&…` (path URL strategy for this route), with an edge worker or AR.IO gateway sidecar emitting per-file OG tags from the locator params; legacy `#/file/` links redirect client-side with fragment preserved. The keyless-by-default model (§4.3) is what makes this safe and valuable: a link with no secret can be QR-coded, unfurled in Slack with a real filename/size/thumbnail card (private files unfurl as "Encrypted file shared via ArDrive"), and pasted in semi-public places. Must land *after* M1 so no key-bearing default links exist. → F14, and unlocks the "why not a raw gateway link" answer.
 - **B2 — Lightweight recipient bundle**: separate minimal entrypoint for the share route to cut cold boot from full-app to landing-page scale. → F20.
 - **B3 — App-layer link controls** (honest ones): ArNS-indirection links the sharer can repoint/blank ("revocable *pointer*, not revocable *data*"), app-enforced expiry labels, and password-protection as a second KDF layer **for new uploads only**. → §7.
-- **B4 — Share manager**: a "Links you've created" panel (local DB first; optional Plausible-based open counts). → sharer-side visibility gap.
+- **B4 — Share manager**: a "Links you've created" panel (from the local DB). → sharer-side visibility gap.
 - **B5 — One-click folder publish**: collapse the manifest flow to a single confirm (auto name, default payment), surfacing the URL. → F13.
 
 ---

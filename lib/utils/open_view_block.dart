@@ -1,9 +1,5 @@
 import 'package:ardrive/utils/open_url.dart';
 
-void openViewBlockWallet(String walletAddress) {
-  openUrl(url: 'https://viewblock.io/arweave/address/$walletAddress');
-}
-
 /// Returns the block explorer URL for [address].
 ///
 /// An Arweave address and a Solana address can look alike (43 characters, a

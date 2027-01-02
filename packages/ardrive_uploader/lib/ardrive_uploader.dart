@@ -1,6 +1,8 @@
 library;
 
+export 'src/compression_policy.dart';
 export 'src/constants.dart';
+export 'src/d2n_bundles.dart';
 export 'src/ardrive_uploader.dart';
 export 'src/arfs_upload_metadata.dart';
 export 'src/factories.dart';

@@ -145,6 +145,79 @@ void main() {
 
   const described = DataTxSizeAndType(size: 1, contentType: 'text/plain');
 
+  group('one data transaction at several paths', () {
+    // Each path has its own file id, as the bloc gives it.
+    ManifestFileEntry copyAt(String path, String dataTxId) =>
+        manifestFile(path, dataTxId).copyWith(id: 'file-$path');
+
+    test('is imported at every one of them, and asked about once', () async {
+      givenProfileType(ProfileType.json);
+      givenSizesAndTypes([
+        {'tx-1': described, 'tx-2': described},
+      ]);
+
+      final result = await runImport([
+        copyAt('a/photo.jpg', 'tx-1'),
+        copyAt('notes.txt', 'tx-2'),
+        copyAt('b/photo.jpg', 'tx-1'),
+      ]);
+
+      expect(result.failures, isEmpty);
+      expect(
+        result.importedFiles.map((f) => f.id),
+        unorderedEquals(
+            ['file-a/photo.jpg', 'file-b/photo.jpg', 'file-notes.txt']),
+      );
+
+      // Two folders, a photo in each.
+      final photos = (await db.select(db.fileEntries).get())
+          .where((f) => f.name == 'photo.jpg');
+      expect(photos.map((f) => f.parentFolderId).toSet(), hasLength(2));
+
+      // Asked for twice, its files would be imported twice.
+      final asked = verify(
+        () => arweaveService.getSizeAndTypeOfDataTxs(captureAny()),
+      ).captured.single as List<String>;
+      expect(asked, ['tx-1', 'tx-2']);
+    });
+
+    test('is listed as failed at every one of them', () async {
+      givenProfileType(ProfileType.json);
+      givenSizesAndTypes([
+        {'tx-1': null},
+      ]);
+
+      final result = await runImport([
+        copyAt('a/photo.jpg', 'tx-1'),
+        copyAt('b/photo.jpg', 'tx-1'),
+      ]);
+
+      expect(result.importedFiles, isEmpty);
+      expect(
+        result.failures.map((f) => f.path),
+        unorderedEquals(['a/photo.jpg', 'b/photo.jpg']),
+      );
+    });
+  });
+
+  test('encrypted data is not pinned: it is listed as failed', () async {
+    givenProfileType(ProfileType.json);
+    givenSizesAndTypes([
+      {
+        'tx-1': described,
+        'tx-2': const DataTxSizeAndType(size: 1, encrypted: true),
+      },
+    ]);
+
+    final result = await runImport([
+      manifestFile('open.txt', 'tx-1'),
+      manifestFile('secret.txt', 'tx-2'),
+    ]);
+
+    expect(result.importedFiles.map((f) => f.dataTxId), ['tx-1']);
+    expect(result.failures.map((f) => f.path), ['secret.txt']);
+  });
+
   // ArConnect imports one file at a time; other wallets five at once.
   for (final profileType in ProfileType.values) {
     test(

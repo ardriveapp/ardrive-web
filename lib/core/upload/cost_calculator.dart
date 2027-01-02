@@ -77,22 +77,7 @@ class UploadCostEstimateCalculatorForAR extends ArDriveUploadCostCalculator {
   }) async {
     final costInAR = await _arweaveService.getPrice(byteSize: totalSize);
 
-    Winston pstFee = Winston(BigInt.zero);
-    try {
-      pstFee = await _pstService.getPSTFee(costInAR).timeout(_pstFeeTimeout);
-    } on TimeoutException {
-      // The same outcome as the `catch` below, for the case that `catch` never
-      // sees. Reading the community contract goes through a chain of oracles
-      // and retries, none of which has a deadline, so a request that hangs
-      // rather than fails hangs this call for ever - and the fee is already
-      // treated as optional here, so waiting for it indefinitely buys nothing.
-      logger.e(
-        'The community tip could not be read within '
-        '${_pstFeeTimeout.inSeconds}s. Proceeding without it.',
-      );
-    } catch (e) {
-      logger.e('Error adding community tip to transaction. Proceeding.', e);
-    }
+    final pstFee = await _tipFor(costInAR);
 
     final totalCostAR = costInAR + pstFee.value;
 
@@ -110,6 +95,72 @@ class UploadCostEstimateCalculatorForAR extends ArDriveUploadCostCalculator {
       totalSize: totalSize,
       usdUploadCost: usdUploadCost,
     );
+  }
+
+  /// How many prices are asked for at once by [calculateCostOfTransactions].
+  static const _concurrentPrices = 6;
+
+  /// The cost of sending one transaction of each of [sizes] bytes.
+  ///
+  /// Each is priced on its own, as each is paid for on its own: every
+  /// transaction pays for at least one chunk and carries its own tip, which
+  /// has a minimum. Pricing their total size as one would come out lower than
+  /// what is charged. Throws if any price cannot be read, rather than leaving
+  /// it out of the total.
+  Future<UploadCostEstimate> calculateCostOfTransactions(
+    List<int> sizes,
+  ) async {
+    final costs = <int, Future<(BigInt, Winston)>>{};
+
+    // Uploads of many files often have bundles of the same size.
+    Future<(BigInt, Winston)> costOf(int size) => costs[size] ??= () async {
+          final price = await _arweaveService.getPrice(byteSize: size);
+          return (price, await _tipFor(price));
+        }();
+
+    var totalCostAR = BigInt.zero;
+    var totalPstFee = BigInt.zero;
+    for (var i = 0; i < sizes.length; i += _concurrentPrices) {
+      final batch = await Future.wait(
+        sizes.skip(i).take(_concurrentPrices).map(costOf),
+      );
+      for (final (price, tip) in batch) {
+        totalCostAR += price + tip.value;
+        totalPstFee += tip.value;
+      }
+    }
+
+    final usdUploadCost = await _arCostToUsd.convertForUSD(
+      double.parse(winstonToAr(totalCostAR)),
+    );
+
+    return UploadCostEstimate(
+      pstFee: totalPstFee,
+      totalCost: totalCostAR,
+      totalSize: sizes.fold(0, (sum, size) => sum + size),
+      usdUploadCost: usdUploadCost,
+    );
+  }
+
+  /// The community tip on an upload costing [costInAR], or none if it cannot
+  /// be read in time: the tip is optional.
+  Future<Winston> _tipFor(BigInt costInAR) async {
+    try {
+      return await _pstService.getPSTFee(costInAR).timeout(_pstFeeTimeout);
+    } on TimeoutException {
+      // The same outcome as the `catch` below, for the case that `catch` never
+      // sees. Reading the community contract goes through a chain of oracles
+      // and retries, none of which has a deadline, so a request that hangs
+      // rather than fails hangs this call for ever - and the fee is already
+      // treated as optional here, so waiting for it indefinitely buys nothing.
+      logger.e(
+        'The community tip could not be read within '
+        '${_pstFeeTimeout.inSeconds}s. Proceeding without it.',
+      );
+    } catch (e) {
+      logger.e('Error adding community tip to transaction. Proceeding.', e);
+    }
+    return Winston(BigInt.zero);
   }
 }
 

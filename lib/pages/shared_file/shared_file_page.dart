@@ -7,7 +7,6 @@ import 'package:ardrive/pages/shared_file/shared_file_locked_view.dart';
 import 'package:ardrive/pages/shared_file/shared_file_ready_view.dart';
 import 'package:ardrive/pages/shared_file/shared_file_status_views.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive/utils/shared_file_link.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -66,8 +65,6 @@ class _SharedFilePageState extends State<SharedFilePage> {
   void initState() {
     super.initState();
 
-    PlausibleEventTracker.trackPageview(page: PlausiblePageView.sharedFilePage);
-
     _keySession = widget.keySession ?? SharedFileKeySession();
     _fileId = context.read<SharedFileCubit>().fileId;
   }
@@ -111,6 +108,7 @@ class _SharedFilePageState extends State<SharedFilePage> {
       maxWidth: isWideReady
           ? SharedFileFrame.maxWideContentWidth
           : SharedFileFrame.maxContentWidth,
+      verification: state is SharedFileLoadSuccess ? state.verification : null,
       child: _buildState(context, state, isWide: isWideReady),
     );
   }

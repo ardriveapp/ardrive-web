@@ -1,6 +1,8 @@
 import 'dart:convert';
 
+import 'package:ardrive/arns/data/turbo_arns_action_client.dart';
 import 'package:ardrive/dev_tools/drives_health_check.dart';
+import 'package:ardrive/publication/domain/publication_mode.dart';
 import 'package:ardrive/main.dart';
 import 'package:ardrive/services/arweave/arweave_service.dart';
 import 'package:ardrive/services/config/config.dart';
@@ -44,6 +46,10 @@ class ArDriveDevTools {
   bool _isDevToolsOpen = false;
 
   void showDevTools({BuildContext? optionalContext}) {
+    // Not for a publication's visitors: the tools change gateways and RPCs
+    // and run checks that reach other hosts.
+    if (PublicationMode.isOn) return;
+
     _context = optionalContext;
 
     if (_isDevToolsOpen) return;
@@ -162,19 +168,6 @@ class AppConfigWindowManagerState extends State<AppConfigWindowManager> {
         setState(() {
           configService.updateAppConfig(
             config.copyWith(useTurboUpload: value),
-          );
-        });
-      },
-      type: ArDriveDevToolOptionType.bool,
-    );
-
-    final ArDriveDevToolOption useTurboPaymentOption = ArDriveDevToolOption(
-      name: 'useTurboPayment',
-      value: config.useTurboPayment,
-      onChange: (value) {
-        setState(() {
-          configService.updateAppConfig(
-            config.copyWith(useTurboPayment: value),
           );
         });
       },
@@ -342,6 +335,17 @@ class AppConfigWindowManagerState extends State<AppConfigWindowManager> {
       type: ArDriveDevToolOptionType.bool,
     );
 
+    final ArDriveDevToolOption enableArNSOption = ArDriveDevToolOption(
+      name: 'enableArNS',
+      value: config.enableArNS,
+      onChange: (value) {
+        setState(() {
+          configService.updateAppConfig(config.copyWith(enableArNS: value));
+        });
+      },
+      type: ArDriveDevToolOptionType.bool,
+    );
+
     // --- Solana / AR.IO SDK options ---
 
     void reinitArioSdk(AppConfig cfg) {
@@ -419,18 +423,24 @@ class AppConfigWindowManagerState extends State<AppConfigWindowManager> {
       type: ArDriveDevToolOptionType.text,
     );
 
-    // @ar.io/sdk v4.0.2 devnet program IDs
+    // Devnet program IDs and RPC come from the SDK. Turbo's sandbox runs
+    // ArNS on devnet, so name changes are paid there too (docs/NAMES.md,
+    // "Devnet").
     final switchArioToDevnet = ArDriveDevToolOption(
       name: 'Switch ARIO to Devnet',
       value: '',
-      onChange: (value) {
+      onChange: (value) async {
+        final network = await ArioSDKFactory().create().getNetworkConfig();
+        final ids = network.devnetProgramIds;
+        if (!mounted) return;
         setState(() {
           final c = config.copyWith(
-            solanaRpcUrl: 'https://api.devnet.solana.com',
-            solanaCoreProgramId: '8Njx9wPkXiNzDCgjwVsJFRjpAEV34gGW3n8DzX3V23m1',
-            solanaGarProgramId: '7WsDTrtZBsfKtnP33XkjuqXCY69JE7n4QVYpynqJCFxz',
-            solanaArnsProgramId: '6EZNezcg4rc5hnh8HG34vGquT3WpW5xXypzPb24uyEpp',
-            solanaAntProgramId: 'DbHbRwUD1oAn1mrDSqtWtvwGcNrmhWdD2g8L4xmeQ7NX',
+            solanaRpcUrl: network.devnetRpcUrl,
+            solanaCoreProgramId: ids.core,
+            solanaGarProgramId: ids.gar,
+            solanaArnsProgramId: ids.arns,
+            solanaAntProgramId: ids.ant,
+            defaultTurboPaymentUrl: turboSandboxPaymentUrl,
           );
           configService.updateAppConfig(c);
           reinitArioSdk(c);
@@ -442,10 +452,10 @@ class AppConfigWindowManagerState extends State<AppConfigWindowManager> {
     final List<ArDriveDevToolOption> options = [
       runHealthCheck,
       useTurboOption,
-      useTurboPaymentOption,
       enableSyncFromSnapshotOption,
       enableSyncFromDriveStateOption,
       enableDriveStatePublishingOption,
+      enableArNSOption,
       stripePublishableKey,
       allowedDataItemSizeForTurboOption,
       arweaveGatewayUrlOption,
@@ -480,6 +490,7 @@ class AppConfigWindowManagerState extends State<AppConfigWindowManager> {
                       children: [
                         Flexible(
                           child: ArDriveButtonNew(
+                            maxWidth: double.infinity,
                             text: 'dev env',
                             typography: typography,
                             variant: ButtonVariant.primary,
@@ -504,6 +515,7 @@ class AppConfigWindowManagerState extends State<AppConfigWindowManager> {
                         const SizedBox(width: 16),
                         Flexible(
                           child: ArDriveButtonNew(
+                            maxWidth: double.infinity,
                             text: 'staging env',
                             variant: ButtonVariant.primary,
                             typography: typography,
@@ -528,6 +540,7 @@ class AppConfigWindowManagerState extends State<AppConfigWindowManager> {
                         const SizedBox(width: 16),
                         Flexible(
                           child: ArDriveButtonNew(
+                            maxWidth: double.infinity,
                             text: 'prod env',
                             variant: ButtonVariant.primary,
                             typography: typography,
@@ -616,6 +629,7 @@ class AppConfigWindowManagerState extends State<AppConfigWindowManager> {
 
       case ArDriveDevToolOptionType.button:
         return ArDriveButtonNew(
+          maxWidth: double.infinity,
           variant: ButtonVariant.primary,
           typography: ArDriveTypographyNew.of(context),
           text: option.name,
@@ -627,6 +641,7 @@ class AppConfigWindowManagerState extends State<AppConfigWindowManager> {
 
       case ArDriveDevToolOptionType.buttonTertiary:
         return ArDriveButtonNew(
+          maxWidth: double.infinity,
           variant: ButtonVariant.outline,
           typography: ArDriveTypographyNew.of(context),
           text: option.name,
@@ -635,7 +650,7 @@ class AppConfigWindowManagerState extends State<AppConfigWindowManager> {
 
       case ArDriveDevToolOptionType.turboCredits:
         final optionAsBigInt = option as ArDriveDevToolOption<BigInt?>;
-        return ArDriveTextField(
+        return ArDriveTextFieldNew(
           label: optionAsBigInt.name,
           initialValue: optionAsBigInt.value != null
               ? (optionAsBigInt.value! / BigInt.from(1000000000000)).toString()
@@ -727,7 +742,7 @@ class DraggableWindow extends HookWidget {
                 Container(
                   height: 64,
                   color:
-                      ArDriveTheme.of(context).themeData.colors.themeFgDefault,
+                      ArDriveTheme.of(context).themeData.colorTokens.textHigh,
                   child: Row(
                     mainAxisSize: MainAxisSize.max,
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -748,11 +763,13 @@ class DraggableWindow extends HookWidget {
                             child: Text(
                               value,
                               key: ValueKey<String>(value),
-                              style: ArDriveTypography.body.bodyBold(
+                              style: ArDriveTypographyNew.of(context)
+                                  .paragraphNormal(
+                                fontWeight: ArFontWeight.bold,
                                 color: ArDriveTheme.of(context)
                                     .themeData
-                                    .colors
-                                    .themeBgCanvas,
+                                    .colorTokens
+                                    .containerL0,
                               ),
                             ),
                           ),
@@ -792,8 +809,8 @@ class DraggableWindow extends HookWidget {
                         Icons.open_with,
                         color: ArDriveTheme.of(context)
                             .themeData
-                            .colors
-                            .themeFgDefault,
+                            .colorTokens
+                            .iconHigh,
                       ),
                     ),
                   ),
@@ -821,7 +838,11 @@ typedef OnChange<T> = void Function(T value);
 class ArDriveDevToolOption<T> {
   final String name;
   T value;
-  final OnChange<T> onChange;
+
+  /// Typed for any value, not [T]: options are called through the raw type,
+  /// and a callback inferred as `(String) => void` from a declaration without
+  /// a type isn't a `(dynamic) => void`, so calling it threw.
+  final OnChange<dynamic> onChange;
   final ArDriveDevToolOptionType type;
   final Function? onInteraction;
 

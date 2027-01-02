@@ -1,15 +1,16 @@
 import 'dart:async';
 
+import 'package:bloc_concurrency/bloc_concurrency.dart';
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/core/arfs/entities/arfs_entities.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/entities/entities.dart' show FileEntity;
 import 'package:ardrive/misc/misc.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/turbo/services/upload_service.dart';
 import 'package:ardrive/utils/logger.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:arweave/arweave.dart';
 import 'package:collection/collection.dart';
@@ -57,7 +58,10 @@ class PinFileBloc extends Bloc<PinFileEvent, PinFileState> {
         super(const PinFileInitial()) {
     nameTextController.text = '';
 
-    on<FieldsChanged>(_handleFieldsChanged);
+    // One at a time, in order: a name's check against the folder takes a
+    // moment, and an earlier one landing after a later one judged a name the
+    // field no longer held.
+    on<FieldsChanged>(_handleFieldsChanged, transformer: sequential());
     on<PinFileCancel>(_handlePinFileCancel);
     on<PinFileSubmit>(_handlePinFileSubmit);
   }
@@ -302,78 +306,76 @@ class PinFileBloc extends Bloc<PinFileEvent, PinFileState> {
       pinnedDataOwnerAddress: stateAsPinFileFieldsValid.pinnedDataOwnerAddress,
     );
 
-    await _driveDao.transaction(() async {
-      final driveKey = await _driveDao.getDriveKey(
-        _driveId,
-        profileState.user.cipherKey,
-      );
-      final fileKey = driveKey != null
-          ? await _crypto.deriveFileKey(driveKey.key, newFileEntity.id!)
-          : null;
+    // Before the transaction, not in it: see DriveWriteKeys.forDrive.
+    await DriveWriteKeys(driveDao: _driveDao, crypto: _crypto)
+        .forDrive(_driveId, profileKey: profileState.user.cipherKey)
+        .then((writeKey) => _driveDao.transaction(() async {
+              final fileKey = await writeKey?.forNewFile(newFileEntity);
 
-      final isAPublicPin = fileKey == null;
+              final isAPublicPin = fileKey == null;
 
-      if (_turboUploadService.useTurboUpload) {
-        final fileDataItem = await _arweave.prepareEntityDataItem(
-          newFileEntity,
-          wallet,
-          key: fileKey,
-          skipSignature: true,
-        );
+              if (_turboUploadService.useTurboUpload) {
+                final fileDataItem = await _arweave.prepareEntityDataItem(
+                  newFileEntity,
+                  wallet,
+                  key: fileKey,
+                  skipSignature: true,
+                );
 
-        if (isAPublicPin) {
-          fileDataItem.addTag(
-            EntityTag.arFsPin,
-            'true',
-          );
-          fileDataItem.addTag(
-            EntityTag.pinnedDataTx,
-            newFileEntity.dataTxId!,
-          );
-        }
+                if (isAPublicPin) {
+                  fileDataItem.addTag(
+                    EntityTag.arFsPin,
+                    'true',
+                  );
+                  fileDataItem.addTag(
+                    EntityTag.pinnedDataTx,
+                    newFileEntity.dataTxId!,
+                  );
+                }
 
-        await fileDataItem.sign(signer);
+                await fileDataItem.sign(signer);
 
-        await _turboUploadService.postDataItem(
-          dataItem: fileDataItem,
-          wallet: profileState.user.wallet,
-        );
-        newFileEntity.txId = fileDataItem.id;
-      } else {
-        final fileDataItem = await _arweave.prepareEntityTx(
-          newFileEntity,
-          wallet,
-          fileKey,
-          skipSignature: true,
-        );
+                await _turboUploadService.postDataItem(
+                  dataItem: fileDataItem,
+                  wallet: profileState.user.wallet,
+                );
+                newFileEntity.txId = fileDataItem.id;
+              } else {
+                final fileDataItem = await _arweave.prepareEntityTx(
+                  newFileEntity,
+                  wallet,
+                  fileKey,
+                  skipSignature: true,
+                );
 
-        if (isAPublicPin) {
-          fileDataItem.addTag(
-            EntityTag.arFsPin,
-            'true',
-          );
-          fileDataItem.addTag(
-            EntityTag.pinnedDataTx,
-            newFileEntity.dataTxId!,
-          );
-        }
+                if (isAPublicPin) {
+                  fileDataItem.addTag(
+                    EntityTag.arFsPin,
+                    'true',
+                  );
+                  fileDataItem.addTag(
+                    EntityTag.pinnedDataTx,
+                    newFileEntity.dataTxId!,
+                  );
+                }
 
-        await fileDataItem.sign(signer);
+                await fileDataItem.sign(signer);
 
-        await _arweave.postTx(fileDataItem);
-        newFileEntity.txId = fileDataItem.id;
-      }
+                await _arweave.postTx(fileDataItem);
+                newFileEntity.txId = fileDataItem.id;
+              }
 
-      await _driveDao.writeFileEntity(newFileEntity);
-      await _driveDao.insertFileRevision(newFileEntity.toRevisionCompanion(
-        // FIXME: this is gonna change when we allow to ovewrite an existing file
-        performedAction: RevisionAction.create,
-      ));
-
-      final drivePrivacy =
-          driveKey != null ? DrivePrivacy.private : DrivePrivacy.public;
-      PlausibleEventTracker.trackPinCreation(drivePrivacy: drivePrivacy);
-    }).then((value) {
+              await _driveDao.writeFileEntity(
+                newFileEntity,
+                replaceCustomMetadata: true,
+              );
+              await _driveDao
+                  .insertFileRevision(newFileEntity.toRevisionCompanion(
+                // FIXME: this is gonna change when we allow to ovewrite an existing file
+                performedAction: RevisionAction.create,
+              ));
+            }))
+        .then((value) {
       emit(PinFileSuccess(
         id: state.id,
         name: state.name,
@@ -389,6 +391,9 @@ class PinFileBloc extends Bloc<PinFileEvent, PinFileState> {
         idValidation: state.idValidation,
         isPaymentError: isTurboPaymentError(err),
       ));
+      // Back to the valid fields, so the dialog stays as it was and a retry
+      // submits them again.
+      emit(stateAsPinFileFieldsValid);
     });
   }
 

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:animations/animations.dart';
 import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/core/activity_tracker.dart';
@@ -13,7 +15,9 @@ import 'package:ardrive/turbo/topup/blocs/payment_review/payment_review_bloc.dar
 import 'package:ardrive/turbo/topup/blocs/topup_estimation_bloc.dart';
 import 'package:ardrive/turbo/topup/blocs/turbo_topup_flow_bloc.dart';
 import 'package:ardrive/turbo/topup/blocs/unified_topup/unified_topup_bloc.dart';
+import 'package:ardrive/turbo/topup/components/cover_stack.dart';
 import 'package:ardrive/turbo/topup/components/payment_method_selector.dart';
+import 'package:ardrive/turbo/topup/components/turbo_topup_scaffold.dart';
 import 'package:ardrive/turbo/topup/models/crypto_token.dart';
 import 'package:ardrive/turbo/topup/views/topup_payment_form.dart';
 import 'package:ardrive/turbo/topup/views/topup_review_view.dart';
@@ -25,16 +29,49 @@ import 'package:ardrive/turbo/turbo.dart';
 import 'package:ardrive/utils/constants.dart';
 import 'package:ardrive/utils/file_size_units.dart';
 import 'package:ardrive/utils/logger.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
-import 'package:ardrive/utils/show_general_dialog.dart';
+import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_stripe/flutter_stripe.dart' hide PaymentMethod;
 
 void showTurboTopupModal(BuildContext context, {Function()? onSuccess}) {
+  _showTurboModal(context, onSuccess: (_) => onSuccess?.call());
+}
+
+/// Pays [amountUsd] by card, straight to the card details: the amount was
+/// already chosen, as on the upload review's Add Turbo Credits step.
+///
+/// Completes with the Turbo Credits bought, in winston credits, or null when
+/// the payment was cancelled or did not go through. There is no success
+/// screen: the caller says what happened, where the person already is.
+Future<BigInt?> showTurboCardPayment(
+  BuildContext context, {
+  required int amountUsd,
+}) {
+  final result = Completer<BigInt?>();
+  _showTurboModal(
+    context,
+    cardAmountUsd: amountUsd,
+    onSuccess: (credits) {
+      if (!result.isCompleted) result.complete(credits);
+    },
+    onClosed: () {
+      if (!result.isCompleted) result.complete(null);
+    },
+  );
+  return result.future;
+}
+
+void _showTurboModal(
+  BuildContext context, {
+  void Function(BigInt credits)? onSuccess,
+  void Function()? onClosed,
+  int? cardAmountUsd,
+}) {
   final activityTracker = context.read<ActivityTracker>();
   final sessionManager = TurboSessionManager();
+  var paidByCrypto = false;
   final appConfig = context.read<ConfigService>().config;
 
   // Shared signer cache for the modal session
@@ -77,17 +114,20 @@ void showTurboTopupModal(BuildContext context, {Function()? onSuccess}) {
 
   activityTracker.setToppingUp(true);
 
-  PlausibleEventTracker.trackPageview(page: PlausiblePageView.turboTopUpModal);
-
   showAnimatedDialogWithBuilder(
     context,
     builder: (modalContext) => MultiBlocProvider(
       providers: [
         RepositoryProvider<Turbo>(create: (context) => turbo),
         BlocProvider(
-          create: (context) => TurboTopupFlowBloc(
-            context.read<Turbo>(),
-          )..add(const TurboTopUpShowEstimationView()),
+          create: (context) {
+            final bloc = TurboTopupFlowBloc(context.read<Turbo>());
+            // With the amount chosen, the modal starts on the card details
+            // once it has priced that amount; see TurboModal.cardAmountUsd.
+            return cardAmountUsd == null
+                ? (bloc..add(const TurboTopUpShowEstimationView()))
+                : bloc;
+          },
         ),
         BlocProvider(
           create: (context) => TurboTopUpEstimationBloc(
@@ -99,17 +139,9 @@ void showTurboTopupModal(BuildContext context, {Function()? onSuccess}) {
             final httpClient = ArDriveHTTP();
             final priceService = CryptoPriceService(httpClient: httpClient);
             final configService = context.read<ConfigService>();
-            final environment = configService.config.useTurboUpload
-                ? 'production'
-                : 'development';
-            final gatewayUrl = configService.config.arweaveGatewayUrl ??
-                defaultGraphqlGateway;
-            final networkConfig = CryptoNetworkConfig.fromEnvironment(
-              environment,
-              arweaveGatewayUrl: gatewayUrl,
-              turboUploadUrl: configService.config.defaultTurboUploadUrl,
-              turboPaymentUrl: configService.config.defaultTurboPaymentUrl,
-            );
+            final gatewayUrl =
+                configService.config.arweaveGatewayUrl ?? defaultGraphqlGateway;
+            final networkConfig = CryptoNetworkConfig.forApp(configService);
 
             return UnifiedTopupBloc(
               turbo: context.read<Turbo>(),
@@ -126,38 +158,63 @@ void showTurboTopupModal(BuildContext context, {Function()? onSuccess}) {
           },
         ),
       ],
-      child: TurboModal(parentContext: modalContext),
+      child: TurboModal(
+        parentContext: modalContext,
+        cardAmountUsd: cardAmountUsd,
+        onCryptoPaid: () => paidByCrypto = true,
+      ),
     ),
     barrierDismissible: false,
-    barrierColor:
-        ArDriveTheme.of(context).themeData.colors.shadow.withOpacity(0.9),
   ).then((value) {
     logger.d('Turbo modal closed with value: ${turbo.paymentStatus}');
 
-    if (turbo.paymentStatus == PaymentStatus.success) {
+    if (turboTopupSucceeded(
+      cardStatus: turbo.paymentStatus,
+      paidByCrypto: paidByCrypto,
+    )) {
       logger.d('Turbo payment success');
-      PlausibleEventTracker.trackPageview(
-          page: PlausiblePageView.turboTopUpSuccess);
 
-      onSuccess?.call();
+      onSuccess?.call(turbo.currentPriceEstimate.winstonCredits);
     } else {
       logger.d('Turbo payment error');
-      PlausibleEventTracker.trackPageview(
-          page: PlausiblePageView.turboTopUpCancel);
     }
 
     turbo.dispose();
   }).whenComplete(() {
     activityTracker.setToppingUp(false);
+    // After onSuccess, so a caller waiting on either hears the payment first.
+    onClosed?.call();
   });
 }
+
+/// Whether a top-up went through, by card or by crypto.
+///
+/// Only the card path sets the Turbo session's payment status, so a crypto
+/// payment is reported by the flow itself. Either way it is one success.
+@visibleForTesting
+bool turboTopupSucceeded({
+  required PaymentStatus? cardStatus,
+  required bool paidByCrypto,
+}) =>
+    cardStatus == PaymentStatus.success || paidByCrypto;
 
 class TurboModal extends StatefulWidget {
   final BuildContext parentContext;
 
+  /// Called when a crypto payment goes through, so the caller refreshes what
+  /// the payment changed (balances, purchases) as it does after a card one.
+  final VoidCallback? onCryptoPaid;
+
+  /// The amount to pay by card, already chosen. The modal prices it and opens
+  /// on the card details, Back from there closes it, and a payment that goes
+  /// through closes it without the success screen.
+  final int? cardAmountUsd;
+
   const TurboModal({
     super.key,
     required this.parentContext,
+    this.cardAmountUsd,
+    this.onCryptoPaid,
   });
 
   @override
@@ -172,12 +229,30 @@ class _TurboModalState extends State<TurboModal> with TickerProviderStateMixin {
   // so the Stripe CardField element stays mounted with card data
   PaymentFormBloc? _paymentFormBloc;
 
+  bool get _cardOnly => widget.cardAmountUsd != null;
+
   @override
   initState() {
     super.initState();
     _opacityController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 500),
+    );
+    if (_cardOnly) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _priceCardAmount());
+    }
+  }
+
+  /// Prices [TurboModal.cardAmountUsd] and opens the card details, as
+  /// Continue does from the amount screen. Also Try again after an error, in
+  /// place: closing and opening the modal again would end the caller's wait.
+  void _priceCardAmount() {
+    if (!mounted) return;
+    _handleUnifiedContinue(
+      context,
+      PaymentMethod.card,
+      null,
+      widget.cardAmountUsd!.toDouble(),
     );
   }
 
@@ -192,27 +267,20 @@ class _TurboModalState extends State<TurboModal> with TickerProviderStateMixin {
   Widget build(BuildContext context) {
     return BlocListener<TurboTopupFlowBloc, TurboTopupFlowState>(
       listener: (context, state) {
-        if (state is TurboTopupFlowShowingSuccessView) {
+        // Whoever chose the amount says what happened; otherwise the result
+        // shows in this dialog, in place of the payment screens.
+        if (state is TurboTopupFlowShowingSuccessView && _cardOnly) {
           Navigator.of(context).pop();
-          _showSuccessDialog(
-            amountPaid: state.amountPaid,
-            creditsReceived: state.creditsReceived,
-            storageEstimate: state.storageEstimate,
-            newBalanceCredits: state.newBalanceCredits,
-            newBalanceStorage: state.newBalanceStorage,
-          );
-        } else if (state is TurboTopupFlowShowingErrorView) {
-          _showErrorDialog(state.errorType,
-              parentContext: widget.parentContext);
         }
       },
-      child: ArDriveModal(
-        contentPadding: EdgeInsets.zero,
-        content: _content(),
+      // Each screen is a standard dialog (TurboTopupScaffold); the shell only
+      // sizes them and animates between them.
+      child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxWidth: 575,
+          maxWidth: TurboTopupScaffold.width,
           maxHeight: MediaQuery.of(context).size.height * 0.9,
         ),
+        child: _content(),
       ),
     );
   }
@@ -228,6 +296,12 @@ class _TurboModalState extends State<TurboModal> with TickerProviderStateMixin {
             previous is! TurboTopupFlowInitial;
       },
       listener: (context, state) {
+        // With the amount already chosen there is nothing to go back to here:
+        // Back from the card details goes back to where the amount was.
+        if (_cardOnly && state is TurboTopupFlowShowingEstimationView) {
+          Navigator.of(context).pop();
+          return;
+        }
         // When going back to estimation view, restore the unified bloc state
         if (state is TurboTopupFlowShowingEstimationView) {
           context
@@ -241,7 +315,7 @@ class _TurboModalState extends State<TurboModal> with TickerProviderStateMixin {
       builder: (context, state) {
         Widget view;
 
-        if (state is TurboTopupFlowShowingEstimationView) {
+        if (state is TurboTopupFlowShowingEstimationView && !_cardOnly) {
           // Unified flow is the only supported flow
           view = UnifiedPayView(
             onContinue: (method, token, amount) {
@@ -249,9 +323,6 @@ class _TurboModalState extends State<TurboModal> with TickerProviderStateMixin {
             },
           );
         } else if (state is TurboTopupFlowShowingPaymentFormView) {
-          PlausibleEventTracker.trackPageview(
-            page: PlausiblePageView.turboPaymentDetails,
-          );
           // Create PaymentFormBloc if not exists, or reuse existing one
           // This keeps the Stripe CardField mounted with card data
           _paymentFormBloc ??= PaymentFormBloc(
@@ -259,27 +330,31 @@ class _TurboModalState extends State<TurboModal> with TickerProviderStateMixin {
             state.priceEstimate,
           )..add(PaymentFormLoadSupportedCountries());
 
-          view = Stack(
-            children: [
-              BlocProvider<PaymentFormBloc>.value(
-                key: const ValueKey('payment_form'),
-                value: _paymentFormBloc!,
-                child: Container(
+          // The same shape as the review's tree below (a clip, then a stack),
+          // so moving to the review keeps this form, and the Stripe card
+          // field in it, mounted with the card details. A different shape
+          // rebuilt the form and Stripe had no card to charge.
+          view = ClipRRect(
+            borderRadius: BorderRadius.circular(modalBorderRadius),
+            child: CoverStack(
+              children: [
+                BlocProvider<PaymentFormBloc>.value(
                   key: const ValueKey('payment_form'),
-                  color: Colors.transparent,
-                  child: const Opacity(
-                    key: ValueKey('payment_form'),
-                    opacity: 1,
-                    child: TurboPaymentFormView(),
+                  value: _paymentFormBloc!,
+                  child: Container(
+                    key: const ValueKey('payment_form'),
+                    color: Colors.transparent,
+                    child: const Opacity(
+                      key: ValueKey('payment_form'),
+                      opacity: 1,
+                      child: TurboPaymentFormView(),
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           );
         } else if (state is TurboTopupFlowShowingPaymentReviewView) {
-          PlausibleEventTracker.trackPageview(
-            page: PlausiblePageView.turboPurchaseReview,
-          );
           // Reuse the existing PaymentFormBloc to keep CardField mounted
           // with the card data entered by the user
           _paymentFormBloc ??= PaymentFormBloc(
@@ -287,34 +362,45 @@ class _TurboModalState extends State<TurboModal> with TickerProviderStateMixin {
             state.priceEstimate,
           )..add(PaymentFormLoadSupportedCountries());
 
-          view = Stack(
-            children: [
-              BlocProvider<PaymentFormBloc>.value(
-                key: const ValueKey('payment_form'),
-                value: _paymentFormBloc!,
-                child: Container(
+          // The review covers the card form, which stays mounted so Stripe
+          // keeps the card details. The cover is opaque so the card field's
+          // iframe can't show through, as tall as the form where the form is
+          // taller, and clipped to the dialog's corners.
+          view = ClipRRect(
+            borderRadius: BorderRadius.circular(modalBorderRadius),
+            child: CoverStack(
+              children: [
+                BlocProvider<PaymentFormBloc>.value(
                   key: const ValueKey('payment_form'),
-                  color:
-                      ArDriveTheme.of(context).themeData.colors.themeBgCanvas,
-                  child: const Opacity(
-                    key: ValueKey('payment_form'),
-                    opacity: 0,
-                    child: TurboPaymentFormView(),
+                  value: _paymentFormBloc!,
+                  child: Container(
+                    key: const ValueKey('payment_form'),
+                    color: ArDriveTheme.of(context)
+                        .themeData
+                        .colorTokens
+                        .containerL3,
+                    child: const Opacity(
+                      key: ValueKey('payment_form'),
+                      opacity: 0,
+                      child: TurboPaymentFormView(),
+                    ),
                   ),
                 ),
-              ),
-              BlocProvider<PaymentReviewBloc>(
-                create: (context) => PaymentReviewBloc(
-                  context.read<Turbo>(),
-                  state.priceEstimate,
-                )..add(PaymentReviewLoadPaymentModel()),
-                child: Container(
-                  color:
-                      ArDriveTheme.of(context).themeData.colors.themeBgCanvas,
-                  child: const TurboReviewView(),
+                BlocProvider<PaymentReviewBloc>(
+                  create: (context) => PaymentReviewBloc(
+                    context.read<Turbo>(),
+                    state.priceEstimate,
+                  )..add(PaymentReviewLoadPaymentModel()),
+                  child: Container(
+                    color: ArDriveTheme.of(context)
+                        .themeData
+                        .colorTokens
+                        .containerL3,
+                    child: const TurboReviewView(),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           );
         } else if (state is TurboTopupFlowShowingCryptoView) {
           // Crypto payment flow - embedded in the same modal
@@ -332,15 +418,16 @@ class _TurboModalState extends State<TurboModal> with TickerProviderStateMixin {
               String? newBalanceCredits,
               String? newBalanceStorage,
             }) {
-              // Pop the modal and show success dialog (same as credit card flow)
-              Navigator.of(context).pop();
-              _showSuccessDialog(
-                amountPaid: amountPaid,
-                creditsReceived: creditsReceived,
-                storageEstimate: storageEstimate,
-                newBalanceCredits: newBalanceCredits,
-                newBalanceStorage: newBalanceStorage,
-              );
+              // The caller hears of it when the modal closes, as for a card.
+              widget.onCryptoPaid?.call();
+              // The result shows in this dialog, as it does after a card.
+              context.read<TurboTopupFlowBloc>().add(TurboTopUpShowSuccessView(
+                    amountPaid: amountPaid,
+                    creditsReceived: creditsReceived,
+                    storageEstimate: storageEstimate,
+                    newBalanceCredits: newBalanceCredits,
+                    newBalanceStorage: newBalanceStorage,
+                  ));
             },
             onCancel: () {
               Navigator.of(context).pop();
@@ -352,12 +439,37 @@ class _TurboModalState extends State<TurboModal> with TickerProviderStateMixin {
                   .add(const TurboTopUpShowEstimationView());
             },
           );
+        } else if (state is TurboTopupFlowShowingSuccessView) {
+          view = TurboSuccessView(
+            amountPaid: state.amountPaid,
+            creditsReceived: state.creditsReceived,
+            storageEstimate: state.storageEstimate,
+            newBalanceCredits: state.newBalanceCredits,
+            newBalanceStorage: state.newBalanceStorage,
+          );
+        } else if (state is TurboTopupFlowShowingErrorView) {
+          // In place of the screen that failed, not a second dialog over it.
+          view = TurboErrorView(
+            errorType: state.errorType,
+            // The error view's close button pops the dialog itself.
+            onDismiss: () {},
+            onTryAgain: () {
+              if (_cardOnly) {
+                _priceCardAmount();
+                return;
+              }
+              Navigator.of(context).pop();
+              showTurboTopupModal(widget.parentContext);
+            },
+          );
         } else {
-          view = Container(
-            height: 575,
-            color: ArDriveTheme.of(context).themeData.colors.themeBgCanvas,
-            child: const Center(
-              child: CircularProgressIndicator(),
+          view = TurboTopupScaffold(
+            title: appLocalizationsOf(context).turboBuyCredits,
+            child: const SizedBox(
+              height: 400,
+              child: Center(
+                child: ArDriveSpinner(size: ArDriveSpinnerSize.large),
+              ),
             ),
           );
         }
@@ -383,8 +495,8 @@ class _TurboModalState extends State<TurboModal> with TickerProviderStateMixin {
           CurvedAnimation(parent: _opacityController, curve: Curves.easeInOut),
         );
 
-        return Container(
-          color: ArDriveTheme.of(context).themeData.colors.themeBgCanvas,
+        return Material(
+          type: MaterialType.transparency,
           child: AnimatedSize(
             duration: const Duration(milliseconds: 300),
             child: AnimatedBuilder(
@@ -407,7 +519,26 @@ class _TurboModalState extends State<TurboModal> with TickerProviderStateMixin {
   ///
   /// For card payments: transitions to the payment form view.
   /// For crypto payments: opens the crypto modal.
+  /// Set before the first call starts and cleared when it ends: a second
+  /// press of Continue meanwhile would price and move on twice.
+  bool _continuing = false;
+
   Future<void> _handleUnifiedContinue(
+    BuildContext context,
+    PaymentMethod method,
+    CryptoToken? token,
+    double amount,
+  ) async {
+    if (_continuing) return;
+    _continuing = true;
+    try {
+      await _continueFromPayView(context, method, token, amount);
+    } finally {
+      _continuing = false;
+    }
+  }
+
+  Future<void> _continueFromPayView(
     BuildContext context,
     PaymentMethod method,
     CryptoToken? token,
@@ -475,65 +606,6 @@ class _TurboModalState extends State<TurboModal> with TickerProviderStateMixin {
             newBalanceStorage: newBalanceStorage,
           ));
     }
-  }
-
-  void _showSuccessDialog({
-    String? amountPaid,
-    String? creditsReceived,
-    String? storageEstimate,
-    String? newBalanceCredits,
-    String? newBalanceStorage,
-  }) {
-    // Use parentContext since the current context is invalid after pop()
-    // TurboSuccessView has its own modal structure, so we don't wrap it
-    showArDriveDialog(
-      widget.parentContext,
-      content: SizedBox(
-        width: 575,
-        child: TurboSuccessView(
-          amountPaid: amountPaid,
-          creditsReceived: creditsReceived,
-          storageEstimate: storageEstimate,
-          newBalanceCredits: newBalanceCredits,
-          newBalanceStorage: newBalanceStorage,
-        ),
-      ),
-      barrierDismissible: false,
-      barrierColor: ArDriveTheme.of(widget.parentContext)
-          .themeData
-          .colors
-          .shadow
-          .withOpacity(0.9),
-    );
-  }
-
-  void _showErrorDialog(
-    TurboErrorType type, {
-    required BuildContext parentContext,
-  }) {
-    showAnimatedDialogWithBuilder(
-      context,
-      builder: (modalContext) => ArDriveStandardModal(
-        width: 575,
-        content: TurboErrorView(
-          errorType: type,
-          onDismiss: () {
-            logger.d('clicked dismiss on error modal');
-            Navigator.of(modalContext).pop();
-          },
-          onTryAgain: () {
-            logger.d('clicked try again on error modal');
-            Navigator.of(modalContext).pop();
-            Navigator.of(context).pop();
-
-            showTurboTopupModal(parentContext);
-          },
-        ),
-      ),
-      barrierDismissible: false,
-      barrierColor:
-          ArDriveTheme.of(context).themeData.colors.shadow.withOpacity(0.9),
-    );
   }
 }
 

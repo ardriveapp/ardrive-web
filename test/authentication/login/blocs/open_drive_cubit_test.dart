@@ -1,3 +1,4 @@
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/authentication/login/blocs/open_drive_cubit.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/entities/entities.dart';
@@ -25,6 +26,8 @@ void main() {
   const rightKey = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
   // 32 one-bytes, base64url: well formed, and not the drive's key.
   const wrongKey = 'AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE';
+  // Opens the drive only as it was before its password changed.
+  const oldKey = 'BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc';
 
   late MockArweaveService arweave;
   late MockDriveDao driveDao;
@@ -77,6 +80,12 @@ void main() {
           publicDriveId,
           driveOwner: owner,
         )).thenAnswer((_) async => publicDrive());
+
+    when(() => arweave.driveKeyPredatesChange(privateDriveId, any()))
+        .thenAnswer((invocation) async =>
+            (await (invocation.positionalArguments[1] as SecretKey)
+                    .extractBytes())
+                .every((b) => b == 7));
 
     // The private drive decrypts with the right key and with nothing else.
     when(() => arweave.getLatestDriveEntityWithId(
@@ -298,6 +307,28 @@ void main() {
     );
 
     blocTest<OpenDriveCubit, OpenDriveState>(
+      "says when a key is from before the drive's password changed",
+      build: build,
+      act: (cubit) async {
+        cubit.inputChanged(privateDriveId);
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        cubit.keyChanged(oldKey);
+      },
+      wait: const Duration(milliseconds: 10),
+      expect: () => [
+        const OpenDriveLookingUp(),
+        const OpenDrivePrivate(driveId: privateDriveId),
+        const OpenDrivePrivate(driveId: privateDriveId, validating: true),
+        const OpenDrivePrivate(
+          driveId: privateDriveId,
+          keyRejected: true,
+          keyIsFromBeforeChange: true,
+        ),
+      ],
+      verify: (cubit) => expect(cubit.state.canOpen, isFalse),
+    );
+
+    blocTest<OpenDriveCubit, OpenDriveState>(
       'rejects text that is not a key at all',
       build: build,
       act: (cubit) async {
@@ -367,6 +398,32 @@ void main() {
         expect(call.captured[3], isNull);
       },
     );
+
+    test('a link made after a password change keeps every key it carried',
+        () async {
+      const keyId = '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10';
+      const earlierKey = 'BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU';
+      registerFallbackValue(DriveKeyRing.original(List.filled(32, 0)));
+      when(() => driveDao.putDriveKeyRing(
+            driveId: any(named: 'driveId'),
+            ring: any(named: 'ring'),
+          )).thenAnswer((_) async {});
+
+      final cubit = build();
+      cubit.inputChanged('https://app.ardrive.io/#/drives/$privateDriveId'
+          '?driveKey=$rightKey&driveKeyId=$keyId'
+          '&driveKeys=original.$earlierKey');
+      await cubit.stream.firstWhere((s) => s.canOpen);
+      await cubit.open();
+
+      final ring = verify(() => driveDao.putDriveKeyRing(
+            driveId: privateDriveId,
+            ring: captureAny(named: 'ring'),
+          )).captured.single as DriveKeyRing;
+      expect(ring.current.id, keyId);
+      expect(ring.byId(originalDriveKeyId)!.bytes, List.filled(32, 5));
+      await cubit.close();
+    });
 
     blocTest<OpenDriveCubit, OpenDriveState>(
       'writes a private drive with its key, in memory only, and hands the '

@@ -106,7 +106,6 @@ class ArDriveThemeData {
     ArDriveTableTheme? tableTheme,
     ThemeData? materialThemeData,
     String? name,
-    ArDriveColors? colors,
     ArDriveShadows? shadows,
     ArDriveDropdownTheme? dropdownTheme,
     ArDriveTextFieldTheme? textFieldTheme,
@@ -114,50 +113,61 @@ class ArDriveThemeData {
     // NEW THEME DATA
     required this.colorTokens,
   }) {
-    this.colors = colors ?? ArDriveColors();
-    this.shadows = shadows ?? ArDriveShadows(this.colors);
+    this.shadows = shadows ?? ArDriveShadows(colorTokens);
 
     this.toggleTheme = toggleTheme ??
         ArDriveToggleTheme(
-          backgroundOffDisabled: this.colors.themeFgDisabled,
-          backgroundOffColor: colorTokens.containerL0,
+          backgroundOffDisabled: colorTokens.buttonDisabled,
+          // A track that shows on every surface: containerL0 was the colour
+          // of the page and cards in light theme, so only the knob showed.
+          backgroundOffColor: colorTokens.iconLow,
           backgroundOnColor: const Color(0xff139310),
-          indicatorColorDisabled: this.colors.themeFgOnDisabled,
-          indicatorColorOff: colorTokens.iconMid,
+          indicatorColorDisabled: colorTokens.textXLow,
+          indicatorColorOff: Colors.white,
         );
     this.tableTheme = tableTheme ??
         ArDriveTableTheme(
           backgroundColor: const Color(0xff121212),
           cellColor: const Color(0xff191919),
+          hoverItemColor: const Color(0xff222222),
           selectedItemColor: const Color(0xff2C2C2C),
         );
     this.dropdownTheme = dropdownTheme ??
         ArDriveDropdownTheme(
-          backgroundColor: this.colors.themeBgSurface,
+          backgroundColor: colorTokens.containerRaised,
           hoverColor: const Color(0xff2C2C2C),
         );
     this.textFieldTheme = textFieldTheme ??
         ArDriveTextFieldTheme(
-          errorColor: this.colors.themeErrorDefault,
-          successColor: this.colors.themeSuccessDefault,
-          successBorderColor: this.colors.themeSuccessEmphasis,
-          errorBorderColor: this.colors.themeErrorOnEmphasis,
-          inputDisabledBorderColor: this.colors.themeInputBorderDisabled,
-          defaultBorderColor: this.colors.themeBorderDefault,
-          labelColor: this.colors.themeFgDefault,
-          inputBackgroundColor: this.colors.themeInputBackground,
-          inputTextColor: this.colors.themeInputText,
-          inputTextStyle: ArDriveTypography.body.inputLargeRegular(
-            color: this.colors.themeInputText,
+          errorColor: colorTokens.statusErrorFg,
+          successColor: colorTokens.statusSuccessFg,
+          successBorderColor: colorTokens.statusSuccessStroke,
+          errorBorderColor: colorTokens.statusErrorStroke,
+          inputDisabledBorderColor: colorTokens.strokeLow,
+          defaultBorderColor: colorTokens.strokeMid,
+          labelColor: colorTokens.textHigh,
+          inputBackgroundColor: colorTokens.inputDefault,
+          inputTextColor: colorTokens.textHigh,
+          // The input size the old text styles had: 19.2px Wavehaus, 500.
+          inputTextStyle: TextStyle(
+            color: colorTokens.textHigh,
+            fontFamily: 'Wavehaus',
+            package: 'ardrive_ui',
+            fontSize: 19.2,
+            fontWeight: FontWeight.w500,
+            height: 1.5,
           ),
-          inputPlaceholderColor: this.colors.themeInputPlaceholder,
-          disabledTextColor: this.colors.themeFgDisabled,
-          requiredLabelColor: this.colors.themeFgDefault,
+          inputPlaceholderColor: colorTokens.textXLow,
+          disabledTextColor: colorTokens.textXLow,
+          requiredLabelColor: colorTokens.textHigh,
         );
 
-    this.backgroundColor = backgroundColor ?? const Color(0xff010905);
-    this.primaryColor = primaryColor ?? this.colors.themeAccentBrand;
-    this.materialThemeData = materialThemeData ?? darkMaterialTheme();
+    // The page ground is container-l0, as the surface tokens say: the
+    // literal #010905 it was is a dark green no other surface shares.
+    this.backgroundColor = backgroundColor ?? colorTokens.containerL0;
+    this.primaryColor = primaryColor ?? colorTokens.buttonPrimaryDefault;
+    this.materialThemeData =
+        materialThemeData ?? darkMaterialTheme(colorTokens);
     this.name = name ?? _darkTheme;
   }
 
@@ -169,7 +179,6 @@ class ArDriveThemeData {
   late ArDriveTextFieldTheme textFieldTheme;
   late ThemeData materialThemeData;
   late String name;
-  late ArDriveColors colors;
   late ArDriveShadows shadows;
 
   ArDriveColorTokens colorTokens;
@@ -182,7 +191,6 @@ class ArDriveThemeData {
     ArDriveTableTheme? tableTheme,
     ThemeData? materialThemeData,
     String? name,
-    ArDriveColors? colors,
     ArDriveShadows? shadows,
     ArDriveDropdownTheme? dropdownTheme,
     ArDriveTextFieldTheme? textFieldTheme,
@@ -195,7 +203,6 @@ class ArDriveThemeData {
       tableTheme: tableTheme ?? this.tableTheme,
       materialThemeData: materialThemeData ?? this.materialThemeData,
       name: name ?? this.name,
-      colors: colors ?? this.colors,
       shadows: shadows ?? this.shadows,
       dropdownTheme: dropdownTheme ?? this.dropdownTheme,
       textFieldTheme: textFieldTheme ?? this.textFieldTheme,
@@ -204,47 +211,60 @@ class ArDriveThemeData {
   }
 }
 
-ThemeData lightMaterialTheme() {
+ThemeData lightMaterialTheme(ArDriveColorTokens colorTokens) {
   final ThemeData theme = ThemeData.light();
-  ArDriveColors colors = ArDriveColors.light();
 
   return ThemeData(
     fontFamily: _fontFamily,
-    primaryColor: colors.themeAccentBrand,
-    primaryColorLight: colors.themeAccentBrand,
+    // One scrim behind every drawer and bottom sheet, as behind dialogs.
+    // Screens set their own and differed: none, a lightening wash, a tint.
+    drawerTheme: DrawerThemeData(scrimColor: colorTokens.scrim),
+    bottomSheetTheme:
+        BottomSheetThemeData(modalBarrierColor: colorTokens.scrim),
+    primaryColor: colorTokens.buttonPrimaryDefault,
+    primaryColorLight: colorTokens.buttonPrimaryDefault,
     colorScheme: theme.colorScheme.copyWith(
-      background: colors.themeBgSurface,
-      primary: colors.themeAccentBrand,
-      secondary: colors.themeAccentBrand,
-      surface: colors.themeBgSurface,
-      onSurface: colors.themeBgSurface,
+      background: colorTokens.containerRaised,
+      primary: colorTokens.buttonPrimaryDefault,
+      secondary: colorTokens.buttonPrimaryDefault,
+      surface: colorTokens.containerRaised,
+      onSurface: colorTokens.containerRaised,
     ),
     useMaterial3: false,
-    textTheme: theme.textTheme.apply(
+    textTheme: _bookByDefault(theme.textTheme.apply(
       fontFamily: _fontFamily,
-      bodyColor: colors.themeFgDefault,
-    ),
+      bodyColor: colorTokens.textHigh,
+    )),
+    primaryTextTheme: _bookByDefault(theme.primaryTextTheme.apply(
+      fontFamily: _fontFamily,
+    )),
   );
 }
 
 ArDriveThemeData lightTheme() {
-  ArDriveColors colors = ArDriveColors.light();
+  final colorTokens = ArDriveColorTokens.lightMode();
 
   return ArDriveThemeData(
-      backgroundColor: colors.themeBgSurface,
-      colors: colors,
+      // container-l0, not white: raised cards and the table panel sit above
+      // the page, which they could not on white.
+      backgroundColor: colorTokens.containerL0,
+      // Warm light greys, like the surface tokens: the 2021 styleguide's
+      // Gallery (#F1EFF0), and a page-level grey at the same tint.
       tableTheme: ArDriveTableTheme(
-        backgroundColor: const Color(0xffFAFAFA),
+        backgroundColor: const Color(0xffFBF9FA),
         cellColor: const Color(0xffF1EFF0),
-        selectedItemColor: const Color(0xffF1EFF0),
+        hoverItemColor: const Color(0xffE8E5E7),
+        // One step darker than a row, as dark's is one step lighter, so a
+        // clicked row shows it is selected.
+        selectedItemColor: colorTokens.containerL3,
       ),
       dropdownTheme: ArDriveDropdownTheme(
-        backgroundColor: const Color(0xffFAFAFA),
+        backgroundColor: const Color(0xffFBF9FA),
         hoverColor: const Color(0xffF1EFF0),
       ),
-      materialThemeData: lightMaterialTheme(),
+      materialThemeData: lightMaterialTheme(colorTokens),
       name: _lightTheme,
-      colorTokens: ArDriveColorTokens.lightMode());
+      colorTokens: colorTokens);
 }
 
 // ignore: must_be_immutable
@@ -304,11 +324,16 @@ class ArDriveTableTheme {
   ArDriveTableTheme({
     required this.backgroundColor,
     required this.cellColor,
+    required this.hoverItemColor,
     required this.selectedItemColor,
   });
 
   final Color backgroundColor;
   final Color cellColor;
+
+  /// A row under the pointer: between a row and a selected row, so hover
+  /// never reads as a selection.
+  final Color hoverItemColor;
   final Color selectedItemColor;
 }
 
@@ -322,30 +347,69 @@ class ArDriveDropdownTheme {
   final Color hoverColor;
 }
 
-ThemeData darkMaterialTheme() {
+ThemeData darkMaterialTheme(ArDriveColorTokens colorTokens) {
   final ThemeData theme = ThemeData.dark();
-  ArDriveColors colors = ArDriveColors.dark();
 
   return ThemeData(
     fontFamily: _fontFamily,
-    primaryColor: colors.themeAccentBrand,
-    primaryColorLight: colors.themeAccentBrand,
+    // One scrim behind every drawer and bottom sheet, as behind dialogs.
+    // Screens set their own and differed: none, a lightening wash, a tint.
+    drawerTheme: DrawerThemeData(scrimColor: colorTokens.scrim),
+    bottomSheetTheme:
+        BottomSheetThemeData(modalBarrierColor: colorTokens.scrim),
+    primaryColor: colorTokens.buttonPrimaryDefault,
+    primaryColorLight: colorTokens.buttonPrimaryDefault,
     colorScheme: theme.colorScheme.copyWith(
-      background: colors.themeBgSurface,
-      primary: colors.themeAccentBrand,
-      secondary: colors.themeAccentBrand,
-      surface: colors.themeBgSurface,
-      onSurface: colors.themeBgSurface,
+      background: colorTokens.containerRaised,
+      primary: colorTokens.buttonPrimaryDefault,
+      secondary: colorTokens.buttonPrimaryDefault,
+      surface: colorTokens.containerRaised,
+      onSurface: colorTokens.containerRaised,
     ),
     useMaterial3: false,
-    textTheme: theme.textTheme.apply(
+    textTheme: _bookByDefault(theme.textTheme.apply(
       fontFamily: _fontFamily,
-      bodyColor: colors.themeFgDefault,
-    ),
+      bodyColor: colorTokens.textHigh,
+    )),
+    primaryTextTheme: _bookByDefault(theme.primaryTextTheme.apply(
+      fontFamily: _fontFamily,
+    )),
   );
 }
 
 const _fontFamily = 'packages/ardrive_ui/Wavehaus';
+
+/// [textTheme] with nothing lighter than Book. Material's defaults are 400
+/// (300 for its display styles), and Wavehaus declares Light as 400, so text
+/// that names no weight (a plain `Text`, a tooltip, a field's label) was drawn in
+/// Light, which is for large figures only (README, "Tokens").
+TextTheme _bookByDefault(TextTheme textTheme) {
+  TextStyle? book(TextStyle? style) {
+    if (style == null) return null;
+    final weight = style.fontWeight ?? FontWeight.w400;
+    return weight.index < FontWeight.w500.index
+        ? style.copyWith(fontWeight: FontWeight.w500)
+        : style;
+  }
+
+  return textTheme.copyWith(
+    displayLarge: book(textTheme.displayLarge),
+    displayMedium: book(textTheme.displayMedium),
+    displaySmall: book(textTheme.displaySmall),
+    headlineLarge: book(textTheme.headlineLarge),
+    headlineMedium: book(textTheme.headlineMedium),
+    headlineSmall: book(textTheme.headlineSmall),
+    titleLarge: book(textTheme.titleLarge),
+    titleMedium: book(textTheme.titleMedium),
+    titleSmall: book(textTheme.titleSmall),
+    bodyLarge: book(textTheme.bodyLarge),
+    bodyMedium: book(textTheme.bodyMedium),
+    bodySmall: book(textTheme.bodySmall),
+    labelLarge: book(textTheme.labelLarge),
+    labelMedium: book(textTheme.labelMedium),
+    labelSmall: book(textTheme.labelSmall),
+  );
+}
 
 const _lightTheme = 'light';
 const _darkTheme = 'dark';

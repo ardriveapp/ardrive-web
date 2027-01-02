@@ -1,0 +1,26 @@
+query DriveKeyRecordsOfDrive(
+  $after: String
+  $ownerAddress: String!
+  $driveId: String!
+) {
+  transactions(
+    owners: [$ownerAddress]
+    first: 100
+    sort: HEIGHT_DESC
+    tags: [
+      { name: "Entity-Type", values: ["drive-key"] }
+      { name: "Drive-Id", values: [$driveId] }
+    ]
+    after: $after
+  ) {
+    pageInfo {
+      hasNextPage
+    }
+    edges {
+      cursor
+      node {
+        ...TransactionCommon
+      }
+    }
+  }
+}

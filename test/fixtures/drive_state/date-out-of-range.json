@@ -24,7 +24,7 @@
       },
       {
         "name": "State-Version",
-        "value": "0.2"
+        "value": "0.3"
       },
       {
         "name": "Content-Type",
@@ -75,7 +75,7 @@
     "driveKey": null,
     "syncedToBlock": 0
   },
-  "payloadSha256": "2a998558b82efeb5c7838bbce83840a67f2049a6df8e4628908bff110621241f",
+  "payloadSha256": "f35d65c7d2448c8f371f5a84e4de534b0b6417e4c16d4f66e1f0b0dcde47a32f",
   "expected": {
     "outcome": "integrityFailed",
     "detail": "the payload is not a readable drive state container: DriveStateFormatException(malformed): file_entries.dateCreated holds a integer value where the format declares time"

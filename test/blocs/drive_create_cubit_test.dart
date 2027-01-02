@@ -125,7 +125,9 @@ void main() {
         },
         expect: () => [
           const DriveCreateInProgress(privacy: DrivePrivacy.public),
-          const DriveCreateSuccess(privacy: DrivePrivacy.public),
+          isA<DriveCreateSuccess>()
+              .having((s) => s.privacy, 'privacy', DrivePrivacy.public)
+              .having((s) => s.driveId, 'driveId', isNotEmpty),
         ],
         verify: (_) {},
       );
@@ -146,7 +148,9 @@ void main() {
         expect: () => [
           const DriveCreateInProgress(privacy: DrivePrivacy.public),
           const DriveCreateInProgress(privacy: DrivePrivacy.private),
-          const DriveCreateSuccess(privacy: DrivePrivacy.private),
+          isA<DriveCreateSuccess>()
+              .having((s) => s.privacy, 'privacy', DrivePrivacy.private)
+              .having((s) => s.driveId, 'driveId', isNotEmpty),
         ],
         verify: (_) {},
       );
@@ -169,9 +173,9 @@ void main() {
           const DriveCreateInProgress(
             privacy: DrivePrivacy.public,
           ),
-          const DriveCreateSuccess(
-            privacy: DrivePrivacy.public,
-          ),
+          isA<DriveCreateSuccess>()
+              .having((s) => s.privacy, 'privacy', DrivePrivacy.public)
+              .having((s) => s.driveId, 'driveId', isNotEmpty),
         ],
         verify: (_) {},
       );
@@ -192,7 +196,9 @@ void main() {
         expect: () => [
           const DriveCreateInProgress(privacy: DrivePrivacy.public),
           const DriveCreateInProgress(privacy: DrivePrivacy.private),
-          const DriveCreateSuccess(privacy: DrivePrivacy.private),
+          isA<DriveCreateSuccess>()
+              .having((s) => s.privacy, 'privacy', DrivePrivacy.private)
+              .having((s) => s.driveId, 'driveId', isNotEmpty),
         ],
         verify: (_) {},
       );

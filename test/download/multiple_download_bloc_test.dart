@@ -1,3 +1,4 @@
+import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/blocs/file_download/file_download_cubit.dart';
 import 'package:ardrive/core/arfs/entities/arfs_entities.dart';
 import 'package:ardrive/core/arfs/repository/arfs_repository.dart';
@@ -5,7 +6,7 @@ import 'package:ardrive/core/crypto/crypto.dart';
 import 'package:ardrive/core/download_service.dart';
 import 'package:ardrive/download/download_utils.dart';
 import 'package:ardrive/download/multiple_download_bloc.dart';
-import 'package:ardrive/models/daos/daos.dart';
+import 'package:ardrive/models/models.dart';
 import 'package:ardrive/services/arweave/arweave.dart';
 import 'package:ardrive_http/ardrive_http.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
@@ -18,6 +19,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
 import '../test_utils/mocks.dart';
+import '../test_utils/drive_key_stubs.dart';
 
 void main() async {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -54,6 +56,7 @@ void main() async {
         arweave: arweave ?? mockArweaveService,
         crypto: crypto ?? mockCrypto,
         driveDao: driveDao ?? mockDriveDao,
+        fileKeys: FileKeys(driveDao: driveDao ?? mockDriveDao),
         cipherKey: cipherKey ?? SecretKey([]),
         deviceInfo: deviceInfo);
   }
@@ -73,8 +76,9 @@ void main() async {
         .thenAnswer((_) async => mockDrivePublic);
     when(() => mockARFSRepositoryPrivate.getDriveById(any()))
         .thenAnswer((_) async => mockDrivePrivate);
-    when(() => mockDriveDao.getDriveKey(any(), any()))
-        .thenAnswer((_) async => DriveKey(SecretKey([]), true));
+    stubDriveKeys(mockDriveDao,
+        driveKey: DriveKey(SecretKey(List.filled(32, 0)), true),
+        anyProfile: true);
     when(() => mockDriveDao.getFileKey(any(), any()))
         .thenAnswer((_) async => SecretKey([]));
     when(() => mockDownloadService.download(any(), any()))
@@ -224,6 +228,173 @@ void main() async {
                 .having((s) => s.currentFileIndex, 'currentFileIndex', 2),
             isA<MultipleDownloadFinishedWithSuccess>()
                 .having((s) => s.skippedFiles.length, 'skippedFiles.length', 0),
+          ],
+        );
+      });
+
+      group('Test the step before a publication downloads', () {
+        blocTest<MultipleDownloadBloc, MultipleDownloadState>(
+          'says what the zip will hold and fetches nothing yet',
+          build: () => multipleDownloadBloc,
+          setUp: () {
+            AppPlatform.setMockPlatform(platform: SystemPlatform.Android);
+            // The mock is shared: forget what earlier tests fetched.
+            clearInteractions(mockDownloadService);
+          },
+          act: (bloc) => bloc.add(StartDownload(
+            [testFile, testFile],
+            zipName: 'Publication',
+            confirmFirst: true,
+          )),
+          expect: () => [
+            isA<MultipleDownloadReady>()
+                .having((s) => s.fileCount, 'fileCount', 2)
+                .having((s) => s.totalSize, 'totalSize', testFile.size! * 2)
+                .having((s) => s.fileName, 'fileName', 'Publication.zip'),
+          ],
+          verify: (_) =>
+              verifyNever(() => mockDownloadService.download(any(), any())),
+        );
+
+        blocTest<MultipleDownloadBloc, MultipleDownloadState>(
+          'and downloads once confirmed',
+          build: () => multipleDownloadBloc,
+          setUp: () {
+            AppPlatform.setMockPlatform(platform: SystemPlatform.Android);
+          },
+          act: (bloc) async {
+            bloc.add(StartDownload(
+              [testFile],
+              zipName: 'Publication',
+              confirmFirst: true,
+            ));
+            await Future<void>.delayed(Duration.zero);
+            bloc.add(const ConfirmDownload());
+          },
+          expect: () => [
+            isA<MultipleDownloadReady>(),
+            isA<MultipleDownloadInProgress>(),
+            isA<MultipleDownloadFinishedWithSuccess>()
+                .having((s) => s.fileName, 'fileName', 'Publication.zip'),
+          ],
+        );
+      });
+
+      group('Test confirming more than once', () {
+        blocTest<MultipleDownloadBloc, MultipleDownloadState>(
+          'downloads once however often it is confirmed',
+          build: () => multipleDownloadBloc,
+          setUp: () {
+            AppPlatform.setMockPlatform(platform: SystemPlatform.Android);
+          },
+          act: (bloc) async {
+            bloc.add(StartDownload(
+              [testFile],
+              zipName: 'Publication',
+              confirmFirst: true,
+            ));
+            await Future<void>.delayed(Duration.zero);
+            bloc
+              ..add(const ConfirmDownload())
+              ..add(const ConfirmDownload());
+          },
+          expect: () => [
+            isA<MultipleDownloadReady>(),
+            isA<MultipleDownloadInProgress>(),
+            isA<MultipleDownloadFinishedWithSuccess>(),
+          ],
+        );
+
+        blocTest<MultipleDownloadBloc, MultipleDownloadState>(
+          'and not at all before it has asked',
+          build: () => multipleDownloadBloc,
+          act: (bloc) => bloc.add(const ConfirmDownload()),
+          expect: () => const <MultipleDownloadState>[],
+        );
+      });
+
+      group('Test counting a drive with folders', () {
+        final date = DateTime(2026);
+        FolderEntry folder(String id, String name) => FolderEntry(
+              id: id,
+              dateCreated: date,
+              driveId: 'driveId',
+              isGhost: false,
+              parentFolderId: id == 'rootFolderId' ? null : 'rootFolderId',
+              name: name,
+              lastUpdated: date,
+              isHidden: false,
+              path: '',
+            );
+        FileEntry file(String id) => FileEntry(
+              id: id,
+              dataTxId: 'tx-$id',
+              dateCreated: date,
+              size: 10,
+              name: id,
+              parentFolderId: 'rootFolderId',
+              lastUpdated: date,
+              lastModifiedDate: date,
+              driveId: 'driveId',
+              isHidden: false,
+              path: '',
+            );
+        Map<String, FileEntry> files(List<String> ids) =>
+            {for (final id in ids) id: file(id)};
+
+        // Three files in two subfolders plus two in the root: four folder
+        // entries go into the zip alongside the five files.
+        final tree = FolderNode(
+          folder: folder('rootFolderId', 'Drive'),
+          subfolders: [
+            FolderNode(
+              folder: folder('a', 'a'),
+              subfolders: [
+                FolderNode(
+                  folder: folder('a1', 'a1'),
+                  subfolders: [],
+                  files: files(['3.txt']),
+                ),
+              ],
+              files: files(['1.txt', '2.txt']),
+            ),
+            FolderNode(folder: folder('b', 'b'), subfolders: [], files: {}),
+          ],
+          files: files(['4.txt', '5.txt']),
+        );
+
+        blocTest<MultipleDownloadBloc, MultipleDownloadState>(
+          'counts the same files while downloading as it asked about',
+          build: () => multipleDownloadBloc,
+          setUp: () {
+            AppPlatform.setMockPlatform(platform: SystemPlatform.Android);
+            when(() => mockDriveDao.getFolderTree('driveId', 'rootFolderId'))
+                .thenAnswer((_) async => tree);
+          },
+          act: (bloc) async {
+            bloc.add(StartDownload(
+              [createMockDriveDataItem()],
+              zipName: 'Drive',
+              confirmFirst: true,
+            ));
+            await Future<void>.delayed(Duration.zero);
+            bloc.add(const ConfirmDownload());
+          },
+          expect: () => [
+            isA<MultipleDownloadReady>()
+                .having((s) => s.fileCount, 'fileCount', 5),
+            for (var i = 0; i < 9; i++)
+              isA<MultipleDownloadInProgress>()
+                  .having((s) => s.files.length, 'files.length', 9)
+                  .having((s) => s.fileCount, 'fileCount', 5)
+                  .having(
+                    (s) => s.currentFileNumber,
+                    'currentFileNumber',
+                    // Root, a, a1 (folders), then 3.txt, 1.txt, 2.txt, b
+                    // (a folder), then 4.txt and 5.txt.
+                    const [1, 1, 1, 1, 2, 3, 4, 4, 5][i],
+                  ),
+            isA<MultipleDownloadFinishedWithSuccess>(),
           ],
         );
       });

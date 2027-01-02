@@ -87,4 +87,17 @@ void main() {
     expect(() => cipherBufferImpl(Cipher.aes256ctr), returnsNormally);
     expect(() => cipherBufferImpl('AES256-NOPE'), throwsArgumentError);
   });
+
+  test('a 16-byte AES-CTR Cipher-IV is refused', () async {
+    final key = SecretKey(List.filled(32, 4));
+    final nonce = List<int>.generate(16, (i) => i);
+    final box = await AesCtr.with256bits(macAlgorithm: MacAlgorithm.empty)
+        .encrypt([1, 2, 3], secretKey: key, nonce: nonce);
+
+    await expectLater(
+      decryptTransactionData(Cipher.aes256ctr, utils.encodeBytesToBase64(nonce),
+          Uint8List.fromList(box.cipherText), key),
+      throwsA(isA<TransactionDecryptionException>()),
+    );
+  });
 }

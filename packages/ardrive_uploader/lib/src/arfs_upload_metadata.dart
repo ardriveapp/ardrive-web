@@ -143,6 +143,15 @@ mixin ARFSUploadData {
     );
   }
 
+  /// Adds one tag to the data transaction, after the ones already set. A tag
+  /// of the same name is replaced, so preparing a file twice signs one tag.
+  void addDataTag(Tag tag) =>
+      _dataTags = [..._dataTags.where((t) => t.name != tag.name), tag];
+
+  /// Removes the data tags named [name].
+  void removeDataTag(String name) =>
+      _dataTags = _dataTags.where((t) => t.name != name).toList();
+
   // Setter for data tags
   void setDataTags(List<Tag> dataTags) => _dataTags = dataTags;
 
@@ -176,10 +185,28 @@ class ARFSFileUploadMetadata extends ARFSUploadMetadata with ARFSUploadData {
     required super.isPrivate,
     this.assignedName,
     this.fallbackTxId,
+    this.compressDeployment = false,
     super.paidBy = const [],
   });
 
-  /// The size of the file in bytes.
+  /// Whether the file belongs to a deployment whose text and code are
+  /// uploaded gzipped (see `CompressionPolicy`). A public file is tagged
+  /// `Content-Encoding: gzip`; a private one is gzipped before it is
+  /// encrypted and carries no tag. [size] stays the original length either
+  /// way.
+  final bool compressDeployment;
+
+  /// How the stored data is encoded, written to the ArFS file metadata as
+  /// `dataContentEncoding` (`gzip` for compressed text and code, public or private). Null,
+  /// and so absent from the JSON, when the data is stored as it is.
+  ///
+  /// Set by `prepareDataItems` for every preparation, in step with the data
+  /// that is signed: the metadata outlives a preparation (a retry prepares it
+  /// again), so it is never trusted from an earlier one.
+  String? dataContentEncoding;
+
+  /// The size of the file in bytes. The original length, also when the stored
+  /// data is encoded.
   final int size;
 
   /// The last modified date of the file.
@@ -225,6 +252,12 @@ class ARFSFileUploadMetadata extends ARFSUploadMetadata with ARFSUploadData {
     _thumbnailInfo = thumbnailInfo;
   }
 
+  /// Forgets the thumbnails a previous preparation listed, so a retry that
+  /// makes none does not sign metadata pointing at ones never uploaded.
+  void clearThumbnailInfo() {
+    _thumbnailInfo = null;
+  }
+
   @override
   Map<String, dynamic> toJson() {
     if (dataTxId == null) {
@@ -236,6 +269,8 @@ class ARFSFileUploadMetadata extends ARFSUploadMetadata with ARFSUploadData {
       'size': size,
       'lastModifiedDate': lastModifiedDate.millisecondsSinceEpoch,
       'dataContentType': dataContentType,
+      if (dataContentEncoding != null)
+        'dataContentEncoding': dataContentEncoding,
       'dataTxId': dataTxId,
       if (_thumbnailInfo != null)
         'thumbnail': {

@@ -1,12 +1,16 @@
+import 'package:ardrive/core/crypto/file_keys.dart';
 import 'package:ardrive/authentication/ardrive_auth.dart';
 import 'package:ardrive/blocs/blocs.dart';
 import 'package:ardrive/components/details_panel.dart';
+import 'package:ardrive/components/private_drive_marks.dart';
 import 'package:ardrive/entities/entities.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/components/hover_widget.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
+import 'package:ardrive/utils/filesize.dart';
+import 'package:ardrive/pages/drive_detail/components/drive_explorer_item_tile.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
 import 'package:bloc_test/bloc_test.dart';
@@ -111,8 +115,12 @@ void main() {
   Future<void> pumpPanel(
     WidgetTester tester, {
     bool withSync = true,
+    bool? driveIsSynced,
+    bool private = false,
     Future<List<DriveEntity>?> Function()? networkHistory,
   }) async {
+    final shown =
+        private ? drive.copyWith(privacy: DrivePrivacyTag.private) : drive;
     await tester.binding.setSurfaceSize(const Size(1400, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     // What `MediaQuery` reports, which is what picks the panel's desktop
@@ -147,6 +155,8 @@ void main() {
         MultiRepositoryProvider(
           providers: [
             RepositoryProvider<DriveDao>.value(value: db.driveDao),
+            RepositoryProvider<FileKeys>.value(
+                value: FileKeys(driveDao: db.driveDao)),
             RepositoryProvider<ArweaveService>.value(value: arweave),
             RepositoryProvider<LicenseService>.value(
               value: MockLicenseService(),
@@ -175,15 +185,16 @@ void main() {
                       width: 420,
                       child: DetailsPanel(
                         item: DriveDataTableItemMapper.fromDrive(
-                          drive,
+                          shown,
                           (_) {},
                           0,
                           true,
                         ),
-                        currentDrive: drive,
+                        currentDrive: shown,
                         canNavigateThroughImages: false,
                         onClose: () => closed++,
                         onSync: withSync ? () => synced++ : null,
+                        driveIsSynced: driveIsSynced,
                       ),
                     ),
                   ),
@@ -240,6 +251,22 @@ void main() {
         (w) => w is ArDriveIconButton && w.tooltip == tooltip,
       );
 
+  testWidgets('a private drive has its lock after the name', (tester) async {
+    await pumpPanel(tester, private: true);
+
+    expect(find.byType(PrivateDriveLock), findsOneWidget);
+
+    await takeDown(tester);
+  });
+
+  testWidgets('a public drive has no lock', (tester) async {
+    await pumpPanel(tester);
+
+    expect(find.byType(PrivateDriveLock), findsNothing);
+
+    await takeDown(tester);
+  });
+
   testWidgets('says what it knows, not a spinner', (tester) async {
     await pumpPanel(tester);
 
@@ -256,28 +283,89 @@ void main() {
     await takeDown(tester);
   });
 
-  /// Offered, never done for the reader: opening a drive's details is not
-  /// asking for it to sync.
-  testWidgets('offers the drive its own sync', (tester) async {
+  /// A drive this device has read leads its details with its size, the
+  /// panel's figure: large and in Light, with what it holds under it, in
+  /// place of the Size and Contains rows it had.
+  testWidgets('a read drive leads with its size as a figure', (tester) async {
+    await tester.runAsync(markDriveRead);
     await pumpPanel(tester);
 
-    expect(synced, 0, reason: 'showing the details syncs nothing');
-
-    await tester.tap(find.text('Sync this drive'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-
-    expect(synced, 1);
-
-    await takeDown(tester);
+    // Taken down whatever the assertions find, so a failure can't leave the
+    // panel to hang the fake-clock teardown.
+    try {
+      final figure = find.text(filesize(0));
+      expect(figure, findsOneWidget);
+      final style = tester.widget<Text>(figure).style!;
+      expect(style.fontWeight, ArFontWeight.light.weight);
+      expect(style.fontSize, greaterThanOrEqualTo(25));
+      expect(find.text('Size'), findsNothing);
+      expect(find.text('Contains'), findsNothing);
+    } finally {
+      await takeDown(tester);
+    }
   });
 
-  testWidgets('and only says so where there is no sync to offer',
+  /// A drive has one menu, the same wherever it opens. Its details carry it
+  /// in their header on desktop, so Sync is reached the way it is from the
+  /// drive's row, not from a button of the panel's own. Offered, never done
+  /// for the reader: opening a drive's details is not asking for it to sync.
+  testWidgets('offers the drive its own sync, in the drive\'s menu',
       (tester) async {
+    await pumpPanel(tester);
+
+    try {
+      expect(synced, 0, reason: 'showing the details syncs nothing');
+      expect(find.text('Sync this drive'), findsNothing,
+          reason: 'no sync button of the panel\'s own');
+      expect(find.byType(EntityActionsMenu), findsOneWidget);
+
+      await tester.tap(find.byType(EntityActionsMenu));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Its action, as the sync menu's tests take theirs: the menu opens in
+      // a portal the test's taps don't reach here.
+      final item = tester.widget<ArDriveDropdownItem>(find.ancestor(
+        of: find.text('Sync this drive'),
+        matching: find.byType(ArDriveDropdownItem),
+      ));
+      item.onClick!();
+      await tester.pump();
+
+      expect(synced, 1, reason: 'the surface\'s own sync, as it was given');
+    } finally {
+      await takeDown(tester);
+    }
+  });
+
+  // A drive made and uploaded to on this device has no block height yet;
+  // the drives page counts it as synced, and its row menu offers Download.
+  // The panel's menu beside it has to agree.
+  testWidgets('its menu offers what the drives page says the drive has',
+      (tester) async {
+    await pumpPanel(tester, driveIsSynced: true);
+    try {
+      await tester.tap(find.byType(EntityActionsMenu));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        find.ancestor(
+          of: find.text('Download'),
+          matching: find.byType(ArDriveDropdownItem),
+        ),
+        findsOneWidget,
+      );
+    } finally {
+      await takeDown(tester);
+    }
+  });
+
+  testWidgets('and still says why its contents are not known', (tester) async {
     await pumpPanel(tester, withSync: false);
 
     expect(find.text('Not synced on this device'), findsOneWidget);
     expect(find.text('Sync this drive'), findsNothing);
+    expect(find.byType(ArDriveButtonNew), findsNothing);
 
     await takeDown(tester);
   });
@@ -363,12 +451,8 @@ void main() {
         );
         expect(find.text('No activity recorded yet.'), findsNothing);
 
-        // The same offer as the details tab, and it is the drive's own sync.
-        final syncs = find.text('Sync this drive');
-        expect(syncs, findsOneWidget);
-        await tester.tap(syncs);
-        await tester.pump();
-        expect(synced, 1);
+        // Sync is in the drive's menu in the header, not a button here.
+        expect(find.text('Sync this drive'), findsNothing);
       });
     });
 

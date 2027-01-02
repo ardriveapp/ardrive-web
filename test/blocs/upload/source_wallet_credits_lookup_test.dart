@@ -5,6 +5,7 @@ import 'package:ardrive/blocs/upload/models/upload_plan.dart';
 import 'package:ardrive/blocs/upload/payment_method/bloc/upload_payment_method_bloc.dart';
 import 'package:ardrive/core/upload/cost_calculator.dart';
 import 'package:ardrive/core/upload/uploader.dart';
+import 'package:ardrive/services/arconnect/arconnect_prompt.dart';
 import 'package:ardrive/turbo/models/free_upload_status.dart';
 import 'package:ardrive/turbo/services/credit_sharing_service.dart';
 import 'package:ardrive/turbo/services/payment_service.dart';
@@ -154,6 +155,57 @@ void main() {
       await Future<void>.delayed(Duration.zero);
     }
   }
+
+  group('the wallet check before the sheet', () {
+    test('on another wallet, says so and prepares nothing', () async {
+      when(() => profileCubit.checkIfWalletMismatch())
+          .thenAnswer((_) async => true);
+      final bloc = build(turboBalance: BigInt.zero, sourceAddress: null);
+      addTearDown(bloc.close);
+      await prepare(bloc);
+
+      expect(bloc.state, isA<UploadPaymentMethodWalletMismatch>());
+      verifyNever(
+          () => preparationManager.prepareUpload(params: any(named: 'params')));
+    });
+
+    test('Wander unavailable, then Cancel: an error, not the spinner',
+        () async {
+      when(() => profileCubit.checkIfWalletMismatch()).thenThrow(
+        const ArConnectUnavailableException(
+          ArConnectUnavailableReason.noAnswer,
+        ),
+      );
+      final bloc = build(turboBalance: BigInt.zero, sourceAddress: null);
+      addTearDown(bloc.close);
+      await prepare(bloc);
+
+      expect(bloc.state, isA<UploadPaymentMethodError>());
+      verifyNever(
+          () => preparationManager.prepareUpload(params: any(named: 'params')));
+    });
+  });
+
+  test('the wallet counts as chosen only when the person picks it', () async {
+    final bloc = build(turboBalance: BigInt.zero, sourceAddress: null);
+    addTearDown(bloc.close);
+    await prepare(bloc);
+
+    final prepared = bloc.state as UploadPaymentMethodLoaded;
+    expect(prepared.paymentMethodInfo.arChosen, isFalse,
+        reason: 'a default is not a choice');
+
+    bloc.add(const ChangeUploadPaymentMethod(paymentMethod: UploadMethod.ar));
+    await Future<void>.delayed(Duration.zero);
+    expect((bloc.state as UploadPaymentMethodLoaded).paymentMethodInfo.arChosen,
+        isTrue);
+
+    bloc.add(
+        const ChangeUploadPaymentMethod(paymentMethod: UploadMethod.turbo));
+    await Future<void>.delayed(Duration.zero);
+    expect((bloc.state as UploadPaymentMethodLoaded).paymentMethodInfo.arChosen,
+        isFalse);
+  });
 
   test('is asked when the sheet refuses and there is a wallet to ask about',
       () async {
@@ -562,6 +614,94 @@ void main() {
             approvedAddress: any(named: 'approvedAddress'),
             approvedWinc: any(named: 'approvedWinc'),
           ));
+    });
+  });
+
+  /// After a top-up from a sheet with no handler of its own, as on the
+  /// manifest steps: the sheet is read again so the credits show up.
+  group('refresh', () {
+    Future<void> settle() async {
+      for (var i = 0; i < 12; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+
+    test('does nothing before the sheet was first prepared', () async {
+      final bloc = build(turboBalance: BigInt.zero, sourceAddress: null);
+      addTearDown(bloc.close);
+
+      bloc.refresh();
+      await settle();
+
+      verifyNever(
+          () => preparationManager.prepareUpload(params: any(named: 'params')));
+      expect(bloc.state, isA<UploadPaymentMethodInitial>());
+    });
+
+    test('prepares again with the same params and shows the new balance',
+        () async {
+      final bloc = build(turboBalance: BigInt.zero, sourceAddress: null);
+      addTearDown(bloc.close);
+      await prepare(bloc);
+      expect(
+          (bloc.state as UploadPaymentMethodLoaded)
+              .paymentMethodInfo
+              .sufficentCreditsBalance,
+          isFalse);
+
+      // The card payment went through.
+      when(() => preparationManager.prepareUpload(params: any(named: 'params')))
+          .thenAnswer(
+              (_) async => preparationWith(turboBalance: BigInt.from(1000)));
+      bloc.refresh();
+      await settle();
+
+      final calls = verify(() => preparationManager.prepareUpload(
+          params: captureAny(named: 'params'))).captured;
+      expect(calls, [same(params), same(params)]);
+      expect(
+          (bloc.state as UploadPaymentMethodLoaded)
+              .paymentMethodInfo
+              .sufficentCreditsBalance,
+          isTrue);
+    });
+
+    test('supersedes a preparation still under way', () async {
+      final bloc = build(turboBalance: BigInt.zero, sourceAddress: null);
+      addTearDown(bloc.close);
+      final older = Completer<UploadPreparation>();
+      var calls = 0;
+      when(() => preparationManager.prepareUpload(params: any(named: 'params')))
+          .thenAnswer((_) {
+        calls++;
+        return calls == 1
+            ? older.future
+            : Future.value(preparationWith(turboBalance: BigInt.from(1000)));
+      });
+
+      await prepare(bloc);
+      bloc.refresh();
+      await settle();
+      older.complete(preparationWith(turboBalance: BigInt.zero));
+      await settle();
+
+      expect(calls, 2);
+      expect(
+          (bloc.state as UploadPaymentMethodLoaded)
+              .paymentMethodInfo
+              .sufficentCreditsBalance,
+          isTrue,
+          reason: 'the refreshed read is the one on screen');
+    });
+
+    test('is safe on a bloc that is closing or closed', () async {
+      final bloc = build(turboBalance: BigInt.zero, sourceAddress: null);
+      await prepare(bloc);
+
+      final closing = bloc.close();
+      expect(bloc.refresh, returnsNormally);
+      await closing;
+      expect(bloc.refresh, returnsNormally);
     });
   });
 }

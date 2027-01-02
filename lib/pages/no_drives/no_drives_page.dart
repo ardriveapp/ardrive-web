@@ -7,7 +7,7 @@ import 'package:ardrive/components/profile_card.dart';
 import 'package:ardrive/core/arfs/entities/arfs_entities.dart';
 import 'package:ardrive/misc/resources.dart';
 import 'package:ardrive/pages/drive_detail/drive_detail_page.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
+import 'package:ardrive/upload_entry/presentation/start_upload.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -21,36 +21,10 @@ import 'package:ardrive/utils/app_localizations_wrapper.dart';
 class NoDrivesPage extends StatelessWidget {
   final bool anonymouslyShowDriveDetail;
 
-  NoDrivesPage({
+  const NoDrivesPage({
     super.key,
     required this.anonymouslyShowDriveDetail,
-  }) {
-    if (anonymouslyShowDriveDetail) {
-      PlausibleEventTracker.trackPageview(
-        page: PlausiblePageView.fileExplorerNonLoggedInUser,
-      );
-
-      PlausibleEventTracker.trackPageview(
-        page: PlausiblePageView.fileExplorerPage,
-        props: {
-          'loggedIn': false,
-          'noDrives': true,
-        },
-      );
-    } else {
-      PlausibleEventTracker.trackPageview(
-        page: PlausiblePageView.fileExplorerNewUserEmpty,
-      );
-
-      PlausibleEventTracker.trackPageview(
-        page: PlausiblePageView.fileExplorerPage,
-        props: {
-          'loggedIn': true,
-          'noDrives': true,
-        },
-      );
-    }
-  }
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -117,7 +91,8 @@ class NoDrivesPage extends StatelessWidget {
                                     anonymouslyShowDriveDetail
                                         ? appLocalizationsOf(context)
                                             .openDriveEmptyDescription
-                                        : 'Create a new drive to start uploading your files.',
+                                        : appLocalizationsOf(context)
+                                            .gettingStartedBody,
                                     style: typography.paragraphLarge(
                                       fontWeight: ArFontWeight.semiBold,
                                       color: colorTokens.textLow,
@@ -130,6 +105,8 @@ class NoDrivesPage extends StatelessWidget {
                         ),
                       );
                     }),
+                    if (!anonymouslyShowDriveDetail)
+                      const UploadFirstFilesButton(),
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: anonymouslyShowDriveDetail
@@ -207,7 +184,7 @@ class NoDrivesPage extends StatelessWidget {
                   Text(
                     anonymouslyShowDriveDetail
                         ? appLocalizationsOf(context).openDriveEmptyDescription
-                        : 'Create a new drive to start uploading your files.',
+                        : appLocalizationsOf(context).gettingStartedBody,
                     style: typography.paragraphLarge(
                       fontWeight: ArFontWeight.semiBold,
                       color: colorTokens.textLow,
@@ -217,6 +194,8 @@ class NoDrivesPage extends StatelessWidget {
                   if (anonymouslyShowDriveDetail)
                     _openDriveCard(context: context)
                   else ...[
+                    const UploadFirstFilesButton(),
+                    const SizedBox(height: 32),
                     _publicDrivesCard(context: context),
                     const SizedBox(height: 20),
                     Container(
@@ -275,13 +254,15 @@ ArDriveLoginModal _openDriveCard({
         Text(
           strings.openDriveDescription,
           style: typography.paragraphNormal(
-            fontWeight: ArFontWeight.semiBold,
-            color: colorTokens.textLow,
+            fontWeight: ArFontWeight.book,
+            color: colorTokens.textMid,
           ),
           textAlign: TextAlign.center,
         ),
         const SizedBox(height: 32),
         ArDriveButtonNew(
+          size: ArDriveButtonSize.large,
+          maxWidth: double.infinity,
           key: const Key('noDrivesOpenDrive'),
           text: strings.openDriveButton,
           typography: typography,
@@ -315,22 +296,21 @@ ArDriveLoginModal _privateDrivesCard({
         ),
         const SizedBox(height: 12),
         Text(
-          'Private Drives offer state-of-the-art security, so you can control who can access the content.',
+          'Encrypted. Only you and the people you share it with can see what is in it.',
           style: typography.paragraphNormal(
-            fontWeight: ArFontWeight.semiBold,
-            color: colorTokens.textLow,
+            fontWeight: ArFontWeight.book,
+            color: colorTokens.textMid,
           ),
           textAlign: TextAlign.center,
         ),
         const SizedBox(height: 32),
         ArDriveButtonNew(
+          size: ArDriveButtonSize.large,
+          maxWidth: double.infinity,
           text: 'Create new private drive',
           typography: typography,
-          variant: ButtonVariant.primary,
+          variant: ButtonVariant.secondary,
           onPressed: () {
-            PlausibleEventTracker.trackClickCreatePrivateDriveButton(
-              PlausiblePageView.fileExplorerNewUserEmpty,
-            );
             promptToCreateDrive(context, privacy: DrivePrivacy.private);
           },
         ),
@@ -361,22 +341,21 @@ ArDriveLoginModal _publicDrivesCard({
         ),
         const SizedBox(height: 12),
         Text(
-          'Public Drives are discoverable, meaning that others can find and view the contents.',
+          'Anyone can find it and see what is in it.',
           style: typography.paragraphNormal(
-            fontWeight: ArFontWeight.semiBold,
-            color: colorTokens.textLow,
+            fontWeight: ArFontWeight.book,
+            color: colorTokens.textMid,
           ),
           textAlign: TextAlign.center,
         ),
         const SizedBox(height: 32),
         ArDriveButtonNew(
+          size: ArDriveButtonSize.large,
+          maxWidth: double.infinity,
           text: 'Create new public drive',
           typography: typography,
-          variant: ButtonVariant.primary,
+          variant: ButtonVariant.secondary,
           onPressed: () {
-            PlausibleEventTracker.trackClickCreatePublicDriveButton(
-              PlausiblePageView.fileExplorerNewUserEmpty,
-            );
             promptToCreateDrive(context, privacy: DrivePrivacy.public);
           },
         ),
@@ -452,6 +431,35 @@ class GettingStartedCards extends StatelessWidget {
           ]..removeLast(),
         );
       },
+    );
+  }
+}
+
+/// Getting started's main action. The files go into a private "My files",
+/// made for them first: see `startUpload`.
+class UploadFirstFilesButton extends StatelessWidget {
+  const UploadFirstFilesButton({
+    super.key,
+    this.variant = ButtonVariant.primary,
+  });
+
+  /// Secondary where the view already has its one primary, as the drives
+  /// list does in the sidebar's New.
+  final ButtonVariant variant;
+
+  @override
+  Widget build(BuildContext context) {
+    final typography = ArDriveTypographyNew.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: ArDriveButtonNew(
+        key: const Key('uploadFirstFiles'),
+        size: ArDriveButtonSize.large,
+        text: appLocalizationsOf(context).uploadFirstFiles,
+        typography: typography,
+        variant: variant,
+        onPressed: () => startUpload(context, isFolderUpload: false),
+      ),
     );
   }
 }

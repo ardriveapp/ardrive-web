@@ -216,24 +216,49 @@ Future<ArtifactImportRefused?> validateAttachedArtifact(
   // attacker-chosen SQL, so the shape is settled before any row is read.
   // The `_` is escaped: in LIKE it matches any character, which would also
   // skip an object named, say, `sqlitex`.
-  final objects = await db
-      .customSelect(
-        'SELECT type, name, sql FROM $alias.sqlite_master '
-        r"WHERE name NOT LIKE 'sqlite\_%' ESCAPE '\'",
-      )
-      .get();
-  final seen = <String, String>{};
-  for (final row in objects) {
-    final type = row.read<String>('type');
-    final name = row.read<String>('name');
-    if (type != 'table') {
-      return ArtifactImportRefused(
-        ArtifactImportRefusal.unexpectedSchema,
-        'found $type "$name"',
-      );
-    }
-    seen[name] = row.read<String>('sql');
+  Future<Map<String, String>> tables() async {
+    final objects = await db
+        .customSelect(
+          'SELECT type, name, sql FROM $alias.sqlite_master '
+          r"WHERE name NOT LIKE 'sqlite\_%' ESCAPE '\'",
+        )
+        .get();
+    return {
+      for (final row in objects)
+        row.read<String>('name'):
+            row.read<String>('type') == 'table' ? row.read<String>('sql') : '',
+    };
   }
+
+  var seen = await tables();
+  final notATable = seen.entries.where((e) => e.value.isEmpty).firstOrNull;
+  if (notATable != null) {
+    return ArtifactImportRefused(
+      ArtifactImportRefusal.unexpectedSchema,
+      'found a view, trigger or index "${notATable.key}"',
+    );
+  }
+
+  // A `0.2` artifact, in exactly its own layout and saying so, is brought to
+  // the current one here, and then checked like any other. The layout is
+  // matched before anything is read or changed, so nothing else is upgraded.
+  // A file that says `0.2` in any other layout is refused: a real one has
+  // no item locations to bring.
+  if (_sameTables(seen, artifactSchemaV02)) {
+    if (await _metaVersion(db, alias) == '$artifactUpgradableVersion') {
+      for (final statement in upgradeAttachedArtifactSql(alias)) {
+        await db.customStatement(statement);
+      }
+      seen = await tables();
+    }
+  } else if (_sameTables(seen, artifactSchema) &&
+      await _metaVersion(db, alias) == '$artifactUpgradableVersion') {
+    return ArtifactImportRefused(
+      ArtifactImportRefusal.unexpectedSchema,
+      'says 0.2 but has the 0.3 layout',
+    );
+  }
+
   if (seen.length != artifactSchema.length) {
     return ArtifactImportRefused(
       ArtifactImportRefusal.unexpectedSchema,
@@ -249,6 +274,17 @@ Future<ArtifactImportRefused?> validateAttachedArtifact(
     }
   }
   return null;
+}
+
+bool _sameTables(Map<String, String> a, Map<String, String> b) =>
+    a.length == b.length && a.entries.every((e) => b[e.key] == e.value);
+
+/// `meta.version`, or null unless `meta` holds exactly one row. Read only
+/// once the tables are known to be the expected ones.
+Future<String?> _metaVersion(GeneratedDatabase db, String alias) async {
+  final rows =
+      await db.customSelect('SELECT version FROM $alias.meta LIMIT 2').get();
+  return rows.length == 1 ? rows.single.read<String>('version') : null;
 }
 
 Future<int> _count(GeneratedDatabase db, String table) async =>

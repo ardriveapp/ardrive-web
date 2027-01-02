@@ -1,1 +1,0 @@
-const kMaxMobileWidth = 768;

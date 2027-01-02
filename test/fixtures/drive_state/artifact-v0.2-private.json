@@ -1,0 +1,582 @@
+{
+  "name": "artifact-v0.2-private",
+  "description": "A private 0.2 artifact, as published before 3.0: read, with no item locations.",
+  "body": "artifact-v0.2-private.bin",
+  "transaction": {
+    "id": "DriveStateFixtureTransactionId0000000000000",
+    "owner": "fOVzBRTBnyt4VrUUYadBH8yras_-jhgpmNgg-5b3vEw",
+    "tags": [
+      {
+        "name": "ArFS",
+        "value": "0.15"
+      },
+      {
+        "name": "Entity-Type",
+        "value": "drive-state"
+      },
+      {
+        "name": "Drive-Id",
+        "value": "6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b"
+      },
+      {
+        "name": "Drive-State-Id",
+        "value": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+      },
+      {
+        "name": "State-Version",
+        "value": "0.2"
+      },
+      {
+        "name": "Content-Type",
+        "value": "application/octet-stream"
+      },
+      {
+        "name": "Block-Start",
+        "value": "0"
+      },
+      {
+        "name": "Block-End",
+        "value": "1500000"
+      },
+      {
+        "name": "Data-Start",
+        "value": "0"
+      },
+      {
+        "name": "Data-End",
+        "value": "1500000"
+      },
+      {
+        "name": "Entity-Count",
+        "value": "9"
+      },
+      {
+        "name": "Cipher",
+        "value": "AES256-GCM"
+      },
+      {
+        "name": "Cipher-IV",
+        "value": "-----___ASNFZ4mr"
+      },
+      {
+        "name": "App-Name",
+        "value": "ArDrive-App"
+      },
+      {
+        "name": "App-Platform",
+        "value": "Web"
+      },
+      {
+        "name": "App-Version",
+        "value": "2.88.1"
+      },
+      {
+        "name": "Unix-Time",
+        "value": "1792454400"
+      }
+    ]
+  },
+  "reader": {
+    "driveId": "6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b",
+    "ownerAddress": "fOVzBRTBnyt4VrUUYadBH8yras_-jhgpmNgg-5b3vEw",
+    "privacy": "private",
+    "driveKey": "CzBVep_E6Q4zWH2ix-wRNluApcrvFDleg6jN8hc8YYY",
+    "syncedToBlock": 0
+  },
+  "payloadSha256": "d8d27f2f91790835188e9caaec23e7a5df8c7dd355b483ac229bb048c738bf38",
+  "expected": {
+    "outcome": "used",
+    "detail": "imported=8 of 9 entities (folders=3 files=5 drive=1 kept-local=0 materialised-folders=0) revisions=15 licenses=1 transactions=21 watermark=1500000 parse=39ms merge=6ms",
+    "tables": {
+      "meta": [
+        {
+          "version": "0.2",
+          "driveId": "6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b",
+          "ownerAddress": "fOVzBRTBnyt4VrUUYadBH8yras_-jhgpmNgg-5b3vEw",
+          "privacy": "private",
+          "blockStart": 0,
+          "blockEnd": 1500000,
+          "entityCount": 9,
+          "producer": "ArDrive-App/2.88.1"
+        }
+      ],
+      "drives": [
+        {
+          "id": "6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b",
+          "rootFolderId": "0f1e2d3c-4b5a-4968-8776-655443322110",
+          "ownerAddress": "fOVzBRTBnyt4VrUUYadBH8yras_-jhgpmNgg-5b3vEw",
+          "name": "Fixture drive",
+          "privacy": "private",
+          "bundledIn": "UzRdVT6ATNmibdjVRrfqlwmvpoY_ioyQAQJolyPZ1yw",
+          "customJsonMetadata": "{\"project\":\"fixtures\"}",
+          "customGQLTags": "[{\"name\":\"Fixture-Tag\",\"value\":\"drive\"}]",
+          "isHidden": 0,
+          "signatureType": "1",
+          "dateCreated": 1700000000,
+          "lastUpdated": 1700000500
+        }
+      ],
+      "folder_entries": [
+        {
+          "id": "0f1e2d3c-4b5a-4968-8776-655443322110",
+          "driveId": "6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b",
+          "name": "Fixture drive",
+          "parentFolderId": null,
+          "dateCreated": 1700000000,
+          "lastUpdated": 1700000000,
+          "customJsonMetadata": null,
+          "customGQLTags": null,
+          "isHidden": 0
+        },
+        {
+          "id": "1a2b3c4d-0001-4000-8000-00000000d0c5",
+          "driveId": "6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b",
+          "name": "Documents",
+          "parentFolderId": "0f1e2d3c-4b5a-4968-8776-655443322110",
+          "dateCreated": 1700000010,
+          "lastUpdated": 1700000020,
+          "customJsonMetadata": null,
+          "customGQLTags": null,
+          "isHidden": 0
+        },
+        {
+          "id": "1a2b3c4d-0002-4000-8000-0000000a7c41",
+          "driveId": "6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b",
+          "name": "Archive",
+          "parentFolderId": "0f1e2d3c-4b5a-4968-8776-655443322110",
+          "dateCreated": 1700000030,
+          "lastUpdated": 1700000040,
+          "customJsonMetadata": "{\"why\":\"old\"}",
+          "customGQLTags": "[{\"name\":\"Fixture-Tag\",\"value\":\"folder\"}]",
+          "isHidden": 1
+        }
+      ],
+      "file_entries": [
+        {
+          "id": "2b3c4d5e-0001-4000-8000-0000000e9077",
+          "driveId": "6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b",
+          "name": "report.pdf",
+          "parentFolderId": "1a2b3c4d-0001-4000-8000-00000000d0c5",
+          "size": 1024,
+          "lastModifiedDate": 1699913600,
+          "dataContentType": "application/pdf",
+          "dataTxId": "PPZNuJ9rzCuSgbgiMpnyFeZSaJ8wqztNP0It2MLfvas",
+          "licenseTxId": "8wHql35bwZR8Bj-ekByfGKqUffclg0cbV_n9sEpZ4yI",
+          "bundledIn": "gV1E5NYDsfab9aexQMD2exHzph9JLe04QTK4B0g1J9k",
+          "thumbnail": "{\"variants\":[{\"name\":\"thumbnail\",\"txId\":\"8gqaMWtOEzwYZYBSCP7f_kYw7vqImB7zUxmBZkcWUlY\",\"size\":2048,\"width\":256,\"height\":256}]}",
+          "pinnedDataOwnerAddress": null,
+          "customJsonMetadata": "{\"department\":\"finance\"}",
+          "customGQLTags": "[{\"name\":\"Fixture-Tag\",\"value\":\"report\"}]",
+          "isHidden": 0,
+          "dateCreated": 1700000100,
+          "lastUpdated": 1700000120,
+          "assignedNames": "{\"assignedNames\":[\"report_fixtures\"]}",
+          "fallbackTxId": null,
+          "originalOwner": null,
+          "importSource": null
+        },
+        {
+          "id": "2b3c4d5e-0002-4000-8000-0000000b1a7e",
+          "driveId": "6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b",
+          "name": "pinned.jpg",
+          "parentFolderId": "0f1e2d3c-4b5a-4968-8776-655443322110",
+          "size": 1024,
+          "lastModifiedDate": 1699913600,
+          "dataContentType": "application/pdf",
+          "dataTxId": "C9dNrJx9a0X8fq5Fc26Ntxcoj0QMPgO-kOZpz3P4VXw",
+          "licenseTxId": null,
+          "bundledIn": "3UDzkO17eQjeFud5vu9bdJndom8Dv_Aal_ZC1ogy1XA",
+          "thumbnail": null,
+          "pinnedDataOwnerAddress": "PinnedDataOwnerAddress00000000000000000000",
+          "customJsonMetadata": null,
+          "customGQLTags": null,
+          "isHidden": 0,
+          "dateCreated": 1700000200,
+          "lastUpdated": 1700000200,
+          "assignedNames": null,
+          "fallbackTxId": "saBIwu58BXPmNRI0KPAYqBKGlWMut5aqMi1SfarXyFc",
+          "originalOwner": "OriginalOwnerAddress0000000000000000000000",
+          "importSource": "arweave"
+        },
+        {
+          "id": "2b3c4d5e-0003-4000-8000-0000000d1dde",
+          "driveId": "6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b",
+          "name": "old.txt",
+          "parentFolderId": "1a2b3c4d-0002-4000-8000-0000000a7c41",
+          "size": 12,
+          "lastModifiedDate": 1699913600,
+          "dataContentType": "application/pdf",
+          "dataTxId": "Q4H0KRCVgexJBw6jO0z2HJPn4b-KZ6XN_-BK13y_m7k",
+          "licenseTxId": null,
+          "bundledIn": "rgwEBBj_S8WNZj_TC1jLGfGiN4FQrAX02KzzeruwiEg",
+          "thumbnail": null,
+          "pinnedDataOwnerAddress": null,
+          "customJsonMetadata": null,
+          "customGQLTags": null,
+          "isHidden": 1,
+          "dateCreated": 1700000300,
+          "lastUpdated": 1700000310,
+          "assignedNames": null,
+          "fallbackTxId": null,
+          "originalOwner": null,
+          "importSource": null
+        },
+        {
+          "id": "2b3c4d5e-0004-4000-8000-0000000be4d1",
+          "driveId": "6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b",
+          "name": "uploading.mov",
+          "parentFolderId": "1a2b3c4d-0001-4000-8000-00000000d0c5",
+          "size": 52428800,
+          "lastModifiedDate": 1699913600,
+          "dataContentType": "application/pdf",
+          "dataTxId": "-j7oT9CwbqQTySO2cwjyIigFPDJEj0ySdKe4RC3mXTo",
+          "licenseTxId": null,
+          "bundledIn": "dOK8bq7mdrz198yW3y0uIoHKcQNT5stL4ts7X94gEAY",
+          "thumbnail": null,
+          "pinnedDataOwnerAddress": null,
+          "customJsonMetadata": null,
+          "customGQLTags": null,
+          "isHidden": 0,
+          "dateCreated": 1700000400,
+          "lastUpdated": 1700000400,
+          "assignedNames": null,
+          "fallbackTxId": null,
+          "originalOwner": null,
+          "importSource": null
+        },
+        {
+          "id": "2b3c4d5e-0005-4000-8000-0000000fa11e",
+          "driveId": "6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b",
+          "name": "failed.zip",
+          "parentFolderId": "0f1e2d3c-4b5a-4968-8776-655443322110",
+          "size": 1024,
+          "lastModifiedDate": 1699913600,
+          "dataContentType": "application/pdf",
+          "dataTxId": "4LizfCDrlYt2lgW78ERGdJNGStUJ4za3kUM5BHT0tlY",
+          "licenseTxId": null,
+          "bundledIn": "R_kYaMI6PCHP0PlkRkAIOoQLJ9FoceiCoU4yvUHzfzY",
+          "thumbnail": null,
+          "pinnedDataOwnerAddress": null,
+          "customJsonMetadata": null,
+          "customGQLTags": null,
+          "isHidden": 0,
+          "dateCreated": 1700000410,
+          "lastUpdated": 1700000410,
+          "assignedNames": null,
+          "fallbackTxId": null,
+          "originalOwner": null,
+          "importSource": null
+        }
+      ],
+      "drive_revisions": [
+        {
+          "driveId": "6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b",
+          "rootFolderId": "0f1e2d3c-4b5a-4968-8776-655443322110",
+          "ownerAddress": "fOVzBRTBnyt4VrUUYadBH8yras_-jhgpmNgg-5b3vEw",
+          "name": "Fixture drive (draft)",
+          "privacy": "private",
+          "metadataTxId": "kQaueKhqEGxDs3mLwH5nE3n6uVigPaxFkvoO-mq2oCs",
+          "dateCreated": 1700000000,
+          "action": "create",
+          "bundledIn": "eR5CJwRgZKAuP7MwvaPdKsrtnz-57r-XmAf3vsd-O4U",
+          "customJsonMetadata": "{\"project\":\"fixtures\"}",
+          "customGQLTags": "[{\"name\":\"Fixture-Tag\",\"value\":\"drive\"}]",
+          "isHidden": 0
+        },
+        {
+          "driveId": "6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b",
+          "rootFolderId": "0f1e2d3c-4b5a-4968-8776-655443322110",
+          "ownerAddress": "fOVzBRTBnyt4VrUUYadBH8yras_-jhgpmNgg-5b3vEw",
+          "name": "Fixture drive",
+          "privacy": "private",
+          "metadataTxId": "NIdLu9a8W0mtey0g9jAkBR7aGx6E9HJduVA6PvQzDQY",
+          "dateCreated": 1700000500,
+          "action": "rename",
+          "bundledIn": "JbHelS6zOIZpRKnyWLZc5R-OF_JPQuO0fU6rstjoaro",
+          "customJsonMetadata": "{\"project\":\"fixtures\"}",
+          "customGQLTags": "[{\"name\":\"Fixture-Tag\",\"value\":\"drive\"}]",
+          "isHidden": 0
+        }
+      ],
+      "folder_revisions": [
+        {
+          "folderId": "0f1e2d3c-4b5a-4968-8776-655443322110",
+          "driveId": "6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b",
+          "name": "Fixture drive",
+          "parentFolderId": null,
+          "metadataTxId": "4cwhqtG7X5ykdv9Hw0wB6LiayeGVHE9MixMWOm7I6To",
+          "dateCreated": 1700000000,
+          "action": "create",
+          "customJsonMetadata": null,
+          "customGQLTags": null,
+          "isHidden": 0
+        },
+        {
+          "folderId": "1a2b3c4d-0001-4000-8000-00000000d0c5",
+          "driveId": "6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b",
+          "name": "Docs",
+          "parentFolderId": "0f1e2d3c-4b5a-4968-8776-655443322110",
+          "metadataTxId": "-rGN_b54uhu-yG7z7TH-Je5U6d_Ep66bEkvfVeS40vA",
+          "dateCreated": 1700000010,
+          "action": "create",
+          "customJsonMetadata": null,
+          "customGQLTags": null,
+          "isHidden": 0
+        },
+        {
+          "folderId": "1a2b3c4d-0001-4000-8000-00000000d0c5",
+          "driveId": "6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b",
+          "name": "Documents",
+          "parentFolderId": "0f1e2d3c-4b5a-4968-8776-655443322110",
+          "metadataTxId": "WKsGMeYel-szTpJXASl8LTXQQFnLVaZNGMbvi8w85FE",
+          "dateCreated": 1700000020,
+          "action": "rename",
+          "customJsonMetadata": null,
+          "customGQLTags": null,
+          "isHidden": 0
+        },
+        {
+          "folderId": "1a2b3c4d-0002-4000-8000-0000000a7c41",
+          "driveId": "6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b",
+          "name": "Archive",
+          "parentFolderId": "0f1e2d3c-4b5a-4968-8776-655443322110",
+          "metadataTxId": "KcPQ0yvx1tzJBpVgueHaf1wSrWZ_5BsUQbL0m-9UPK8",
+          "dateCreated": 1700000030,
+          "action": "create",
+          "customJsonMetadata": "{\"why\":\"old\"}",
+          "customGQLTags": "[{\"name\":\"Fixture-Tag\",\"value\":\"folder\"}]",
+          "isHidden": 0
+        },
+        {
+          "folderId": "1a2b3c4d-0002-4000-8000-0000000a7c41",
+          "driveId": "6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b",
+          "name": "Archive",
+          "parentFolderId": "0f1e2d3c-4b5a-4968-8776-655443322110",
+          "metadataTxId": "fTl9cSetOXHk7z7zq1dwkrFvS6GwMgMQJJOch9JLa_Q",
+          "dateCreated": 1700000040,
+          "action": "hide",
+          "customJsonMetadata": "{\"why\":\"old\"}",
+          "customGQLTags": "[{\"name\":\"Fixture-Tag\",\"value\":\"folder\"}]",
+          "isHidden": 1
+        }
+      ],
+      "file_revisions": [
+        {
+          "fileId": "2b3c4d5e-0001-4000-8000-0000000e9077",
+          "driveId": "6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b",
+          "name": "draft.pdf",
+          "parentFolderId": "0f1e2d3c-4b5a-4968-8776-655443322110",
+          "size": 1024,
+          "lastModifiedDate": 1699913600,
+          "dataContentType": "application/pdf",
+          "metadataTxId": "_qt2ea5M8kcdxj8dIh43SQzLYjm3d6t_xPPoaYaR5xs",
+          "dataTxId": "PPZNuJ9rzCuSgbgiMpnyFeZSaJ8wqztNP0It2MLfvas",
+          "licenseTxId": "8wHql35bwZR8Bj-ekByfGKqUffclg0cbV_n9sEpZ4yI",
+          "thumbnail": "{\"variants\":[{\"name\":\"thumbnail\",\"txId\":\"8gqaMWtOEzwYZYBSCP7f_kYw7vqImB7zUxmBZkcWUlY\",\"size\":2048,\"width\":256,\"height\":256}]}",
+          "bundledIn": "gV1E5NYDsfab9aexQMD2exHzph9JLe04QTK4B0g1J9k",
+          "dateCreated": 1700000100,
+          "customJsonMetadata": "{\"department\":\"finance\"}",
+          "customGQLTags": "[{\"name\":\"Fixture-Tag\",\"value\":\"report\"}]",
+          "action": "create",
+          "pinnedDataOwnerAddress": null,
+          "isHidden": 0,
+          "assignedNames": "{\"assignedNames\":[\"report_fixtures\"]}",
+          "fallbackTxId": null,
+          "originalOwner": null,
+          "importSource": null
+        },
+        {
+          "fileId": "2b3c4d5e-0001-4000-8000-0000000e9077",
+          "driveId": "6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b",
+          "name": "report.pdf",
+          "parentFolderId": "0f1e2d3c-4b5a-4968-8776-655443322110",
+          "size": 1024,
+          "lastModifiedDate": 1699913600,
+          "dataContentType": "application/pdf",
+          "metadataTxId": "BR8JQUs26Hr7Vvz3bjYQEPBbA_P-Mjb8ud9hptMSg74",
+          "dataTxId": "PPZNuJ9rzCuSgbgiMpnyFeZSaJ8wqztNP0It2MLfvas",
+          "licenseTxId": "8wHql35bwZR8Bj-ekByfGKqUffclg0cbV_n9sEpZ4yI",
+          "thumbnail": "{\"variants\":[{\"name\":\"thumbnail\",\"txId\":\"8gqaMWtOEzwYZYBSCP7f_kYw7vqImB7zUxmBZkcWUlY\",\"size\":2048,\"width\":256,\"height\":256}]}",
+          "bundledIn": "gV1E5NYDsfab9aexQMD2exHzph9JLe04QTK4B0g1J9k",
+          "dateCreated": 1700000110,
+          "customJsonMetadata": "{\"department\":\"finance\"}",
+          "customGQLTags": "[{\"name\":\"Fixture-Tag\",\"value\":\"report\"}]",
+          "action": "rename",
+          "pinnedDataOwnerAddress": null,
+          "isHidden": 0,
+          "assignedNames": "{\"assignedNames\":[\"report_fixtures\"]}",
+          "fallbackTxId": null,
+          "originalOwner": null,
+          "importSource": null
+        },
+        {
+          "fileId": "2b3c4d5e-0001-4000-8000-0000000e9077",
+          "driveId": "6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b",
+          "name": "report.pdf",
+          "parentFolderId": "1a2b3c4d-0001-4000-8000-00000000d0c5",
+          "size": 1024,
+          "lastModifiedDate": 1699913600,
+          "dataContentType": "application/pdf",
+          "metadataTxId": "Wn-YqoRAoUpcz4gDioljLsgNk54M4uCRvVVNyynfw_g",
+          "dataTxId": "PPZNuJ9rzCuSgbgiMpnyFeZSaJ8wqztNP0It2MLfvas",
+          "licenseTxId": "8wHql35bwZR8Bj-ekByfGKqUffclg0cbV_n9sEpZ4yI",
+          "thumbnail": "{\"variants\":[{\"name\":\"thumbnail\",\"txId\":\"8gqaMWtOEzwYZYBSCP7f_kYw7vqImB7zUxmBZkcWUlY\",\"size\":2048,\"width\":256,\"height\":256}]}",
+          "bundledIn": "gV1E5NYDsfab9aexQMD2exHzph9JLe04QTK4B0g1J9k",
+          "dateCreated": 1700000120,
+          "customJsonMetadata": "{\"department\":\"finance\"}",
+          "customGQLTags": "[{\"name\":\"Fixture-Tag\",\"value\":\"report\"}]",
+          "action": "move",
+          "pinnedDataOwnerAddress": null,
+          "isHidden": 0,
+          "assignedNames": "{\"assignedNames\":[\"report_fixtures\"]}",
+          "fallbackTxId": null,
+          "originalOwner": null,
+          "importSource": null
+        },
+        {
+          "fileId": "2b3c4d5e-0002-4000-8000-0000000b1a7e",
+          "driveId": "6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b",
+          "name": "pinned.jpg",
+          "parentFolderId": "0f1e2d3c-4b5a-4968-8776-655443322110",
+          "size": 1024,
+          "lastModifiedDate": 1699913600,
+          "dataContentType": "application/pdf",
+          "metadataTxId": "pgkTYITbCmGjv060B5URrbp-01Oq6vc6MxiE2ksr8Ds",
+          "dataTxId": "C9dNrJx9a0X8fq5Fc26Ntxcoj0QMPgO-kOZpz3P4VXw",
+          "licenseTxId": null,
+          "thumbnail": null,
+          "bundledIn": "3UDzkO17eQjeFud5vu9bdJndom8Dv_Aal_ZC1ogy1XA",
+          "dateCreated": 1700000200,
+          "customJsonMetadata": null,
+          "customGQLTags": null,
+          "action": "create",
+          "pinnedDataOwnerAddress": "PinnedDataOwnerAddress00000000000000000000",
+          "isHidden": 0,
+          "assignedNames": null,
+          "fallbackTxId": "saBIwu58BXPmNRI0KPAYqBKGlWMut5aqMi1SfarXyFc",
+          "originalOwner": "OriginalOwnerAddress0000000000000000000000",
+          "importSource": "arweave"
+        },
+        {
+          "fileId": "2b3c4d5e-0003-4000-8000-0000000d1dde",
+          "driveId": "6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b",
+          "name": "old.txt",
+          "parentFolderId": "1a2b3c4d-0002-4000-8000-0000000a7c41",
+          "size": 12,
+          "lastModifiedDate": 1699913600,
+          "dataContentType": "application/pdf",
+          "metadataTxId": "cKNQfLGap0M6iUsbnANNI9Iw0cFKSfORpHNV0VUEAZw",
+          "dataTxId": "Q4H0KRCVgexJBw6jO0z2HJPn4b-KZ6XN_-BK13y_m7k",
+          "licenseTxId": null,
+          "thumbnail": null,
+          "bundledIn": "rgwEBBj_S8WNZj_TC1jLGfGiN4FQrAX02KzzeruwiEg",
+          "dateCreated": 1700000300,
+          "customJsonMetadata": null,
+          "customGQLTags": null,
+          "action": "create",
+          "pinnedDataOwnerAddress": null,
+          "isHidden": 0,
+          "assignedNames": null,
+          "fallbackTxId": null,
+          "originalOwner": null,
+          "importSource": null
+        },
+        {
+          "fileId": "2b3c4d5e-0003-4000-8000-0000000d1dde",
+          "driveId": "6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b",
+          "name": "old.txt",
+          "parentFolderId": "1a2b3c4d-0002-4000-8000-0000000a7c41",
+          "size": 12,
+          "lastModifiedDate": 1699913600,
+          "dataContentType": "application/pdf",
+          "metadataTxId": "ESWOev0z7xBRIYzew65JYk14IN35_N1WrYCK8I3JjpY",
+          "dataTxId": "Q4H0KRCVgexJBw6jO0z2HJPn4b-KZ6XN_-BK13y_m7k",
+          "licenseTxId": null,
+          "thumbnail": null,
+          "bundledIn": "rgwEBBj_S8WNZj_TC1jLGfGiN4FQrAX02KzzeruwiEg",
+          "dateCreated": 1700000310,
+          "customJsonMetadata": null,
+          "customGQLTags": null,
+          "action": "hide",
+          "pinnedDataOwnerAddress": null,
+          "isHidden": 1,
+          "assignedNames": null,
+          "fallbackTxId": null,
+          "originalOwner": null,
+          "importSource": null
+        },
+        {
+          "fileId": "2b3c4d5e-0004-4000-8000-0000000be4d1",
+          "driveId": "6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b",
+          "name": "uploading.mov",
+          "parentFolderId": "1a2b3c4d-0001-4000-8000-00000000d0c5",
+          "size": 52428800,
+          "lastModifiedDate": 1699913600,
+          "dataContentType": "application/pdf",
+          "metadataTxId": "hfwbk5oefnV4Tmkd-CzAcSIZKtqfWuYNFaYtHiNT0C0",
+          "dataTxId": "-j7oT9CwbqQTySO2cwjyIigFPDJEj0ySdKe4RC3mXTo",
+          "licenseTxId": null,
+          "thumbnail": null,
+          "bundledIn": "dOK8bq7mdrz198yW3y0uIoHKcQNT5stL4ts7X94gEAY",
+          "dateCreated": 1700000400,
+          "customJsonMetadata": null,
+          "customGQLTags": null,
+          "action": "create",
+          "pinnedDataOwnerAddress": null,
+          "isHidden": 0,
+          "assignedNames": null,
+          "fallbackTxId": null,
+          "originalOwner": null,
+          "importSource": null
+        },
+        {
+          "fileId": "2b3c4d5e-0005-4000-8000-0000000fa11e",
+          "driveId": "6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b",
+          "name": "failed.zip",
+          "parentFolderId": "0f1e2d3c-4b5a-4968-8776-655443322110",
+          "size": 1024,
+          "lastModifiedDate": 1699913600,
+          "dataContentType": "application/pdf",
+          "metadataTxId": "cS3sqoxvhSSrH4iY2bwYRf7gQaTzaj0L9O6UgpDP1oY",
+          "dataTxId": "4LizfCDrlYt2lgW78ERGdJNGStUJ4za3kUM5BHT0tlY",
+          "licenseTxId": null,
+          "thumbnail": null,
+          "bundledIn": "R_kYaMI6PCHP0PlkRkAIOoQLJ9FoceiCoU4yvUHzfzY",
+          "dateCreated": 1700000410,
+          "customJsonMetadata": null,
+          "customGQLTags": null,
+          "action": "create",
+          "pinnedDataOwnerAddress": null,
+          "isHidden": 0,
+          "assignedNames": null,
+          "fallbackTxId": null,
+          "originalOwner": null,
+          "importSource": null
+        }
+      ],
+      "licenses": [
+        {
+          "fileId": "2b3c4d5e-0001-4000-8000-0000000e9077",
+          "driveId": "6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b",
+          "dataTxId": "PPZNuJ9rzCuSgbgiMpnyFeZSaJ8wqztNP0It2MLfvas",
+          "licenseTxType": "assertion",
+          "licenseTxId": "8wHql35bwZR8Bj-ekByfGKqUffclg0cbV_n9sEpZ4yI",
+          "bundledIn": "byNH6Shr1f9fV0uzenSGja6SkB_OTLYmSXNsXffmhJc",
+          "dateCreated": 1700000100,
+          "licenseType": "ccBy",
+          "customGQLTags": "{\"Commercial-Use\":\"Allowed\"}"
+        }
+      ],
+      "transaction_statuses": [
+        {
+          "id": "-j7oT9CwbqQTySO2cwjyIigFPDJEj0ySdKe4RC3mXTo",
+          "status": "pending"
+        },
+        {
+          "id": "4LizfCDrlYt2lgW78ERGdJNGStUJ4za3kUM5BHT0tlY",
+          "status": "failed"
+        }
+      ]
+    }
+  }
+}

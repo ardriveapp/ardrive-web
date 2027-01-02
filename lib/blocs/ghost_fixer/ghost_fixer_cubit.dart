@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:ardrive/blocs/blocs.dart';
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
+import 'package:ardrive/locked_drives/domain/drive_write_failure.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
 import 'package:ardrive/services/services.dart';
@@ -22,6 +24,10 @@ class GhostFixerCubit extends Cubit<GhostFixerState> {
 
   StreamSubscription? _selectedFolderSubscription;
 
+  /// The folder in view, kept past a failure or a name conflict so the
+  /// dialog goes on showing it and a retry still knows the target.
+  GhostFixerFolderLoadSuccess? _viewing;
+
   GhostFixerCubit({
     required this.ghostFolder,
     required ProfileCubit profileCubit,
@@ -39,7 +45,8 @@ class GhostFixerCubit extends Cubit<GhostFixerState> {
         .then((d) => loadFolder(d.rootFolderId));
   }
   Future<void> loadParentFolder() async {
-    final state = this.state as GhostFixerFolderLoadSuccess;
+    final state = _viewing;
+    if (state == null) return;
     if (state.viewingFolder.folder.parentFolderId != null) {
       return loadFolder(state.viewingFolder.folder.parentFolderId!);
     }
@@ -55,7 +62,7 @@ class GhostFixerCubit extends Cubit<GhostFixerState> {
         )
         .listen(
           (f) => emit(
-            GhostFixerFolderLoadSuccess(
+            _viewing = GhostFixerFolderLoadSuccess(
               viewingRootFolder: f.folder.parentFolderId == null,
               viewingFolder: f,
               movingEntryId: ghostFolder.id,
@@ -86,7 +93,7 @@ class GhostFixerCubit extends Cubit<GhostFixerState> {
   Future<void> submit(String folderName) async {
     try {
       final profile = _profileCubit.state as ProfileLoggedIn;
-      final state = this.state as GhostFixerFolderLoadSuccess;
+      final state = _viewing!;
 
       final parentFolder = state.viewingFolder.folder;
 
@@ -97,7 +104,6 @@ class GhostFixerCubit extends Cubit<GhostFixerState> {
 
       if (await entityNameExists(
           name: folderName, parentFolderId: parentFolder.id)) {
-        final state = this.state as GhostFixerFolderLoadSuccess;
         emit(GhostFixerNameConflict(name: folderName));
         emit(state);
         return;
@@ -105,18 +111,15 @@ class GhostFixerCubit extends Cubit<GhostFixerState> {
 
       emit(GhostFixerRepairInProgress());
 
+      // Outside the transaction: see DriveWriteKeys.forDrive.
+      final targetDrive =
+          await _driveDao.driveById(driveId: ghostFolder.driveId).getSingle();
+      final writeKey = targetDrive.isPrivate
+          ? await DriveWriteKeys(driveDao: _driveDao)
+              .forDrive(ghostFolder.driveId, profileKey: profile.user.cipherKey)
+          : null;
+
       await _driveDao.transaction(() async {
-        final targetDrive =
-            await _driveDao.driveById(driveId: ghostFolder.driveId).getSingle();
-        final targetFolder = await _driveDao
-            .folderById(folderId: ghostFolder.parentFolderId!)
-            .getSingle();
-
-        final driveKey = targetDrive.isPrivate
-            ? await _driveDao.getDriveKey(
-                targetFolder.driveId, profile.user.cipherKey)
-            : null;
-
         final folder = FolderEntry(
           id: ghostFolder.id,
           driveId: ghostFolder.driveId,
@@ -131,11 +134,12 @@ class GhostFixerCubit extends Cubit<GhostFixerState> {
         );
 
         final folderEntity = folder.asEntity();
+        final folderKey = writeKey?.forDriveOrFolder(folderEntity);
         if (_turboUploadService.useTurboUpload) {
           final folderDataItem = await _arweave.prepareEntityDataItem(
             folderEntity,
             profile.user.wallet,
-            key: driveKey?.key,
+            key: folderKey,
           );
 
           await _turboUploadService.postDataItem(
@@ -147,14 +151,14 @@ class GhostFixerCubit extends Cubit<GhostFixerState> {
           final folderTx = await _arweave.prepareEntityTx(
             folderEntity,
             profile.user.wallet,
-            driveKey?.key,
+            folderKey,
           );
 
           await _arweave.postTx(folderTx);
           folderEntity.txId = folderTx.id;
         }
 
-        await _driveDao.writeToFolder(folder);
+        await _driveDao.writeToFolder(stampFolderEntry(folder, folderEntity));
 
         await _driveDao.insertFolderRevision(folderEntity.toRevisionCompanion(
             performedAction: RevisionAction.create));
@@ -173,7 +177,13 @@ class GhostFixerCubit extends Cubit<GhostFixerState> {
 
   @override
   void onError(Object error, StackTrace stackTrace) {
-    emit(GhostFixerFailure(isPaymentError: isTurboPaymentError(error)));
+    // Emitting after close throws, and that throw comes back here.
+    if (!isClosed) {
+      emit(GhostFixerFailure(
+        isPaymentError: isTurboPaymentError(error),
+        reason: DriveWriteFailure.of(error),
+      ));
+    }
     super.onError(error, stackTrace);
 
     logger.e('Failed to create folder', error, stackTrace);

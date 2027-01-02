@@ -1,3 +1,4 @@
+import 'package:ardrive/core/crypto/drive_key_versions.dart';
 import 'package:ardrive/blocs/activity/activity_cubit.dart';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -182,7 +183,36 @@ void main() {
               validPrivateDriveId,
               driveKey: invalidDriveKey,
             )).thenAnswer((_) => Future.value(null));
+        when(() => arweave.driveKeyPredatesChange(
+              validPrivateDriveId,
+              invalidDriveKey,
+            )).thenAnswer((_) async => false);
       });
+
+      blocTest<DriveAttachCubit, DriveAttachState>(
+        "says when the key is from before the drive's password changed",
+        build: () => driveAttachCubit,
+        setUp: () => when(() => arweave.driveKeyPredatesChange(
+              validPrivateDriveId,
+              invalidDriveKey,
+            )).thenAnswer((_) async => true),
+        act: (bloc) async {
+          await Future.microtask(() {
+            bloc.driveIdController.text = validPrivateDriveId;
+          });
+          await Future.delayed(const Duration(milliseconds: 1000));
+          bloc.driveKeyController.text = invalidDriveKeyBase64;
+          await bloc.drivePrivacyLoader();
+          await Future.delayed(const Duration(milliseconds: 1000));
+          bloc.submit();
+        },
+        expect: () => [
+          DriveAttachPrivate(),
+          DriveAttachKeyFromBeforeChange(),
+          DriveAttachPrivate()
+        ],
+        wait: const Duration(milliseconds: 1200),
+      );
 
       blocTest<DriveAttachCubit, DriveAttachState>(
         'emits invalid key state and the previous state when given invalid private drive details',
@@ -240,6 +270,180 @@ void main() {
         },
       );
     });
+
+    group('a link made after the drive password changed', () {
+      const keyId = '3f2b0c1e-6a4d-4e1b-9c55-0f6f1f2a7b10';
+      final original = List<int>.filled(32, 9);
+
+      Future<DriveKeyRing> ringWithNewest(List<int> newest) async =>
+          DriveKeyRing.stored(
+            current: DriveKeyVersion(keyId, newest),
+            earlier: [DriveKeyVersion(originalDriveKeyId, original)],
+          );
+
+      DriveAttachCubit withRing(DriveKeyRing ring) => DriveAttachCubit(
+            arweave: arweave,
+            driveDao: driveDao,
+            syncBloc: syncBloc,
+            activityCubit: ActivityCubit(),
+            drivesBloc: drivesBloc,
+            profileKey: profileKey,
+            initialDriveId: validPrivateDriveId,
+            initialDriveName: validDriveName,
+            initialDriveKey: validPrivateDriveKey,
+            initialDriveKeyRing: ring,
+          );
+
+      setUp(() {
+        registerFallbackValue(DriveKeyRing.original(original));
+        when(() => driveDao.putDriveKeyRing(
+              driveId: any(named: 'driveId'),
+              ring: any(named: 'ring'),
+              profileKey: any(named: 'profileKey'),
+            )).thenAnswer((_) async {});
+      });
+
+      test('attaching keeps every key it carried', () async {
+        final ring =
+            await ringWithNewest(await validPrivateDriveKey.key.extractBytes());
+        final cubit = withRing(ring);
+        await cubit.stream.firstWhere((s) => s is DriveAttachSuccess);
+
+        verify(() => driveDao.putDriveKeyRing(
+              driveId: validPrivateDriveId,
+              ring: ring,
+              profileKey: profileKey,
+            )).called(1);
+      });
+
+      test('an older link never replaces keys already held', () async {
+        final linkRing =
+            await ringWithNewest(await validPrivateDriveKey.key.extractBytes());
+        // Held from a later change: every key of the link's, and one more.
+        final held = DriveKeyRing.stored(
+          current: DriveKeyVersion(
+              '7c1d2e3f-4a5b-4c6d-8e7f-901234567890', List.filled(32, 6)),
+          earlier: linkRing.keys,
+        );
+        when(() => driveDao.getDriveKeyRing(validPrivateDriveId,
+            profileKey: profileKey)).thenAnswer((_) async => held);
+
+        final cubit = withRing(linkRing);
+        await cubit.stream.firstWhere((s) => s is DriveAttachSuccess);
+
+        verifyNever(() => driveDao.putDriveKeyRing(
+              driveId: any(named: 'driveId'),
+              ring: any(named: 'ring'),
+              profileKey: any(named: 'profileKey'),
+            ));
+      });
+
+      test('a ring whose newest key is not the one attached with is dropped',
+          () async {
+        final cubit = withRing(await ringWithNewest(List.filled(32, 8)));
+        await cubit.stream.firstWhere((s) => s is DriveAttachSuccess);
+
+        verifyNever(() => driveDao.putDriveKeyRing(
+              driveId: any(named: 'driveId'),
+              ring: any(named: 'ring'),
+              profileKey: any(named: 'profileKey'),
+            ));
+      });
+    });
+
+    // The dialog says it failed and stays open to try again, with the key
+    // field it had: it must go back to the private state, not to a public one.
+    blocTest<DriveAttachCubit, DriveAttachState>(
+      'a failed attach is reported and the form goes back to what it was',
+      build: () => driveAttachCubit,
+      setUp: () {
+        when(() => driveDao.writeDriveEntity(
+              name: any(named: 'name'),
+              entity: any(named: 'entity'),
+              driveKey: any(named: 'driveKey'),
+              profileKey: any(named: 'profileKey'),
+            )).thenThrow(Exception('disk full'));
+      },
+      act: (bloc) async {
+        bloc.driveIdController.text = validPrivateDriveId;
+        await bloc.drivePrivacyLoader();
+        bloc.driveKeyController.text = validPrivateDriveKeyBase64;
+        bloc.submit();
+      },
+      wait: const Duration(milliseconds: 1200),
+      expect: () => [
+        DriveAttachPrivate(),
+        DriveAttachInProgress(),
+        DriveAttachFailure(),
+        DriveAttachPrivate(),
+      ],
+    );
+
+    // The dialog showed "not found" for the ID, then the attach failed: going
+    // back to not found would paint over the failure and its Try again.
+    blocTest<DriveAttachCubit, DriveAttachState>(
+      'a failed attach does not go back to a not-found state',
+      build: () => driveAttachCubit,
+      seed: () => DriveAttachDriveNotFound(),
+      setUp: () {
+        when(() => driveDao.writeDriveEntity(
+              name: any(named: 'name'),
+              entity: any(named: 'entity'),
+              driveKey: any(named: 'driveKey'),
+              profileKey: any(named: 'profileKey'),
+            )).thenThrow(Exception('disk full'));
+      },
+      act: (bloc) {
+        bloc.driveIdController.text = validDriveId;
+        bloc.driveNameController.text = validDriveName;
+        bloc.submit();
+      },
+      wait: const Duration(milliseconds: 500),
+      expect: () => [
+        DriveAttachInProgress(),
+        DriveAttachFailure(),
+        DriveAttachInitial(),
+      ],
+    );
+
+    // After one drive's attach fails the dialog stays open: a different ID
+    // must not attach the drive looked up for the last one.
+    test('the drive looked up belongs to the ID it was looked up for',
+        () async {
+      driveAttachCubit.driveIdController.text = validDriveId;
+      expect(await driveAttachCubit.driveNameLoader(), isTrue);
+      expect(driveAttachCubit.cachedDriveEntity, isNotNull);
+
+      driveAttachCubit.driveIdController.text = notFoundDriveId;
+      expect(driveAttachCubit.cachedDriveEntity, isNull);
+
+      driveAttachCubit.driveIdController.text = validDriveId;
+      expect(driveAttachCubit.cachedDriveEntity, isNotNull,
+          reason: 'a retry with the same ID reuses the lookup');
+    });
+
+    // The lookups put the drive's own name in the field.
+    blocTest<DriveAttachCubit, DriveAttachState>(
+      'a failed attach keeps the name the person typed',
+      build: () => driveAttachCubit,
+      setUp: () {
+        when(() => driveDao.writeDriveEntity(
+              name: any(named: 'name'),
+              entity: any(named: 'entity'),
+              driveKey: any(named: 'driveKey'),
+              profileKey: any(named: 'profileKey'),
+            )).thenThrow(Exception('disk full'));
+      },
+      act: (bloc) {
+        bloc.driveIdController.text = validDriveId;
+        bloc.driveNameController.text = 'my own name';
+        bloc.submit();
+      },
+      wait: const Duration(milliseconds: 500),
+      verify: (bloc) {
+        expect(bloc.driveNameController.text, 'my own name');
+      },
+    );
 
     blocTest<DriveAttachCubit, DriveAttachState>(
       'does nothing when submitted without valid form',

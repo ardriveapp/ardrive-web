@@ -1,8 +1,10 @@
 import 'dart:async';
 
+import 'package:ardrive/item_locations/domain/item_locations_service.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/blocs/fs_entry_snapshots/models/snapshot_display_item.dart';
 import 'package:ardrive/blocs/upload/upload_cubit.dart' show UploadMethod;
+import 'package:ardrive/core/crypto/drive_write_keys.dart';
 import 'package:ardrive/drive_state/domain/drive_state_creation_service.dart';
 import 'package:ardrive/drive_state/domain/drive_state_publish_cost.dart';
 import 'package:ardrive/drive_state/domain/drive_state_uploader.dart';
@@ -39,6 +41,15 @@ part 'drive_state_creation_state.dart';
 /// alternative is what this replaced: no answer, no error, no log.
 const kCostEstimateTimeout = Duration(seconds: 45);
 
+/// Syncs the drive, deeply when [deep], and says whether a sync started.
+/// [force] syncs even when the last sync looks complete: a drive with no
+/// watermark can have a clean skip record.
+typedef DriveStateSyncDrive = Future<bool> Function({
+  required bool deep,
+  required bool force,
+  required bool Function() isCancelled,
+});
+
 class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
   final String driveId;
 
@@ -48,6 +59,10 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
   final DriveStatePublishCostEstimator _costEstimator;
   final ProfileCubit _profileCubit;
   final DriveDao _driveDao;
+
+  /// Finds where the drive's items are stored before the export, so the
+  /// snapshot carries them (D21). Null skips it.
+  final ItemLocationsService? _itemLocations;
 
   /// How long to wait after a top-up before re-reading the Turbo balance.
   ///
@@ -60,6 +75,13 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
   /// it, and whether or not the modal is still open.
   final void Function()? onPublished;
 
+  /// Syncs this drive, for a refusal a sync can clear. Null offers no sync.
+  final DriveStateSyncDrive? syncDrive;
+
+  /// Whether [driveId] is read-only now (ReadOnlyDrives): checked again as
+  /// publishing starts.
+  final bool Function()? isReadOnly;
+
   DriveStateCreationCubit({
     required this.driveId,
     required DriveStateCreationService service,
@@ -67,8 +89,11 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
     required DriveStatePublishCostEstimator costEstimator,
     required ProfileCubit profileCubit,
     required DriveDao driveDao,
+    ItemLocationsService? itemLocations,
     this.turboBalanceRefreshDelay = const Duration(seconds: 2),
     this.onPublished,
+    this.syncDrive,
+    this.isReadOnly,
 
     /// Overridable so the deadline can be tested without waiting for it. The
     /// production value is [costEstimateTimeout]; nothing but a test passes
@@ -80,7 +105,66 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
         _costEstimator = costEstimator,
         _profileCubit = profileCubit,
         _driveDao = driveDao,
+        _itemLocations = itemLocations,
         super(DriveStateCreationInitial());
+
+  /// Set only by [continueAnyway]: how many unread items the user was told
+  /// about and chose to go on without. A later sync that skipped a different
+  /// number is refused again.
+  int? _acceptedSkippedCount;
+
+  /// Goes on without the items the last sync could not read, as a clean
+  /// drive would: prepares again with the skipped-items refusal waived.
+  /// Does nothing from any other state, and no other refusal is waived.
+  Future<void> continueAnyway() async {
+    final refused = state;
+    if (refused is! DriveStateCreationRefused || !refused.canContinueAnyway) {
+      return;
+    }
+    _acceptedSkippedCount = refused.skippedEntityCount;
+    await prepare();
+  }
+
+  /// Syncs the drive a refusal named, then prepares again. Deep when the last
+  /// sync skipped items: an ordinary sync starts after them and would not
+  /// read them again.
+  Future<void> syncThenPrepare() async {
+    final refused = state;
+    final sync = syncDrive;
+    if (sync == null || refused is! DriveStateCreationRefused) return;
+    if (!refused.canSync) return;
+
+    // A new sync starts the question over.
+    _acceptedSkippedCount = null;
+    emit(DriveStateCreationSyncing());
+    var started = true;
+    try {
+      started = await sync(
+        deep: refused.refusal == DriveStateCreationRefusal.syncSkippedEntities,
+        force: refused.refusal == DriveStateCreationRefusal.noWatermark,
+        isCancelled: () => isClosed,
+      );
+    } catch (e, stackTrace) {
+      // The check that follows says what the sync left.
+      logger.e('[drive-state] syncing the drive failed', e, stackTrace);
+    }
+    if (isClosed) return;
+
+    await prepare();
+    final after = state;
+    if (!started &&
+        !isClosed &&
+        after is DriveStateCreationRefused &&
+        after.canSync) {
+      emit(DriveStateCreationRefused(
+        refusal: after.refusal,
+        reason: after.reason,
+        canSync: true,
+        syncDidNotStart: true,
+        skippedEntityCount: after.skippedEntityCount,
+      ));
+    }
+  }
 
   /// Builds the artifact, prices it, and stops. Emits
   /// [DriveStateCreationReady] with something that has not been sent anywhere.
@@ -115,17 +199,47 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
       // decision either: the service reads the drive row and resolves what may
       // be built from the row's own `privacy` column. A caller that decided
       // for itself would be a second place the two could disagree.
-      final driveKey = await _driveDao.getDriveKey(
-        driveId,
-        profile.user.cipherKey,
-      );
+      // The newest key, as every write to the drive uses
+      // (docs/ArweaveFS.md, "Drive key versions"): the artifact is sealed
+      // under it and names it, and its rows name theirs.
+      final DriveWriteKey? writeKey;
+      try {
+        writeKey = await DriveWriteKeys(driveDao: _driveDao).forDrive(
+          driveId,
+          profileKey: profile.user.cipherKey,
+        );
+      } on DriveWriteKeyException catch (e) {
+        // A private drive this device holds no key for (locked), or a drive
+        // detached meanwhile: told as the service would tell them, not as a
+        // failure.
+        if (isClosed) return;
+        logger.i('[drive-state] no write key for $driveId: ${e.message}');
+        emit(e.driveNotAttached
+            ? DriveStateCreationRefused(
+                refusal: DriveStateCreationRefusal.driveNotFound,
+                reason: 'This drive is not in your local database.',
+              )
+            : DriveStateCreationRefused(
+                refusal: DriveStateCreationRefusal.protectionUnavailable,
+                reason: 'This drive is private and its key is not available, '
+                    'so its state cannot be sealed.',
+              ));
+        return;
+      }
       if (isClosed) return;
+
+      final itemsNotLocated = await _locateItems();
+      if (isClosed) return;
+      emit(DriveStateCreationPreparing());
 
       final result = await _service.prepare(
         driveId: driveId,
-        driveKey: driveKey?.key,
+        driveKey: writeKey?.key,
+        driveKeyId: writeKey?.keyId,
+        rowKeys: writeKey,
         wallet: profile.user.wallet,
         isCancelled: () => isClosed,
+        acceptedSkippedEntityCount: _acceptedSkippedCount,
       );
       if (isClosed) return;
 
@@ -135,9 +249,15 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
           '${result.refusal!.name}',
         );
 
-        emit(DriveStateCreationRefused(
+        final refused = DriveStateCreationRefused(
           refusal: result.refusal!,
           reason: result.reason,
+        );
+        emit(DriveStateCreationRefused(
+          refusal: refused.refusal,
+          reason: refused.reason,
+          canSync: syncDrive != null && refused.isClearedBySync,
+          skippedEntityCount: result.skippedEntityCount,
         ));
         return;
       }
@@ -181,6 +301,9 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
               : 'The cost of this snapshot could not be determined, so nothing '
                   'is being offered for confirmation. Nothing was uploaded and '
                   'nothing was spent.',
+          kind: e is TimeoutException
+              ? DriveStateCreationFailureKind.costTimeout
+              : DriveStateCreationFailureKind.costUnknown,
         ));
         return;
       }
@@ -192,6 +315,7 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
         artifact: artifact,
         cost: cost,
         method: cost.defaultMethod,
+        itemsNotLocated: itemsNotLocated,
       ));
     } catch (e, stackTrace) {
       if (isClosed) return;
@@ -199,7 +323,34 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
       logger.e('[drive-state] preparing an artifact failed', e, stackTrace);
       emit(DriveStateCreationFailure(
         'The snapshot could not be prepared. Try again.',
+        kind: DriveStateCreationFailureKind.prepareFailed,
       ));
+    }
+  }
+
+  /// Locates the drive's items that have no location yet, with progress.
+  /// Never stops the snapshot: whatever can't be placed is counted and
+  /// left out (spec section 1, "a missing record is never an error").
+  Future<int> _locateItems() async {
+    final service = _itemLocations;
+    if (service == null) return 0;
+    emit(DriveStateCreationLocating());
+    try {
+      final result = await service.locateDrive(
+        driveId,
+        onProgress: (done, total) {
+          if (!isClosed) {
+            emit(DriveStateCreationLocating(done: done, total: total));
+          }
+        },
+        isCanceled: () => isClosed,
+      );
+      // Only items new enough to be waiting to be indexed are worth a word:
+      // an older one with no location still opens and is still exported.
+      return result.recentMissing;
+    } catch (e, stackTrace) {
+      logger.e('[drive-state] locating items failed', e, stackTrace);
+      return 0;
     }
   }
 
@@ -238,9 +389,15 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
 
       emit(current.copyWith(cost: cost));
     } catch (e) {
-      // The prices already on screen remain true; a failed refresh must not
-      // throw away a prepared artifact the user paid CPU time for.
+      // The artifact stays: a failed refresh must not throw away what the
+      // user paid CPU time for. But the balance on screen is no longer known
+      // to be true, so the review says so and offers Try again.
       logger.w('[drive-state] could not refresh the Turbo balance: $e');
+      if (isClosed) return;
+      final current = state;
+      if (current is DriveStateCreationReady) {
+        emit(current.copyWith(cost: current.cost.withTurboUnreachable()));
+      }
     }
   }
 
@@ -276,6 +433,17 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
       return;
     }
 
+    // The drive may have turned read-only while the offer was open; the
+    // offer's own checks were made when it opened.
+    if (isReadOnly?.call() ?? false) {
+      emit(DriveStateCreationRefused(
+        refusal: DriveStateCreationRefusal.driveReadOnly,
+        reason: 'Some of this drive needs another password, so it is '
+            'read-only. Nothing was uploaded and nothing was spent.',
+      ));
+      return;
+    }
+
     emit(DriveStateCreationPublishing(ready.artifact));
 
     try {
@@ -287,18 +455,33 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
       // Before the closed check: the artifact is on its way whether or not
       // the modal is still open, and the Snapshots tab lists it as pending
       // straight away, as it does an older snapshot.
+      // Guarded on their own: the snapshot is posted and paid for, so
+      // nothing after this point may report it as a failure that spent
+      // nothing.
       if (result.isPublished) {
-        onPublished?.call();
-        SnapshotEventBus.instance.emitSnapshotCreated(
-          SnapshotDisplayItem(
-            txId: result.txId!,
-            driveId: ready.artifact.driveId,
-            blockStart: ready.artifact.blockStart,
-            blockEnd: ready.artifact.blockEnd,
-            createdAt: DateTime.now(),
-            status: TransactionStatus.pending,
-          ),
-        );
+        try {
+          onPublished?.call();
+        } catch (e, stackTrace) {
+          logger.e('[drive-state] onPublished failed', e, stackTrace);
+        }
+        try {
+          SnapshotEventBus.instance.emitSnapshotCreated(
+            SnapshotDisplayItem(
+              txId: result.txId!,
+              driveId: ready.artifact.driveId,
+              blockStart: ready.artifact.blockStart,
+              blockEnd: ready.artifact.blockEnd,
+              createdAt: DateTime.now(),
+              status: TransactionStatus.pending,
+            ),
+          );
+        } catch (e, stackTrace) {
+          logger.e(
+            '[drive-state] announcing a published artifact failed',
+            e,
+            stackTrace,
+          );
+        }
       }
 
       if (isClosed) {
@@ -314,8 +497,35 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
           artifact: ready.artifact,
           txId: result.txId!,
         ));
+      } else if (result.failure == DriveStateUploadFailure.driveReadOnly) {
+        emit(DriveStateCreationRefused(
+          refusal: DriveStateCreationRefusal.driveReadOnly,
+          reason: result.reason!,
+        ));
       } else {
-        emit(DriveStateCreationFailure(result.reason!));
+        emit(DriveStateCreationFailure(
+          result.reason!,
+          kind: result.isUncertain
+              ? DriveStateCreationFailureKind.publishUncertain
+              : switch (result.failure) {
+                  DriveStateUploadFailure.notEnabled =>
+                    DriveStateCreationFailureKind.notEnabled,
+                  DriveStateUploadFailure.notLoggedIn =>
+                    DriveStateCreationFailureKind.notLoggedIn,
+                  DriveStateUploadFailure.walletChanged =>
+                    DriveStateCreationFailureKind.walletChanged,
+                  DriveStateUploadFailure.walletUnavailable =>
+                    DriveStateCreationFailureKind.walletUnavailable,
+                  DriveStateUploadFailure.paymentDeclined =>
+                    DriveStateCreationFailureKind.paymentDeclined,
+                  // Handled above.
+                  DriveStateUploadFailure.driveReadOnly =>
+                    DriveStateCreationFailureKind.publishFailed,
+                  DriveStateUploadFailure.other =>
+                    DriveStateCreationFailureKind.publishFailed,
+                },
+          txId: result.txId,
+        ));
       }
     } catch (e, stackTrace) {
       logger.e('[drive-state] publishing an artifact failed', e, stackTrace);
@@ -323,6 +533,7 @@ class DriveStateCreationCubit extends Cubit<DriveStateCreationState> {
 
       emit(DriveStateCreationFailure(
         'The snapshot could not be created. Nothing was spent.',
+        kind: DriveStateCreationFailureKind.publishThrew,
       ));
     }
   }

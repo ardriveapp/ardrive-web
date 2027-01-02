@@ -42,6 +42,7 @@ void main() {
     // for the whole of a real session until it does - and forever when it
     // cannot. Every one of these expectations must hold in that state.
     when(() => syncCubit.drivesWithUnreadChanges).thenReturn(const {});
+    when(() => syncCubit.stoppedDriveIds).thenReturn(const {});
     when(() => syncCubit.unreadChangesStream)
         .thenAnswer((_) => const Stream<Set<String>>.empty());
     whenListen(drivesCubit, const Stream<DrivesState>.empty(),
@@ -142,6 +143,27 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.textContaining('share link'), findsOneWidget);
+  });
+
+  testWidgets('the title is not a question and the body names the change',
+      (tester) async {
+    await openDialog(tester);
+
+    expect(find.text('Detach drive'), findsOneWidget);
+    expect(find.textContaining('Are you sure'), findsNothing);
+    expect(find.textContaining('will be removed from your drives'),
+        findsOneWidget);
+  });
+
+  testWidgets('Cancel only closes, so the dialog has the close button',
+      (tester) async {
+    await openDialog(tester);
+
+    // The corner close button; its label is the dialog's own Cancel/Close.
+    expect(
+        find.byWidgetPredicate(
+            (w) => w is ArDriveIcon && w.icon == ArDriveIconsData.x),
+        findsOneWidget);
   });
 
   testWidgets('detaching asks the cubit to do it', (tester) async {

@@ -27,12 +27,15 @@ class FolderEntryRenameSuccess extends FsEntryRenameState {
 
 class FolderEntryRenameFailure extends FsEntryRenameState {
   final bool isPaymentError;
+  final DriveWriteFailure reason;
 
-  const FolderEntryRenameFailure({this.isPaymentError = false})
-      : super(isRenamingFolder: true);
+  const FolderEntryRenameFailure({
+    this.isPaymentError = false,
+    this.reason = DriveWriteFailure.other,
+  }) : super(isRenamingFolder: true);
 
   @override
-  List<Object> get props => [isRenamingFolder, isPaymentError];
+  List<Object> get props => [isRenamingFolder, isPaymentError, reason];
 }
 
 class EntityAlreadyExists extends FsEntryRenameState {
@@ -70,12 +73,15 @@ class FileEntryRenameSuccess extends FsEntryRenameState {
 
 class FileEntryRenameFailure extends FsEntryRenameState {
   final bool isPaymentError;
+  final DriveWriteFailure reason;
 
-  const FileEntryRenameFailure({this.isPaymentError = false})
-      : super(isRenamingFolder: false);
+  const FileEntryRenameFailure({
+    this.isPaymentError = false,
+    this.reason = DriveWriteFailure.other,
+  }) : super(isRenamingFolder: false);
 
   @override
-  List<Object> get props => [isRenamingFolder, isPaymentError];
+  List<Object> get props => [isRenamingFolder, isPaymentError, reason];
 }
 
 class FileEntryRenameWalletMismatch extends FsEntryRenameState {

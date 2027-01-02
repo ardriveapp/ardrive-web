@@ -54,6 +54,7 @@ class OpenDrivePrivate extends OpenDriveState {
     required this.driveId,
     this.name,
     this.keyRejected = false,
+    this.keyIsFromBeforeChange = false,
     this.validating = false,
     this.prefilledKey,
   });
@@ -65,6 +66,10 @@ class OpenDrivePrivate extends OpenDriveState {
 
   /// The last key typed did not open the drive.
   final bool keyRejected;
+
+  /// The rejected key opens the drive as it was before its password
+  /// changed: the link is an old one.
+  final bool keyIsFromBeforeChange;
 
   /// A key is being checked against the gateway.
   final bool validating;
@@ -80,19 +85,27 @@ class OpenDrivePrivate extends OpenDriveState {
   OpenDrivePrivate copyWith({
     required String? name,
     required bool keyRejected,
+    bool keyIsFromBeforeChange = false,
     bool? validating,
   }) =>
       OpenDrivePrivate(
         driveId: driveId,
         name: name,
         keyRejected: keyRejected,
+        keyIsFromBeforeChange: keyRejected && keyIsFromBeforeChange,
         validating: validating ?? this.validating,
         prefilledKey: prefilledKey,
       );
 
   @override
-  List<Object?> get props =>
-      [driveId, name, keyRejected, validating, prefilledKey];
+  List<Object?> get props => [
+        driveId,
+        name,
+        keyRejected,
+        keyIsFromBeforeChange,
+        validating,
+        prefilledKey,
+      ];
 }
 
 /// A link to a file or a transaction rather than a drive. Both have pages a

@@ -1,32 +1,34 @@
+import 'dart:async';
 import 'dart:convert';
 
-import 'package:ardrive/arns/presentation/ant_icon.dart';
+import 'package:ardrive/core/crypto/file_keys.dart';
+import 'package:ardrive/arns/presentation/item/arns_item_names.dart';
 import 'package:ardrive/blocs/drive_detail/drive_detail_cubit.dart';
 import 'package:ardrive/blocs/profile/profile_cubit.dart';
 import 'package:ardrive/components/components.dart';
-import 'package:ardrive/components/csv_export_dialog.dart';
-import 'package:ardrive/components/drive_rename_form.dart';
-import 'package:ardrive/components/fs_entry_license_form.dart';
-import 'package:ardrive/components/create_snapshot_dialog.dart';
+import 'package:ardrive/utils/show_general_dialog.dart';
 import 'package:ardrive/components/ghost_fixer_form.dart';
 import 'package:ardrive/components/hide_dialog.dart';
 import 'package:ardrive/components/pin_indicator.dart';
+import 'package:ardrive/publication/domain/publication_mode.dart';
+import 'package:ardrive/publication/presentation/publish_to_web.dart';
 import 'package:ardrive/sync/domain/cubit/sync_cubit.dart';
-import 'package:ardrive/sync/presentation/full_resync_confirmation.dart';
 import 'package:ardrive/core/crypto/crypto.dart';
-import 'package:ardrive/download/multiple_file_download_modal.dart';
+import 'package:ardrive/core/crypto/stored_encoding.dart';
 import 'package:ardrive/drive_explorer/thumbnail/repository/thumbnail_repository.dart';
 import 'package:ardrive/drive_explorer/thumbnail/thumbnail_bloc.dart';
 import 'package:ardrive/models/models.dart';
 import 'package:ardrive/pages/drive_detail/components/dropdown_item.dart';
 import 'package:ardrive/pages/drive_detail/components/hover_widget.dart';
+import 'package:ardrive/pages/drive_detail/components/item_menus.dart';
 import 'package:ardrive/pages/drive_detail/models/data_table_item.dart';
 import 'package:ardrive/services/services.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/format_date.dart';
-import 'package:ardrive/utils/has_arns_name.dart';
+import 'package:ardrive/locked_drives/domain/read_only_drives.dart';
 import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive/utils/size_constants.dart';
+import 'package:ardrive/utils/truncate_string.dart';
 import 'package:ardrive_http/ardrive_http.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:ardrive_utils/ardrive_utils.dart';
@@ -41,6 +43,10 @@ class DriveExplorerItemTile extends TableRowWidget {
     required DateTime lastUpdated,
     required DateTime dateCreated,
     required String license,
+    String type = '',
+    String? transactionId,
+    String? status,
+    String? statusValue,
     required Function() onPressed,
     required bool isHidden,
     required ArdriveTypographyNew typography,
@@ -48,68 +54,154 @@ class DriveExplorerItemTile extends TableRowWidget {
     required ArDriveColorTokens colorTokens,
   }) : super(
           [
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: Row(
-                children: [
-                  Flexible(
-                    child: ArDriveTooltip(
-                      message: name,
-                      child: Text(
-                        name,
-                        style: typography.paragraphNormal(
-                          color: isHidden ? Colors.grey : null,
-                          fontWeight: ArFontWeight.semiBold,
+            dimIfHidden(
+                isHidden,
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: dataTableItem is FileDataTableItem
+                      // The file name first: the name chip takes the room
+                      // it leaves.
+                      ? ArNSRowTitle(
+                          text: name,
+                          style: _titleStyle(typography),
+                          title: _title(name, typography),
+                          chip: (iconOnly) => ArNSNameChip(
+                            dataTxId: dataTableItem.dataTxId,
+                            hints: dataTableItem.assignedNames ?? const [],
+                            isOwner: dataTableItem.isOwner,
+                            iconOnly: iconOnly,
+                          ),
+                        )
+                      : Row(
+                          children: [
+                            Flexible(child: _title(name, typography)),
+                            if (dataTableItem is FolderDataTableItem)
+                              PublishedToWebMark(
+                                driveId: dataTableItem.driveId,
+                                folderId: dataTableItem.id,
+                              ),
+                          ],
                         ),
-                        overflow: TextOverflow.ellipsis,
-                        maxLines: 1,
-                        softWrap: false,
-                      ),
-                    ),
-                  ),
-                  if (hasArnsNames(dataTableItem) &&
-                      dataTableItem is FileDataTableItem) ...[
-                    const SizedBox(width: 8),
-                    Transform(
-                        transform: Matrix4.translationValues(0, 2, 0),
-                        child: AntIcon(fileDataTableItem: dataTableItem)),
-                  ]
-                ],
+                )),
+            dimIfHidden(
+                isHidden,
+                Text(size,
+                    style: _driveExplorerItemTileTextStyle(
+                        isHidden, typography, colorTokens))),
+            dimIfHidden(
+              isHidden,
+              ArDriveTooltip(
+                message: formatDateTime(lastUpdated),
+                child: Text(formatDate(lastUpdated),
+                    style: _driveExplorerItemTileTextStyle(
+                        isHidden, typography, colorTokens)),
               ),
             ),
-            Text(size,
-                style: _driveExplorerItemTileTextStyle(
-                    isHidden, typography, colorTokens)),
-            ArDriveTooltip(
-              message: formatDateTime(lastUpdated),
-              child: Text(formatDate(lastUpdated),
-                  style: _driveExplorerItemTileTextStyle(
-                      isHidden, typography, colorTokens)),
-            ),
-            ArDriveTooltip(
-              message: formatDateTime(dateCreated),
-              child: Text(formatDate(dateCreated),
-                  style: _driveExplorerItemTileTextStyle(
-                      isHidden, typography, colorTokens)),
+            dimIfHidden(
+              isHidden,
+              ArDriveTooltip(
+                message: formatDateTime(dateCreated),
+                child: Text(formatDate(dateCreated),
+                    style: _driveExplorerItemTileTextStyle(
+                        isHidden, typography, colorTokens)),
+              ),
             ),
             // The step the drives list uses for a row's secondary text, and
             // the one every other cell in this row already uses a sibling of.
             // This was the last cell here still on the old typography API, so
             // the two tables' rows now read from the same scale.
-            Text(
-              license,
-              style: typography.paragraphSmall(color: colorTokens.textMid),
+            dimIfHidden(
+              isHidden,
+              Text(
+                license,
+                style: typography.paragraphSmall(color: colorTokens.textMid),
+              ),
+            ),
+            dimIfHidden(
+              isHidden,
+              Text(
+                type,
+                style: typography.paragraphSmall(color: colorTokens.textMid),
+                overflow: TextOverflow.ellipsis,
+                maxLines: 1,
+                softWrap: false,
+              ),
+            ),
+            dimIfHidden(isHidden, _TransactionIdCell(id: transactionId)),
+            dimIfHidden(
+              isHidden,
+              // Words only: the row's icon already carries the status dot.
+              status == null || statusValue == null
+                  ? const SizedBox.shrink()
+                  : Text(
+                      status,
+                      style: typography.paragraphSmall(
+                        color: colorTokens.textMid,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                      softWrap: false,
+                    ),
             ),
           ],
         );
 }
 
+/// A file's data transaction in the Transaction ID column: shortened, in
+/// full in its tooltip, with the button that copies it. Empty for a folder,
+/// which has no transaction of its own to show.
+class _TransactionIdCell extends StatelessWidget {
+  const _TransactionIdCell({required this.id});
+
+  final String? id;
+
+  @override
+  Widget build(BuildContext context) {
+    final id = this.id;
+    if (id == null || id.isEmpty) return const SizedBox.shrink();
+
+    return Row(
+      children: [
+        Flexible(
+          child: ArDriveTooltip(
+            message: id,
+            child: ArDriveIdText(
+              shortenId(id),
+              style: ArDriveTypographyNew.of(context).code(),
+            ),
+          ),
+        ),
+        const SizedBox(width: ArDriveSpacing.xxs),
+        CopyButton(text: id, size: 16),
+      ],
+    );
+  }
+}
+
+TextStyle _titleStyle(ArdriveTypographyNew typography) =>
+    typography.paragraphNormal(fontWeight: ArFontWeight.semiBold);
+
+Widget _title(String name, ArdriveTypographyNew typography) => ArDriveTooltip(
+      message: name,
+      child: Text(
+        name,
+        style: _titleStyle(typography),
+        overflow: TextOverflow.ellipsis,
+        maxLines: 1,
+        softWrap: false,
+      ),
+    );
+
 TextStyle _driveExplorerItemTileTextStyle(bool isHidden,
         ArdriveTypographyNew typography, ArDriveColorTokens colorTokens) =>
-    typography.paragraphNormal(
-      color: isHidden ? Colors.grey : null,
-      fontWeight: ArFontWeight.semiBold,
-    );
+    typography.paragraphNormal(fontWeight: ArFontWeight.semiBold);
+
+/// How a hidden item is drawn: the whole row faded, its icon included, by the
+/// same amount in both themes. A grey text colour can't do that - the light
+/// theme's low text colour is a shade off its normal one - and the flat grey
+/// these rows used was the same in both themes.
+Widget dimIfHidden(bool isHidden, Widget child) =>
+    isHidden ? Opacity(opacity: 0.45, child: child) : child;
 
 class DriveExplorerItemTileLeading extends StatelessWidget {
   const DriveExplorerItemTileLeading({
@@ -125,12 +217,16 @@ class DriveExplorerItemTileLeading extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsetsDirectional.only(end: 0),
-      child: _buildFileIcon(context),
+      child: dimIfHidden(isHidden, _buildFileIcon(context)),
     );
   }
 
   Widget _buildFileIcon(BuildContext context) {
-    if (item is FileDataTableItem && FileTypeHelper.isImage(item.contentType)) {
+    // Only a file with a thumbnail has one to load: without, the request was
+    // for `<gateway>/raw/null`, which failed into the icon below anyway.
+    if (item is FileDataTableItem &&
+        FileTypeHelper.isImage(item.contentType) &&
+        (item as FileDataTableItem).thumbnail != null) {
       final file = item as FileDataTableItem;
 
       return ArDriveCard(
@@ -165,8 +261,6 @@ class DriveExplorerItemTileLeading extends StatelessWidget {
                           errorBuilder: (context, error, stackTrace) {
                             return getIconForContentType(
                               item.contentType,
-                            ).copyWith(
-                              color: isHidden ? Colors.grey : null,
                             );
                           },
                         ),
@@ -185,8 +279,6 @@ class DriveExplorerItemTileLeading extends StatelessWidget {
                           logger.d('Error loading thumbnail: $error');
                           return getIconForContentType(
                             item.contentType,
-                          ).copyWith(
-                            color: isHidden ? Colors.grey : null,
                           );
                         },
                       ),
@@ -197,8 +289,6 @@ class DriveExplorerItemTileLeading extends StatelessWidget {
                     alignment: Alignment.center,
                     child: getIconForContentType(
                       item.contentType,
-                    ).copyWith(
-                      color: isHidden ? Colors.grey : null,
                     ),
                   );
                 },
@@ -228,15 +318,25 @@ class DriveExplorerItemTileLeading extends StatelessWidget {
           Align(
             alignment: Alignment.center,
             child: GestureDetector(
-              onTap: () {
-                context
-                    .read<ThumbnailRepository>()
-                    .uploadThumbnail(fileId: item.id);
-              },
+              // Making a thumbnail uploads one, which a publication visitor,
+              // signed out, cannot do, nor anyone on a read-only drive.
+              onTap: PublicationMode.isOn ||
+                      (readOnlyDrivesOf(context)?.isReadOnly(item.driveId) ??
+                          false)
+                  ? null
+                  : () {
+                      // Nothing waits on it; a read-only drive, or a failed
+                      // upload, leaves the icon as it is.
+                      context
+                          .read<ThumbnailRepository>()
+                          .uploadThumbnail(fileId: item.id)
+                          .catchError((Object e) {
+                        logger.w('No thumbnail made: ${e.runtimeType}');
+                        return false;
+                      });
+                    },
               child: getIconForContentType(
                 item.contentType,
-              ).copyWith(
-                color: isHidden ? Colors.grey : null,
               ),
             ),
           ),
@@ -278,16 +378,17 @@ class FileStatusDot extends StatelessWidget {
     switch (status) {
       case TransactionStatus.pending:
         indicatorColor =
-            ArDriveTheme.of(context).themeData.colors.themeWarningFg;
+            ArDriveTheme.of(context).themeData.colorTokens.statusWarningFg;
         meaning = appLocalizationsOf(context).fileStatusPendingTooltip;
         break;
       case TransactionStatus.confirmed:
         indicatorColor =
-            ArDriveTheme.of(context).themeData.colors.themeSuccessFb;
+            ArDriveTheme.of(context).themeData.colorTokens.statusSuccessFg;
         meaning = appLocalizationsOf(context).fileStatusConfirmedTooltip;
         break;
       case TransactionStatus.failed:
-        indicatorColor = ArDriveTheme.of(context).themeData.colors.themeErrorFg;
+        indicatorColor =
+            ArDriveTheme.of(context).themeData.colorTokens.statusErrorFg;
         meaning = appLocalizationsOf(context).fileStatusFailedTooltip;
         break;
       default:
@@ -325,7 +426,7 @@ ArDriveIcon getIconForContentType(
       color: color,
     );
   } else if (contentType == 'drive') {
-    return ArDriveIcons.publicDrive(
+    return ArDriveIcons.drive(
       size: size,
       color: color,
     );
@@ -343,6 +444,10 @@ ArDriveIcon getIconForContentType(
     );
   } else if (FileTypeHelper.isAudio(contentType)) {
     return ArDriveIcons.music(
+      size: size,
+    );
+  } else if (FileTypeHelper.isJson(contentType)) {
+    return ArDriveIcons.json(
       size: size,
     );
   } else if (FileTypeHelper.isDoc(contentType)) {
@@ -424,14 +529,14 @@ class _DriveExplorerItemTileTrailingState
         if (item is FolderDataTableItem &&
             item.isGhostFolder &&
             item.isOwner) ...[
-          ArDriveButton(
-            maxHeight: 36,
-            style: ArDriveButtonStyle.primary,
+          ArDriveButtonNew(
+            size: ArDriveButtonSize.compact,
+            variant: ButtonVariant.primary,
+            typography: ArDriveTypographyNew.of(context),
             onPressed: () => promptToReCreateFolder(
               context,
               ghostFolder: item,
             ),
-            fontStyle: ArDriveTypography.body.smallRegular(),
             text: appLocalizationsOf(context).fix,
           ),
           const SizedBox(
@@ -474,274 +579,49 @@ class _DriveExplorerItemTileTrailingState
     ArDriveDataTableItem item,
     BuildContext context,
     double height,
-  ) {
-    final isOwner = item.isOwner;
+  ) =>
+      explorerRowMenuItems(
+        context,
+        item: item,
+        drive: widget.drive,
+        height: height,
+      );
+}
 
-    if (item is FolderDataTableItem) {
-      return [
-        ArDriveDropdownItem(
-          onClick: () {
-            final driveDetail = (context.read<DriveDetailCubit>().state
-                as DriveDetailLoadSuccess);
+/// The menu of a row of the explorer: a folder's or a file's, with More info
+/// selecting the item. The list's menu button and the gallery's tile menu
+/// both show exactly this, so the two cannot drift apart.
+List<ArDriveDropdownItem> explorerRowMenuItems(
+  BuildContext context, {
+  required ArDriveDataTableItem item,
+  required Drive drive,
+  required double height,
+}) {
+  void moreInfo() => context.read<DriveDetailCubit>().selectDataItem(item);
 
-            final zipName = item.id == driveDetail.currentDrive.rootFolderId
-                ? driveDetail.currentDrive.name
-                : item.name;
-
-            promptToDownloadMultipleFiles(
-              context,
-              selectedItems: [item],
-              zipName: zipName,
-            );
-          },
-          content: _buildItem(
-            appLocalizationsOf(context).download,
-            ArDriveIcons.download(
-              size: defaultIconSize,
-            ),
-            height: height,
-          ),
-        ),
-        if (isOwner) ...[
-          ArDriveDropdownItem(
-            onClick: () {
-              promptToMove(
-                context,
-                driveId: item.driveId,
-                selectedItems: [
-                  item,
-                ],
-              );
-            },
-            content: _buildItem(
-              appLocalizationsOf(context).move,
-              ArDriveIcons.move(
-                size: defaultIconSize,
-              ),
-              height: height,
-            ),
-          ),
-          ArDriveDropdownItem(
-            onClick: () {
-              promptToRenameModal(
-                context,
-                driveId: item.driveId,
-                folderId: item.id,
-                initialName: item.name,
-              );
-            },
-            content: _buildItem(
-              appLocalizationsOf(context).rename,
-              ArDriveIcons.editFilled(
-                size: defaultIconSize,
-              ),
-              height: height,
-            ),
-          ),
-          ArDriveDropdownItem(
-            onClick: () {
-              promptToLicense(
-                context,
-                driveId: item.driveId,
-                selectedItems: [item],
-              );
-            },
-            content: _buildItem(
-              // TODO: Localize
-              // appLocalizationsOf(context).license,
-              'Add license',
-              ArDriveIcons.license(
-                size: defaultIconSize,
-              ),
-              height: height,
-            ),
-          ),
-          if (isOwner) hideFileDropdownItem(context, item),
-        ],
-        // Not offered for a ghost folder: its metadata was never found, so a
-        // link naming it points the recipient at nothing.
-        if (!item.isGhostFolder)
-          ArDriveDropdownItem(
-            onClick: () {
-              promptToShareDrive(
-                context: context,
-                drive: widget.drive,
-                folderId: item.id,
-                folderName: item.name,
-              );
-            },
-            content: _buildItem(
-              appLocalizationsOf(context).shareFolder,
-              ArDriveIcons.share(
-                size: defaultIconSize,
-              ),
-              height: height,
-            ),
-          ),
-        ArDriveDropdownItem(
-          onClick: () {
-            final bloc = context.read<DriveDetailCubit>();
-
-            bloc.selectDataItem(item);
-          },
-          content: _buildItem(
-            appLocalizationsOf(context).moreInfo,
-            ArDriveIcons.info(
-              size: defaultIconSize,
-            ),
-            height: height,
-          ),
-        ),
-      ];
-    }
-    return [
-      ArDriveDropdownItem(
-        onClick: () {
-          promptToDownloadProfileFile(
-            context: context,
-            file: item as FileDataTableItem,
-          );
-        },
-        content: _buildItem(
-          appLocalizationsOf(context).download,
-          ArDriveIcons.download(
-            size: defaultIconSize,
-          ),
-          height: height,
-        ),
-      ),
-      ArDriveDropdownItem(
-        onClick: () {
-          promptToShareFile(
-            context: context,
-            driveId: item.driveId,
-            fileId: item.id,
-          );
-        },
-        content: _buildItem(
-          appLocalizationsOf(context).shareFile,
-          ArDriveIcons.share(
-            size: defaultIconSize,
-          ),
-          height: height,
-        ),
-      ),
-      if (widget.drive.isPublic)
-        ArDriveDropdownItem(
-          onClick: () {
-            final bloc = context.read<DriveDetailCubit>();
-
-            bloc.launchPreview((item as FileDataTableItem).dataTxId);
-          },
-          content: _buildItem(
-            appLocalizationsOf(context).preview,
-            ArDriveIcons.newWindow(
-              size: defaultIconSize,
-            ),
-            height: height,
-          ),
-        ),
-      if (item.fileStatusFromTransactions == TransactionStatus.pending)
-        checkUploadStatusDropdownItem(context, height: height),
-      if (isOwner) ...[
-        if (item is FileDataTableItem)
-          ArDriveDropdownItem(
-            onClick: () async {
-              final fileItem = item;
-              final isMarkdown = fileItem.contentType == 'text/markdown' ||
-                  fileItem.contentType == 'text/x-markdown';
-
-              if (isMarkdown) {
-                // For markdown files, show edit dialog instead of rename
-                await handleMarkdownFileEdit(context, fileItem);
-              } else {
-                // For other files, show normal rename dialog
-                promptToRenameModal(
-                  context,
-                  driveId: item.driveId,
-                  fileId: item.id,
-                  initialName: item.name,
-                );
-              }
-            },
-            content: _buildItem(
-              item.contentType == 'text/markdown' ||
-                      item.contentType == 'text/x-markdown'
-                  ? appLocalizationsOf(context).editNote
-                  : appLocalizationsOf(context).rename,
-              ArDriveIcons.editFilled(
-                size: defaultIconSize,
-              ),
-              height: height,
-            ),
-          ),
-        ArDriveDropdownItem(
-          onClick: () {
-            promptToMove(
-              context,
-              driveId: item.driveId,
-              selectedItems: [item],
-            );
-          },
-          content: _buildItem(
-            appLocalizationsOf(context).move,
-            ArDriveIcons.move(
-              size: defaultIconSize,
-            ),
-            height: height,
-          ),
-        ),
-        if (item is FileDataTableItem && item.pinnedDataOwnerAddress == null)
-          ArDriveDropdownItem(
-            onClick: () {
-              promptToLicense(
-                context,
-                driveId: item.driveId,
-                selectedItems: [item],
-              );
-            },
-            content: _buildItem(
-              item.licenseTxId == null
-                  ?
-                  // TODO: Localize
-                  // appLocalizationsOf(context).addLicense,
-                  'Add license'
-                  :
-                  // TODO: Localize
-                  // appLocalizationsOf(context).updateLicense,
-                  'Update license',
-              ArDriveIcons.license(
-                size: defaultIconSize,
-              ),
-              height: height,
-            ),
-          ),
-        hideFileDropdownItem(context, item),
-      ],
-      ArDriveDropdownItem(
-        onClick: () {
-          final bloc = context.read<DriveDetailCubit>();
-
-          bloc.selectDataItem(item);
-        },
-        content: _buildItem(
-          appLocalizationsOf(context).moreInfo,
-          ArDriveIcons.info(
-            size: defaultIconSize,
-          ),
-          height: height,
-        ),
-      ),
-    ];
+  if (item is FolderDataTableItem) {
+    return folderMenuItems(
+      context,
+      folder: item,
+      drive: drive,
+      zipName: () {
+        final driveDetail =
+            context.read<DriveDetailCubit>().state as DriveDetailLoadSuccess;
+        return item.id == driveDetail.currentDrive.rootFolderId
+            ? driveDetail.currentDrive.name
+            : item.name;
+      },
+      onMoreInfo: moreInfo,
+      height: height,
+    );
   }
-
-  ArDriveDropdownItemTile _buildItem(
-    String name,
-    ArDriveIcon icon, {
-    double? height,
-  }) {
-    return ArDriveDropdownItemTile(name: name, icon: icon, height: height);
-  }
+  return fileMenuItems(
+    context,
+    file: item as FileDataTableItem,
+    drive: drive,
+    onMoreInfo: moreInfo,
+    height: height,
+  );
 }
 
 // TODO: @thiagocarvalhodev remove this and use the AppPlatform class or change the name of the method
@@ -750,12 +630,27 @@ bool isMobile(BuildContext context) {
   return isPortrait;
 }
 
+/// A decrypted note as the text the editor opens: gunzipped when its metadata
+/// says it was stored gzipped. Throws [StoredEncodingException] when it
+/// cannot be told, and the editor does not open on the stored bytes.
+@visibleForTesting
+Uint8List decodeNoteBytes(Uint8List decrypted, FileDataTableItem fileItem) =>
+    decodeStoredData(
+      decrypted,
+      declared: fileItem.dataContentEncoding,
+      size: fileItem.size ?? -1,
+    );
+
 /// Downloads markdown file content and shows edit dialog
 /// Supports both public and private files
 Future<void> handleMarkdownFileEdit(
   BuildContext context,
   FileDataTableItem fileItem,
 ) async {
+  // Whether the loader is up, so a failure closes only what this opened. A
+  // failure before it opened, such as reading the drive, used to pop
+  // whatever was underneath.
+  var loaderOpen = false;
   try {
     // Get required services
     final driveDao = context.read<DriveDao>();
@@ -763,6 +658,7 @@ Future<void> handleMarkdownFileEdit(
     final arweaveService = context.read<ArweaveService>();
     final crypto = context.read<ArDriveCrypto>();
     final profileCubit = context.read<ProfileCubit>();
+    final fileKeys = context.read<FileKeys>();
 
     // Get drive to check if it's private
     final drive =
@@ -770,14 +666,14 @@ Future<void> handleMarkdownFileEdit(
 
     if (!context.mounted) return;
 
-    // Show loading indicator
-    showAnimatedDialogWithBuilder(
+    // Through showArDriveDialog, so the activity tracker knows a dialog is
+    // up while the file loads.
+    unawaited(showArDriveDialog(
       context,
-      builder: (context) => const Center(
-        child: CircularProgressIndicator(),
-      ),
+      content: ProgressDialog(title: appLocalizationsOf(context).openingNote),
       barrierDismissible: false,
-    );
+    ));
+    loaderOpen = true;
 
     if (!context.mounted) return;
 
@@ -800,30 +696,18 @@ Future<void> handleMarkdownFileEdit(
     if (drive.isPrivate && !isPinFile) {
       logger.d('Decrypting private markdown file: ${fileItem.name}');
 
-      // Get profile key
+      // A visitor has no profile; their drive key is in memory.
       final profile = profileCubit.state;
-      DriveKey? driveKey;
+      final fileKey = await fileKeys.keyFor(
+        driveId: fileItem.driveId,
+        fileId: fileItem.fileId,
+        cipherKey: profile is ProfileLoggedIn ? profile.user.cipherKey : null,
+      );
 
-      if (profile is ProfileLoggedIn) {
-        driveKey = await driveDao.getDriveKey(
-          fileItem.driveId,
-          profile.user.cipherKey,
-        );
-      } else {
-        // For shared drives without profile
-        driveKey = await driveDao.getDriveKeyFromMemory(fileItem.driveId);
-      }
-
-      if (driveKey == null) {
+      if (fileKey == null) {
         throw Exception(
             'Unable to access drive key. Please ensure you have access to this private drive.');
       }
-
-      // Derive file-specific key
-      final fileKey = await driveDao.getFileKey(
-        fileItem.fileId,
-        driveKey.key,
-      );
 
       // Get transaction metadata for cipher tags
       final transaction = await arweaveService.getTransactionDetails(
@@ -841,8 +725,14 @@ Future<void> handleMarkdownFileEdit(
           dataBytes,
           fileKey,
         );
-        bytesToDecode = decryptedBytes;
+        // A note stored gzipped is edited as the text it is.
+        bytesToDecode = decodeNoteBytes(decryptedBytes, fileItem);
         logger.d('Successfully decrypted private file');
+      } on StoredEncodingException {
+        // Not a decryption failure: the note is not what its metadata says.
+        // Said as what it is, and as the same "could not open the note" the
+        // reader gets for any other file that cannot be opened.
+        rethrow;
       } catch (e) {
         logger.e('Decryption failed', e);
         throw Exception(
@@ -856,6 +746,7 @@ Future<void> handleMarkdownFileEdit(
     // Close loading indicator
     if (context.mounted) {
       Navigator.of(context).pop();
+      loaderOpen = false;
     }
 
     // Show edit dialog
@@ -873,21 +764,25 @@ Future<void> handleMarkdownFileEdit(
   } catch (e) {
     logger.e('Failed to load markdown file for editing', e);
 
-    // Close loading indicator
-    if (context.mounted) {
+    // Close the loader, if this got as far as opening it.
+    if (loaderOpen && context.mounted) {
       Navigator.of(context).pop();
+      loaderOpen = false;
     }
 
     // Show error dialog
     if (context.mounted) {
+      // The error itself is in the log above. Its text is not for the user:
+      // in a release build it can read "Instance of 'minified:Xy'".
+      final strings = appLocalizationsOf(context);
       await showStandardDialog(
         context,
-        title: 'Error',
-        description: 'Failed to load file for editing: ${e.toString()}',
+        title: strings.couldNotOpenNote,
+        description: strings.couldNotLoadFile,
         actions: [
-          ModalAction(
+          ModalAction.close(
             action: () => Navigator.of(context).pop(),
-            title: 'OK',
+            title: strings.close,
           ),
         ],
       );
@@ -906,25 +801,49 @@ class EntityActionsMenu extends StatelessWidget {
     ),
     this.drive,
     this.isFileRevision = false,
+    this.onSync,
+    this.driveIsSynced,
   });
 
   final ArDriveDataTableItem item;
   final bool withInfo;
   final Anchor alignment;
   final Drive? drive;
+
+  /// Whether this device has [drive]'s contents, when the caller knows
+  /// better than the drive record: the drives page counts a drive made and
+  /// uploaded to here, whose block height is still 0. Its row menu and this
+  /// one must agree.
+  final bool? driveIsSynced;
   final bool isFileRevision;
+
+  /// A drive's Sync, where the surface has its own way to sync it. Without
+  /// one, Sync syncs the drive through the sync cubit.
+  final VoidCallback? onSync;
 
   @override
   Widget build(BuildContext context) {
     // Watched, not read: the two drive-sync items below are drawn as
     // unavailable while a sync runs, so this menu has to be rebuilt when one
     // starts and when one stops.
-    final isSyncing = context.watch<SyncCubit>().state is SyncInProgress;
-    final items = _getItems(item, context, withInfo, isFileRevision, isSyncing);
+    final isSyncing = driveSyncUnavailable(context.watch<SyncCubit>().state);
+    // One row height for the menu and its rows, or the menu is sized for
+    // rows shorter or taller than the ones it draws.
     final double height = isMobile(context) ? 44 : 48;
+    final items =
+        _getItems(item, context, withInfo, isFileRevision, isSyncing, height);
+    final anchor = alignment;
     return ArDriveDropdown(
+      // No maxHeight: the dropdown sizes itself from its items, counting a
+      // divider at its own height rather than a row's. With this callback it
+      // also opens up or down by the room there is and, when the menu is
+      // taller than that room (a long menu at a large text size), fits it
+      // and scrolls. The menu keeps the side it opens on.
+      calculateVerticalAlignment: (opensUp) => Alignment(
+        anchor is Aligned ? anchor.follower.x : 1,
+        opensUp ? 1 : -1,
+      ),
       height: height,
-      maxHeight: items.length * height,
       anchor: alignment,
       items: items,
       hasBorder: false,
@@ -936,387 +855,109 @@ class EntityActionsMenu extends StatelessWidget {
     );
   }
 
+  /// Whether the explorer has [driveId] open with its contents: what the
+  /// drive's menu means by synced, read only where an explorer is provided.
+  static bool _explorerShows(BuildContext context, String driveId) {
+    try {
+      final state = context.read<DriveDetailCubit>().state;
+      return state is DriveDetailLoadSuccess &&
+          state.currentDrive.id == driveId;
+    } on ProviderNotFoundException {
+      return false;
+    }
+  }
+
   List<ArDriveDropdownItem> _getItems(
       ArDriveDataTableItem item,
       BuildContext context,
       bool withInfo,
       bool isFileRevision,
-      bool isSyncing) {
-    final isOwner = item.isOwner;
+      bool isSyncing,
+      double height) {
+    void moreInfo() => context.read<DriveDetailCubit>().selectDataItem(item);
+    final onMoreInfo = withInfo ? moreInfo : null;
+    final drive = this.drive;
 
     if (item is FolderDataTableItem) {
-      return [
-        ArDriveDropdownItem(
-          onClick: () {
-            promptToDownloadMultipleFiles(
-              context,
-              selectedItems: [item],
-              zipName: item.name,
-            );
-          },
-          content: _buildItem(
-            appLocalizationsOf(context).download,
-            ArDriveIcons.download(
-              size: defaultIconSize,
-            ),
-          ),
-        ),
-        if (isOwner) ...[
-          ArDriveDropdownItem(
-            onClick: () {
-              promptToMove(
-                context,
-                driveId: item.driveId,
-                selectedItems: [
-                  item,
-                ],
-              );
-            },
-            content: _buildItem(
-              appLocalizationsOf(context).move,
-              ArDriveIcons.move(
-                size: defaultIconSize,
-              ),
-            ),
-          ),
-          ArDriveDropdownItem(
-            onClick: () {
-              promptToRenameModal(
-                context,
-                driveId: item.driveId,
-                folderId: item.id,
-                initialName: item.name,
-              );
-            },
-            content: _buildItem(
-              appLocalizationsOf(context).rename,
-              ArDriveIcons.editFilled(
-                size: defaultIconSize,
-              ),
-            ),
-          ),
-          hideFileDropdownItem(context, item),
-        ],
-        // Guarded rather than assumed: this menu is also built in places that
-        // do not know the drive, and a folder link needs it for the key.
-        if (drive != null && !item.isGhostFolder)
-          ArDriveDropdownItem(
-            onClick: () {
-              promptToShareDrive(
-                context: context,
-                drive: drive!,
-                folderId: item.id,
-                folderName: item.name,
-              );
-            },
-            content: _buildItem(
-              appLocalizationsOf(context).shareFolder,
-              ArDriveIcons.share(
-                size: defaultIconSize,
-              ),
-            ),
-          ),
-        if (withInfo) _buildInfoOption(context),
-      ];
-    } else if (item is DriveDataItem) {
-      return [
-        ArDriveDropdownItem(
-            onClick: () async {
-              promptToDownloadMultipleFiles(context,
-                  selectedItems: [item], zipName: item.name);
-            },
-            content: ArDriveDropdownItemTile(
-              name: appLocalizationsOf(context).download,
-              icon: ArDriveIcons.download(
-                size: defaultIconSize,
-              ),
-            )),
-        if (isOwner && drive != null)
-          ArDriveDropdownItem(
-            onClick: () {
-              promptToRenameDrive(
-                context,
-                driveId: drive!.id,
-                driveName: drive!.name,
-              );
-            },
-            content: ArDriveDropdownItemTile(
-              name: appLocalizationsOf(context).renameDrive,
-              icon: ArDriveIcons.edit(
-                size: defaultIconSize,
-              ),
-            ),
-          ),
-        if (isOwner && drive != null)
-          ArDriveDropdownItem(
-            onClick: () {
-              promptToCreateSnapshot(context, drive!);
-            },
-            content: ArDriveDropdownItemTile(
-              name: appLocalizationsOf(context).createSnapshot,
-              icon: ArDriveIcons.iconCreateSnapshot(
-                size: defaultIconSize,
-              ),
-            ),
-          ),
-        // `SyncCubit` refuses a second sync outright, so these two say so
-        // rather than closing the menu and dropping the request.
-        if (drive != null)
-          ArDriveDropdownItem(
-            onClick: isSyncing
-                ? null
-                : () {
-                    context.read<SyncCubit>().startSyncForDrive(
-                          driveId: drive!.id,
-                          deepSync: false,
-                        );
-                  },
-            content: ArDriveDropdownItemTile(
-              name: appLocalizationsOf(context).syncThisDrive,
-              isDisabled: isSyncing,
-              icon: ArDriveIcons.refresh(
-                size: defaultIconSize,
-              ),
-            ),
-          ),
-        if (drive != null)
-          ArDriveDropdownItem(
-            onClick: isSyncing
-                ? null
-                : () async {
-                    final syncCubit = context.read<SyncCubit>();
-                    final driveId = drive!.id;
-                    if (!await confirmFullResync(
-                      context,
-                      FullResyncScope.drive(drive!.name),
-                    )) {
-                      return;
-                    }
-                    syncCubit.startSyncForDrive(
-                      driveId: driveId,
-                      deepSync: true,
-                    );
-                  },
-            content: ArDriveDropdownItemTile(
-              name: appLocalizationsOf(context).deepSyncThisDrive,
-              isDisabled: isSyncing,
-              icon: ArDriveIcons.cloudSync(
-                size: defaultIconSize,
-              ),
-            ),
-          ),
-        if (isOwner)
-          ArDriveDropdownItem(
-            onClick: () {
-              promptToToggleHideState(
-                context,
-                item: item,
-              );
-            },
-            content: ArDriveDropdownItemTile(
-              name: item.isHidden
-                  ? appLocalizationsOf(context).unhide
-                  : appLocalizationsOf(context).hide,
-              icon: item.isHidden
-                  ? ArDriveIcons.eyeOpen(size: defaultIconSize)
-                  : ArDriveIcons.eyeClosed(size: defaultIconSize),
-            ),
-          ),
-        ArDriveDropdownItem(
-          onClick: () {
-            promptToShareDrive(
-              context: context,
-              drive: drive!,
-            );
-          },
-          content: ArDriveDropdownItemTile(
-            name: appLocalizationsOf(context).shareDrive,
-            icon: ArDriveIcons.share(
-              size: defaultIconSize,
-            ),
-          ),
-        ),
-        ArDriveDropdownItem(
-          onClick: () {
-            promptToExportCSVData(
-              context: context,
-              driveId: drive!.id,
-            );
-          },
-          content: ArDriveDropdownItemTile(
-            name: appLocalizationsOf(context).exportDriveContents,
-            icon: ArDriveIcons.download(
-              size: defaultIconSize,
-            ),
-          ),
-        ),
-        ArDriveDropdownItem(
-          onClick: () {
-            final bloc = context.read<DriveDetailCubit>();
-
-            bloc.selectDataItem(
-              DriveDataTableItemMapper.fromDrive(
-                drive!,
-                (_) => null,
-                0,
-                isOwner,
-              ),
-            );
-          },
-          content: _buildItem(
-            appLocalizationsOf(context).moreInfo,
-            ArDriveIcons.info(
-              size: defaultIconSize,
-            ),
-          ),
-        )
-      ];
+      return folderMenuItems(
+        context,
+        folder: item,
+        drive: drive,
+        zipName: () => item.name,
+        onMoreInfo: onMoreInfo,
+        height: height,
+      );
     }
+    if (item is DriveDataItem) {
+      if (drive == null) return const [];
+      return driveMenuItems(
+        context,
+        drive: drive,
+        isOwner: item.isOwner,
+        isSynced: driveIsSynced ??
+            ((drive.lastBlockHeight ?? 0) > 0 ||
+                _explorerShows(context, drive.id)),
+        isSyncing: isSyncing,
+        onMoreInfo: onMoreInfo,
+        onSync: onSync,
+        height: height,
+      );
+    }
+    if (!isFileRevision) {
+      return fileMenuItems(
+        context,
+        file: item as FileDataTableItem,
+        drive: drive,
+        onMoreInfo: onMoreInfo,
+        height: height,
+      );
+    }
+
+    // A past version of a file: what it was, not what can be done to the
+    // file now.
+    final revision = item as FileDataTableItem;
     return [
-      // The same offer the row kebab makes, and it belongs here more: this is
-      // the panel somebody opens to find out why a file is showing an amber
-      // dot. See [checkUploadStatusDropdownItem].
-      if (item.fileStatusFromTransactions == TransactionStatus.pending)
-        checkUploadStatusDropdownItem(context),
       ArDriveDropdownItem(
-        onClick: () {
-          promptToDownloadProfileFile(
-            context: context,
-            file: item as FileDataTableItem,
-          );
-        },
+        onClick: () =>
+            promptToDownloadProfileFile(context: context, file: revision),
         content: _buildItem(
           appLocalizationsOf(context).download,
-          ArDriveIcons.download(
-            size: defaultIconSize,
-          ),
+          ArDriveIcons.download(size: defaultIconSize),
+          height: height,
         ),
       ),
-      if (!isFileRevision) ...[
-        ArDriveDropdownItem(
-          onClick: () {
-            promptToShareFile(
-              context: context,
-              driveId: item.driveId,
-              fileId: item.id,
-            );
-          },
-          content: _buildItem(
-            appLocalizationsOf(context).shareFile,
-            ArDriveIcons.share(
-              size: defaultIconSize,
-            ),
-          ),
-        ),
-      ],
-      // The gateway serves a private file's encrypted bytes, so only a file
-      // of a drive known to be public opens in a new window - as the row menu
-      // already decides. No drive means no proof, so no preview.
       if (drive?.isPublic ?? false)
         ArDriveDropdownItem(
-          onClick: () {
-            final bloc = context.read<DriveDetailCubit>();
-
-            bloc.launchPreview((item as FileDataTableItem).dataTxId);
-          },
+          onClick: () =>
+              context.read<DriveDetailCubit>().launchPreview(revision.dataTxId),
           content: _buildItem(
             appLocalizationsOf(context).preview,
-            ArDriveIcons.newWindow(
-              size: defaultIconSize,
-            ),
+            ArDriveIcons.newWindow(size: defaultIconSize),
+            height: height,
           ),
         ),
-      if (isOwner && !isFileRevision && item is FileDataTableItem) ...[
-        ArDriveDropdownItem(
-          onClick: () async {
-            final fileItem = item;
-            final isMarkdown = fileItem.contentType == 'text/markdown' ||
-                fileItem.contentType == 'text/x-markdown';
-
-            if (isMarkdown) {
-              // For markdown files, show edit dialog instead of rename
-              await handleMarkdownFileEdit(context, fileItem);
-            } else {
-              // For other files, show normal rename dialog
-              promptToRenameModal(
-                context,
-                driveId: item.driveId,
-                fileId: item.id,
-                initialName: item.name,
-              );
-            }
-          },
-          content: _buildItem(
-            item.contentType == 'text/markdown' ||
-                    item.contentType == 'text/x-markdown'
-                ? appLocalizationsOf(context).editNote
-                : appLocalizationsOf(context).rename,
-            ArDriveIcons.editFilled(
-              size: defaultIconSize,
-            ),
-          ),
-        ),
-        ArDriveDropdownItem(
-          onClick: () {
-            promptToMove(
-              context,
-              driveId: item.driveId,
-              selectedItems: [item],
-            );
-          },
-          content: _buildItem(
-            appLocalizationsOf(context).move,
-            ArDriveIcons.move(
-              size: defaultIconSize,
-            ),
-          ),
-        ),
-        hideFileDropdownItem(context, item),
-      ],
-      if (withInfo) _buildInfoOption(context),
-      if (isFileRevision) ...[
-        ArDriveDropdownItem(
-          onClick: () {
-            Clipboard.setData(
-                ClipboardData(text: (item as FileDataTableItem).dataTxId));
-          },
-          content: _buildItem(
-            appLocalizationsOf(context).copyDataTxID,
-            ArDriveIcons.copy(
-              size: defaultIconSize,
-            ),
-          ),
-        ),
-        if (item is FileDataTableItem && item.metadataTx != null)
-          ArDriveDropdownItem(
-            onClick: () {
-              Clipboard.setData(ClipboardData(text: (item).metadataTx!.id));
-            },
-            content: _buildItem(
-              appLocalizationsOf(context).copyMetadataTxID,
-              ArDriveIcons.copy(
-                size: defaultIconSize,
-              ),
-            ),
-          ),
-      ],
-    ];
-  }
-
-  _buildInfoOption(BuildContext context) {
-    return ArDriveDropdownItem(
-      onClick: () {
-        final bloc = context.read<DriveDetailCubit>();
-
-        bloc.selectDataItem(item);
-      },
-      content: _buildItem(
-        appLocalizationsOf(context).moreInfo,
-        ArDriveIcons.info(
-          size: defaultIconSize,
+      ArDriveDropdownItem(
+        onClick: () {
+          Clipboard.setData(ClipboardData(text: revision.dataTxId));
+        },
+        content: _buildItem(
+          appLocalizationsOf(context).copyDataTxID,
+          ArDriveIcons.copy(size: defaultIconSize),
+          height: height,
         ),
       ),
-    );
+      if (revision.metadataTx != null)
+        ArDriveDropdownItem(
+          onClick: () {
+            Clipboard.setData(ClipboardData(text: revision.metadataTx!.id));
+          },
+          content: _buildItem(
+            appLocalizationsOf(context).copyMetadataTxID,
+            ArDriveIcons.copy(size: defaultIconSize),
+            height: height,
+          ),
+        ),
+    ];
   }
 
   ArDriveDropdownItemTile _buildItem(
@@ -1363,7 +1004,7 @@ ArDriveDropdownItem checkUploadStatusDropdownItem(
         return;
       }
 
-      messenger.showSnackBar(SnackBar(content: Text(checked)));
+      showArDriveToast(messenger, text: checked);
     },
     content: ArDriveDropdownItemTile(
       name: appLocalizationsOf(context).checkUploadStatus,
@@ -1375,8 +1016,9 @@ ArDriveDropdownItem checkUploadStatusDropdownItem(
 
 ArDriveDropdownItem hideFileDropdownItem(
   BuildContext context,
-  ArDriveDataTableItem item,
-) {
+  ArDriveDataTableItem item, {
+  double? height,
+}) {
   return ArDriveDropdownItem(
     onClick: () {
       promptToToggleHideState(
@@ -1391,6 +1033,7 @@ ArDriveDropdownItem hideFileDropdownItem(
       icon: item.isHidden
           ? ArDriveIcons.eyeOpen(size: defaultIconSize)
           : ArDriveIcons.eyeClosed(size: defaultIconSize),
+      height: height,
     ),
   );
 }

@@ -1,7 +1,8 @@
 import 'package:ardrive/authentication/components/login_modal.dart';
 import 'package:ardrive/authentication/login/blocs/login_bloc.dart';
-import 'package:ardrive/authentication/login/views/modals/common.dart';
-import 'package:ardrive/authentication/login/views/modals/enter_your_password_modal.dart';
+import 'package:ardrive/authentication/password/breached_password.dart';
+import 'package:ardrive/authentication/password/new_password.dart';
+import 'package:ardrive/authentication/password/new_password_fields.dart';
 import 'package:ardrive/components/profile_card.dart';
 import 'package:ardrive/misc/resources.dart';
 import 'package:ardrive/services/ethereum/provider/ethereum_provider_wallet.dart';
@@ -9,7 +10,6 @@ import 'package:ardrive/user/name/presentation/bloc/profile_name_bloc.dart';
 import 'package:ardrive/utils/app_localizations_wrapper.dart';
 import 'package:ardrive/utils/logger.dart';
 import 'package:ardrive/utils/open_view_block.dart';
-import 'package:ardrive/utils/plausible_event_tracker/plausible_event_tracker.dart';
 import 'package:ardrive/utils/show_general_dialog.dart';
 import 'package:ardrive_ui/ardrive_ui.dart';
 import 'package:arweave/arweave.dart';
@@ -24,16 +24,28 @@ class SecureYourWalletWidget extends StatefulWidget {
       this.derivedEthWallet,
       this.sourceWalletAddress,
       this.mnemonic,
-      required this.showTutorials,
-      required this.showWalletCreated});
+      required this.isNewUser,
+      required this.showWalletCreated,
+      this.retrying = false,
+      this.fromSignUp = false,
+      this.breachCheck});
 
   final Wallet wallet;
   final EthereumProviderWallet? derivedEthWallet;
   final String? sourceWalletAddress;
   final String? mnemonic;
   final LoginBloc loginBloc;
-  final bool showTutorials;
+  final bool isNewUser;
   final bool showWalletCreated;
+
+  /// The last try to finish with this password could not; says so.
+  final bool retrying;
+
+  /// A browser wallet chosen from Sign up: a new ArDrive account.
+  final bool fromSignUp;
+
+  /// Asks whether a typed password is in a known breach. Replaced in tests.
+  final BreachedPasswordCheck? breachCheck;
 
   @override
   State<SecureYourWalletWidget> createState() => _SecureYourWalletWidgetState();
@@ -47,13 +59,78 @@ class _SecureYourWalletWidgetState extends State<SecureYourWalletWidget> {
   bool _confirmPasswordIsValid = false;
   bool _isProcessing = false;
 
+  /// The passphrase last suggested, while it is what the field holds.
+  String? _suggestion;
+
+  /// Whether both fields hide what they hold. One eye, on the password
+  /// field, controls both, and only it: a suggestion fills both fields
+  /// masked, as a phone's screen may be seen or recorded.
+  bool _obscured = true;
+  PasswordStrength? _strength;
+
+  /// An account being made now, whose password locks everything it will
+  /// keep: one Sign up made, a browser wallet chosen from Sign up, or a new
+  /// MetaMask account, whose wallet is derived from it. It must be strong
+  /// and not in a known breach, and one can be suggested. Anyone else,
+  /// including a wallet from Log in that has no drives yet, keeps whatever
+  /// password they have.
+  bool get _rulesApply =>
+      widget.fromSignUp ||
+      (widget.isNewUser &&
+          (widget.mnemonic != null || widget.derivedEthWallet != null));
+
+  /// "I've saved this password" is ticked, for the password as it is now.
+  bool _saved = false;
+  String _lastPassword = '';
+
+  /// Another password, typed or suggested, needs the tick again.
+  void _clearSavedOnChange() {
+    if (_passwordController.text == _lastPassword) return;
+    _lastPassword = _passwordController.text;
+    if (_saved) setState(() => _saved = false);
+  }
+
+  bool get _canContinue =>
+      _isPasswordValid &&
+      _confirmPasswordIsValid &&
+      (!_rulesApply || _saved) &&
+      !_isProcessing;
+
+  /// A password the breach check found, so the field says so until changed.
+  String? _breachedPassword;
+
+  /// An account made here, with nothing to show yet: no wallet card.
+  bool get _isFreshAccount =>
+      widget.isNewUser &&
+      widget.mnemonic != null &&
+      widget.sourceWalletAddress == null;
+
+  Future<void> _suggest() async {
+    final words = await loadPassphraseWords(DefaultAssetBundle.of(context));
+    // Not over a password being submitted.
+    if (!mounted || _isProcessing) return;
+    final phrase = suggestPassphrase(words);
+    // The caret after it, not the whole of it selected.
+    final filled = TextEditingValue(
+      text: phrase,
+      selection: TextSelection.collapsed(offset: phrase.length),
+    );
+    _passwordController.value = filled;
+    _confirmPasswordController.value = filled;
+    // Filled in, not typed: no field validator runs, and none needs to. A
+    // suggestion is strong and the same in both fields.
+    setState(() {
+      _suggestion = phrase;
+      _strength = PasswordStrength.strong;
+      _isPasswordValid = true;
+      _confirmPasswordIsValid = true;
+    });
+  }
+
   @override
   void initState() {
     super.initState();
-
-    PlausibleEventTracker.trackPageview(
-      page: PlausiblePageView.createAndConfirmPasswordPage,
-    );
+    _passwordController.addListener(_clearSavedOnChange);
 
     final displayAddress = widget.sourceWalletAddress;
     if (displayAddress != null) {
@@ -73,29 +150,28 @@ class _SecureYourWalletWidgetState extends State<SecureYourWalletWidget> {
   }
 
   String _getDescription() {
-    final isReturning = !widget.showTutorials;
+    final isReturning = !widget.isNewUser;
     final chainName = widget.sourceWalletAddress != null
         ? (widget.sourceWalletAddress!.startsWith('0x') ? 'Ethereum' : 'Solana')
         : null;
 
-    if (isReturning && chainName != null) {
-      return 'We found your drives! Enter a password to encrypt '
-          'your private files. This password can never be changed, '
-          'reset, or recovered.';
-    } else if (isReturning) {
-      return 'We found your drives! Enter a password to encrypt '
-          'your private files. This password can never be changed, '
-          'reset, or recovered.';
-    } else if (chainName != null) {
-      return 'ArDrive creates a secure storage wallet linked to your '
-          '$chainName wallet. Enter a password to encrypt your '
-          'private files. This password can never be changed, '
-          'reset, or recovered.';
+    if (isReturning) return appLocalizationsOf(context).signInFoundDrivesBody;
+    if (chainName != null) {
+      return appLocalizationsOf(context).signInLinkedWalletBody(chainName);
     }
-    return 'Please enter and confirm a password to secure your wallet. '
-        'This password is used to encrypt your private files, and can '
-        'never be changed, reset, or recovered. Be sure to store it '
-        'somewhere safe.';
+    // With the tick below, which says ArDrive can't recover it.
+    if (_rulesApply) return appLocalizationsOf(context).newPasswordBodyShort;
+    return appLocalizationsOf(context).newPasswordBody;
+  }
+
+  /// Leaves this wallet, back to the first panel as it always went. Nothing
+  /// stored on this device is forgotten unless this flow stored it
+  /// ([LeaveWallet]): closing a sign-up a returning user had reached used to
+  /// sign them out and delete their own account.
+  void _leave() {
+    if (_isProcessing) return;
+    Navigator.of(context).pop();
+    widget.loginBloc.add(const LeaveWallet());
   }
 
   @override
@@ -106,11 +182,7 @@ class _SecureYourWalletWidgetState extends State<SecureYourWalletWidget> {
     return SingleChildScrollView(
       child: ArDriveLoginModal(
         width: 450,
-        onClose: () {
-          if (_isProcessing) return;
-          Navigator.of(context).pop();
-          widget.loginBloc.add(const ForgetWallet());
-        },
+        onClose: _leave,
         content: ArDriveFormNew(
           key: _formKey,
           child: Column(
@@ -123,86 +195,141 @@ class _SecureYourWalletWidgetState extends State<SecureYourWalletWidget> {
                   height: 36,
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: ArDriveSpacing.sm),
               Align(
                 alignment: Alignment.topCenter,
                 child: Text(
-                  widget.showTutorials ? 'Secure your wallet' : 'Welcome back',
+                  // A wallet chosen from Sign up is making an account here,
+                  // under the new-account rules, even if it has drives.
+                  widget.isNewUser || widget.fromSignUp
+                      ? appLocalizationsOf(context).newPasswordTitle
+                      : appLocalizationsOf(context).welcomeBackTitle,
                   style: typography.heading2(
                       color: colorTokens.textHigh,
                       fontWeight: ArFontWeight.bold),
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: ArDriveSpacing.xs),
               Text(_getDescription(),
                   textAlign: TextAlign.center,
                   style: typography.paragraphNormal(
                       color: colorTokens.textLow,
                       fontWeight: ArFontWeight.semiBold)),
-              const SizedBox(height: 24),
-              BlocBuilder<ProfileNameBloc, ProfileNameState>(
-                builder: (context, state) {
-                  if (state is ProfileNameLoaded) {
+              if (_isFreshAccount) ...[
+                const SizedBox(height: ArDriveSpacing.xs),
+                Text(
+                  appLocalizationsOf(context).newPasswordRecoveryNote,
+                  key: const Key('newPasswordRecoveryNote'),
+                  textAlign: TextAlign.center,
+                  style: typography.paragraphNormal(
+                      color: colorTokens.textLow,
+                      fontWeight: ArFontWeight.semiBold),
+                ),
+              ],
+              if (widget.retrying) ...[
+                const SizedBox(height: ArDriveSpacing.md),
+                ArDriveNotice(
+                  key: const Key('newPasswordRetry'),
+                  type: ArDriveNoticeType.error,
+                  message: appLocalizationsOf(context).newPasswordRetry,
+                ),
+              ],
+              if (!_isFreshAccount) ...[
+                const SizedBox(height: ArDriveSpacing.lg),
+                BlocBuilder<ProfileNameBloc, ProfileNameState>(
+                  builder: (context, state) {
+                    if (state is ProfileNameLoaded) {
+                      return ProfileCardHeader(
+                        walletAddress: state.walletAddress,
+                        onPressed: () {
+                          openWalletExplorer(state.walletAddress,
+                              isArweave: widget.sourceWalletAddress == null);
+                        },
+                        isExpanded: true,
+                      );
+                    }
+
                     return ProfileCardHeader(
-                      walletAddress: state.walletAddress,
+                      walletAddress: state.walletAddress ?? '',
                       onPressed: () {
-                        openWalletExplorer(state.walletAddress,
-                            isArweave: widget.sourceWalletAddress == null);
+                        if (state.walletAddress != null) {
+                          openWalletExplorer(state.walletAddress!,
+                              isArweave: widget.sourceWalletAddress == null);
+                        }
                       },
                       isExpanded: true,
-                      hasLogoutButton: true,
-                      logoutTooltip: 'Forget wallet',
-                      onClickLogout: () {
-                        showArDriveDialog(context,
-                            content: ForgetWalletDialog(
-                                loginBloc: widget.loginBloc));
-                      },
                     );
-                  }
-
-                  return ProfileCardHeader(
-                    walletAddress: state.walletAddress ?? '',
-                    onPressed: () {
-                      if (state.walletAddress != null) {
-                        openWalletExplorer(state.walletAddress!,
-                            isArweave: widget.sourceWalletAddress == null);
-                      }
-                    },
-                    isExpanded: true,
-                    hasLogoutButton: true,
-                    logoutTooltip: 'Forget wallet',
-                    onClickLogout: () {
-                      showArDriveDialog(context,
-                          content:
-                              ForgetWalletDialog(loginBloc: widget.loginBloc));
-                    },
-                  );
-                },
-              ),
-              const SizedBox(height: 32),
-              Text('Password',
+                  },
+                ),
+                const SizedBox(height: ArDriveSpacing.sm),
+                // Leaving this wallet forgets nothing stored on this device:
+                // it was a round X beside the address, read as "close".
+                Center(
+                  child: ArDriveLink(
+                    key: const Key('useDifferentWallet'),
+                    text: appLocalizationsOf(context).useDifferentWallet,
+                    isAction: true,
+                    onTap: _leave,
+                  ),
+                ),
+              ],
+              const SizedBox(height: ArDriveSpacing.lg),
+              Text(appLocalizationsOf(context).password,
                   style: typography.paragraphNormal(
                       color: colorTokens.textLow,
                       fontWeight: ArFontWeight.semiBold)),
-              const SizedBox(height: 8),
+              const SizedBox(height: ArDriveSpacing.xs),
               ArDriveTextFieldNew(
                 controller: _passwordController,
-                hintText: 'Enter your password',
-                showObfuscationToggle: true,
-                obscureText: true,
+                key: const Key('signUpPassword'),
+                hintText: appLocalizationsOf(context).enterPasswordHint,
+                obscureText: _obscured,
+                suffixIcon: PasswordRevealToggle(
+                  key: const Key('signUpPasswordReveal'),
+                  obscured: _obscured,
+                  onToggle: () => setState(() => _obscured = !_obscured),
+                ),
                 autofocus: true,
-                autofillHints: const [AutofillHints.password],
-                onChanged: (s) {
-                  _formKey.currentState?.validate();
-                },
+                autofillHints: const [AutofillHints.newPassword],
                 textInputAction: TextInputAction.next,
                 isEnabled: !_isProcessing,
                 validator: (value) {
+                  // A changed password is checked against the confirmation
+                  // too: one a suggestion filled in stayed "valid" after
+                  // the password was changed, and Continue stayed on.
+                  final confirm = _confirmPasswordController.text;
+                  if (confirm.isNotEmpty) {
+                    setState(() => _confirmPasswordIsValid = confirm == value);
+                  }
                   if (value == null || value.isEmpty) {
                     setState(() {
                       _isPasswordValid = false;
+                      _strength = null;
                     });
                     return appLocalizationsOf(context).validationRequired;
+                  }
+
+                  if (_rulesApply) {
+                    final strength = assessNewPassword(value);
+                    final strong = strength == PasswordStrength.strong;
+                    setState(() {
+                      _strength = strength;
+                      _isPasswordValid = strong;
+                      if (_suggestion != null && value != _suggestion) {
+                        _suggestion = null;
+                      }
+                    });
+                    final s = appLocalizationsOf(context);
+                    if (strong && value == _breachedPassword) {
+                      setState(() => _isPasswordValid = false);
+                      return s.newPasswordBreached;
+                    }
+                    return switch (strength) {
+                      PasswordStrength.tooShort => s.newPasswordTooShort,
+                      PasswordStrength.weak => s.newPasswordWeak,
+                      PasswordStrength.fair => s.newPasswordFair,
+                      PasswordStrength.strong => null,
+                    };
                   }
 
                   setState(() {
@@ -212,21 +339,55 @@ class _SecureYourWalletWidgetState extends State<SecureYourWalletWidget> {
                   return null;
                 },
               ),
-              const SizedBox(height: 20),
-              Text('Confirm password',
+              if (_rulesApply && _strength != null) ...[
+                const SizedBox(height: ArDriveSpacing.xs),
+                PasswordStrengthMeter(strength: _strength!),
+              ],
+              if (_rulesApply) ...[
+                const SizedBox(height: ArDriveSpacing.sm),
+                if (_suggestion == null)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: ArDriveButtonNew(
+                      key: const Key('suggestPasswordButton'),
+                      size: ArDriveButtonSize.compact,
+                      text: appLocalizationsOf(context).newPasswordSuggest,
+                      typography: typography,
+                      variant: ButtonVariant.secondary,
+                      isDisabled: _isProcessing,
+                      onPressed: _suggest,
+                    ),
+                  )
+                else
+                  SuggestedPassphrase(
+                    phrase: _suggestion!,
+                    onAnother: _isProcessing ? null : _suggest,
+                  ),
+              ],
+              const SizedBox(height: ArDriveSpacing.md),
+              Text(appLocalizationsOf(context).confirmPassword,
                   style: typography.paragraphNormal(
                       color: colorTokens.textLow,
                       fontWeight: ArFontWeight.semiBold)),
-              const SizedBox(height: 8),
+              const SizedBox(height: ArDriveSpacing.xs),
               ArDriveTextFieldNew(
                   controller: _confirmPasswordController,
-                  hintText: 'Re-enter your password',
-                  showObfuscationToggle: true,
-                  obscureText: true,
-                  autofocus: true,
-                  autofillHints: const [AutofillHints.password],
+                  key: const Key('signUpConfirmPassword'),
+                  hintText: appLocalizationsOf(context).confirmPasswordHint,
+                  obscureText: _obscured,
+                  autofocus: false,
+                  autofillHints: const [AutofillHints.newPassword],
                   textInputAction: TextInputAction.done,
                   isEnabled: !_isProcessing,
+                  // Worked out on every build, from both fields: a mismatch
+                  // the validator returned stayed up after the password was
+                  // changed to match, and a suggestion's confirmation never
+                  // went through the validator at all.
+                  errorMessage: _confirmPasswordController.text.isNotEmpty &&
+                          _confirmPasswordController.text !=
+                              _passwordController.text
+                      ? appLocalizationsOf(context).passwordMismatch
+                      : null,
                   validator: (value) {
                     if (value == null || value.isEmpty) {
                       setState(() {
@@ -234,10 +395,12 @@ class _SecureYourWalletWidgetState extends State<SecureYourWalletWidget> {
                       });
                       return appLocalizationsOf(context).validationRequired;
                     } else if (value != _passwordController.text) {
+                      // Said by errorMessage above, which follows the
+                      // password too.
                       setState(() {
                         _confirmPasswordIsValid = false;
                       });
-                      return appLocalizationsOf(context).passwordMismatch;
+                      return null;
                     }
 
                     setState(() {
@@ -247,20 +410,30 @@ class _SecureYourWalletWidgetState extends State<SecureYourWalletWidget> {
                     return null;
                   },
                   onFieldSubmitted: (_) async {
-                    if (_isPasswordValid && _confirmPasswordIsValid) {
-                      _onSubmit();
-                    }
+                    if (_canContinue) _onSubmit();
                   }),
-              const SizedBox(height: 40),
+              if (_rulesApply) ...[
+                const SizedBox(height: ArDriveSpacing.lg),
+                ArDriveCheckBox(
+                  key: const Key('signUpPasswordSaved'),
+                  checked: _saved,
+                  isDisabled: _isProcessing,
+                  title: keepLastWordsTogether(
+                      appLocalizationsOf(context).drivePasswordSavedConfirm),
+                  semanticLabel:
+                      appLocalizationsOf(context).drivePasswordSavedConfirm,
+                  onChange: (value) => setState(() => _saved = value),
+                ),
+              ],
+              const SizedBox(height: ArDriveSpacing.lg),
               ArDriveButtonNew(
-                  text: 'Continue',
+                  size: ArDriveButtonSize.large,
+                  maxWidth: double.infinity,
+                  text: appLocalizationsOf(context).continueEmphasized,
                   typography: typography,
                   variant: ButtonVariant.primary,
-                  isDisabled: !_isPasswordValid ||
-                      !_confirmPasswordIsValid ||
-                      _isProcessing,
+                  isDisabled: !_canContinue,
                   onPressed: () {
-                    PlausibleEventTracker.trackClickConfirmPassword();
                     _onSubmit();
                   }),
             ],
@@ -270,32 +443,35 @@ class _SecureYourWalletWidgetState extends State<SecureYourWalletWidget> {
     );
   }
 
-  void _onSubmit() {
+  Future<void> _onSubmit() async {
+    if (_isProcessing) return;
     final isValid = _formKey.currentState!.validateSync();
 
-    if (!isValid) {
-      showErrorDialog(
-          context: context,
-          title: appLocalizationsOf(context).error,
-          message: appLocalizationsOf(context).passwordDoNotMatch);
+    // A mismatch shows on the confirm field itself, not in a dialog on top.
+    if (!isValid ||
+        _passwordController.text != _confirmPasswordController.text) {
       return;
     }
-
-    if (_passwordController.text != _confirmPasswordController.text) {
-      showErrorDialog(
-          context: context,
-          title: appLocalizationsOf(context).error,
-          message: appLocalizationsOf(context).passwordDoNotMatch);
-      return;
-    }
-
-    PlausibleEventTracker.trackPageview(
-      page: PlausiblePageView.createdAndConfirmedPassword,
-    );
 
     setState(() {
       _isProcessing = true;
     });
+
+    // A suggestion is random and never in a breach; one typed may be.
+    final password = _passwordController.text;
+    if (_rulesApply && password != _suggestion) {
+      final breached = await (widget.breachCheck ?? BreachedPasswordCheck())
+          .isBreached(password);
+      if (!mounted) return;
+      if (breached == true) {
+        setState(() {
+          _isProcessing = false;
+          _breachedPassword = password;
+        });
+        _formKey.currentState!.validateSync();
+        return;
+      }
+    }
 
     if (widget.wallet is EthereumProviderWallet) {
       Navigator.of(context).pop();
@@ -307,7 +483,7 @@ class _SecureYourWalletWidgetState extends State<SecureYourWalletWidget> {
           wallet: widget.wallet,
           derivedEthWallet: widget.derivedEthWallet,
           mnemonic: widget.mnemonic,
-          showTutorials: widget.showTutorials,
+          isNewUser: widget.isNewUser,
           showWalletCreated: widget.showWalletCreated),
     );
   }
@@ -320,8 +496,10 @@ void showSecureYourPasswordDialog(
     EthereumProviderWallet? derivedEthWallet,
     String? sourceWalletAddress,
     String? mnemonic,
-    required bool showTutorials,
-    required bool showWalletCreated}) {
+    required bool isNewUser,
+    required bool showWalletCreated,
+    bool fromSignUp = false,
+    bool retrying = false}) {
   showArDriveDialog(context,
       barrierDismissible: false,
       useRootNavigator: false,
@@ -347,8 +525,10 @@ void showSecureYourPasswordDialog(
               derivedEthWallet: derivedEthWallet,
               sourceWalletAddress: sourceWalletAddress,
               mnemonic: mnemonic,
-              showTutorials: showTutorials,
-              showWalletCreated: showWalletCreated);
+              isNewUser: isNewUser,
+              showWalletCreated: showWalletCreated,
+              fromSignUp: fromSignUp,
+              retrying: retrying);
         },
       ));
 }

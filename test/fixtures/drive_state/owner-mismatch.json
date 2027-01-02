@@ -24,7 +24,7 @@
       },
       {
         "name": "State-Version",
-        "value": "0.2"
+        "value": "0.3"
       },
       {
         "name": "Content-Type",
@@ -75,7 +75,7 @@
     "driveKey": null,
     "syncedToBlock": 0
   },
-  "payloadSha256": "e5b444f753c91263a2520e00949950f85538ff526f5b9c660c5a1229d34ce9d1",
+  "payloadSha256": "ea61521eb7f61a2f486bfbfdf519a662350b5d6aa3debdcc240a83360cfb39af",
   "expected": {
     "outcome": "ownerMismatch",
     "detail": "DriveStateFixtureTransactionId0000000000000 was uploaded by SomeOtherWalletAddress000000000000000000000, and the drive is owned by fOVzBRTBnyt4VrUUYadBH8yras_-jhgpmNgg-5b3vEw"

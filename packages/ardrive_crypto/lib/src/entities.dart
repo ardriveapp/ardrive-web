@@ -42,6 +42,13 @@ Future<Uint8List> decryptTransactionData(
           secretBoxFromDataWithGcmMacConcatenation(data, nonce: cipherIv);
       break;
     case Cipher.aes256ctr:
+      // 12 bytes, as every ArDrive writer makes it and as AesCtrStream
+      // requires. A 16-byte one would be taken as the whole counter block,
+      // letting a gateway that relabels AES-GCM data as CTR pick the counter
+      // that lines it up with the GCM keystream: the plaintext, unchecked.
+      if (cipherIv.length != 12) {
+        throw TransactionDecryptionException();
+      }
       secretBox = SecretBox(data, nonce: cipherIv, mac: Mac.empty);
       break;
 

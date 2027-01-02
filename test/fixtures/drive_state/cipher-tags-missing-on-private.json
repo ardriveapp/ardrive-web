@@ -24,7 +24,7 @@
       },
       {
         "name": "State-Version",
-        "value": "0.2"
+        "value": "0.3"
       },
       {
         "name": "Content-Type",
@@ -75,7 +75,7 @@
     "driveKey": "CzBVep_E6Q4zWH2ix-wRNluApcrvFDleg6jN8hc8YYY",
     "syncedToBlock": 0
   },
-  "payloadSha256": "42d26bcf7ff3c9785fc94ed1cf5297a2f36f1b57956b72fa0a8cc14f9b3784d9",
+  "payloadSha256": "7a83e1e055c9691c9ce3c26bd8bbe38e4bbb4142631b6bb6ebe628616ff2750e",
   "expected": {
     "outcome": "privacyMismatch",
     "detail": "drive 6e5f8f5a-2d1b-4c3e-9a7b-0c1d2e3f4a5b is private and DriveStateFixtureTransactionId0000000000000 carries no Cipher tag; a private drive is never published in the clear"

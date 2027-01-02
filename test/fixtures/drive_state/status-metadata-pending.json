@@ -24,7 +24,7 @@
       },
       {
         "name": "State-Version",
-        "value": "0.2"
+        "value": "0.3"
       },
       {
         "name": "Content-Type",
@@ -75,9 +75,9 @@
     "driveKey": null,
     "syncedToBlock": 0
   },
-  "payloadSha256": "051901fdf964b782dcb34447fd830e73dbf0208cd616c3ae3d7d8d8ae4f8f1f7",
+  "payloadSha256": "6848af696aae72087f7eb63636eaac55c31b31efc0b7de2e6181bcea08f454a8",
   "expected": {
     "outcome": "integrityFailed",
-    "detail": "the payload is not a readable drive state container: DriveStateFormatException(malformed): transaction czUYWfBvnjkYzqCClw9Wo6iALD6nsraFK0y7XJTHMnc is listed as \"pending\", which a reader cannot apply"
+    "detail": "the payload is not a readable drive state container: DriveStateFormatException(malformed): transaction 70qs6qogB6yCo3qYUtjvm5QvNHthvGfBr6AF-dGuitI is listed as \"pending\", which a reader cannot apply"
   }
 }

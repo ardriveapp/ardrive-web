@@ -24,7 +24,7 @@
       },
       {
         "name": "State-Version",
-        "value": "0.2"
+        "value": "0.3"
       },
       {
         "name": "Content-Type",
@@ -75,9 +75,9 @@
     "driveKey": null,
     "syncedToBlock": 0
   },
-  "payloadSha256": "f1105f03175a3371fb76d0ca714bdb7253aed91d69da5025e9c23eb2589e6d5f",
+  "payloadSha256": "b9558820ed534f12db4e85a08117b92100d1e59649b18774fbbd82a0086decb9",
   "expected": {
     "outcome": "integrityFailed",
-    "detail": "the payload's drive row names root folder 0f1e2d3c-4b5a-4968-8776-655443322110, which no section carries and this client does not hold"
+    "detail": "the payload is not a readable drive state container: DriveStateFormatException(malformed): item location AEh2GI-HQO2Pxdbip5UBVecIyS1MwqxSlJpMkHouaBU is for an item no row of the artifact references"
   }
 }

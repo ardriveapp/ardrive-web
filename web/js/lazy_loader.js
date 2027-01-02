@@ -37,6 +37,40 @@
   }
 
   /**
+   * Load a UMD script so that it sets its global. A UMD bundle registers
+   * itself as an AMD module instead, setting no global, whenever require.js is
+   * on the page, as it is in debug builds and under `flutter test`; clearing
+   * define/require across the load forces the global branch.
+   *
+   * Loads can overlap (the EML bundles, PST, the wallet), so the real values
+   * are saved by the first and put back by the last. When each saved its own
+   * copy, the second saved the undefined the first had set, and the page was
+   * left without them.
+   */
+  let _amdHidden = 0;
+  let _savedDefine;
+  let _savedRequire;
+
+  async function loadGlobalScript(url) {
+    if (_amdHidden++ === 0) {
+      _savedDefine = window.define;
+      _savedRequire = window.require;
+      window.define = undefined;
+      window.require = undefined;
+    }
+    try {
+      await loadScript(url);
+    } finally {
+      if (--_amdHidden === 0) {
+        window.define = _savedDefine;
+        window.require = _savedRequire;
+        _savedDefine = undefined;
+        _savedRequire = undefined;
+      }
+    }
+  }
+
+  /**
    * Load an ES module by URL and expose its exports on window.
    */
   function loadModule(url, exportMap) {
@@ -98,8 +132,8 @@
    * Load EML parser (704 KB) — only when viewing .eml files.
    */
   async function loadEmlParser() {
-    await loadScript('./js/js-base64.min.js');
-    await loadScript('./js/eml-parse-js.min.js');
+    await loadGlobalScript('./js/js-base64.min.js');
+    await loadGlobalScript('./js/eml-parse-js.min.js');
     await loadScript('./js/eml_parser.js');
     console.log('EML parser lazy-loaded');
   }
@@ -108,7 +142,7 @@
    * Load PST library (319 KB) — only when PST features accessed.
    */
   async function loadPst() {
-    await loadScript('./js/pst.min.js');
+    await loadGlobalScript('./js/pst.min.js');
     console.log('PST library lazy-loaded');
   }
 
@@ -127,16 +161,7 @@
     console.log('[LazyLoader] window.define exists:', typeof window.define !== 'undefined');
     console.log('[LazyLoader] window.require exists:', typeof window.require !== 'undefined');
 
-    const savedDefine = window.define;
-    const savedRequire = window.require;
-    window.define = undefined;
-    window.require = undefined;
-    try {
-      await loadScript('./js/arweave-wallet.js');
-    } finally {
-      window.define = savedDefine;
-      window.require = savedRequire;
-    }
+    await loadGlobalScript('./js/arweave-wallet.js');
 
     if (window.ArweaveWallet) {
       console.log('[LazyLoader] ArweaveWallet loaded successfully, has generateJWKStringFromMnemonic:', typeof window.ArweaveWallet.generateJWKStringFromMnemonic);
@@ -145,13 +170,83 @@
     }
   }
 
+  /**
+   * Load Argon2id (hash-wasm 4.12.0, 29 KB) — only to open or publish a
+   * private page with a password. Sets window.hashwasm.
+   */
+  async function loadArgon2() {
+    if (window.hashwasm && window.hashwasm.argon2id) return;
+    await loadGlobalScript('./js/hash-wasm/argon2.umd.min.js');
+  }
+
+  /**
+   * Argon2id (hash-wasm's options; the output is always bytes) in a worker,
+   * so the page keeps drawing while it runs. Where a worker can't start (or
+   * its script can't load), it runs on the page as before.
+   */
+  let _argon2Worker;
+  let _argon2NextId = 0;
+  const _argon2Pending = new Map();
+
+  function _startArgon2Worker() {
+    const worker = new Worker('./js/argon2_worker.js');
+    worker.onmessage = (event) => {
+      const { id, out, error } = event.data;
+      const pending = _argon2Pending.get(id);
+      if (!pending) return;
+      _argon2Pending.delete(id);
+      if (error) pending.reject(new Error(error));
+      else pending.resolve(out);
+    };
+    worker.onerror = (event) => {
+      // The worker is gone: what it held is run on the page.
+      if (event && event.preventDefault) event.preventDefault();
+      _argon2Worker = null;
+      const stranded = Array.from(_argon2Pending.values());
+      _argon2Pending.clear();
+      for (const pending of stranded) pending.fallback();
+    };
+    return worker;
+  }
+
+  async function _argon2idOnPage(options) {
+    await loadArgon2();
+    return window.hashwasm.argon2id(Object.assign({}, options, {
+      outputType: 'binary',
+    }));
+  }
+
+  function argon2id(options) {
+    if (typeof Worker === 'undefined' || _argon2Worker === null) {
+      return _argon2idOnPage(options);
+    }
+    try {
+      if (!_argon2Worker) _argon2Worker = _startArgon2Worker();
+    } catch (_) {
+      _argon2Worker = null;
+      return _argon2idOnPage(options);
+    }
+    return new Promise((resolve, reject) => {
+      const id = _argon2NextId++;
+      _argon2Pending.set(id, {
+        resolve,
+        reject,
+        fallback: () => _argon2idOnPage(options).then(resolve, reject),
+      });
+      _argon2Worker.postMessage({ id, options });
+    });
+  }
+
   window.LazyLoader = {
     loadScript,
+    loadGlobalScript,
     loadModule,
     loadTurboSDK,
     loadArioSDK,
     loadEmlParser,
     loadPst,
     loadArweaveWallet,
+    loadArgon2,
+    argon2id,
   };
 })();
