@@ -275,7 +275,8 @@ void main() {
     expect(find.text('Suggest a strong password'), findsOneWidget);
     expect(
         find.text('Every drive the current password opens changes to the new '
-            'one. The old one stops working on those drives.'),
+            'one. Files already on Arweave stay readable with the old password '
+            'and your wallet.'),
         findsOneWidget);
     expect(
         find.text('This also changes your sign-in password.'), findsOneWidget);
