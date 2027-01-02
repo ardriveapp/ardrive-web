@@ -260,6 +260,22 @@ void main() {
     expect(find.text('Preparing'), findsNothing);
   });
 
+  // The file list clips at the ring's right edge, so a stroke drawn past the
+  // ring's own box loses its side.
+  testWidgets('the progress ring is drawn inside its own box', (tester) async {
+    await pump(tester, const CircularProgressWidget(progress: 1));
+
+    final ring = find.byType(CircularProgressIndicator);
+    final stroke = tester.widget<CircularProgressIndicator>(ring).strokeWidth;
+    final box = Offset.zero & tester.getSize(ring);
+    expect(
+      find.descendant(of: ring, matching: find.byType(CustomPaint)),
+      paints
+        ..arc(rect: box.deflate(stroke / 2))
+        ..arc(rect: box.deflate(stroke / 2)),
+    );
+  });
+
   testWidgets('canceling asks a real question, and keeping is the primary',
       (tester) async {
     final state = UploadInProgress(

@@ -1571,7 +1571,7 @@ class _SelectPaymentMethodManifestUploadState
 }
 
 /// The upload's percentage ring. Drawn here rather than with ArDriveSpinner:
-/// a 40px ring in the brand red with the percentage inside is its own
+/// a 44px ring in the brand red with the percentage inside is its own
 /// indicator, not a loading spinner.
 class CircularProgressWidget extends StatelessWidget {
   final double progress; // progress value from 0 to 100
@@ -1586,11 +1586,14 @@ class CircularProgressWidget extends StatelessWidget {
       alignment: Alignment.center,
       children: [
         SizedBox(
-          width: 40,
-          height: 40,
+          width: 44,
+          height: 44,
           child: CircularProgressIndicator(
             value: progress,
             strokeWidth: 4,
+            // The default centers the stroke on the edge of the box, and the
+            // file list clips the half that falls outside.
+            strokeAlign: CircularProgressIndicator.strokeAlignInside,
             valueColor: AlwaysStoppedAnimation<Color>(colorTokens.strokeRed),
             backgroundColor: colorTokens.strokeMid,
           ),
